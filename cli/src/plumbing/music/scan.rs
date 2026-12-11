@@ -316,9 +316,10 @@ fn format_timestamp(timestamp: i64) -> String {
     use time::OffsetDateTime;
     match OffsetDateTime::from_unix_timestamp(timestamp) {
         Ok(dt) => {
-            let format =
-                time::format_description::parse("[year]-[month]-[day] [hour]:[minute]:[second]")
-                    .unwrap();
+            let format = time::format_description::parse_borrowed::<1>(
+                "[year]-[month]-[day] [hour]:[minute]:[second]",
+            )
+            .unwrap();
             dt.format(&format).unwrap_or_else(|_| timestamp.to_string())
         }
         Err(_) => timestamp.to_string(),

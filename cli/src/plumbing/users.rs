@@ -333,7 +333,7 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
                 ];
                 let selection = Select::new()
                     .with_prompt("code type")
-                    .items(&types)
+                    .items(types)
                     .default(0)
                     .interact()
                     .unwrap_or(0);
@@ -406,7 +406,7 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
                         let roles = ["member", "admin", "viewer"];
                         let selection = Select::new()
                             .with_prompt("role to grant")
-                            .items(&roles)
+                            .items(roles)
                             .default(0)
                             .interact()
                             .unwrap_or(0);
