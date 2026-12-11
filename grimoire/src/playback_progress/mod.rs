@@ -368,9 +368,12 @@ pub async fn list_playback_progress_by_blake3(
     .order_by(ProgressCol::UpdatedAt, Order::Desc);
 
     let (sql, values) = q.build(SqliteQueryBuilder);
-    let progress = match bind_values(sqlx::query_as::<_, PlaybackProgress>(sqlx::AssertSqlSafe(sql)), values)
-        .fetch_all(&pool)
-        .await
+    let progress = match bind_values(
+        sqlx::query_as::<_, PlaybackProgress>(sqlx::AssertSqlSafe(sql)),
+        values,
+    )
+    .fetch_all(&pool)
+    .await
     {
         Ok(rows) => rows,
         Err(e) => {

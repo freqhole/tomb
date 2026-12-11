@@ -130,7 +130,9 @@ pub fn generate_word_code(word_count: usize) -> GrimoireResponse<String> {
         .collect();
 
     // generate 4 random digits
-    let digits: String = (0..4).map(|_| rng.random_range(0..10).to_string()).collect();
+    let digits: String = (0..4)
+        .map(|_| rng.random_range(0..10).to_string())
+        .collect();
 
     // insert digits at a random position (0 to word_count inclusive)
     let insert_pos = rng.random_range(0..=word_count);

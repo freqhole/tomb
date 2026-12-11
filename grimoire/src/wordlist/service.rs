@@ -3,8 +3,8 @@
 //! This module provides high-level wordlist services that handle generation,
 //! validation, and statistics for wordlists used in invite code generation.
 
-use rand::seq::SliceRandom;
 use rand::rng;
+use rand::seq::SliceRandom;
 use std::collections::HashSet;
 use std::fmt;
 use thiserror::Error;

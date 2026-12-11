@@ -381,12 +381,13 @@ level = "warn"
     }
 
     async fn deleted(pool: &sqlx::SqlitePool, table: &'static str, id: &str) -> bool {
-        let row: (Option<i64>,) =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT deleted_at FROM {table} WHERE id = ?")))
-                .bind(id)
-                .fetch_one(pool)
-                .await
-                .expect("row");
+        let row: (Option<i64>,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT deleted_at FROM {table} WHERE id = ?"
+        )))
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .expect("row");
         row.0.is_some()
     }
 

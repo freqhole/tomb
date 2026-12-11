@@ -590,7 +590,9 @@ fn extract_folder_name_if_useful(file_path: &Path) -> Option<String> {
 }
 
 /// extract file properties like bitrate, sample rate, channels, format
-fn extract_file_properties(tagged_file: &lofty::file::TaggedFile) -> HashMap<String, serde_json::Value> {
+fn extract_file_properties(
+    tagged_file: &lofty::file::TaggedFile,
+) -> HashMap<String, serde_json::Value> {
     let mut props = HashMap::new();
     let properties = tagged_file.properties();
 

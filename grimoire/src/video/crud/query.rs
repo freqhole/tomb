@@ -211,11 +211,14 @@ pub(crate) async fn query_video_seriez_with_pool(
         .from(VideoSeriezCol::Table);
     apply_filters(&mut count_q);
     let (count_sql, count_values) = count_q.build(SqliteQueryBuilder);
-    let total_count = bind_values(sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(count_sql)), count_values)
-        .fetch_one(&pool)
-        .await
-        .map(|(n,)| n)
-        .unwrap_or(0);
+    let total_count = bind_values(
+        sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(count_sql)),
+        count_values,
+    )
+    .fetch_one(&pool)
+    .await
+    .map(|(n,)| n)
+    .unwrap_or(0);
 
     let mut query = Query::select();
     query
@@ -246,9 +249,12 @@ pub(crate) async fn query_video_seriez_with_pool(
     query.limit(limit as u64).offset(offset as u64);
 
     let (sql, values) = query.build(SqliteQueryBuilder);
-    let items = match bind_values(sqlx::query_as::<_, VideoSeries>(sqlx::AssertSqlSafe(sql)), values)
-        .fetch_all(&pool)
-        .await
+    let items = match bind_values(
+        sqlx::query_as::<_, VideoSeries>(sqlx::AssertSqlSafe(sql)),
+        values,
+    )
+    .fetch_all(&pool)
+    .await
     {
         Ok(items) => items,
         Err(e) => {
@@ -446,11 +452,14 @@ pub(crate) async fn query_videos_with_pool(
     count_q.expr(Expr::cust("COUNT(*)")).from(VideozCol::Table);
     apply_filters(&mut count_q);
     let (count_sql, count_values) = count_q.build(SqliteQueryBuilder);
-    let total_count = bind_values(sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(count_sql)), count_values)
-        .fetch_one(&pool)
-        .await
-        .map(|(n,)| n)
-        .unwrap_or(0);
+    let total_count = bind_values(
+        sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(count_sql)),
+        count_values,
+    )
+    .fetch_one(&pool)
+    .await
+    .map(|(n,)| n)
+    .unwrap_or(0);
 
     let mut query = Query::select();
     query.column(sea_query::Asterisk).from(VideozCol::Table);

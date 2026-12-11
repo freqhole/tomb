@@ -197,12 +197,11 @@ pub async fn pick_random_video() -> GrimoireResult<RadioTrack> {
     retain_available_candidates(&pool, &mut Vec::new(), &mut video_ids).await?;
     let id = {
         use rand::seq::IndexedRandom;
-        video_ids
-            .choose(&mut rand::rng())
-            .cloned()
-            .ok_or_else(|| GrimoireError::ProcessingFailed {
+        video_ids.choose(&mut rand::rng()).cloned().ok_or_else(|| {
+            GrimoireError::ProcessingFailed {
                 message: "radio: no playable videos in library".to_string(),
-            })?
+            }
+        })?
     };
     fetch_track(RadioItemKind::Video, &id).await
 }
