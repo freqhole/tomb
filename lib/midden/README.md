@@ -33,14 +33,15 @@ never hardcoded here.
 ```
 src/
   lib.rs           MiddenNode + options, bi-streams, blob transfer, import sessions
-  opfs_store/      persistent browser blob store (storage-generic core, native tests)
+  opfs_store/      persistent browser blob store (storage-generic core, host tests)
   radio.rs         radio streaming
 pkg/               committed wasm-pack output - consumers file:-dep straight at it
 Makefile           build targets
 ```
 
-`pkg/` is checked into git: rebuild it whenever `src/` changes or consumers won't see the
-change.
+`pkg/` is checked into git: rebuild it whenever Rust source or dependencies change or
+consumers won't see the change. midden has its own `Cargo.lock`, separate from the root
+workspace; update both dependency graphs when upgrading shared crates such as iroh.
 
 ## getting started
 
@@ -88,7 +89,7 @@ brew install llvm          # macos: wasm toolchain needs it
 
 make build                 # dev build -> pkg/
 make build-release         # optimized
-cargo test                 # native tests (opfs_store core runs without a browser)
+cargo test                 # host tests (opfs_store core runs without a browser)
 ```
 
 consumers today: tomb/spume + rathole, skein/loam, playlistz - all via `file:` deps at
