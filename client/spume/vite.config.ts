@@ -9,7 +9,6 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { defineConfig, type Plugin } from "vite";
 import solidPlugin from "vite-plugin-solid";
-import topLevelAwait from "vite-plugin-top-level-await";
 import wasm from "vite-plugin-wasm";
 
 const dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -139,6 +138,14 @@ function forceLegacyOnlyHtmlPlugin(): Plugin {
     enforce: "post",
     transformIndexHtml(html) {
       return html
+        .replace(
+          "// __LEGACY_ASSET_RECOVERY__",
+          `window.addEventListener("unhandledrejection", function (event) {
+            if (event.reason instanceof SyntaxError) {
+              selfHeal("legacy entry (SystemJS import failed - stale asset?)");
+            }
+          });`
+        )
         .replace(/<script type="module"[^>]*\ssrc="[^"]*"[^>]*><\/script>\s*/g, "")
         .replace(/<link[^>]*rel="modulepreload"[^>]*>\s*/g, "")
         .replace(/\snomodule(?=[\s>])/g, "");
@@ -199,12 +206,8 @@ function mapTargetTripleToOs(triple: string | undefined): string | null {
 }
 const tauriTargetOs = mapTargetTripleToOs(process.env.TAURI_ENV_TARGET_TRIPLE);
 
-// set only by client/charnel/scripts/build-spume-for-charnel.mjs when
-// building for x86_64-apple-darwin (the only charnel target that still
-// runs on Catalina's old bundled WKWebView) - standalone spume.freqhole.net
-// and charnel's arm64 build both run on modern engines, so they keep
-// "esnext" (smaller output, no private-field WeakMap emulation overhead).
-const needsLegacySafariTarget = !!process.env.VITE_LEGACY_SAFARI_TARGET;
+// opt in when building for Catalina's older WebKit.
+const needsLegacySafariTarget = isCharnelBuild && process.env.VITE_LEGACY_SAFARI_TARGET === "true";
 
 // resolves the bare "midden" specifier that reliquary's blob worker
 // dynamically imports (see @freqhole/reliquary/worker's midden-blake3.ts).
@@ -300,8 +303,8 @@ export default defineConfig({
     },
   },
   plugins: [
-    // only include WASM plugins for non-Tauri builds
-    ...(isCharnelBuild ? [] : [wasm(), topLevelAwait()]),
+    // only include the WASM plugin for non-Tauri builds
+    ...(isCharnelBuild ? [] : [wasm()]),
     solidPlugin(),
     serviceWorkerPlugin(),
     sourcemapUrlPlugin(),
