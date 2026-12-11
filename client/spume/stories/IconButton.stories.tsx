@@ -32,6 +32,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // basic icon button
 export const Default: Story = {
@@ -42,7 +43,7 @@ export const Default: Story = {
 };
 
 // all variants
-export const Variants: Story = {
+export const Variants: RenderStory = {
   render: () => (
     <div class="p-8 bg-[var(--color-bg-primary)]">
       <div class="space-y-6">
@@ -99,7 +100,7 @@ export const Variants: Story = {
 };
 
 // all sizes
-export const Sizes: Story = {
+export const Sizes: RenderStory = {
   render: () => (
     <div class="p-8 bg-[var(--color-bg-primary)]">
       <div class="space-y-6">
@@ -128,7 +129,7 @@ export const Sizes: Story = {
 };
 
 // disabled state
-export const Disabled: Story = {
+export const Disabled: RenderStory = {
   render: () => (
     <div class="p-8 bg-[var(--color-bg-primary)]">
       <div class="space-y-4">
@@ -154,7 +155,7 @@ export const Disabled: Story = {
 };
 
 // interactive example - play/pause toggle
-export const PlayPauseToggle: Story = {
+export const PlayPauseToggle: RenderStory = {
   render: () => {
     const [isPlaying, setIsPlaying] = createSignal(false);
 
@@ -179,7 +180,7 @@ export const PlayPauseToggle: Story = {
 };
 
 // in context - toolbar
-export const Toolbar: Story = {
+export const Toolbar: RenderStory = {
   render: () => (
     <div class="p-8 bg-[var(--color-bg-primary)]">
       <div class="bg-[var(--color-bg-secondary)] rounded-lg p-3">
@@ -202,7 +203,7 @@ export const Toolbar: Story = {
 };
 
 // in context - player controls
-export const PlayerControls: Story = {
+export const PlayerControls: RenderStory = {
   render: () => {
     const [isPlaying, setIsPlaying] = createSignal(false);
     const [isShuffle, setIsShuffle] = createSignal(false);
@@ -248,7 +249,7 @@ export const PlayerControls: Story = {
 };
 
 // in context - modal header
-export const ModalHeader: Story = {
+export const ModalHeader: RenderStory = {
   render: () => (
     <div class="p-8 bg-[var(--color-bg-primary)]">
       <div class="bg-[var(--color-bg-secondary)] rounded-lg">
@@ -269,7 +270,7 @@ export const ModalHeader: Story = {
 };
 
 // in context - song row actions
-export const SongRowActions: Story = {
+export const SongRowActions: RenderStory = {
   render: () => {
     const songs = mockSongs.slice(0, 2);
     return (
@@ -313,7 +314,7 @@ export const SongRowActions: Story = {
 };
 
 // all icons showcase
-export const AllIcons: Story = {
+export const AllIcons: RenderStory = {
   render: () => {
     const icons = [
       "play",

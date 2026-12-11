@@ -5,8 +5,9 @@
 # For more details, see
 #   http://developer.android.com/guide/developing/tools/proguard.html
 
-# loaded and called by name from Rust JNI, including native callbacks.
+# loaded and called by name from Rust JNI, including callbacks.
 -keep class net.freqhole.augur.NsdBridge { *; }
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
 
 # If your project uses WebView with JS, uncomment the following
 # and specify the fully qualified class name to the JavaScript interface

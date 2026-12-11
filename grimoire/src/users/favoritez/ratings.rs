@@ -325,7 +325,7 @@ impl RatingsService {
         }
         query.push(')');
 
-        let mut sqlx_query = sqlx::query(&query);
+        let mut sqlx_query = sqlx::query(sqlx::AssertSqlSafe(query));
         for param in &params {
             sqlx_query = sqlx_query.bind(param);
         }

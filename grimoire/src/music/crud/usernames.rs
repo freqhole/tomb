@@ -47,7 +47,7 @@ pub async fn usernames_for(
         .join(", ");
     let sql = format!("SELECT id, username FROM user_accountz WHERE id IN ({placeholders})");
 
-    let mut query = sqlx::query(&sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(sql));
     for id in &unique_ids {
         query = query.bind(id);
     }

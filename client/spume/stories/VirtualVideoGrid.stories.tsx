@@ -37,6 +37,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 const withImageUrl = (video: VideoSummary) => placeholderImage(video.id, video.title);
 
@@ -71,7 +72,7 @@ export const HugeCollection: Story = {
 };
 
 // interactive example with click/play handlers
-export const Interactive: Story = {
+export const Interactive: RenderStory = {
   render: () => {
     const videos = generateBulkVideos(80);
     const [lastAction, setLastAction] = createSignal("");

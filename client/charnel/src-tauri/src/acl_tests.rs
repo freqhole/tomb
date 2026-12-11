@@ -25,8 +25,7 @@ fn registered_commands() -> BTreeSet<String> {
 }
 
 fn acl_commands() -> BTreeSet<String> {
-    let toml: toml::Value = include_str!("../permissions/app-commands.toml")
-        .parse()
+    let toml: toml::Value = toml::from_str(include_str!("../permissions/app-commands.toml"))
         .expect("app-commands.toml parses");
     toml["permission"]
         .as_array()

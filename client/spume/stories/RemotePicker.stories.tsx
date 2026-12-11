@@ -10,7 +10,7 @@ const meta = {
 } satisfies Meta<typeof RemotePicker>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 function mockRemote(id: string, name: string, overrides: Partial<Remote> = {}): Remote {
   return {

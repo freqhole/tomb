@@ -12,7 +12,7 @@ const meta = {
 } satisfies Meta<typeof ImportGroupingView>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // -------------------------------------------------------------------------
 // mock data

@@ -11,7 +11,7 @@
 // wanting to simulate a dial failure overrides `open_bi` for one call via
 // `mockRejectedValueOnce` instead.
 
-import { vi } from "vitest";
+import { vi, type Mock } from "vitest";
 
 import type { BiStreamLike, MiddenStreamNode } from "../automerge/types.js";
 
@@ -23,11 +23,11 @@ export interface MockBiStream extends BiStreamLike {
   _written: Uint8Array[];
   _closed: boolean;
   _readResolvers: ((value: Uint8Array | null) => void)[];
-  write_message: ReturnType<typeof vi.fn>;
-  read_message: ReturnType<typeof vi.fn>;
-  read_to_end?: ReturnType<typeof vi.fn>;
-  write_raw_and_finish?: ReturnType<typeof vi.fn>;
-  close: ReturnType<typeof vi.fn>;
+  write_message: Mock<BiStreamLike["write_message"]>;
+  read_message: Mock<BiStreamLike["read_message"]>;
+  read_to_end?: Mock<NonNullable<BiStreamLike["read_to_end"]>>;
+  write_raw_and_finish?: Mock<NonNullable<BiStreamLike["write_raw_and_finish"]>>;
+  close: Mock<BiStreamLike["close"]>;
   /** push a message (or `null` to simulate the peer closing the stream)
    *  for the next pending/future `read_message()` call to resolve with. */
   pushMessage(data: Uint8Array | null): void;
@@ -100,8 +100,8 @@ export function createMockBiStream(peerId: string, alpn: string = "iroh/automerg
  *  pushes by hand, alongside dialing (`open_bi()`) that always succeeds
  *  with a fresh mock stream. */
 export interface MockMidden extends MiddenStreamNode {
-  open_bi: ReturnType<typeof vi.fn>;
-  accept: ReturnType<typeof vi.fn>;
+  open_bi: Mock<MiddenStreamNode["open_bi"]>;
+  accept: Mock<MiddenStreamNode["accept"]>;
   /** push a stream (or `null` to simulate no more inbound connections)
    *  for the next pending/future `accept()` call to resolve with. */
   pushIncoming(stream: BiStreamLike | null): void;

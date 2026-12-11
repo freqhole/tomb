@@ -316,7 +316,7 @@ async fn keeps_config_anchor_and_updates_host_preferences() {
     apply(&config).await.unwrap();
     assert!(config.is_file());
     assert!(!f.target.join("freqhole-config.toml").exists());
-    let prefs: toml::Value = fs::read_to_string(prefs).unwrap().parse().unwrap();
+    let prefs: toml::Value = toml::from_str(&fs::read_to_string(prefs).unwrap()).unwrap();
     assert_eq!(
         prefs["server_config_path"].as_str().unwrap(),
         config.to_str().unwrap()

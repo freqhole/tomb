@@ -1013,6 +1013,23 @@ pub fn run() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 
+    #[cfg(target_os = "android")]
+    {
+        use jni::objects::JObject;
+        use jni::refs::Cast;
+
+        let context = ndk_context::android_context();
+        let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+        vm.attach_current_thread_for_scope(|env| {
+            let raw_context = context.context() as jni::sys::jobject;
+            // borrow ndk-context's global reference, then give the verifier its own local reference.
+            let context = unsafe { Cast::<JObject>::from_raw_unchecked(&raw_context) };
+            let context = env.new_local_ref(&*context)?;
+            rustls_platform_verifier::android::init_with_env(env, context)
+        })
+        .expect("failed to initialize Android TLS verifier");
+    }
+
     // registers the bundled-ffmpeg/ffprobe lookup (see commands.rs's
     // `bundled_ffmpeg_paths` doc comment) so grimoire's own config-load-
     // time resolution (`grimoire::config::init_config` ->

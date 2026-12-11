@@ -33,26 +33,27 @@ clap = { version = "4.4", features = ["derive", "env"] }
 config = "0.14"
 dotenvy = "0.15"
 num-traits = "0.2"
-rand = "0.8"
+rand = "0.10"
 regex = "1.0"
 schemars = { version = "0.8", features = ["uuid1"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-sqlx = { version = "0.8", features = [
-    "runtime-tokio-rustls",
+sqlx = { version = "0.9", default-features = false, features = [
+    "runtime-tokio",
+    "macros",
     "uuid",
     "time",
     "json",
     "migrate",
 ] }
-thiserror = "1.0"
+thiserror = "2"
 tokio = { version = "1.0", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
 tower = "0.5"
 shell-words = "1.1"
 mime_guess = "2.0"
 httpdate = "1.0"
-tower-http = { version = "0.6", features = [
+tower-http = { version = "0.7", features = [
     "fs",
     "compression-gzip",
     "compression-br",
@@ -60,21 +61,23 @@ tower-http = { version = "0.6", features = [
     "trace",
     "cors",
 ] }
-tower-sessions = "0.14"
-tower-sessions-sqlx-store = { version = "0.15", features = ["postgres"] }
+tower-sessions = "0.15"
+tower-sessions-sqlx-store = "0.16"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 url = "2.4"
 uuid = { version = "1.0", features = ["v4", "v5", "serde"] }
 openssl = { version = "0.10", features = ["vendored"] }
-webauthn-rs = { version = "0.5.1", features = [
+webauthn-rs = { version = "0.6", features = [
     "danger-allow-state-serialisation",
     "conditional-ui",
 ] }
-reqwest = { version = "0.12", features = [
+reqwest = { version = "0.13", features = [
     "json",
-    "rustls-tls",
+    "rustls",
+    "query",
+    "form",
     "multipart",
     "stream",
 ], default-features = false }
@@ -83,19 +86,19 @@ testcontainers-modules = { version = "0.8", features = ["postgres"] }
 tempfile = "3.0"
 serde_with = "3.0"
 serde_yaml = "0.9"
-sha2 = "0.10"
-base64 = "0.21"
+sha2 = "0.11"
+base64 = "0.23"
 hex = "0.4"
-lofty = "0.18"
-walkdir = "2.4"
+lofty = "0.26"
+walkdir = "3"
 inquire = "0.7"
 bigdecimal = { version = "0.4", features = ["serde"] }
-image = "0.24"
+image = "0.25"
 iroh = "1.7.0"
 iroh-blobs = "0.105.0"
 irpc = "1.0.0"
 blake3 = "1.5"
-getrandom = "0.2"
+getrandom = "0.4"
 
 # release profile optimizations for smaller binaries
 [profile.release]

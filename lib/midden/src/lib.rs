@@ -1151,7 +1151,7 @@ impl MiddenNode {
             }
             None => {
                 let mut b = [0u8; 32];
-                getrandom::getrandom(&mut b).map_err(|e| JsError::new(&e.to_string()))?;
+                getrandom::fill(&mut b).map_err(|e| JsError::new(&e.to_string()))?;
                 b
             }
         };

@@ -22,7 +22,12 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
-use lofty::{Accessor, Probe, Tag, TagExt, TaggedFileExt};
+use lofty::{
+    config::WriteOptions,
+    prelude::{Accessor, TagExt, TaggedFileExt},
+    probe::Probe,
+    tag::{Tag, TagType},
+};
 use serde::Serialize;
 
 use grimoire::media_blobz::{get_media_blob_stream_source, BlobStreamSource, MediaBlob};
@@ -615,8 +620,8 @@ fn force_set_tags(
 /// track/disc updates this function was asked to make. discarding every
 /// other item is safe here since this module only ever manages those
 /// five fields.
-fn save_tags_with_fallback(tag: &Tag, tag_type: lofty::TagType, path: &Path) -> Result<(), String> {
-    match tag.save_to_path(path) {
+fn save_tags_with_fallback(tag: &Tag, tag_type: TagType, path: &Path) -> Result<(), String> {
+    match tag.save_to_path(path, WriteOptions::default()) {
         Ok(()) => Ok(()),
         Err(e) => {
             let mut minimal = Tag::new(tag_type);
@@ -635,7 +640,7 @@ fn save_tags_with_fallback(tag: &Tag, tag_type: lofty::TagType, path: &Path) -> 
             if let Some(v) = tag.disk() {
                 minimal.set_disk(v);
             }
-            minimal.save_to_path(path).map_err(|fallback_err| {
+            minimal.save_to_path(path, WriteOptions::default()).map_err(|fallback_err| {
                 format!(
                     "failed to write tags: {e} (fallback keeping only title/artist/album/track/disc also failed: {fallback_err})"
                 )

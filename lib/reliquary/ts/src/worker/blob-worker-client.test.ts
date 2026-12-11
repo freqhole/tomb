@@ -80,7 +80,7 @@ describe("getBlobWorker", () => {
 
   it("resolves once the worker signals ready via a message, without waiting out the timeout", async () => {
     const worker = new FakeWorker();
-    vi.stubGlobal("Worker", vi.fn(() => worker) as unknown as typeof Worker);
+    vi.stubGlobal("Worker", vi.fn(function () { return worker; }));
 
     const proxyPromise = getBlobWorker();
     worker.dispatchEvent(new MessageEvent("message", { data: "blob-worker-ready" }));
@@ -92,7 +92,7 @@ describe("getBlobWorker", () => {
     vi.useFakeTimers();
     const warnSpy = vi.spyOn(log, "warn");
     const worker = new FakeWorker();
-    vi.stubGlobal("Worker", vi.fn(() => worker) as unknown as typeof Worker);
+    vi.stubGlobal("Worker", vi.fn(function () { return worker; }));
 
     const proxyPromise = getBlobWorker();
     // a worker script that fails to load fires an `error` event, never a

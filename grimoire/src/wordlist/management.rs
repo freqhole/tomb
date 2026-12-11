@@ -121,19 +121,19 @@ pub fn generate_word_code(word_count: usize) -> GrimoireResponse<String> {
         );
     }
 
-    use rand::seq::SliceRandom;
-    use rand::Rng;
-    let mut rng = rand::thread_rng();
+    use rand::seq::IndexedRandom;
+    use rand::RngExt;
+    let mut rng = rand::rng();
 
     let selected_words: Vec<String> = (0..word_count)
         .map(|_| words.choose(&mut rng).unwrap().clone())
         .collect();
 
     // generate 4 random digits
-    let digits: String = (0..4).map(|_| rng.gen_range(0..10).to_string()).collect();
+    let digits: String = (0..4).map(|_| rng.random_range(0..10).to_string()).collect();
 
     // insert digits at a random position (0 to word_count inclusive)
-    let insert_pos = rng.gen_range(0..=word_count);
+    let insert_pos = rng.random_range(0..=word_count);
     let mut parts: Vec<String> = selected_words;
     parts.insert(insert_pos, digits);
 
@@ -146,10 +146,10 @@ pub fn generate_word_code(word_count: usize) -> GrimoireResponse<String> {
 /// pin UX) rather than the word-based codes normal user invites use.
 /// does not require the wordlist to be initialized.
 pub fn generate_numeric_code(digits: usize) -> String {
-    use rand::Rng;
-    let mut rng = rand::thread_rng();
+    use rand::RngExt;
+    let mut rng = rand::rng();
     (0..digits)
-        .map(|_| rng.gen_range(0..10).to_string())
+        .map(|_| rng.random_range(0..10).to_string())
         .collect()
 }
 

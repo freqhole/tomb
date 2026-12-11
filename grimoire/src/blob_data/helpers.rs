@@ -6,7 +6,7 @@ use crate::config::GrimoireConfig;
 use crate::error::{ErrorDetail, GrimoireError};
 use crate::media_blobz::{self, BlobType, CreateMediaBlobRequest};
 use crate::response::GrimoireResponse;
-use image::ImageOutputFormat;
+use image::ImageFormat;
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::Cursor;
@@ -586,7 +586,7 @@ pub fn artwork_needs_normalization(image_data: &[u8]) -> Result<bool, GrimoireEr
     if image_data.len() > MAX_ARTWORK_BYTES {
         return Ok(true);
     }
-    let (width, height) = image::io::Reader::new(Cursor::new(image_data))
+    let (width, height) = image::ImageReader::new(Cursor::new(image_data))
         .with_guessed_format()
         .map_err(|e| GrimoireError::ImageDecodeFailed {
             reason: e.to_string(),
@@ -639,7 +639,7 @@ pub fn convert_to_webp(image_data: &[u8]) -> Result<Vec<u8>, GrimoireError> {
     let mut webp_data = Vec::new();
     let mut cursor = Cursor::new(&mut webp_data);
 
-    img.write_to(&mut cursor, ImageOutputFormat::WebP)
+    img.write_to(&mut cursor, ImageFormat::WebP)
         .map_err(|e| GrimoireError::ImageDecodeFailed {
             reason: format!("failed to convert to webp: {}", e),
         })?;
@@ -660,7 +660,8 @@ pub fn convert_to_jpeg(image_data: &[u8]) -> Result<Vec<u8>, GrimoireError> {
 
     let mut jpeg_data = Vec::new();
     let mut cursor = Cursor::new(&mut jpeg_data);
-    img.write_to(&mut cursor, ImageOutputFormat::Jpeg(85))
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, 85)
+        .encode_image(&img)
         .map_err(|e| GrimoireError::ImageDecodeFailed {
             reason: format!("failed to convert to jpeg: {}", e),
         })?;

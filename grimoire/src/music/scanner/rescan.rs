@@ -20,7 +20,7 @@
 use crate::blobz::compute_blake3_hash;
 use crate::database;
 use crate::jobs::JobError;
-use lofty::{AudioFile, Probe};
+use lofty::{prelude::AudioFile, probe::Probe};
 use serde_json::Value;
 use std::path::Path;
 use tracing::{debug, info, warn};

@@ -21,6 +21,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 const musicGenres = [
   { value: "rock", label: "rock" },
@@ -52,7 +53,7 @@ export const Basic: Story = {
 };
 
 // with default value
-export const WithDefaultValue: Story = {
+export const WithDefaultValue: RenderStory = {
   render: () => (
     <div class="p-8 bg-[var(--color-bg-primary)]">
       <div class="max-w-md">
@@ -108,7 +109,7 @@ export const WithHint: Story = {
 };
 
 // with disabled options
-export const WithDisabledOptions: Story = {
+export const WithDisabledOptions: RenderStory = {
   render: () => (
     <div class="p-8 bg-[var(--color-bg-primary)]">
       <div class="max-w-md">
@@ -134,7 +135,7 @@ export const WithDisabledOptions: Story = {
 };
 
 // interactive example with state
-export const Interactive: Story = {
+export const Interactive: RenderStory = {
   render: () => {
     const [selectedGenre, setSelectedGenre] = createSignal("");
     const [sortBy, setSortBy] = createSignal("title");
@@ -187,7 +188,7 @@ export const Interactive: Story = {
 };
 
 // form validation example
-export const FormValidation: Story = {
+export const FormValidation: RenderStory = {
   render: () => {
     const [genre, setGenre] = createSignal("");
     const [submitted, setSubmitted] = createSignal(false);
@@ -241,7 +242,7 @@ export const FormValidation: Story = {
 };
 
 // all variants showcase
-export const AllVariants: Story = {
+export const AllVariants: RenderStory = {
   render: () => (
     <div class="p-8 bg-[var(--color-bg-primary)]">
       <div class="max-w-2xl space-y-6">

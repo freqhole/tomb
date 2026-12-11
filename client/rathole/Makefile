@@ -49,10 +49,8 @@ run:
 #   cargo install wasm-pack
 # output lives in client/rathole/pkg/
 #
-# `--weak-refs --reference-types` enable the modern wasm features
-# rustc emits today; without them wasm-pack's bundled wasm-opt
-# rejects the binary. (Cargo.toml also sets wasm-opt = false as
-# a belt-and-suspenders.)
+# `--weak-refs --reference-types` enable modern wasm-bindgen output.
+# Cargo.toml enables the matching Rust instructions in wasm-opt.
 # ----------------------------------------------------------------------
 check-web:
 	$(WASM_ENV) cargo check -p rathole --target wasm32-unknown-unknown --lib

@@ -146,12 +146,12 @@ pub async fn remove_source(pool: &SqlitePool, id: &str) -> GrimoireResult<()> {
         });
     }
     for table in ["songz", "videoz"] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {table} SET deleted_at=unixepoch() WHERE deleted_at IS NULL
              AND media_blob_id IN (SELECT m.blob_id FROM library_source_mediaz m WHERE m.source_id=?
                AND NOT EXISTS(SELECT 1 FROM library_source_mediaz other
                               WHERE other.blob_id=m.blob_id AND other.source_id!=?))"
-        ))
+        )))
         .bind(id)
         .bind(id)
         .execute(&mut *tx)
@@ -180,11 +180,11 @@ pub async fn remove_source(pool: &SqlitePool, id: &str) -> GrimoireResult<()> {
         ("video_seasonz", "season_id"),
         ("video_seriez", "series_id"),
     ] {
-        sqlx::query(&format!(
+        sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {table} SET deleted_at=unixepoch() WHERE deleted_at IS NULL
              AND id IN (SELECT v.{column} FROM videoz v JOIN library_source_mediaz m ON m.blob_id=v.media_blob_id WHERE m.source_id=?)
              AND NOT EXISTS(SELECT 1 FROM videoz v WHERE v.{column}={table}.id AND v.deleted_at IS NULL)"
-        )).bind(id).execute(&mut *tx).await?;
+        ))).bind(id).execute(&mut *tx).await?;
     }
     let roots: Vec<String> =
         sqlx::query_scalar("SELECT path FROM library_source_pathz WHERE source_id=?")

@@ -33,7 +33,6 @@ export default defineConfig({
 		}),
 		starlight({
 			title: 'freqhole',
-			tagline: 'self-hosted music + video library && web, android, and desktop clientz that can talk http or p2p',
 			customCss: ['./src/styles/custom.css'],
 			head: [
 				{ tag: 'link', attrs: { rel: 'icon', href: '/favicon.ico', sizes: 'any' } },

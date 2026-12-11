@@ -10,7 +10,7 @@ use crate::ratcore::app::PendingRemoteEntry;
 
 /// generate a new id using ulid (time-sortable, url-safe).
 fn new_id() -> String {
-    ulid::Ulid::new().to_string()
+    ulid::Ulid::generate().to_string()
 }
 
 /// current unix time in milliseconds.

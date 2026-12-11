@@ -83,7 +83,7 @@ impl MpvPlayer {
     pub async fn spawn(action_tx: mpsc::UnboundedSender<AppAction>) -> Result<Rc<Self>, String> {
         let mpv_path = grimoire::config::get_config().media.mpv_path.clone();
         let socket_path =
-            std::env::temp_dir().join(format!("rathole-mpv-audio-{}.sock", ulid::Ulid::new()));
+            std::env::temp_dir().join(format!("rathole-mpv-audio-{}.sock", ulid::Ulid::generate()));
 
         tracing::info!(target: "player", %mpv_path, socket = %socket_path.display(), "spawning mpv (audio)");
 

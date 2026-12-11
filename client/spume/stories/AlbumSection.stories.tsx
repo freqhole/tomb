@@ -1,6 +1,7 @@
 // storybook story for AlbumSection component
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { AlbumSection } from "../src/components/albums/AlbumSection";
+import { generateBulkSongs } from "./mockData";
 
 const meta = {
   title: "Components/Albums/AlbumSection",
@@ -16,81 +17,82 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const [songFixture] = generateBulkSongs(1);
 const mockSongs = [
   {
     id: "1",
     title: "speak to me",
-    trackNumber: 1,
-    discNumber: 1,
-    duration: 90,
+    track_number: 1,
+    disc_number: 1,
+    duration_seconds: 90,
   },
   {
     id: "2",
     title: "breathe (in the air)",
-    trackNumber: 2,
-    discNumber: 1,
-    duration: 163,
+    track_number: 2,
+    disc_number: 1,
+    duration_seconds: 163,
   },
   {
     id: "3",
     title: "on the run",
-    trackNumber: 3,
-    discNumber: 1,
-    duration: 216,
+    track_number: 3,
+    disc_number: 1,
+    duration_seconds: 216,
   },
   {
     id: "4",
     title: "time",
-    trackNumber: 4,
-    discNumber: 1,
-    duration: 413,
+    track_number: 4,
+    disc_number: 1,
+    duration_seconds: 413,
   },
   {
     id: "5",
     title: "the great gig in the sky",
-    trackNumber: 5,
-    discNumber: 1,
-    duration: 284,
+    track_number: 5,
+    disc_number: 1,
+    duration_seconds: 284,
   },
-];
+].map((song) => ({ ...songFixture, ...song, sha256: song.id }));
 
 const multiDiscSongs = [
   {
     id: "1",
     title: "shine on you crazy diamond (parts i-v)",
-    trackNumber: 1,
-    discNumber: 1,
-    duration: 810,
+    track_number: 1,
+    disc_number: 1,
+    duration_seconds: 810,
   },
   {
     id: "2",
     title: "welcome to the machine",
-    trackNumber: 2,
-    discNumber: 1,
-    duration: 456,
+    track_number: 2,
+    disc_number: 1,
+    duration_seconds: 456,
   },
   {
     id: "3",
     title: "have a cigar",
-    trackNumber: 3,
-    discNumber: 1,
-    duration: 312,
+    track_number: 3,
+    disc_number: 1,
+    duration_seconds: 312,
   },
   {
     id: "4",
     title: "wish you were here",
-    trackNumber: 1,
-    discNumber: 2,
-    duration: 334,
+    track_number: 1,
+    disc_number: 2,
+    duration_seconds: 334,
   },
   {
     id: "5",
     title: "shine on you crazy diamond (parts vi-ix)",
-    trackNumber: 2,
-    discNumber: 2,
-    duration: 750,
+    track_number: 2,
+    disc_number: 2,
+    duration_seconds: 750,
   },
-];
+].map((song) => ({ ...songFixture, ...song, sha256: song.id }));
 
 export const Default: Story = {
   args: {
@@ -135,11 +137,9 @@ export const SingleSong: Story = {
     year: 2024,
     songs: [
       {
-        id: "1",
+        ...mockSongs[0],
         title: "the only song",
-        trackNumber: 1,
-        discNumber: 1,
-        duration: 245,
+        duration_seconds: 245,
       },
     ],
   },

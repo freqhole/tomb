@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { BlobServer, serveBlobRequest } from "./serve.js";
 import type { BlobCapableNode } from "./types.js";
 
@@ -11,8 +11,8 @@ afterEach(() => {
 });
 
 function makeNode(): BlobCapableNode & {
-  import_blob: ReturnType<typeof vi.fn>;
-  release_blob: ReturnType<typeof vi.fn>;
+  import_blob: Mock<NonNullable<BlobCapableNode["import_blob"]>>;
+  release_blob: Mock<NonNullable<BlobCapableNode["release_blob"]>>;
 } {
   let counter = 0;
   return {

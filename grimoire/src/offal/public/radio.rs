@@ -407,7 +407,7 @@ fn build_discovery_thumb(art: &crate::radio::messages::ArtData) -> Option<(Strin
         &rgb,
         rgb.width(),
         rgb.height(),
-        image::ColorType::Rgb8,
+        image::ExtendedColorType::Rgb8,
     )
     .ok()?;
     let b64 = B64.encode(&buf);

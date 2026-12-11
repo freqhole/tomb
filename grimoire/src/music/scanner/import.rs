@@ -16,7 +16,12 @@ use crate::jobs::JobError;
 use crate::music::crud::{
     add_entity_url, add_song, extract_url_domain_label, extract_urls_from_text, ImportSongRequest,
 };
-use lofty::{AudioFile, FileType, ItemValue, Probe, TaggedFileExt};
+use lofty::{
+    file::FileType,
+    prelude::{AudioFile, TaggedFileExt},
+    probe::Probe,
+    tag::ItemValue,
+};
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
@@ -231,7 +236,7 @@ pub async fn extract_and_import(
 
 /// Extract and merge metadata from tags and filename
 fn extract_metadata(
-    tagged_file: &lofty::TaggedFile,
+    tagged_file: &lofty::file::TaggedFile,
     file_path: &Path,
     original_filename: Option<&str>,
 ) -> ExtractedMetadata {
@@ -585,7 +590,7 @@ fn extract_folder_name_if_useful(file_path: &Path) -> Option<String> {
 }
 
 /// extract file properties like bitrate, sample rate, channels, format
-fn extract_file_properties(tagged_file: &lofty::TaggedFile) -> HashMap<String, serde_json::Value> {
+fn extract_file_properties(tagged_file: &lofty::file::TaggedFile) -> HashMap<String, serde_json::Value> {
     let mut props = HashMap::new();
     let properties = tagged_file.properties();
 
@@ -809,7 +814,7 @@ fn get_ffprobe_properties(file_path: &Path) -> Option<FfprobeProperties> {
     })
 }
 /// extract all non-empty tags from the tagged file
-fn extract_all_tags(tagged_file: &lofty::TaggedFile) -> HashMap<String, String> {
+fn extract_all_tags(tagged_file: &lofty::file::TaggedFile) -> HashMap<String, String> {
     let mut tags = HashMap::new();
 
     if let Some(tag) = tagged_file.primary_tag() {

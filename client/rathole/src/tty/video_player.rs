@@ -88,7 +88,7 @@ impl MpvPlayer {
         video_output: &str,
     ) -> Result<Rc<Self>, String> {
         let socket_path =
-            std::env::temp_dir().join(format!("rathole-mpv-{}.sock", ulid::Ulid::new()));
+            std::env::temp_dir().join(format!("rathole-mpv-{}.sock", ulid::Ulid::generate()));
 
         let mpv_path = grimoire::config::get_config().media.mpv_path.clone();
         tracing::info!(target: "video_player", %video_output, %mpv_path, socket = %socket_path.display(), "spawning mpv");

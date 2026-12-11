@@ -10,7 +10,7 @@ const meta = {
 } satisfies Meta<typeof TagFilterPicker>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 /**
  * interactive tag filter picker with include/exclude functionality

@@ -4,9 +4,9 @@ import { pickImageAsDataUrl, resizeImageToDataUrl } from "./image-utils.js";
 
 // happy-dom provides `document` and the File/Blob constructors, but not canvas
 // rasterization (OffscreenCanvas, createImageBitmap) - no environment does that
-// without native bindings. these fakes stand in for the browser's actual image
+// without canvas bindings. these fakes stand in for the browser's actual image
 // decode/encode pipeline so the surrounding sizing/cropping/error-handling logic
-// gets real coverage without a native canvas dependency.
+// gets real coverage without an extra canvas dependency.
 
 class FakeImageBitmap {
   constructor(
@@ -51,6 +51,7 @@ function installCanvasFakes(bitmapSize: { width: number; height: number }): void
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   FakeOffscreenCanvas.instances = [];
 });

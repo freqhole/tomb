@@ -6,6 +6,7 @@ const meta = {
   title: "Components/Feedback/Comet Border Ring",
   component: CometBorderRing,
   tags: ["autodocs"],
+  args: { children: null },
   argTypes: {
     active: {
       control: "boolean",

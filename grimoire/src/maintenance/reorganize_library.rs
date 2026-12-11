@@ -578,7 +578,13 @@ async fn embed_song_tags(
     album: &str,
     album_id: Option<String>,
 ) -> Result<bool, String> {
-    use lofty::{Accessor, Probe, Tag, TagExt, TaggedFileExt};
+    use lofty::{
+        config::WriteOptions,
+        picture::{MimeType, Picture, PictureType},
+        prelude::{Accessor, TagExt, TaggedFileExt},
+        probe::Probe,
+        tag::Tag,
+    };
 
     let mut tagged_file = match Probe::open(path).and_then(|p| p.read()) {
         Ok(f) => f,
@@ -611,17 +617,17 @@ async fn embed_song_tags(
     if tag.pictures().is_empty() {
         if let Some(album_id) = album_id {
             if let Some(jpeg) = fetch_album_art_jpeg(&album_id).await {
-                tag.push_picture(lofty::Picture::new_unchecked(
-                    lofty::PictureType::CoverFront,
-                    Some(lofty::MimeType::Jpeg),
-                    None,
-                    jpeg,
-                ));
+                tag.push_picture(
+                    Picture::unchecked(jpeg)
+                        .pic_type(PictureType::CoverFront)
+                        .mime_type(MimeType::Jpeg)
+                        .build(),
+                );
             }
         }
     }
 
-    Ok(tag.save_to_path(path).is_ok())
+    Ok(tag.save_to_path(path, WriteOptions::default()).is_ok())
 }
 
 async fn fetch_album_art_jpeg(album_id: &str) -> Option<Vec<u8>> {

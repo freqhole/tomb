@@ -320,20 +320,20 @@ async fn get_combined_feed_from_pool(
     }
 
     // user filter
-    if let Some(uid) = user_id {
-        sql.push_str(&format!(" AND fe.created_by_user_id = '{}'", uid));
+    if user_id.is_some() {
+        sql.push_str(" AND fe.created_by_user_id = ?");
     }
 
-    sql.push_str(" ORDER BY fe.updated_at DESC");
-    sql.push_str(&format!(" LIMIT {} OFFSET {}", limit, offset));
+    sql.push_str(" ORDER BY fe.updated_at DESC LIMIT ? OFFSET ?");
 
     tracing::debug!("feed query SQL: {}", sql);
 
-    let rows = match sqlx::query_as::<_, RawFeedRow>(&sql)
-        .bind(viewer_id)
-        .fetch_all(pool)
-        .await
-    {
+    let mut query =
+        sqlx::query_as::<_, RawFeedRow>(sqlx::AssertSqlSafe(sql.as_str())).bind(viewer_id);
+    if let Some(uid) = user_id {
+        query = query.bind(uid);
+    }
+    let rows = match query.bind(limit).bind(offset).fetch_all(pool).await {
         Ok(r) => r,
         Err(e) => {
             tracing::error!("feed query error: {:?}", e);
@@ -557,6 +557,18 @@ mod tests {
         let music = items.iter().find(|item| item.id == "music").unwrap();
         assert_eq!(music.video_content_type, None);
         assert_eq!(music.series_id, None);
+
+        sqlx::query("UPDATE feed_eventz SET created_by_user_id = ? WHERE id = 'music'")
+            .bind("listener's-id")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (user_id, expected_count) in [("listener's-id", 1), ("missing' OR 1=1 --", 0)] {
+            let response =
+                get_combined_feed_from_pool(&pool, 20, 0, None, Some(user_id), None).await;
+            assert!(response.success, "{response:?}");
+            assert_eq!(response.data.unwrap().0.len(), expected_count);
+        }
         pool.close().await;
     }
 

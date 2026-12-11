@@ -15,6 +15,9 @@ ifneq (,$(wildcard .env))
     export
 endif
 
+# make keeps dotenv quotes; codesign needs the certificate name without them.
+APPLE_SIGNING_IDENTITY := $(subst ",,$(APPLE_SIGNING_IDENTITY))
+
 # default DATABASE_URL if not set in .env
 DATABASE_URL ?= sqlite:data/grimoire.db
 

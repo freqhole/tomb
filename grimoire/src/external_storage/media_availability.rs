@@ -1430,7 +1430,7 @@ mod tests {
                 ("playlist", "library_offline_playlist_view"),
             ] {
                 let sql = format!("SELECT entity_id FROM {view} ORDER BY entity_id");
-                let ids = sqlx::query_scalar::<_, String>(&sql)
+                let ids = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(sql))
                     .fetch_all(&pool)
                     .await
                     .unwrap();
@@ -1444,8 +1444,8 @@ mod tests {
                     "{state}: {entity}"
                 );
 
-                let plan = sqlx::query(&format!(
-                    "EXPLAIN QUERY PLAN SELECT EXISTS (SELECT 1 FROM {view} WHERE entity_id = 'offline1')"))
+                let plan = sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "EXPLAIN QUERY PLAN SELECT EXISTS (SELECT 1 FROM {view} WHERE entity_id = 'offline1')")))
                     .fetch_all(&pool).await.unwrap();
                 use sqlx::Row;
                 for row in plan {

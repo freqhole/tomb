@@ -196,9 +196,9 @@ pub async fn pick_random_video() -> GrimoireResult<RadioTrack> {
     let mut video_ids = stations::repository::all_playable_video_ids(&pool).await?;
     retain_available_candidates(&pool, &mut Vec::new(), &mut video_ids).await?;
     let id = {
-        use rand::seq::SliceRandom;
+        use rand::seq::IndexedRandom;
         video_ids
-            .choose(&mut rand::thread_rng())
+            .choose(&mut rand::rng())
             .cloned()
             .ok_or_else(|| GrimoireError::ProcessingFailed {
                 message: "radio: no playable videos in library".to_string(),
@@ -486,7 +486,7 @@ async fn pick_for_station_after_with_options(
     // pick one at random (across both domains) + fetch its full metadata.
     // scope rng so its !Send ThreadRng is dropped before the await below.
     let chosen = {
-        use rand::seq::SliceRandom;
+        use rand::seq::IndexedRandom;
         let pool: Vec<(RadioItemKind, String)> = song_candidates
             .into_iter()
             .map(|id| (RadioItemKind::Song, id))
@@ -496,7 +496,7 @@ async fn pick_for_station_after_with_options(
                     .map(|id| (RadioItemKind::Video, id)),
             )
             .collect();
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         pool.choose(&mut rng)
             .ok_or_else(|| GrimoireError::ProcessingFailed {
                 message: format!("radio: station {station_id} resolved 0 candidates"),
@@ -600,8 +600,8 @@ async fn pick_album_mode(
     );
 
     let chosen_album = {
-        use rand::seq::SliceRandom;
-        let mut rng = rand::thread_rng();
+        use rand::seq::IndexedRandom;
+        let mut rng = rand::rng();
         album_keys
             .choose(&mut rng)
             .ok_or_else(|| GrimoireError::ProcessingFailed {
@@ -699,8 +699,8 @@ async fn pick_series_mode(
     );
 
     let chosen_series = {
-        use rand::seq::SliceRandom;
-        let mut rng = rand::thread_rng();
+        use rand::seq::IndexedRandom;
+        let mut rng = rand::rng();
         series_keys
             .choose(&mut rng)
             .ok_or_else(|| GrimoireError::ProcessingFailed {

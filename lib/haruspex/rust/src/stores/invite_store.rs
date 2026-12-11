@@ -19,7 +19,7 @@
 //! whatever code string it's given, it never generates one itself.
 
 use async_trait::async_trait;
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -153,11 +153,11 @@ pub trait InviteStore: Send + Sync {
 /// docs), so a fixed alphabet stands in for it.
 pub fn generate_invite_code() -> String {
     const ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     (0..4)
         .map(|_| {
             (0..4)
-                .map(|_| ALPHABET[rng.gen_range(0..ALPHABET.len())] as char)
+                .map(|_| ALPHABET[rng.random_range(0..ALPHABET.len())] as char)
                 .collect::<String>()
         })
         .collect::<Vec<_>>()

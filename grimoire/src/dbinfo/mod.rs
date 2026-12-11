@@ -53,7 +53,7 @@ pub async fn test_database() -> GrimoireResult<DatabaseTestResponse> {
 
     let mut tables = Vec::new();
     for table in table_names {
-        let count_result = sqlx::query(&format!("SELECT COUNT(*) as count FROM {}", table))
+        let count_result = sqlx::query(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) as count FROM {}", table)))
             .fetch_one(&pool)
             .await;
 

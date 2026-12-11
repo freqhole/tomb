@@ -32,13 +32,13 @@ async-trait = "0.1"
 # device attestation verification: an iroh node id IS an ed25519 public key
 # (hex-encoded), so verifying a signature chain link needs nothing beyond
 # the node id strings themselves.
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 hex = "0.4"
 # invite-code + api-key generation (see stores::invite_store and
 # identity::api_key).
-rand = "0.8"
+rand = { workspace = true }
 # the webauthn ceremony module (feature-gated, see below).
-webauthn-rs = { version = "0.5.1", features = [
+webauthn-rs = { version = "0.6", features = [
     "danger-allow-state-serialisation",
     "conditional-ui",
 ], optional = true }
@@ -82,7 +82,7 @@ n0-future = { version = "0.3", optional = true }
 # instance-name codec, matching `iroh-mdns-address-lookup`'s own (see
 # `wire.rs`).
 [target.'cfg(target_os = "android")'.dependencies]
-jni = { version = "0.21", optional = true }
+jni = { version = "0.22", optional = true }
 ndk-context = { version = "0.1", optional = true }
 n0-future = { version = "0.3", optional = true }
 tokio-stream = { version = "0.1", optional = true }

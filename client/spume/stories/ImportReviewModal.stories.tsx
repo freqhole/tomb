@@ -19,7 +19,7 @@ const meta = {
 } satisfies Meta<typeof ImportReviewModal>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // -------------------------------------------------------------------------
 // shared mock data

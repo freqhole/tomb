@@ -27,7 +27,7 @@ const meta = {
 } satisfies Meta<typeof MusicBrainzPanel>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // -------------------------------------------------------------------------
 // mock song shape - the panel only uses id, title, duration_seconds,

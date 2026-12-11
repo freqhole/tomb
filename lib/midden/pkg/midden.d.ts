@@ -85,7 +85,7 @@ export class BiStream {
      * this matches the `LengthDelimitedCodec` framing used by the
      * iroh-automerge-repo example.
      */
-    write_message(data: Uint8Array): Promise<void>;
+    write_message(data: Uint8Array | number[]): Promise<void>;
     /**
      * write raw bytes without a length prefix, then finish the send stream.
      *
@@ -101,7 +101,7 @@ export class BiStream {
      * torn down with the connection. matters most for large payloads
      * (e.g. base64-encoded blob bodies in `api_response`).
      */
-    write_raw_and_finish(data: Uint8Array): Promise<void>;
+    write_raw_and_finish(data: Uint8Array | number[]): Promise<void>;
 }
 
 /**
@@ -123,7 +123,7 @@ export class Blake3Hasher {
     /**
      * absorb the next chunk of data.
      */
-    update(chunk: Uint8Array): void;
+    update(chunk: Uint8Array | number[]): void;
 }
 
 /**
@@ -190,7 +190,7 @@ export class ImportSession {
      * queue the next chunk. resolves once the chunk has been accepted by
      * the import stream (bounded channel — this is the backpressure point).
      */
-    push(chunk: Uint8Array): Promise<void>;
+    push(chunk: Uint8Array | number[]): Promise<void>;
 }
 
 export class IntoUnderlyingByteSource {
@@ -299,7 +299,7 @@ export class MiddenNode {
      * `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
      * (defaults to 10s when omitted/undefined).
      */
-    static create_from_key(key_bytes: Uint8Array, connect_timeout_ms?: number | null): Promise<MiddenNode>;
+    static create_from_key(key_bytes: Uint8Array | number[], connect_timeout_ms?: number | null): Promise<MiddenNode>;
     /**
      * create a node from existing secret key with additional ALPN protocols.
      *
@@ -311,7 +311,7 @@ export class MiddenNode {
      * `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
      * (defaults to 10s when omitted/undefined).
      */
-    static create_with_alpns(key_bytes: Uint8Array, extra_alpns: Array<any>, connect_timeout_ms?: number | null): Promise<MiddenNode>;
+    static create_with_alpns(key_bytes: Uint8Array | number[], extra_alpns: Array<any>, connect_timeout_ms?: number | null): Promise<MiddenNode>;
     /**
      * create a node from an options bag. this is the single canonical
      * constructor — `create`/`create_from_key`/`create_with_alpns` below
@@ -478,14 +478,14 @@ export class MiddenNode {
      * bao stream directly into the store, then creates a global TempTag via
      * `Tags::temp_tag` to prevent GC.
      */
-    import_bao(blake3_hash: string, bao_data: Uint8Array): Promise<string>;
+    import_bao(blake3_hash: string, bao_data: Uint8Array | number[]): Promise<string>;
     /**
      * import raw bytes into the iroh-blobs store, returning the blake3 hash.
      * this makes the blob available for verified download by peers.
      * the blob stays in the store as long as its TempTag is held in active_tags.
      * call release_blob() to allow GC.
      */
-    import_blob(data: Uint8Array): Promise<string>;
+    import_blob(data: Uint8Array | number[]): Promise<string>;
     /**
      * import raw bytes into the iroh-blobs store, returning both the blake3 hash
      * AND the bao-encoded bytes. the bao bytes can be cached in OPFS and later
@@ -493,7 +493,7 @@ export class MiddenNode {
      *
      * returns a JS object: `{ hash: string, bao: Uint8Array }`
      */
-    import_blob_and_export_bao(data: Uint8Array): Promise<any>;
+    import_blob_and_export_bao(data: Uint8Array | number[]): Promise<any>;
     /**
      * get our full endpoint address as JSON (node_id + relay url + any direct addrs).
      *
@@ -688,7 +688,7 @@ export class RadioHandle {
  * compute the blake3 hash of the given bytes and return as a hex string.
  * this runs entirely in the browser — no network call needed.
  */
-export function hash_blake3(data: Uint8Array): string;
+export function hash_blake3(data: Uint8Array | number[]): string;
 
 /**
  * opfs store selftest — runs the full import/export round trip against

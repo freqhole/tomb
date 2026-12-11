@@ -15,7 +15,7 @@ const meta = {
 } satisfies Meta<typeof AlphabetNav>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // use shared mock data
 interface MockArtist {

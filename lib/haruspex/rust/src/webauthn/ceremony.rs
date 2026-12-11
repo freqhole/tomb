@@ -208,7 +208,7 @@ impl<'a> WebauthnCeremony<'a> {
             .add_credential(Credential {
                 id: String::new(),
                 identity_id,
-                credential_id: passkey.cred_id().as_ref().to_vec(),
+                credential_id: passkey.cred_id().to_vec(),
                 credential_data,
                 name: None,
                 created_at: now,
@@ -342,7 +342,9 @@ impl<'a> WebauthnCeremony<'a> {
                 .ok_or(WebauthnError::AuthenticationFailed)?;
             let identity_id = stored.identity_id;
 
-            let passkeys = self.stored_passkeys(identity_id).await?;
+            let passkey: Passkey = serde_json::from_value(stored.credential_data).map_err(|e| {
+                WebauthnError::Ceremony(format!("failed to deserialize passkey: {e}"))
+            })?;
             let disc_state: DiscoverableAuthentication =
                 serde_json::from_str(&challenge.challenge_json).map_err(|e| {
                     WebauthnError::Ceremony(format!("failed to deserialize challenge: {e}"))
@@ -350,7 +352,7 @@ impl<'a> WebauthnCeremony<'a> {
 
             let auth_result = self
                 .rp()
-                .finish_discoverable_authentication(origin, &auth_credential, disc_state, &passkeys)
+                .finish_discoverable_authentication(origin, &auth_credential, disc_state, &passkey)
                 .map_err(WebauthnError::Ceremony)?;
 
             self.credentials

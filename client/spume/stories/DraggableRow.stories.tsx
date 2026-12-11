@@ -33,7 +33,7 @@ const meta = {
 } satisfies Meta<typeof DraggableRow>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // interactive playlist with drag and drop
 export const Interactive: Story = {

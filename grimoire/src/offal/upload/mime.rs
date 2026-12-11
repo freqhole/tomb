@@ -322,7 +322,7 @@ mod tests {
     async fn image_validation_rejects_truncated_and_mismatched_rasters() {
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(2, 2)
-            .write_to(&mut png, image::ImageOutputFormat::Png)
+            .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
         let png = png.into_inner();
         assert_eq!(
@@ -352,7 +352,7 @@ mod tests {
     async fn image_upload_normalizes_oversized_artwork() {
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(2, 2)
-            .write_to(&mut png, image::ImageOutputFormat::Png)
+            .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
         let mut bytes = png.into_inner();
         bytes.resize(crate::blob_data::MAX_ARTWORK_BYTES + 1, 0);
@@ -367,7 +367,7 @@ mod tests {
     async fn image_upload_normalizes_over_4k_even_when_small() {
         let mut png = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(4097, 1)
-            .write_to(&mut png, image::ImageOutputFormat::Png)
+            .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
         let (bytes, mime) = normalize_image_upload(png.into_inner(), "image/png")
             .await

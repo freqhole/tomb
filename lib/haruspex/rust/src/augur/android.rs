@@ -32,9 +32,10 @@ use iroh::address_lookup::{
     Error as LookupError, Item as LookupItem,
 };
 use iroh::{Endpoint, EndpointId};
-use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::objects::{JClass, JObject, JString, JValue};
+use jni::refs::{Cast, Global};
 use jni::sys::jint;
-use jni::{JNIEnv, JavaVM};
+use jni::{jni_sig, jni_str, Env, EnvUnowned, JavaVM};
 use n0_future::boxed::BoxStream;
 use n0_future::StreamExt;
 use std::sync::OnceLock;
@@ -127,46 +128,35 @@ pub async fn subscribe(local_node_id: EndpointId) -> BoxStream<DiscoveredPeer> {
 // ----------------------------------------------------------------------
 
 /// attaches the current thread to the jvm (if not already attached) and
-/// runs `f` with the live `JNIEnv` + this process's `Context` jobject.
-/// `None` if no android context has been initialized yet (shouldn't
-/// normally happen once the app is actually running, but this is called
-/// from arbitrary iroh-internal tasks, not just app startup code).
-fn with_jni<R>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<R>) -> Option<R> {
+/// runs `f` with the live `Env` + this process's `Context` jobject.
+/// returns `None` if attaching or calling into Java fails.
+fn with_jni<R>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<R>) -> Option<R> {
     let ctx = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) }.ok()?;
-    let mut env = vm.attach_current_thread().ok()?;
-    let context = unsafe { JObject::from_raw(ctx.context() as jni::sys::jobject) };
-    match f(&mut env, &context) {
+    let vm = unsafe { JavaVM::from_raw(ctx.vm().cast()) };
+    let result = vm.attach_current_thread_for_scope(|env| {
+        let raw_context = ctx.context() as jni::sys::jobject;
+        // ndk-context owns this global reference; borrow it without taking ownership.
+        let context = unsafe { Cast::<JObject>::from_raw_unchecked(&raw_context) };
+        f(env, &context)
+    });
+    match result {
         Ok(value) => Some(value),
         Err(err) => {
             tracing::warn!("augur: android jni call failed: {err}");
-            // a JavaException leaves the thread with a pending exception.
-            // clear it before detaching or making another JNI call.
-            match env.exception_check() {
-                Ok(true) => {
-                    if let Err(clear_err) = env.exception_clear() {
-                        tracing::warn!("augur: failed to clear android jni exception: {clear_err}");
-                    }
-                }
-                Ok(false) => {}
-                Err(check_err) => {
-                    tracing::warn!("augur: failed to check android jni exception: {check_err}");
-                }
-            }
             None
         }
     }
 }
 
 /// the app's real `ClassLoader` (not the bootstrap one) - resolved once,
-/// lazily, and cached as a `GlobalRef` since it's a plain java object
+/// lazily, and cached as a `Global` since it's a plain java object
 /// reference, safe to reuse from any later-attached thread regardless of
 /// which thread first resolved it.
-static CLASS_LOADER: OnceLock<GlobalRef> = OnceLock::new();
+static CLASS_LOADER: OnceLock<Global<JObject<'static>>> = OnceLock::new();
 
 /// resolves [`BRIDGE_CLASS`] correctly from ANY thread - not just one the
 /// app's own classloader is already associated with (the main/activity
-/// thread). plain `JNIEnv::find_class` only works reliably there: a
+/// thread). plain `Env::find_class` only works reliably there: a
 /// background thread freshly attached via `attach_current_thread()`
 /// (exactly what [`with_jni`] does, since every caller in this file runs
 /// on a tokio worker thread, not the activity thread) has no app
@@ -183,20 +173,25 @@ static CLASS_LOADER: OnceLock<GlobalRef> = OnceLock::new();
 /// which thread asks for it), cache it, and call its own `loadClass()`
 /// method explicitly instead of `find_class()`.
 fn bridge_class<'local>(
-    env: &mut JNIEnv<'local>,
+    env: &mut Env<'local>,
     context: &JObject,
 ) -> jni::errors::Result<JClass<'local>> {
     let class_loader = if let Some(cached) = CLASS_LOADER.get() {
-        cached.clone()
+        cached
     } else {
         let class_obj = env
-            .call_method(context, "getClass", "()Ljava/lang/Class;", &[])?
+            .call_method(
+                context,
+                jni_str!("getClass"),
+                jni_sig!("()Ljava/lang/Class;"),
+                &[],
+            )?
             .l()?;
         let loader_obj = env
             .call_method(
                 &class_obj,
-                "getClassLoader",
-                "()Ljava/lang/ClassLoader;",
+                jni_str!("getClassLoader"),
+                jni_sig!("()Ljava/lang/ClassLoader;"),
                 &[],
             )?
             .l()?;
@@ -204,19 +199,19 @@ fn bridge_class<'local>(
         // another thread may have raced us here and already set it -
         // either value is the same real app classloader, so whichever
         // one "wins" doesn't matter.
-        let _ = CLASS_LOADER.set(global.clone());
-        global
+        let _ = CLASS_LOADER.set(global);
+        CLASS_LOADER.get().expect("class loader initialized above")
     };
     let name = env.new_string(BRIDGE_CLASS.replace('/', "."))?;
     let class_obj = env
         .call_method(
-            &class_loader,
-            "loadClass",
-            "(Ljava/lang/String;)Ljava/lang/Class;",
+            class_loader,
+            jni_str!("loadClass"),
+            jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
             &[JValue::Object(&name)],
         )?
         .l()?;
-    Ok(JClass::from(class_obj))
+    env.cast_local::<JClass>(class_obj)
 }
 
 /// unused while `publish()` is a deliberate no-op - see its doc comment.
@@ -238,8 +233,8 @@ fn start_advertising(instance_name: &str, port: u16, user_data: &str, relay_url:
         let relay_url = env.new_string(relay_url)?;
         env.call_static_method(
             class,
-            "startAdvertising",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)V",
+            jni_str!("startAdvertising"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/String;)V"),
             &[
                 JValue::Object(context),
                 JValue::Object(&instance_name),
@@ -266,8 +261,8 @@ fn start_discovery() {
         let service_type = env.new_string(SERVICE_TYPE)?;
         env.call_static_method(
             class,
-            "startDiscovery",
-            "(Landroid/content/Context;Ljava/lang/String;)V",
+            jni_str!("startDiscovery"),
+            jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
             &[JValue::Object(context), JValue::Object(&service_type)],
         )?;
         Ok(())
@@ -284,7 +279,7 @@ fn stop_discovery() {
     tracing::info!("augur: android stopping mdns discovery");
     with_jni(|env, context| {
         let class = bridge_class(env, context)?;
-        env.call_static_method(class, "stopDiscovery", "()V", &[])?;
+        env.call_static_method(class, jni_str!("stopDiscovery"), jni_sig!("()V"), &[])?;
         Ok(())
     });
 }
@@ -301,11 +296,11 @@ fn stop_discovery() {
 ///
 /// # safety
 /// called by the jvm with whatever arguments `NsdBridge` passes - safe as
-/// long as that's the only caller (true for a `private` native method).
+/// long as that's the only caller (the method is private).
 #[allow(non_snake_case)]
 #[no_mangle]
 pub extern "system" fn Java_net_freqhole_augur_NsdBridge_nativeOnResolved(
-    mut env: JNIEnv,
+    mut env: EnvUnowned,
     _class: JClass,
     instance_name: JString,
     host: JString,
@@ -313,29 +308,24 @@ pub extern "system" fn Java_net_freqhole_augur_NsdBridge_nativeOnResolved(
     user_data: JString,
     relay_url: JString,
 ) {
-    let decoded = (|| -> jni::errors::Result<(String, String, String, String)> {
-        Ok((
-            env.get_string(&instance_name)?.into(),
-            env.get_string(&host)?.into(),
-            env.get_string(&user_data)?.into(),
-            env.get_string(&relay_url)?.into(),
-        ))
-    })();
-    match decoded {
-        Ok((instance_name, host, user_data, relay_url)) => {
-            // ports are always in `0..=65535`; `NsdServiceInfo.port` is a
-            // plain non-negative java int in that same range in practice.
-            wire::deliver_resolved(
-                PROVENANCE,
-                &instance_name,
-                &host,
-                port as u16,
-                &user_data,
-                &relay_url,
-            );
-        }
-        Err(err) => tracing::warn!("augur: failed to decode resolved android mdns peer: {err}"),
-    }
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let instance_name = instance_name.try_to_string(env)?;
+        let host = host.try_to_string(env)?;
+        let user_data = user_data.try_to_string(env)?;
+        let relay_url = relay_url.try_to_string(env)?;
+        // ports are always in `0..=65535`; `NsdServiceInfo.port` is a
+        // plain non-negative java int in that same range in practice.
+        wire::deliver_resolved(
+            PROVENANCE,
+            &instance_name,
+            &host,
+            port as u16,
+            &user_data,
+            &relay_url,
+        );
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }
 
 /// called by `NsdBridge` once a previously-resolved instance disappears,
@@ -349,13 +339,15 @@ pub extern "system" fn Java_net_freqhole_augur_NsdBridge_nativeOnResolved(
 #[allow(non_snake_case)]
 #[no_mangle]
 pub extern "system" fn Java_net_freqhole_augur_NsdBridge_nativeOnLost(
-    mut env: JNIEnv,
+    mut env: EnvUnowned,
     _class: JClass,
     instance_name: JString,
 ) {
-    if let Ok(instance_name) = env.get_string(&instance_name) {
-        let instance_name: String = instance_name.into();
+    env.with_env(|env| -> jni::errors::Result<()> {
+        let instance_name = instance_name.try_to_string(env)?;
         tracing::debug!(instance_name, "augur: android mdns peer lost");
         wire::deliver_lost(&instance_name);
-    }
+        Ok(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
 }

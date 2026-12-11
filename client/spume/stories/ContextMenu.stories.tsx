@@ -17,7 +17,7 @@ const meta = {
 } satisfies Meta<typeof ContextMenu>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 const viewportActions: MenuAction[] = Array.from({ length: 18 }, (_, index) => ({
   label: `action ${index + 1}: stream on "a station with a very long name ${"unbroken".repeat(12)}"`,

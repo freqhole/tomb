@@ -29,7 +29,7 @@ const meta = {
 } satisfies Meta<typeof FavoriteHeart>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // basic interactive example
 export const Default: Story = {

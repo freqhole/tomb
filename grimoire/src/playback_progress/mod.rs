@@ -22,7 +22,7 @@
 //! (video/song); the two aggregate types have no single blake3 and
 //! always leave it `None`.
 
-use sea_query::{Expr, Iden, Order, Query, SqliteQueryBuilder};
+use sea_query::{Expr, ExprTrait, Iden, Order, Query, SqliteQueryBuilder};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use zod_gen_derive::ZodSchema;
@@ -66,13 +66,13 @@ enum ProgressCol {
 /// music/crud/query.rs (each dynamic-query file keeps its own small copy
 /// rather than sharing one, per this codebase's existing convention).
 fn bind_values<'q, O>(
-    mut q: sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments<'q>>,
+    mut q: sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments>,
     values: sea_query::Values,
-) -> sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments<'q>> {
+) -> sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments> {
     for v in values.0 {
         match v {
             sea_query::Value::String(Some(s)) => {
-                q = q.bind(s.as_ref().to_string());
+                q = q.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 q = q.bind(i);
@@ -283,7 +283,7 @@ pub async fn list_playback_progress_for_user(
         }
     };
 
-    let limit = limit.unwrap_or(50).min(500) as i64;
+    let limit = std::cmp::min(limit.unwrap_or(50), 500) as i64;
     let progress = match sqlx::query_as!(
         PlaybackProgress,
         r#"SELECT
@@ -368,7 +368,7 @@ pub async fn list_playback_progress_by_blake3(
     .order_by(ProgressCol::UpdatedAt, Order::Desc);
 
     let (sql, values) = q.build(SqliteQueryBuilder);
-    let progress = match bind_values(sqlx::query_as::<_, PlaybackProgress>(&sql), values)
+    let progress = match bind_values(sqlx::query_as::<_, PlaybackProgress>(sqlx::AssertSqlSafe(sql)), values)
         .fetch_all(&pool)
         .await
     {

@@ -33,6 +33,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // use mock songs from shared data
 const mockSong: PlayerBarSong = {
@@ -63,7 +64,7 @@ const nextMockSong: PlayerBarSong = {
 };
 
 // interactive example
-export const Interactive: Story = {
+export const Interactive: RenderStory = {
   render: () => {
     const [isPlaying, setIsPlaying] = createSignal(false);
     const [isLoading, setIsLoading] = createSignal(false);

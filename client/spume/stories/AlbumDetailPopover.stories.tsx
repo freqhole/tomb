@@ -40,13 +40,6 @@ export const Minimal: Story = {
   args: { album: minimal },
 };
 
-export const WithClose: Story = {
-  args: {
-    album: enriched,
-    onClose: () => console.log("close clicked"),
-  },
-};
-
 export const Positioned: Story = {
   args: { album: enriched, x: 40, y: 40 },
   decorators: [

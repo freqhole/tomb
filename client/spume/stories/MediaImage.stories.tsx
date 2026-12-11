@@ -38,6 +38,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // sample album art url
 const sampleAlbumUrl = "https://picsum.photos/400/400";
@@ -65,7 +66,7 @@ export const WithHover: Story = {
 };
 
 // all sizes
-export const AllSizes: Story = {
+export const AllSizes: RenderStory = {
   render: () => (
     <div class="p-4 space-y-4">
       <div class="text-gray-300 text-xs uppercase tracking-wide mb-2">size variants</div>
@@ -96,7 +97,7 @@ export const AllSizes: Story = {
 };
 
 // fallback icons for different domain types
-export const FallbackIcons: Story = {
+export const FallbackIcons: RenderStory = {
   render: () => (
     <div class="p-4 space-y-4">
       <div class="text-gray-300 text-xs uppercase tracking-wide mb-2">
@@ -163,7 +164,7 @@ export const NoFallback: Story = {
 };
 
 // loading state simulation
-export const LoadingState: Story = {
+export const LoadingState: RenderStory = {
   render: () => {
     const [imageUrl, setImageUrl] = createSignal<string | null>(null);
     const [loading, setLoading] = createSignal(false);
@@ -205,7 +206,7 @@ export const ErrorHandling: Story = {
 };
 
 // in grid layout
-export const InGrid: Story = {
+export const InGrid: RenderStory = {
   render: () => (
     <div class="p-4">
       <div class="text-gray-300 text-xs uppercase tracking-wide mb-4">grid of album covers</div>
@@ -225,7 +226,7 @@ export const InGrid: Story = {
 };
 
 // different aspect ratios with custom classes
-export const CustomClasses: Story = {
+export const CustomClasses: RenderStory = {
   render: () => (
     <div class="p-4 space-y-4">
       <div class="text-gray-300 text-xs uppercase tracking-wide mb-2">custom styling</div>

@@ -1,7 +1,7 @@
 //! cross-entity video queries (composing series/season/video reads that
 //! don't belong to any single entity's own repository.rs)
 
-use sea_query::{Alias, Cond, Expr, Iden, Order, Query, SqliteQueryBuilder};
+use sea_query::{Alias, Cond, Expr, ExprTrait, Iden, Order, Query, SqliteQueryBuilder};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 use zod_gen_derive::ZodSchema;
@@ -123,13 +123,13 @@ enum VideozCol {
 /// (mirrors the same manual binding loop used by `query_albums`/
 /// `query_artists` in `music/crud/query.rs`).
 fn bind_values<'q, O>(
-    mut q: sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments<'q>>,
+    mut q: sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments>,
     values: sea_query::Values,
-) -> sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments<'q>> {
+) -> sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments> {
     for v in values.0 {
         match v {
             sea_query::Value::String(Some(s)) => {
-                q = q.bind(s.as_ref().to_string());
+                q = q.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 q = q.bind(i);
@@ -184,7 +184,7 @@ pub(crate) async fn query_video_seriez_with_pool(
     params: QueryParams,
 ) -> GrimoireResponse<SeriesQueryResult> {
     let start_time = Instant::now();
-    let limit = params.limit.unwrap_or(50).min(1000);
+    let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
 
     let apply_filters = |q: &mut sea_query::SelectStatement| {
@@ -211,7 +211,7 @@ pub(crate) async fn query_video_seriez_with_pool(
         .from(VideoSeriezCol::Table);
     apply_filters(&mut count_q);
     let (count_sql, count_values) = count_q.build(SqliteQueryBuilder);
-    let total_count = bind_values(sqlx::query_as::<_, (i64,)>(&count_sql), count_values)
+    let total_count = bind_values(sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(count_sql)), count_values)
         .fetch_one(&pool)
         .await
         .map(|(n,)| n)
@@ -246,7 +246,7 @@ pub(crate) async fn query_video_seriez_with_pool(
     query.limit(limit as u64).offset(offset as u64);
 
     let (sql, values) = query.build(SqliteQueryBuilder);
-    let items = match bind_values(sqlx::query_as::<_, VideoSeries>(&sql), values)
+    let items = match bind_values(sqlx::query_as::<_, VideoSeries>(sqlx::AssertSqlSafe(sql)), values)
         .fetch_all(&pool)
         .await
     {
@@ -301,7 +301,7 @@ pub(crate) async fn query_videos_with_pool(
     unassigned: bool,
 ) -> GrimoireResponse<VideosQueryResult> {
     let start_time = Instant::now();
-    let limit = params.limit.unwrap_or(50).min(1000);
+    let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
 
     let apply_filters = |q: &mut sea_query::SelectStatement| {
@@ -446,7 +446,7 @@ pub(crate) async fn query_videos_with_pool(
     count_q.expr(Expr::cust("COUNT(*)")).from(VideozCol::Table);
     apply_filters(&mut count_q);
     let (count_sql, count_values) = count_q.build(SqliteQueryBuilder);
-    let total_count = bind_values(sqlx::query_as::<_, (i64,)>(&count_sql), count_values)
+    let total_count = bind_values(sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(count_sql)), count_values)
         .fetch_one(&pool)
         .await
         .map(|(n,)| n)
@@ -565,7 +565,7 @@ pub(crate) async fn query_videos_with_pool(
     query.limit(limit as u64).offset(offset as u64);
 
     let (sql, values) = query.build(SqliteQueryBuilder);
-    let items = match bind_values(sqlx::query_as::<_, Video>(&sql), values)
+    let items = match bind_values(sqlx::query_as::<_, Video>(sqlx::AssertSqlSafe(sql)), values)
         .fetch_all(&pool)
         .await
     {

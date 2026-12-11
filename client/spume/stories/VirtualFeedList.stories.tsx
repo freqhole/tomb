@@ -179,6 +179,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // endless scroll — loads more pages as you scroll down
 function EndlessScrollDemo() {
@@ -224,12 +225,12 @@ function EndlessScrollDemo() {
   );
 }
 
-export const Default: Story = {
+export const Default: RenderStory = {
   name: "aggregate feed (multi-remote)",
   render: () => <AggregateFeedDemo />,
 };
 
-export const SingleRemote: Story = {
+export const SingleRemote: RenderStory = {
   name: "single remote",
   render: () => <EndlessScrollDemo />,
 };

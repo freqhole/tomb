@@ -16,7 +16,7 @@ const meta = {
 } satisfies Meta<typeof TwoColumnLayout>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // sort fields
 const artistSortFields = [
