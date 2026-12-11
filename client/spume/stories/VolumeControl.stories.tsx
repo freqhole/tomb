@@ -16,9 +16,10 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // interactive example
-export const Interactive: Story = {
+export const Interactive: RenderStory = {
   render: () => {
     const [volume, setVolume] = createSignal(0.7);
 
@@ -81,7 +82,7 @@ export const MaxVolume: Story = {
 };
 
 // in player bar context
-export const InPlayerBar: Story = {
+export const InPlayerBar: RenderStory = {
   render: () => {
     const [volume, setVolume] = createSignal(0.6);
 
@@ -105,7 +106,7 @@ export const InPlayerBar: Story = {
 };
 
 // multiple volume controls
-export const MultipleControls: Story = {
+export const MultipleControls: RenderStory = {
   render: () => {
     const [volume1, setVolume1] = createSignal(0.8);
     const [volume2, setVolume2] = createSignal(0.5);

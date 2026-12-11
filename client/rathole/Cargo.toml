@@ -5,17 +5,16 @@ edition = "2021"
 description = "ratatui-based client for freqhole (terminal + browser)"
 build = "build.rs"
 
-# wasm-pack invokes `wasm-opt` after rustc. its bundled wasm-opt
-# is too old for the bulk-memory ops modern rustc emits, so the
-# Makefile prepends `/opt/homebrew/bin` (brew's binaryen) to PATH
-# before invoking wasm-pack. nothing to disable here.
+# match the wasm instructions emitted by Rust, as in midden.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["--enable-nontrapping-float-to-int", "--enable-bulk-memory"]
 
 # ----------------------------------------------------------------------
 # deps shared by both shells (ratcore). nothing here may pull
 # crossterm, tokio runtime, grimoire, or any other shell-only crate.
 # ----------------------------------------------------------------------
 [dependencies]
-ratatui = { version = "0.30", default-features = false }
+ratatui = { version = "0.30", default-features = false, features = ["std"] }
 async-trait = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -32,11 +31,11 @@ tui-big-text = "0.8"
 # ----------------------------------------------------------------------
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ratatui = { version = "0.30", features = ["crossterm"] }
-crossterm = { version = "0.28", features = ["event-stream"] }
+crossterm = { version = "0.29", features = ["event-stream"] }
 tokio = { workspace = true }
 futures = "0.3"
-toml = "0.8"
-ulid = "1"
+toml = "1.2"
+ulid = "3"
 color-eyre = "0.6"
 tracing-subscriber = { workspace = true }
 # no `libmpv-playback` feature: rathole shells out to `mpv` for both
@@ -56,13 +55,13 @@ base64 = { workspace = true }
 # used by the "framebuffer" display mode to build a qr+pin png shown
 # via mpv; the default "terminal" mode still uses the crate's own
 # unicode half-block renderer, unaffected by this feature.
-qrcode = { version = "0.14", default-features = false, features = ["image"] }
+qrcode = { version = "0.15", default-features = false, features = ["image"] }
 # rasterized now-playing art + qr, terminal mode: halfblocks rendering
 # (works in any terminal, no protocol detection) - see the plan doc's
 # "image rendering modes" section. no-default-features + explicit
 # feature list avoids pulling in libchafa (a C library, would be a
 # cross-compile yak-shave for the pi32 target).
-ratatui-image = { version = "11", default-features = false, features = [
+ratatui-image = { version = "12", default-features = false, features = [
     "image-defaults",
     "crossterm",
 ] }

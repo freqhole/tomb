@@ -66,7 +66,7 @@ pub fn generate_keypair(data_dir: &Path, filename: &str) -> Result<SecretKey, Id
     }
 
     let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).map_err(|e| IdentityError::Random(e.to_string()))?;
+    getrandom::fill(&mut bytes).map_err(|e| IdentityError::Random(e.to_string()))?;
     let secret = SecretKey::from(bytes);
     save_keypair(&path, &secret)?;
     Ok(secret)

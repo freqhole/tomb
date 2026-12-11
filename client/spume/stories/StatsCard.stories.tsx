@@ -34,7 +34,7 @@ const meta = {
 } satisfies Meta<typeof StatsCard>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // interactive artist stats example
 export const Interactive: Story = {

@@ -128,7 +128,7 @@ pub async fn find_media_blob_references(blob_id: &str) -> GrimoireResult<MediaBl
             (SELECT COUNT(*) FROM videoz WHERE poster_blob_id = ? AND deleted_at IS NULL)
           + (SELECT COUNT(*) FROM video_seriez WHERE poster_blob_id = ? AND deleted_at IS NULL)
           + (SELECT COUNT(*) FROM video_seasonz WHERE poster_blob_id = ? AND deleted_at IS NULL)
-          as count",
+          as \"count!\"",
         blob_id,
         blob_id,
         blob_id

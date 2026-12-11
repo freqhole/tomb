@@ -78,7 +78,7 @@ export default defineConfig(({ mode }) => {
       // don't blow away other files in public/demo/
       emptyOutDir: isHtml,
       cssCodeSplit: false,
-      rollupOptions: isHtml
+      rolldownOptions: isHtml
         ? {
             // html mode: vite uses the index.html as entry
             input: resolve(__dirname, "stories/coach/index.html"),
@@ -87,7 +87,7 @@ export default defineConfig(({ mode }) => {
             // wc mode: single-file ES bundle that registers the custom element
             input: resolve(__dirname, "stories/coach/standalone.tsx"),
             output: {
-              inlineDynamicImports: true,
+              codeSplitting: false,
               entryFileNames: "freqhole-coach-demo.js",
               assetFileNames: "freqhole-coach-demo.[ext]",
               format: "es",

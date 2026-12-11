@@ -285,7 +285,7 @@ pub async fn get_albums_tags(album_ids: Vec<String>) -> GrimoireResponse<Vec<Tag
         placeholders
     );
 
-    let mut query_builder = sqlx::query_as::<_, Tag>(&query);
+    let mut query_builder = sqlx::query_as::<_, Tag>(sqlx::AssertSqlSafe(query));
     for album_id in album_ids {
         query_builder = query_builder.bind(album_id);
     }

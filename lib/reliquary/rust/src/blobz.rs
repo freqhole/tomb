@@ -830,7 +830,7 @@ impl BlobStore for SqliteBlobStore {
                WHERE blake3 IN ({placeholders}) AND soft_deleted_at IS NULL"#
         );
 
-        let mut query = sqlx::query_as::<_, BlobRow>(&sql);
+        let mut query = sqlx::query_as::<_, BlobRow>(sqlx::AssertSqlSafe(sql));
         for hash in blake3s {
             query = query.bind(hash.as_str());
         }
@@ -1058,9 +1058,9 @@ impl BlobStore for SqliteBlobStore {
 
         let pattern = search.map(|s| format!("%{s}%"));
 
-        let mut count_query = sqlx::query_scalar::<_, i64>(&count_sql);
-        let mut size_query = sqlx::query_scalar::<_, i64>(&size_sql);
-        let mut list_query = sqlx::query_as::<_, BlobRow>(&list_sql);
+        let mut count_query = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
+        let mut size_query = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(size_sql));
+        let mut list_query = sqlx::query_as::<_, BlobRow>(sqlx::AssertSqlSafe(list_sql));
         if let Some(pattern) = &pattern {
             count_query = count_query.bind(pattern.clone());
             size_query = size_query.bind(pattern.clone());

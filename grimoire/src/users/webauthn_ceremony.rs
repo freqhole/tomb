@@ -863,7 +863,7 @@ level = "warn"
             .add_credential(Credential {
                 id: String::new(),
                 identity_id,
-                credential_id: passkey.cred_id().as_ref().to_vec(),
+                credential_id: passkey.cred_id().to_vec(),
                 credential_data,
                 name: None,
                 created_at: now,

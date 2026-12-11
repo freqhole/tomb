@@ -16,7 +16,7 @@
 use super::service::get_media_blob_with_data;
 use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
-use image::{imageops, DynamicImage, GenericImageView, ImageOutputFormat, RgbaImage};
+use image::{imageops, DynamicImage, GenericImageView, ImageFormat, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -277,7 +277,7 @@ pub async fn build_atlas_response(req: BuildAtlasRequest) -> GrimoireResult<Atla
     let canvas_dyn = DynamicImage::ImageRgba8(canvas);
     let mut image_bytes = Vec::new();
     canvas_dyn
-        .write_to(&mut Cursor::new(&mut image_bytes), ImageOutputFormat::WebP)
+        .write_to(&mut Cursor::new(&mut image_bytes), ImageFormat::WebP)
         .map_err(|e| GrimoireError::ProcessingFailed {
             message: format!("failed to encode atlas webp: {e}"),
         })?;

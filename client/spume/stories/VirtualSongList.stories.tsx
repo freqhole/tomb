@@ -22,6 +22,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // generate mock song data using shared data
 const generateSongs = (count: number): Song[] => {
@@ -46,7 +47,7 @@ export const WithPlayingSong: Story = {
 };
 
 // interactive with sorting
-export const InteractiveSorting: Story = {
+export const InteractiveSorting: RenderStory = {
   render: () => {
     const songs = generateSongs(100);
     const [sortField, setSortField] = createSignal<SortField>("title");
@@ -83,7 +84,7 @@ export const InteractiveSorting: Story = {
 };
 
 // interactive with all actions
-export const FullyInteractive: Story = {
+export const FullyInteractive: RenderStory = {
   render: () => {
     const [songs, setSongs] = createSignal(generateSongs(200));
     const [playingSongId, setPlayingSongId] = createSignal<string | null>(null);
@@ -192,7 +193,7 @@ export const EmptyList: Story = {
 };
 
 // performance test with rapid updates
-export const PerformanceTest: Story = {
+export const PerformanceTest: RenderStory = {
   render: () => {
     const [songs] = createSignal(generateSongs(5000));
     const [playingSongId, setPlayingSongId] = createSignal<string | null>(null);
@@ -247,7 +248,7 @@ export const PerformanceTest: Story = {
 // ============================================================================
 
 // narrow viewport - compact row mode
-export const NarrowCompactRows: Story = {
+export const NarrowCompactRows: RenderStory = {
   parameters: {
     viewport: {
       defaultViewport: "mobile1",
@@ -274,7 +275,7 @@ export const NarrowCompactRows: Story = {
 };
 
 // comparison: narrow vs wide
-export const ResponsiveComparison: Story = {
+export const ResponsiveComparison: RenderStory = {
   render: () => {
     const songs = generateSongs(30);
 

@@ -1,6 +1,6 @@
 //! Playlist query system with sea-query integration and position-based ordering
 
-use sea_query::{Cond, Expr, Iden, Order, Query, SelectStatement, SqliteQueryBuilder};
+use sea_query::{Cond, Expr, ExprTrait, Iden, Order, Query, SelectStatement, SqliteQueryBuilder};
 use std::time::Instant;
 
 use super::user_prefs;
@@ -540,7 +540,7 @@ pub(crate) async fn query_playlists_with_pool(
     params: QueryParams,
 ) -> GrimoireResponse<QueryResult<PlaylistQueryResult>> {
     let start_time = Instant::now();
-    let limit = params.limit.unwrap_or(50).min(1000);
+    let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
 
     let mut query = Query::select();
@@ -598,11 +598,11 @@ pub(crate) async fn query_playlists_with_pool(
 
     let (sql, values) = query.build(SqliteQueryBuilder);
 
-    let mut sqlx_query = sqlx::query_as::<_, PlaylistViewRow>(&sql);
+    let mut sqlx_query = sqlx::query_as::<_, PlaylistViewRow>(sqlx::AssertSqlSafe(sql));
     for value in values.0 {
         match value {
             sea_query::Value::String(Some(s)) => {
-                sqlx_query = sqlx_query.bind(s.as_ref().to_string());
+                sqlx_query = sqlx_query.bind(s.to_string());
             }
             sea_query::Value::Int(Some(i)) => {
                 sqlx_query = sqlx_query.bind(i);
@@ -676,7 +676,7 @@ pub async fn query_playlist_songs(
             return GrimoireResponse::failure("Failed to connect to database", vec![e.into()])
         }
     };
-    let limit = params.limit.unwrap_or(50).min(1000);
+    let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
 
     let mut query = Query::select();
@@ -724,11 +724,11 @@ pub async fn query_playlist_songs(
 
     let (sql, values) = query.build(SqliteQueryBuilder);
 
-    let mut sqlx_query = sqlx::query_as::<_, PlaylistSongViewRow>(&sql);
+    let mut sqlx_query = sqlx::query_as::<_, PlaylistSongViewRow>(sqlx::AssertSqlSafe(sql));
     for value in values.0 {
         match value {
             sea_query::Value::String(Some(s)) => {
-                sqlx_query = sqlx_query.bind(s.as_ref().to_string());
+                sqlx_query = sqlx_query.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 sqlx_query = sqlx_query.bind(i);

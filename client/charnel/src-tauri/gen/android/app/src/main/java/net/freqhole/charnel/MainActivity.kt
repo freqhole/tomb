@@ -6,13 +6,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.core.view.WindowCompat
 
 class MainActivity : TauriActivity() {
-  // constructed eagerly (not inside onWebViewCreate) so its
-  // registerForActivityResult call happens during activity construction,
-  // before onCreate/onStart - registerForActivityResult must run before the
-  // activity is STARTED, but onWebViewCreate fires later (after onResume),
-  // which crashed once a RustWebChromeClient started being built there.
-  private val rustWebChromeClient = RustWebChromeClient(this)
-
   override fun onCreate(savedInstanceState: Bundle?) {
     // let Android draw system bars itself so the webview doesn't extend behind them.
     // this avoids the player bar rendering under the navigation bar.
@@ -30,6 +23,7 @@ class MainActivity : TauriActivity() {
   // dismisses the custom view instantly). posting to the main looper runs
   // after wry has finished its own setup on this same message.
   override fun onWebViewCreate(webView: WebView) {
+    val rustWebChromeClient = RustWebChromeClient(this, (webView as RustWebView).id)
     var fullscreenClient: FullscreenWebChromeClient? = null
     val exitFullscreenOnBack = object : OnBackPressedCallback(false) {
       override fun handleOnBackPressed() {

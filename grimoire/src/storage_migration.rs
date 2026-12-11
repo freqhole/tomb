@@ -749,7 +749,10 @@ async fn rewrite_database(path: &Path, report: &Preview, entries: &[Entry]) -> R
         let query = format!(
             "SELECT rowid, \"{column}\" AS value FROM \"{table}\" WHERE \"{column}\" IS NOT NULL"
         );
-        for row in sqlx::query(&query).fetch_all(&mut *tx).await? {
+        for row in sqlx::query(sqlx::AssertSqlSafe(query))
+            .fetch_all(&mut *tx)
+            .await?
+        {
             let rowid: i64 = row.try_get("rowid")?;
             let old: String = row.try_get("value")?;
             let new = if json {
@@ -774,9 +777,9 @@ async fn rewrite_database(path: &Path, report: &Preview, entries: &[Entry]) -> R
                 remap(&old, report, entries)
             };
             if old != new {
-                sqlx::query(&format!(
+                sqlx::query(sqlx::AssertSqlSafe(format!(
                     "UPDATE \"{table}\" SET \"{column}\" = ? WHERE rowid = ?"
-                ))
+                )))
                 .bind(new)
                 .bind(rowid)
                 .execute(&mut *tx)

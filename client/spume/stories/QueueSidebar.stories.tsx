@@ -14,7 +14,7 @@ const meta = {
 } satisfies Meta<typeof QueueSidebar>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // generate mock songs - long queue for realistic testing
 const mockQueueSongs: Song[] = generateBulkSongs(50);

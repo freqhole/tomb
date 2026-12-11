@@ -391,8 +391,8 @@ fn to_snake_case(s: &str) -> String {
     result
 }
 
-impl From<lofty::LoftyError> for GrimoireError {
-    fn from(err: lofty::LoftyError) -> Self {
+impl From<lofty::error::FileParseError> for GrimoireError {
+    fn from(err: lofty::error::FileParseError) -> Self {
         GrimoireError::MetadataExtraction {
             reason: err.to_string(),
         }

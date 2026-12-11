@@ -11,8 +11,9 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
-export const Default: Story = {
+export const Default: RenderStory = {
   render: () => {
     const [favorites, setFavorites] = createSignal<FavoriteItem[]>(mockFavorites);
 

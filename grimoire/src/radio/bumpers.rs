@@ -154,8 +154,8 @@ pub async fn pick_random(station_id: &str) -> GrimoireResult<Option<Bumper>> {
     if total <= 0 {
         return Ok(None);
     }
-    use rand::Rng;
-    let mut roll = rand::thread_rng().gen_range(0..total);
+    use rand::RngExt;
+    let mut roll = rand::rng().random_range(0..total);
     for b in bumpers {
         let w = b.weight.max(1);
         if roll < w {

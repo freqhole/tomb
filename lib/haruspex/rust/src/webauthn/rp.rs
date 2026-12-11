@@ -8,7 +8,7 @@
 use uuid::Uuid;
 use webauthn_rs::prelude::{
     AuthenticationResult, CreationChallengeResponse, CredentialID, DiscoverableAuthentication,
-    DiscoverableKey, Passkey, PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential,
+    Passkey, PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential,
     RegisterPublicKeyCredential, RequestChallengeResponse, Url,
 };
 use webauthn_rs::{Webauthn, WebauthnBuilder};
@@ -110,13 +110,11 @@ impl PasskeyRp {
         origin: &str,
         reg: &PublicKeyCredential,
         state: DiscoverableAuthentication,
-        creds: &[Passkey],
+        cred: &Passkey,
     ) -> Result<AuthenticationResult, String> {
         let webauthn = self.build(origin)?;
-        let discoverable_keys: Vec<DiscoverableKey> =
-            creds.iter().map(DiscoverableKey::from).collect();
         webauthn
-            .finish_discoverable_authentication(reg, state, &discoverable_keys)
+            .finish_discoverable_authentication_v2(reg, state, cred)
             .map_err(|e| format!("finish_discoverable_authentication failed: {e}"))
     }
 }

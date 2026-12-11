@@ -4,7 +4,7 @@
 //! this module provides CRUD operations for jobs and sessions.
 //! most job processors are in the music/ submodule.
 
-use rand::Rng;
+use rand::RngExt;
 use serde_json::Value;
 
 use crate::database;
@@ -232,7 +232,7 @@ pub async fn get_jobs_status(
     );
 
     // build query with dynamic bind
-    let mut query_builder = sqlx::query_as::<_, Job>(&query);
+    let mut query_builder = sqlx::query_as::<_, Job>(sqlx::AssertSqlSafe(query));
     for job_id in job_ids {
         query_builder = query_builder.bind(job_id);
     }
@@ -592,7 +592,7 @@ async fn mark_job_failed_with_pool(
         const CAP_SECS: i64 = 300;
         let backoff =
             (BASE_SECS * 2_i64.pow(new_retry_count.saturating_sub(1) as u32)).min(CAP_SECS);
-        let jitter: i64 = rand::thread_rng().gen_range(0..5);
+        let jitter: i64 = rand::rng().random_range(0..5);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()

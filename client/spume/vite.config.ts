@@ -12,8 +12,7 @@ import solidPlugin from "vite-plugin-solid";
 import topLevelAwait from "vite-plugin-top-level-await";
 import wasm from "vite-plugin-wasm";
 
-const dirname =
-  typeof __dirname !== "undefined" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
+const dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // get version from package.json
 const packageJson = JSON.parse(fs.readFileSync(path.join(dirname, "package.json"), "utf8"));
@@ -39,7 +38,7 @@ function getGitSha(): string {
 const gitSha = getGitSha();
 const appVersion = `${version}-${gitSha}`;
 
-// babel (@vitejs/plugin-legacy's transform, unlike esbuild's build.target)
+// babel (@vitejs/plugin-legacy's transform)
 // does NOT downlevel BigInt literal syntax (`0n`) at all - there's no
 // official babel transform for this (unlike private fields/etc, BigInt is
 // a real new primitive type with no lossless polyfill as a plain double,
@@ -313,7 +312,7 @@ export default defineConfig({
     // SYNTAX, never runtime stdlib gaps like Promise.allSettled) - only
     // emits the legacy (babel + core-js) bundle, never the modern one, so
     // this build still produces exactly one JS entry (matching
-    // inlineDynamicImports: true below) instead of the plugin's usual
+    // codeSplitting: false below) instead of the plugin's usual
     // dual modern/legacy + feature-detection setup. NOT
     // renderModernChunks: false - confirmed real regression 2026-10-07:
     // disabling the modern pass also silently drops ALL css output
@@ -354,7 +353,7 @@ export default defineConfig({
   build: {
     // plain "esnext" everywhere now, even for the legacy-safari build -
     // @vitejs/plugin-legacy (added above) does its own complete syntax
-    // downleveling pass via Babel AFTER esbuild/rollup produce this
+    // downleveling pass via Babel after Rolldown produces this
     // output, driven by a browserslist target instead of us hand-picking
     // an ES-version string one newly-discovered feature at a time (see
     // needsLegacySafariTarget's own comment for the two real crashes -
@@ -365,7 +364,7 @@ export default defineConfig({
     // WebKit can't parse that function at all (unlike an unsupported JS
     // syntax error, an unparseable CSS value is just silently DROPPED,
     // leaving the property unset - confirmed real symptom 2026-10-07:
-    // "lots of missing styles", not a crash). esbuild's CSS minifier
+    // "lots of missing styles", not a crash). Lightning CSS
     // downlevels oklch()/color-mix()/etc. to rgb() fallbacks when given
     // an older cssTarget - unlike JS, CSS has no babel-style transform
     // available via plugin-legacy, so this still needs its own explicit
@@ -374,7 +373,7 @@ export default defineConfig({
     cssTarget: needsLegacySafariTarget ? "safari14" : undefined,
     // generate sourcemaps for debugging prod errors
     sourcemap: true,
-    rollupOptions: {
+    rolldownOptions: {
       // do not mark "midden" external in Tauri builds.
       // we rely on resolve.alias to redirect it to a local stub module.
       // externalization leaves a bare import("midden") in output and fails
@@ -382,7 +381,7 @@ export default defineConfig({
       external: [],
       output: {
         // bundle everything into a single JS file (no code splitting)
-        inlineDynamicImports: true,
+        codeSplitting: false,
       },
     },
   },
@@ -394,9 +393,9 @@ export default defineConfig({
         }
       : {},
   },
-  // exclude @freqhole/midden from esbuild pre-bundling - it contains a
-  // .wasm file that esbuild can't handle; vite-plugin-wasm handles it
-  // instead (matching skein/loam's vite.config.ts, which uses the same
+  // exclude @freqhole/midden from dependency pre-bundling - it contains a
+  // .wasm file that vite-plugin-wasm handles in the app and worker graphs
+  // (matching skein/loam's vite.config.ts, which uses the same
   // reliquary worker and hit the same need for this).
   optimizeDeps: {
     exclude: ["@freqhole/midden"],

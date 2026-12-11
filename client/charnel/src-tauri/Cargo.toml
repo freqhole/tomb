@@ -19,25 +19,17 @@ tauri-build = { version = "2", features = [] }
 
 [dev-dependencies]
 # libmpv spike only (examples/libmpv_probe.rs, libmpv_window_probe.rs) - same
-# tao version tauri-runtime-wry 2.10.1 pulls in, so it pumps the exact same
-# native event loop charnel's real process runs, without needing a full
+# tao version tauri-runtime-wry 2.13 pulls in, so it pumps the exact same
+# event loop charnel's real process runs, without needing a full
 # tauri/wry build for the spike. see docs/libmpv-experimental-player-plan.md.
-tao = "=0.34.8"
+tao = "0.38"
 
 [dependencies]
-tauri = { version = "=2.10.3", features = ["macos-private-api",
+tauri = { version = "2.13.0", features = ["macos-private-api",
     "protocol-asset",
     "tray-icon",
     "devtools",
 ] }
-# pinned exactly alongside tauri (not otherwise used directly) so tao stays on
-# 0.34.8 -- tauri-runtime-wry 2.11.x pulls in tao 0.35.x, which regressed
-# ndk-context init on android (never calls initialize_android_context()) and
-# aborts real devices with "android context was not initialized" the moment
-# any android-context-dependent networking (iroh's netwatch, rustls
-# platform-verifier) runs. same fix as skein's tauri/Cargo.toml.
-tauri-runtime = "=2.10.1"
-tauri-runtime-wry = "=2.10.1"
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-opener = "2"
@@ -47,19 +39,19 @@ tauri-plugin-deep-link = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 walkdir = { workspace = true }
-toml = "0.8"
-toml_edit = "0.22"
+toml = "1.2"
+toml_edit = "0.25"
 url = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "process", "net", "io-util", "fs"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 futures-util = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-which = "7"
+which = "8"
 urlencoding = "2"
 chrono = "0.4"
-base64 = "0.22"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+base64 = { workspace = true }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 lofty = { workspace = true }
 shell-words = { workspace = true }
 # for the custom `freqhole-media://` uri scheme protocol (media_protocol.rs) -
@@ -92,7 +84,7 @@ default-features = false
 features = ["libmpv-playback"]
 
 [target."cfg(unix)".dependencies]
-nix = { version = "0.29", features = ["signal", "fs"] }
+nix = { version = "0.32", features = ["signal", "fs"] }
 
 # libmpv playback is desktop-only — android can technically use it too
 # but we don't want the extra build cost there yet, and the existing html
@@ -110,13 +102,13 @@ haruspex = { path = "../../../lib/haruspex/rust", default-features = false, feat
     "augur",
 ] }
 
-libmpv2 = "6"
+libmpv2 = "7"
 # OS media session / now-playing controls (MPRIS on linux via zbus, SMTC on
 # windows, MPNowPlayingInfoCenter on macOS) for the libmpv audio + video
 # paths, which don't get a `navigator.mediaSession` for free the way the
 # webview's own `<audio>`/`<video>` elements do. only constructed when
 # `use_libmpv_playback` is on - see `media_session.rs`.
-playwire = "1.0.0"
+playwire = "2.2"
 
 # android + ios: wry's mobile webview backends (android's
 # WebViewClient.handleRequest, and reqwest itself on ios - see lib.rs's
@@ -148,8 +140,13 @@ haruspex = { path = "../../../lib/haruspex/rust", default-features = false, feat
     "augur",
 ] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+ndk-context = "0.1"
+rustls-platform-verifier = "0.7"
+
 [target."cfg(target_os = \"macos\")".dependencies]
-cocoa = "0.26"
+cocoa = "0.27"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2.189"
@@ -159,7 +156,7 @@ libc = "0.2.189"
 # absolute path into at link time - registering $RESOURCE as a DLL search
 # directory at startup (src/lib.rs) is what actually finds it at runtime.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_System_LibraryLoader",
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",

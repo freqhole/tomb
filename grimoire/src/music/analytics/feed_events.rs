@@ -306,18 +306,17 @@ pub async fn get_feed_events(
         }
     }
 
-    if let Some(uid) = user_id {
-        sql.push_str(&format!(" AND fe.created_by_user_id = '{}'", uid));
+    if user_id.is_some() {
+        sql.push_str(" AND fe.created_by_user_id = ?");
     }
 
-    sql.push_str(" ORDER BY fe.updated_at DESC");
-    sql.push_str(&format!(" LIMIT {} OFFSET {}", limit, offset));
+    sql.push_str(" ORDER BY fe.updated_at DESC LIMIT ? OFFSET ?");
 
-    let rows = match sqlx::query_as::<_, RawFeedEventRow>(&sql)
-        .bind(viewer_id)
-        .fetch_all(&pool)
-        .await
-    {
+    let mut query = sqlx::query_as::<_, RawFeedEventRow>(sqlx::AssertSqlSafe(sql)).bind(viewer_id);
+    if let Some(uid) = user_id {
+        query = query.bind(uid);
+    }
+    let rows = match query.bind(limit).bind(offset).fetch_all(&pool).await {
         Ok(r) => r,
         Err(e) => return GrimoireResponse::failure("failed to fetch feed events", vec![e.into()]),
     };

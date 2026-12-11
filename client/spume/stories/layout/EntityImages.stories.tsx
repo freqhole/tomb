@@ -11,7 +11,7 @@ const meta = {
 } satisfies Meta<typeof EntityImages>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // mock images for testing
 const mockImages: ImageMetadata[] = [

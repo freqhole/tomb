@@ -1,6 +1,6 @@
 //! Unified query system with shared filters for songs, albums, artists, genres
 
-use sea_query::{Cond, Expr, Iden, Order, Query, SelectStatement, SqliteQueryBuilder};
+use sea_query::{Cond, Expr, ExprTrait, Iden, Order, Query, SelectStatement, SqliteQueryBuilder};
 use std::time::Instant;
 
 use super::user_prefs;
@@ -767,7 +767,7 @@ fn add_global_filters(
                 CommonColumns::ArtistName.to_string(),
                 in_list
             );
-            query.and_where(Expr::cust(&sql));
+            query.and_where(Expr::cust(sql));
         }
     }
 
@@ -858,7 +858,7 @@ fn add_global_filters(
                  AND k_unassigned.slug = '{}')",
                 trimmed
             );
-            query.and_where(Expr::cust(&sql));
+            query.and_where(Expr::cust(sql));
         }
     }
 
@@ -945,7 +945,7 @@ pub(crate) async fn query_songs_with_pool(
     params: QueryParams,
 ) -> GrimoireResponse<QueryResult<SongQueryResult>> {
     let start_time = Instant::now();
-    let limit = params.limit.unwrap_or(50).min(1000);
+    let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
 
     let mut query = Query::select();
@@ -1012,7 +1012,7 @@ pub(crate) async fn query_songs_with_pool(
     let mut count_query = query.clone();
     count_query.clear_selects().expr(Expr::cust("COUNT(*)"));
     let (count_sql, count_values) = count_query.build(SqliteQueryBuilder);
-    let mut count_sqlx = sqlx::query_scalar::<_, i64>(&count_sql);
+    let mut count_sqlx = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
     for value in count_values.0 {
         count_sqlx = match value {
             sea_query::Value::String(Some(s)) => count_sqlx.bind(s.to_string()),
@@ -1106,7 +1106,7 @@ pub(crate) async fn query_songs_with_pool(
     tracing::info!("query_songs SQL: {}", sql);
     tracing::debug!("query_songs values: {:?}", values);
 
-    let mut sqlx_query = sqlx::query_as::<_, SongViewRow>(&sql);
+    let mut sqlx_query = sqlx::query_as::<_, SongViewRow>(sqlx::AssertSqlSafe(sql.as_str()));
     for value in values.0 {
         match value {
             sea_query::Value::String(Some(s)) => {
@@ -1187,7 +1187,7 @@ pub(crate) async fn query_albums_with_pool(
     params: QueryParams,
 ) -> GrimoireResponse<QueryResult<AlbumQueryResult>> {
     let start_time = Instant::now();
-    let limit = params.limit.unwrap_or(50).min(1000);
+    let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
 
     // ── count query (same WHERE, no LIMIT/OFFSET) — gives real total_count ──
@@ -1231,11 +1231,11 @@ pub(crate) async fn query_albums_with_pool(
         count_q.and_where(Expr::cust(subq));
     }
     let (count_sql, count_values) = count_q.build(SqliteQueryBuilder);
-    let mut count_sqlx = sqlx::query_scalar::<_, i64>(&count_sql);
+    let mut count_sqlx = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
     for v in count_values.0 {
         match v {
             sea_query::Value::String(Some(s)) => {
-                count_sqlx = count_sqlx.bind(s.as_ref().to_string());
+                count_sqlx = count_sqlx.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 count_sqlx = count_sqlx.bind(i);
@@ -1326,11 +1326,11 @@ pub(crate) async fn query_albums_with_pool(
 
     let (sql, values) = query.build(SqliteQueryBuilder);
 
-    let mut sqlx_query = sqlx::query_as::<_, AlbumViewRow>(&sql);
+    let mut sqlx_query = sqlx::query_as::<_, AlbumViewRow>(sqlx::AssertSqlSafe(sql));
     for value in values.0 {
         match value {
             sea_query::Value::String(Some(s)) => {
-                sqlx_query = sqlx_query.bind(s.as_ref().to_string());
+                sqlx_query = sqlx_query.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 sqlx_query = sqlx_query.bind(i);
@@ -1427,11 +1427,11 @@ pub(crate) async fn query_album_status_counts_with_pool(
     let bind_vals: Vec<sea_query::Value> = base_values.0;
 
     // total count
-    let mut total_q = sqlx::query_scalar::<_, i64>(&total_sql);
+    let mut total_q = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(total_sql));
     for v in &bind_vals {
         match v {
             sea_query::Value::String(Some(s)) => {
-                total_q = total_q.bind(s.as_ref().to_string());
+                total_q = total_q.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 total_q = total_q.bind(*i);
@@ -1450,11 +1450,11 @@ pub(crate) async fn query_album_status_counts_with_pool(
         s: String,
         n: i64,
     }
-    let mut counts_q = sqlx::query_as::<_, StatusCount>(&counts_sql);
+    let mut counts_q = sqlx::query_as::<_, StatusCount>(sqlx::AssertSqlSafe(counts_sql));
     for v in &bind_vals {
         match v {
             sea_query::Value::String(Some(s)) => {
-                counts_q = counts_q.bind(s.as_ref().to_string());
+                counts_q = counts_q.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 counts_q = counts_q.bind(*i);
@@ -1492,7 +1492,7 @@ pub(crate) async fn query_artists_with_pool(
     params: QueryParams,
 ) -> GrimoireResponse<QueryResult<ArtistQueryResult>> {
     let start_time = Instant::now();
-    let limit = params.limit.unwrap_or(50).min(1000);
+    let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
 
     // helper: apply all WHERE filters to a query (used for both count + data
@@ -1558,11 +1558,11 @@ pub(crate) async fn query_artists_with_pool(
     count_q.expr(Expr::cust("COUNT(*)")).from(ArtistView::Table);
     apply_filters(&mut count_q);
     let (count_sql, count_values) = count_q.build(SqliteQueryBuilder);
-    let mut count_sqlx = sqlx::query_scalar::<_, i64>(&count_sql);
+    let mut count_sqlx = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(count_sql));
     for v in count_values.0 {
         match v {
             sea_query::Value::String(Some(s)) => {
-                count_sqlx = count_sqlx.bind(s.as_ref().to_string());
+                count_sqlx = count_sqlx.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 count_sqlx = count_sqlx.bind(i);
@@ -1612,11 +1612,11 @@ pub(crate) async fn query_artists_with_pool(
     tracing::info!("query_artists SQL: {}", sql);
     tracing::debug!("query_artists values: {:?}", values);
 
-    let mut sqlx_query = sqlx::query_as::<_, ArtistViewRow>(&sql);
+    let mut sqlx_query = sqlx::query_as::<_, ArtistViewRow>(sqlx::AssertSqlSafe(sql.as_str()));
     for value in values.0 {
         match value {
             sea_query::Value::String(Some(s)) => {
-                sqlx_query = sqlx_query.bind(s.as_ref().to_string());
+                sqlx_query = sqlx_query.bind(s.to_string());
             }
             sea_query::Value::BigInt(Some(i)) => {
                 sqlx_query = sqlx_query.bind(i);

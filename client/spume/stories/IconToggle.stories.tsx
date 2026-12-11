@@ -20,7 +20,7 @@ const meta = {
 } satisfies Meta<typeof IconToggle>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // favorite toggle (inactive state)
 export const FavoriteInactive: Story = {

@@ -18,7 +18,7 @@ const meta = {
 } satisfies Meta<typeof EntityUrlz>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // empty state
 export const Empty: Story = {

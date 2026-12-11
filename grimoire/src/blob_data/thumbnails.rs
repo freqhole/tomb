@@ -11,7 +11,7 @@ use crate::database;
 use crate::error::{ErrorDetail, GrimoireError, GrimoireResult};
 use crate::media_blobz::{self, BlobType, CreateMediaBlobRequest, MediaBlob};
 use crate::response::GrimoireResponse;
-use image::{imageops::FilterType, DynamicImage, GenericImageView, ImageOutputFormat};
+use image::{imageops::FilterType, DynamicImage, GenericImageView, ImageFormat};
 use std::io::Cursor;
 
 /// default thumbnail sizes (used when config is unavailable)
@@ -90,7 +90,7 @@ fn resize_to_square(img: &DynamicImage, size: u32, mode: ResizeMode) -> DynamicI
 fn image_to_webp(img: &DynamicImage) -> GrimoireResult<Vec<u8>> {
     let mut webp_data = Vec::new();
     let mut cursor = Cursor::new(&mut webp_data);
-    img.write_to(&mut cursor, ImageOutputFormat::WebP)
+    img.write_to(&mut cursor, ImageFormat::WebP)
         .map_err(|e| GrimoireError::ProcessingFailed {
             message: format!("failed to encode webp: {}", e),
         })?;

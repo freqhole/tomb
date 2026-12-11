@@ -34,6 +34,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // sample collection data from shared mock data
 const album1 = mockAlbums[0];
@@ -170,7 +171,7 @@ export const LongTitle: Story = {
 };
 
 // interactive click handlers
-export const Interactive: Story = {
+export const Interactive: RenderStory = {
   render: () => {
     const [lastAction, setLastAction] = createSignal("");
 
@@ -201,7 +202,7 @@ export const Interactive: Story = {
 };
 
 // grid of cards
-export const Grid: Story = {
+export const Grid: RenderStory = {
   render: () => {
     const albums: CollectionCardData[] = [
       sampleAlbum,
@@ -289,7 +290,7 @@ export const AllMetadata: Story = {
 };
 
 // comparison of sizes
-export const SizeComparison: Story = {
+export const SizeComparison: RenderStory = {
   render: () => (
     <div class="p-4 space-y-6">
       <div class="space-y-2">
@@ -315,7 +316,7 @@ export const SizeComparison: Story = {
 };
 
 // different domain types side by side
-export const DomainTypes: Story = {
+export const DomainTypes: RenderStory = {
   render: () => (
     <div class="p-4">
       <div class="text-gray-300 text-xs uppercase tracking-wide mb-4">domain types</div>

@@ -199,7 +199,8 @@ pub async fn get_entities_tags(
         placeholders
     );
 
-    let mut query_builder = sqlx::query_as::<_, EntityTagCount>(&query).bind(entity_type_str);
+    let mut query_builder =
+        sqlx::query_as::<_, EntityTagCount>(sqlx::AssertSqlSafe(query)).bind(entity_type_str);
     for entity_id in entity_ids {
         query_builder = query_builder.bind(entity_id);
     }

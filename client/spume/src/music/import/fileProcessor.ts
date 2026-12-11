@@ -107,10 +107,10 @@ async function readID3Tags(file: File): Promise<{
       title: metadata.common.title,
       artist: metadata.common.artist,
       album: metadata.common.album,
-      genre: metadata.common.genre?.[0],
+      genre: metadata.common.genres?.[0],
       year: metadata.common.year,
-      track_number: metadata.common.track?.no ?? undefined,
-      disc_number: metadata.common.disk?.no ?? undefined,
+      track_number: metadata.common.trackNumber,
+      disc_number: metadata.common.discNumber,
       bpm: metadata.common.bpm,
     };
   } catch (error) {

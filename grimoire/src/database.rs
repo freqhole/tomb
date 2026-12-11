@@ -131,16 +131,19 @@ pub(crate) async fn run_schema_migrations(pool: &SqlitePool) -> GrimoireResult<(
 
     for view_name in existing_views {
         let escaped = view_name.replace('"', "\"\"");
-        transaction
-            .execute(format!("DROP VIEW IF EXISTS \"{}\";", escaped).as_str())
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP VIEW IF EXISTS \"{}\";",
+            escaped
+        )))
+        .execute(&mut *transaction)
+        .await?;
     }
     tracing::info!(elapsed_ms = %step_start.elapsed().as_millis(), "boot: dropped existing views");
 
     // run migrations
     let step_start = std::time::Instant::now();
     sqlx::migrate!("../migrations")
-        .run_direct(&mut *transaction)
+        .run_direct(None, &mut *transaction, false)
         .await?;
     tracing::info!(elapsed_ms = %step_start.elapsed().as_millis(), "boot: sqlx migrate! done");
 
@@ -475,9 +478,12 @@ mod tests {
                 for _ in 0..100 {
                     for name in &names {
                         let escaped = name.replace('"', "\"\"");
-                        pool.execute(format!("SELECT * FROM \"{escaped}\" LIMIT 0").as_str())
-                            .await
-                            .unwrap();
+                        sqlx::query(sqlx::AssertSqlSafe(format!(
+                            "SELECT * FROM \"{escaped}\" LIMIT 0"
+                        )))
+                        .execute(&pool)
+                        .await
+                        .unwrap();
                     }
                 }
             }
@@ -515,9 +521,12 @@ mod tests {
             .unwrap();
             assert_eq!(restored, view.sql);
             let name = view.name.replace('"', "\"\"");
-            pool.execute(format!("SELECT * FROM \"{name}\" LIMIT 0").as_str())
-                .await
-                .unwrap();
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT * FROM \"{name}\" LIMIT 0"
+            )))
+            .execute(&pool)
+            .await
+            .unwrap();
         }
     }
 
@@ -567,9 +576,12 @@ mod tests {
             assert_eq!(names.len(), 14);
             for name in names {
                 let escaped = name.replace('"', "\"\"");
-                pool.execute(format!("SELECT * FROM \"{escaped}\" LIMIT 0").as_str())
-                    .await
-                    .unwrap();
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "SELECT * FROM \"{escaped}\" LIMIT 0"
+                )))
+                .execute(&pool)
+                .await
+                .unwrap();
             }
         }
     }

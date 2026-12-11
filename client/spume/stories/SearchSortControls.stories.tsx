@@ -31,6 +31,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // sample sort fields for music
 const musicSortFields = [
@@ -72,7 +73,7 @@ export const Disabled: Story = {
 };
 
 // interactive example with state
-export const Interactive: Story = {
+export const Interactive: RenderStory = {
   render: () => {
     const [sortBy, setSortBy] = createSignal("title");
     const [sortDirection, setSortDirection] = createSignal<"asc" | "desc">(
@@ -102,7 +103,7 @@ export const Interactive: Story = {
 };
 
 // combined callback example
-export const CombinedCallback: Story = {
+export const CombinedCallback: RenderStory = {
   render: () => {
     const [sortBy, setSortBy] = createSignal("date");
     const [sortDirection, setSortDirection] = createSignal<"asc" | "desc">(

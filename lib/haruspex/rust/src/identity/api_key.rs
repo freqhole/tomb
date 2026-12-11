@@ -23,9 +23,8 @@ use crate::stores::IdentityStore;
 /// generate a cryptographically random api key: 32 bytes of entropy,
 /// hex-encoded to a 64-character string.
 pub fn generate_api_key() -> String {
-    use rand::RngCore;
     let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    rand::fill(&mut bytes);
     hex::encode(bytes)
 }
 

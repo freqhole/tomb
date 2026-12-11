@@ -46,7 +46,7 @@ iroh-blobs = { workspace = true }
 irpc = { workspace = true }
 async-trait = { workspace = true }
 getrandom = { workspace = true }
-base64 = "0.22"
+base64 = { workspace = true }
 image = { version = "0.25", default-features = false, features = [
     "png",
     "jpeg",
@@ -60,7 +60,7 @@ tempfile = { version = "3", optional = true }
 [dev-dependencies]
 tempfile = "3"
 testresult = "0.4"
-serial_test = "3"
+serial_test = "4"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [features]

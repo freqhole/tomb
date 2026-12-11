@@ -25,7 +25,7 @@ const meta = {
 } satisfies Meta<typeof AuthModal>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 // interactive with full flow
 export const InteractiveFlow: Story = {

@@ -201,7 +201,7 @@ pub async fn apply_related_artists(
                AND id IN ({})",
             placeholders
         );
-        let mut q = sqlx::query(&sql).bind(&req.artist_id);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&req.artist_id);
         for id in &req.accept_ids {
             q = q.bind(id);
         }
@@ -228,7 +228,7 @@ pub async fn apply_related_artists(
                AND id IN ({})",
             placeholders
         );
-        let mut q = sqlx::query(&sql).bind(&req.artist_id);
+        let mut q = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(&req.artist_id);
         for id in &req.reject_ids {
             q = q.bind(id);
         }

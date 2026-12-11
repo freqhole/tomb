@@ -1,6 +1,8 @@
 import { defineMain } from "storybook-solidjs-vite";
+import { withoutVitePlugins } from "@storybook/builder-vite";
 
 export default defineMain({
+  core: { disableTelemetry: true, enableCrashReports: false },
   framework: {
     name: "storybook-solidjs-vite",
     // storybook-solidjs-vite's docgen transform matches any .jsx/.tsx file
@@ -20,4 +22,9 @@ export default defineMain({
     "@storybook/addon-vitest",
   ],
   stories: ["../stories/**/*.stories.@(js|jsx|mjs|ts|tsx)"],
+  async viteFinal(config) {
+    // storybook targets modern browsers; its top-level await needs no rewrite.
+    config.plugins = await withoutVitePlugins(config.plugins, ["vite-plugin-top-level-await"]);
+    return config;
+  },
 });

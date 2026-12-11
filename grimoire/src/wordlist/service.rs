@@ -3,8 +3,8 @@
 //! This module provides high-level wordlist services that handle generation,
 //! validation, and statistics for wordlists used in invite code generation.
 
+use rand::rng;
 use rand::seq::SliceRandom;
-use rand::thread_rng;
 use std::collections::HashSet;
 use std::fmt;
 use thiserror::Error;
@@ -175,7 +175,7 @@ impl WordlistService {
 
         let words: Vec<String> = if config.mixed {
             // Random selection from all categories
-            let mut rng = thread_rng();
+            let mut rng = rng();
             all_words.shuffle(&mut rng);
             all_words.into_iter().take(config.count).collect()
         } else {

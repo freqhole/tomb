@@ -34,6 +34,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 const mockMainNavSections: NavMenuSection[] = [
   {
@@ -155,7 +156,7 @@ export const LongMainMenu: Story = {
 };
 
 // interactive example with full layout
-export const Interactive: Story = {
+export const Interactive: RenderStory = {
   render: () => {
     const [searchQuery, setSearchQuery] = createSignal("");
 

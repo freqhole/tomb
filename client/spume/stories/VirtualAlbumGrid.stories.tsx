@@ -35,6 +35,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+type RenderStory = StoryObj;
 
 // generate mock album data using shared data
 const generateAlbums = (count: number): CollectionCardData[] => {
@@ -97,7 +98,7 @@ export const MassiveCollection: Story = {
 };
 
 // interactive example with click handlers
-export const Interactive: Story = {
+export const Interactive: RenderStory = {
   render: () => {
     const albums = generateAlbums(200);
     const [selectedAlbum, setSelectedAlbum] =
@@ -146,7 +147,7 @@ export const Interactive: Story = {
 };
 
 // responsive column layout
-export const ResponsiveColumns: Story = {
+export const ResponsiveColumns: RenderStory = {
   render: () => {
     const albums = generateAlbums(100);
     const [columns, setColumns] = createSignal(4);
@@ -180,7 +181,7 @@ export const ResponsiveColumns: Story = {
 };
 
 // different card sizes comparison
-export const CardSizeComparison: Story = {
+export const CardSizeComparison: RenderStory = {
   render: () => {
     const albums = generateAlbums(60);
 
@@ -261,7 +262,7 @@ export const AllMetadata: Story = {
 };
 
 // mixed albums (some with images, some without)
-export const MixedImages: Story = {
+export const MixedImages: RenderStory = {
   render: () => {
     const albums = generateAlbums(80).map((album, i) => ({
       ...album,

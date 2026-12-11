@@ -19,7 +19,7 @@ const meta = {
 } satisfies Meta<typeof AddMediaModal>;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
 export const Interactive: Story = {
   render: () => {
