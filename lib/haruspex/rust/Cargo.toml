@@ -75,8 +75,8 @@ n0-future = { version = "0.3", optional = true }
 # module's own doc comment + the companion android/NsdBridge.kt).
 # ndk-context gives ambient access to the JavaVM/Context handle that
 # whatever runtime hosts this process already initialized - charnel's
-# own android build already relies on this working (see its
-# `tauri-runtime-wry` version pin's own comment). n0-future/tokio-stream
+# own android build relies on tao initializing it from the application
+# context before the app entry point runs. n0-future/tokio-stream
 # wrap the jni callback feed as the same `Stream` type the desktop
 # backend's crate already returns; data-encoding is the node-id<->mdns-
 # instance-name codec, matching `iroh-mdns-address-lookup`'s own (see
