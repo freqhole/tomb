@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { createEffect, createSignal, For, Show } from "solid-js";
 import { useJobs, type TrackedJob } from "../jobs";
 
 export const LIBRARY_JOB_TYPES = new Set([
@@ -37,15 +37,48 @@ export default function JobProgress(props: { filter?: (job: TrackedJob) => boole
   const running = () => related().filter((job) => job.status === "running").length;
   const pending = () => related().filter((job) => job.status === "pending").length;
   const failed = () => related().filter((job) => job.status === "failed").length;
+  const idle = () => running() === 0 && pending() === 0;
+  const [dismissed, setDismissed] = createSignal<{ jobIds: Set<string>; error: string }>();
+  createEffect(() => {
+    if (!idle() || (related().length === 0 && !tracker.error())) setDismissed(undefined);
+  });
+  const visible = () => {
+    const notice = dismissed();
+    return (
+      !idle() ||
+      !notice ||
+      related().some((job) => !notice.jobIds.has(job.job_id)) ||
+      tracker.error() !== notice.error
+    );
+  };
   return (
-    <Show when={related().length > 0 || tracker.error()}>
-      <section class="scan-progress-card job-progress" aria-label="related jobs">
+    <Show when={(related().length > 0 || tracker.error()) && visible()}>
+      <section
+        class="scan-progress-card scan-progress-card--sticky job-progress"
+        aria-label="related jobs"
+      >
         <div class="job-progress-heading">
           <strong>library jobs</strong>
           <span>
             {running()} running · {pending()} pending · {failed()} failed
           </span>
           <a href="#/jobs">all jobs</a>
+          <Show when={idle()}>
+            <button
+              type="button"
+              class="dismiss-btn"
+              aria-label="dismiss library jobs"
+              title="dismiss library jobs"
+              onClick={() =>
+                setDismissed({
+                  jobIds: new Set(related().map((job) => job.job_id)),
+                  error: tracker.error(),
+                })
+              }
+            >
+              &times;
+            </button>
+          </Show>
         </div>
         <Show when={tracker.error()}>
           <p class="scan-progress error">{tracker.error()}</p>

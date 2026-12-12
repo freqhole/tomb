@@ -127,6 +127,37 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             for line in render_field(spec, state, is_focused) {
                 lines.push(line);
             }
+            if cmd.name == "library_move_directory" && spec.name == "domain" {
+                let directory = cmd
+                    .args
+                    .iter()
+                    .position(|arg| arg.name == "old_path")
+                    .and_then(|index| form.fields.get(index))
+                    .and_then(|field| match field {
+                        FieldState::SelectFrom {
+                            options: Some(options),
+                            selected,
+                            ..
+                        } => options.get(*selected),
+                        _ => None,
+                    });
+                if let Some(directory) = directory {
+                    let domain = directory
+                        .row
+                        .get("domain")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("both");
+                    let label = if domain == "both" {
+                        "audio & video"
+                    } else {
+                        domain
+                    };
+                    lines.push(Line::styled(
+                        format!("current media type: {label}"),
+                        Style::new().dim(),
+                    ));
+                }
+            }
             lines.push(Line::from(""));
         }
     }
@@ -696,6 +727,21 @@ pub fn build_body(
                 map.insert(spec.name.clone(), serde_json::Value::String(id.to_string()));
             }
             _ => return Err(format!("field `{}` shape mismatch", spec.name)),
+        }
+    }
+    if cmd.name == "library_move_directory" {
+        if map.get("domain").and_then(|value| value.as_str()) == Some("keep current") {
+            map.remove("domain");
+        }
+        if !map.contains_key("new_path") {
+            if !map.contains_key("domain") {
+                return Err("enter a new path or choose a media type to save".to_string());
+            }
+            let old_path = map
+                .get("old_path")
+                .cloned()
+                .ok_or_else(|| "`old_path` is required".to_string())?;
+            map.insert("new_path".to_string(), old_path);
         }
     }
     Ok(serde_json::Value::Object(map))

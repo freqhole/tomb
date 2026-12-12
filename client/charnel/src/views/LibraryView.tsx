@@ -8,9 +8,12 @@ import BlobReferenceMaintenance from "../components/BlobReferenceMaintenance";
 import JobProgress, { LIBRARY_JOB_TYPES } from "../components/JobProgress";
 import { useJobs } from "../jobs";
 
+type ScanDomain = "both" | "music" | "video";
+
 interface ScannedDir {
   id: string;
   path: string;
+  domain?: ScanDomain;
   file_count: number;
   last_scanned_at: number;
   tags: string[];
@@ -20,7 +23,7 @@ interface LibrarySource {
   id: string;
   label: string | null;
   last_known_path: string;
-  domain: "both" | "music" | "video";
+  domain: ScanDomain;
 }
 
 interface SourceAvailability {
@@ -67,6 +70,7 @@ function ProgressStack(props: { children: JSX.Element; onHeight: (height: number
 interface ScanResult {
   success: boolean;
   session_id?: string;
+  files_discovered?: number;
   jobs_created: number;
   message: string;
 }
@@ -91,6 +95,38 @@ interface MoveScanDirectoryResult {
   unmatched_old_blobs_soft_deleted: number;
   fs_store_refresh_failures: number;
   dry_run: boolean;
+  domain?: ScanDomain;
+}
+
+function MediaTypeSelector(props: {
+  name: string;
+  value: ScanDomain;
+  onChange: (domain: ScanDomain) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div class="form-group">
+      <label>media type</label>
+      <div class="radio-toggle-group">
+        <For each={["music", "video", "both"] as const}>
+          {(domain) => (
+            <label class="radio-toggle">
+              <input
+                type="radio"
+                name={props.name}
+                value={domain}
+                disabled={props.disabled}
+                checked={props.value === domain}
+                onChange={() => props.onChange(domain)}
+              />
+              <span class="radio-dot" />
+              <span class="radio-label">{domain}</span>
+            </label>
+          )}
+        </For>
+      </div>
+    </div>
+  );
 }
 
 // response payload from `maintenance_repair_library` (admin_dispatch) -
@@ -250,6 +286,11 @@ export default function LibraryView() {
   const [scanning, setScanning] = createSignal<string | null>(null);
   const [lastResult, setLastResult] = createSignal("");
   const [lastError, setLastError] = createSignal("");
+  const [scanNotice, setScanNotice] = createSignal<{
+    path: string;
+    message: string;
+    error?: boolean;
+  }>();
   // live progress fed by grimoire JobProgress events forwarded through
   // charnel's grimoire event subscription (no polling required).
   const [scanProgress, setScanProgress] = createSignal<JobProgressPayload | null>(null);
@@ -294,6 +335,10 @@ export default function LibraryView() {
   const [showMoveModal, setShowMoveModal] = createSignal(false);
   const [moveOldPath, setMoveOldPath] = createSignal("");
   const [moveNewPath, setMoveNewPath] = createSignal("");
+  const [moveDomain, setMoveDomain] = createSignal<ScanDomain>("both");
+  const [moveOriginalDomain, setMoveOriginalDomain] = createSignal<ScanDomain>("both");
+  const movePathChanged = () => moveNewPath().trim() !== moveOldPath();
+  const moveDomainChanged = () => moveDomain() !== moveOriginalDomain();
   const [moveNewPathValidation, setMoveNewPathValidation] = createSignal<ValidatePathResult | null>(
     null,
   );
@@ -303,6 +348,10 @@ export default function LibraryView() {
   );
   const [moveInProgress, setMoveInProgress] = createSignal(false);
   const [moveError, setMoveError] = createSignal("");
+  const movePathValid = () => {
+    const validation = moveNewPathValidation();
+    return validation?.exists && validation.is_dir && validation.is_readable;
+  };
 
   // repair-library sub-job checklist - waveforms/embedded-art/video-
   // thumbnails are purely additive and default on; directory-sourced art
@@ -567,6 +616,7 @@ export default function LibraryView() {
         setScanProgress(null);
         setScanStageMessage(null);
         setLastResult("");
+        setScanNotice(undefined);
         setConfirmRemove(null);
         loadDirectories();
         void resumeDirectoryScans();
@@ -575,9 +625,9 @@ export default function LibraryView() {
     ),
   );
 
-  async function loadDirectories() {
+  async function loadDirectories(background = false) {
     const generation = ++libraryLoadGeneration;
-    setLoading(true);
+    if (!background) setLoading(true);
     try {
       const [dirs, sources, states, summaries, settings] = await Promise.all([
         admin.dispatchOrThrow<ScannedDir[]>("library_list_directories", {}),
@@ -806,9 +856,11 @@ export default function LibraryView() {
     setConfirmRemove(null);
   }
 
-  function openMoveModal(oldPath: string) {
-    setMoveOldPath(oldPath);
-    setMoveNewPath("");
+  function openMoveModal(directory: ScannedDir) {
+    setMoveOldPath(directory.path);
+    setMoveNewPath(directory.path);
+    setMoveDomain(directory.domain ?? "both");
+    setMoveOriginalDomain(directory.domain ?? "both");
     setMoveNewPathValidation(null);
     setMovePreviewResult(null);
     setMoveError("");
@@ -826,7 +878,7 @@ export default function LibraryView() {
 
   async function validateMoveNewPath() {
     const path = moveNewPath().trim();
-    if (!path) {
+    if (!path || !movePathChanged()) {
       setMoveNewPathValidation(null);
       return;
     }
@@ -852,7 +904,7 @@ export default function LibraryView() {
   async function previewMove() {
     const oldPath = moveOldPath();
     const newPath = moveNewPath().trim();
-    if (!oldPath || !newPath) return;
+    if (!oldPath || !newPath || !movePathChanged()) return;
 
     // validate new path first
     let v = moveNewPathValidation();
@@ -873,6 +925,7 @@ export default function LibraryView() {
         {
           old_path: oldPath,
           new_path: v.path || newPath,
+          domain: moveDomain(),
           dry_run: true,
         },
       );
@@ -890,8 +943,10 @@ export default function LibraryView() {
     const newPath = moveNewPath().trim();
     if (!oldPath || !newPath) return;
 
+    const pathChanged = movePathChanged();
+    const domain = moveDomain();
     const v = moveNewPathValidation();
-    if (!v || !v.exists || !v.is_dir || !v.is_readable) {
+    if (pathChanged && !movePathValid()) {
       return;
     }
 
@@ -902,20 +957,31 @@ export default function LibraryView() {
         "library_move_directory",
         {
           old_path: oldPath,
-          new_path: v.path || newPath,
+          new_path: pathChanged ? v?.path || newPath : oldPath,
+          domain,
           dry_run: false,
         },
       );
-      await loadDirectories();
+      if (result.domain !== domain) {
+        if (pathChanged) {
+          setMoveOldPath(result.new_path);
+          setMoveNewPath(result.new_path);
+          setMoveNewPathValidation(null);
+        }
+        throw new Error("the server did not save the media type; update the server and try again");
+      }
+      await loadDirectories(true);
       closeMoveModal();
       setLastResult(
-        `moved directory: ${
-          result.relocated_exact_path + result.relocated_parent + result.relocated_filename
-        } files relocated`,
+        pathChanged
+          ? `moved directory: ${
+              result.relocated_exact_path + result.relocated_parent + result.relocated_filename
+            } files relocated`
+          : `directory media type set to ${domain}`,
       );
     } catch (e) {
-      setMoveError(`move failed: ${e}`);
-      console.error("move failed:", e);
+      setMoveError(`save failed: ${e}`);
+      console.error("directory edit failed:", e);
     } finally {
       setMoveInProgress(false);
     }
@@ -931,6 +997,7 @@ export default function LibraryView() {
     setScanProgress(null);
     setScanStageMessage(null);
     setScanSummary(null);
+    setScanNotice({ path, message: "scanning for media files..." });
 
     // for local scans, validate the path first so a bad path produces a
     // clear error instead of a cryptic backend failure.
@@ -948,6 +1015,7 @@ export default function LibraryView() {
                 ? `path is not a directory: ${path}`
                 : `path is not readable: ${path}`,
           );
+          setScanNotice({ path, message: lastError(), error: true });
           setScanning(null);
           return;
         }
@@ -970,8 +1038,14 @@ export default function LibraryView() {
         : await invoke<ScanResult>("scan_directory", { path, tags, domain });
       if (generation !== directoryScanGeneration || admin.current() !== target) return;
       if (!result.success) throw new Error(result.message);
-      setLastResult(result.message);
-      if (result.session_id) {
+      const media = domain === "both" ? "music or video" : domain === "video" ? "video" : "music";
+      const message =
+        result.jobs_created === 0 && result.files_discovered === 0
+          ? `scan complete: no ${media} files found`
+          : result.message;
+      setLastResult(message);
+      setScanNotice({ path, message });
+      if (result.session_id && result.jobs_created > 0) {
         setDirectoryScanSession(result.session_id);
         setScanProgress({
           session_id: result.session_id,
@@ -983,9 +1057,14 @@ export default function LibraryView() {
         void pollDirectoryScan(result.session_id, path, generation);
       }
       // reload directories to show updated file count
-      await loadDirectories();
+      await loadDirectories(true);
     } catch (e) {
-      if (generation === directoryScanGeneration) setLastError(`scan failed: ${e}`);
+      if (generation === directoryScanGeneration) {
+        const message = `scan failed: ${e}`;
+        setLastError(message);
+        setScanNotice({ path, message, error: true });
+        console.error("scan failed:", path, e);
+      }
     } finally {
       if (generation === directoryScanGeneration && !directoryScanSession()) setScanning(null);
     }
@@ -1054,9 +1133,9 @@ export default function LibraryView() {
           jobs_pending: counts.pending + counts.running,
           jobs_total: counts.total,
         });
-        setScanStageMessage(
-          `${counts.completed} completed · ${counts.running} running · ${counts.pending} pending · ${counts.failed} failed${counts.cancelled ? ` · ${counts.cancelled} cancelled` : ""}`,
-        );
+        const message = `${counts.completed} completed · ${counts.running} running · ${counts.pending} pending · ${counts.failed} failed${counts.cancelled ? ` · ${counts.cancelled} cancelled` : ""}`;
+        setScanStageMessage(message);
+        setScanNotice({ path, message });
         directoryScanTimer = setTimeout(
           () => void pollDirectoryScan(sessionId, path, generation, scans),
           2000,
@@ -1070,7 +1149,12 @@ export default function LibraryView() {
           `scan ${counts.cancelled ? "cancelled" : "complete"}: ${counts.completed} jobs completed · ${counts.failed} failed${counts.cancelled ? ` · ${counts.cancelled} cancelled` : ""}`,
         );
         if (counts.failed) setLastError("scan finished with failed jobs; check the job logs");
-        await loadDirectories();
+        setScanNotice({
+          path,
+          message: lastResult(),
+          error: counts.failed > 0,
+        });
+        await loadDirectories(true);
       }
     } catch (e) {
       if (generation !== directoryScanGeneration) return;
@@ -1079,6 +1163,8 @@ export default function LibraryView() {
       setScanProgress(null);
       setScanStageMessage(null);
       setLastError(`could not read scan progress: ${e}; the scan may still be running`);
+      setScanNotice({ path, message: lastError(), error: true });
+      console.error("could not read scan progress:", path, e);
     }
   }
 
@@ -1798,6 +1884,21 @@ export default function LibraryView() {
     return maintenancePreviews()[key]?.text ?? "";
   }
 
+  function ScanFeedback(props: { path: string }) {
+    return (
+      <Show when={scanNotice()?.path === props.path ? scanNotice() : undefined}>
+        {(notice) => (
+          <p
+            class={`scan-progress${notice().error ? " error" : ""}`}
+            role={notice().error ? "alert" : "status"}
+          >
+            {notice().message}
+          </p>
+        )}
+      </Show>
+    );
+  }
+
   return (
     <div
       class="view-content library-view"
@@ -1841,25 +1942,27 @@ export default function LibraryView() {
                       </Show>
                     </span>
                     <span class="directory-meta">
-                      {dir.file_count} files
+                      {dir.file_count} files ·{" "}
+                      {!dir.domain || dir.domain === "both" ? "audio & video" : dir.domain}
                       <Show when={dir.tags.length > 0}>
                         <span class="directory-tags">
                           {dir.tags.map((tag) => `#${tag}`).join(" ")}
                         </span>
                       </Show>
                     </span>
+                    <ScanFeedback path={dir.path} />
                   </div>
                   <div class="directory-actions">
                     <button
                       class="secondary small"
-                      onClick={() => scanDirectory(dir.path, [])}
+                      onClick={() => scanDirectory(dir.path, dir.tags, dir.domain ?? "both")}
                       disabled={scanning() !== null}
                     >
                       {scanning() === dir.path ? "scanning..." : "scan"}
                     </button>
                     <button
                       class="secondary small"
-                      onClick={() => openMoveModal(dir.path)}
+                      onClick={() => openMoveModal(dir)}
                       disabled={scanning() !== null}
                     >
                       edit path
@@ -1902,7 +2005,7 @@ export default function LibraryView() {
                       {source.last_known_path}
                     </span>
                     <span class="directory-meta">
-                      {source.domain} ·{" "}
+                      {source.domain === "both" ? "audio & video" : source.domain} ·{" "}
                       {sourceStates().find((state) => state.source_id === source.id)?.status ||
                         "unknown"}
                       <Show
@@ -1920,6 +2023,7 @@ export default function LibraryView() {
                         )}
                       </Show>
                     </span>
+                    <ScanFeedback path={source.last_known_path} />
                   </div>
                   <div class="directory-actions">
                     <button
@@ -2836,41 +2940,11 @@ export default function LibraryView() {
             </Show>
             <Show when={!addingRemovableDisk() || pendingDiskFolder()}>
               <fieldset disabled={addingDirectory()}>
-                <div class="form-group">
-                  <label>media type</label>
-                  <div class="radio-toggle-group">
-                    <label class="radio-toggle">
-                      <input
-                        type="radio"
-                        name="pending-domain"
-                        checked={pendingDomain() === "music"}
-                        onChange={() => setPendingDomain("music")}
-                      />
-                      <span class="radio-dot" />
-                      <span class="radio-label">music</span>
-                    </label>
-                    <label class="radio-toggle">
-                      <input
-                        type="radio"
-                        name="pending-domain"
-                        checked={pendingDomain() === "video"}
-                        onChange={() => setPendingDomain("video")}
-                      />
-                      <span class="radio-dot" />
-                      <span class="radio-label">video</span>
-                    </label>
-                    <label class="radio-toggle">
-                      <input
-                        type="radio"
-                        name="pending-domain"
-                        checked={pendingDomain() === "both"}
-                        onChange={() => setPendingDomain("both")}
-                      />
-                      <span class="radio-dot" />
-                      <span class="radio-label">both</span>
-                    </label>
-                  </div>
-                </div>
+                <MediaTypeSelector
+                  name="pending-domain"
+                  value={pendingDomain()}
+                  onChange={setPendingDomain}
+                />
                 <Show
                   when={
                     addingRemovableDisk() &&
@@ -2996,10 +3070,10 @@ export default function LibraryView() {
       <Show when={showMoveModal()}>
         <div class="modal-overlay" onClick={closeMoveModal}>
           <div class="modal" onClick={(e) => e.stopPropagation()}>
-            <h2>move scan directory</h2>
+            <h2>edit scan directory</h2>
             <p class="section-desc">
-              update the path for files that were moved on disk. matches files by name and size (no
-              rehashing required).
+              change the media type, or update the path for files moved on disk. path changes match
+              files by name and size (no rehashing required).
             </p>
 
             <div class="form-group">
@@ -3025,7 +3099,7 @@ export default function LibraryView() {
                 onBlur={validateMoveNewPath}
                 disabled={moveInProgress()}
               />
-              <p class="hint">enter the path where the music files are now located</p>
+              <p class="hint">leave the path unchanged to update only the media type</p>
               <div class="button-row">
                 <button
                   class="secondary small"
@@ -3052,6 +3126,13 @@ export default function LibraryView() {
                 }}
               </Show>
             </div>
+
+            <MediaTypeSelector
+              name="move-domain"
+              value={moveDomain()}
+              onChange={setMoveDomain}
+              disabled={moveInProgress()}
+            />
 
             <Show when={movePreviewResult()}>
               {(result) => {
@@ -3116,14 +3197,7 @@ export default function LibraryView() {
               <button
                 class="secondary"
                 onClick={previewMove}
-                disabled={
-                  moveInProgress() ||
-                  !moveNewPath().trim() ||
-                  !moveNewPathValidation() ||
-                  !moveNewPathValidation()!.exists ||
-                  !moveNewPathValidation()!.is_dir ||
-                  !moveNewPathValidation()!.is_readable
-                }
+                disabled={moveInProgress() || !movePathChanged() || !movePathValid()}
               >
                 {moveInProgress() ? "previewing..." : "preview"}
               </button>
@@ -3132,13 +3206,15 @@ export default function LibraryView() {
                 onClick={confirmMove}
                 disabled={
                   moveInProgress() ||
-                  !moveNewPathValidation() ||
-                  !moveNewPathValidation()!.exists ||
-                  !moveNewPathValidation()!.is_dir ||
-                  !moveNewPathValidation()!.is_readable
+                  !moveNewPath().trim() ||
+                  (movePathChanged() ? !movePathValid() : !moveDomainChanged())
                 }
               >
-                {moveInProgress() ? "moving..." : "confirm move"}
+                {moveInProgress()
+                  ? "saving..."
+                  : movePathChanged()
+                    ? "confirm move"
+                    : "save changes"}
               </button>
             </div>
           </div>

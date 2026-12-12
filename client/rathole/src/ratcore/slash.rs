@@ -307,7 +307,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "scan",
-        "/scan [music|video] <path> [tags]|dirs|move|remove|add [music|video] <path> [tags]|abort [confirm]",
+        "/scan [both|music|video] <path> [tags]|dirs|move|remove|add [both|music|video] <path> [tags]|abort [confirm]",
     ),
     (
         "genre",
@@ -465,10 +465,10 @@ pub const GROUPS: &[(&str, &[(&str, &str)])] = &[
             ("form", "open interactive scan form"),
             (
                 "add",
-                "add directory to active scan: /scan add [music|video] <path> [tags]",
+                "add directory to active scan: /scan add [both|music|video] <path> [tags]",
             ),
             ("dirs", "list tracked scan directories"),
-            ("move", "move/relocate a scanned directory"),
+            ("move", "edit a scanned directory's path or media type"),
             ("remove", "remove a directory from tracking"),
             ("abort", "arm abort confirmation for active scan"),
         ],
@@ -1119,7 +1119,7 @@ fn parse_scan_sub(arg: Option<&str>) -> SlashAction {
         if rest.is_empty() {
             return SlashAction::BadArgs {
                 name: "scan",
-                hint: "usage: /scan add [music|video] <path> [tag_csv]",
+                hint: "usage: /scan add [both|music|video] <path> [tag_csv]",
             };
         }
         let (domain, rest) = strip_scan_domain(rest);
@@ -1130,7 +1130,7 @@ fn parse_scan_sub(arg: Option<&str>) -> SlashAction {
         if path.is_empty() {
             return SlashAction::BadArgs {
                 name: "scan",
-                hint: "usage: /scan add [music|video] <path> [tag_csv]",
+                hint: "usage: /scan add [both|music|video] <path> [tag_csv]",
             };
         }
         let mut body = serde_json::json!({ "path": path, "recursive": true });
@@ -1153,7 +1153,7 @@ fn parse_scan_sub(arg: Option<&str>) -> SlashAction {
     if path.is_empty() {
         return SlashAction::BadArgs {
             name: "scan",
-            hint: "usage: /scan [music|video] <path> [tag_csv]",
+            hint: "usage: /scan [both|music|video] <path> [tag_csv]",
         };
     }
     let mut body = serde_json::json!({ "path": path, "recursive": true });
@@ -1169,18 +1169,13 @@ fn parse_scan_sub(arg: Option<&str>) -> SlashAction {
     }
 }
 
-/// strip an optional leading `music`/`video` domain keyword from a
-/// `/scan`/`/scan add` argument string. defaults to grimoire's own
-/// default (music) when omitted, so existing `/scan <path>` usage
-/// (no domain keyword) is unaffected.
+/// strip an optional media-type keyword; omission uses grimoire's both-domain default.
 fn strip_scan_domain(s: &str) -> (Option<&'static str>, &str) {
-    match s.split_once(char::is_whitespace) {
-        Some((first, rest)) if first.eq_ignore_ascii_case("video") => {
-            (Some("video"), rest.trim_start())
-        }
-        Some((first, rest)) if first.eq_ignore_ascii_case("music") => {
-            (Some("music"), rest.trim_start())
-        }
+    let (first, rest) = s.split_once(char::is_whitespace).unwrap_or((s, ""));
+    match first {
+        first if first.eq_ignore_ascii_case("both") => (Some("both"), rest.trim_start()),
+        first if first.eq_ignore_ascii_case("video") => (Some("video"), rest.trim_start()),
+        first if first.eq_ignore_ascii_case("music") => (Some("music"), rest.trim_start()),
         _ => (None, s),
     }
 }
@@ -2451,7 +2446,27 @@ mod tests {
             }
             other => panic!("expected AdminDispatch, got {other:?}"),
         }
-        // no domain keyword still defaults to grimoire's own default (music) -
+        for (prefix, command) in [("/scan", "library_scan"), ("/scan add", "__scan_add__")] {
+            for domain in ["both", "BOTH"] {
+                match parse(&format!("{prefix} {domain} /tmp/media jazz,drama")) {
+                    SlashAction::AdminDispatch { name, body } => {
+                        assert_eq!(name, command);
+                        assert_eq!(body["domain"], "both");
+                        assert_eq!(body["path"], "/tmp/media");
+                        assert_eq!(body["tags"], "jazz,drama");
+                        assert_eq!(body["recursive"], true);
+                    }
+                    other => panic!("expected AdminDispatch, got {other:?}"),
+                }
+            }
+            for domain in ["both", "music", "video"] {
+                assert!(matches!(
+                    parse(&format!("{prefix} {domain}")),
+                    SlashAction::BadArgs { .. }
+                ));
+            }
+        }
+        // no domain keyword uses grimoire's own default (both) -
         // `body` simply has no `domain` key in this case.
         match parse("/scan /tmp/music") {
             SlashAction::AdminDispatch { name, body } => {

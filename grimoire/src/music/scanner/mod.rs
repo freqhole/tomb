@@ -15,7 +15,9 @@ pub use models::{
 };
 
 // re-export public service functions
-pub use service::{import_audio_file, is_supported_audio_file, scan_directory};
+pub use service::{
+    import_audio_file, is_supported_audio_file, scan_directory, scan_directory_for_domain,
+};
 
 // re-export directory scanning utilities
 pub use directory::{

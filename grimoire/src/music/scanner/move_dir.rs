@@ -68,7 +68,7 @@ impl Default for MoveScanDirectoryOptions {
 }
 
 /// summary of what happened (or would happen, in dry-run mode).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MoveScanDirectoryResult {
     pub old_path: String,
     pub new_path: String,
@@ -219,7 +219,8 @@ pub async fn move_scanned_directory(
     let mut consumed = vec![false; old_blobs.len()];
 
     // ---- walk new tree + match --------------------------------------------------
-    let audio_exts = get_config().media.supported_audio_formats.clone();
+    let mut media_exts = get_config().media.supported_audio_formats.clone();
+    media_exts.extend(get_config().media.supported_video_formats.clone());
     let new_root = PathBuf::from(&new_canon);
 
     let mut result = MoveScanDirectoryResult {
@@ -254,7 +255,11 @@ pub async fn move_scanned_directory(
         let ext_ok = path
             .extension()
             .and_then(|e| e.to_str())
-            .map(|ext| audio_exts.iter().any(|a| a.eq_ignore_ascii_case(ext)))
+            .map(|ext| {
+                media_exts
+                    .iter()
+                    .any(|format| format.eq_ignore_ascii_case(ext))
+            })
             .unwrap_or(false);
         if !ext_ok {
             continue;

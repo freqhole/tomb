@@ -280,26 +280,21 @@ async fn scan_inner(args: JsonValue, caller: &Caller) -> GrimoireResponse<JsonVa
     }
     let recursive = opt_bool(&args, "recursive").unwrap_or(true);
 
-    // which media pipeline to scan for - defaults to music so existing
-    // callers that don't pass `domain` yet keep today's behavior. `"both"`
-    // is a distinct explicit choice (`None` here, not `MediaDomain::Music`)
-    // that scans for both in one pass below.
-    let domain: Option<crate::MediaDomain> = match opt_str(&args, "domain").as_deref() {
-        Some("both") => None,
-        Some(s) => match s.parse() {
-            Ok(d) => Some(d),
-            Err(e) => {
+    let domain: sources::SourceDomain = match args.get("domain") {
+        Some(value) => match serde_json::from_value(value.clone()) {
+            Ok(domain) => domain,
+            Err(error) => {
                 return GrimoireResponse::failure(
-                    format!("invalid domain: {e}"),
+                    format!("invalid domain: {error}"),
                     vec![crate::ErrorDetail::new(
                         "invalid_domain",
                         "invalid domain",
-                        e,
+                        error.to_string(),
                     )],
                 )
             }
         },
-        None => Some(crate::MediaDomain::Music),
+        None => sources::SourceDomain::Both,
     };
 
     // optional tag list to apply to the directory
@@ -342,57 +337,31 @@ async fn scan_inner(args: JsonValue, caller: &Caller) -> GrimoireResponse<JsonVa
             .await;
     }
 
-    let resp = match domain {
-        Some(crate::MediaDomain::Music) => {
-            crate::music::scan_directory(&path, &session_id, recursive, None, None, false).await
-        }
-        Some(crate::MediaDomain::Video) => {
-            crate::video::scan_directory(&path, &session_id, recursive, None, None, false).await
-        }
-        None => {
-            // "both": one pass per domain, same session - merge the two
-            // outcomes into one response rather than exposing the fact
-            // that this ran as two scanner calls under the hood.
-            let music_resp =
-                crate::music::scan_directory(&path, &session_id, recursive, None, None, false)
-                    .await;
-            let video_resp =
-                crate::video::scan_directory(&path, &session_id, recursive, None, None, false)
-                    .await;
-            match (music_resp.data, video_resp.data) {
-                (Some(m), Some(v)) => {
-                    let merged = crate::music::scanner::DirectoryScanOutcome {
-                        file_count: m.file_count + v.file_count,
-                        files_queued: m.files_queued + v.files_queued,
-                        files_skipped: m.files_skipped + v.files_skipped,
-                        jobs_created: m.jobs_created + v.jobs_created,
-                    };
-                    GrimoireResponse::success(
-                        format!(
-                            "scanned directory: {} file(s) found, {} queued for import, {} unchanged or intentionally deleted, {} job(s) created",
-                            merged.file_count, merged.files_queued, merged.files_skipped, merged.jobs_created
-                        ),
-                        merged,
-                    )
-                }
-                _ => GrimoireResponse::failure(
-                    format!(
-                        "both-domain scan partially failed: music={}, video={}",
-                        music_resp.message, video_resp.message
-                    ),
-                    music_resp
-                        .errors
-                        .into_iter()
-                        .chain(video_resp.errors)
-                        .collect(),
-                ),
-            }
-        }
+    let resp =
+        crate::music::scanner::scan_directory_for_domain(&path, &session_id, recursive, domain)
+            .await;
+    if !resp.success {
+        return GrimoireResponse::failure(resp.message, resp.errors);
+    }
+    let Some(outcome) = resp.data else {
+        return GrimoireResponse::failure(
+            "scan returned no result",
+            vec![crate::ErrorDetail::new(
+                "missing_scan_result",
+                "scan returned no result",
+                &path,
+            )],
+        );
     };
-
-    let outcome = resp.data.unwrap_or_default();
-    if outcome.file_count > 0 {
-        let _ = crate::jobs::record_scanned_directory(&path, outcome.file_count as i64, None).await;
+    let recorded = crate::jobs::record_scanned_directory(
+        &path,
+        outcome.file_count as i64,
+        Some(caller.user_id.clone()),
+        Some(domain),
+    )
+    .await;
+    if !recorded.success {
+        return GrimoireResponse::failure(recorded.message, recorded.errors);
     }
     if outcome.jobs_created > 0 {
         // emit an immediate progress event so rathole's header badge
@@ -416,28 +385,24 @@ async fn scan_inner(args: JsonValue, caller: &Caller) -> GrimoireResponse<JsonVa
         });
     }
 
-    if resp.success {
-        let message = if outcome.jobs_created == 0 && outcome.files_skipped > 0 {
-            format!(
-                "nothing new to import: {} file(s) unchanged or intentionally deleted",
-                outcome.files_skipped
-            )
-        } else {
-            format!("created {} import job(s)", outcome.jobs_created)
-        };
-        to_value(GrimoireResponse::success(
-            message.clone(),
-            crate::admin_dispatch::types::library::LibraryScanResponse {
-                session_id,
-                files_discovered: outcome.file_count as u64,
-                jobs_created: outcome.jobs_created as u64,
-                success: true,
-                message,
-            },
-        ))
+    let message = if outcome.jobs_created == 0 && outcome.files_skipped > 0 {
+        format!(
+            "nothing new to import: {} file(s) unchanged or intentionally deleted",
+            outcome.files_skipped
+        )
     } else {
-        GrimoireResponse::failure(resp.message, resp.errors)
-    }
+        format!("created {} import job(s)", outcome.jobs_created)
+    };
+    to_value(GrimoireResponse::success(
+        message.clone(),
+        crate::admin_dispatch::types::library::LibraryScanResponse {
+            session_id,
+            files_discovered: outcome.file_count as u64,
+            jobs_created: outcome.jobs_created as u64,
+            success: true,
+            message,
+        },
+    ))
 }
 
 pub(in crate::admin_dispatch) async fn scan_status(args: JsonValue) -> GrimoireResponse<JsonValue> {
@@ -478,6 +443,7 @@ pub(in crate::admin_dispatch) async fn list_directories() -> GrimoireResponse<Js
         out.push(json!({
             "id": d.id,
             "path": d.path,
+            "domain": d.domain,
             "file_count": d.file_count,
             "last_scanned_at": d.last_scanned_at,
             "tags": tags,
@@ -509,8 +475,9 @@ pub(in crate::admin_dispatch) async fn remove_directory(
 /// their music library on disk; relocates matched blobs (filename+size cheap
 /// matching) instead of re-hashing every file. see
 /// `crate::music::scanner::move_scanned_directory` for matching tiers + behavior.
+/// an unchanged path with a domain edits only tracking metadata, never blobs.
 ///
-/// args: { old_path: string, new_path: string, dry_run?: bool,
+/// args: { old_path: string, new_path: string, domain?: "both" | "music" | "video", dry_run?: bool,
 ///         soft_delete_unmatched?: bool, refresh_blobs_store?: bool }
 pub(in crate::admin_dispatch) async fn move_directory(
     args: JsonValue,
@@ -524,6 +491,22 @@ pub(in crate::admin_dispatch) async fn move_directory(
         Ok(v) => v,
         Err(r) => return r,
     };
+    let domain: Option<sources::SourceDomain> = match args.get("domain") {
+        Some(value) => match serde_json::from_value(value.clone()) {
+            Ok(domain) => Some(domain),
+            Err(error) => {
+                return GrimoireResponse::failure(
+                    "invalid directory media type",
+                    vec![crate::ErrorDetail::new(
+                        "invalid_domain",
+                        "invalid media type",
+                        error.to_string(),
+                    )],
+                )
+            }
+        },
+        None => None,
+    };
     let mut opts = crate::music::scanner::MoveScanDirectoryOptions::default();
     if let Some(v) = opt_bool(&args, "dry_run") {
         opts.dry_run = v;
@@ -536,8 +519,53 @@ pub(in crate::admin_dispatch) async fn move_directory(
     }
     opts.updated_by = Some(caller.user_id.clone());
 
-    let resp = crate::music::scanner::move_scanned_directory(&old_path, &new_path, opts).await;
-    to_value(resp)
+    let dry_run = opts.dry_run;
+    let old_path = crate::paths::canonical_path_string(&old_path);
+    let new_path = crate::paths::canonical_path_string(&new_path);
+    if old_path == new_path && domain.is_some() && dry_run {
+        return GrimoireResponse::failure(
+            "no path changes to preview; save the media type directly",
+            vec![crate::ErrorDetail::new(
+                "no_path_changes",
+                "no path changes to preview",
+                "media-type-only edits do not relocate files",
+            )],
+        );
+    }
+    let resp = if old_path == new_path && domain.is_some() {
+        GrimoireResponse::success(
+            "directory media type saved",
+            crate::music::scanner::MoveScanDirectoryResult {
+                old_path: old_path.clone(),
+                new_path: new_path.clone(),
+                dry_run,
+                ..Default::default()
+            },
+        )
+    } else {
+        crate::music::scanner::move_scanned_directory(&old_path, &new_path, opts).await
+    };
+    if resp.success && !dry_run {
+        if let Some(domain) = domain {
+            let saved = crate::jobs::update_scanned_directory_domain(&new_path, domain).await;
+            if !saved.success {
+                let message = if old_path != new_path {
+                    format!(
+                        "path moved to {new_path}, but media type could not be saved: {}",
+                        saved.message
+                    )
+                } else {
+                    saved.message
+                };
+                return GrimoireResponse::failure(message, saved.errors);
+            }
+        }
+    }
+    let mut response = to_value(resp);
+    if let (Some(domain), Some(JsonValue::Object(data))) = (domain, response.data.as_mut()) {
+        data.insert("domain".to_string(), json!(domain));
+    }
+    response
 }
 
 /// kick off a `RescanDirectories` background job. mirrors the legacy

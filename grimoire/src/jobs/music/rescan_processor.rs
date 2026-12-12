@@ -6,7 +6,7 @@
 use crate::blob_data;
 use crate::jobs::{create_job_session, CreateJobSessionRequest, Job, JobError, JobType};
 use crate::music::crud;
-use crate::music::scanner::scan_directory;
+use crate::music::scanner::scan_directory_for_domain;
 use futures_util::TryStreamExt;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -142,7 +142,12 @@ pub async fn process_rescan_directories_job(job: &Job) -> Result<Option<Value>, 
 
         // scan directory recursively - creates ProcessFile jobs
         // skip_tracked_subdirs=false so rescan finds all new files everywhere
-        let scan_result = scan_directory(&dir.path, &session_id, true, None, None, false).await;
+        let domain = serde_json::from_value::<sources::SourceDomain>(json!(dir.domain)).map_err(
+            |error| JobError::ProcessingFailed {
+                reason: format!("invalid media type for {}: {error}", dir.path),
+            },
+        )?;
+        let scan_result = scan_directory_for_domain(&dir.path, &session_id, true, domain).await;
 
         let found_count = if scan_result.success {
             scan_result.data.map(|o| o.file_count).unwrap_or(0)
@@ -154,7 +159,15 @@ pub async fn process_rescan_directories_job(job: &Job) -> Result<Option<Value>, 
         total_found += found_count;
 
         // update directory scan metadata
-        let _ = record_scanned_directory(&dir.path, found_count as i64, None).await;
+        if scan_result.success {
+            let recorded =
+                record_scanned_directory(&dir.path, found_count as i64, None, None).await;
+            if !recorded.success {
+                return Err(JobError::ProcessingFailed {
+                    reason: recorded.message,
+                });
+            }
+        }
 
         info!("scanned {}: found {} files", dir.path, found_count);
 
