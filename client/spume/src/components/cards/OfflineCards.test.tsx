@@ -2,7 +2,7 @@
 
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CollectionCard } from "./CollectionCard";
 import { ArtistCard } from "./ArtistCard";
 import { VideoCard } from "../../video/components/VideoCard";
@@ -56,9 +56,19 @@ const video: VideoSummary = {
 };
 let host: HTMLDivElement | undefined;
 let dispose: (() => void) | undefined;
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+});
 afterEach(() => {
   dispose?.();
   host?.remove();
+  vi.unstubAllGlobals();
 });
 
 describe("offline browse cards", () => {
