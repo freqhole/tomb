@@ -45,6 +45,12 @@ const savedSource = {
   last_known_path: "/media/library/films",
   domain: "both",
 };
+const emptyScan = {
+  success: true,
+  files_discovered: 0,
+  jobs_created: 0,
+  message: "queued",
+};
 let dispose: (() => void) | undefined;
 let host: HTMLDivElement;
 afterEach(() => {
@@ -77,6 +83,7 @@ function mount(target: AdminTargetInfo, view = false, respond?: (command: string
     if (bridge === "jobs_events_subscribe") return "subscription";
     if (bridge === "jobs_events_snapshot") return [];
     if (bridge === "plugin:dialog|open") return transport.dialog(payload);
+    if (bridge === "scan_directory") return emptyScan;
     if (!bridge.startsWith("admin_dispatch")) return null;
     const command = payload.command;
     if (command === "library_register_source") registered = true;
@@ -93,7 +100,7 @@ function mount(target: AdminTargetInfo, view = false, respond?: (command: string
             : command === "library_register_source"
               ? savedSource
               : command === "library_scan"
-                ? { success: true, message: "queued" }
+                ? emptyScan
                 : command === "maintenance_reorganize_library_source_dirs"
                   ? { source_music_directory: "", source_video_directory: "" }
                   : [];
@@ -363,8 +370,8 @@ describe("unified add-directory modal", () => {
     expect(host.querySelector(".add-directory-modal")).toBeNull();
     expect(host.textContent).toContain("removable disks");
     expect(host.textContent).toContain(savedSource.last_known_path);
-    expect(host.textContent).toContain("both · unknown");
-    finish({ success: true, data: { success: true, message: "queued" } });
+    expect(host.textContent).toContain("audio & video · unknown");
+    finish({ success: true, data: emptyScan });
     await settle();
   });
 
@@ -466,13 +473,19 @@ describe("unified add-directory modal", () => {
       await settle();
       const invoke = transport.invoke.getMockImplementation()!;
       let finished = false;
+      const queuedScan = {
+        success: true,
+        session_id: "directory-scan",
+        files_discovered: 4,
+        jobs_created: 4,
+        message: "queued",
+      };
       transport.invoke.mockImplementation(async (bridge, payload) => {
-        if (bridge === "scan_directory")
-          return { success: true, session_id: "directory-scan", message: "queued" };
+        if (bridge === "scan_directory") return queuedScan;
         if (payload?.command === "library_scan")
           return {
             success: true,
-            data: { success: true, session_id: "directory-scan", message: "queued" },
+            data: queuedScan,
           };
         if (payload?.command === "library_validate_path")
           return {
@@ -521,7 +534,13 @@ describe("unified add-directory modal", () => {
         if (payload?.command === "library_scan")
           return {
             success: true,
-            data: { success: true, session_id: "old-scan", message: "queued" },
+            data: {
+              success: true,
+              session_id: "old-scan",
+              files_discovered: 3,
+              jobs_created: 3,
+              message: "queued",
+            },
           };
         if (payload?.command === "library_scan_status")
           return new Promise((resolve) => {
