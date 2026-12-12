@@ -15,6 +15,7 @@ use crate::music::crud::models::{
 use crate::music::entities::{albums::Album, albums::GenreRef, artists::Artist, songs::Song};
 use crate::query_ordering::apply_tie_breakers;
 use crate::response::GrimoireResponse;
+use crate::users::favoritez::browse_filters::{browse_filter_conditions, BrowseTarget};
 
 // Table identifiers for type-safe queries
 #[derive(Iden)]
@@ -1189,6 +1190,17 @@ pub(crate) async fn query_albums_with_pool(
     let start_time = Instant::now();
     let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
+    let media_filters = match browse_filter_conditions(
+        &pool,
+        &params,
+        BrowseTarget::Album,
+        "album_query_view.album_id",
+    )
+    .await
+    {
+        Ok(conditions) => conditions,
+        Err(err) => return GrimoireResponse::failure("failed to filter albums", vec![err.into()]),
+    };
 
     // ── count query (same WHERE, no LIMIT/OFFSET) — gives real total_count ──
     let mut count_q = Query::select();
@@ -1200,6 +1212,9 @@ pub(crate) async fn query_albums_with_pool(
         AlbumView::ArtistName,
         AlbumView::AlbumTitle,
     );
+    for condition in &media_filters {
+        count_q.and_where(condition.clone());
+    }
     if let Some(ref statuses) = params.mb_lookup_status {
         if !statuses.is_empty() {
             count_q.and_where(Expr::col(AlbumView::AlbumMbLookupStatus).is_in(statuses.clone()));
@@ -1246,7 +1261,12 @@ pub(crate) async fn query_albums_with_pool(
             _ => {}
         }
     }
-    let total_count = count_sqlx.fetch_one(&pool).await.unwrap_or(0);
+    let total_count = match count_sqlx.fetch_one(&pool).await {
+        Ok(count) => count,
+        Err(err) => {
+            return GrimoireResponse::failure("failed to count albums", vec![err.into()]);
+        }
+    };
 
     // ── data query ————————————————————————————————————————————
     let mut query = Query::select();
@@ -1259,6 +1279,9 @@ pub(crate) async fn query_albums_with_pool(
         AlbumView::ArtistName,
         AlbumView::AlbumTitle,
     );
+    for condition in &media_filters {
+        query.and_where(condition.clone());
+    }
 
     // server-side mb_lookup_status filter (replaces client-side filtering)
     if let Some(ref statuses) = params.mb_lookup_status {
@@ -1311,6 +1334,44 @@ pub(crate) async fn query_albums_with_pool(
         Some("song_count") => {
             query.order_by(AlbumView::AlbumSongCount, sort_direction);
         }
+        Some("genres") => {
+            query.order_by_expr(
+                Expr::cust(
+                    "(SELECT group_concat(label, ', ') FROM (
+                    SELECT t.label FROM album_taxonz at
+                    JOIN taxonz t ON t.id = at.taxon_id
+                    JOIN taxon_kindz k ON k.id = t.kind_id
+                    WHERE at.album_id = album_query_view.album_id
+                      AND k.slug = 'genre' AND t.deleted_at IS NULL
+                    ORDER BY t.label COLLATE NOCASE
+                ))",
+                ),
+                sort_direction,
+            );
+        }
+        Some("folksonomy") => {
+            query.order_by_expr(Expr::cust(
+                "(SELECT group_concat(name, ', ') FROM (
+                    SELECT json_extract(value, '$.name') AS name,
+                           SUM(COALESCE(json_extract(value, '$.count'), 0)) AS votes
+                    FROM (
+                        SELECT value FROM json_each(album_metadata, '$.folksonomy.musicbrainz.release_tags')
+                        UNION ALL SELECT value FROM json_each(album_metadata, '$.folksonomy.musicbrainz.release_group_tags')
+                        UNION ALL SELECT value FROM json_each(album_metadata, '$.folksonomy.musicbrainz.release_genres')
+                        UNION ALL SELECT value FROM json_each(album_metadata, '$.folksonomy.musicbrainz.release_group_genres')
+                    )
+                    WHERE json_extract(value, '$.name') IS NOT NULL
+                      AND json_extract(value, '$.name') != ''
+                    GROUP BY name ORDER BY votes DESC, name COLLATE NOCASE LIMIT 5
+                ))"
+            ), sort_direction);
+        }
+        Some("mb_lookup_status") => {
+            query.order_by(AlbumView::AlbumMbLookupStatus, sort_direction);
+        }
+        Some("mb_lookup_at") => {
+            query.order_by_expr(Expr::cust("album_mb_lookup_at"), sort_direction);
+        }
         _ => {
             // default ("added_at" or unknown) sorts by created_at and
             // honors sort_direction (defaults to desc upstream)
@@ -1322,6 +1383,7 @@ pub(crate) async fn query_albums_with_pool(
         }
     }
 
+    query.order_by_expr(Expr::cust("album_id"), Order::Asc);
     query.limit(limit as u64).offset(offset as u64);
 
     let (sql, values) = query.build(SqliteQueryBuilder);
@@ -1412,6 +1474,25 @@ pub(crate) async fn query_album_status_counts_with_pool(
         AlbumView::ArtistName,
         AlbumView::AlbumTitle,
     );
+    let media_filters = match browse_filter_conditions(
+        &pool,
+        &params,
+        BrowseTarget::Album,
+        "album_query_view.album_id",
+    )
+    .await
+    {
+        Ok(conditions) => conditions,
+        Err(err) => {
+            return GrimoireResponse::failure(
+                "failed to filter album status counts",
+                vec![err.into()],
+            )
+        }
+    };
+    for condition in media_filters {
+        base_q.and_where(condition);
+    }
     let (base_sql, base_values) = base_q.build(SqliteQueryBuilder);
 
     // status counts: GROUP BY on the base subquery

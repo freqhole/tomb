@@ -15,6 +15,7 @@ import type { Remote } from "../../app/services/storage/schemas/remote";
 import type { FavoriteTarget, ListFavoritesParams } from "../data/types";
 import type { Song } from "../services/storage/types";
 import {
+  invalidateAlbumMediaFilterQueries,
   updateAlbumInCache,
   updateArtistInCache,
   updatePlaylistInCache,
@@ -212,6 +213,9 @@ export function useToggleFavoriteMutation() {
 
     onSuccess: (isFavorite, variables) => {
       debug("favorites", "onSuccess:", { isFavorite, variables });
+      if (variables.targetType === "song" || variables.targetType === "album") {
+        void invalidateAlbumMediaFilterQueries(queryClient, "beloved");
+      }
 
       // invalidate queries to trigger refetch with updated favorite status
       const queryKeysToInvalidate = getQueryKeysToInvalidate(variables.targetType);

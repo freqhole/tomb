@@ -174,6 +174,10 @@ pub struct QueryParams {
     /// Flexible filters as JSON (not exposed as CLI arg - use specific filters instead)
     /// `hide_offline: true` opts song/album/artist/video/series browsing into
     /// confirmed-offline filtering; omission preserves detail and background reads.
+    /// album/video browsing also accepts `beloved` and `top_rated` booleans:
+    /// true includes matches, false excludes them. beloved includes any user's
+    /// favorites (including favorite tracks' albums); top rated means the
+    /// caller's rating is 4-5 or the average across users is at least 4.
     #[arg(skip)]
     #[serde(default)]
     pub filters: std::collections::HashMap<String, serde_json::Value>,
@@ -239,7 +243,7 @@ pub struct QueryParams {
     /// the REAL caller's own user id, set server-side by the route handler -
     /// never comes from the client, and distinct from `user_id` (which may
     /// be a different target user an admin is querying on behalf of).
-    /// used by the private-playlist visibility filter, which must always
+    /// used by private-playlist visibility and top-rated browsing, which
     /// check against who is actually calling, not the query target.
     #[arg(skip)]
     #[serde(skip_serializing_if = "Option::is_none")]

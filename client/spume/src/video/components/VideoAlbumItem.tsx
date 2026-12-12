@@ -81,9 +81,10 @@ export function VideoAlbumItem(props: {
         <td class="px-2 py-1">{artwork("w-8 h-12 rounded")}</td>
         <td class="px-2 py-1 text-[var(--color-text-primary)] max-w-[260px]">
           <MarqueeText text={title()} />
+          <MarqueeText text={details()} class="text-[10px] text-[var(--color-text-secondary)]" />
         </td>
-        <td colSpan={9} class="px-2 py-1 text-[var(--color-text-secondary)]">
-          <MarqueeText text={`${details()} · ${kind()}`} />
+        <td colSpan={8} class="px-2 py-1 text-[var(--color-text-secondary)]">
+          <MarqueeText text={contentTypeLabel(props.video.content_type)} />
         </td>
         <Show when={props.showRating}>
           <td />

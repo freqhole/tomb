@@ -11,6 +11,7 @@ use crate::error::ErrorDetail;
 use crate::music::crud::QueryParams;
 use crate::query_ordering::apply_clustered_order;
 use crate::response::GrimoireResponse;
+use crate::users::favoritez::browse_filters::{browse_filter_conditions, BrowseTarget};
 use crate::video::entities::seasons::{self, VideoSeason};
 use crate::video::entities::series::{self, VideoSeries};
 use crate::video::entities::videos::{self, Video};
@@ -320,6 +321,13 @@ pub(crate) async fn query_videos_with_pool(
     let start_time = Instant::now();
     let limit = std::cmp::min(params.limit.unwrap_or(50), 1000);
     let offset = params.offset.unwrap_or(0);
+    let media_filters =
+        match browse_filter_conditions(&pool, &params, BrowseTarget::Video, "videoz.id").await {
+            Ok(conditions) => conditions,
+            Err(err) => {
+                return GrimoireResponse::failure("failed to filter videos", vec![err.into()])
+            }
+        };
 
     let apply_filters = |q: &mut sea_query::SelectStatement| {
         if params.filters.get("offline_only").and_then(|v| v.as_bool()) == Some(true) {
@@ -329,6 +337,9 @@ pub(crate) async fn query_videos_with_pool(
             q.and_where(Expr::cust("NOT EXISTS (SELECT 1 FROM library_offline_blob_view o WHERE o.blob_id = videoz.media_blob_id)"));
         }
         q.and_where(Expr::col(VideozCol::DeletedAt).is_null());
+        for condition in &media_filters {
+            q.and_where(condition.clone());
+        }
         if let Some(search) = params.q.as_ref().filter(|s| !s.trim().is_empty()) {
             let pattern = format!("%{}%", search);
             q.cond_where(
@@ -432,9 +443,7 @@ pub(crate) async fn query_videos_with_pool(
                 .iter()
                 .filter_map(|v| v.as_str().map(|s| s.to_string()))
                 .collect();
-            if !types.is_empty() {
-                q.and_where(Expr::col(VideozCol::ContentType).is_in(types));
-            }
+            q.and_where(Expr::col(VideozCol::ContentType).is_in(types));
         }
 
         // media_blob_ids: look a video up by its own media blob id rather
@@ -592,6 +601,61 @@ pub(crate) async fn query_videos_with_pool(
             ),
             sort_direction,
         ),
+        Some("content_type") => (
+            Expr::cust(series_sort_key("videoz.content_type", "MIN")),
+            sort_direction,
+        ),
+        Some("taxons") => (
+            Expr::cust(series_sort_key(
+                "(SELECT group_concat(label, ', ') FROM (
+                    SELECT t.label FROM entity_taxonz et JOIN taxonz t ON t.id = et.taxon_id
+                    WHERE et.entity_type = 'video' AND et.entity_id = videoz.id
+                      AND t.deleted_at IS NULL ORDER BY t.label COLLATE NOCASE
+                ))",
+                "MIN",
+            )),
+            sort_direction,
+        ),
+        Some("tags") => (
+            Expr::cust(series_sort_key(
+                "(SELECT group_concat(name, ', ') FROM (
+                    SELECT t.name FROM entity_tagz et JOIN tagz t ON t.id = et.tag_id
+                    WHERE et.entity_type = 'video' AND et.entity_id = videoz.id
+                      AND t.deleted_at IS NULL ORDER BY t.name COLLATE NOCASE
+                ))",
+                "MIN",
+            )),
+            sort_direction,
+        ),
+        Some("play_count") => (
+            Expr::cust(series_sort_key(
+                "(SELECT COUNT(*) FROM play_eventz pe WHERE pe.entity_type = 'video' AND pe.entity_id = videoz.id)",
+                "SUM",
+            )),
+            sort_direction,
+        ),
+        Some("rating") => (
+            Expr::cust_with_values(
+                series_sort_key(
+                    "COALESCE((SELECT rating FROM user_ratingz r WHERE r.target_type = 'video' \
+                     AND r.target_id = videoz.id AND r.user_id = ?), 0)",
+                    "MAX",
+                ),
+                [params.user_id.as_deref().unwrap_or(""); 2],
+            ),
+            sort_direction,
+        ),
+        Some("favorite") => (
+            Expr::cust_with_values(
+                series_sort_key(
+                    "EXISTS (SELECT 1 FROM user_favoritez f WHERE f.target_type = 'video' \
+                     AND f.target_id = videoz.id AND f.user_id = ?)",
+                    "MAX",
+                ),
+                [params.user_id.as_deref().unwrap_or(""); 2],
+            ),
+            sort_direction,
+        ),
         // "series", "episode_number", and anything else fall back to
         // clustering alphabetically by the series' own title metadata -
         // episode_number in particular is already the intra-series
@@ -619,15 +683,17 @@ pub(crate) async fn query_videos_with_pool(
         (primary_key, primary_dir),
         [
             (
+                Expr::cust("COALESCE(videoz.series_id, videoz.id)"),
+                Order::Asc,
+            ),
+            (
                 Expr::cust("(SELECT season_number FROM video_seasonz WHERE id = videoz.season_id)"),
                 Order::Asc,
             ),
             (Expr::cust("videoz.episode_number"), Order::Asc),
         ],
     );
-    if group_collections {
-        query.order_by_expr(Expr::cust("videoz.id"), Order::Asc);
-    }
+    query.order_by_expr(Expr::cust("videoz.id"), Order::Asc);
     query.limit(limit as u64).offset(offset as u64);
 
     let (sql, values) = query.build(SqliteQueryBuilder);
@@ -651,6 +717,14 @@ pub(crate) async fn query_videos_with_pool(
             offset: offset as i64,
             query_time_ms: Some(start_time.elapsed().as_millis() as u64),
         },
+    )
+}
+
+fn series_sort_key(value: &str, aggregate: &str) -> String {
+    format!(
+        "COALESCE((SELECT {aggregate}({}) FROM videoz v2 \
+         WHERE v2.series_id = videoz.series_id AND v2.deleted_at IS NULL), {value})",
+        value.replace("videoz.", "v2.")
     )
 }
 
@@ -762,6 +836,248 @@ mod collection_tests {
             sort_by: Some("title".to_string()),
             ..Default::default()
         }
+    }
+
+    #[tokio::test]
+    async fn browse_filters_share_beloved_rules_and_filter_before_paging() {
+        let pool = fixture().await;
+        sqlx::query!(
+            "INSERT INTO user_accountz (id, username) VALUES ('me', 'me'), ('other', 'other')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO albumz (id, title, song_count) VALUES ('unrated-album', 'unrated', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query!("INSERT INTO songz (id, title, media_blob_id) VALUES ('liked-song', 'liked', 'music-1')")
+            .execute(&pool).await.unwrap();
+        sqlx::query!(
+            "INSERT INTO album_songz (album_id, song_id) VALUES ('collection', 'liked-song')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query!(
+            "INSERT INTO user_favoritez (user_id, target_type, target_id) VALUES
+             ('other', 'song', 'liked-song'), ('other', 'album', 'unrated-album'),
+             ('other', 'video', 'music-1'), ('other', 'video', 'deleted'),
+             ('other', 'video_series', 'collection')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (target_type, id, own, other) in [
+            ("album", "collection", 4, 1),
+            ("album", "other-album", 3, 5),
+            ("video", "music-1", 4, 1),
+            ("video", "music-2", 5, 1),
+            ("video", "movie-1", 3, 5),
+            ("video", "episode-1", 3, 3),
+        ] {
+            for (user, rating) in [("me", own), ("other", other)] {
+                sqlx::query!("INSERT INTO user_ratingz (user_id, target_type, target_id, rating) VALUES (?, ?, ?, ?)",
+                    user, target_type, id, rating)
+                    .execute(&pool).await.unwrap();
+            }
+        }
+        sqlx::query!("INSERT INTO user_ratingz (user_id, target_type, target_id, rating) VALUES ('other', 'video', 'karaoke-1', 4)")
+            .execute(&pool).await.unwrap();
+        assert_eq!(
+            crate::users::favoritez::favorites::list_beloved_video_ids(&pool)
+                .await
+                .unwrap(),
+            ["music-1"],
+        );
+        let mut params = QueryParams {
+            caller_user_id: Some("me".into()),
+            sort_by: Some("title".into()),
+            sort_direction: Some("asc".into()),
+            limit: Some(1),
+            offset: Some(1),
+            filters: [("top_rated".into(), serde_json::json!(true))].into(),
+            ..Default::default()
+        };
+        let albums = crate::music::query_albums_with_pool(pool.clone(), params.clone()).await;
+        assert!(albums.success, "{:?}", albums.errors);
+        let albums = albums.data.unwrap();
+        assert_eq!(albums.total_count, 2);
+        assert_eq!(albums.items[0].album.id, "other-album");
+        assert!(!albums.has_more);
+        let videos = query_videos_with_pool(pool.clone(), params.clone(), None, None, false).await;
+        assert!(videos.success, "{:?}", videos.errors);
+        let videos = videos.data.unwrap();
+        assert_eq!(videos.total_count, 4);
+        assert_eq!(videos.items[0].id, "music-1");
+        assert!(videos.has_more);
+
+        params.offset = None;
+        params.limit = None;
+        let videos = query_videos_with_pool(pool.clone(), params.clone(), None, None, false).await;
+        assert!(videos.success, "{:?}", videos.errors);
+        assert_eq!(
+            videos
+                .data
+                .unwrap()
+                .items
+                .iter()
+                .map(|v| v.id.as_str())
+                .collect::<Vec<_>>(),
+            ["karaoke-1", "music-1", "music-2", "movie-1"]
+        );
+        params
+            .filters
+            .insert("top_rated".into(), serde_json::json!(false));
+        let videos = query_videos_with_pool(pool.clone(), params.clone(), None, None, false).await;
+        assert!(videos.success, "{:?}", videos.errors);
+        assert_eq!(videos.data.unwrap().total_count, 2);
+
+        params.filters = [("beloved".into(), serde_json::json!(true))].into();
+        let albums = crate::music::query_albums_with_pool(pool.clone(), params.clone()).await;
+        assert!(albums.success, "{:?}", albums.errors);
+        assert_eq!(
+            albums
+                .data
+                .unwrap()
+                .items
+                .iter()
+                .map(|a| a.album.id.as_str())
+                .collect::<Vec<_>>(),
+            ["collection", "unrated-album"]
+        );
+        let videos = query_videos_with_pool(pool.clone(), params.clone(), None, None, false).await;
+        assert!(videos.success, "{:?}", videos.errors);
+        assert_eq!(
+            videos
+                .data
+                .unwrap()
+                .items
+                .iter()
+                .map(|v| v.id.as_str())
+                .collect::<Vec<_>>(),
+            ["music-1"]
+        );
+        params
+            .filters
+            .insert("group_collections".into(), serde_json::json!(true));
+        let videos = query_videos_with_pool(pool.clone(), params.clone(), None, None, false).await;
+        assert!(videos.success, "{:?}", videos.errors);
+        assert_eq!(videos.data.unwrap().total_count, 1);
+        params
+            .filters
+            .insert("top_rated".into(), serde_json::json!(true));
+        let counts =
+            crate::music::query_album_status_counts_with_pool(pool.clone(), params.clone()).await;
+        assert!(counts.success, "{:?}", counts.errors);
+        assert_eq!(counts.data.unwrap().total, 1);
+        params
+            .filters
+            .insert("beloved".into(), serde_json::json!(false));
+        let albums = crate::music::query_albums_with_pool(pool, params).await;
+        assert!(albums.success, "{:?}", albums.errors);
+        assert_eq!(albums.data.unwrap().items[0].album.id, "other-album");
+    }
+
+    #[tokio::test]
+    async fn all_browse_sorts_keep_equal_key_series_contiguous_and_episodes_ordered() {
+        let pool = fixture().await;
+        sqlx::query!("INSERT INTO video_seriez (id, title) VALUES ('other-series', 'series')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query!("INSERT INTO video_seasonz (id, series_id, season_number) VALUES ('season', 'collection', 1), ('other-season', 'other-series', 1)")
+            .execute(&pool).await.unwrap();
+        sqlx::query!("UPDATE videoz SET season_id = 'season', episode_number = CASE id WHEN 'episode-1' THEN 2 ELSE 1 END WHERE series_id = 'collection'")
+            .execute(&pool).await.unwrap();
+        for (id, episode) in [("other-2", 2), ("other-1", 1)] {
+            sqlx::query!("INSERT INTO media_blobz (id) VALUES (?)", id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query!("INSERT INTO videoz (id, title, media_blob_id, series_id, season_id, episode_number) VALUES (?, 'matching episode', ?, 'other-series', 'other-season', ?)",
+                id, id, episode).execute(&pool).await.unwrap();
+        }
+        sqlx::query!("INSERT INTO user_accountz (id, username) VALUES ('me', 'me')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query!("INSERT INTO user_ratingz (user_id, target_type, target_id, rating) VALUES ('me', 'video', 'episode-1', 5), ('me', 'video', 'other-1', 2)")
+            .execute(&pool).await.unwrap();
+        sqlx::query!("INSERT INTO user_favoritez (user_id, target_type, target_id) VALUES ('me', 'video', 'other-2')")
+            .execute(&pool).await.unwrap();
+        for field in [
+            "title",
+            "series",
+            "content_type",
+            "release_date",
+            "duration",
+            "added_at",
+            "taxons",
+            "tags",
+            "play_count",
+            "rating",
+            "favorite",
+        ] {
+            for direction in ["asc", "desc"] {
+                let params = QueryParams {
+                    user_id: Some("me".into()),
+                    sort_by: Some(field.into()),
+                    sort_direction: Some(direction.into()),
+                    ..Default::default()
+                };
+                let videos = query_videos_with_pool(pool.clone(), params, None, None, false).await;
+                assert!(videos.success, "{field} {direction}: {:?}", videos.errors);
+                let videos = videos.data.unwrap();
+                let ids: Vec<_> = videos.items.iter().map(|v| v.id.as_str()).collect();
+                for pair in [["episode-2", "episode-1"], ["other-1", "other-2"]] {
+                    let first = ids.iter().position(|id| id == &pair[0]).unwrap();
+                    let second = ids.iter().position(|id| id == &pair[1]).unwrap();
+                    assert_eq!(second, first + 1, "{field} {direction}: {ids:?}");
+                }
+                if field == "rating" || field == "favorite" {
+                    let collection = ids.iter().position(|id| id == &"episode-2").unwrap();
+                    let other = ids.iter().position(|id| id == &"other-1").unwrap();
+                    let collection_first = if field == "rating" {
+                        direction == "desc"
+                    } else {
+                        direction == "asc"
+                    };
+                    assert_eq!(
+                        collection < other,
+                        collection_first,
+                        "{field} {direction}: {ids:?}"
+                    );
+                }
+            }
+        }
+        for field in ["genres", "folksonomy", "mb_lookup_status", "mb_lookup_at"] {
+            let albums = crate::music::query_albums_with_pool(
+                pool.clone(),
+                QueryParams {
+                    sort_by: Some(field.into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert!(albums.success, "{field}: {:?}", albums.errors);
+            assert_eq!(albums.data.unwrap().total_count, 2);
+        }
+        let videos = query_videos_with_pool(
+            pool,
+            QueryParams {
+                filters: [("content_types".into(), serde_json::json!([]))].into(),
+                ..Default::default()
+            },
+            None,
+            None,
+            false,
+        )
+        .await;
+        assert!(videos.success, "{:?}", videos.errors);
+        assert_eq!(videos.data.unwrap().total_count, 0);
     }
 
     #[tokio::test]

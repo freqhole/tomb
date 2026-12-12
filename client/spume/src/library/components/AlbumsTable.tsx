@@ -40,8 +40,14 @@ import { Icon } from "../../components/icons/registry";
 import { AlbumRow } from "./albumsTable/AlbumRow";
 import { LookupConfirmModal } from "./albumsTable/LookupConfirmModal";
 import { AutoConfirmModal } from "./albumsTable/AutoConfirmModal";
+import { albumSortFields, type AlbumSortField } from "../../music/utils/albumSort";
+import { getMediaFilters, mediaFilterOptions } from "../../utils/mediaFilters";
+import {
+  SortableTableHeader,
+  type TableSortDirection,
+} from "../../components/controls/SortableTableHeader";
 
-type SortField = "title" | "artist" | "year" | "song_count" | "added_at";
+type SortField = AlbumSortField;
 
 interface AlbumsTableProps {
   remote: Remote;
@@ -54,14 +60,6 @@ interface AlbumsTableProps {
    *  clear the spinner without polling. */
   onDataReady?: () => void;
 }
-
-const SORT_OPTIONS: { value: SortField; label: string; description?: string }[] = [
-  { value: "added_at", label: "added", description: "sort by date added" },
-  { value: "title", label: "title", description: "sort by album title" },
-  { value: "artist", label: "artist", description: "sort by artist name" },
-  { value: "year", label: "year", description: "sort by release year" },
-  { value: "song_count", label: "song count", description: "sort by song count" },
-];
 
 export function AlbumsTable(props: AlbumsTableProps) {
   // search comes from `?q=` in the url, driven by the topnav search bar
@@ -77,6 +75,16 @@ export function AlbumsTable(props: AlbumsTableProps) {
   const [pendingReview, setPendingReview] = createSignal(false);
   const [sortField, setSortField] = createSignal<SortField>("added_at");
   const [sortDirection, setSortDirection] = createSignal<"asc" | "desc">("desc");
+  const [activeSortField, setActiveSortField] = createSignal<SortField>();
+  const headerSortState = () => {
+    const field = activeSortField();
+    return field ? { field, direction: sortDirection() } : undefined;
+  };
+  const handleHeaderSort = (field: SortField, direction: TableSortDirection) => {
+    setActiveSortField(direction ? field : undefined);
+    setSortField(direction ? field : "added_at");
+    setSortDirection(direction ?? "desc");
+  };
 
   // compact the bulk-action toolbar as its wrapper runs out of horizontal
   // space, instead of letting it overflow into the grid/table switcher.
@@ -129,6 +137,7 @@ export function AlbumsTable(props: AlbumsTableProps) {
 
   const availability = useAvailabilityFilter("library.albums", remoteAccessor);
   const albumsQuery = useLibraryAlbumsQuery({
+    mediaFilters: () => getMediaFilters(statusFilters()),
     hideOffline: availability.hideOffline,
     remote: remoteAccessor,
     search: debouncedSearch,
@@ -138,6 +147,7 @@ export function AlbumsTable(props: AlbumsTableProps) {
   });
 
   const statusCountsQuery = useAlbumStatusCounts({
+    mediaFilters: () => getMediaFilters(statusFilters()),
     hideOffline: availability.hideOffline,
     remote: remoteAccessor,
     search: debouncedSearch,
@@ -160,7 +170,9 @@ export function AlbumsTable(props: AlbumsTableProps) {
   // filters are MbStatusGroup values; filteredItems expands each group to its
   // enum members so rows match if their status belongs to any selected group.
   const filteredItems = createMemo<AlbumSummary[]>(() => {
-    const filters = statusFilters();
+    const filters = statusFilters().filter((filter) =>
+      MB_STATUS_GROUPS.some((group) => group === filter.value)
+    );
     if (filters.length === 0) return allItems();
     const includeGroups = new Set(
       filters.filter((f) => f.mode === "include").map((f) => f.value as MbStatusGroup)
@@ -229,7 +241,7 @@ export function AlbumsTable(props: AlbumsTableProps) {
   const addStatusFilter = (value: string) => {
     setStatusFilters((prev) => {
       if (prev.some((f) => f.value === value)) return prev;
-      return [...prev, { value: value as MbLookupStatus, mode: "include" }];
+      return [...prev, { value, mode: "include" }];
     });
   };
   const removeStatusFilter = (value: string) => {
@@ -269,7 +281,7 @@ export function AlbumsTable(props: AlbumsTableProps) {
       // flyout highlights the right entry while we're in table mode.
       title: "albums",
       count: filteredItems().length,
-      sortFields: SORT_OPTIONS,
+      sortFields: [...albumSortFields],
       sortBy: sortField(),
       sortDirection: sortDirection(),
       defaultSortBy: "added_at",
@@ -277,10 +289,13 @@ export function AlbumsTable(props: AlbumsTableProps) {
       onSortChange: (field, direction) => {
         setSortField(field as SortField);
         setSortDirection(direction);
+        setActiveSortField(
+          field === "added_at" && direction === "desc" ? undefined : (field as SortField)
+        );
       },
-      statusFilterOptions: statusOptionsWithCounts(),
+      statusFilterOptions: [...mediaFilterOptions, ...statusOptionsWithCounts()],
       selectedStatusFilters: statusFilters(),
-      statusFilterLabel: "mb status filters",
+      statusFilterLabel: "filter",
       onAddStatusFilter: addStatusFilter,
       onRemoveStatusFilter: removeStatusFilter,
       onToggleStatusFilterMode: toggleStatusMode,
@@ -625,14 +640,27 @@ export function AlbumsTable(props: AlbumsTableProps) {
               <tfoot class="sticky bottom-0 bg-black z-10">
                 <tr class="text-left text-[var(--color-text-muted)] border-t border-[var(--color-border-subtle)]">
                   <th class="px-2 py-2 w-10"></th>
-                  <th class="px-2 py-2 font-medium">title</th>
-                  <th class="px-2 py-2 font-medium">artist</th>
-                  <th class="px-2 py-2 font-medium w-20">released</th>
-                  <th class="px-2 py-2 font-medium w-12 text-right">songs</th>
-                  <th class="px-2 py-2 font-medium">genres</th>
-                  <th class="px-2 py-2 font-medium">folksonomy</th>
-                  <th class="px-2 py-2 font-medium w-40">enrichment</th>
-                  <th class="px-2 py-2 font-medium w-24">last lookup</th>
+                  <For each={albumSortFields.filter((field) => field.value !== "added_at")}>
+                    {(field) => (
+                      <SortableTableHeader
+                        field={field.value}
+                        label={field.label}
+                        sortState={headerSortState()}
+                        onSortChange={handleHeaderSort}
+                        class={
+                          field.value === "year"
+                            ? "w-20"
+                            : field.value === "song_count"
+                              ? "w-12 text-right"
+                              : field.value === "mb_lookup_status"
+                                ? "w-40"
+                                : field.value === "mb_lookup_at"
+                                  ? "w-24"
+                                  : undefined
+                        }
+                      />
+                    )}
+                  </For>
                   <th class="px-2 py-2 font-medium w-28">actions</th>
                 </tr>
               </tfoot>

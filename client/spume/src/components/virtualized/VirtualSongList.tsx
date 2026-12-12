@@ -13,6 +13,7 @@ import { Rating } from "../ratings/Rating";
 import { isNarrowViewport } from "../../config/breakpoints";
 import { isMobile } from "../../utils/isMobile";
 import { OfflineBadge } from "../badges/OfflineBadge";
+import { nextSortDirection, sortIndicator } from "../controls/SortableTableHeader";
 
 // row heights for different layouts
 const TABLE_ROW_HEIGHT = 48;
@@ -258,27 +259,12 @@ export function VirtualSongList(props: VirtualSongListProps) {
   const handleSort = (field: SortField) => {
     if (!props.onSortChange) return;
 
-    const current = props.sortState;
-
-    if (!current || current.field !== field) {
-      // first click on new column: asc
-      props.onSortChange(field, "asc");
-    } else if (current.direction === "asc") {
-      // second click: desc
-      props.onSortChange(field, "desc");
-    } else {
-      // third click: clear (back to default)
-      props.onSortChange(field, null);
-    }
+    props.onSortChange(field, nextSortDirection(field, props.sortState));
   };
 
   // get sort indicator for a column
   const getSortIndicator = (field: SortField): string => {
-    const current = props.sortState;
-    if (!current || current.field !== field || !current.direction) {
-      return "↕";
-    }
-    return current.direction === "asc" ? "↑" : "↓";
+    return sortIndicator(field, props.sortState);
   };
 
   // only apply scroll padding on wide viewports (narrow has its own fixed nav)

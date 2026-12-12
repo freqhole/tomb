@@ -6,6 +6,29 @@ import { queryClient } from "../../queryClient";
 import { debug } from "../../utils/logger";
 import type { Album, Artist, Playlist, Song } from "../services/storage/types";
 import { queryKeys } from "./queryKeys";
+import type { MediaFilters } from "../../utils/mediaFilters";
+
+export function invalidateAlbumMediaFilterQueries(
+  client: QueryClient,
+  filter: keyof MediaFilters
+): Promise<void> {
+  return client.invalidateQueries({
+    predicate: ({ queryKey }) => {
+      const scope = queryKey[0];
+      if (scope !== "albums" && scope !== "library-albums" && scope !== "album-status-counts") {
+        return false;
+      }
+      return queryKey.some(
+        (part) =>
+          part !== null &&
+          typeof part === "object" &&
+          (filter === "beloved"
+            ? "beloved" in part && typeof part.beloved === "boolean"
+            : "top_rated" in part && typeof part.top_rated === "boolean")
+      );
+    },
+  });
+}
 
 /**
  * updates a song across all query caches where it might appear.
@@ -482,9 +505,13 @@ export async function invalidateMusicLibraryQueries(
   });
 }
 
-export function invalidateOfflineMediaQueries(client: QueryClient, sourceId: string): Promise<void> {
+export function invalidateOfflineMediaQueries(
+  client: QueryClient,
+  sourceId: string
+): Promise<void> {
   return client.invalidateQueries({
-    predicate: ({ queryKey }) => queryKey[1] === sourceId &&
+    predicate: ({ queryKey }) =>
+      queryKey[1] === sourceId &&
       (queryKey[0] === "known-offline-media" || queryKey[0] === "offline-media-summary"),
   });
 }

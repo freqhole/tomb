@@ -3,6 +3,7 @@
 
 import type { Song, ImageMetadata } from "../services/storage/types";
 import type { VideoSummary, VideoSeries } from "../../video/data/types";
+import type { MediaFilters } from "../../utils/mediaFilters";
 
 // re-export for convenience
 export type { Song, ImageMetadata };
@@ -14,7 +15,7 @@ export type { Song, ImageMetadata };
 export class PlaylistItemDuplicateError extends Error {}
 
 // query parameters for listing/filtering
-export interface QueryParams {
+export interface QueryParams extends MediaFilters {
   // pagination
   limit?: number;
   offset?: number;

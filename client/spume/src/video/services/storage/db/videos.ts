@@ -5,6 +5,8 @@ import type { PaginatedVideos, VideoQueryParams, VideoSummary } from "../../../d
 import type { ImageMetadata } from "../../../../music/services/storage/types";
 import { debug } from "../../../../utils/logger";
 import { videoCollectionKey } from "../../../utils/browseItems";
+import { getFavoritedTargetIds } from "../../../../music/services/storage/db/favorites";
+import { getRatingsMap } from "../../../../music/services/storage/db/ratings";
 
 // local-only bookkeeping fields kept on the stored row but not part of
 // the server-derived VideoSummary shape. `images` is overridden from
@@ -129,6 +131,20 @@ export async function getLocalVideos(params?: VideoQueryParams): Promise<Paginat
   let items = (await db.getAll(STORE_VIDEOS)) as VideoSummary[];
   items = items.map((video) => ({ ...video, is_offline: false }));
   items = items.filter((video) => video.deleted_at == null);
+  const [favoriteIds, ratings] = await Promise.all([
+    params?.beloved !== undefined || sortBy === "favorite"
+      ? getFavoritedTargetIds("video")
+      : Promise.resolve(new Set<string>()),
+    params?.top_rated !== undefined || sortBy === "rating"
+      ? getRatingsMap("video")
+      : Promise.resolve(new Map<string, number>()),
+  ]);
+  if (params?.beloved !== undefined) {
+    items = items.filter((video) => favoriteIds.has(video.id) === params.beloved);
+  }
+  if (params?.top_rated !== undefined) {
+    items = items.filter((video) => (ratings.get(video.id) ?? 0) >= 4 === params.top_rated);
+  }
 
   if (params?.search) {
     const searchLower = params.search.toLowerCase();
@@ -142,6 +158,7 @@ export async function getLocalVideos(params?: VideoQueryParams): Promise<Paginat
   // loaded video in parallel.
   const includeTags = params?.include_tags ?? [];
   const excludeTags = params?.exclude_tags ?? [];
+  const tagsById = new Map<string, string>();
   if (includeTags.length > 0 || excludeTags.length > 0) {
     const includeSet = new Set(includeTags);
     const excludeSet = new Set(excludeTags);
@@ -157,12 +174,29 @@ export async function getLocalVideos(params?: VideoQueryParams): Promise<Paginat
         if (excludeSet.size > 0 && names.some((n) => excludeSet.has(n))) return false;
         return true;
       })
-      .map(({ video }) => video);
+      .map(({ video, names }) => {
+        tagsById.set(video.id, [...names].sort().join(", "));
+        return video;
+      });
+  }
+  if (sortBy === "tags" && includeTags.length === 0 && excludeTags.length === 0) {
+    await Promise.all(
+      items.map(async (video) => {
+        const tags = await getEntityTags("video", video.id);
+        tagsById.set(
+          video.id,
+          tags
+            .map((tag) => tag.name)
+            .sort()
+            .join(", ")
+        );
+      })
+    );
   }
 
   // content_type filter: keep only videos whose content_type is one of
   // the selected values ("series"/"movie"/"clip").
-  if (params?.content_types && params.content_types.length > 0) {
+  if (params?.content_types !== undefined) {
     const allowedTypes = new Set(params.content_types);
     items = items.filter((video) => allowedTypes.has(video.content_type));
   }
@@ -216,6 +250,33 @@ export async function getLocalVideos(params?: VideoQueryParams): Promise<Paginat
           episodes.reduce<string>((min, v) => (min === "" || v.title < min ? v.title : min), "")
         );
         break;
+      case "content_type":
+        seriesGroupKey.set(seriesId, episodes.map((video) => video.content_type).sort()[0] ?? "");
+        break;
+      case "tags":
+        seriesGroupKey.set(
+          seriesId,
+          episodes.map((video) => tagsById.get(video.id) ?? "").sort()[0] ?? ""
+        );
+        break;
+      case "taxons":
+        seriesGroupKey.set(seriesId, "");
+        break;
+      case "play_count":
+        seriesGroupKey.set(
+          seriesId,
+          episodes.reduce((total, video) => total + (video.play_count ?? 0), 0)
+        );
+        break;
+      case "rating":
+        seriesGroupKey.set(
+          seriesId,
+          Math.max(...episodes.map((video) => ratings.get(video.id) ?? 0))
+        );
+        break;
+      case "favorite":
+        seriesGroupKey.set(seriesId, Number(episodes.some((video) => favoriteIds.has(video.id))));
+        break;
       // "series" and anything else fall back to clustering alphabetically
       // by the series' own title metadata.
       default:
@@ -235,6 +296,18 @@ export async function getLocalVideos(params?: VideoQueryParams): Promise<Paginat
         return v.duration_seconds ?? 0;
       case "added_at":
         return v.added_at;
+      case "content_type":
+        return v.content_type;
+      case "tags":
+        return tagsById.get(v.id) ?? "";
+      case "taxons":
+        return "";
+      case "play_count":
+        return v.play_count ?? 0;
+      case "rating":
+        return ratings.get(v.id) ?? 0;
+      case "favorite":
+        return Number(favoriteIds.has(v.id));
       default:
         return v.title;
     }
@@ -249,6 +322,8 @@ export async function getLocalVideos(params?: VideoQueryParams): Promise<Paginat
         : String(aKey).localeCompare(String(bKey));
     if (sortDirection !== "asc") cmp = -cmp;
     if (cmp !== 0) return cmp;
+    const collectionComparison = (a.series_id ?? a.id).localeCompare(b.series_id ?? b.id);
+    if (collectionComparison !== 0) return collectionComparison;
 
     // fixed tie-breaker within a series: season number then episode number
     const aSeason = a.season_id ? (seasonNumberById.get(a.season_id) ?? 0) : 0;

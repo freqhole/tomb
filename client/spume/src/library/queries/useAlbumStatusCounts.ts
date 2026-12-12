@@ -10,10 +10,8 @@ import { createQuery } from "@tanstack/solid-query";
 import type { Accessor } from "solid-js";
 import { getClientForRemote } from "../../app/api/client";
 import type { Remote } from "../../app/services/storage/schemas/remote";
-import {
-  MB_STATUS_GROUP_MEMBERS,
-  type MbStatusGroup,
-} from "../data/mbStatusGroups";
+import type { MediaFilters } from "../../utils/mediaFilters";
+import { MB_STATUS_GROUP_MEMBERS, type MbStatusGroup } from "../data/mbStatusGroups";
 
 export interface AlbumStatusCountsResult {
   /** true grand total (matches query_albums total_count with no status filter) */
@@ -38,6 +36,7 @@ const EMPTY: AlbumStatusCountsResult = {
 };
 
 export interface AlbumStatusCountsOptions {
+  mediaFilters?: Accessor<MediaFilters>;
   hideOffline?: Accessor<boolean>;
   remote: Accessor<Remote | undefined>;
   search?: Accessor<string | undefined>;
@@ -50,6 +49,7 @@ export function useAlbumStatusCounts(opts: AlbumStatusCountsOptions) {
       opts.remote()?.remote_id ?? null,
       opts.search?.() ?? null,
       opts.hideOffline?.() ?? false,
+      opts.mediaFilters?.() ?? {},
     ],
     enabled: !!opts.remote(),
     staleTime: 30 * 1000,
@@ -62,7 +62,7 @@ export function useAlbumStatusCounts(opts: AlbumStatusCountsOptions) {
       const result = await client.music.queryAlbumStatusCounts({
         q: opts.search?.() ?? null,
         search_fields: null,
-        filters: { hide_offline: opts.hideOffline?.() ?? false },
+        filters: { hide_offline: opts.hideOffline?.() ?? false, ...opts.mediaFilters?.() },
         sort_by: null,
         sort_direction: null,
         limit: null,

@@ -9,6 +9,8 @@ import type {
 } from "@freqhole/api-client";
 import type { QueuedVideo } from "../../app/services/storage/mediaItem";
 import type { ImageMetadata } from "../../music/services/storage/types";
+import type { MediaFilters } from "../../utils/mediaFilters";
+import type { VideoSortField } from "../utils/videoSort";
 
 // entity types the generic entity_imagez-backed image routes accept for
 // the video domain (mirrors grimoire's video::crud::entity_imagez::VideoEntityType)
@@ -54,14 +56,14 @@ export interface PaginatedVideoSeries {
   offset: number;
 }
 
-export interface VideoQueryParams {
+export interface VideoQueryParams extends MediaFilters {
   group_collections?: boolean;
   offline_only?: boolean;
   hide_offline?: boolean;
   offset?: number;
   limit?: number;
   search?: string;
-  sort_by?: "added_at" | "title" | "series" | "release_date" | "duration";
+  sort_by?: VideoSortField;
   sort_direction?: "asc" | "desc";
   series_id?: string;
   season_id?: string;

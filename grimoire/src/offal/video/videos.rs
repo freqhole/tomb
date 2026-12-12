@@ -533,7 +533,7 @@ pub async fn guess_title(_caller: &Caller, body: JsonValue) -> GrimoireResponse<
 /// query videos
 ///
 /// path: POST /api/video/videos/query
-pub async fn query(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
+pub async fn query(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
     let req: QueryVideosRequest = match serde_json::from_value(body) {
         Ok(r) => r,
         Err(e) => {
@@ -558,6 +558,10 @@ pub async fn query(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonVa
     );
 
     let mut params = req.params;
+    params.caller_user_id = Some(caller.user_id.clone());
+    if params.user_id.is_none() {
+        params.user_id = Some(caller.user_id.clone());
+    }
     if let Some(group_collections) = req.group_collections {
         params.filters.insert(
             "group_collections".to_string(),

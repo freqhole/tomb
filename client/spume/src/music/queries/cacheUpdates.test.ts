@@ -1,9 +1,34 @@
 import { QueryClient, QueryObserver } from "@tanstack/solid-query";
 import { describe, expect, it, vi } from "vitest";
-import { invalidateMusicLibraryQueries } from "./cacheUpdates";
+import { invalidateAlbumMediaFilterQueries, invalidateMusicLibraryQueries } from "./cacheUpdates";
 import { queryKeys } from "./queryKeys";
 
 describe("music library write invalidation", () => {
+  it.each(["beloved", "top_rated"] as const)(
+    "invalidates %s membership and counts without refreshing unfiltered lists",
+    async (filter) => {
+      const client = new QueryClient();
+      const matching = [
+        ["albums", "remote", "list", { [filter]: true }],
+        ["library-albums", "remote", { [filter]: false }],
+        ["album-status-counts", "remote", { [filter]: true }],
+      ];
+      const unchanged = [
+        ["albums", "remote", "list", {}],
+        ["library-albums", "remote", { beloved: undefined, top_rated: undefined }],
+        ["album-status-counts", "remote", {}],
+        ["unrelated", { [filter]: true }],
+      ];
+      try {
+        for (const key of [...matching, ...unchanged]) client.setQueryData(key, ["album"]);
+        await invalidateAlbumMediaFilterQueries(client, filter);
+        for (const key of matching) expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+        for (const key of unchanged) expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+      } finally {
+        client.clear();
+      }
+    }
+  );
   it("refreshes active artist and album detail song lists after a deletion", async () => {
     const client = new QueryClient();
     let songs = ["deleted", "kept"];

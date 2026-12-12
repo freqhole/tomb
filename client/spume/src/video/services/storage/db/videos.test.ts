@@ -11,6 +11,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeVideoDB, getVideoDB, STORE_VIDEOS, STORE_VIDEO_SEASONS } from "./init";
 import { addLocalVideo, getLocalVideoById, getLocalVideos, getVideoByBlake3 } from "./videos";
 import { createLocalVideoSeries, getLocalVideoSeriesList } from "./series";
+import { closeMusicDB } from "../../../../music/services/storage/db/init";
+import { setFavorite } from "../../../../music/services/storage/db/favorites";
+import { setRating } from "../../../../music/services/storage/db/ratings";
 
 function newVideoInput(overrides: Partial<Parameters<typeof addLocalVideo>[0]> = {}) {
   return {
@@ -28,11 +31,13 @@ function newVideoInput(overrides: Partial<Parameters<typeof addLocalVideo>[0]> =
 describe("video blake3 identity", () => {
   beforeEach(() => {
     closeVideoDB();
+    closeMusicDB();
     indexedDB = new IDBFactory();
   });
 
   afterEach(() => {
     closeVideoDB();
+    closeMusicDB();
   });
 
   it('getVideoByBlake3("") never returns an arbitrary row', async () => {
@@ -113,6 +118,59 @@ describe("video blake3 identity", () => {
       expect(result.items[0].is_offline).toBe(false);
     }
   );
+
+  it("applies beloved and top-rated filters before counting and paging", async () => {
+    for (const id of ["a", "b", "c", "d"]) await addLocalVideo(newVideoInput({ id, title: id }));
+    await setFavorite("video", "a", true);
+    await setFavorite("video", "c", true);
+    await setRating("video", "a", 4);
+    await setRating("video", "b", 3);
+    await setRating("video", "c", 5);
+    const result = await getLocalVideos({
+      beloved: true,
+      top_rated: true,
+      sort_by: "title",
+      sort_direction: "asc",
+      limit: 1,
+      offset: 1,
+    });
+    expect(result.items.map((video) => video.id)).toEqual(["c"]);
+    expect(result.total_count).toBe(2);
+    expect(result.has_more).toBe(false);
+    const excluded = await getLocalVideos({
+      top_rated: false,
+      sort_by: "title",
+      sort_direction: "asc",
+    });
+    expect(excluded.items.map((video) => video.id)).toEqual(["b", "d"]);
+    expect((await getLocalVideos({ content_types: [] })).total_count).toBe(0);
+  });
+
+  it("keeps tied series contiguous with ascending episodes under kind and rating sorts", async () => {
+    const db = await getVideoDB();
+    for (const seriesId of ["series-a", "series-b"]) {
+      for (const episode of [2, 1])
+        await addLocalVideo(
+          newVideoInput({
+            id: `${seriesId}-${episode}`,
+            series_id: seriesId,
+            content_type: "series",
+            episode_number: episode,
+            title: "same title",
+          })
+        );
+    }
+    await db.put(STORE_VIDEOS, { ...(await db.get(STORE_VIDEOS, "series-a-1")), play_count: 3 });
+    for (const field of ["content_type", "rating", "favorite", "play_count", "tags"] as const) {
+      for (const direction of ["asc", "desc"] as const) {
+        const result = await getLocalVideos({ sort_by: field, sort_direction: direction });
+        const ids = result.items.map((video) => video.id);
+        for (const seriesId of ["series-a", "series-b"]) {
+          expect(ids.indexOf(`${seriesId}-2`)).toBe(ids.indexOf(`${seriesId}-1`) + 1);
+        }
+      }
+    }
+  });
 
   it("groups filtered collections before counting and paging, while default reads stay individual", async () => {
     const db = await getVideoDB();

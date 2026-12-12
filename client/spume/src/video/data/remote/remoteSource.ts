@@ -90,13 +90,15 @@ export class RemoteVideoDataSource implements VideoDataSource {
     const filters: Record<string, unknown> = {};
     if (params?.hide_offline !== undefined) filters.hide_offline = params.hide_offline;
     if (params?.offline_only !== undefined) filters.offline_only = params.offline_only;
+    if (params?.beloved !== undefined) filters.beloved = params.beloved;
+    if (params?.top_rated !== undefined) filters.top_rated = params.top_rated;
     if (params?.include_tags && params.include_tags.length > 0) {
       filters.include_tags = params.include_tags;
     }
     if (params?.exclude_tags && params.exclude_tags.length > 0) {
       filters.exclude_tags = params.exclude_tags;
     }
-    if (params?.content_types && params.content_types.length > 0) {
+    if (params?.content_types !== undefined) {
       filters.content_types = params.content_types;
     }
     return {

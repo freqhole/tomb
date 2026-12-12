@@ -16,6 +16,54 @@ use super::models::*;
 use sqlx::Row;
 use time::OffsetDateTime;
 
+pub(crate) async fn list_beloved_album_ids(
+    pool: &sqlx::SqlitePool,
+) -> Result<Vec<String>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT DISTINCT a.id as "id!"
+          FROM albumz a
+         WHERE a.deleted_at IS NULL
+           AND (
+             EXISTS (
+               SELECT 1 FROM user_favoritez f
+                WHERE f.target_type = 'album' AND f.target_id = a.id
+             )
+             OR EXISTS (
+               SELECT 1 FROM user_favoritez f
+                 JOIN album_songz als ON als.song_id = f.target_id
+                 JOIN songz s ON s.id = als.song_id
+                WHERE f.target_type = 'song'
+                  AND als.album_id = a.id
+                  AND s.deleted_at IS NULL
+             )
+           )
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|row| row.id).collect())
+}
+
+pub(crate) async fn list_beloved_video_ids(
+    pool: &sqlx::SqlitePool,
+) -> Result<Vec<String>, sqlx::Error> {
+    let rows = sqlx::query!(
+        r#"
+        SELECT DISTINCT v.id as "id!"
+          FROM videoz v
+         WHERE v.deleted_at IS NULL
+           AND EXISTS (
+             SELECT 1 FROM user_favoritez f
+              WHERE f.target_type = 'video' AND f.target_id = v.id
+           )
+        "#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|row| row.id).collect())
+}
+
 /// Database row struct for user_favoritez table
 #[derive(Debug)]
 struct UserFavoriteRow {
@@ -466,31 +514,8 @@ impl FavoritesService {
         };
 
         // direct album favorites + album ids derived from song favorites.
-        let album_rows = sqlx::query!(
-            r#"
-            SELECT DISTINCT a.id as "id!"
-              FROM albumz a
-             WHERE a.deleted_at IS NULL
-               AND (
-                 EXISTS (
-                   SELECT 1 FROM user_favoritez f
-                    WHERE f.target_type = 'album' AND f.target_id = a.id
-                 )
-                 OR EXISTS (
-                   SELECT 1 FROM user_favoritez f
-                     JOIN album_songz als ON als.song_id = f.target_id
-                     JOIN songz s ON s.id = als.song_id
-                    WHERE f.target_type = 'song'
-                      AND als.album_id = a.id
-                      AND s.deleted_at IS NULL
-                 )
-               )
-            "#
-        )
-        .fetch_all(&pool)
-        .await;
-        let album_ids: Vec<String> = match album_rows {
-            Ok(rows) => rows.into_iter().map(|r| r.id).collect(),
+        let album_ids = match list_beloved_album_ids(&pool).await {
+            Ok(ids) => ids,
             Err(err) => {
                 let detail = err.to_string();
                 return GrimoireResponse::failure(
@@ -544,21 +569,8 @@ impl FavoritesService {
 
         // direct video favorites. no derivation from a smaller entity (like
         // song -> album/artist above) - videos have no such intermediate.
-        let video_rows = sqlx::query!(
-            r#"
-            SELECT DISTINCT v.id as "id!"
-              FROM videoz v
-             WHERE v.deleted_at IS NULL
-               AND EXISTS (
-                 SELECT 1 FROM user_favoritez f
-                  WHERE f.target_type = 'video' AND f.target_id = v.id
-               )
-            "#
-        )
-        .fetch_all(&pool)
-        .await;
-        let video_ids: Vec<String> = match video_rows {
-            Ok(rows) => rows.into_iter().map(|r| r.id).collect(),
+        let video_ids = match list_beloved_video_ids(&pool).await {
+            Ok(ids) => ids,
             Err(err) => {
                 let detail = err.to_string();
                 return GrimoireResponse::failure(
