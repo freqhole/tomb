@@ -13,12 +13,12 @@ import {
 } from "solid-js";
 import { PlayIcon } from "../../components/icons/registry";
 import { MediaImage } from "../../components/media/MediaImage";
+import { PosterArtwork } from "./PosterArtwork";
 import { MarqueeText } from "../../components/text/MarqueeText";
 import { TaxonChipList } from "../../components/badges/TaxonChips";
 import { OfflineBadge } from "../../components/badges/OfflineBadge";
 import { FavoriteHeart } from "../../components/ratings/FavoriteHeart";
 import { formatDuration } from "../../utils/formatDuration";
-import { appState } from "../../app/services/storage/db";
 import { readVideoPosterFromOPFS } from "../services/opfs/helpers";
 import { useVideoTaxonsQuery } from "../queries/taxons";
 import { useVideoSeriesListQuery, useVideoSeasonsQuery } from "../queries/series";
@@ -132,10 +132,6 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
     return parts.length > 0 ? parts.join(" · ") : null;
   });
 
-  // grid/table thumbnails default to cropped-square (object-fit: cover);
-  // user can switch to letterboxed/contain in settings.
-  const croppedSquare = () => appState()?.cropped_square_thumbnails ?? true;
-
   const badge = () =>
     props.video.episode_number != null ? `E${props.video.episode_number}` : null;
 
@@ -157,7 +153,7 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
 
   return (
     <div
-      class={`bg-[var(--color-bg-primary)] rounded-lg p-4 hover:bg-[var(--color-bg-elevated)] transition-colors cursor-pointer group flex flex-col ${props.class || ""}`}
+      class={`relative aspect-[2/3] overflow-hidden bg-[var(--color-bg-primary)] rounded-lg hover:bg-[var(--color-bg-elevated)] transition-colors cursor-pointer group ${props.class || ""}`}
       classList={{ "opacity-60": props.video.is_offline }}
       onClick={handleClick}
       onContextMenu={(e) => {
@@ -167,49 +163,45 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
       }}
     >
       {/* poster area */}
-      <div class="w-full aspect-square bg-[var(--color-bg-base)] rounded-lg mb-3 relative overflow-hidden transition-all duration-300 group-hover:rounded-none">
-        <Show
-          when={props.video.source_type === "remote"}
-          fallback={
-            <Show
-              when={localPosterUrl()}
-              fallback={
-                <div class="w-full h-full flex items-center justify-center text-[var(--color-text-tertiary)]">
-                  <PlayIcon size={28} />
-                </div>
-              }
-            >
-              {(url) => (
-                <img
-                  src={url()}
-                  alt={props.video.title}
-                  class={`w-full h-full ${croppedSquare() ? "object-cover" : "object-contain"}`}
-                />
-              )}
-            </Show>
-          }
-        >
-          <MediaImage
-            remoteBlobId={props.video.poster_blob_id}
-            remoteServerId={props.video.remote_server_id}
-            imageUrl={props.imageUrl}
-            alt={props.video.title}
-            showFallback={true}
-            thumbnailSize={200}
-            objectFit={croppedSquare() ? "cover" : "contain"}
-            class="w-full h-full rounded-lg group-hover:rounded-none"
-          />
-        </Show>
-
+      <div class="absolute inset-0 bg-[var(--color-bg-base)]">
+        <PosterArtwork>
+          <Show
+            when={props.video.source_type === "remote"}
+            fallback={
+              <Show
+                when={localPosterUrl()}
+                fallback={
+                  <div class="w-full h-full flex items-center justify-center text-[var(--color-text-tertiary)]">
+                    <PlayIcon size={28} />
+                  </div>
+                }
+              >
+                {(url) => (
+                  <img src={url()} alt={props.video.title} class="w-full h-full object-contain" />
+                )}
+              </Show>
+            }
+          >
+            <MediaImage
+              remoteBlobId={props.video.poster_blob_id}
+              remoteServerId={props.video.remote_server_id}
+              imageUrl={props.imageUrl}
+              alt={props.video.title}
+              showFallback={true}
+              objectFit="contain"
+              class="w-full h-full rounded-lg group-hover:rounded-none"
+            />
+          </Show>
+        </PosterArtwork>
         <Show when={badge()}>
-          <span class="absolute top-2 left-2 z-10 px-1.5 py-0.5 text-[10px] font-medium rounded bg-black/60 text-white">
+          <span class="absolute top-2 left-2 z-40 px-1.5 py-0.5 text-[10px] font-medium rounded bg-black/60 text-white">
             {badge()}
           </span>
         </Show>
 
         <Show when={props.isFavorite !== undefined}>
           <div
-            class="absolute top-2 right-2 z-50 transition-opacity duration-200"
+            class="absolute top-2 right-2 z-[60] transition-opacity duration-200"
             classList={{
               "opacity-100": props.isFavorite === true,
               "opacity-0 group-hover:opacity-100": props.isFavorite !== true,
@@ -227,11 +219,10 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
           </div>
         </Show>
 
-        {/* hover overlay with play button - z-40 keeps it above MediaImage's
-            internal layers (fallback icon z-20 / loaded img z-30). pointer-events-none
+        {/* hover overlay with play button stays above artwork and metadata. pointer-events-none
             on the container (with pointer-events-auto on the button itself) keeps its
-            empty inset-0 area from swallowing clicks meant for the heart above (z-50). */}
-        <div class="absolute inset-0 z-40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
+            empty inset-0 area from swallowing clicks meant for the heart above. */}
+        <div class="absolute inset-0 z-50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center pointer-events-none">
           <Show
             when={!props.video.is_offline && playFlyout.showCaret()}
             fallback={
@@ -266,23 +257,23 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
       </div>
 
       {/* title + subtitle + metadata + taxons + tags */}
-      <div class="space-y-0.5 min-w-0">
+      <div class="absolute inset-x-0 bottom-0 z-40 before:absolute before:-inset-x-px before:inset-y-0 before:-z-10 before:bg-black/70 before:content-[''] px-2 py-1.5 space-y-0.5 min-w-0">
         <OfflineBadge isOffline={props.video.is_offline} />
         <MarqueeText
           text={props.video.title}
-          class={`text-[var(--color-text-primary)] ${titleClass()} group-hover:text-[var(--color-accent-500)] transition-colors`}
+          class={`text-white ${titleClass()} group-hover:text-[var(--color-accent-500)] transition-colors`}
         />
 
         {/* content type + series name */}
         <Show when={subtitleLine()}>
           <MarqueeText
             text={subtitleLine()!}
-            class={`text-[var(--color-text-primary)]/75 ${metaClass} group-hover:text-[var(--color-text-primary)] transition-colors`}
+            class={`text-white/75 ${metaClass} group-hover:text-white transition-colors`}
           />
         </Show>
 
         {/* season/episode + duration + release date */}
-        <div class={`text-[var(--color-text-tertiary)]/65 ${metaClass}`}>
+        <div class={`text-white/70 ${metaClass}`}>
           <div class="flex items-center gap-2 flex-wrap">
             <Show when={seasonEpisodeLine()}>
               <span>{seasonEpisodeLine()}</span>
@@ -297,7 +288,7 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
         </div>
 
         <Show when={(taxonsQuery.data?.length ?? 0) > 0}>
-          <MarqueeText class={`${metaClass} text-[var(--color-text-tertiary)]`}>
+          <MarqueeText class={`${metaClass} text-white/70`}>
             <div class="flex flex-nowrap gap-1 w-max">
               <TaxonChipList taxons={taxonsQuery.data} excludeKinds={VIDEO_EXCLUDED_TAXON_KINDS} />
             </div>
@@ -308,7 +299,7 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
         <Show when={(tagsQuery.data?.length ?? 0) > 0}>
           <MarqueeText
             text={(tagsQuery.data ?? []).map((t) => `#${t}`).join(" • ")}
-            class={`${metaClass} text-[var(--color-text-tertiary)]/70 group-hover:text-[var(--color-primary)] transition-colors`}
+            class={`${metaClass} text-white/70 group-hover:text-white transition-colors`}
           />
         </Show>
       </div>

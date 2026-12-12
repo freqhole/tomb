@@ -18,6 +18,7 @@ import { VideosTable } from "../../library/components/VideosTable";
 import { appState } from "../../app/services/storage/db";
 import { isRadioPlayerBarActive } from "../../app/services/radio/radioService";
 import { useVideosQuery } from "../queries/videos";
+import { useVideoSeriesListQuery } from "../queries/series";
 import { useVideoTagsQuery } from "../queries/tags";
 import type { TagFilter } from "../../components/forms/TagFilterPicker";
 import { playVideoQueue } from "../services/queue/playVideoQueue";
@@ -26,16 +27,19 @@ import { Icon } from "../../components/icons/registry";
 import { useToggleFavoriteMutation } from "../../music/queries/favorites";
 import { useSetRatingMutation } from "../../music/queries/ratings";
 import { useVideoFavoriteStatuses } from "../hooks/useVideoFavoriteStatuses";
+import { useVideoSeriesFavoriteStatuses } from "../hooks/useVideoSeriesFavoriteStatuses";
 import { useVideoRatingStatuses } from "../hooks/useVideoRatingStatuses";
-import { useVideoContextMenu } from "../hooks/contextMenu";
+import { useVideoContextMenu, useVideoSeriesContextMenu } from "../hooks/contextMenu";
 import {
   useVideoStreamContextMenuActions,
+  useSeriesStreamContextMenuActions,
   withStreamMenuActions,
 } from "../hooks/useVideoStreamContextMenuActions";
 import { createShareSourceRemote } from "../../app/services/remotes/shareSource";
 import { useQueryClient } from "@tanstack/solid-query";
 import { videoQueryKeys } from "../queries/queryKeys";
-import type { VideoQueryParams, VideoSummary } from "../data/types";
+import type { VideoQueryParams, VideoSeries, VideoSummary } from "../data/types";
+import { videoBrowseItems } from "../utils/browseItems";
 
 export interface VideosViewProps {
   onAddMedia?: () => void;
@@ -123,7 +127,11 @@ export function VideosView(props: VideosViewProps) {
   });
 
   const availability = useAvailabilityFilter("videos");
+  const [viewMode, setViewMode] = createSignal<"grid" | "table">("grid");
+  const [groupTable, setGroupTable] = useHistoryState("videos.groupTable", true);
+  const groupCollections = () => viewMode() === "grid" || groupTable();
   const videosQuery = useVideosQuery({
+    groupCollections,
     hideOffline: availability.hideOffline,
     search: searchQuery,
     tagFilters: () => tagFilters(),
@@ -182,7 +190,15 @@ export function VideosView(props: VideosViewProps) {
   createEffect(
     on(
       () =>
-        [searchQuery(), tagFilters(), sortField(), sortDirection(), contentTypeFilters(), availability.hideOffline()] as const,
+        [
+          searchQuery(),
+          tagFilters(),
+          sortField(),
+          sortDirection(),
+          contentTypeFilters(),
+          availability.hideOffline(),
+          groupCollections(),
+        ] as const,
       () => {
         setIsResetting(true);
         setTimeout(() => setIsResetting(false), 0);
@@ -192,7 +208,7 @@ export function VideosView(props: VideosViewProps) {
   );
 
   const loadMore = () => {
-    if (videosQuery.hasNextPage && !videosQuery.isFetchingNextPage) {
+    if (videosQuery.hasNextPage && !videosQuery.isFetching && !videosQuery.isError) {
       videosQuery.fetchNextPage();
     }
   };
@@ -202,6 +218,14 @@ export function VideosView(props: VideosViewProps) {
     const pages = videosQuery.data?.pages ?? [];
     return pages.flatMap((page) => page.items);
   });
+  const seriesQuery = useVideoSeriesListQuery({ pageSize: 500 });
+  const series = createMemo(() => seriesQuery.data?.pages.flatMap((page) => page.items) ?? []);
+  createEffect(() => {
+    if (seriesQuery.hasNextPage && !seriesQuery.isFetching && !seriesQuery.isError) {
+      void seriesQuery.fetchNextPage();
+    }
+  });
+  const browseItems = createMemo(() => videoBrowseItems(videos(), series(), groupCollections()));
 
   // extract video ids for favorite status query
   const videoIds = createMemo(() => videos().map((v) => v.id));
@@ -212,6 +236,14 @@ export function VideosView(props: VideosViewProps) {
 
   // favorite toggle mutation
   const toggleFavoriteMutation = useToggleFavoriteMutation();
+  const seriesIds = createMemo(() =>
+    browseItems().flatMap((item) => (item.kind === "series" ? [item.seriesId] : []))
+  );
+  const seriesFavoriteStatusesQuery = useVideoSeriesFavoriteStatuses(seriesIds);
+  const favoriteSeriesIds = createMemo(() => seriesFavoriteStatusesQuery.data ?? new Set<string>());
+  const handleSeriesFavoriteToggle = (seriesId: string, isFavorite: boolean) => {
+    toggleFavoriteMutation.mutate({ targetType: "video_series", targetId: seriesId, isFavorite });
+  };
 
   // handle favorite toggle
   const handleVideoFavoriteToggle = (videoId: string, isFavorite: boolean) => {
@@ -233,6 +265,15 @@ export function VideosView(props: VideosViewProps) {
 
   const queryClient = useQueryClient();
   const streamRemote = createShareSourceRemote();
+  const getSeriesContextMenuActions = (item: VideoSeries) =>
+    withStreamMenuActions(
+      useVideoSeriesContextMenu(item, [], {
+        isFavorite: favoriteSeriesIds().has(item.id),
+      }),
+      useSeriesStreamContextMenuActions(item, [], streamRemote).menuActions
+    );
+  const handleSeriesClick = (seriesId: string) => navigate(buildRoute(`/video/series/${seriesId}`));
+  const handleAlbumClick = (albumId: string) => navigate(buildRoute(`/albums/${albumId}`));
 
   // context menu actions for a video — mirrors AlbumsView's
   // getContextMenuActions, passed down to the grid/table which render
@@ -261,7 +302,7 @@ export function VideosView(props: VideosViewProps) {
     setPageInfo({
       ...availability.pageInfo(),
       title: "videos",
-      count: videos().length,
+      count: videosQuery.data?.pages[0]?.total_count ?? 0,
       sortFields: videoSortFields,
       sortBy: sortField(),
       sortDirection: sortDirection(),
@@ -299,8 +340,6 @@ export function VideosView(props: VideosViewProps) {
   const handleVideoClick = (video: VideoSummary) => {
     navigate(buildRoute(`/video/${video.id}`));
   };
-
-  const [viewMode, setViewMode] = createSignal<"grid" | "table">("grid");
 
   const viewModeSwitcher = () => (
     <div
@@ -345,24 +384,69 @@ export function VideosView(props: VideosViewProps) {
     <div class="flex flex-col h-full">
       {/* video grid or table */}
       <div class="flex-1 min-h-0 overflow-hidden relative">
+        <Show when={seriesQuery.isError}>
+          <p class="absolute top-[calc(var(--nav-height,42px)+3rem)] wide:top-12 left-4 z-[110] text-xs text-[var(--color-error)]">
+            could not load series titles and artwork; series links are still available
+          </p>
+        </Show>
         {/* floating switcher overlay - both grid and table modes, so rows
             (like grid cards) can scroll all the way up under the title bar
             instead of being pushed down by a permanent header strip. */}
         <div class="absolute top-[calc(var(--nav-height,42px)+0.5rem)] wide:top-2 right-4 z-[110]">
           {viewModeSwitcher()}
         </div>
+        <Show when={viewMode() === "table"}>
+          <div class="absolute left-4 z-[110] flex items-center gap-3 bg-black/40 backdrop-blur-sm px-3 py-1.5 rounded-lg border border-white/10 shadow-lg top-[calc(var(--nav-height,42px)+44px)]">
+            <span class="text-xs text-[var(--color-text-secondary)]">
+              {videosQuery.data?.pages[0]?.total_count ?? 0} {groupTable() ? "items" : "videos"}
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-pressed={groupTable()}
+              onClick={() => setGroupTable(!groupTable())}
+              title="group series episodes and music / karaoke videos by album"
+            >
+              {groupTable() ? "grouped by series / album" : "individual videos"}
+            </Button>
+          </div>
+        </Show>
         <Show
           when={viewMode() === "grid"}
           fallback={
-            <VideosTable
-              videos={videos()}
-              onVideoPlay={handleVideoPlay}
-              getContextMenuActions={getContextMenuActions}
-              favoriteVideoIds={favoriteVideoIds()}
-              onVideoFavoriteToggle={handleVideoFavoriteToggle}
-              videoRatings={videoRatings()}
-              onVideoRatingChange={handleVideoRatingChange}
-            />
+            <Show
+              when={!videosQuery.isLoading && !videosQuery.isError && !isResetting()}
+              fallback={
+                <div class="flex items-center justify-center h-full">
+                  <Show
+                    when={videosQuery.isError}
+                    fallback={<LoadingState text="loading videos..." />}
+                  >
+                    <p role="alert" class="text-[var(--color-error)]">
+                      failed to load videos
+                    </p>
+                  </Show>
+                </div>
+              }
+            >
+              <VideosTable
+                videos={videos()}
+                series={series()}
+                groupCollections={groupCollections()}
+                onAlbumClick={handleAlbumClick}
+                onSeriesClick={handleSeriesClick}
+                getSeriesContextMenuActions={getSeriesContextMenuActions}
+                favoriteSeriesIds={favoriteSeriesIds()}
+                onSeriesFavoriteToggle={handleSeriesFavoriteToggle}
+                onNearEnd={loadMore}
+                onVideoPlay={handleVideoPlay}
+                getContextMenuActions={getContextMenuActions}
+                favoriteVideoIds={favoriteVideoIds()}
+                onVideoFavoriteToggle={handleVideoFavoriteToggle}
+                videoRatings={videoRatings()}
+                onVideoRatingChange={handleVideoRatingChange}
+              />
+            </Show>
           }
         >
           <div class="h-full overflow-hidden">
@@ -396,6 +480,13 @@ export function VideosView(props: VideosViewProps) {
               <>
                 <VirtualVideoGrid
                   videos={videos()}
+                  series={series()}
+                  groupCollections={true}
+                  onAlbumClick={handleAlbumClick}
+                  onSeriesClick={handleSeriesClick}
+                  getSeriesContextMenuActions={getSeriesContextMenuActions}
+                  favoriteSeriesIds={favoriteSeriesIds()}
+                  onSeriesFavoriteToggle={handleSeriesFavoriteToggle}
                   onVideoClick={handleVideoClick}
                   onVideoPlay={handleVideoPlay}
                   getContextMenuActions={getContextMenuActions}

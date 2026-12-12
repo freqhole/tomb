@@ -110,6 +110,8 @@ export interface MediaThumbnailProps {
   showPlayIcon?: boolean;
   /** size of the thumbnail in pixels (default: 48) */
   size?: number;
+  /** poster frames preserve video artwork instead of requesting square crops */
+  aspectRatio?: "square" | "poster";
   /** icon shown when there's no image to display (default: "music") */
   fallbackIcon?: IconName;
   /** small icon badge pinned to the bottom-right corner (e.g. "video" to
@@ -124,7 +126,8 @@ export interface MediaThumbnailProps {
 
 export function MediaThumbnail(props: MediaThumbnailProps): JSX.Element {
   // determine thumbnail size to request based on display size
-  const thumbnailSize = () => getThumbnailSizeForDisplay(props.size);
+  const thumbnailSize = () =>
+    props.aspectRatio === "poster" ? undefined : getThumbnailSizeForDisplay(props.size);
 
   // compute initial image URL synchronously to avoid first-render flicker
   const getInitialUrl = (): string | null => {
@@ -188,7 +191,10 @@ export function MediaThumbnail(props: MediaThumbnailProps): JSX.Element {
   return (
     <div
       class={`group/thumbnail flex-shrink-0 relative ${props.enablePlayClick !== false ? "cursor-pointer" : ""} ${props.class || ""}`}
-      style={hasDimensions() ? { width: `${size()}px`, height: `${size()}px` } : undefined}
+      style={hasDimensions() ? {
+        width: `${props.aspectRatio === "poster" ? size()! * 2 / 3 : size()}px`,
+        height: `${size()}px`,
+      } : undefined}
       draggable={false}
       data-thumbnail="true"
       onClick={(e) => {
@@ -224,7 +230,7 @@ export function MediaThumbnail(props: MediaThumbnailProps): JSX.Element {
           <img
             src={imageUrl()!}
             alt=""
-            class="w-full h-full object-cover"
+            class={`w-full h-full ${props.aspectRatio === "poster" ? "object-contain" : "object-cover"}`}
             decoding="async"
             onError={() =>
               warn(

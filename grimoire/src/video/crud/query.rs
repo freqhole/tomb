@@ -131,6 +131,9 @@ fn bind_values<'q, O>(
             sea_query::Value::String(Some(s)) => {
                 q = q.bind(s.to_string());
             }
+            sea_query::Value::Int(Some(i)) => {
+                q = q.bind(i);
+            }
             sea_query::Value::BigInt(Some(i)) => {
                 q = q.bind(i);
             }
@@ -228,6 +231,14 @@ pub(crate) async fn query_video_seriez_with_pool(
             sea_query::Alias::new("is_offline"),
         )
         .from(VideoSeriezCol::Table);
+    query.expr_as(
+        Expr::cust("(SELECT COUNT(*) FROM video_seasonz WHERE series_id = video_seriez.id AND deleted_at IS NULL)"),
+        Alias::new("season_count"),
+    );
+    query.expr_as(
+        Expr::cust("(SELECT COUNT(*) FROM videoz WHERE series_id = video_seriez.id AND deleted_at IS NULL)"),
+        Alias::new("episode_count"),
+    );
     apply_filters(&mut query);
 
     let sort_direction = match params.sort_direction.as_deref() {
@@ -448,21 +459,55 @@ pub(crate) async fn query_videos_with_pool(
         }
     };
 
-    let mut count_q = Query::select();
-    count_q.expr(Expr::cust("COUNT(*)")).from(VideozCol::Table);
-    apply_filters(&mut count_q);
+    let group_collections = params
+        .filters
+        .get("group_collections")
+        .and_then(|v| v.as_bool())
+        == Some(true);
+    let mut source = Query::select();
+    if group_collections {
+        let mut members = Query::select();
+        members.column(sea_query::Asterisk).from(VideozCol::Table);
+        apply_filters(&mut members);
+        members.expr_as(
+            Expr::cust(
+                "ROW_NUMBER() OVER (
+                    PARTITION BY CASE
+                        WHEN videoz.content_type IN ('music_video', 'karaoke') AND videoz.album_id IS NOT NULL
+                            THEN 'album:' || videoz.album_id
+                        WHEN videoz.series_id IS NOT NULL THEN 'series:' || videoz.series_id
+                        ELSE 'video:' || videoz.id
+                    END
+                    ORDER BY videoz.created_at DESC, videoz.id
+                )",
+            ),
+            Alias::new("collection_rank"),
+        );
+        source
+            .from_subquery(members, VideozCol::Table)
+            .and_where(Expr::col(Alias::new("collection_rank")).eq(1));
+    } else {
+        source.from(VideozCol::Table);
+        apply_filters(&mut source);
+    }
+    let mut count_q = source.clone();
+    count_q.expr(Expr::cust("COUNT(*)"));
     let (count_sql, count_values) = count_q.build(SqliteQueryBuilder);
-    let total_count = bind_values(
+    let total_count = match bind_values(
         sqlx::query_as::<_, (i64,)>(sqlx::AssertSqlSafe(count_sql)),
         count_values,
     )
     .fetch_one(&pool)
     .await
-    .map(|(n,)| n)
-    .unwrap_or(0);
+    {
+        Ok((count,)) => count,
+        Err(e) => {
+            return GrimoireResponse::failure("failed to count videos", vec![ErrorDetail::from(e)]);
+        }
+    };
 
-    let mut query = Query::select();
-    query.column(sea_query::Asterisk).from(VideozCol::Table);
+    let mut query = source;
+    query.column(sea_query::Asterisk);
     query.expr_as(
         Expr::cust(
             "(SELECT COALESCE(json_group_array(json_object('blob_id', media_blob_id, 'is_primary', is_primary, 'blob_type', blob_type)), '[]') \
@@ -497,8 +542,6 @@ pub(crate) async fn query_videos_with_pool(
         Expr::cust("EXISTS (SELECT 1 FROM library_offline_blob_view o WHERE o.blob_id = videoz.media_blob_id)"),
         Alias::new("is_offline"),
     );
-    apply_filters(&mut query);
-
     let sort_direction = match params.sort_direction.as_deref() {
         Some("desc") => Order::Desc,
         _ => Order::Asc,
@@ -510,7 +553,7 @@ pub(crate) async fn query_videos_with_pool(
     // track clustering (see grimoire::query_ordering) but without that
     // function's duration/play_count/song_id exception: every sort_by
     // option here clusters, per the video domain's own grouping rule.
-    let (primary_key, primary_dir) = match params.sort_by.as_deref() {
+    let (mut primary_key, primary_dir) = match params.sort_by.as_deref() {
         Some("release_date") | Some("year") => (
             Expr::cust(
                 "COALESCE((SELECT MIN(release_date) FROM videoz v2 \
@@ -560,6 +603,17 @@ pub(crate) async fn query_videos_with_pool(
             sort_direction,
         ),
     };
+    if group_collections && matches!(params.sort_by.as_deref(), Some("title" | "series")) {
+        primary_key = Expr::cust(
+            "COALESCE(
+                CASE WHEN videoz.content_type IN ('music_video', 'karaoke') AND videoz.album_id IS NOT NULL
+                    THEN (SELECT title FROM albumz WHERE id = videoz.album_id)
+                END,
+                (SELECT title FROM video_seriez WHERE id = videoz.series_id),
+                videoz.title
+            )",
+        );
+    }
     apply_clustered_order(
         &mut query,
         (primary_key, primary_dir),
@@ -571,6 +625,9 @@ pub(crate) async fn query_videos_with_pool(
             (Expr::cust("videoz.episode_number"), Order::Asc),
         ],
     );
+    if group_collections {
+        query.order_by_expr(Expr::cust("videoz.id"), Order::Asc);
+    }
     query.limit(limit as u64).offset(offset as u64);
 
     let (sql, values) = query.build(SqliteQueryBuilder);
@@ -595,4 +652,213 @@ pub(crate) async fn query_videos_with_pool(
             query_time_ms: Some(start_time.elapsed().as_millis() as u64),
         },
     )
+}
+
+#[cfg(test)]
+mod collection_tests {
+    use super::*;
+
+    async fn fixture() -> sqlx::SqlitePool {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::database::run_schema_migrations(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO artistz (id, name) VALUES ('artist-1', 'first'), ('artist-2', 'second')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO albumz (id, title) VALUES ('collection', 'album'), ('other-album', 'album')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO video_seriez (id, title) VALUES ('collection', 'series')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (id, title, series_id, album_id, artist_id, content_type, created_at, deleted_at) in [
+            (
+                "episode-1",
+                "first episode",
+                Some("collection"),
+                None,
+                None,
+                "series",
+                1,
+                None,
+            ),
+            (
+                "episode-2",
+                "matching episode",
+                Some("collection"),
+                None,
+                None,
+                "series",
+                2,
+                None,
+            ),
+            (
+                "music-1",
+                "music first",
+                None,
+                Some("collection"),
+                Some("artist-1"),
+                "music_video",
+                3,
+                None,
+            ),
+            (
+                "karaoke-1",
+                "matching karaoke",
+                None,
+                Some("collection"),
+                Some("artist-1"),
+                "karaoke",
+                4,
+                None,
+            ),
+            (
+                "music-2",
+                "music second",
+                None,
+                Some("other-album"),
+                Some("artist-2"),
+                "music_video",
+                5,
+                None,
+            ),
+            ("movie-1", "standalone", None, None, None, "movie", 6, None),
+            (
+                "deleted",
+                "music deleted",
+                None,
+                Some("collection"),
+                Some("artist-1"),
+                "music_video",
+                7,
+                Some(1),
+            ),
+        ] {
+            sqlx::query("INSERT INTO media_blobz (id) VALUES (?)")
+                .bind(id)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO videoz (id, media_blob_id, title, series_id, album_id, artist_id, content_type, created_at, deleted_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id).bind(id).bind(title).bind(series_id).bind(album_id).bind(artist_id)
+            .bind(content_type).bind(created_at).bind(deleted_at)
+            .execute(&pool).await.unwrap();
+        }
+        pool
+    }
+
+    fn grouped_params() -> QueryParams {
+        QueryParams {
+            filters: [("group_collections".to_string(), serde_json::json!(true))].into(),
+            sort_by: Some("title".to_string()),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn series_metadata_counts_active_seasons_and_all_active_episodes() {
+        let pool = fixture().await;
+        sqlx::query(
+            "INSERT INTO video_seasonz (id, series_id, season_number, deleted_at)
+             VALUES ('season-1', 'collection', 1, NULL),
+                    ('season-0', 'collection', 0, NULL),
+                    ('season-x', 'collection', 2, 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO media_blobz (id) VALUES ('ep-gone')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO videoz (id, media_blob_id, title, series_id, deleted_at)
+             VALUES ('ep-gone', 'ep-gone', 'deleted episode', 'collection', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO video_seriez (id, title) VALUES ('empty-ser', 'empty')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        for (search, expected) in [("series", (2, 2)), ("empty", (0, 0))] {
+            let response = query_video_seriez_with_pool(
+                pool.clone(),
+                QueryParams {
+                    q: Some(search.to_string()),
+                    ..Default::default()
+                },
+            )
+            .await;
+            assert!(response.success, "{:?}", response.errors);
+            let items = response.data.unwrap().items;
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].season_count, Some(expected.0));
+            assert_eq!(items[0].episode_count, Some(expected.1));
+        }
+    }
+
+    #[tokio::test]
+    async fn groups_before_count_and_pagination_without_changing_default_reads() {
+        let pool = fixture().await;
+        let response =
+            query_videos_with_pool(pool.clone(), QueryParams::default(), None, None, false).await;
+        assert!(response.success, "{:?}", response.errors);
+        let all = response.data.unwrap();
+        assert_eq!(all.total_count, 6);
+        assert_eq!(all.items.len(), 6);
+
+        let mut params = grouped_params();
+        params.limit = Some(2);
+        let response =
+            query_videos_with_pool(pool.clone(), params.clone(), None, None, false).await;
+        assert!(response.success, "{:?}", response.errors);
+        let first = response.data.unwrap();
+        assert_eq!(first.total_count, 4);
+        assert_eq!(first.items.len(), 2);
+        assert!(first.has_more);
+        params.offset = Some(2);
+        let response = query_videos_with_pool(pool, params, None, None, false).await;
+        assert!(response.success, "{:?}", response.errors);
+        let second = response.data.unwrap();
+        assert_eq!(second.total_count, 4);
+        assert_eq!(second.items.len(), 2);
+        assert!(!second.has_more);
+        let ids: std::collections::HashSet<_> = first
+            .items
+            .iter()
+            .chain(&second.items)
+            .map(|v| v.id.as_str())
+            .collect();
+        assert_eq!(ids, ["episode-2", "karaoke-1", "music-2", "movie-1"].into());
+    }
+
+    #[tokio::test]
+    async fn filters_members_before_choosing_a_collection_representative() {
+        let pool = fixture().await;
+        let mut params = grouped_params();
+        params.q = Some("music".to_string());
+        params.filters.insert(
+            "content_types".to_string(),
+            serde_json::json!(["music_video"]),
+        );
+        let response = query_videos_with_pool(pool, params, None, None, false).await;
+        assert!(response.success, "{:?}", response.errors);
+        let result = response.data.unwrap();
+        assert_eq!(result.total_count, 2);
+        let ids: std::collections::HashSet<_> =
+            result.items.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["music-1", "music-2"].into());
+    }
 }

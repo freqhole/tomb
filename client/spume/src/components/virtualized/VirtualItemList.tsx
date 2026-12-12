@@ -263,7 +263,8 @@ export function VirtualItemList(props: VirtualItemListProps): JSX.Element {
                       remoteBlobId={item.remoteBlobId}
                       remoteServerId={item.remoteServerId}
                       alt={item.title}
-                      class={`w-12 h-12 object-cover flex-shrink-0 ${item.domainType === "artist" ? "rounded-full" : "rounded"}`}
+                      class={`${item.domainType === "video_series" || item.domainType === "video_season" ? "w-8 h-12" : "w-12 h-12"} flex-shrink-0 ${item.domainType === "artist" ? "rounded-full" : "rounded"}`}
+                      objectFit={item.domainType === "video_series" || item.domainType === "video_season" ? "contain" : "cover"}
                       domainType={item.domainType || "playlist"}
                     />
                   ) : (

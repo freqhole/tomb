@@ -16,12 +16,23 @@ import {
 } from "solid-js";
 import { useScrollRestore } from "../../utils/scrollRestore";
 import { VideoCard } from "../../video/components/VideoCard";
-import type { VideoSummary } from "../../video/data/types";
+import { VideoSeriesCard } from "../../video/components/VideoSeriesCard";
+import { VideoAlbumItem } from "../../video/components/VideoAlbumItem";
+import type { VideoSeries, VideoSummary } from "../../video/data/types";
+import { videoBrowseItems } from "../../video/utils/browseItems";
 import { ContextMenu, type MenuAction } from "../overlays/ContextMenu";
 
 export interface VirtualVideoGridProps {
   /** array of videos to display */
   videos: VideoSummary[];
+  /** when supplied, series members collapse into one series card */
+  series?: VideoSeries[];
+  groupCollections?: boolean;
+  onAlbumClick?: (albumId: string) => void;
+  onSeriesClick?: (seriesId: string) => void;
+  getSeriesContextMenuActions?: (series: VideoSeries) => Accessor<MenuAction[]>;
+  favoriteSeriesIds?: Set<string>;
+  onSeriesFavoriteToggle?: (seriesId: string, isFavorite: boolean) => void;
   /** number of columns in the grid */
   columns?: number;
   /** callback when a video card is clicked */
@@ -67,16 +78,17 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
   };
 
   const columns = () => getColumnsForWidth(containerWidth());
-
-  const textHeight = 100;
+  const items = createMemo(() =>
+    videoBrowseItems(props.videos, props.series, props.groupCollections)
+  );
 
   const getCardHeight = () => {
     const width = containerWidth();
-    if (width === 0) return 340;
+    if (width === 0) return 240;
     const cols = getColumnsForWidth(width);
     const effectiveWidth = width - gap * 2;
     const columnWidth = (effectiveWidth - gap * (cols - 1)) / cols;
-    return columnWidth + textHeight;
+    return columnWidth * 1.5;
   };
 
   onMount(() => {
@@ -130,7 +142,7 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
     });
   });
 
-  const rowCount = createMemo(() => Math.ceil(props.videos.length / columns()));
+  const rowCount = createMemo(() => Math.ceil(items().length / columns()));
 
   const rowVirtualizer = createVirtualizer({
     get count() {
@@ -144,6 +156,19 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
   createEffect(() => {
     columns(); // track
     rowVirtualizer.measure();
+  });
+  createEffect(() => {
+    props.videos.length;
+    items().length;
+    containerWidth();
+    queueMicrotask(() => {
+      if (
+        parentRef &&
+        parentRef.scrollHeight - parentRef.scrollTop - parentRef.clientHeight < 300
+      ) {
+        props.onNearEnd?.();
+      }
+    });
   });
 
   // only apply scroll padding on wide viewports (narrow has its own fixed nav)
@@ -176,14 +201,14 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
             return (
               <div
                 data-index={virtualRow.index}
+                ref={(element) => rowVirtualizer.measureElement(element)}
                 style={{
                   position: "absolute",
                   top: 0,
                   left: 0,
                   width: "100%",
-                  height: `${virtualRow.size}px`,
                   transform: `translateY(${virtualRow.start}px)`,
-                  padding: `0 ${gap}px`,
+                  padding: `0 ${gap}px ${gap}px`,
                 }}
               >
                 <div
@@ -194,10 +219,10 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
                 >
                   <Index each={columnIndices()}>
                     {(videoIndexAccessor) => {
-                      const video = () => props.videos[videoIndexAccessor()];
+                      const item = () => items()[videoIndexAccessor()];
 
                       return (
-                        <div class={video() ? "" : "invisible"}>
+                        <div class={item() ? "" : "invisible"}>
                           {/* `keyed` hands the child a frozen snapshot instead of a
                               live getter, and properly disposes/recreates VideoCard
                               (incl. its own taxons/seasons/tags queries) whenever the
@@ -209,8 +234,51 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
                               (e.g. a content-type filter) could still resolve later and
                               read `props.video.id`/`.series_id` as undefined, throwing
                               as an unhandled rejection well after the fact. */}
-                          <Show when={video()} keyed>
-                            {(v) => {
+                          <Show when={item()} keyed>
+                            {(entry) => {
+                              if (entry.kind === "album") {
+                                return (
+                                  <VideoAlbumItem
+                                    albumId={entry.albumId}
+                                    video={entry.video}
+                                    onClick={props.onAlbumClick}
+                                  />
+                                );
+                              }
+                              if (entry.kind === "series") {
+                                const series = entry.series;
+                                if (!series) {
+                                  return (
+                                    <button
+                                      class="relative block w-full aspect-[2/3] overflow-hidden rounded-lg bg-[var(--color-bg-primary)] hover:bg-[var(--color-bg-elevated)] text-left"
+                                      onClick={() => props.onSeriesClick?.(entry.seriesId)}
+                                    >
+                                      <div class="absolute inset-0 bg-[var(--color-bg-base)]" />
+                                      <span class="absolute inset-x-0 bottom-0 bg-black/70 px-2 py-1.5 text-xs leading-tight text-white/75">
+                                        series details
+                                      </span>
+                                    </button>
+                                  );
+                                }
+                                const card = (
+                                  <VideoSeriesCard
+                                    series={series}
+                                    onClick={() => props.onSeriesClick?.(series.id)}
+                                    isFavorite={props.favoriteSeriesIds?.has(series.id)}
+                                    onFavoriteToggle={props.onSeriesFavoriteToggle}
+                                  />
+                                );
+                                return props.getSeriesContextMenuActions ? (
+                                  <ContextMenu
+                                    actions={props.getSeriesContextMenuActions(series)()}
+                                  >
+                                    {card}
+                                  </ContextMenu>
+                                ) : (
+                                  card
+                                );
+                              }
+                              const v = entry.video;
                               const card = (
                                 <VideoCard
                                   video={v}

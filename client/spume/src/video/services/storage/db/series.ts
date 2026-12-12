@@ -1,7 +1,12 @@
 // local read/write helpers for video series
-import { getVideoDB, STORE_VIDEO_SERIES } from "./init";
+import { getVideoDB, STORE_VIDEO_SERIES, STORE_VIDEO_SEASONS, STORE_VIDEOS } from "./init";
 import { singleFlight } from "../../../../utils/singleFlight";
-import type { PaginatedVideoSeries, VideoSeries } from "../../../data/types";
+import type {
+  PaginatedVideoSeries,
+  VideoSeason,
+  VideoSeries,
+  VideoSummary,
+} from "../../../data/types";
 import type { ImageMetadata } from "../../../../music/services/storage/types";
 
 // local-only extension of the generated VideoSeries type — the server
@@ -108,9 +113,26 @@ export async function getLocalVideoSeriesList(params?: {
 
   const total_count = items.length;
   const paged = items.slice(offset, offset + limit);
+  const counts = new Map(paged.map((series) => [series.id, { season_count: 0, episode_count: 0 }]));
+  if (paged.length > 0) {
+    const transaction = db.transaction([STORE_VIDEO_SEASONS, STORE_VIDEOS], "readonly");
+    const [seasons, videos]: [VideoSeason[], VideoSummary[]] = await Promise.all([
+      transaction.objectStore(STORE_VIDEO_SEASONS).getAll(),
+      transaction.objectStore(STORE_VIDEOS).getAll(),
+    ]);
+    for (const season of seasons) {
+      const count = counts.get(season.series_id);
+      if (count && season.deleted_at == null) count.season_count++;
+    }
+    for (const video of videos) {
+      if (video.series_id == null) continue;
+      const count = counts.get(video.series_id);
+      if (count && video.deleted_at == null) count.episode_count++;
+    }
+  }
 
   return {
-    items: paged.map((series) => ({ ...series, is_offline: false })),
+    items: paged.map((series) => ({ ...series, ...counts.get(series.id), is_offline: false })),
     total_count,
     has_more: offset + limit < total_count,
     offset,

@@ -137,6 +137,8 @@ pub struct VideoRenditionOption {
 #[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
 pub struct QueryVideosRequest {
     pub params: QueryParams,
+    /// group matching videos by series or music/karaoke album before pagination
+    pub group_collections: Option<bool>,
     pub series_id: Option<String>,
     pub season_id: Option<String>,
     #[serde(default)]
@@ -547,15 +549,23 @@ pub async fn query(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonVa
     };
 
     tracing::info!(
-        "query_videos: filters={:?}, series_id={:?}, season_id={:?}, unassigned={:?}",
+        "query_videos: filters={:?}, series_id={:?}, season_id={:?}, unassigned={:?}, group_collections={:?}",
         req.params.filters,
         req.series_id,
         req.season_id,
-        req.unassigned
+        req.unassigned,
+        req.group_collections
     );
 
+    let mut params = req.params;
+    if let Some(group_collections) = req.group_collections {
+        params.filters.insert(
+            "group_collections".to_string(),
+            serde_json::json!(group_collections),
+        );
+    }
     let response =
-        grimoire_query_videos(req.params, req.series_id, req.season_id, req.unassigned).await;
+        grimoire_query_videos(params, req.series_id, req.season_id, req.unassigned).await;
     response.map(|data| serde_json::to_value(data).unwrap())
 }
 

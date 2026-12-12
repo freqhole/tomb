@@ -25,9 +25,7 @@ import { isP2PRemote } from "../storage/blobResolver";
 import {
   isSongSyncedLocally,
   markSongSynced,
-  addToLoadingSet,
-  removeFromLoadingSet,
-  updateLoadingProgress,
+  withLoadingProgress,
   getActiveDownloadCount,
   isDownloadInProgress,
   registerDownload,
@@ -159,22 +157,23 @@ async function downloadSong(song: SyncableSong): Promise<void> {
   // syncTrackingKey's doc comment for why these two must stay distinct.
   const trackingKey = syncTrackingKey(song);
 
-  // add to UI loading set so queue shows loading indicator
-  addToLoadingSet(sha256);
-
-  const syncPromise = syncSongToLocal(song, (received, total) => {
-    // update progress for UI - updateLoadingProgress wants a 0..1
-    // fraction (same as every other caller, e.g. blobResolver.ts/
-    // audioAccess.ts's `received / total`) - this used to pass an
-    // already-*100 percentage instead, which QueueSongRow's
-    // loadingPercent() then multiplied by 100 AGAIN, so the bar
-    // clamped to 100% on the very first tick instead of animating.
-    if (total > 0) {
-      const fraction = received / total;
-      updateLoadingProgress(sha256, fraction);
-      debug("autoDownload", `progress: ${sha256.slice(0, 8)}... ${Math.round(fraction * 100)}%`);
-    }
-  });
+  const syncPromise = withLoadingProgress(
+    sha256,
+    (onProgress) =>
+      syncSongToLocal(song, (received, total) => {
+        if (total > 0) {
+          const fraction = received / total;
+          onProgress(fraction);
+          debug(
+            "autoDownload",
+            `progress: ${sha256.slice(0, 8)}... ${Math.round(fraction * 100)}%`
+          );
+        } else {
+          onProgress(null);
+        }
+      }),
+    { deferUntilProgress: true }
+  );
   // register with the shared in-flight tracker ourselves rather than
   // relying solely on syncSongToLocal's own internal registerDownload
   // call - processQueue's MAX_CONCURRENT_DOWNLOADS gate reads
@@ -219,9 +218,6 @@ async function downloadSong(song: SyncableSong): Promise<void> {
       error
     );
   } finally {
-    // remove from UI loading set
-    removeFromLoadingSet(sha256);
-
     // process more from queue
     void processQueue();
   }
@@ -233,11 +229,7 @@ async function downloadSong(song: SyncableSong): Promise<void> {
 async function downloadVideo(video: QueuedVideo): Promise<void> {
   const id = video.id;
 
-  // add to UI loading set so queue shows loading indicator (syncVideoToLocal
-  // also drives this internally via preCacheBlob/preCacheP2PBlob, but doing
-  // it here too covers the OPFS-write tail end of the sync as "loading")
-  addToLoadingSet(id);
-
+  // syncVideoToLocal tracks the actual transfer after its local-presence checks.
   const syncPromise = syncVideoToLocal(video).then(() => undefined);
   registerDownload(id, syncPromise);
 
@@ -263,7 +255,6 @@ async function downloadVideo(video: QueuedVideo): Promise<void> {
       error
     );
   } finally {
-    removeFromLoadingSet(id);
     void processQueue();
   }
 }

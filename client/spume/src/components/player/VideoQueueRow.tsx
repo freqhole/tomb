@@ -58,6 +58,11 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
   const loadingProgress = () => getLoadingProgress(props.video.id);
   const hasLoadingProgress = () => typeof loadingProgress() === "number";
   const loadingPercent = () => Math.min((loadingProgress() as number) * 100, 100);
+  const availableOffline = () =>
+    props.video.source_type === "local" ||
+    isVideoSyncedLocally(props.video.id) ||
+    isRemoteBlobCachedReactive(props.video.remote_server_id, props.video.media_blob_id);
+  const isDownloading = () => props.loadingIds?.has(props.video.id) && !availableOffline();
   const localPosterUrl = useLocalVideoPosterUrl(() =>
     props.video.source_type === "local" ? props.video.poster_opfs_path : null
   );
@@ -250,6 +255,7 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
         cornerBadgeIcon="video"
         hideCornerBadge={isRowHovered()}
         size={48}
+        aspectRatio="poster"
         class="mr-3 relative z-10"
       />
 
@@ -283,36 +289,11 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
           <span
             class="text-xs text-shadow-glow px-1 tabular-nums text-center min-w-[2.5rem]"
             style={{
-              color: (() => {
-                const isLoading = props.loadingIds?.has(props.video.id);
-                if (isLoading) return undefined;
-                return "var(--color-text-secondary)";
-              })(),
-              animation: props.loadingIds?.has(props.video.id)
+              color: isDownloading() ? undefined : "var(--color-text-secondary)",
+              animation: isDownloading()
                 ? "pulse-text 4s ease-in-out infinite"
                 : undefined,
-              "text-decoration": (() => {
-                const isLoading = props.loadingIds?.has(props.video.id);
-                if (isLoading) return undefined;
-
-                // local (opfs-backed) videos are always available offline
-                if (props.video.source_type === "local") return "underline";
-
-                // a remote video may have since been synced to local
-                // storage (syncVideoToLocal.ts) without this queue item's
-                // own source_type snapshot being updated
-                if (isVideoSyncedLocally(props.video.id)) return "underline";
-
-                // for remote videos, underline once the resolved playback
-                // blob is cached (approximated via media_blob_id - the
-                // actual played blob may differ if a rendition was
-                // selected, a known/accepted approximation)
-                const isCached = isRemoteBlobCachedReactive(
-                  props.video.remote_server_id,
-                  props.video.media_blob_id
-                );
-                return isCached ? "underline" : undefined;
-              })(),
+              "text-decoration": availableOffline() ? "underline" : undefined,
             }}
           >
             {formatDuration(props.video.duration_seconds ?? undefined)}
@@ -322,7 +303,7 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
               dynamic style attribute into an effect, whereas computing it in a
               wrapper that returns jsx bakes in a static string that never
               updates (Show only re-runs its children when `when` toggles). */}
-          <Show when={props.loadingIds?.has(props.video.id)}>
+          <Show when={isDownloading()}>
             <div
               class="w-full h-0.5 overflow-hidden rounded-full"
               style={{ "margin-top": "-2px", background: "rgba(168, 85, 247, 0.2)" }}

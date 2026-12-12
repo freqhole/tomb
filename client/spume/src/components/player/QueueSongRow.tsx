@@ -60,6 +60,16 @@ export function QueueSongRow(props: QueueSongRowProps) {
   };
   const hasLoadingProgress = () => typeof loadingProgress() === "number";
   const loadingPercent = () => Math.min((loadingProgress() as number) * 100, 100);
+  const availableOffline = () =>
+    props.song.source_type === "local" ||
+    props.song.source_type === "downloaded" ||
+    props.song.source_type === "synced" ||
+    isSongSyncedLocally(syncTrackingKey(props.song)) ||
+    isSongOnDiskEphemeral(props.song.blake3) ||
+    (isRemoteBlobCachedReactive(props.song.remote_server_id, props.song.sha256) &&
+      !(props.isCurrentlyPlaying && isPlayingDirectURLReactive(props.song.sha256)));
+  const isDownloading = () =>
+    props.loadingIds?.has(props.song.sha256 ?? "") && !availableOffline();
 
   // get waveform URL - check local blob first, then P2P/remote
   const waveformUrl = () => {
@@ -250,53 +260,11 @@ export function QueueSongRow(props: QueueSongRowProps) {
           <span
             class="text-xs text-shadow-glow px-1 tabular-nums text-center min-w-[2.5rem]"
             style={{
-              color: (() => {
-                const isLoading = props.loadingIds?.has(props.song.sha256 ?? "");
-                // if loading, let animation handle color
-                if (isLoading) return undefined;
-                return "var(--color-text-secondary)";
-              })(),
-              animation: props.loadingIds?.has(props.song.sha256 ?? "")
+              color: isDownloading() ? undefined : "var(--color-text-secondary)",
+              animation: isDownloading()
                 ? "pulse-text 4s ease-in-out infinite"
                 : undefined,
-              "text-decoration": (() => {
-                const isLoading = props.loadingIds?.has(props.song.sha256 ?? "");
-                // don't underline if currently loading
-                if (isLoading) return undefined;
-
-                // local/downloaded/synced songs are always available offline
-                const sourceType = props.song.source_type;
-                if (
-                  sourceType === "local" ||
-                  sourceType === "downloaded" ||
-                  sourceType === "synced"
-                ) {
-                  return "underline";
-                }
-
-                // check if remote song has been synced to local storage
-                if (isSongSyncedLocally(syncTrackingKey(props.song))) {
-                  return "underline";
-                }
-
-                // the libmpv backend + sync_queue_to_local=off lands audio in
-                // `<fetch_dir>/_ephemeral/` without writing any sqlite
-                // rows; flip the underline on for those songs too so the
-                // row reflects what's actually playable instantly. keyed
-                // by blake3 (the disk identifier).
-                if (props.song.blake3 && isSongOnDiskEphemeral(props.song.blake3)) {
-                  return "underline";
-                }
-
-                // for remote songs, underline only when cached (not when playing direct URL)
-                const isCached = isRemoteBlobCachedReactive(
-                  props.song.remote_server_id,
-                  props.song.sha256
-                );
-                const isPlayingDirect =
-                  props.isCurrentlyPlaying && isPlayingDirectURLReactive(props.song.sha256);
-                return isCached && !isPlayingDirect ? "underline" : undefined;
-              })(),
+              "text-decoration": availableOffline() ? "underline" : undefined,
             }}
           >
             {formatDuration(props.song.duration_seconds)}
@@ -306,7 +274,7 @@ export function QueueSongRow(props: QueueSongRowProps) {
               dynamic style attribute into an effect, whereas computing it in a
               wrapper that returns jsx bakes in a static string that never
               updates (Show only re-runs its children when `when` toggles). */}
-          <Show when={props.loadingIds?.has(props.song.sha256 ?? "")}>
+          <Show when={isDownloading()}>
             <div
               class="w-full h-0.5 overflow-hidden rounded-full"
               style={{ "margin-top": "-2px", background: "rgba(168, 85, 247, 0.2)" }}

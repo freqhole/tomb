@@ -29,9 +29,9 @@ import { Icon } from "../../components/icons/registry";
 import type { MenuAction } from "../../components/overlays/ContextMenu";
 import { formatDuration } from "../../utils/formatDuration";
 import { formatRelativeTime } from "../../utils/dateTime";
-import { appState } from "../../app/services/storage/db";
 import { useLocalVideoPosterUrl } from "../../video/components/VideoCard";
-import type { VideoSummary } from "../../video/data/types";
+import type { VideoSeries, VideoSummary } from "../../video/data/types";
+import { videoBrowseItems, type VideoBrowseItem } from "../../video/utils/browseItems";
 import { getVideoDataSource } from "../../video/data";
 import { formatSeasonLabel } from "../../components/forms/VideoSeasonAutocomplete";
 import { getClientForRemote } from "../../app/api/client";
@@ -46,9 +46,18 @@ import { createVideoTagAdapter } from "../../components/modals/tagAdapters/video
 import { useVideoSeriesListQuery } from "../../video/queries/series";
 import { useVideoEntityTagsQuery } from "../../video/queries/tags";
 import { videoQueryKeys } from "../../video/queries/queryKeys";
+import { VideoAlbumItem } from "../../video/components/VideoAlbumItem";
 
 export interface VideosTableProps {
   videos: VideoSummary[];
+  series?: VideoSeries[];
+  groupCollections?: boolean;
+  onAlbumClick?: (albumId: string) => void;
+  onSeriesClick?: (seriesId: string) => void;
+  getSeriesContextMenuActions?: (series: VideoSeries) => Accessor<MenuAction[]>;
+  favoriteSeriesIds?: Set<string>;
+  onSeriesFavoriteToggle?: (seriesId: string, isFavorite: boolean) => void;
+  onNearEnd?: () => void;
   onVideoPlay?: (video: VideoSummary) => void;
   /** callback to get context menu actions for a video */
   getContextMenuActions?: (video: VideoSummary) => Accessor<MenuAction[]>;
@@ -80,8 +89,6 @@ function VideoRow(props: {
     props.video.source_type === "local" ? props.video.poster_opfs_path : null
   );
 
-  const croppedSquare = () => appState()?.cropped_square_thumbnails ?? true;
-
   // self-contained per-row tag fetch (works uniformly for local + remote
   // videos via the datasource abstraction, unlike the taxon loader below
   // which is remote-only) - mirrors useVideoContextMenu's per-row usage.
@@ -103,17 +110,13 @@ function VideoRow(props: {
   const rowContent = (
     <>
       <td class="px-2 py-1">
-        <div class="w-8 h-8 rounded overflow-hidden bg-[var(--color-bg-elevated)]">
+        <div class="w-8 h-12 rounded overflow-hidden bg-[var(--color-bg-elevated)]">
           <Show
             when={props.video.source_type === "remote"}
             fallback={
               <Show when={localPosterUrl()}>
                 {(url) => (
-                  <img
-                    src={url()}
-                    alt={props.video.title}
-                    class={`w-full h-full ${croppedSquare() ? "object-cover" : "object-contain"}`}
-                  />
+                  <img src={url()} alt={props.video.title} class="w-full h-full object-contain" />
                 )}
               </Show>
             }
@@ -122,8 +125,8 @@ function VideoRow(props: {
               remoteBlobId={props.video.poster_blob_id}
               remoteServerId={props.video.remote_server_id}
               alt={props.video.title}
-              size="xs"
-              objectFit={croppedSquare() ? "cover" : "contain"}
+              class="w-full h-full"
+              objectFit="contain"
             />
           </Show>
         </div>
@@ -189,45 +192,127 @@ function VideoRow(props: {
       >
         {rowContent}
       </KobalteContextMenu.Trigger>
-      <KobalteContextMenu.Portal>
-        <KobalteContextMenu.Content class="min-w-48 bg-[var(--color-bg-elevated)] border border-[var(--color-border-default)] rounded-lg shadow-2xl overflow-hidden z-[1200] origin-top-left">
-          <div class="py-1">
-            <For each={menuActions()}>
-              {(action) => {
-                if (action.type === "separator") {
-                  return (
-                    <KobalteContextMenu.Separator class="my-1 h-px bg-[var(--color-border-subtle)]" />
-                  );
-                }
+      <VideoTableMenu actions={menuActions} />
+    </KobalteContextMenu>
+  );
+}
+
+function VideoTableMenu(props: { actions: Accessor<MenuAction[]> }) {
+  return (
+    <KobalteContextMenu.Portal>
+      <KobalteContextMenu.Content class="min-w-48 bg-[var(--color-bg-elevated)] border border-[var(--color-border-default)] rounded-lg shadow-2xl overflow-hidden z-[1200] origin-top-left">
+        <div class="py-1">
+          <For each={props.actions()}>
+            {(action) => {
+              if (action.type === "separator") {
                 return (
-                  <KobalteContextMenu.Item
-                    class={`w-full px-4 py-2 text-left flex items-center gap-3 transition-colors body-small outline-none cursor-pointer ${
-                      action.disabled
-                        ? "text-[var(--color-text-disabled)] cursor-not-allowed opacity-50"
-                        : action.destructive
-                          ? "text-[var(--color-error)] data-[highlighted]:bg-[var(--color-error)] data-[highlighted]:text-white"
-                          : "text-[var(--color-text-primary)] data-[highlighted]:bg-[var(--color-bg-hover)]"
-                    }`}
-                    onSelect={() => !action.disabled && action.onClick()}
-                    disabled={action.disabled}
-                    closeOnSelect={true}
-                  >
-                    <Show when={action.icon}>
-                      <Icon name={action.icon!} size={16} color="currentColor" />
-                    </Show>
-                    <span>{action.label}</span>
-                  </KobalteContextMenu.Item>
+                  <KobalteContextMenu.Separator class="my-1 h-px bg-[var(--color-border-subtle)]" />
                 );
-              }}
-            </For>
-          </div>
-        </KobalteContextMenu.Content>
-      </KobalteContextMenu.Portal>
+              }
+              return (
+                <KobalteContextMenu.Item
+                  class={`w-full px-4 py-2 text-left flex items-center gap-3 transition-colors body-small outline-none cursor-pointer ${
+                    action.disabled
+                      ? "text-[var(--color-text-disabled)] cursor-not-allowed opacity-50"
+                      : action.destructive
+                        ? "text-[var(--color-error)] data-[highlighted]:bg-[var(--color-error)] data-[highlighted]:text-white"
+                        : "text-[var(--color-text-primary)] data-[highlighted]:bg-[var(--color-bg-hover)]"
+                  }`}
+                  onSelect={() => !action.disabled && action.onClick()}
+                  disabled={action.disabled}
+                  closeOnSelect={true}
+                >
+                  <Show when={action.icon}>
+                    <Icon name={action.icon!} size={16} color="currentColor" />
+                  </Show>
+                  <span>{action.label}</span>
+                </KobalteContextMenu.Item>
+              );
+            }}
+          </For>
+        </div>
+      </KobalteContextMenu.Content>
+    </KobalteContextMenu.Portal>
+  );
+}
+
+function SeriesRow(props: {
+  item: Extract<VideoBrowseItem, { kind: "series" }>;
+  onClick?: (seriesId: string) => void;
+  getContextMenuActions?: (series: VideoSeries) => Accessor<MenuAction[]>;
+  isFavorite?: boolean;
+  onFavoriteToggle?: (seriesId: string, isFavorite: boolean) => void;
+  showRating: boolean;
+  showFavorite: boolean;
+}) {
+  const series = () => props.item.series;
+  const actions = () => {
+    const current = series();
+    return current ? (props.getContextMenuActions?.(current)() ?? []) : [];
+  };
+  return (
+    <KobalteContextMenu>
+      <KobalteContextMenu.Trigger
+        as="tr"
+        class="border-b border-[var(--color-border-subtle)] hover:bg-[var(--color-bg-hover)] cursor-pointer outline-none"
+        onClick={() => props.onClick?.(props.item.seriesId)}
+      >
+        <td class="px-2 py-1">
+          <MediaImage
+            blobId={series()?.poster_blob_id}
+            remoteBlobId={series()?.poster_blob_id}
+            remoteServerId={series()?.remote_server_id}
+            alt={series()?.title ?? "series"}
+            domainType="video_series"
+            objectFit="contain"
+            class="w-8 h-12 rounded"
+          />
+        </td>
+        <td class="px-2 py-1 text-[var(--color-text-primary)] max-w-[260px]">
+          <MarqueeText text={series()?.title ?? "series details"} />
+        </td>
+        <td colSpan={9} class="px-2 py-1 text-[var(--color-text-secondary)]">
+          series
+        </td>
+        <Show when={props.showRating}>
+          <td />
+        </Show>
+        <Show when={props.showFavorite}>
+          <td class="px-2 py-1" onClick={(event) => event.stopPropagation()}>
+            <FavoriteHeart
+              isFavorite={props.isFavorite ?? false}
+              onToggle={(favorite) => props.onFavoriteToggle?.(props.item.seriesId, favorite)}
+              size="sm"
+            />
+          </td>
+        </Show>
+      </KobalteContextMenu.Trigger>
+      <VideoTableMenu actions={actions} />
     </KobalteContextMenu>
   );
 }
 
 export function VideosTable(props: VideosTableProps) {
+  const items = createMemo(() =>
+    videoBrowseItems(props.videos, props.series, props.groupCollections)
+  );
+  const selectableVideos = createMemo(() =>
+    items().flatMap((item) => (item.kind === "video" ? [item.video] : []))
+  );
+  let scrollElement: HTMLDivElement | undefined;
+  const requestMoreIfNeeded = () => {
+    if (
+      scrollElement &&
+      scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight < 300
+    ) {
+      props.onNearEnd?.();
+    }
+  };
+  createEffect(() => {
+    props.videos.length;
+    items().length;
+    queueMicrotask(requestMoreIfNeeded);
+  });
   // selection state — owned locally since nothing outside this table
   // consumes it (unlike the album table, whose selection also drives a
   // page-level bulk action bar). click UX mirrors
@@ -247,7 +332,7 @@ export function VideosTable(props: VideosTableProps) {
   // is a snapshot of the selection at the moment the user clicked, same
   // as every other bulk action here).
   const selectedVideoItems = () =>
-    props.videos
+    selectableVideos()
       .filter((v) => selectedIds().has(v.id))
       .map((v) => ({
         video: v as QueuedVideo,
@@ -266,18 +351,12 @@ export function VideosTable(props: VideosTableProps) {
     return map;
   });
 
-  // season id -> label lookup for the season column. seasons are only
-  // fetchable per-series (no "list all seasons" route), so fetch every
-  // series' seasons in parallel once the series list is known - the
-  // series count is small enough (mirrors seriesTitleById's own
-  // pageSize:500 "fetch them all" assumption) that this stays cheap.
-  const seriesIds = createMemo(() => {
-    const ids = new Set<string>();
-    for (const page of seriesListQuery.data?.pages ?? []) {
-      for (const series of page.items) ids.add(series.id);
-    }
-    return Array.from(ids).sort();
-  });
+  // fetch season labels only for individually visible episodes.
+  const seriesIds = createMemo(() =>
+    [
+      ...new Set(selectableVideos().flatMap((video) => (video.series_id ? [video.series_id] : []))),
+    ].sort()
+  );
   const [seasonsBySeriesId] = createResource(seriesIds, async (ids) => {
     if (ids.length === 0) return new Map<string, string>();
     const dataSource = getVideoDataSource();
@@ -294,7 +373,7 @@ export function VideosTable(props: VideosTableProps) {
   // drop selected ids that scroll out of the loaded list (e.g. a sort
   // change reset the query) so the toolbar never references stale rows.
   createEffect(() => {
-    const visible = new Set(props.videos.map((v) => v.id));
+    const visible = new Set(selectableVideos().map((v) => v.id));
     setSelectedIds((prev) => {
       let changed = false;
       const next = new Set<string>();
@@ -311,7 +390,7 @@ export function VideosTable(props: VideosTableProps) {
     setLastSelectedIndex(null);
   };
 
-  const selectAllLoaded = () => setSelectedIds(new Set(props.videos.map((v) => v.id)));
+  const selectAllLoaded = () => setSelectedIds(new Set(selectableVideos().map((v) => v.id)));
 
   // click handler with modifier-key support — mirrors
   // handleAlbumClick: none = select only this row, ctrl/cmd = toggle,
@@ -321,7 +400,7 @@ export function VideosTable(props: VideosTableProps) {
     const isShift = event.shiftKey;
 
     if (isShift && lastSelectedIndex() !== null) {
-      const ids = props.videos.map((v) => v.id);
+      const ids = selectableVideos().map((v) => v.id);
       const start = Math.min(lastSelectedIndex()!, index);
       const end = Math.max(lastSelectedIndex()!, index);
       const rangeIds = ids.slice(start, end + 1);
@@ -360,7 +439,7 @@ export function VideosTable(props: VideosTableProps) {
         const target = event.target as HTMLElement | null;
         const tag = target?.tagName?.toLowerCase();
         if (tag === "input" || tag === "textarea" || target?.isContentEditable) return;
-        if (props.videos.length === 0) return;
+        if (selectableVideos().length === 0) return;
         event.preventDefault();
         selectAllLoaded();
       }
@@ -423,7 +502,7 @@ export function VideosTable(props: VideosTableProps) {
 
   createEffect(() => {
     const remote = getCurrentRemote();
-    const videos = props.videos;
+    const videos = selectableVideos();
     const remoteId = remote?.remote_id ?? null;
     if (remoteId !== lastRemoteId) {
       lastRemoteId = remoteId;
@@ -446,7 +525,11 @@ export function VideosTable(props: VideosTableProps) {
        *  stays correct on initial load at any viewport size, not just
        *  whichever size happened to be current when this style object was
        *  first evaluated. */}
-      <div class="flex-1 overflow-auto min-h-0 pt-[calc(var(--nav-height,42px)+24px)] wide:pt-[140px]">
+      <div
+        ref={scrollElement}
+        onScroll={requestMoreIfNeeded}
+        class="flex-1 overflow-auto min-h-0 pt-[calc(var(--nav-height,42px)+100px)] wide:pt-[180px]"
+      >
         <Show
           when={props.videos.length > 0}
           fallback={
@@ -457,28 +540,56 @@ export function VideosTable(props: VideosTableProps) {
         >
           <table class="w-full text-xs border-collapse">
             <tbody>
-              <For each={props.videos}>
-                {(video, index) => (
-                  <VideoRow
-                    video={video}
-                    index={index()}
-                    onVideoPlay={props.onVideoPlay}
-                    getContextMenuActions={props.getContextMenuActions}
-                    favoriteVideoIds={props.favoriteVideoIds}
-                    onVideoFavoriteToggle={props.onVideoFavoriteToggle}
-                    videoRatings={props.videoRatings}
-                    onVideoRatingChange={props.onVideoRatingChange}
-                    isSelected={selectedIds().has(video.id)}
-                    onRowClick={handleRowClick}
-                    taxonLabels={videoTaxonLabels().get(video.id)}
-                    seriesTitle={
-                      video.series_id ? seriesTitleById().get(video.series_id) : undefined
-                    }
-                    seasonLabel={
-                      video.season_id ? seasonsBySeriesId()?.get(video.season_id) : undefined
-                    }
-                  />
-                )}
+              <For each={items()}>
+                {(item) => {
+                  if (item.kind === "album") {
+                    return (
+                      <VideoAlbumItem
+                        albumId={item.albumId}
+                        video={item.video}
+                        onClick={props.onAlbumClick}
+                        layout="row"
+                        showRating={!!props.onVideoRatingChange}
+                        showFavorite={!!props.favoriteVideoIds}
+                      />
+                    );
+                  }
+                  if (item.kind === "series") {
+                    return (
+                      <SeriesRow
+                        item={item}
+                        onClick={props.onSeriesClick}
+                        getContextMenuActions={props.getSeriesContextMenuActions}
+                        isFavorite={props.favoriteSeriesIds?.has(item.seriesId)}
+                        onFavoriteToggle={props.onSeriesFavoriteToggle}
+                        showRating={!!props.onVideoRatingChange}
+                        showFavorite={!!props.favoriteVideoIds}
+                      />
+                    );
+                  }
+                  const video = item.video;
+                  return (
+                    <VideoRow
+                      video={video}
+                      index={selectableVideos().indexOf(video)}
+                      onVideoPlay={props.onVideoPlay}
+                      getContextMenuActions={props.getContextMenuActions}
+                      favoriteVideoIds={props.favoriteVideoIds}
+                      onVideoFavoriteToggle={props.onVideoFavoriteToggle}
+                      videoRatings={props.videoRatings}
+                      onVideoRatingChange={props.onVideoRatingChange}
+                      isSelected={selectedIds().has(video.id)}
+                      onRowClick={handleRowClick}
+                      taxonLabels={videoTaxonLabels().get(video.id)}
+                      seriesTitle={
+                        video.series_id ? seriesTitleById().get(video.series_id) : undefined
+                      }
+                      seasonLabel={
+                        video.season_id ? seasonsBySeriesId()?.get(video.season_id) : undefined
+                      }
+                    />
+                  );
+                }}
               </For>
             </tbody>
             {/* tfoot always renders as the table's last row group

@@ -11,6 +11,12 @@ pub struct VideoSeries {
     pub is_offline: bool,
     pub id: String,
     pub title: String,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub season_count: Option<i64>,
+    #[serde(default)]
+    #[sqlx(default)]
+    pub episode_count: Option<i64>,
     pub description: Option<String>,
     pub poster_blob_id: Option<String>,
     pub created_at: i64,         // unix timestamp UTC

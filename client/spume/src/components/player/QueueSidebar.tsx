@@ -27,7 +27,8 @@ import {
   setAutoDownloadEnabled,
   getSyncQueueToLocal,
 } from "../../app/services/storage/db";
-import { onAutoDownloadEnabled } from "../../music/services/autoDownload";
+import { onAutoDownloadEnabled, pauseAutoDownload } from "../../music/services/autoDownload";
+import { getActiveDownloadCount, isDownloadsPaused } from "../../music/services/download";
 import { isRemoteTargetActive } from "../../app/services/players/activeTarget";
 import {
   optimisticRemoteQueue,
@@ -221,7 +222,7 @@ export interface QueueSidebarProps {
   upNextIndex?: number;
   /** callback when resume downloads button is clicked */
   onResumeDownloads?: () => void;
-  /** number of songs pending download (for resume button count) */
+  /** number of media items pending download */
   pendingDownloadCount?: number;
 }
 
@@ -749,21 +750,36 @@ export function QueueSidebar(props: QueueSidebarProps) {
           </div>
         </div>
 
-        {/* resume downloads row - shows when sync_queue_to_local is enabled and there are pending downloads */}
         <Show
           when={
             activeTab() === "queue" &&
+            !isRemoteTargetActive() &&
             getSyncQueueToLocal() &&
-            props.pendingDownloadCount &&
-            props.pendingDownloadCount > 0
+            getAutoDownloadEnabled() &&
+            ((props.pendingDownloadCount ?? 0) > 0 || getActiveDownloadCount() > 0)
           }
         >
           <div class="px-4 py-1.5">
             <button
               class="w-full px-3 py-1 text-xs text-[var(--color-accent-500)] hover:text-[var(--color-accent-400)] hover:bg-[var(--color-accent-500)]/10 rounded transition-colors text-center"
-              onClick={() => props.onResumeDownloads?.()}
+              title={
+                isDownloadsPaused()
+                  ? "resume automatic downloads"
+                  : "pause automatic downloads; active transfers may finish"
+              }
+              onClick={() => {
+                if (isDownloadsPaused()) {
+                  props.onResumeDownloads?.();
+                } else {
+                  pauseAutoDownload();
+                }
+              }}
             >
-              resume downloads ({props.pendingDownloadCount} pending)
+              {isDownloadsPaused() ? "resume" : "pause"} downloads
+              <Show when={(props.pendingDownloadCount ?? 0) > 0}>
+                {" "}
+                ({props.pendingDownloadCount} pending)
+              </Show>
             </button>
           </div>
         </Show>
@@ -991,7 +1007,9 @@ export function QueueSidebar(props: QueueSidebarProps) {
                     <div class="text-xs uppercase tracking-wide text-[var(--color-text-muted)] truncate">
                       {queue().stationName} queue
                       <Show when={queue().rows().length > 0 || queue().hasNowPlaying()}>
-                        <span class="ml-2 normal-case">{queue().rows().length + (queue().hasNowPlaying() ? 1 : 0)}</span>
+                        <span class="ml-2 normal-case">
+                          {queue().rows().length + (queue().hasNowPlaying() ? 1 : 0)}
+                        </span>
                       </Show>
                     </div>
                     <Show when={queue().rows().length > 0 || queue().hasNowPlaying()}>
@@ -1007,24 +1025,28 @@ export function QueueSidebar(props: QueueSidebarProps) {
                   </div>
                   <Show when={queue().nowPlaying?.()}>
                     {(row) => (
-                      <ContextMenu actions={[{
-                        label: "remove",
-                        icon: "close",
-                        onClick: () => queue().onSkip?.(row().itemId),
-                      }]}>
-                      <RadioRequestQueueRow
-                        row={row()}
-                        index={0}
-                        thumbnailUrl={queue().nowPlayingThumbUrl?.() ?? null}
-                        isCurrentlyPlaying={true}
-                        isDragging={false}
-                        isDropTarget={false}
-                        draggableEnabled={false}
-                        onRemove={(e) => {
-                          e.stopPropagation();
-                          queue().onSkip?.(row().itemId);
-                        }}
-                      />
+                      <ContextMenu
+                        actions={[
+                          {
+                            label: "remove",
+                            icon: "close",
+                            onClick: () => queue().onSkip?.(row().itemId),
+                          },
+                        ]}
+                      >
+                        <RadioRequestQueueRow
+                          row={row()}
+                          index={0}
+                          thumbnailUrl={queue().nowPlayingThumbUrl?.() ?? null}
+                          isCurrentlyPlaying={true}
+                          isDragging={false}
+                          isDropTarget={false}
+                          draggableEnabled={false}
+                          onRemove={(e) => {
+                            e.stopPropagation();
+                            queue().onSkip?.(row().itemId);
+                          }}
+                        />
                       </ContextMenu>
                     )}
                   </Show>

@@ -150,7 +150,7 @@ export function VideoListRow(props: VideoListRowProps) {
         </Show>
 
         <div class="relative z-10 flex items-center gap-2 @[480px]:gap-3 px-2 py-2">
-          <div class="relative w-16 h-9 flex-shrink-0 rounded overflow-hidden bg-[var(--color-bg-elevated)]">
+          <div class="relative w-8 h-12 flex-shrink-0 rounded overflow-hidden bg-[var(--color-bg-elevated)]">
             <Show
               when={props.video.source_type === "remote"}
               fallback={
@@ -161,15 +161,14 @@ export function VideoListRow(props: VideoListRowProps) {
                       blobId={props.video.poster_blob_id}
                       alt={props.video.title}
                       showFallback={true}
-                      thumbnailSize={50}
                       domainType="video"
-                      objectFit="cover"
+                      objectFit="contain"
                       class="w-full h-full"
                     />
                   }
                 >
                   {(url) => (
-                    <img src={url()} alt={props.video.title} class="w-full h-full object-cover" />
+                    <img src={url()} alt={props.video.title} class="w-full h-full object-contain" />
                   )}
                 </Show>
               }
@@ -179,9 +178,8 @@ export function VideoListRow(props: VideoListRowProps) {
                 remoteServerId={props.video.remote_server_id}
                 alt={props.video.title}
                 showFallback={true}
-                thumbnailSize={50}
                 domainType="video"
-                objectFit="cover"
+                objectFit="contain"
                 class="w-full h-full"
               />
             </Show>

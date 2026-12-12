@@ -305,13 +305,23 @@ export function resetLoadingState(): void {
  *  loading-state bookkeeping, not the caller's own control flow. */
 export async function withLoadingProgress<T>(
   id: string,
-  run: (onProgress: (progress: number | null) => void) => Promise<T>
+  run: (onProgress: (progress: number | null) => void) => Promise<T>,
+  options?: { deferUntilProgress?: boolean }
 ): Promise<T> {
-  addToLoadingSet(id);
+  let started = false;
+  const start = () => {
+    if (started) return;
+    started = true;
+    addToLoadingSet(id);
+  };
+  if (!options?.deferUntilProgress) start();
   try {
-    return await run((progress) => updateLoadingProgress(id, progress));
+    return await run((progress) => {
+      start();
+      updateLoadingProgress(id, progress);
+    });
   } finally {
-    removeFromLoadingSet(id);
+    if (started) removeFromLoadingSet(id);
   }
 }
 

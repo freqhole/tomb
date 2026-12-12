@@ -333,10 +333,11 @@ export function RemoteDetailPopover(props: RemoteDetailPopoverProps) {
               e.stopPropagation();
               props.onToggleGraphDisabled();
             }}
+            title="controls whether this remote's media expands and connects in the graph; playback is unchanged"
           >
             {props.graphDisabled()
-              ? "graphing: off - click to enable"
-              : "graphing: on - click to disable"}
+              ? "include this remote's media in graph"
+              : "exclude this remote's media from graph"}
           </button>
         </div>
       </div>

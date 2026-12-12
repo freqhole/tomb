@@ -698,7 +698,7 @@ export function VideoSeriesDetailPanel(props: VideoSeriesDetailPanelProps) {
                   <div class="@[900px]:hidden flex flex-col items-center gap-3 p-4">
                     <ContextMenu actions={seriesContextMenuActions()}>
                       <div
-                        class={`w-48 aspect-video rounded-lg flex-shrink-0 overflow-hidden cursor-pointer ${
+                        class={`w-40 aspect-[2/3] rounded-lg flex-shrink-0 overflow-hidden cursor-pointer ${
                           data().series.poster_blob_id ? "" : "bg-[var(--color-bg-elevated)]"
                         }`}
                         title="view series images"
@@ -710,7 +710,6 @@ export function VideoSeriesDetailPanel(props: VideoSeriesDetailPanelProps) {
                           remoteServerId={data().series.remote_server_id}
                           alt={data().series.title}
                           showFallback={true}
-                          thumbnailSize={200}
                           domainType="video_series"
                           objectFit="contain"
                           class="w-full h-full"
@@ -785,7 +784,7 @@ export function VideoSeriesDetailPanel(props: VideoSeriesDetailPanelProps) {
                   <div class="hidden @[900px]:flex gap-6 p-6">
                     <ContextMenu actions={seriesContextMenuActions()}>
                       <div
-                        class={`w-72 @[1100px]:w-96 aspect-video rounded-lg flex-shrink-0 overflow-hidden cursor-pointer ${
+                        class={`w-48 @[1100px]:w-64 aspect-[2/3] rounded-lg flex-shrink-0 overflow-hidden cursor-pointer ${
                           data().series.poster_blob_id ? "" : "bg-[var(--color-bg-elevated)]"
                         }`}
                         title="view series images"
@@ -797,7 +796,6 @@ export function VideoSeriesDetailPanel(props: VideoSeriesDetailPanelProps) {
                           remoteServerId={data().series.remote_server_id}
                           alt={data().series.title}
                           showFallback={true}
-                          thumbnailSize={200}
                           domainType="video_series"
                           objectFit="contain"
                           class="w-full h-full"
@@ -965,7 +963,7 @@ export function VideoSeriesDetailPanel(props: VideoSeriesDetailPanelProps) {
                             >
                               <Show when={season.poster_blob_id}>
                                 <div
-                                  class="w-10 h-10 rounded overflow-hidden bg-[var(--color-bg-elevated)] flex-shrink-0 cursor-pointer"
+                                  class="w-8 h-12 rounded overflow-hidden bg-[var(--color-bg-elevated)] flex-shrink-0 cursor-pointer"
                                   title="view season images"
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -978,9 +976,9 @@ export function VideoSeriesDetailPanel(props: VideoSeriesDetailPanelProps) {
                                     remoteServerId={season.remote_server_id}
                                     alt={seasonLabel(season)}
                                     showFallback={true}
-                                    thumbnailSize={50}
                                     domainType="video_season"
-                                    class="w-full h-full object-cover"
+                                    objectFit="contain"
+                                    class="w-full h-full"
                                   />
                                 </div>
                               </Show>

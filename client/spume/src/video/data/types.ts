@@ -55,6 +55,7 @@ export interface PaginatedVideoSeries {
 }
 
 export interface VideoQueryParams {
+  group_collections?: boolean;
   offline_only?: boolean;
   hide_offline?: boolean;
   offset?: number;
@@ -159,10 +160,7 @@ export interface VideoDataSource {
    *  source season. used by the season-title autocomplete in
    *  `EditVideoSeriesModal.tsx` - picking an EXISTING season's name for
    *  a different season means "merge into that one", not "rename". */
-  mergeVideoSeason?(params: {
-    source_season_id: string;
-    target_season_id: string;
-  }): Promise<void>;
+  mergeVideoSeason?(params: { source_season_id: string; target_season_id: string }): Promise<void>;
 
   // image operations — generic entity_imagez routes (mirrors
   // music/data/types.ts's MusicDataSource image methods)
