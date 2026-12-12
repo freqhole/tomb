@@ -22,7 +22,7 @@ vi.mock("../../../app/services/storage/db", () => ({
     current_item_key: state.key,
     queue: ["song-1", "song-2"].map((id) => ({
       kind: "song",
-      song: { id, media_blob_id: "blob", remote_server_id: "remote" },
+      song: { id, media_blob_id: "blob", blake3: "song-hash", remote_server_id: "remote" },
     })),
   }),
 }));
@@ -75,6 +75,7 @@ describe("music play analytics", () => {
       "play_complete",
       expect.objectContaining({
         song_id: "song-1",
+        blake3s: ["song-hash"],
         event_data: { played_seconds: 91, duration_seconds: 100 },
       })
     );

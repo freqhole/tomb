@@ -12,6 +12,7 @@ const state = vi.hoisted(() => ({
   complete: vi.fn(),
   flush: vi.fn(),
   analytics: vi.fn(),
+  local: false,
 }));
 vi.mock("solid-js", () => ({
   createRoot: (fn: () => void) => fn(),
@@ -24,7 +25,10 @@ vi.mock("../../../app/services/storage/db", () => ({
     current_item_key: state.key,
     queue: ["episode-1", "episode-2"].map((id) => ({
       kind: "video",
-      video: { id, remote_server_id: "library", source_type: "remote" },
+      video: {
+        id, remote_server_id: "library", source_type: state.local ? "local" : "remote",
+        blake3: "original-hash", renditions: [{ blake3: "rendition-hash" }],
+      },
     })),
   }),
 }));
@@ -62,6 +66,7 @@ beforeEach(() => {
   state.time = 0;
   state.duration = 100;
   state.playing = true;
+  state.local = false;
   state.key = "episode-1";
   state.effect();
 });
@@ -118,6 +123,7 @@ describe("watch progress lifecycle", () => {
       "video_play_complete",
       expect.objectContaining({
         video_id: "episode-1",
+        blake3s: ["original-hash", "rendition-hash"],
         event_data: { played_seconds: 91, duration_seconds: 100 },
       })
     );
@@ -147,5 +153,14 @@ describe("watch progress lifecycle", () => {
     state.playing = false;
     tick(22);
     expect(state.record).not.toHaveBeenCalled();
+  });
+
+  it("also queues local video plays without a remote target", () => {
+    state.local = true;
+    for (let time = 1; time <= 91; time++) tick(time);
+    expect(state.analytics).toHaveBeenCalledWith(
+      "video_play_complete",
+      expect.objectContaining({ video_id: "episode-1", target_remote_id: undefined })
+    );
   });
 });

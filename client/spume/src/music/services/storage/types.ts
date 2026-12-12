@@ -148,7 +148,7 @@ export interface Song {
   // local tracking
   added_at: number;
 
-  // analytics: total play events recorded server-side (null when unknown / local-only)
+  // analytics: total plays recorded by this library (null when unknown)
   play_count?: number | null;
 
   // queue tracking - assigned when song is added to queue (for progress tracking)

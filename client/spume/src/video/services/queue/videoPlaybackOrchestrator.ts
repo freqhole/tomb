@@ -146,15 +146,16 @@ export function installVideoPlaybackOrchestrator(): void {
         void syncVideoProgress(currentVideo, ct, dur, lastSnapshot.sessionId);
         markVideoCompleted(videoIdx, currentVideo);
 
-        // locally-imported (OPFS) videos have no server to report a play to.
-        if (currentVideo.source_type === "remote" && currentVideo.remote_server_id) {
-          void queueAnalyticsEvent("video_play_complete", {
-            media_blob_id: currentVideo.media_blob_id,
-            video_id: currentVideo.id,
-            target_remote_id: currentVideo.remote_server_id,
-            event_data: completion.eventData(dur),
-          });
-        }
+        void queueAnalyticsEvent("video_play_complete", {
+          media_blob_id: currentVideo.media_blob_id,
+          blake3s: [currentVideo.blake3, ...(currentVideo.renditions ?? []).map((r) => r.blake3)]
+            .filter((hash): hash is string => !!hash),
+          video_id: currentVideo.id,
+          target_remote_id: currentVideo.source_type === "remote"
+            ? currentVideo.remote_server_id ?? undefined
+            : undefined,
+          event_data: completion.eventData(dur),
+        });
       }
     });
   });

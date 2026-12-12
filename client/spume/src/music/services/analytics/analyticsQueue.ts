@@ -4,7 +4,6 @@
 
 import {
   getClientForRemote,
-  httpRemote,
   type Remote,
   type RemoteLike,
 } from "../../../app/api/client";
@@ -16,8 +15,8 @@ import {
   type AnalyticsEvent,
   type AnalyticsEventType,
 } from "../../../app/services/storage/types";
-import { getRemoteById } from "../../../app/services/remotes/remoteManager";
 import { getSessionIdForRemote } from "../queue/serverSession";
+import { recordLocalPlay, resolveAnalyticsRemote } from "./localPlayAnalytics";
 
 const MAX_RETRIES = 5;
 const SYNC_INTERVAL_MS = 30_000; // try syncing every 30 seconds
@@ -60,6 +59,10 @@ export async function queueAnalyticsEvent(
     await db.put(STORE_ANALYTICS_EVENTS, event);
     await refreshPendingCount();
 
+    void recordLocalPlay(event).catch((error) =>
+      warn("analytics", "failed to record play in local library:", error)
+    );
+
     // trigger an immediate sync attempt
     void syncEvents();
   } catch (error) {
@@ -88,7 +91,7 @@ export function stopAnalyticsSync(): void {
 }
 
 // sync pending events to server (FIFO order).
-// routes each event to its target remote, falling back to the current remote.
+// routes each event to its target remote, falling back to its legacy base_url.
 async function syncEvents(): Promise<void> {
   if (isSyncing) return;
 
@@ -107,17 +110,7 @@ async function syncEvents(): Promise<void> {
     // resolve remote for each event by ID or legacy base_url.
     // events without a target are skipped (local-only plays don't sync anywhere).
     for (const event of syncable) {
-      let remote: Remote | RemoteLike | null = null;
-
-      // try to resolve by remote_id first (preferred - gets transport_type etc)
-      if (event.payload.target_remote_id) {
-        remote = (await getRemoteById(event.payload.target_remote_id)) ?? null;
-      }
-
-      // fall back to target_base_url (legacy events or deleted remotes)
-      if (!remote && event.payload.target_base_url) {
-        remote = httpRemote(event.payload.target_base_url);
-      }
+      const remote = await resolveAnalyticsRemote(event.payload);
 
       if (!remote) {
         // no target remote — this is a local-only event, skip it

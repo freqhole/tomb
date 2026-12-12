@@ -65,7 +65,8 @@ pub async fn record_play_event(
     }
 
     // resume positions never qualify a watch; only an actual completed play does.
-    if play_event.entity_type.as_deref() == Some("video") {
+    // mirrored plays update local counts without duplicating the source's feed.
+    if creates_video_watch_feed_event(media_event, play_event) {
         if let (Some(video_id), Some(user_id)) = (&play_event.entity_id, &play_event.user_id) {
             let response = super::feed_events::create_video_watch_feed_event(
                 video_id,
@@ -83,6 +84,16 @@ pub async fn record_play_event(
         "Play event recorded successfully",
         (media_event_id, play_event_id),
     )
+}
+
+fn creates_video_watch_feed_event(media_event: &MediaEvent, play_event: &PlayEvent) -> bool {
+    play_event.entity_type.as_deref() == Some("video")
+        && media_event
+            .event_data
+            .as_ref()
+            .and_then(|data| data.get("skip_feed_events"))
+            .and_then(serde_json::Value::as_bool)
+            != Some(true)
 }
 
 fn qualifies_as_play(data: Option<&serde_json::Value>) -> bool {
@@ -298,6 +309,29 @@ pub fn create_complete_event(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mirrored_video_plays_do_not_create_watch_feed_events() {
+        for (skip, expected) in [
+            (json!(null), true),
+            (json!(false), true),
+            (json!(true), false),
+            (json!("true"), true),
+        ] {
+            let (media, play) = create_video_play_event(
+                "blob".into(),
+                "video".into(),
+                Some("user".into()),
+                None,
+                Some(json!({
+                    "played_seconds": 91, "duration_seconds": 100,
+                    "skip_feed_events": skip,
+                })),
+            );
+            assert!(qualifies_as_play(media.event_data.as_ref()));
+            assert_eq!(creates_video_watch_feed_event(&media, &play), expected);
+        }
+    }
 
     #[test]
     fn play_qualification_requires_strictly_more_than_ninety_percent() {
