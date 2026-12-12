@@ -1261,7 +1261,7 @@ dependencies = [
 
 [[package]]
 name = "charnel"
-version = "0.3.31"
+version = "0.3.32"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1391,7 +1391,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.3.31"
+version = "0.3.32"
 dependencies = [
  "anyhow",
  "clap",
@@ -1410,7 +1410,7 @@ dependencies = [
 
 [[package]]
 name = "client-codegen"
-version = "0.3.31"
+version = "0.3.32"
 dependencies = [
  "grimoire",
  "serde",
@@ -3579,7 +3579,7 @@ dependencies = [
 
 [[package]]
 name = "grimoire"
-version = "0.3.31"
+version = "0.3.32"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3739,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "haruspex"
-version = "0.3.31"
+version = "0.3.32"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7729,7 +7729,7 @@ dependencies = [
 
 [[package]]
 name = "rathole"
-version = "0.3.31"
+version = "0.3.32"
 dependencies = [
  "anyhow",
  "arboard",
@@ -7962,7 +7962,7 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reliquary"
-version = "0.3.31"
+version = "0.3.32"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -8750,7 +8750,7 @@ dependencies = [
 
 [[package]]
 name = "server"
-version = "0.3.31"
+version = "0.3.32"
 dependencies = [
  "anyhow",
  "axum",

@@ -1,5 +1,20 @@
 # freqhole-release
 
+## 0.3.32
+
+### Patch Changes
+
+- 54f0151: push legacy browser (mostly targeting older macos 13 safari) polyfill pluginz cruft into off-by-default feature flag
+- 836b730: try harder to show better scan + repair library success toast messages
+- 62c5b08: update lots of dependencies
+- cd570ef: try to fix window size getting wonky and weird and not-where-it-was-when-freqhole-app-is-closed on desktop tauri app
+- ffbbc24: rework play count && track + disc number on media item rows for mobile layout since it causes the row to get an extra line and look trashy
+- dd52eca: try to fix bugz where queue scrolling on mobile touch device triggers drag and drop sorting.
+- 67d39b9: refactor the offline disk checks and handling use async freqhole-events alpn and not aggressive/noisy polling-based
+- 3d9ab06: improve radio station views ui text to make request stations more clearly delineated
+- 9573952: try to improve error handling for radio streamz to avoid silence and interruption; also make it so anon user can share public radio stationz (via share modal);
+- c0c71cc: try to improve queue loading animationz and auto download resume text ui; fix minor style issuez with edit modal tabz; improve grid and image sizez for not-square video image thumbnailz; group video series together so they just show as one grid tile on all videos view; yank explore graph viz detail panel "graphing" button;
+
 ## 0.3.31
 
 ### Patch Changes
