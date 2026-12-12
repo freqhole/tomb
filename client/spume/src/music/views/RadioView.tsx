@@ -66,6 +66,7 @@ function StationDetailPanel(props: {
   remoteRef: RemoteRef;
   remoteId?: string;
   acceptsRequests: boolean;
+  awaitingRequest: boolean;
 }) {
   const [tab, setTab] = createSignal<"history" | "queue">("history");
   const showTabs = () => props.acceptsRequests && !!props.stationId;
@@ -101,6 +102,7 @@ function StationDetailPanel(props: {
           stationId={props.stationId}
           remoteRef={props.remoteRef}
           remoteId={props.remoteId}
+          awaitingRequest={props.awaitingRequest}
         />
       </Show>
       <Show when={showTabs() && tab() === "queue"}>
@@ -220,6 +222,7 @@ export function RadioView() {
     a.is_default === b.is_default &&
     a.is_public === b.is_public &&
     a.is_running === b.is_running &&
+    a.accepts_requests === b.accepts_requests &&
     a.source.label === b.source.label &&
     a.source.peer_addr === b.source.peer_addr &&
     a.source.base_url === b.source.base_url &&
@@ -475,7 +478,13 @@ export function RadioView() {
   // explicit "selected for preview" station. set by row clicks so the
   // detail view can show the station's metadata + a "listen" button
   // without auto-tuning. cleared once the user actually tunes in.
-  const [previewStation, setPreviewStation] = createSignal<DiscoveredStation | null>(null);
+  const [previewSelection, setPreviewStation] = createSignal<DiscoveredStation | null>(null);
+  const previewStation = createMemo(() => {
+    const selected = previewSelection();
+    return selected
+      ? (stations().find((station) => stationKey(station) === stationKey(selected)) ?? selected)
+      : null;
+  });
   const [useStickyDetailLayout, setUseStickyDetailLayout] = createSignal(false);
   let detailViewportRef: HTMLDivElement | undefined;
   let detailHeaderRef: HTMLDivElement | undefined;
@@ -781,7 +790,11 @@ export function RadioView() {
         >
           <For each={groupLabels()}>
             {(label) => {
-              const stns = createMemo(() => groupedMap().get(label) ?? []);
+              const stns = createMemo(() =>
+                [...(groupedMap().get(label) ?? [])].sort(
+                  (a, b) => Number(b.accepts_requests) - Number(a.accepts_requests)
+                )
+              );
               const src = createMemo(() => stns()[0]?.source);
               const isTransient = createMemo(() => {
                 const s = src();
@@ -805,8 +818,19 @@ export function RadioView() {
                   </div>
                   <ul>
                     <For each={stns()}>
-                      {(station) => (
+                      {(station, index) => (
                         <li>
+                          <Show
+                            when={
+                              index() === 0
+                                ? station.accepts_requests
+                                : stns()[index() - 1]?.accepts_requests !== station.accepts_requests
+                            }
+                          >
+                            <div class="px-2 pt-2 pb-1 text-[10px] uppercase tracking-wide text-neutral-500">
+                              {station.accepts_requests ? "request stations" : "stations"}
+                            </div>
+                          </Show>
                           <ContextMenu actions={stationMenuActions(station)}>
                             <button
                               class="w-full text-left flex items-center gap-2 p-2 rounded transition border"
@@ -825,7 +849,13 @@ export function RadioView() {
                               }}
                               onClick={() => handleSelectStation(station)}
                             >
-                              <div class="flex-shrink-0 w-10 h-10 rounded overflow-hidden bg-gradient-to-br from-purple-700 to-indigo-900 flex items-center justify-center">
+                              <div
+                                class={`flex-shrink-0 w-10 h-10 rounded overflow-hidden bg-gradient-to-br flex items-center justify-center ${
+                                  station.accepts_requests
+                                    ? "from-emerald-700 to-teal-900"
+                                    : "from-purple-700 to-indigo-900"
+                                }`}
+                              >
                                 <Show
                                   when={isCurrent(station) && radioArtUrl()}
                                   fallback={
@@ -873,25 +903,35 @@ export function RadioView() {
                                 </Show>
                               </div>
                               <div class="flex-1 min-w-0">
-                                <div class="text-sm font-medium truncate">{station.name}</div>
-                                <div class="text-[11px] text-neutral-400 truncate">
-                                  <Show
-                                    when={station.is_running}
-                                    fallback={<>not started yet - tap to tune in</>}
-                                  >
-                                    {isCurrent(station)
-                                      ? radioListenerCount()
-                                      : station.listener_count}{" "}
-                                    listening
-                                    <Show
-                                      when={
-                                        canShowStationNowPlaying(station) && station.now_playing
-                                      }
-                                    >
-                                      {(np) => <> · {np().title}</>}
-                                    </Show>
+                                <div class="flex items-center gap-2 min-w-0">
+                                  <span class="text-sm font-medium truncate">{station.name}</span>
+                                  <Show when={station.accepts_requests}>
+                                    <span class="text-[10px] text-emerald-400 flex-shrink-0">
+                                      request
+                                    </span>
                                   </Show>
                                 </div>
+                                {(() => {
+                                  const listeners = () =>
+                                    isCurrent(station)
+                                      ? radioListenerCount()
+                                      : station.listener_count;
+                                  const title = () =>
+                                    station.is_running && canShowStationNowPlaying(station)
+                                      ? station.now_playing?.title
+                                      : "";
+                                  return (
+                                    <Show when={station.is_running && (listeners() > 0 || title())}>
+                                      <div class="text-[11px] text-neutral-400 truncate">
+                                        <Show when={listeners() > 0}>{listeners()} listening</Show>
+                                        <Show when={title()}>
+                                          {listeners() > 0 ? " · " : ""}
+                                          {title()}
+                                        </Show>
+                                      </div>
+                                    </Show>
+                                  );
+                                })()}
                               </div>
                             </button>
                           </ContextMenu>
@@ -929,6 +969,8 @@ export function RadioView() {
             {(() => {
               const station = previewStation()!;
               const np = station.now_playing;
+              const awaitingRequest =
+                station.accepts_requests && (!station.is_running || !np?.song_id);
               return (
                 <div class="max-w-3xl mx-auto">
                   <div class="flex items-center justify-between mb-4">
@@ -981,31 +1023,49 @@ export function RadioView() {
                     </div>
                     <div class="flex-1 min-w-0">
                       <div class="text-2xl font-bold truncate">{station.name}</div>
+                      <Show when={station.accepts_requests || station.is_public}>
+                        <div class="flex items-center gap-2 text-xs">
+                          <Show when={station.accepts_requests}>
+                            <span class="text-emerald-400">request station</span>
+                          </Show>
+                          <Show when={station.is_public}>
+                            <span class="text-neutral-400">public</span>
+                          </Show>
+                        </div>
+                      </Show>
                       <Show when={station.description}>
                         <div class="text-sm text-neutral-300 truncate">{station.description}</div>
                       </Show>
-                      <Show when={np}>
-                        {(npRef) => (
-                          <div class="mt-2 text-sm text-neutral-400 truncate">
-                            now playing: {npRef().title}
-                            <Show when={npRef().artist}> — {npRef().artist}</Show>
-                          </div>
-                        )}
+                      <Show when={station.is_running && !awaitingRequest && np?.title}>
+                        <div class="mt-2 text-sm text-neutral-400 truncate">
+                          now playing: {np.title}
+                          <Show when={np.artist}> — {np.artist}</Show>
+                        </div>
                       </Show>
-                      <div class="text-xs text-neutral-500 mt-1">
-                        <Show
-                          when={station.is_running}
-                          fallback={<>not started yet - tap play to tune in</>}
-                        >
+                      <Show when={station.is_running && station.listener_count > 0}>
+                        <div class="text-xs text-neutral-500 mt-1">
                           {station.listener_count} listener
                           {station.listener_count === 1 ? "" : "s"}
-                        </Show>
-                      </div>
+                        </div>
+                      </Show>
+                      <Show when={awaitingRequest}>
+                        <div class="text-xs text-neutral-400 mt-2">
+                          nothing playing right now — add a song or video to this request station.
+                        </div>
+                      </Show>
                       <div class="mt-3 flex items-center gap-2">
                         <button
-                          class="text-sm px-3 py-1.5 rounded bg-fuchsia-700 hover:bg-fuchsia-600 text-white font-medium transition-colors"
+                          class={`text-sm px-3 py-1.5 rounded font-medium transition-colors ${
+                            awaitingRequest
+                              ? "bg-neutral-800 hover:bg-neutral-700 text-neutral-400 hover:text-neutral-200"
+                              : "bg-fuchsia-700 hover:bg-fuchsia-600 text-white"
+                          }`}
                           onClick={() => void handleTune(station)}
-                          title="start playing this station"
+                          title={
+                            awaitingRequest
+                              ? "nothing playing right now; listen anyway"
+                              : "start playing this station"
+                          }
                         >
                           listen
                         </button>
@@ -1027,6 +1087,7 @@ export function RadioView() {
                         remoteRef={sourceToRemoteRef(station.source)}
                         remoteId={remoteForSource(station.source)?.remote_id}
                         acceptsRequests={station.accepts_requests}
+                        awaitingRequest={awaitingRequest}
                       />
                     </div>
                   </Show>
@@ -1149,14 +1210,21 @@ export function RadioView() {
                     <Show when={currentStationObj()}>
                       {(s) => (
                         <div class="mt-3 text-sm text-neutral-400">
-                          <div class="font-medium">{s().name}</div>
+                          <div class="flex items-center gap-2">
+                            <span class="font-medium">{s().name}</span>
+                            <Show when={s().is_public}>
+                              <span class="text-xs text-neutral-400">public</span>
+                            </Show>
+                          </div>
                           <Show when={s().description}>
                             <div class="text-xs">{s().description}</div>
                           </Show>
-                          <div class="text-xs mt-1">
-                            {radioListenerCount()} listener
-                            {radioListenerCount() === 1 ? "" : "s"}
-                          </div>
+                          <Show when={radioListenerCount() > 0}>
+                            <div class="text-xs mt-1">
+                              {radioListenerCount()} listener
+                              {radioListenerCount() === 1 ? "" : "s"}
+                            </div>
+                          </Show>
                           {/* <button
                           class={`mt-2 text-xs px-2 py-1 rounded border transition-colors ${
                             bookmarked()
@@ -1210,6 +1278,9 @@ export function RadioView() {
                       : undefined
                   }
                   acceptsRequests={currentStationObj()?.accepts_requests ?? false}
+                  awaitingRequest={
+                    !!currentStationObj()?.accepts_requests && !radioNowPlaying()?.song_id
+                  }
                 />
               </div>
             </div>
