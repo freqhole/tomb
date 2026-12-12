@@ -9,6 +9,7 @@ import {
 import { getVideoDataSource } from "../data";
 import type { VideoSeason, VideoSeries, VideoSummary } from "../data/types";
 import { videoQueryKeys } from "./queryKeys";
+import { invalidateOfflineMediaQueries } from "../../music/queries/cacheUpdates";
 import type { CurrentRemoteInfo } from "../../music/data/currentState";
 
 interface UseVideoSeriesListQueryOptions {
@@ -272,6 +273,7 @@ export function useDeleteVideoSeriesMutation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.all() });
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.videos.all() });
+      return invalidateOfflineMediaQueries(queryClient, videoQueryKeys.videos.all()[1]);
     },
   }));
 }

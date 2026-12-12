@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { FreqholeClient } from "./FreqholeClient";
+import { HttpTransport } from "./transport";
 import {
   AlbumQueryResultSchema,
   ArtistQueryResultSchema,
@@ -19,6 +21,52 @@ import {
 import { routes } from "./codegen/routes";
 
 describe("source availability annotations", () => {
+  it("HTTP observes revisions on the requested response without issuing a revision request", async () => {
+    const summary = { songs: true, albums: false, artists: true, videos: false, series: true };
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      success: true,
+      data: summary,
+      library_availability_revision: "updated",
+    })));
+    vi.stubGlobal("fetch", fetch);
+    const observe = vi.fn();
+    try {
+      const client = new FreqholeClient(new HttpTransport("https://library.test"), observe);
+      await expect(client.music.libraryOfflineMedia()).resolves.toEqual({ success: true, data: summary });
+      expect(observe).toHaveBeenCalledWith("updated", expect.any(Number));
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetch.mock.calls[0][0]).toBe("https://library.test/api/library/offline-media");
+      expect(client.transport.subscribeLibraryAvailability).toBeUndefined();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps older response envelopes compatible and ignores failed response revisions", async () => {
+    const summary = { songs: false, albums: false, artists: false, videos: false, series: false };
+    const transport = new HttpTransport("https://library.test");
+    const request = vi.spyOn(transport, "request");
+    const observe = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const client = new FreqholeClient(transport, observe);
+      request.mockResolvedValue({ status: 200, body: JSON.stringify({ success: true, data: summary }) });
+      expect((await client.music.libraryOfflineMedia()).success).toBe(true);
+      request.mockResolvedValue({
+        status: 200,
+        body: JSON.stringify({
+          success: false,
+          errors: [{ error_type: "database_error", detail: "failed" }],
+          library_availability_revision: "not-valid-state",
+        }),
+      });
+      expect((await client.music.libraryOfflineMedia()).success).toBe(false);
+      expect(observe).not.toHaveBeenCalled();
+    } finally {
+      request.mockRestore();
+      warn.mockRestore();
+    }
+  });
   it("exposes a bodyless offline existence summary without browse rows or counts", () => {
     expect(routes.music.library_offline_media).toMatchObject({
       method: "GET",

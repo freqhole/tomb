@@ -131,7 +131,11 @@ pub async fn radio_queue_events_subscribe(
                     // `EventsClientMsg::SubscribeRadioQueue` - a job-event
                     // frame arriving here would mean something else is
                     // wrong, not a normal case to silently ignore.
-                    Some(EventsServerMsg::Snapshot { .. } | EventsServerMsg::Event { .. }) => {
+                    Some(
+                        EventsServerMsg::Snapshot { .. }
+                        | EventsServerMsg::Event { .. }
+                        | EventsServerMsg::LibraryAvailability { .. },
+                    ) => {
                         tracing::warn!(
                             session = %task_session_id,
                             "[radio-queue-events-charnel] unexpected job-event frame on a radio-queue subscription"

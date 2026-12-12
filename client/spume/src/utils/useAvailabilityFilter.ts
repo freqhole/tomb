@@ -19,7 +19,6 @@ export function useAvailabilityFilter(
     queryKey: ["known-offline-media", remote()?.remote_id, view],
     enabled: !!remote(),
     staleTime: 30_000,
-    refetchInterval: 30_000,
     queryFn: async () => {
       const target = remote();
       if (!target) return false;

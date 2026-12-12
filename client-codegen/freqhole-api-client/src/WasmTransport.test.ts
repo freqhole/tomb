@@ -9,7 +9,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { WasmTransport } from "./WasmTransport";
-import type { MiddenNodeLike } from "./WasmTransport";
+import type { BiStreamLike, MiddenNodeLike } from "./WasmTransport";
 
 function fakeFile(sizeBytes: number, name = "song.mp3"): File {
   const bytes = new Uint8Array(sizeBytes).fill(7);
@@ -61,6 +61,61 @@ describe("WasmTransport.upload() via iroh-blobs (chunked, no base64)", () => {
     const calls = onProgress.mock.calls.map((c) => c[0] as number);
     expect(calls[calls.length - 1]).toBe(fileSize);
     expect([...calls].sort((a, b) => a - b)).toEqual(calls);
+  });
+
+  describe("library availability streams", () => {
+    function fixture(frames: unknown[]) {
+      const stream: BiStreamLike = {
+        peer_node_id: () => "peer",
+        alpn: () => "freqhole-events/1",
+        write_line: vi.fn(async () => {}),
+        read_line: vi.fn(async () => frames.length ? JSON.stringify(frames.shift()) : null),
+        read_to_end: async () => null,
+        write_raw_and_finish: async () => {},
+        close: vi.fn(),
+      };
+      const node: Partial<MiddenNodeLike> = {
+        node_id: () => "local",
+        open_bi: vi.fn(async () => stream),
+        api_request: vi.fn(),
+      };
+      return { node, stream, transport: new WasmTransport(node as MiddenNodeLike, "peer") };
+    }
+
+    it("delivers the initial revision and changes over the existing ALPN without polling", async () => {
+      const { node, stream, transport } = fixture([
+        { type: "library_availability", id: 1, revision: "initial" },
+        { type: "library_availability", id: 1, revision: "changed" },
+        { type: "close", id: 1, reason: { kind: "client_unsubscribed" } },
+      ]);
+      const revisions = [];
+      for await (const revision of transport.subscribeLibraryAvailability()) revisions.push(revision);
+      expect(revisions).toEqual(["initial", "changed"]);
+      expect(node.open_bi).toHaveBeenCalledWith("peer", "freqhole-events/1");
+      expect(stream.write_line).toHaveBeenCalledWith(
+        JSON.stringify({ type: "subscribe_library_availability", id: 1 }),
+      );
+      expect(node.api_request).not.toHaveBeenCalled();
+      expect(stream.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("surfaces invalid frames and never falls back to a polling API", async () => {
+      const { node, stream, transport } = fixture([
+        { type: "library_availability", revision: false },
+      ]);
+      await expect(transport.subscribeLibraryAvailability().next())
+        .rejects.toThrow("unexpected library availability frame");
+      expect(node.api_request).not.toHaveBeenCalled();
+      expect(stream.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not open a stream for an already-cancelled subscription", async () => {
+      const { node, transport } = fixture([]);
+      const controller = new AbortController();
+      controller.abort();
+      expect((await transport.subscribeLibraryAvailability(controller.signal).next()).done).toBe(true);
+      expect(node.open_bi).not.toHaveBeenCalled();
+    });
   });
 
   it("falls back to a single import_blob call when start_import isn't available", async () => {

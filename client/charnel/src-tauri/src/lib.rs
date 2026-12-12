@@ -109,6 +109,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use app_config::{get_server_config_path_resolved, is_setup_complete, FreqholeAppConfig};
+mod library_availability_commands;
 use tauri::webview::Color;
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
@@ -1752,6 +1753,8 @@ pub fn run() {
             jobs_events_commands::jobs_events_snapshot,
             jobs_events_commands::jobs_events_subscribe,
             jobs_events_commands::jobs_events_unsubscribe,
+            library_availability_commands::library_availability_subscribe,
+            library_availability_commands::library_availability_unsubscribe,
             // radio-queue events broker bridge (local in-process + remote via freqhole-events/1)
             radio_queue_events_commands::radio_queue_events_subscribe,
             radio_queue_events_commands::radio_queue_events_unsubscribe,

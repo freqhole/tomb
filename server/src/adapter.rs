@@ -55,7 +55,7 @@ pub async fn offal_handler(
     let caller = Caller::from(&user);
     let response = dispatch(&path, &caller, body, method).await;
 
-    grimoire_to_response(response)
+    grimoire_to_response(response, true).await
 }
 
 /// offal handler for unauthenticated (public) routes
@@ -74,7 +74,7 @@ pub async fn offal_public_handler(request: Request) -> Response {
     let caller = Caller::new("anonymous", "anonymous", grimoire::users::UserRole::Viewer);
     let response = dispatch(&path, &caller, body, method).await;
 
-    grimoire_to_response(response)
+    grimoire_to_response(response, false).await
 }
 
 /// extract body as JSON value
@@ -92,14 +92,24 @@ async fn extract_body(request: Request) -> Result<JsonValue, String> {
 }
 
 /// convert GrimoireResponse to axum Response
-fn grimoire_to_response(resp: GrimoireResponse<JsonValue>) -> Response {
+async fn grimoire_to_response(resp: GrimoireResponse<JsonValue>, authenticated: bool) -> Response {
     let status = if resp.success {
         StatusCode::OK
     } else {
         error_status(&resp)
     };
 
-    (status, Json(resp)).into_response()
+    match grimoire::offal::response_json(&resp, authenticated).await {
+        Ok(json) => (status, Json(json)).into_response(),
+        Err(error) => {
+            tracing::warn!(%error, "could not serialize API response");
+            error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "serialization_error",
+                &error.to_string(),
+            )
+        }
+    }
 }
 
 /// determine HTTP status code from error response

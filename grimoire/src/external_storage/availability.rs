@@ -83,6 +83,7 @@ pub(super) async fn reconcile(
         .filter(|source| !sync_priority::is_sync_source(&targets, source))
         .collect();
     if sources.is_empty() {
+        super::availability_events::refresh(pool).await?;
         return list_availability(pool).await;
     }
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -101,6 +102,7 @@ pub(super) async fn reconcile(
         );
     }
     apply_snapshot(pool, &sources, &observations, now, startup).await?;
+    super::availability_events::refresh(pool).await?;
     list_availability(pool).await
 }
 

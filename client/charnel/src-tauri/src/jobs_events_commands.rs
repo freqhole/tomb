@@ -144,7 +144,8 @@ pub async fn jobs_events_subscribe(
                     // is wrong, not a normal case to silently ignore.
                     Some(
                         EventsServerMsg::RadioQueueSnapshot { .. }
-                        | EventsServerMsg::RadioQueueEvent { .. },
+                        | EventsServerMsg::RadioQueueEvent { .. }
+                        | EventsServerMsg::LibraryAvailability { .. },
                     ) => {
                         tracing::warn!(
                             session = %task_session_id,

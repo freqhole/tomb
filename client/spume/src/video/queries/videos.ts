@@ -10,6 +10,7 @@ import { getVideoDataSource } from "../data";
 import type { VideoQueryParams } from "../data/types";
 import type { TagFilter } from "../../components/forms/TagFilterPicker";
 import { videoQueryKeys } from "./queryKeys";
+import { invalidateOfflineMediaQueries } from "../../music/queries/cacheUpdates";
 import { getCurrentRemote } from "../../music/data";
 import { getClientForRemote } from "../../app/api/client";
 
@@ -213,6 +214,7 @@ export function useUpdateVideoMutation() {
       queryClient.invalidateQueries({
         queryKey: videoQueryKeys.videos.detail(params.video_id),
       });
+      return invalidateOfflineMediaQueries(queryClient, videoQueryKeys.videos.all()[1]);
     },
   }));
 }
@@ -231,6 +233,7 @@ export function useDeleteVideoMutation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.all(), refetchType: "all" });
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.videos.all() });
+      return invalidateOfflineMediaQueries(queryClient, videoQueryKeys.videos.all()[1]);
     },
   }));
 }

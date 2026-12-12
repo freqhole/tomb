@@ -3486,7 +3486,9 @@ pub async fn api_call(
     let response = grimoire::offal::dispatch(&path, &caller, body, None).await;
 
     // return the full response as JSON
-    serde_json::to_value(&response).map_err(|e| e.to_string())
+    grimoire::offal::response_json(&response, true)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// same as `POST /api/sync/song-by-blake3` via `api_call`, but reports live

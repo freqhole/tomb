@@ -14,6 +14,8 @@ import { snapshotJobEventsViaRequest } from "./transport.js";
 import type { CloseReason, EventFilter, JobEvent, JobStateSnapshot } from "./codegen/schema.js";
 import type { RadioQueueEvent, RadioQueueEventFilter } from "./codegen/schema.js";
 import { JobEventsStreamClosed, RadioQueueEventsStreamClosed } from "./CharnelLocalTransport.js";
+import { LibraryAvailabilityStreamClosed } from "./libraryAvailability.js";
+import { CloseReasonSchema } from "./codegen/schema.js";
 
 /**
  * interface matching midden's BlobResult WASM class
@@ -1177,6 +1179,44 @@ export class WasmTransport implements Transport {
       return wasmFallbackPollingIterable(this, filter, signal);
     }
     return wasmSubscribeJobEventsIterable(this.node, this.peerAddr, filter, signal);
+  }
+
+  async *subscribeLibraryAvailability(signal?: AbortSignal): AsyncGenerator<string> {
+    if (signal?.aborted) return;
+    if (!this.node.open_bi) throw new Error("midden does not support availability subscriptions");
+    const stream = await this.node.open_bi(this.peerAddr, EVENTS_ALPN);
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      stream.close();
+    };
+    signal?.addEventListener("abort", close, { once: true });
+    try {
+      if (signal?.aborted) return;
+      await stream.write_line(JSON.stringify({ type: "subscribe_library_availability", id: 1 }));
+      while (!signal?.aborted) {
+        const line = await stream.read_line();
+        if (line === null) throw new Error("library availability stream ended");
+        const frame: unknown = JSON.parse(line);
+        if (typeof frame !== "object" || frame === null) {
+          throw new Error("invalid library availability frame");
+        }
+        if ("type" in frame && frame.type === "library_availability" &&
+            "revision" in frame && typeof frame.revision === "string" && frame.revision.length > 0) {
+          yield frame.revision;
+        } else if ("type" in frame && frame.type === "close") {
+          const parsed = CloseReasonSchema.parse("reason" in frame ? frame.reason : undefined);
+          if (parsed.kind === "client_unsubscribed") return;
+          throw new LibraryAvailabilityStreamClosed(parsed);
+        } else {
+          throw new Error("unexpected library availability frame");
+        }
+      }
+    } finally {
+      signal?.removeEventListener("abort", close);
+      close();
+    }
   }
 
   // -----------------------------------------------------------------

@@ -206,6 +206,25 @@ pub struct EventsRemoteStream {
     reader: BufReader<iroh::endpoint::RecvStream>,
 }
 
+pub async fn subscribe_library_availability_remote(
+    peer_addr: &str,
+) -> GrimoireResult<EventsRemoteStream> {
+    let id = next_id();
+    let (mut send, recv, _) = open_events_stream(peer_addr).await?;
+    send.write_all(&serialize_msg(
+        &EventsClientMsg::SubscribeLibraryAvailability { id },
+    )?)
+    .await
+    .map_err(|error| GrimoireError::FederationApiError {
+        message: format!("could not subscribe to library availability: {error}"),
+    })?;
+    Ok(EventsRemoteStream {
+        id,
+        send,
+        reader: BufReader::new(recv),
+    })
+}
+
 impl EventsRemoteStream {
     /// read the next ndjson frame from the server.
     ///

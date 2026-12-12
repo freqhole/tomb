@@ -68,7 +68,10 @@ pub const EVENTS_ALPN: &[u8] = b"freqhole-events/1";
 pub enum EventsClientMsg {
     /// open a job-events subscription with the given filter. server must
     /// reply with `Snapshot` then 0..N `Event` messages.
-    Subscribe { id: u64, filter: EventFilter },
+    Subscribe {
+        id: u64,
+        filter: EventFilter,
+    },
     /// open a radio-queue-events subscription for one station. server
     /// must reply with `RadioQueueSnapshot` then 0..N `RadioQueueEvent`
     /// messages.
@@ -76,9 +79,14 @@ pub enum EventsClientMsg {
         id: u64,
         filter: RadioQueueEventFilter,
     },
+    SubscribeLibraryAvailability {
+        id: u64,
+    },
     /// tear down the subscription (either kind). server replies with
     /// `Close { ClientUnsubscribed }` and finishes the stream.
-    Unsubscribe { id: u64 },
+    Unsubscribe {
+        id: u64,
+    },
 }
 
 /// messages the server emits on the events channel.
@@ -100,6 +108,8 @@ pub enum EventsServerMsg {
     },
     /// a single live radio-queue event matching the filter.
     RadioQueueEvent { id: u64, evt: RadioQueueEvent },
+    /// latest revision, used for both initial hydration and subsequent changes.
+    LibraryAvailability { id: u64, revision: String },
     /// terminal frame; no more events on this stream.
     Close { id: u64, reason: CloseReason },
 }
@@ -116,6 +126,10 @@ impl EventsServerMsg {
     /// `event` above.
     fn radio_queue_event(id: u64, evt: RadioQueueEvent) -> Self {
         EventsServerMsg::RadioQueueEvent { id, evt }
+    }
+
+    fn library_availability(id: u64, revision: String) -> Self {
+        EventsServerMsg::LibraryAvailability { id, revision }
     }
 }
 
@@ -271,6 +285,20 @@ async fn handle_stream(
                 &mut reader,
                 live,
                 EventsServerMsg::radio_queue_event,
+                node_id_short,
+            )
+            .await?;
+        }
+        EventsClientMsg::SubscribeLibraryAvailability { id } => {
+            let live = crate::external_storage::availability_events::subscribe()
+                .await
+                .map_err(|error| format!("could not subscribe to library availability: {error}"))?;
+            forward_events(
+                id,
+                &mut send,
+                &mut reader,
+                live,
+                EventsServerMsg::library_availability,
                 node_id_short,
             )
             .await?;
@@ -441,6 +469,25 @@ async fn write_msg(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_availability_wire_frames() {
+        let request: EventsClientMsg = serde_json::from_value(serde_json::json!({
+            "type": "subscribe_library_availability", "id": 7
+        }))
+        .unwrap();
+        assert!(matches!(
+            request,
+            EventsClientMsg::SubscribeLibraryAvailability { id: 7 }
+        ));
+        let frame = EventsServerMsg::library_availability(7, "latest".into());
+        assert_eq!(
+            serde_json::to_value(frame).unwrap(),
+            serde_json::json!({
+                "type": "library_availability", "id": 7, "revision": "latest"
+            })
+        );
+    }
     use crate::jobs::job_events::EntityRef;
     use crate::jobs::JobType;
 

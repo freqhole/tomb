@@ -8,6 +8,7 @@ const { factories, request, methods, fetchQuery } = vi.hoisted(() => ({
       queryKey: unknown[];
       enabled: boolean;
       queryFn: () => Promise<boolean>;
+      refetchInterval?: unknown;
     }
   >,
   request: vi.fn(),
@@ -77,6 +78,7 @@ describe("known offline media probe", () => {
       return dispose;
     });
     try {
+      expect(factories.every((factory) => factory().refetchInterval === undefined)).toBe(true);
       expect(await Promise.all(factories.map((factory) => factory().queryFn())))
         .toEqual([true, false, true, false, true, false]);
       expect(methods.libraryOfflineMedia).toHaveBeenCalledTimes(1);
