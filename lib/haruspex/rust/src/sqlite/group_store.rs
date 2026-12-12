@@ -9,7 +9,7 @@ use crate::stores::group_store::{Group, Membership};
 use crate::stores::GroupStore;
 
 pub struct SqliteGroupStore {
-    pool: SqlitePool,
+    pub(super) pool: SqlitePool,
 }
 
 impl SqliteGroupStore {
@@ -43,22 +43,7 @@ impl TryFrom<GroupRow> for Group {
 #[async_trait]
 impl GroupStore for SqliteGroupStore {
     async fn create_group(&self, group: Group) -> Result<Group, StoreError> {
-        let id = group.id.to_string();
-        let row: GroupRow = sqlx::query_as(
-            r#"
-            INSERT INTO groupz (id, name, color, created_at)
-            VALUES (?1, ?2, ?3, ?4)
-            RETURNING id, name, color, created_at
-            "#,
-        )
-        .bind(&id)
-        .bind(&group.name)
-        .bind(&group.color)
-        .bind(group.created_at)
-        .fetch_one(&self.pool)
-        .await?;
-
-        row.try_into()
+        create_group_on(&mut *self.pool.acquire().await?, group).await
     }
 
     async fn get_group(&self, group_id: Uuid) -> Result<Option<Group>, StoreError> {
@@ -97,27 +82,13 @@ impl GroupStore for SqliteGroupStore {
         identity_id: Uuid,
         added_at: i64,
     ) -> Result<Membership, StoreError> {
-        let group_id_str = group_id.to_string();
-        let identity_id_str = identity_id.to_string();
-
-        sqlx::query(
-            r#"
-            INSERT INTO membershipz (group_id, identity_id, added_at)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(group_id, identity_id) DO UPDATE SET added_at = excluded.added_at
-            "#,
-        )
-        .bind(&group_id_str)
-        .bind(&identity_id_str)
-        .bind(added_at)
-        .execute(&self.pool)
-        .await?;
-
-        Ok(Membership {
+        add_member_on(
+            &mut *self.pool.acquire().await?,
             group_id,
             identity_id,
             added_at,
-        })
+        )
+        .await
     }
 
     async fn remove_member(&self, group_id: Uuid, identity_id: Uuid) -> Result<(), StoreError> {
@@ -164,10 +135,50 @@ impl GroupStore for SqliteGroupStore {
     }
 }
 
+pub(super) async fn create_group_on(
+    connection: &mut sqlx::SqliteConnection,
+    group: Group,
+) -> Result<Group, StoreError> {
+    let row: GroupRow = sqlx::query_as(
+        "INSERT INTO groupz (id, name, color, created_at) VALUES (?1, ?2, ?3, ?4) RETURNING id, name, color, created_at",
+    )
+    .bind(group.id.to_string())
+    .bind(&group.name)
+    .bind(&group.color)
+    .bind(group.created_at)
+    .fetch_one(connection)
+    .await?;
+    row.try_into()
+}
+
+pub(super) async fn add_member_on(
+    connection: &mut sqlx::SqliteConnection,
+    group_id: Uuid,
+    identity_id: Uuid,
+    added_at: i64,
+) -> Result<Membership, StoreError> {
+    sqlx::query(
+        "INSERT INTO membershipz (group_id, identity_id, added_at) VALUES (?1, ?2, ?3) ON CONFLICT(group_id, identity_id) DO UPDATE SET added_at = excluded.added_at",
+    )
+    .bind(group_id.to_string())
+    .bind(identity_id.to_string())
+    .bind(added_at)
+    .execute(connection)
+    .await?;
+    Ok(Membership {
+        group_id,
+        identity_id,
+        added_at,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sqlite::test_pool;
+    use crate::stores::{
+        GrantStore, GroupManagementError, ManagedGroupStore, Resource, Role, RoleGrant, Subject,
+    };
 
     async fn store() -> (SqliteGroupStore, SqlitePool) {
         let pool = test_pool().await;
@@ -289,5 +300,214 @@ mod tests {
         store.create_group(group.clone()).await.unwrap();
 
         store.remove_member(group.id, Uuid::new_v4()).await.unwrap();
+    }
+
+    async fn accounts(pool: &SqlitePool) -> (Uuid, Uuid, Uuid) {
+        let ids = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        for (id, username) in [(ids.0, "alice"), (ids.1, "bob"), (ids.2, "charlie")] {
+            sqlx::query("INSERT INTO identityz (id, username, created_at) VALUES (?1, ?2, 100)")
+                .bind(id.to_string())
+                .bind(username)
+                .execute(pool)
+                .await
+                .unwrap();
+        }
+        ids
+    }
+
+    #[tokio::test]
+    async fn managed_group_supports_multiple_admins_and_live_group_grant_revocation() {
+        use std::sync::Arc;
+        let (store, pool) = store().await;
+        let (alice, bob, charlie) = accounts(&pool).await;
+        let store = Arc::new(store);
+        let grants = Arc::new(crate::sqlite::SqliteGrantStore::new(pool));
+        let evaluator = crate::acl::AclEvaluator::new(grants.clone(), store.clone());
+        let group = store
+            .create_group_as(alice, new_group("team"))
+            .await
+            .unwrap();
+        assert_eq!(store.admins_of(group.id).await.unwrap(), vec![alice]);
+        assert!(grants
+            .grants_for(Subject::Identity { identity_id: alice })
+            .await
+            .unwrap()
+            .is_empty());
+        store
+            .add_member_as(alice, group.id, bob, 101)
+            .await
+            .unwrap();
+        store
+            .set_admin_as(alice, group.id, bob, true)
+            .await
+            .unwrap();
+        store
+            .add_member_as(bob, group.id, charlie, 102)
+            .await
+            .unwrap();
+        store
+            .add_member_as(alice, group.id, bob, 103)
+            .await
+            .unwrap();
+        assert_eq!(store.admins_of(group.id).await.unwrap().len(), 2);
+        let resource = Resource::doc("shared");
+        grants
+            .grant(RoleGrant {
+                subject: Subject::Group { group_id: group.id },
+                resource: resource.clone(),
+                role: Role::Member,
+                granted_by: alice.to_string(),
+                granted_at: 100,
+                expires_at: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            evaluator
+                .effective_role(charlie, &resource, &[], 104, None)
+                .await
+                .unwrap(),
+            Some(Role::Member)
+        );
+        store
+            .remove_member_as(bob, group.id, charlie)
+            .await
+            .unwrap();
+        assert_eq!(
+            evaluator
+                .effective_role(charlie, &resource, &[], 105, None)
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn non_admins_cannot_manage_members_or_promote_themselves() {
+        let (store, pool) = store().await;
+        let (alice, bob, charlie) = accounts(&pool).await;
+        let group = store
+            .create_group_as(alice, new_group("team"))
+            .await
+            .unwrap();
+        store
+            .add_member_as(alice, group.id, bob, 101)
+            .await
+            .unwrap();
+        for actor in [bob, charlie] {
+            assert!(matches!(
+                store.add_member_as(actor, group.id, charlie, 102).await,
+                Err(GroupManagementError::NotAuthorized)
+            ));
+            assert!(matches!(
+                store.set_admin_as(actor, group.id, actor, true).await,
+                Err(GroupManagementError::NotAuthorized)
+            ));
+            assert!(matches!(
+                store.remove_member_as(actor, group.id, alice).await,
+                Err(GroupManagementError::NotAuthorized)
+            ));
+        }
+        assert_eq!(store.members_of(group.id).await.unwrap().len(), 2);
+        assert_eq!(store.admins_of(group.id).await.unwrap(), vec![alice]);
+    }
+
+    #[tokio::test]
+    async fn concurrent_admin_demotions_cannot_leave_a_group_unmanaged() {
+        let (store, pool) = store().await;
+        let (alice, bob, _) = accounts(&pool).await;
+        let group = store
+            .create_group_as(alice, new_group("team"))
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.remove_member_as(alice, group.id, alice).await,
+            Err(GroupManagementError::LastAdmin)
+        ));
+        store
+            .add_member_as(alice, group.id, bob, 101)
+            .await
+            .unwrap();
+        store
+            .set_admin_as(alice, group.id, bob, true)
+            .await
+            .unwrap();
+        let (a, b) = tokio::join!(
+            store.set_admin_as(alice, group.id, alice, false),
+            store.set_admin_as(bob, group.id, bob, false),
+        );
+        assert_ne!(a.is_ok(), b.is_ok());
+        assert_eq!(store.admins_of(group.id).await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn deleted_admins_cannot_act_or_count_as_a_replacement_admin() {
+        let (store, pool) = store().await;
+        let (alice, bob, charlie) = accounts(&pool).await;
+        let group = store
+            .create_group_as(alice, new_group("team"))
+            .await
+            .unwrap();
+        store
+            .add_member_as(alice, group.id, bob, 101)
+            .await
+            .unwrap();
+        store
+            .set_admin_as(alice, group.id, bob, true)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE identityz SET deleted_at = 102 WHERE id = ?1")
+            .bind(bob.to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.set_admin_as(alice, group.id, alice, false).await,
+            Err(GroupManagementError::LastAdmin)
+        ));
+        assert!(matches!(
+            store.add_member_as(bob, group.id, charlie, 103).await,
+            Err(GroupManagementError::NotAuthorized)
+        ));
+        store.remove_member_as(alice, group.id, bob).await.unwrap();
+        assert_eq!(store.admins_of(group.id).await.unwrap(), vec![alice]);
+    }
+
+    #[tokio::test]
+    async fn pending_or_missing_accounts_are_not_implicitly_enrolled_as_group_members() {
+        let (store, pool) = store().await;
+        let (alice, _, _) = accounts(&pool).await;
+        let pending = Uuid::new_v4();
+        seed_identity(&pool, pending).await;
+        assert!(matches!(
+            store.create_group_as(pending, new_group("pending")).await,
+            Err(GroupManagementError::NotAuthorized)
+        ));
+        assert!(store.list_groups().await.unwrap().is_empty());
+        let group = store
+            .create_group_as(alice, new_group("team"))
+            .await
+            .unwrap();
+        for target in [pending, Uuid::new_v4()] {
+            assert!(matches!(
+                store.add_member_as(alice, group.id, target, 101).await,
+                Err(GroupManagementError::InvalidMember)
+            ));
+        }
+        assert_eq!(store.members_of(group.id).await.unwrap(), vec![alice]);
+    }
+
+    #[tokio::test]
+    async fn raw_membership_does_not_imply_group_administration() {
+        let (store, pool) = store().await;
+        let (alice, bob, _) = accounts(&pool).await;
+        let group = store.create_group(new_group("existing")).await.unwrap();
+        store.add_member(group.id, alice, 100).await.unwrap();
+        assert!(store.admins_of(group.id).await.unwrap().is_empty());
+        assert!(matches!(
+            store.add_member_as(alice, group.id, bob, 101).await,
+            Err(GroupManagementError::NotAuthorized)
+        ));
+        assert_eq!(store.members_of(group.id).await.unwrap(), vec![alice]);
     }
 }

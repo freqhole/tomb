@@ -12,6 +12,7 @@
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 use uuid::Uuid;
 
 use crate::error::StoreError;
@@ -58,4 +59,53 @@ pub trait GroupStore: Send + Sync {
     /// every group `identity_id` is a LIVE member of - the evaluator's
     /// `subjects(identity)` computation calls this directly.
     async fn groups_for(&self, identity_id: Uuid) -> Result<Vec<Uuid>, StoreError>;
+}
+
+#[derive(Debug, Error)]
+pub enum GroupManagementError {
+    #[error("not authorized to manage this group")]
+    NotAuthorized,
+    #[error("group name cannot be empty")]
+    InvalidName,
+    #[error("target must be an existing active account")]
+    InvalidMember,
+    #[error("target is not a group member")]
+    NotMember,
+    #[error("cannot remove or demote the last active group administrator")]
+    LastAdmin,
+    #[error(transparent)]
+    Store(#[from] StoreError),
+}
+
+/// checked group operations. the transport supplies the authenticated actor;
+/// implementations check live account/admin state in the mutation transaction.
+/// these rights are group-local, not app roles or service admission grants.
+#[async_trait]
+pub trait ManagedGroupStore: GroupStore {
+    async fn create_group_as(
+        &self,
+        actor: Uuid,
+        group: Group,
+    ) -> Result<Group, GroupManagementError>;
+    async fn add_member_as(
+        &self,
+        actor: Uuid,
+        group_id: Uuid,
+        identity_id: Uuid,
+        now: i64,
+    ) -> Result<Membership, GroupManagementError>;
+    async fn set_admin_as(
+        &self,
+        actor: Uuid,
+        group_id: Uuid,
+        identity_id: Uuid,
+        is_admin: bool,
+    ) -> Result<(), GroupManagementError>;
+    async fn remove_member_as(
+        &self,
+        actor: Uuid,
+        group_id: Uuid,
+        identity_id: Uuid,
+    ) -> Result<(), GroupManagementError>;
+    async fn admins_of(&self, group_id: Uuid) -> Result<Vec<Uuid>, StoreError>;
 }

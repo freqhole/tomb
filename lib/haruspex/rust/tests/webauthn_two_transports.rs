@@ -35,8 +35,13 @@ use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
 use haruspex::identity::Identity;
+use haruspex::onboarding::completion::{
+    finish_registration, FinishRegistrationArgs, PendingRegistration, RegistrationAccountCompletion,
+};
+use haruspex::onboarding::RegistrationError;
 use haruspex::sqlite::{SqliteChallengeStore, SqliteCredentialStore, SqliteIdentityStore};
-use haruspex::stores::IdentityStore as _;
+use haruspex::sqlite::{SqliteInviteStore, SqliteRegistrationStore};
+use haruspex::stores::{CredentialStore as _, IdentityStore as _, InviteCode};
 use haruspex::testing::open_in_memory;
 use haruspex::webauthn::{
     LoginFinishOutcome, RegisterFinishOutcome, RegisterStartArgs, WebauthnCeremony, WebauthnError,
@@ -460,6 +465,133 @@ fn extract_challenge(response_json: &JsonValue) -> String {
 }
 
 // ---- tests -----------------------------------------------------------------
+
+struct AccountCompletion {
+    fail: bool,
+}
+
+#[async_trait::async_trait]
+impl RegistrationAccountCompletion for AccountCompletion {
+    async fn complete_account(
+        &self,
+        _: &PendingRegistration,
+        _: Option<&InviteCode>,
+    ) -> Result<Option<JsonValue>, RegistrationError> {
+        if self.fail {
+            Err(RegistrationError::AccountLookup(
+                "account store unavailable".to_string(),
+            ))
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+#[tokio::test]
+async fn real_passkey_completion_retries_without_activation_then_authenticates_over_both_transports(
+) {
+    let pool = open_in_memory().await;
+    let credentials = SqliteCredentialStore::new(pool.clone());
+    let challenges = SqliteChallengeStore::new(pool.clone());
+    let identities = SqliteIdentityStore::new(pool.clone());
+    let registrations = SqliteRegistrationStore::new(pool.clone());
+    let invites = SqliteInviteStore::new(pool);
+    let ceremony = WebauthnCeremony {
+        rp_id: RP_ID,
+        rp_name: RP_NAME,
+        credentials: &credentials,
+        challenges: &challenges,
+        identities: &identities,
+    };
+    let identity_id = seed_identity(&identities, "alice").await;
+    let mut authenticator = SoftwareAuthenticator::new(vec![0xDD; 16]);
+    let transport = ExplicitNonceTransport;
+    let (challenge, nonce) = transport
+        .start_registration(
+            &ceremony,
+            ORIGIN,
+            RegisterStartArgs {
+                identity_id,
+                username: "alice",
+                is_account_link: false,
+                invite_code: None,
+                now: 1000,
+                challenge_ttl_secs: 900,
+            },
+        )
+        .await;
+    let response = authenticator.register(&extract_challenge(&challenge), ORIGIN);
+    for fail in [true, false] {
+        let result = finish_registration(
+            &ceremony,
+            &registrations,
+            &invites,
+            &AccountCompletion { fail },
+            FinishRegistrationArgs {
+                origin: ORIGIN,
+                nonce: &nonce,
+                response: response.clone(),
+                node_id: None,
+                now: 1001,
+                retry_ttl_secs: 900,
+            },
+        )
+        .await;
+        if fail {
+            assert!(matches!(result, Err(RegistrationError::AccountLookup(_))));
+            assert!(credentials
+                .list_for_identity(identity_id)
+                .await
+                .unwrap()
+                .is_empty());
+        } else {
+            assert_eq!(result.unwrap().identity_id, identity_id);
+        }
+    }
+    assert!(matches!(
+        finish_registration(
+            &ceremony,
+            &registrations,
+            &invites,
+            &AccountCompletion { fail: false },
+            FinishRegistrationArgs {
+                origin: ORIGIN,
+                nonce: &nonce,
+                response,
+                node_id: None,
+                now: 1002,
+                retry_ttl_secs: 900,
+            },
+        )
+        .await,
+        Err(RegistrationError::Webauthn(WebauthnError::InvalidChallenge))
+    ));
+    let mut session = StatefulSession::new();
+    let challenge = session
+        .start_authentication(&ceremony, ORIGIN, Some((identity_id, "alice")), 2000, 900)
+        .await;
+    let response = authenticator.authenticate(&extract_challenge(&challenge), ORIGIN);
+    assert_eq!(
+        session
+            .finish_authentication(&ceremony, ORIGIN, response, 2001)
+            .await
+            .unwrap()
+            .identity_id,
+        identity_id
+    );
+    let (challenge, nonce) = transport
+        .start_authentication(&ceremony, ORIGIN, None, 3000, 900)
+        .await;
+    let response = authenticator.authenticate(&extract_challenge(&challenge), ORIGIN);
+    assert_eq!(
+        transport
+            .finish_authentication(&ceremony, ORIGIN, &nonce, response, 3001)
+            .await
+            .unwrap()
+            .identity_id,
+        identity_id
+    );
+}
 
 #[tokio::test]
 async fn same_credential_data_shape_round_trips_through_both_transport_shims() {

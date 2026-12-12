@@ -124,44 +124,7 @@ impl InviteStore for SqliteInviteStore {
 
     async fn redeem(&self, code: &str, used_by: Uuid, now: i64) -> Result<InviteCode, StoreError> {
         let mut tx = self.pool.begin().await?;
-        let used_by_str = used_by.to_string();
-
-        let row: Option<InviteRow> = sqlx::query_as(
-            r#"
-            UPDATE invite_codez
-            SET used_at = COALESCE(used_at, ?1),
-                used_by = COALESCE(used_by, ?2),
-                use_count = use_count + 1
-            WHERE code = ?3
-              AND is_active = 1
-              AND (max_uses <= 0 OR use_count < max_uses)
-              AND (link_expires_at IS NULL OR link_expires_at >= ?1)
-            RETURNING id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-                      created_at, used_at, used_by, is_active, max_uses, use_count
-            "#,
-        )
-        .bind(now)
-        .bind(&used_by_str)
-        .bind(code)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let invite: InviteCode = row
-            .ok_or_else(|| {
-                StoreError::Conflict("invite code is invalid or has no uses remaining".to_string())
-            })?
-            .try_into()?;
-
-        let redemption_id = Uuid::new_v4().to_string();
-        sqlx::query(
-            "INSERT INTO invite_code_redemptionz (id, invite_id, used_by, used_at) VALUES (?1, ?2, ?3, ?4)",
-        )
-        .bind(&redemption_id)
-        .bind(invite.id.to_string())
-        .bind(&used_by_str)
-        .bind(now)
-        .execute(&mut *tx)
-        .await?;
-
+        let invite = redeem_on(&mut tx, code, used_by, now).await?;
         tx.commit().await?;
         Ok(invite)
     }
@@ -223,6 +186,49 @@ impl InviteStore for SqliteInviteStore {
 
         self.find_by_code(code).await?.ok_or(StoreError::NotFound)
     }
+}
+
+pub(super) async fn redeem_on(
+    connection: &mut sqlx::SqliteConnection,
+    code: &str,
+    used_by: Uuid,
+    now: i64,
+) -> Result<InviteCode, StoreError> {
+    let used_by_str = used_by.to_string();
+    let row: Option<InviteRow> = sqlx::query_as(
+        r#"
+        UPDATE invite_codez
+        SET used_at = COALESCE(used_at, ?1),
+            used_by = COALESCE(used_by, ?2),
+            use_count = use_count + 1
+        WHERE code = ?3
+          AND is_active = 1
+          AND (max_uses <= 0 OR use_count < max_uses)
+          AND (link_expires_at IS NULL OR link_expires_at >= ?1)
+        RETURNING id, code, code_type, grants_role, link_for_user_id, link_expires_at,
+                  created_at, used_at, used_by, is_active, max_uses, use_count
+        "#,
+    )
+    .bind(now)
+    .bind(&used_by_str)
+    .bind(code)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let invite: InviteCode = row
+        .ok_or_else(|| {
+            StoreError::Conflict("invite code is invalid or has no uses remaining".to_string())
+        })?
+        .try_into()?;
+    sqlx::query(
+        "INSERT INTO invite_code_redemptionz (id, invite_id, used_by, used_at) VALUES (?1, ?2, ?3, ?4)",
+    )
+    .bind(Uuid::new_v4().to_string())
+    .bind(invite.id.to_string())
+    .bind(used_by_str)
+    .bind(now)
+    .execute(connection)
+    .await?;
+    Ok(invite)
 }
 
 #[cfg(test)]

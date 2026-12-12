@@ -59,7 +59,7 @@ pub async fn register_start(
     invite_code: Option<&str>,
 ) -> Result<RegisterStartResult, WebauthnCeremonyError> {
     use crate::users::haruspex_bridge::GrimoireRegistrationAccounts;
-    use haruspex::onboarding::{prepare_registration, RegistrationError};
+    use haruspex::onboarding::prepare_registration;
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
     let rp_id = crate::config::extract_rp_id(origin)
@@ -82,14 +82,7 @@ pub async fn register_start(
         now,
     )
     .await
-    .map_err(|error| match error {
-        RegistrationError::InvalidInvite
-        | RegistrationError::UsernameExists
-        | RegistrationError::UsernameMismatch { .. } => {
-            WebauthnCeremonyError::BadRequest(error.to_string())
-        }
-        _ => WebauthnCeremonyError::Internal(error.to_string()),
-    })?;
+    .map_err(map_registration_error)?;
 
     let ceremony = WebauthnCeremony {
         rp_id: &rp_id,
@@ -126,8 +119,8 @@ pub async fn register_finish(
     nonce: &str,
     credential: JsonValue,
 ) -> Result<User, WebauthnCeremonyError> {
-    use crate::users::{haruspex_bridge, CreateUserRequest, UserService};
-    use haruspex::stores::IdentityStore;
+    use crate::users::{haruspex_bridge, UserService};
+    use haruspex::onboarding::completion::{finish_registration, FinishRegistrationArgs};
     use haruspex::webauthn::WebauthnCeremony;
 
     let rp_id = crate::config::extract_rp_id(origin)
@@ -144,91 +137,39 @@ pub async fn register_finish(
         identities: &identities,
     };
 
-    let outcome = ceremony
-        .register_finish(origin, nonce, credential, None, now)
+    let pool = crate::database::connect_haruspex().await.map_err(|error| {
+        WebauthnCeremonyError::Internal(format!("failed to open auth store: {error}"))
+    })?;
+    let registrations = haruspex::sqlite::SqliteRegistrationStore::new(pool.clone());
+    let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+    let saved = finish_registration(
+        &ceremony,
+        &registrations,
+        &invites,
+        &haruspex_bridge::GrimoireRegistrationAccounts {
+            identities: &identities,
+        },
+        FinishRegistrationArgs {
+            origin,
+            nonce,
+            response: credential,
+            node_id: None,
+            now,
+            retry_ttl_secs: webauthn_challenge_ttl_secs(),
+        },
+    )
+    .await
+    .map_err(map_registration_error)?;
+    let user_id = haruspex_bridge::grimoire_user_id_for_identity(&identities, saved.identity_id)
         .await
-        .map_err(map_webauthn_error)?;
+        .map_err(|error| WebauthnCeremonyError::Internal(error.to_string()))?
+        .ok_or_else(|| {
+            WebauthnCeremonyError::Internal(
+                "identity is missing its linked grimoire user".to_string(),
+            )
+        })?;
 
-    let identity_id = outcome.credential.identity_id;
-    let username = match identities.get_identity(identity_id).await {
-        Ok(Some(identity)) => identity.username.unwrap_or_default(),
-        Ok(None) => {
-            return Err(WebauthnCeremonyError::Internal(
-                "identity vanished mid-ceremony".to_string(),
-            ))
-        }
-        Err(e) => {
-            return Err(WebauthnCeremonyError::Internal(format!(
-                "failed to load identity: {}",
-                e
-            )))
-        }
-    };
-
-    let user_service = UserService::new();
-
-    let user_id = if outcome.is_account_link {
-        let user_id =
-            match haruspex_bridge::grimoire_user_id_for_identity(&identities, identity_id).await {
-                Ok(Some(id)) => id,
-                Ok(None) => {
-                    return Err(WebauthnCeremonyError::Internal(
-                        "identity is missing its linked grimoire user".to_string(),
-                    ))
-                }
-                Err(e) => {
-                    return Err(WebauthnCeremonyError::Internal(format!(
-                        "failed to resolve user: {}",
-                        e
-                    )))
-                }
-            };
-        if let Some(ref code) = outcome.invite_code {
-            let redemption = user_service
-                .register_user(&CreateUserRequest {
-                    username: username.clone(),
-                    role: None,
-                    invite_code: Some(code.clone()),
-                })
-                .await;
-            if !redemption.is_success() {
-                let detail = redemption
-                    .errors
-                    .first()
-                    .map(|error| error.detail.clone())
-                    .unwrap_or_else(|| "failed to redeem invite code".to_string());
-                return Err(WebauthnCeremonyError::BadRequest(detail));
-            }
-        }
-        user_id
-    } else {
-        let user_resp = user_service
-            .register_user(&CreateUserRequest {
-                username: username.clone(),
-                role: None,
-                invite_code: outcome.invite_code.clone(),
-            })
-            .await;
-        if !user_resp.is_success() {
-            let detail = user_resp
-                .errors
-                .first()
-                .map(|e| e.detail.clone())
-                .unwrap_or_else(|| "failed to create user".to_string());
-            return Err(WebauthnCeremonyError::BadRequest(detail));
-        }
-        let user = user_resp
-            .data
-            .ok_or_else(|| WebauthnCeremonyError::Internal("failed to create user".to_string()))?;
-        haruspex_bridge::link_identity_to_grimoire_user(&identities, identity_id, &user.id)
-            .await
-            .map_err(|e| {
-                WebauthnCeremonyError::Internal(format!("failed to link identity: {}", e))
-            })?;
-        user.id
-    };
-
-    user_service
+    UserService::new()
         .get_user(&user_id)
         .await
         .data
@@ -415,6 +356,26 @@ fn map_webauthn_error(err: haruspex::webauthn::WebauthnError) -> WebauthnCeremon
         WebauthnError::Store(e) => {
             WebauthnCeremonyError::Internal(format!("auth store error: {}", e))
         }
+    }
+}
+
+#[cfg(feature = "webauthn")]
+pub(crate) fn map_registration_error(
+    error: haruspex::onboarding::RegistrationError,
+) -> WebauthnCeremonyError {
+    use haruspex::onboarding::RegistrationError;
+    match error {
+        RegistrationError::Webauthn(error) => map_webauthn_error(error),
+        RegistrationError::InvalidCompletion => {
+            WebauthnCeremonyError::BadRequest("invalid or expired nonce".to_string())
+        }
+        RegistrationError::InvalidInvite
+        | RegistrationError::UsernameExists
+        | RegistrationError::UsernameMismatch { .. }
+        | RegistrationError::InvalidUsername(_) => {
+            WebauthnCeremonyError::BadRequest(error.to_string())
+        }
+        _ => WebauthnCeremonyError::Internal(error.to_string()),
     }
 }
 

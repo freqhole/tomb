@@ -19,7 +19,7 @@ pub use challenge_store::{Challenge, ChallengeKind, ChallengeStore, SaveChalleng
 pub use credential_store::{Credential, CredentialStore};
 pub use friend_store::{FriendDirection, FriendEdge, FriendStatus, FriendStore};
 pub use grant_store::{GrantStore, Resource, Role, RoleGrant, Subject};
-pub use group_store::{Group, GroupStore, Membership};
+pub use group_store::{Group, GroupManagementError, GroupStore, ManagedGroupStore, Membership};
 pub use identity_store::IdentityStore;
 pub use invite_store::{generate_invite_code, InviteCode, InviteCodeType, InviteStore};
 pub use knock_store::{

@@ -7,7 +7,7 @@
 //! blob, plus an optional friendly name and the usual lifecycle timestamps.
 
 use async_trait::async_trait;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StoreError;
@@ -53,14 +53,15 @@ impl TryFrom<CredentialRow> for Credential {
     }
 }
 
-#[async_trait]
-impl CredentialStore for SqliteCredentialStore {
-    async fn add_credential(&self, credential: Credential) -> Result<Credential, StoreError> {
-        let id = Uuid::new_v4().to_string();
-        let identity_id = credential.identity_id.to_string();
-        let credential_data = serde_json::to_string(&credential.credential_data)?;
+pub(super) async fn insert_credential(
+    connection: &mut SqliteConnection,
+    credential: Credential,
+) -> Result<Credential, StoreError> {
+    let id = Uuid::new_v4().to_string();
+    let identity_id = credential.identity_id.to_string();
+    let credential_data = serde_json::to_string(&credential.credential_data)?;
 
-        let result: Result<CredentialRow, sqlx::Error> = sqlx::query_as(
+    let result: Result<CredentialRow, sqlx::Error> = sqlx::query_as(
             r#"
             INSERT INTO credentialz (id, identity_id, credential_id, credential_data, name, created_at)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -74,22 +75,27 @@ impl CredentialStore for SqliteCredentialStore {
         .bind(&credential_data)
         .bind(&credential.name)
         .bind(credential.created_at)
-        .fetch_one(&self.pool)
+        .fetch_one(connection)
         .await;
 
-        let row = match result {
-            Ok(row) => row,
-            Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
-                return Err(StoreError::Conflict(
-                    "this credential id is already registered".to_string(),
-                ));
-            }
-            Err(e) => return Err(e.into()),
-        };
+    let row = match result {
+        Ok(row) => row,
+        Err(sqlx::Error::Database(db_err)) if db_err.is_unique_violation() => {
+            return Err(StoreError::Conflict(
+                "this credential id is already registered".to_string(),
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
 
-        row.try_into()
+    row.try_into()
+}
+
+#[async_trait]
+impl CredentialStore for SqliteCredentialStore {
+    async fn add_credential(&self, credential: Credential) -> Result<Credential, StoreError> {
+        insert_credential(&mut *self.pool.acquire().await?, credential).await
     }
-
     async fn get_credential(&self, credential_id: &[u8]) -> Result<Option<Credential>, StoreError> {
         let row: Option<CredentialRow> = sqlx::query_as(
             r#"

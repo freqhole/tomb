@@ -176,6 +176,17 @@ fn webauthn_error_response(err: haruspex::webauthn::WebauthnError) -> GrimoireRe
     }
 }
 
+#[cfg(feature = "webauthn")]
+fn registration_error_response(
+    error: haruspex::onboarding::RegistrationError,
+) -> GrimoireResponse<JsonValue> {
+    use crate::users::webauthn_ceremony::{map_registration_error, WebauthnCeremonyError};
+    match map_registration_error(error) {
+        WebauthnCeremonyError::BadRequest(message) => bad_request(&message),
+        WebauthnCeremonyError::Internal(message) => internal_error(&message),
+    }
+}
+
 /// open haruspex's credential/challenge/identity stores, all backed by the
 /// same pool.
 #[cfg(feature = "webauthn")]
@@ -203,7 +214,7 @@ async fn haruspex_webauthn_stores() -> Result<
 #[cfg(feature = "webauthn")]
 pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
     use crate::users::{haruspex_bridge, UserService};
-    use haruspex::onboarding::{prepare_registration, RegistrationError};
+    use haruspex::onboarding::prepare_registration;
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
     let req: P2pRegisterStartRequest = match serde_json::from_value(body) {
@@ -242,14 +253,7 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
         .await
         {
             Ok(prepared) => prepared,
-            Err(error) => {
-                return match error {
-                    RegistrationError::InvalidInvite
-                    | RegistrationError::UsernameExists
-                    | RegistrationError::UsernameMismatch { .. } => bad_request(&error.to_string()),
-                    _ => internal_error(&error.to_string()),
-                }
-            }
+            Err(error) => return registration_error_response(error),
         };
         (prepared.identity_id, prepared.is_account_link)
     } else if let Some(ref node_id) = req.node_id {
@@ -326,8 +330,8 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
 /// path: POST /api/auth/webauthn/register/finish
 #[cfg(feature = "webauthn")]
 pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::users::{haruspex_bridge, CreateUserRequest, UserService};
-    use haruspex::stores::IdentityStore;
+    use crate::users::{haruspex_bridge, UserService};
+    use haruspex::onboarding::completion::{finish_registration, FinishRegistrationArgs};
     use haruspex::webauthn::WebauthnCeremony;
 
     let req: P2pRegisterFinishRequest = match serde_json::from_value(body) {
@@ -354,100 +358,52 @@ pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireRespo
         identities: &identities,
     };
 
-    let outcome = match ceremony
-        .register_finish(
-            &req.origin,
-            &req.nonce,
-            req.credential,
-            req.node_id.as_deref(),
+    let pool = match crate::database::connect_haruspex().await {
+        Ok(pool) => pool,
+        Err(error) => return internal_error(&format!("failed to open auth store: {error}")),
+    };
+    let registrations = haruspex::sqlite::SqliteRegistrationStore::new(pool.clone());
+    let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+    let saved = match finish_registration(
+        &ceremony,
+        &registrations,
+        &invites,
+        &haruspex_bridge::GrimoireRegistrationAccounts {
+            identities: &identities,
+        },
+        FinishRegistrationArgs {
+            origin: &req.origin,
+            nonce: &req.nonce,
+            response: req.credential,
+            node_id: req.node_id.as_deref(),
             now,
-        )
-        .await
+            retry_ttl_secs: webauthn_challenge_ttl_secs(),
+        },
+    )
+    .await
     {
-        Ok(o) => o,
-        Err(e) => return webauthn_error_response(e),
+        Ok(saved) => saved,
+        Err(error) => return registration_error_response(error),
     };
-
-    let identity_id = outcome.credential.identity_id;
-    let username = match identities.get_identity(identity_id).await {
-        Ok(Some(identity)) => identity.username.unwrap_or_default(),
-        Ok(None) => return internal_error("identity vanished mid-ceremony"),
-        Err(e) => return internal_error(&format!("failed to load identity: {}", e)),
+    let user_id = match haruspex_bridge::grimoire_user_id_for_identity(
+        &identities,
+        saved.identity_id,
+    )
+    .await
+    {
+        Ok(Some(user_id)) => user_id,
+        Ok(None) => return internal_error("identity is missing its linked grimoire user"),
+        Err(error) => return internal_error(&format!("failed to resolve user: {error}")),
     };
-
-    let user_service = UserService::new();
-
-    // create or confirm the grimoire user and keep the authoritative user id
-    // for the response
-    let credential_user_id = if outcome.is_account_link {
-        let user_id =
-            match haruspex_bridge::grimoire_user_id_for_identity(&identities, identity_id).await {
-                Ok(Some(id)) => id,
-                Ok(None) => return internal_error("identity is missing its linked grimoire user"),
-                Err(e) => return internal_error(&format!("failed to resolve user: {}", e)),
-            };
-        // the passkey is already persisted; only report success if redemption succeeds
-        if let Some(ref code) = outcome.invite_code {
-            let redemption = user_service
-                .register_user(&CreateUserRequest {
-                    username: username.clone(),
-                    role: None,
-                    invite_code: Some(code.clone()),
-                })
-                .await;
-            if !redemption.is_success() {
-                let detail = redemption
-                    .errors
-                    .first()
-                    .map(|error| error.detail.clone())
-                    .unwrap_or_else(|| "failed to redeem invite code".to_string());
-                return bad_request(&detail);
-            }
-        }
-        user_id
-    } else {
-        let user_resp = user_service
-            .register_user(&CreateUserRequest {
-                username: username.clone(),
-                role: None,
-                invite_code: outcome.invite_code.clone(),
-            })
-            .await;
-        if !user_resp.is_success() {
-            let detail = user_resp
-                .errors
-                .first()
-                .map(|e| e.detail.clone())
-                .unwrap_or_else(|| "failed to create user".to_string());
-            return bad_request(&detail);
-        }
-        let user = match user_resp.data {
-            Some(user) => user,
-            None => return internal_error("failed to create user"),
-        };
-        // the identity was created with a scratch id in register_start (no
-        // grimoire user existed yet) - link it to the real one now.
-        if let Err(e) =
-            haruspex_bridge::link_identity_to_grimoire_user(&identities, identity_id, &user.id)
-                .await
-        {
-            return internal_error(&format!("failed to link identity: {}", e));
-        }
-        user.id
+    let user = match UserService::new().get_user(&user_id).await.data {
+        Some(user) => user,
+        None => return internal_error("failed to load user"),
     };
-
-    // CUTOVER(0.2.0): link node_id to grimoire's own peer table (separate from haruspex's device_nodez); can be deleted once grimoire.user_peer_nodez table is dropped and all device tracking is unified in haruspex
-    if let Some(ref node_id) = req.node_id {
-        let _ = user_service
-            .add_peer_node(&credential_user_id, node_id, Some("passkey registration"))
-            .await;
-    }
-
     GrimoireResponse::success(
         "registration successful",
         json!({
-            "user_id": credential_user_id,
-            "username": username,
+            "user_id": user.id,
+            "username": user.username,
         }),
     )
 }

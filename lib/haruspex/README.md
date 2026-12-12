@@ -44,6 +44,7 @@ rust/               crate: haruspex
     acl/            evaluator: role grants, live groups, resource ancestry, RoleResolver seam
     knock/          knock lifecycle + KnockPolicy trait
     onboarding.rs   shared registration preparation over stores + an app account lookup seam
+    onboarding/     staged passkey completion + an idempotent app account adapter
     webauthn/       ceremony handlers (feature: webauthn)
     protocol/       friendz messages, codec, FriendzService, gossip; iroh shell (feature: iroh)
     augur/          lan discovery over mdns/dns-sd (feature: augur) - see tomb's
@@ -79,6 +80,31 @@ redeem a code or complete registration; callers retain their service policy.
 freqhole's HTTP/P2P adapters use this shared flow through a legacy account-ID
 bridge. `InviteStore::redeem` separately consumes a code transactionally,
 checking active status, expiry and quota at redemption time.
+
+`onboarding::completion::finish_registration` verifies before activating.
+verified responses are staged in `haruspex.db`, outside the login credential
+store. an app prepares its account idempotently; then `SqliteRegistrationStore`
+atomically claims the username, consumes the invite, activates the passkey and
+links any transport-authenticated device. failed activation leaves no new usable passkey
+or device. a retry must carry the same response, origin, nonce and device within
+the original completion window; successful completion cannot be replayed.
+
+grimoire reserves its legacy user ID during preparation, so retrying account
+creation cannot claim somebody else's username or create a second account.
+its app database is still separate: an account row may precede activation,
+but completion can resume after either database restarts. expired or
+permanently rejected partial accounts need an explicit repair/recovery flow;
+they are not silently activated. clients do not yet retain failed finish
+requests for a user-driven retry. abandoned preparation does not claim a username.
+
+`ManagedGroupStore` extends the existing `GroupStore` with group-local
+administration. creation adds the creator as a member/admin in one transaction;
+only current active admins can add/remove members or promote/demote admins.
+the last active admin cannot be removed/demoted. these operations share the
+existing group/membership writes, and membership removal takes effect on the
+next ACL evaluation. hosts still enforce authenticated callers and their
+service admission policy, and fire revocation hooks for existing connections.
+existing groups do not acquire guessed administrators during migration.
 
 examples (each runnable, each a tiny tour):
 

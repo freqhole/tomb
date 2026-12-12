@@ -938,51 +938,13 @@ impl UserService {
         }
     }
 
-    /// Validate username format and constraints
+    /// validate username format and constraints
     fn validate_username(&self, username: &str) -> AuthResult<()> {
-        if username.is_empty() {
-            return Err(AuthError::InvalidUsername {
-                reason: "Username cannot be empty".to_string(),
-            });
-        }
-
-        if username.len() < 2 {
-            return Err(AuthError::InvalidUsername {
-                reason: "Username must be at least 2 characters".to_string(),
-            });
-        }
-
-        if username.len() > 50 {
-            return Err(AuthError::InvalidUsername {
-                reason: "Username must be less than 50 characters".to_string(),
-            });
-        }
-
-        // Check for valid characters (alphanumeric, underscore, hyphen)
-        if !username
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-        {
-            return Err(AuthError::InvalidUsername {
-                reason: "Username can only contain letters, numbers, underscore, and hyphen"
-                    .to_string(),
-            });
-        }
-
-        // Don't allow usernames that start or end with special characters
-        if username.starts_with('_') || username.starts_with('-') {
-            return Err(AuthError::InvalidUsername {
-                reason: "Username cannot start with underscore or hyphen".to_string(),
-            });
-        }
-
-        if username.ends_with('_') || username.ends_with('-') {
-            return Err(AuthError::InvalidUsername {
-                reason: "Username cannot end with underscore or hyphen".to_string(),
-            });
-        }
-
-        Ok(())
+        haruspex::onboarding::validate_username(username).map_err(|error| {
+            AuthError::InvalidUsername {
+                reason: error.reason.to_string(),
+            }
+        })
     }
 
     // ========================================================================

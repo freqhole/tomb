@@ -22,6 +22,42 @@ pub enum RegistrationError {
     AccountLookup(String),
     #[error("failed to prepare identity: {0}")]
     Store(#[from] StoreError),
+    #[cfg(feature = "webauthn")]
+    #[error(transparent)]
+    Webauthn(#[from] crate::webauthn::WebauthnError),
+    #[error("invalid or expired registration completion")]
+    InvalidCompletion,
+    #[error(transparent)]
+    InvalidUsername(#[from] InvalidUsername),
+}
+
+#[derive(Debug, Error)]
+#[error("{reason}")]
+pub struct InvalidUsername {
+    pub reason: &'static str,
+}
+
+/// the account username rules extracted from grimoire's user service.
+pub fn validate_username(username: &str) -> Result<(), InvalidUsername> {
+    let reason = if username.is_empty() {
+        "username cannot be empty"
+    } else if username.len() < 2 {
+        "username must be at least 2 characters"
+    } else if username.len() > 50 {
+        "username must be less than 50 characters"
+    } else if !username
+        .chars()
+        .all(|character| character.is_ascii_alphanumeric() || character == '_' || character == '-')
+    {
+        "username can only contain letters, numbers, underscore, and hyphen"
+    } else if username.starts_with('_') || username.starts_with('-') {
+        "username cannot start with underscore or hyphen"
+    } else if username.ends_with('_') || username.ends_with('-') {
+        "username cannot end with underscore or hyphen"
+    } else {
+        return Ok(());
+    };
+    Err(InvalidUsername { reason })
 }
 
 /// app account lookup seam while consumers retain their own account IDs.
@@ -29,6 +65,16 @@ pub enum RegistrationError {
 /// account, without persisting it. failed lookups must not mean "available".
 #[async_trait]
 pub trait RegistrationAccounts: Send + Sync {
+    fn new_identity(&self, username: &str, now: i64) -> Identity {
+        Identity {
+            id: Uuid::new_v4(),
+            username: Some(username.to_string()),
+            created_at: now,
+            metadata: None,
+            deleted_at: None,
+        }
+    }
+
     async fn username_exists(&self, username: &str) -> Result<bool, RegistrationError>;
     async fn account_for_identity(
         &self,
@@ -82,23 +128,20 @@ pub async fn prepare_registration(
         }
     }
 
+    validate_username(username)?;
     if accounts.username_exists(username).await? {
         return Err(RegistrationError::UsernameExists);
     }
-    let identity = identities
-        .upsert_identity(Identity {
-            id: Uuid::new_v4(),
-            username: Some(username.to_string()),
-            created_at: now,
-            metadata: None,
-            deleted_at: None,
-        })
-        .await?;
+    let mut pending = accounts.new_identity(username, now);
+    pending.username = None;
+    let identity = identities.upsert_identity(pending).await?;
     Ok(PreparedRegistration {
         identity_id: identity.id,
         is_account_link: false,
     })
 }
+
+pub mod completion;
 
 #[cfg(test)]
 mod tests {
@@ -190,7 +233,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(identity.username.as_deref(), Some("alice"));
+        assert!(identity.username.is_none());
         assert!(identity.metadata.is_none());
         assert_eq!(
             invites
@@ -305,16 +348,13 @@ mod tests {
             .await
             .unwrap();
         assert!(!prepared.is_account_link);
-        assert_eq!(
-            identities
-                .get_identity(prepared.identity_id)
-                .await
-                .unwrap()
-                .unwrap()
-                .username
-                .as_deref(),
-            Some("bob")
-        );
+        assert!(identities
+            .get_identity(prepared.identity_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .username
+            .is_none());
     }
 
     #[tokio::test]
@@ -335,5 +375,29 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn abandoned_preparation_does_not_reserve_the_username() {
+        let pool = test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let invites = SqliteInviteStore::new(pool);
+        let accounts = Accounts::default();
+        let first = prepare_registration(&identities, &invites, &accounts, "alice", None, 100)
+            .await
+            .unwrap();
+        let retried = prepare_registration(&identities, &invites, &accounts, "alice", None, 101)
+            .await
+            .unwrap();
+        assert_ne!(first.identity_id, retried.identity_id);
+        for identity_id in [first.identity_id, retried.identity_id] {
+            assert!(identities
+                .get_identity(identity_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .username
+                .is_none());
+        }
     }
 }

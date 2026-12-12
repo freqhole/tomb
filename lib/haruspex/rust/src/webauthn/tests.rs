@@ -20,6 +20,541 @@ const RP_ID: &str = "localhost";
 const RP_NAME: &str = "freqhole test";
 const ORIGIN: &str = "https://localhost:8443";
 
+#[cfg(test)]
+mod completion {
+    use super::*;
+    use crate::onboarding::completion::{
+        finish_registration_with_backend, FinishRegistrationArgs, PendingRegistration,
+        RegistrationAccountCompletion, RegistrationStore,
+    };
+    use crate::onboarding::RegistrationError;
+    use crate::sqlite::{SqliteInviteStore, SqliteRegistrationStore};
+    use crate::stores::{CredentialStore, InviteCode, InviteCodeType, InviteStore, Role};
+    use async_trait::async_trait;
+
+    struct Stores {
+        pool: sqlx::SqlitePool,
+        credentials: SqliteCredentialStore,
+        challenges: SqliteChallengeStore,
+        identities: SqliteIdentityStore,
+        registrations: SqliteRegistrationStore,
+        invites: SqliteInviteStore,
+    }
+
+    impl Stores {
+        fn new(pool: sqlx::SqlitePool) -> Self {
+            Self {
+                credentials: SqliteCredentialStore::new(pool.clone()),
+                challenges: SqliteChallengeStore::new(pool.clone()),
+                identities: SqliteIdentityStore::new(pool.clone()),
+                registrations: SqliteRegistrationStore::new(pool.clone()),
+                invites: SqliteInviteStore::new(pool.clone()),
+                pool,
+            }
+        }
+
+        fn ceremony(&self) -> WebauthnCeremony<'_> {
+            WebauthnCeremony {
+                rp_id: RP_ID,
+                rp_name: RP_NAME,
+                credentials: &self.credentials,
+                challenges: &self.challenges,
+                identities: &self.identities,
+            }
+        }
+
+        async fn start(&self, link: bool, invite_code: Option<&str>) -> (Uuid, String) {
+            let identity_id = seed_identity(&self.identities).await;
+            let (_, nonce) = self
+                .ceremony()
+                .register_start_with_backend(
+                    &TestBackend,
+                    ORIGIN,
+                    RegisterStartArgs {
+                        identity_id,
+                        username: "alice",
+                        is_account_link: link,
+                        invite_code,
+                        now: 100,
+                        challenge_ttl_secs: 100,
+                    },
+                )
+                .await
+                .unwrap();
+            (identity_id, nonce)
+        }
+
+        async fn invite(&self, target: Option<Uuid>, expires_at: Option<i64>) -> InviteCode {
+            self.invites
+                .create_invite(InviteCode {
+                    id: Uuid::new_v4(),
+                    code: "join".into(),
+                    code_type: if target.is_some() {
+                        InviteCodeType::AccountLink
+                    } else {
+                        InviteCodeType::Invite
+                    },
+                    grants_role: Role::Member,
+                    link_for_user_id: target,
+                    link_expires_at: expires_at,
+                    created_at: 100,
+                    used_at: None,
+                    used_by: None,
+                    is_active: true,
+                    max_uses: 1,
+                    use_count: 0,
+                })
+                .await
+                .unwrap()
+        }
+
+        async fn finish(
+            &self,
+            accounts: &dyn RegistrationAccountCompletion,
+            nonce: &str,
+            now: i64,
+        ) -> Result<crate::stores::Credential, RegistrationError> {
+            finish_registration_with_backend(
+                &self.ceremony(),
+                &TestBackend,
+                &self.registrations,
+                &self.invites,
+                accounts,
+                FinishRegistrationArgs {
+                    origin: ORIGIN,
+                    nonce,
+                    response: json!("valid"),
+                    node_id: Some("device"),
+                    now,
+                    retry_ttl_secs: 100,
+                },
+            )
+            .await
+        }
+    }
+
+    struct AppAccounts<'a> {
+        pool: &'a sqlx::SqlitePool,
+        fail_before: bool,
+        fail_after: bool,
+    }
+
+    #[async_trait]
+    impl RegistrationAccountCompletion for AppAccounts<'_> {
+        async fn complete_account(
+            &self,
+            pending: &PendingRegistration,
+            _: Option<&InviteCode>,
+        ) -> Result<Option<Value>, RegistrationError> {
+            if self.fail_before {
+                return Err(RegistrationError::AccountLookup(
+                    "account store unavailable".into(),
+                ));
+            }
+            sqlx::query(
+                "INSERT INTO accountz (id, username) VALUES (?1, ?2) ON CONFLICT(id) DO NOTHING",
+            )
+            .bind(pending.credential.identity_id.to_string())
+            .bind(&pending.username)
+            .execute(self.pool)
+            .await
+            .map_err(crate::error::StoreError::from)?;
+            if self.fail_after {
+                return Err(RegistrationError::AccountLookup(
+                    "interrupted after account commit".into(),
+                ));
+            }
+            Ok(Some(json!({"account_id": pending.credential.identity_id})))
+        }
+    }
+
+    async fn app_pool() -> sqlx::SqlitePool {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        create_accounts(&pool).await;
+        pool
+    }
+
+    async fn create_accounts(pool: &sqlx::SqlitePool) {
+        sqlx::query("CREATE TABLE accountz (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE)")
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn account_failures_leave_no_active_passkey_or_device_and_can_retry() {
+        for fail_before in [true, false] {
+            let stores = Stores::new(test_pool().await);
+            let app = app_pool().await;
+            stores.invite(None, None).await;
+            let (identity_id, nonce) = stores.start(false, Some("join")).await;
+            let failing = AppAccounts {
+                pool: &app,
+                fail_before,
+                fail_after: !fail_before,
+            };
+            assert!(matches!(
+                stores.finish(&failing, &nonce, 101).await,
+                Err(RegistrationError::AccountLookup(_))
+            ));
+            assert!(stores
+                .credentials
+                .list_for_identity(identity_id)
+                .await
+                .unwrap()
+                .is_empty());
+            assert!(stores
+                .identities
+                .devices_for_identity(identity_id)
+                .await
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                stores
+                    .invites
+                    .find_by_code("join")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .use_count,
+                0
+            );
+            assert!(stores
+                .registrations
+                .pending(&nonce, 102)
+                .await
+                .unwrap()
+                .is_some());
+
+            let accounts = AppAccounts {
+                pool: &app,
+                fail_before: false,
+                fail_after: false,
+            };
+            let saved = stores.finish(&accounts, &nonce, 102).await.unwrap();
+            assert_eq!(saved.identity_id, identity_id);
+            assert_eq!(
+                stores
+                    .invites
+                    .find_by_code("join")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .use_count,
+                1
+            );
+            assert!(stores
+                .registrations
+                .pending(&nonce, 102)
+                .await
+                .unwrap()
+                .is_none());
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accountz")
+                .fetch_one(&app)
+                .await
+                .unwrap();
+            assert_eq!(count, 1);
+            assert!(matches!(
+                stores.finish(&accounts, &nonce, 103).await,
+                Err(RegistrationError::Webauthn(WebauthnError::InvalidChallenge))
+            ));
+            for identity in [Some((identity_id, "alice")), None] {
+                let (_, login_nonce) = stores
+                    .ceremony()
+                    .login_start_with_backend(&TestBackend, ORIGIN, identity, 104, 100)
+                    .await
+                    .unwrap();
+                let authenticated = stores
+                    .ceremony()
+                    .login_finish_with_backend(
+                        &TestBackend,
+                        ORIGIN,
+                        &login_nonce,
+                        json!("valid"),
+                        None,
+                        105,
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(authenticated.identity_id, identity_id);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_survives_both_database_restarts_and_checks_transport_and_response() {
+        let tmp = tempfile::tempdir().unwrap();
+        let auth_path = tmp.path().join("auth.db");
+        let app_options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(tmp.path().join("app.db"))
+            .create_if_missing(true);
+        let stores = Stores::new(crate::sqlite::open_at(&auth_path).await.unwrap());
+        let app = sqlx::SqlitePool::connect_with(app_options.clone())
+            .await
+            .unwrap();
+        create_accounts(&app).await;
+        let (_, nonce) = stores.start(false, None).await;
+        assert!(stores
+            .finish(
+                &AppAccounts {
+                    pool: &app,
+                    fail_before: false,
+                    fail_after: true
+                },
+                &nonce,
+                101,
+            )
+            .await
+            .is_err());
+        stores.pool.close().await;
+        app.close().await;
+        drop(stores);
+        let stores = Stores::new(crate::sqlite::open_at(&auth_path).await.unwrap());
+        let app = sqlx::SqlitePool::connect_with(app_options).await.unwrap();
+        let accounts = AppAccounts {
+            pool: &app,
+            fail_before: false,
+            fail_after: false,
+        };
+        for (origin, response, node_id) in [
+            ("https://other.example", json!("valid"), Some("device")),
+            (ORIGIN, json!("changed"), Some("device")),
+            (ORIGIN, json!("valid"), Some("other-device")),
+            (ORIGIN, json!("valid"), None),
+        ] {
+            assert!(matches!(
+                finish_registration_with_backend(
+                    &stores.ceremony(),
+                    &TestBackend,
+                    &stores.registrations,
+                    &stores.invites,
+                    &accounts,
+                    FinishRegistrationArgs {
+                        origin,
+                        nonce: &nonce,
+                        response,
+                        node_id,
+                        now: 102,
+                        retry_ttl_secs: 100
+                    },
+                )
+                .await,
+                Err(RegistrationError::InvalidCompletion)
+            ));
+        }
+        stores.finish(&accounts, &nonce, 102).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accountz")
+            .fetch_one(&app)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[tokio::test]
+    async fn expired_completion_and_invite_cannot_activate_an_account_link_passkey() {
+        for expire_completion in [true, false] {
+            let stores = Stores::new(test_pool().await);
+            let app = app_pool().await;
+            let (identity_id, nonce) = stores.start(true, Some("join")).await;
+            stores
+                .invite(
+                    Some(identity_id),
+                    if expire_completion { None } else { Some(102) },
+                )
+                .await;
+            let mut old = crate::stores::Credential {
+                id: String::new(),
+                identity_id,
+                credential_id: b"old".to_vec(),
+                credential_data: json!({"opaque": true}),
+                name: None,
+                created_at: 100,
+                last_used_at: None,
+                deleted_at: None,
+            };
+            old = stores.credentials.add_credential(old).await.unwrap();
+            assert!(stores
+                .finish(
+                    &AppAccounts {
+                        pool: &app,
+                        fail_before: true,
+                        fail_after: false
+                    },
+                    &nonce,
+                    101,
+                )
+                .await
+                .is_err());
+            let now = if expire_completion { 202 } else { 103 };
+            assert!(stores
+                .finish(
+                    &AppAccounts {
+                        pool: &app,
+                        fail_before: false,
+                        fail_after: false
+                    },
+                    &nonce,
+                    now,
+                )
+                .await
+                .is_err());
+            assert_eq!(
+                stores
+                    .credentials
+                    .list_for_identity(identity_id)
+                    .await
+                    .unwrap(),
+                vec![old]
+            );
+            assert_eq!(
+                stores
+                    .invites
+                    .find_by_code("join")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .use_count,
+                0
+            );
+            assert!(stores
+                .identities
+                .devices_for_identity(identity_id)
+                .await
+                .unwrap()
+                .is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn device_conflict_rolls_back_invite_activation_and_retains_completion() {
+        let stores = Stores::new(test_pool().await);
+        let app = app_pool().await;
+        stores.invite(None, None).await;
+        let (identity_id, nonce) = stores.start(false, Some("join")).await;
+        let other = Uuid::new_v4();
+        stores
+            .identities
+            .upsert_identity(Identity {
+                id: other,
+                username: Some("other".into()),
+                created_at: 100,
+                metadata: None,
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+        stores
+            .identities
+            .add_device(crate::identity::DeviceNode {
+                identity_id: other,
+                node_id: "device".into(),
+                instance_name: None,
+                created_at: 100,
+                last_seen_at: 100,
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+        assert!(matches!(
+            stores
+                .finish(
+                    &AppAccounts {
+                        pool: &app,
+                        fail_before: false,
+                        fail_after: false
+                    },
+                    &nonce,
+                    101
+                )
+                .await,
+            Err(RegistrationError::Store(
+                crate::error::StoreError::Conflict(_)
+            ))
+        ));
+        assert!(stores
+            .credentials
+            .list_for_identity(identity_id)
+            .await
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            stores
+                .invites
+                .find_by_code("join")
+                .await
+                .unwrap()
+                .unwrap()
+                .use_count,
+            0
+        );
+        assert!(stores
+            .registrations
+            .pending(&nonce, 101)
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            stores
+                .identities
+                .resolve_device("device")
+                .await
+                .unwrap()
+                .unwrap()
+                .identity_id,
+            other
+        );
+    }
+
+    #[tokio::test]
+    async fn invalid_credential_response_never_stages_or_creates_an_account() {
+        let stores = Stores::new(test_pool().await);
+        let app = app_pool().await;
+        let (identity_id, nonce) = stores.start(false, None).await;
+        assert!(matches!(
+            finish_registration_with_backend(
+                &stores.ceremony(),
+                &TestBackend,
+                &stores.registrations,
+                &stores.invites,
+                &AppAccounts {
+                    pool: &app,
+                    fail_before: false,
+                    fail_after: false
+                },
+                FinishRegistrationArgs {
+                    origin: ORIGIN,
+                    nonce: &nonce,
+                    response: json!("invalid"),
+                    node_id: None,
+                    now: 101,
+                    retry_ttl_secs: 100,
+                },
+            )
+            .await,
+            Err(RegistrationError::Webauthn(
+                WebauthnError::InvalidCredential(_)
+            ))
+        ));
+        assert!(stores
+            .registrations
+            .pending(&nonce, 101)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(stores
+            .credentials
+            .list_for_identity(identity_id)
+            .await
+            .unwrap()
+            .is_empty());
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accountz")
+            .fetch_one(&app)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+}
+
 async fn ceremony_stores() -> (
     SqliteCredentialStore,
     SqliteChallengeStore,

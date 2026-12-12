@@ -175,6 +175,19 @@ impl UserRepository {
         Ok(User::from(row))
     }
 
+    /// retry-safe account creation for a server-reserved registration ID.
+    #[cfg(feature = "webauthn")]
+    pub async fn create_registration_user(
+        &self,
+        user_id: &str,
+        username: &str,
+        role: UserRole,
+        now: i64,
+    ) -> AuthResult<User> {
+        let pool = database::connect().await?;
+        Self::create_registration_user_in(&pool, user_id, username, role, now).await
+    }
+
     /// Find a user by ID
     pub async fn find_user_by_id(&self, user_id: &str) -> AuthResult<Option<User>> {
         let pool = database::connect().await?;
@@ -192,6 +205,43 @@ impl UserRepository {
         .await?;
 
         Ok(user.map(User::from))
+    }
+
+    #[cfg(feature = "webauthn")]
+    async fn create_registration_user_in(
+        pool: &sqlx::SqlitePool,
+        user_id: &str,
+        username: &str,
+        role: UserRole,
+        now: i64,
+    ) -> AuthResult<User> {
+        let role = role.to_string();
+        let row = sqlx::query_as!(
+            UserRow,
+            r#"
+            INSERT INTO user_accountz (id, username, role, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?4)
+            ON CONFLICT(id) DO UPDATE SET id = user_accountz.id
+            RETURNING id as "id!", username as "username!", role as "role!", api_key,
+                      created_at as "created_at!", updated_at as "updated_at!",
+                      deleted_at, haruspex_user_id, metadata
+            "#,
+            user_id,
+            username,
+            role,
+            now,
+        )
+        .fetch_one(pool)
+        .await
+        .map_err(|error| match error {
+            sqlx::Error::Database(ref database) if database.is_unique_violation() => {
+                AuthError::UserAlreadyExists {
+                    username: username.to_string(),
+                }
+            }
+            error => AuthError::from(error),
+        })?;
+        Ok(row.into())
     }
 
     /// Find a user by username
@@ -1193,5 +1243,64 @@ impl UserRepository {
 impl Default for UserRepository {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(all(test, feature = "webauthn"))]
+mod registration_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn registration_account_creation_reuses_only_its_reserved_id() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query(
+            "CREATE TABLE user_accountz (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, role TEXT NOT NULL, api_key TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER, haruspex_user_id TEXT, metadata TEXT)",
+        ).execute(&pool).await.unwrap();
+        let first = UserRepository::create_registration_user_in(
+            &pool,
+            "reserved",
+            "alice",
+            UserRole::Member,
+            100,
+        )
+        .await
+        .unwrap();
+        let retried = UserRepository::create_registration_user_in(
+            &pool,
+            "reserved",
+            "alice",
+            UserRole::Member,
+            101,
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.id, retried.id);
+        assert_eq!(retried.created_at, 100);
+        assert_eq!(retried.updated_at, 100);
+        assert!(UserRepository::create_registration_user_in(
+            &pool,
+            "other",
+            "alice",
+            UserRole::Admin,
+            102,
+        )
+        .await
+        .is_err());
+        let unchanged = UserRepository::create_registration_user_in(
+            &pool,
+            "reserved",
+            "bob",
+            UserRole::Admin,
+            103,
+        )
+        .await
+        .unwrap();
+        assert_eq!(unchanged.username, "alice");
+        assert_eq!(unchanged.role, UserRole::Member);
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_accountz")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
     }
 }

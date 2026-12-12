@@ -21,11 +21,13 @@ pub mod challenge_store;
 pub mod credential_store;
 pub mod friend_store;
 pub mod grant_store;
+mod group_admin;
 pub mod group_store;
 pub mod identity_store;
 pub mod invite_store;
 pub mod knock_store;
 pub mod peer_directory;
+pub mod registration_store;
 
 pub use challenge_store::SqliteChallengeStore;
 pub use credential_store::SqliteCredentialStore;
@@ -36,6 +38,7 @@ pub use identity_store::SqliteIdentityStore;
 pub use invite_store::SqliteInviteStore;
 pub use knock_store::SqliteKnockStore;
 pub use peer_directory::SqlitePeerDirectory;
+pub use registration_store::SqliteRegistrationStore;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;

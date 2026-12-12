@@ -160,57 +160,9 @@ impl IdentityStore for SqliteIdentityStore {
 
     async fn add_device(&self, device: DeviceNode) -> Result<DeviceNode, StoreError> {
         let mut tx = self.pool.begin().await?;
-        let identity_id = device.identity_id.to_string();
-
-        let existing: Option<String> =
-            sqlx::query_scalar(r#"SELECT identity_id FROM device_nodez WHERE node_id = ?1"#)
-                .bind(&device.node_id)
-                .fetch_optional(&mut *tx)
-                .await?;
-
-        if let Some(existing) = existing {
-            if existing != identity_id {
-                return Err(StoreError::Conflict(format!(
-                    "node id {} is already registered to a different identity",
-                    device.node_id
-                )));
-            }
-            sqlx::query(
-                r#"
-                UPDATE device_nodez
-                SET instance_name = COALESCE(?1, instance_name),
-                    last_seen_at = ?2,
-                    deleted_at = NULL
-                WHERE node_id = ?3
-                "#,
-            )
-            .bind(&device.instance_name)
-            .bind(device.last_seen_at)
-            .bind(&device.node_id)
-            .execute(&mut *tx)
-            .await?;
-        } else {
-            sqlx::query(
-                r#"
-                INSERT INTO device_nodez (identity_id, node_id, instance_name, created_at, last_seen_at, deleted_at)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                "#,
-            )
-            .bind(&identity_id)
-            .bind(&device.node_id)
-            .bind(&device.instance_name)
-            .bind(device.created_at)
-            .bind(device.last_seen_at)
-            .bind(device.deleted_at)
-            .execute(&mut *tx)
-            .await?;
-        }
-
+        let device = add_device_on(&mut tx, device).await?;
         tx.commit().await?;
-
-        self.resolve_device(&device.node_id)
-            .await?
-            .ok_or(StoreError::NotFound)
+        Ok(device)
     }
 
     async fn resolve_device(&self, node_id: &str) -> Result<Option<DeviceNode>, StoreError> {
@@ -419,6 +371,53 @@ impl IdentityStore for SqliteIdentityStore {
 
         Ok(())
     }
+}
+
+pub(super) async fn add_device_on(
+    connection: &mut sqlx::SqliteConnection,
+    device: DeviceNode,
+) -> Result<DeviceNode, StoreError> {
+    let identity_id = device.identity_id.to_string();
+    let existing: Option<String> =
+        sqlx::query_scalar("SELECT identity_id FROM device_nodez WHERE node_id = ?1")
+            .bind(&device.node_id)
+            .fetch_optional(&mut *connection)
+            .await?;
+    if let Some(existing) = existing {
+        if existing != identity_id {
+            return Err(StoreError::Conflict(format!(
+                "node id {} is already registered to a different identity",
+                device.node_id,
+            )));
+        }
+        sqlx::query(
+            "UPDATE device_nodez SET instance_name = COALESCE(?1, instance_name), last_seen_at = ?2, deleted_at = NULL WHERE node_id = ?3",
+        )
+        .bind(&device.instance_name)
+        .bind(device.last_seen_at)
+        .bind(&device.node_id)
+        .execute(&mut *connection)
+        .await?;
+    } else {
+        sqlx::query(
+            "INSERT INTO device_nodez (identity_id, node_id, instance_name, created_at, last_seen_at, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )
+        .bind(identity_id)
+        .bind(&device.node_id)
+        .bind(&device.instance_name)
+        .bind(device.created_at)
+        .bind(device.last_seen_at)
+        .bind(device.deleted_at)
+        .execute(&mut *connection)
+        .await?;
+    }
+    let row: DeviceRow = sqlx::query_as(
+        "SELECT identity_id, node_id, instance_name, created_at, last_seen_at, deleted_at FROM device_nodez WHERE node_id = ?1",
+    )
+    .bind(&device.node_id)
+    .fetch_one(connection)
+    .await?;
+    row.try_into()
 }
 
 #[cfg(test)]

@@ -6,8 +6,8 @@
 //! # invite-code / account-link linkage
 //!
 //! resolving an invite code to a target user (or checking a username is
-//! free) happens BEFORE calling into the webauthn ceremony, using an
-//! app-level invite-code service - this crate's own `InviteStore` is a
+//! free) happens BEFORE calling into the webauthn ceremony, through
+//! `onboarding::prepare_registration` - this crate's own `InviteStore` is a
 //! separate concern from the ceremony itself. so `register_start` here
 //! takes an already-resolved `identity_id` (the identity the new passkey
 //! will belong to - freshly created by the caller for a brand-new
@@ -16,7 +16,8 @@
 //! along in the `ChallengeStore` row across the nonce round-trip so
 //! `register_finish`'s caller can act on them afterward (e.g. mark the
 //! invite code redeemed) - this module never validates or redeems a code
-//! itself.
+//! itself. `onboarding::completion` uses `verify_registration` to stage
+//! the verified result and activate it together with invite/device writes.
 //!
 //! # node linking
 //!
@@ -54,12 +55,12 @@ pub enum WebauthnError {
     AuthenticationFailed,
 }
 
-/// the outcome of a successful `register_finish` call - carries the
-/// account-link/invite-code fields through so the caller can act on them
-/// (see module docs).
+/// a verified credential plus registration context. `verify_registration`
+/// leaves it inactive; onboarding completion coordinates activation.
 #[derive(Debug)]
 pub struct RegisterFinishOutcome {
     pub credential: Credential,
+    pub username: String,
     pub is_account_link: bool,
     pub invite_code: Option<String>,
 }
@@ -185,6 +186,38 @@ impl<'a> WebauthnCeremony<'a> {
         node_id: Option<&str>,
         now: i64,
     ) -> Result<RegisterFinishOutcome, WebauthnError> {
+        let mut outcome = self
+            .verify_registration_with_backend(backend, origin, nonce, credential, now)
+            .await?;
+        outcome.credential = self.credentials.add_credential(outcome.credential).await?;
+        if let Some(node_id) = node_id {
+            self.link_node(outcome.credential.identity_id, node_id, now)
+                .await?;
+        }
+        Ok(outcome)
+    }
+
+    /// consume and verify the challenge without activating a credential or
+    /// linking a device. onboarding completion owns those writes.
+    pub async fn verify_registration(
+        &self,
+        origin: &str,
+        nonce: &str,
+        credential: JsonValue,
+        now: i64,
+    ) -> Result<RegisterFinishOutcome, WebauthnError> {
+        self.verify_registration_with_backend(&self.rp(), origin, nonce, credential, now)
+            .await
+    }
+
+    pub async fn verify_registration_with_backend(
+        &self,
+        backend: &dyn PasskeyBackend,
+        origin: &str,
+        nonce: &str,
+        credential: JsonValue,
+        now: i64,
+    ) -> Result<RegisterFinishOutcome, WebauthnError> {
         let challenge = self
             .challenges
             .take(nonce, ChallengeKind::Registration, now)
@@ -197,9 +230,8 @@ impl<'a> WebauthnCeremony<'a> {
 
         let passkey = backend.finish_registration(origin, credential, &challenge.challenge_json)?;
 
-        let saved = self
-            .credentials
-            .add_credential(Credential {
+        Ok(RegisterFinishOutcome {
+            credential: Credential {
                 id: String::new(),
                 identity_id,
                 credential_id: passkey.credential_id,
@@ -208,15 +240,10 @@ impl<'a> WebauthnCeremony<'a> {
                 created_at: now,
                 last_used_at: None,
                 deleted_at: None,
-            })
-            .await?;
-
-        if let Some(node_id) = node_id {
-            self.link_node(identity_id, node_id, now).await?;
-        }
-
-        Ok(RegisterFinishOutcome {
-            credential: saved,
+            },
+            username: challenge
+                .username
+                .ok_or_else(|| WebauthnError::Ceremony("challenge missing username".to_string()))?,
             is_account_link: challenge.is_account_link,
             invite_code: challenge.invite_code,
         })

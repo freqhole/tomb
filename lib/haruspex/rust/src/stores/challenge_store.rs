@@ -65,10 +65,8 @@ pub struct Challenge {
     /// module docs for how this and `invite_code` are used together.
     pub is_account_link: bool,
     /// carried through the nonce round-trip so the ceremony's finish step
-    /// can act on it (e.g. mark an invite code redeemed) - haruspex does not
-    /// validate or redeem invite codes itself (no `InviteStore` exists yet
-    /// in this crate; that store is a separate, later task), it only
-    /// preserves this field across the challenge's lifetime.
+    /// can act on it. the challenge store preserves this field; onboarding
+    /// validates the invite and coordinates redemption during activation.
     pub invite_code: Option<String>,
 }
 
