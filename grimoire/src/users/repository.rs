@@ -551,7 +551,7 @@ impl UserRepository {
             haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
                 .await?;
 
-        store.mark_used(code, identity_id, now).await?;
+        store.redeem(code, identity_id, now).await?;
         Ok(())
     }
 

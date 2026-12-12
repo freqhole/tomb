@@ -43,6 +43,7 @@ rust/               crate: haruspex
     stores/         store traits + sqlite impls (identity, knock, friendz, groups, invites, credentials)
     acl/            evaluator: role grants, live groups, resource ancestry, RoleResolver seam
     knock/          knock lifecycle + KnockPolicy trait
+    onboarding.rs   shared registration preparation over stores + an app account lookup seam
     webauthn/       ceremony handlers (feature: webauthn)
     protocol/       friendz messages, codec, FriendzService, gossip; iroh shell (feature: iroh)
     augur/          lan discovery over mdns/dns-sd (feature: augur) - see tomb's
@@ -71,6 +72,13 @@ identities.add_device(/* DeviceNode { node_id, .. } */).await?;
 features: `webauthn` (passkey ceremonies), `iroh` (friendz ProtocolHandler), `augur`
 (lan discovery over mdns/dns-sd), `test-utils` (in-memory fixtures). default = none of
 them - the core is dependency-light.
+
+`onboarding::prepare_registration` validates an optional invite, resolves
+account-link targets and prepares an identity. it does not admit a user,
+redeem a code or complete registration; callers retain their service policy.
+freqhole's HTTP/P2P adapters use this shared flow through a legacy account-ID
+bridge. `InviteStore::redeem` separately consumes a code transactionally,
+checking active status, expiry and quota at redemption time.
 
 examples (each runnable, each a tiny tour):
 

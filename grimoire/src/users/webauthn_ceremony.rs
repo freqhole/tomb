@@ -15,12 +15,9 @@
 //! own origin-validation middleware, so this module only needs to derive
 //! `rp_id` from an already-trusted origin).
 
+use crate::users::models::User;
 use serde_json::Value as JsonValue;
 use thiserror::Error;
-#[cfg(feature = "webauthn")]
-use uuid::Uuid;
-
-use crate::users::models::User;
 
 /// errors from the http-facing webauthn ceremony wrapper. mirrors the
 /// vague-on-purpose error surface used by the p2p transport: failed
@@ -61,71 +58,38 @@ pub async fn register_start(
     username: &str,
     invite_code: Option<&str>,
 ) -> Result<RegisterStartResult, WebauthnCeremonyError> {
-    use crate::users::{haruspex_bridge, UserService};
+    use crate::users::haruspex_bridge::GrimoireRegistrationAccounts;
+    use haruspex::onboarding::{prepare_registration, RegistrationError};
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
     let rp_id = crate::config::extract_rp_id(origin)
         .ok_or_else(|| WebauthnCeremonyError::Internal("invalid origin url".to_string()))?;
 
-    let user_service = UserService::new();
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let (credentials, challenges, identities) = haruspex_webauthn_stores().await?;
-
-    let (identity_id, is_account_link) = if let Some(code) = invite_code {
-        let code_response = user_service.check_invite_code(code).await;
-        if !code_response.is_success() {
-            return Err(WebauthnCeremonyError::BadRequest(
-                "invalid invite code".to_string(),
-            ));
+    let pool = crate::database::connect_haruspex()
+        .await
+        .map_err(|e| WebauthnCeremonyError::Internal(format!("failed to open auth store: {e}")))?;
+    let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+    let prepared = prepare_registration(
+        &identities,
+        &invites,
+        &GrimoireRegistrationAccounts {
+            identities: &identities,
+        },
+        username,
+        invite_code,
+        now,
+    )
+    .await
+    .map_err(|error| match error {
+        RegistrationError::InvalidInvite
+        | RegistrationError::UsernameExists
+        | RegistrationError::UsernameMismatch { .. } => {
+            WebauthnCeremonyError::BadRequest(error.to_string())
         }
-        let invite = code_response.data.unwrap();
-        if invite.is_account_link_code() {
-            let target_user_id = invite
-                .get_target_user_id()
-                .ok_or_else(|| {
-                    WebauthnCeremonyError::BadRequest("invalid invite code".to_string())
-                })?
-                .to_string();
-            let user_resp = user_service.get_user(&target_user_id).await;
-            if !user_resp.is_success() {
-                return Err(WebauthnCeremonyError::BadRequest(
-                    "invalid invite code".to_string(),
-                ));
-            }
-            let user = user_resp.data.unwrap();
-            if user.username != username {
-                return Err(WebauthnCeremonyError::BadRequest(format!(
-                    "username '{}' does not match account-link target user '{}'",
-                    username, user.username
-                )));
-            }
-            let id = haruspex_bridge::ensure_identity_for_user(
-                &identities,
-                &user.id,
-                &user.username,
-                now,
-            )
-            .await
-            .map_err(|e| {
-                WebauthnCeremonyError::Internal(format!("failed to prepare identity: {}", e))
-            })?;
-            (id, true)
-        } else {
-            let id = ensure_pending_identity_for_new_registration(
-                &user_service,
-                &identities,
-                username,
-                now,
-            )
-            .await?;
-            (id, false)
-        }
-    } else {
-        let id =
-            ensure_pending_identity_for_new_registration(&user_service, &identities, username, now)
-                .await?;
-        (id, false)
-    };
+        _ => WebauthnCeremonyError::Internal(error.to_string()),
+    })?;
 
     let ceremony = WebauthnCeremony {
         rp_id: &rp_id,
@@ -139,9 +103,9 @@ pub async fn register_start(
         .register_start(
             origin,
             RegisterStartArgs {
-                identity_id,
+                identity_id: prepared.identity_id,
                 username,
-                is_account_link,
+                is_account_link: prepared.is_account_link,
                 invite_code,
                 now,
                 challenge_ttl_secs: webauthn_challenge_ttl_secs(),
@@ -220,13 +184,21 @@ pub async fn register_finish(
                 }
             };
         if let Some(ref code) = outcome.invite_code {
-            let _ = user_service
+            let redemption = user_service
                 .register_user(&CreateUserRequest {
                     username: username.clone(),
                     role: None,
                     invite_code: Some(code.clone()),
                 })
                 .await;
+            if !redemption.is_success() {
+                let detail = redemption
+                    .errors
+                    .first()
+                    .map(|error| error.detail.clone())
+                    .unwrap_or_else(|| "failed to redeem invite code".to_string());
+                return Err(WebauthnCeremonyError::BadRequest(detail));
+            }
         }
         user_id
     } else {
@@ -385,34 +357,6 @@ pub async fn login_finish(
         .await
         .data
         .ok_or_else(|| WebauthnCeremonyError::Internal("no user data".to_string()))
-}
-
-/// resolves the identity a brand-new (no account-link) registration will
-/// use: the username must be free, and the identity is created "pending"
-/// (no linked grimoire user yet, since grimoire only assigns a real user
-/// id once the ceremony finishes - see `register_finish`).
-#[cfg(feature = "webauthn")]
-async fn ensure_pending_identity_for_new_registration(
-    user_service: &crate::users::UserService,
-    identities: &dyn haruspex::stores::IdentityStore,
-    username: &str,
-    now: i64,
-) -> Result<Uuid, WebauthnCeremonyError> {
-    use crate::users::haruspex_bridge;
-
-    let existing = user_service.get_user_by_username(username).await;
-    if existing.is_success() {
-        return Err(WebauthnCeremonyError::BadRequest(
-            "username already exists".to_string(),
-        ));
-    }
-    let id = Uuid::new_v4();
-    haruspex_bridge::create_pending_identity(identities, id, username, now)
-        .await
-        .map_err(|e| {
-            WebauthnCeremonyError::Internal(format!("failed to prepare identity: {}", e))
-        })?;
-    Ok(id)
 }
 
 /// open haruspex's credential/challenge/identity stores, all backed by the

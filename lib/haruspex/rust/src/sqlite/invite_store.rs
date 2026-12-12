@@ -122,31 +122,34 @@ impl InviteStore for SqliteInviteStore {
         row.map(TryInto::try_into).transpose()
     }
 
-    async fn mark_used(
-        &self,
-        code: &str,
-        used_by: Uuid,
-        used_at: i64,
-    ) -> Result<InviteCode, StoreError> {
-        let invite = self.find_by_code(code).await?.ok_or(StoreError::NotFound)?;
+    async fn redeem(&self, code: &str, used_by: Uuid, now: i64) -> Result<InviteCode, StoreError> {
+        let mut tx = self.pool.begin().await?;
         let used_by_str = used_by.to_string();
 
-        // only the very first redemption stamps the legacy singular
-        // columns - later redemptions of the same multi-use code are
-        // recorded solely in the log below.
-        if invite.used_at.is_none() {
-            sqlx::query("UPDATE invite_codez SET used_at = ?1, used_by = ?2 WHERE code = ?3")
-                .bind(used_at)
-                .bind(&used_by_str)
-                .bind(code)
-                .execute(&self.pool)
-                .await?;
-        }
-
-        sqlx::query("UPDATE invite_codez SET use_count = use_count + 1 WHERE code = ?1")
-            .bind(code)
-            .execute(&self.pool)
-            .await?;
+        let row: Option<InviteRow> = sqlx::query_as(
+            r#"
+            UPDATE invite_codez
+            SET used_at = COALESCE(used_at, ?1),
+                used_by = COALESCE(used_by, ?2),
+                use_count = use_count + 1
+            WHERE code = ?3
+              AND is_active = 1
+              AND (max_uses <= 0 OR use_count < max_uses)
+              AND (link_expires_at IS NULL OR link_expires_at >= ?1)
+            RETURNING id, code, code_type, grants_role, link_for_user_id, link_expires_at,
+                      created_at, used_at, used_by, is_active, max_uses, use_count
+            "#,
+        )
+        .bind(now)
+        .bind(&used_by_str)
+        .bind(code)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let invite: InviteCode = row
+            .ok_or_else(|| {
+                StoreError::Conflict("invite code is invalid or has no uses remaining".to_string())
+            })?
+            .try_into()?;
 
         let redemption_id = Uuid::new_v4().to_string();
         sqlx::query(
@@ -155,11 +158,12 @@ impl InviteStore for SqliteInviteStore {
         .bind(&redemption_id)
         .bind(invite.id.to_string())
         .bind(&used_by_str)
-        .bind(used_at)
-        .execute(&self.pool)
+        .bind(now)
+        .execute(&mut *tx)
         .await?;
 
-        self.find_by_code(code).await?.ok_or(StoreError::NotFound)
+        tx.commit().await?;
+        Ok(invite)
     }
 
     async fn deactivate(&self, code: &str) -> Result<(), StoreError> {
@@ -282,13 +286,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn mark_used_stamps_used_at_and_used_by() {
+    async fn redeem_stamps_used_at_and_used_by() {
         let store = store().await;
         store.create_invite(invite("AAAA-BBBB")).await.unwrap();
         let redeemer = Uuid::new_v4();
         seed_identity(&store, redeemer).await;
 
-        let used = store.mark_used("AAAA-BBBB", redeemer, 200).await.unwrap();
+        let used = store.redeem("AAAA-BBBB", redeemer, 200).await.unwrap();
 
         assert_eq!(used.used_at, Some(200));
         assert_eq!(used.used_by, Some(redeemer));
@@ -307,12 +311,12 @@ mod tests {
         seed_identity(&store, first).await;
         seed_identity(&store, second).await;
 
-        let after_first = store.mark_used("FAMI-LYPI", first, 200).await.unwrap();
+        let after_first = store.redeem("FAMI-LYPI", first, 200).await.unwrap();
         assert_eq!(after_first.use_count, 1);
         assert_eq!(after_first.used_by, Some(first));
         assert!(after_first.is_valid_for_use(300));
 
-        let after_second = store.mark_used("FAMI-LYPI", second, 300).await.unwrap();
+        let after_second = store.redeem("FAMI-LYPI", second, 300).await.unwrap();
         assert_eq!(after_second.use_count, 2);
         // the legacy singular columns still reflect the FIRST redemption only.
         assert_eq!(after_second.used_by, Some(first));
@@ -328,8 +332,56 @@ mod tests {
         let redeemer = Uuid::new_v4();
         seed_identity(&store, redeemer).await;
 
-        let used = store.mark_used("QUOT-A123", redeemer, 200).await.unwrap();
+        let used = store.redeem("QUOT-A123", redeemer, 200).await.unwrap();
         assert!(!used.is_valid_for_use(300));
+    }
+
+    #[tokio::test]
+    async fn concurrent_redemptions_cannot_exceed_single_use_quota() {
+        let store = store().await;
+        store.create_invite(invite("RACE-CODE")).await.unwrap();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        seed_identity(&store, first).await;
+        seed_identity(&store, second).await;
+
+        let (first_result, second_result) = tokio::join!(
+            store.redeem("RACE-CODE", first, 200),
+            store.redeem("RACE-CODE", second, 200)
+        );
+
+        assert_eq!(first_result.is_ok() as u8 + second_result.is_ok() as u8, 1);
+        assert!(matches!(
+            first_result.and(second_result),
+            Err(StoreError::Conflict(_))
+        ));
+        let invite = store.find_by_code("RACE-CODE").await.unwrap().unwrap();
+        assert_eq!(invite.use_count, 1);
+        let (redemptions,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM invite_code_redemptionz")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(redemptions, 1);
+    }
+
+    #[tokio::test]
+    async fn expired_account_link_cannot_be_redeemed() {
+        let store = store().await;
+        let target = Uuid::new_v4();
+        let redeemer = Uuid::new_v4();
+        seed_identity(&store, target).await;
+        seed_identity(&store, redeemer).await;
+        let mut code = invite("OLD-LINK");
+        code.code_type = InviteCodeType::AccountLink;
+        code.link_for_user_id = Some(target);
+        code.link_expires_at = Some(199);
+        store.create_invite(code).await.unwrap();
+
+        let result = store.redeem("OLD-LINK", redeemer, 200).await;
+
+        assert!(matches!(result, Err(StoreError::Conflict(_))));
+        let invite = store.find_by_code("OLD-LINK").await.unwrap().unwrap();
+        assert_eq!(invite.use_count, 0);
     }
 
     #[tokio::test]

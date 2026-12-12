@@ -156,10 +156,13 @@ pub async fn redeem_invite(
             .data
             .ok_or_else(|| ApiError::Internal("failed to get linked user".to_string()))?;
 
-        // mark invite code as used
-        let _ = service
+        // do not create a session unless invite redemption succeeded
+        let redemption = service
             .mark_invite_used(&request.invite_code, &user.id)
             .await;
+        if !redemption.is_success() {
+            return Err(ApiError::BadRequest("invalid invite code".to_string()));
+        }
 
         // link peer node_id if provided (for P2P auth)
         if let Some(ref node_id) = peer_node_id {

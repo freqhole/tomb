@@ -116,18 +116,11 @@ impl InviteCode {
 pub trait InviteStore: Send + Sync {
     async fn create_invite(&self, invite: InviteCode) -> Result<InviteCode, StoreError>;
     async fn find_by_code(&self, code: &str) -> Result<Option<InviteCode>, StoreError>;
-    /// records one redemption: inserts a row into the redemption log and
-    /// bumps `use_count`, additionally stamping the legacy singular
-    /// `used_at`/`used_by` columns on the code's very first redemption
-    /// only (back-compat). callers are expected to have already checked
-    /// `InviteCode::is_valid_for_use` (this does not itself re-check the
-    /// quota - same crud-only contract as before).
-    async fn mark_used(
-        &self,
-        code: &str,
-        used_by: Uuid,
-        used_at: i64,
-    ) -> Result<InviteCode, StoreError>;
+    /// atomically checks that a code is still active, unexpired and under
+    /// its use quota, then records one redemption. also stamps the legacy
+    /// singular `used_at`/`used_by` columns on the first redemption only.
+    /// `used_at` is the current unix timestamp.
+    async fn redeem(&self, code: &str, used_by: Uuid, now: i64) -> Result<InviteCode, StoreError>;
     /// deactivate a code so it can no longer be redeemed, even if it still
     /// has redemptions left under its quota.
     async fn deactivate(&self, code: &str) -> Result<(), StoreError>;

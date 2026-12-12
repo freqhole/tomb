@@ -29,6 +29,7 @@ pub mod error;
 pub mod hub_admin;
 pub mod identity;
 pub mod knock;
+pub mod onboarding;
 pub mod protocol;
 pub mod sqlite;
 pub mod stores;

@@ -42,46 +42,64 @@ pub(crate) async fn ensure_identity_for_user(
     username: &str,
     now: i64,
 ) -> Result<Uuid, StoreError> {
-    let id = identity_id_for_existing_user(user_id);
-    identities
-        .upsert_identity(Identity {
-            id,
-            username: Some(username.to_string()),
-            created_at: now,
-            metadata: Some(serde_json::json!({ "grimoire_user_id": user_id })),
-            deleted_at: None,
-        })
-        .await?;
+    let identity = identity_for_user(user_id, username, now);
+    let id = identity.id;
+    identities.upsert_identity(identity).await?;
     Ok(id)
 }
 
-/// create a haruspex identity for a brand-new registration, before the
-/// grimoire user row exists (grimoire only assigns a real user id once the
-/// passkey ceremony finishes - see `offal::auth::webauthn_p2p::register_finish`).
-/// `identity_id` is a freshly generated id threaded through the challenge;
-/// the `grimoire_user_id` metadata link is filled in afterward by
-/// [`link_identity_to_grimoire_user`] once the grimoire user has been
-/// created.
-pub(crate) async fn create_pending_identity(
-    identities: &dyn IdentityStore,
-    identity_id: Uuid,
-    username: &str,
-    now: i64,
-) -> Result<(), StoreError> {
-    identities
-        .upsert_identity(Identity {
-            id: identity_id,
-            username: Some(username.to_string()),
-            created_at: now,
-            metadata: None,
-            deleted_at: None,
-        })
-        .await?;
-    Ok(())
+fn identity_for_user(user_id: &str, username: &str, now: i64) -> Identity {
+    Identity {
+        id: identity_id_for_existing_user(user_id),
+        username: Some(username.to_string()),
+        created_at: now,
+        metadata: Some(serde_json::json!({ "grimoire_user_id": user_id })),
+        deleted_at: None,
+    }
 }
 
-/// record the grimoire user id on a haruspex identity created by
-/// [`create_pending_identity`], now that the grimoire user row exists.
+#[cfg(feature = "webauthn")]
+pub(crate) struct GrimoireRegistrationAccounts<'a> {
+    pub identities: &'a dyn IdentityStore,
+}
+
+#[cfg(feature = "webauthn")]
+#[async_trait::async_trait]
+impl haruspex::onboarding::RegistrationAccounts for GrimoireRegistrationAccounts<'_> {
+    async fn username_exists(
+        &self,
+        username: &str,
+    ) -> Result<bool, haruspex::onboarding::RegistrationError> {
+        crate::users::repository::UserRepository::new()
+            .find_user_by_username(username)
+            .await
+            .map(|user| user.is_some())
+            .map_err(|error| {
+                haruspex::onboarding::RegistrationError::AccountLookup(error.to_string())
+            })
+    }
+
+    async fn account_for_identity(
+        &self,
+        identity_id: Uuid,
+        now: i64,
+    ) -> Result<Option<Identity>, haruspex::onboarding::RegistrationError> {
+        let Some(user_id) = grimoire_user_id_for_identity(self.identities, identity_id).await?
+        else {
+            return Ok(None);
+        };
+        let user = crate::users::repository::UserRepository::new()
+            .find_user_by_id(&user_id)
+            .await
+            .map_err(|error| {
+                haruspex::onboarding::RegistrationError::AccountLookup(error.to_string())
+            })?;
+        Ok(user.map(|user| identity_for_user(&user.id, &user.username, now)))
+    }
+}
+
+/// record the grimoire user id on a pending haruspex identity now that the
+/// grimoire user row exists.
 /// preserves the identity's existing username/created_at.
 pub(crate) async fn link_identity_to_grimoire_user(
     identities: &dyn IdentityStore,

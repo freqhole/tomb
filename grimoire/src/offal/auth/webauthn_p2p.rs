@@ -203,6 +203,7 @@ async fn haruspex_webauthn_stores() -> Result<
 #[cfg(feature = "webauthn")]
 pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
     use crate::users::{haruspex_bridge, UserService};
+    use haruspex::onboarding::{prepare_registration, RegistrationError};
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
     let req: P2pRegisterStartRequest = match serde_json::from_value(body) {
@@ -222,62 +223,35 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
         Err(e) => return e,
     };
 
-    // determine the identity this passkey will belong to, and whether this
-    // is an account-link flow: an invite code either names an existing
-    // account (account-link) or authorizes a brand-new one; a known peer's
-    // node_id can also resolve to an existing account.
-    let (identity_id, is_account_link) = if let Some(ref code) = req.invite_code {
-        let code_response = user_service.check_invite_code(code).await;
-        if !code_response.is_success() {
-            return bad_request("invalid invite code");
-        }
-        let invite = code_response.data.unwrap();
-        if invite.is_account_link_code() {
-            let target_user_id = match invite.get_target_user_id() {
-                Some(id) => id.to_string(),
-                None => return bad_request("invalid invite code"),
-            };
-            let user_resp = user_service.get_user(&target_user_id).await;
-            if !user_resp.is_success() {
-                return bad_request("invalid invite code");
+    let (identity_id, is_account_link) = if req.invite_code.is_some() {
+        let pool = match crate::database::connect_haruspex().await {
+            Ok(pool) => pool,
+            Err(error) => return internal_error(&format!("failed to open auth store: {error}")),
+        };
+        let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+        let prepared = match prepare_registration(
+            &identities,
+            &invites,
+            &haruspex_bridge::GrimoireRegistrationAccounts {
+                identities: &identities,
+            },
+            &req.username,
+            req.invite_code.as_deref(),
+            now,
+        )
+        .await
+        {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                return match error {
+                    RegistrationError::InvalidInvite
+                    | RegistrationError::UsernameExists
+                    | RegistrationError::UsernameMismatch { .. } => bad_request(&error.to_string()),
+                    _ => internal_error(&error.to_string()),
+                }
             }
-            let user = user_resp.data.unwrap();
-            if user.username != req.username {
-                return bad_request(&format!(
-                    "username '{}' does not match account-link target user '{}'",
-                    req.username, user.username
-                ));
-            }
-            let id = match haruspex_bridge::ensure_identity_for_user(
-                &identities,
-                &user.id,
-                &user.username,
-                now,
-            )
-            .await
-            {
-                Ok(id) => id,
-                Err(e) => return internal_error(&format!("failed to prepare identity: {}", e)),
-            };
-            (id, true)
-        } else {
-            // regular invite: check username is free
-            let existing = user_service.get_user_by_username(&req.username).await;
-            if existing.is_success() {
-                return bad_request("username already exists");
-            }
-            // brand-new account: no grimoire user row exists yet (created in
-            // register_finish once the ceremony succeeds), so there is no
-            // stable id to derive an identity from - use a fresh one and
-            // link it to the real grimoire user id once that row exists.
-            let id = uuid::Uuid::new_v4();
-            if let Err(e) =
-                haruspex_bridge::create_pending_identity(&identities, id, &req.username, now).await
-            {
-                return internal_error(&format!("failed to prepare identity: {}", e));
-            }
-            (id, false)
-        }
+        };
+        (prepared.identity_id, prepared.is_account_link)
     } else if let Some(ref node_id) = req.node_id {
         // no invite code: allow if this node_id is already a known/trusted peer
         use crate::federation::is_known_peer;
@@ -412,15 +386,23 @@ pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireRespo
                 Ok(None) => return internal_error("identity is missing its linked grimoire user"),
                 Err(e) => return internal_error(&format!("failed to resolve user: {}", e)),
             };
-        // user already exists; optionally mark invite code as used
+        // the passkey is already persisted; only report success if redemption succeeds
         if let Some(ref code) = outcome.invite_code {
-            let _ = user_service
+            let redemption = user_service
                 .register_user(&CreateUserRequest {
                     username: username.clone(),
                     role: None,
                     invite_code: Some(code.clone()),
                 })
                 .await;
+            if !redemption.is_success() {
+                let detail = redemption
+                    .errors
+                    .first()
+                    .map(|error| error.detail.clone())
+                    .unwrap_or_else(|| "failed to redeem invite code".to_string());
+                return bad_request(&detail);
+            }
         }
         user_id
     } else {

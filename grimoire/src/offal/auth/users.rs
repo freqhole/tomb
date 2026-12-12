@@ -580,8 +580,11 @@ pub async fn redeem_invite(_caller: &Caller, body: JsonValue) -> GrimoireRespons
             }
         };
 
-        // mark invite code as used
-        let _ = service.mark_invite_used(&req.invite_code, &user.id).await;
+        // do not report a successful login unless invite redemption succeeded
+        let redemption = service.mark_invite_used(&req.invite_code, &user.id).await;
+        if !redemption.is_success() {
+            return GrimoireResponse::failure(&redemption.message, redemption.errors);
+        }
 
         // link peer node_id if provided (for P2P auth)
         if let Some(ref node_id) = req.node_id {
