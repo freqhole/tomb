@@ -54,10 +54,12 @@ export interface RemoteQueueRowProps {
   /** pointer-based drag fallback for Tauri (native HTML5 `draggable` drag
    * doesn't work in WKWebView) - only wired up when `isCharnelMode()`. */
   onPointerDown: (e: PointerEvent) => void;
+  onTouchStart?: (e: TouchEvent) => void;
 }
 
 export function RemoteQueueRow(props: RemoteQueueRowProps) {
   const [isRowHovered, setIsRowHovered] = createSignal(false);
+  const [touchPointer, setTouchPointer] = createSignal(false);
 
   const [resolvedSong] = createResource(
     () => props.item.blake3_hash,
@@ -118,7 +120,7 @@ export function RemoteQueueRow(props: RemoteQueueRowProps) {
 
   return (
     <div
-      draggable={!isCharnelMode() && !props.isPending}
+      draggable={!isCharnelMode() && !props.isPending && !touchPointer()}
       class={`absolute top-0 left-0 w-full flex items-center py-2 pl-2 group transition-all duration-200 overflow-hidden ${
         props.isPending ? "cursor-default opacity-60" : "cursor-move"
       } ${
@@ -128,7 +130,11 @@ export function RemoteQueueRow(props: RemoteQueueRowProps) {
             ? "opacity-40 bg-[var(--color-accent-500)]/5 scale-95"
             : "rounded-lg hover:bg-[var(--color-accent-500)]/10"
       }`}
-      style={{ transform: `translateY(${props.top}px)` }}
+      style={{
+        transform: `translateY(${props.top}px)`,
+        "-webkit-touch-callout": touchPointer() ? "none" : undefined,
+        "user-select": touchPointer() ? "none" : undefined,
+      }}
       onMouseEnter={() => setIsRowHovered(true)}
       onMouseLeave={() => setIsRowHovered(false)}
       onDragStart={props.onDragStart}
@@ -136,7 +142,14 @@ export function RemoteQueueRow(props: RemoteQueueRowProps) {
       onDragLeave={props.onDragLeave}
       onDragEnd={props.onDragEnd}
       onDrop={props.onDrop}
-      onPointerDown={props.onPointerDown}
+      onPointerDown={(e) => {
+        setTouchPointer(e.pointerType === "touch");
+        props.onPointerDown(e);
+      }}
+      onTouchStart={(e) => {
+        setTouchPointer(true);
+        props.onTouchStart?.(e);
+      }}
       {...tapOrDblClick(
         () => props.onClick(),
         () => props.onDoubleClick()

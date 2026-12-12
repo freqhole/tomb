@@ -93,6 +93,58 @@ afterEach(() => {
 });
 
 describe("offline row feedback", () => {
+  it.each(["song", "video"])("%s reserves HTML dragging for mouse interaction", (kind) => {
+    const props = {
+      index: 0,
+      isCurrentlyPlaying: false,
+      isUpNext: false,
+      isDragging: false,
+      isDropTarget: false,
+      top: 0,
+      progress: 0,
+      onClick: vi.fn(),
+      onDoubleClick: vi.fn(),
+      onRemove: vi.fn(),
+      onDragStart: vi.fn(),
+      onDragOver: vi.fn(),
+      onDragLeave: vi.fn(),
+      onDragEnd: vi.fn(),
+      onDrop: vi.fn(),
+      onPointerDown: vi.fn(),
+    };
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    dispose = render(
+      () =>
+        kind === "song" ? (
+          <QueueSongRow {...props} song={song} />
+        ) : (
+          <VideoQueueRow
+            {...props}
+            video={{
+              id: "video",
+              title: "video",
+              content_type: "movie",
+              media_blob_id: "blob",
+              created_at: 0,
+              updated_at: 0,
+              source_type: "remote",
+              is_offline: false,
+            }}
+          />
+        ),
+      host
+    );
+    const row = host.querySelector<HTMLDivElement>("[draggable]")!;
+    expect(row.draggable).toBe(true);
+    for (const pointerType of ["touch", "mouse"]) {
+      const event = new MouseEvent("pointerdown", { bubbles: true, button: 0 });
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      row.dispatchEvent(event);
+      expect(row.draggable).toBe(pointerType === "mouse");
+    }
+  });
+
   it.each(["song", "video"])(
     "%s keeps its availability underline while already-local media is checked",
     (kind) => {

@@ -21,15 +21,17 @@ export interface RadioRequestQueueRowProps {
   onDragEnd?: () => void;
   onDrop?: () => void;
   onPointerDown?: (e: PointerEvent) => void;
+  onTouchStart?: (e: TouchEvent) => void;
   draggableEnabled: boolean;
 }
 
 export function RadioRequestQueueRow(props: RadioRequestQueueRowProps) {
   const [isRowHovered, setIsRowHovered] = createSignal(false);
+  const [touchPointer, setTouchPointer] = createSignal(false);
 
   return (
     <div
-      draggable={props.draggableEnabled}
+      draggable={props.draggableEnabled && !touchPointer()}
       class={`h-[68px] w-full flex items-center py-2 pl-2 group transition-colors overflow-hidden ${
         props.isDropTarget
           ? "bg-[var(--color-accent-500)]/20 border-t-2 border-[var(--color-accent-500)] scale-[1.02]"
@@ -38,6 +40,10 @@ export function RadioRequestQueueRow(props: RadioRequestQueueRowProps) {
             : "rounded-lg hover:bg-[var(--color-accent-500)]/10"
       }`}
       classList={{ "cursor-move": props.draggableEnabled }}
+      style={{
+        "-webkit-touch-callout": touchPointer() ? "none" : undefined,
+        "user-select": touchPointer() ? "none" : undefined,
+      }}
       onMouseEnter={() => setIsRowHovered(true)}
       onMouseLeave={() => setIsRowHovered(false)}
       onDragStart={props.onDragStart}
@@ -45,8 +51,17 @@ export function RadioRequestQueueRow(props: RadioRequestQueueRowProps) {
       onDragLeave={props.onDragLeave}
       onDragEnd={props.onDragEnd}
       onDrop={props.onDrop}
-      onPointerDown={props.onPointerDown}
-      title={props.row.requestedByUsername ? `requested by ${props.row.requestedByUsername}` : undefined}
+      onPointerDown={(e) => {
+        setTouchPointer(e.pointerType === "touch");
+        props.onPointerDown?.(e);
+      }}
+      onTouchStart={(e) => {
+        setTouchPointer(true);
+        props.onTouchStart?.(e);
+      }}
+      title={
+        props.row.requestedByUsername ? `requested by ${props.row.requestedByUsername}` : undefined
+      }
     >
       <MediaThumbnail
         thumbnailUrl={props.thumbnailUrl}

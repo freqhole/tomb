@@ -47,10 +47,12 @@ export interface QueueSongRowProps {
   onDragEnd: () => void;
   onDrop: () => void;
   onPointerDown: (e: PointerEvent) => void;
+  onTouchStart?: (e: TouchEvent) => void;
 }
 
 export function QueueSongRow(props: QueueSongRowProps) {
   const [isRowHovered, setIsRowHovered] = createSignal(false);
+  const [touchPointer, setTouchPointer] = createSignal(false);
 
   // accessors, not values: these must stay callable so the style attribute
   // that reads them re-runs as download progress ticks in.
@@ -68,8 +70,7 @@ export function QueueSongRow(props: QueueSongRowProps) {
     isSongOnDiskEphemeral(props.song.blake3) ||
     (isRemoteBlobCachedReactive(props.song.remote_server_id, props.song.sha256) &&
       !(props.isCurrentlyPlaying && isPlayingDirectURLReactive(props.song.sha256)));
-  const isDownloading = () =>
-    props.loadingIds?.has(props.song.sha256 ?? "") && !availableOffline();
+  const isDownloading = () => props.loadingIds?.has(props.song.sha256 ?? "") && !availableOffline();
 
   // get waveform URL - check local blob first, then P2P/remote
   const waveformUrl = () => {
@@ -108,7 +109,7 @@ export function QueueSongRow(props: QueueSongRowProps) {
 
   return (
     <div
-      draggable={!isCharnelMode()}
+      draggable={!isCharnelMode() && !touchPointer()}
       class={`absolute top-0 left-0 w-full flex items-center py-2 pl-2 group transition-all duration-200 cursor-move overflow-hidden ${
         props.isDropTarget
           ? "bg-[var(--color-accent-500)]/20 border-t-2 border-[var(--color-accent-500)] scale-[1.02]"
@@ -120,7 +121,11 @@ export function QueueSongRow(props: QueueSongRowProps) {
                 ? "rounded-lg"
                 : "hover:bg-[var(--color-accent-500)]/10"
       }`}
-      style={{ transform: `translateY(${props.top}px)` }}
+      style={{
+        transform: `translateY(${props.top}px)`,
+        "-webkit-touch-callout": touchPointer() ? "none" : undefined,
+        "user-select": touchPointer() ? "none" : undefined,
+      }}
       onMouseEnter={() => setIsRowHovered(true)}
       onMouseLeave={() => setIsRowHovered(false)}
       onDragStart={props.onDragStart}
@@ -128,7 +133,14 @@ export function QueueSongRow(props: QueueSongRowProps) {
       onDragLeave={props.onDragLeave}
       onDragEnd={props.onDragEnd}
       onDrop={props.onDrop}
-      onPointerDown={props.onPointerDown}
+      onPointerDown={(e) => {
+        setTouchPointer(e.pointerType === "touch");
+        props.onPointerDown(e);
+      }}
+      onTouchStart={(e) => {
+        setTouchPointer(true);
+        props.onTouchStart?.(e);
+      }}
       {...tapOrDblClick(
         () => props.onClick(),
         () => props.onDoubleClick()
@@ -261,9 +273,7 @@ export function QueueSongRow(props: QueueSongRowProps) {
             class="text-xs text-shadow-glow px-1 tabular-nums text-center min-w-[2.5rem]"
             style={{
               color: isDownloading() ? undefined : "var(--color-text-secondary)",
-              animation: isDownloading()
-                ? "pulse-text 4s ease-in-out infinite"
-                : undefined,
+              animation: isDownloading() ? "pulse-text 4s ease-in-out infinite" : undefined,
               "text-decoration": availableOffline() ? "underline" : undefined,
             }}
           >
