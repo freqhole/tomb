@@ -85,7 +85,10 @@ function SingleAlbumCollapsed(props: { album: ImportReviewAlbum; onConfirm: () =
           <For each={props.album.songs}>
             {(song) => (
               <div class="flex items-center gap-2 px-4 py-2 bg-[var(--color-bg-secondary)] text-sm">
-                <span class="w-6 text-right body-xs text-[var(--color-text-muted)] flex-shrink-0">
+                <span
+                  class="w-10 truncate text-right body-xs text-[var(--color-text-muted)] flex-shrink-0"
+                  title={fmtTrack(song)}
+                >
                   {fmtTrack(song)}
                 </span>
                 <span class="flex-1 min-w-0 truncate text-[var(--color-text-primary)]">
@@ -218,7 +221,10 @@ function AlbumGroupCard(props: {
             {(song) => (
               <div class="flex flex-col gap-1.5 px-3 py-1.5 bg-[var(--color-bg-primary)] text-sm group">
                 <div class="flex items-center gap-2">
-                  <span class="w-5 text-right body-xs text-[var(--color-text-muted)] flex-shrink-0">
+                  <span
+                    class="w-10 truncate text-right body-xs text-[var(--color-text-muted)] flex-shrink-0"
+                    title={fmtTrack(song)}
+                  >
                     {fmtTrack(song)}
                   </span>
                   <span class="flex-1 min-w-0 truncate text-[var(--color-text-primary)] body-small">

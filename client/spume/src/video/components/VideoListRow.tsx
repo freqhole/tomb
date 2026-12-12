@@ -242,7 +242,7 @@ export function VideoListRow(props: VideoListRowProps) {
               row for a long title plus duration/rating/favorite, and a
               static 2-line clamp reads better than a tiny scrolling
               strip. wide: unchanged single-line marquee. */}
-          <span class="flex-1 min-w-0 @[480px]:hidden text-sm text-[var(--color-text-primary)] line-clamp-2">
+          <span class="flex-[3_1_0%] min-w-10 @[480px]:hidden text-sm text-[var(--color-text-primary)] line-clamp-2 break-words">
             {props.video.title}
           </span>
           <MarqueeText
@@ -251,18 +251,27 @@ export function VideoListRow(props: VideoListRowProps) {
             class="hidden @[480px]:block flex-1 min-w-0 text-sm text-[var(--color-text-primary)] group-hover:text-[var(--color-accent-500)] transition-colors"
           />
           <Show when={props.showContentType && props.video.content_type}>
-            <span class="text-xs text-[var(--color-text-tertiary)] flex-shrink-0">
+            <span
+              class="flex-[1_1_0%] min-w-0 max-w-16 truncate text-xs text-[var(--color-text-tertiary)] @[480px]:flex-none @[480px]:max-w-none"
+              title={contentTypeLabel(props.video.content_type)}
+            >
               {contentTypeLabel(props.video.content_type)}
             </span>
           </Show>
-          <Show when={props.video.play_count != null && props.video.play_count > 0}>
-            <span
-              class="text-xs text-[var(--color-text-muted)] flex-shrink-0"
-              title={`${props.video.play_count} plays`}
-            >
-              {props.video.play_count}×
-            </span>
-          </Show>
+          <span
+            class={`w-8 @[480px]:w-auto flex-shrink-0 truncate text-right text-xs text-[var(--color-text-muted)] ${
+              props.video.play_count == null || props.video.play_count <= 0 ? "@[480px]:hidden" : ""
+            }`}
+            title={
+              props.video.play_count != null && props.video.play_count > 0
+                ? `${props.video.play_count} plays`
+                : undefined
+            }
+          >
+            {props.video.play_count != null && props.video.play_count > 0
+              ? `${props.video.play_count}×`
+              : ""}
+          </span>
           <span class="text-xs text-[var(--color-text-tertiary)] flex-shrink-0">
             {formatDuration(props.video.duration_seconds)}
           </span>

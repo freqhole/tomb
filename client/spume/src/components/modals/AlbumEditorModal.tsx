@@ -1158,7 +1158,10 @@ export function AlbumEditorModal(props: AlbumEditorModalProps) {
                       <div class="flex items-center justify-between p-3 hover:bg-[var(--color-bg-hover)] group">
                         <div class="flex-1 min-w-0">
                           <div class="flex items-center gap-2">
-                            <span class="text-xs text-[var(--color-text-tertiary)] w-8 flex-shrink-0 text-right">
+                            <span
+                              class="text-xs text-[var(--color-text-tertiary)] w-8 flex-shrink-0 text-right truncate"
+                              title={`${song.disc_number || 1}.${song.track_number}`}
+                            >
                               <span class="opacity-50">{song.disc_number || 1}.</span>
                               {song.track_number}
                             </span>

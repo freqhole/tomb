@@ -247,7 +247,7 @@ export function MediaThumbnail(props: MediaThumbnailProps): JSX.Element {
         <Show
           when={props.isUpNext}
           fallback={
-            <span class="bg-black/70 text-white text-xs font-medium leading-none px-1">
+            <span class="max-w-full truncate bg-black/70 text-white text-xs font-medium leading-none px-1">
               {displayText()}
             </span>
           }

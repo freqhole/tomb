@@ -84,10 +84,7 @@ export function SongRow(props: SongRowProps): JSX.Element {
   const playCountTextClass = () =>
     hasBackgroundImage() ? "text-white/65" : "text-[var(--color-text-muted)]";
 
-  // narrow layout: everything is top-aligned to a shared 24px first line so
-  // the title can wrap onto a second line, and the play count tucks under
-  // the duration (which never moves, with or without plays). wide layout:
-  // unchanged single-line row.
+  // reserve the narrow count column even without plays so titles wrap consistently
   const rowContent = (
     <div
       {...tapOrDblClick(() => props.onDoubleClick?.())}
@@ -109,10 +106,10 @@ export function SongRow(props: SongRowProps): JSX.Element {
       <Show
         when={props.thumbnailUrl !== undefined}
         fallback={
-          // narrow: width comes from the list's --track-num-width (see
-          // trackNumberColumnStyle), never under 1rem so the play/pause icon fits
           <div
-            class={`w-[max(var(--track-num-width,2ch),1rem)] wide:w-8 tabular-nums text-sm leading-6 wide:leading-normal ${metaTextClass()} text-right flex-shrink-0`}
+            class={`w-[max(var(--track-num-width,var(--row-track-num-width)),1rem)] wide:w-[max(var(--track-num-width,var(--row-track-num-width)),2rem)] max-w-[40%] min-h-6 wide:min-h-[1.5em] truncate tabular-nums text-sm leading-6 wide:leading-normal ${metaTextClass()} text-right flex-shrink-0`}
+            style={{ "--row-track-num-width": `${String(props.trackNumber ?? "").length}ch` }}
+            title={props.trackNumber != null ? String(props.trackNumber) : undefined}
           >
             {props.showPlayOnHover && !props.isPlaying ? (
               <>
@@ -156,6 +153,13 @@ export function SongRow(props: SongRowProps): JSX.Element {
 
       <OfflineBadge isOffline={props.isOffline} />
 
+      <div
+        class={`wide:hidden w-8 flex-shrink-0 truncate text-right text-xs leading-6 ${playCountTextClass()}`}
+        title={hasPlayCount() ? `${props.playCount} plays` : undefined}
+      >
+        {hasPlayCount() ? `${props.playCount}×` : ""}
+      </div>
+
       {/* wide: play count inline before the action buttons */}
       <Show when={hasPlayCount()}>
         <div
@@ -185,19 +189,11 @@ export function SongRow(props: SongRowProps): JSX.Element {
         </div>
       </Show>
 
-      {/* duration, with the narrow-layout play count stacked underneath */}
-      <div class="flex flex-col items-end min-w-[2.5rem] wide:min-w-0 flex-shrink-0">
+      {/* duration */}
+      <div class="min-w-[2.5rem] wide:min-w-0 flex-shrink-0 text-right">
         <div class={`text-sm leading-6 wide:leading-normal ${metaTextClass()}`}>
           {props.duration}
         </div>
-        <Show when={hasPlayCount()}>
-          <div
-            class={`wide:hidden text-xs leading-4 ${playCountTextClass()}`}
-            title={`${props.playCount} plays`}
-          >
-            {props.playCount}×
-          </div>
-        </Show>
       </div>
     </div>
   );
