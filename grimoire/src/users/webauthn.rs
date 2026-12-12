@@ -18,9 +18,6 @@ use haruspex::sqlite::SqliteCredentialStore;
 use haruspex::stores::{Credential, CredentialStore};
 use time::OffsetDateTime;
 
-#[cfg(feature = "webauthn")]
-use webauthn_rs::prelude::Passkey;
-
 /// open haruspex's database, mapping a connection failure to an
 /// `ErrorDetail` the same way every other store error is reported.
 async fn haruspex_pool() -> Result<sqlx::SqlitePool, crate::error::ErrorDetail> {
@@ -51,98 +48,6 @@ impl WebAuthnService {
     /// create a new webauthn service instance
     pub fn new() -> Self {
         Self
-    }
-
-    /// save a webauthn credential (passkey serialized as json). `username`
-    /// is required so a haruspex identity can be created for `user_id` if
-    /// this is its first credential - haruspex's `credentialz` table has a
-    /// foreign key on the owning identity, so the identity must exist
-    /// before the credential does.
-    #[cfg(feature = "webauthn")]
-    pub async fn save_credential(
-        &self,
-        user_id: &str,
-        username: &str,
-        passkey: &Passkey,
-    ) -> GrimoireResponse<WebAuthnCredential> {
-        let pool = match haruspex_pool().await {
-            Ok(p) => p,
-            Err(e) => return GrimoireResponse::failure("failed to open credential store", vec![e]),
-        };
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
-        let identity_id =
-            match haruspex_bridge::ensure_identity_for_user(&identities, user_id, username, now)
-                .await
-            {
-                Ok(id) => id,
-                Err(e) => {
-                    return GrimoireResponse::failure("failed to prepare identity", vec![e.into()])
-                }
-            };
-
-        let credential_data = match serde_json::to_value(passkey) {
-            Ok(v) => v,
-            Err(e) => {
-                return GrimoireResponse::failure("failed to serialize credential", vec![e.into()])
-            }
-        };
-
-        let credentials = SqliteCredentialStore::new(pool);
-        let saved = match credentials
-            .add_credential(Credential {
-                id: String::new(),
-                identity_id,
-                credential_id: passkey.cred_id().to_vec(),
-                credential_data,
-                name: None,
-                created_at: now,
-                last_used_at: None,
-                deleted_at: None,
-            })
-            .await
-        {
-            Ok(c) => c,
-            Err(e) => {
-                return GrimoireResponse::failure("failed to save credential", vec![e.into()])
-            }
-        };
-
-        match to_webauthn_credential(saved, user_id) {
-            Ok(cred) => GrimoireResponse::success("credential saved successfully", cred),
-            Err(e) => GrimoireResponse::failure("failed to encode credential", vec![e.into()]),
-        }
-    }
-
-    /// get all webauthn credentials for a user (deserialize passkeys from json)
-    #[cfg(feature = "webauthn")]
-    pub async fn get_credentials(&self, user_id: &str) -> GrimoireResponse<Vec<Passkey>> {
-        let pool = match haruspex_pool().await {
-            Ok(p) => p,
-            Err(e) => return GrimoireResponse::failure("failed to get credentials", vec![e]),
-        };
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
-        let credentials = SqliteCredentialStore::new(pool);
-        let rows = match credentials.list_for_identity(identity_id).await {
-            Ok(rows) => rows,
-            Err(e) => {
-                return GrimoireResponse::failure("failed to get credentials", vec![e.into()])
-            }
-        };
-
-        let mut passkeys = Vec::new();
-        for row in rows {
-            match serde_json::from_value::<Passkey>(row.credential_data) {
-                Ok(passkey) => passkeys.push(passkey),
-                Err(e) => {
-                    tracing::warn!("failed to deserialize credential {}: {}", row.id, e);
-                    // skip invalid credentials but don't fail the whole request
-                }
-            }
-        }
-
-        GrimoireResponse::success(format!("found {} credential(s)", passkeys.len()), passkeys)
     }
 
     /// update credential last used timestamp

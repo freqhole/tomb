@@ -33,9 +33,8 @@ pub mod protocol;
 pub mod sqlite;
 pub mod stores;
 
-/// webauthn ceremony handlers (register/login start+finish) + the
-/// `PasskeyRp` relying-party wrapper. wraps `webauthn-rs`; off by default,
-/// see `Cargo.toml`'s `webauthn` feature.
+/// webauthn ceremony handlers and provider boundary. wraps `webauthn-rs`;
+/// off by default, see `Cargo.toml`'s `webauthn` feature.
 #[cfg(feature = "webauthn")]
 pub mod webauthn;
 

@@ -17,6 +17,7 @@
 
 use serde_json::Value as JsonValue;
 use thiserror::Error;
+#[cfg(feature = "webauthn")]
 use uuid::Uuid;
 
 use crate::users::models::User;
@@ -134,7 +135,7 @@ pub async fn register_start(
         identities: &identities,
     };
 
-    let (ccr, nonce) = ceremony
+    let (challenge, nonce) = ceremony
         .register_start(
             origin,
             RegisterStartArgs {
@@ -148,10 +149,6 @@ pub async fn register_start(
         )
         .await
         .map_err(map_webauthn_error)?;
-
-    let challenge = serde_json::to_value(&ccr).map_err(|e| {
-        WebauthnCeremonyError::Internal(format!("failed to serialize challenge: {}", e))
-    })?;
 
     Ok(RegisterStartResult { challenge, nonce })
 }
@@ -316,7 +313,7 @@ pub async fn login_start(
         identities: &identities,
     };
 
-    let (rcr, nonce) = ceremony
+    let (challenge, nonce) = ceremony
         .login_start(
             origin,
             targeted_identity
@@ -327,10 +324,6 @@ pub async fn login_start(
         )
         .await
         .map_err(map_webauthn_error)?;
-
-    let challenge = serde_json::to_value(&rcr).map_err(|e| {
-        WebauthnCeremonyError::Internal(format!("failed to serialize challenge: {}", e))
-    })?;
 
     Ok(LoginStartResult { challenge, nonce })
 }
@@ -544,7 +537,9 @@ mod credential_compat_tests {
     use serde_json::Value as JsonValue;
     use webauthn_rs::prelude::{RegisterPublicKeyCredential, Url, WebauthnBuilder};
 
-    use haruspex::stores::{Credential, CredentialStore};
+    use haruspex::stores::{
+        ChallengeKind, ChallengeStore, Credential, CredentialStore, SaveChallengeArgs,
+    };
     use haruspex::webauthn::WebauthnCeremony;
 
     const RP_ID: &str = "localhost";
@@ -900,6 +895,34 @@ level = "warn"
                  authenticate through the new haruspex-backed ceremony with no migration step",
             );
 
+        assert_eq!(outcome.identity_id, identity_id);
+
+        // an in-flight challenge serialized by the old provider must also
+        // finish through the new adapter without a format migration.
+        let (old_challenge, old_state) = webauthn
+            .start_passkey_authentication(&[passkey])
+            .expect("start old authentication");
+        let nonce = challenges
+            .save(SaveChallengeArgs {
+                kind: ChallengeKind::Authentication,
+                challenge_json: serde_json::to_string(&old_state).expect("serialize old state"),
+                identity_id: Some(identity_id),
+                username: Some("old-flow-user".to_string()),
+                is_account_link: false,
+                invite_code: None,
+                created_at: now,
+                expires_at: now + 900,
+            })
+            .await
+            .expect("store old challenge");
+        let assertion = authenticator.authenticate(
+            &extract_challenge(&serde_json::to_value(old_challenge).unwrap()),
+            ORIGIN,
+        );
+        let outcome = ceremony
+            .login_finish(ORIGIN, &nonce, assertion, None, now + 2)
+            .await
+            .expect("finish old challenge through adapter");
         assert_eq!(outcome.identity_id, identity_id);
     }
 }

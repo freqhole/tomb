@@ -99,6 +99,11 @@ framework-free core subpaths; `solid-js` is an optional peer dep used only by `.
 | `./solid`       | solid-js components/signals (optional)                                       |
 | `./testing`     | fixtures + fakes for consumer test suites                                    |
 
+spume's auth form, reauthentication modal, and per-remote auth-status cache
+use the shared `./solid` state primitives; markup, transport bindings and
+remote-specific refresh policy stay in spume. `createReauthFlow` exposes
+`onError` for consumer logging while retaining a user-visible error.
+
 ```ts
 import {
   resolveIdentity,

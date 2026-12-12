@@ -16,6 +16,8 @@ export interface ReauthFlowDeps {
   onSuccess(): void;
   /** called from `close()`, but only when not currently loading. */
   onClose(): void;
+  /** receives the original failure for consumer logging or notification. */
+  onError?(error: unknown): void;
 }
 
 export interface ReauthFlowState {
@@ -43,6 +45,7 @@ export function createReauthFlow(deps: ReauthFlowDeps): ReauthFlowState {
       deps.onSuccess();
     } catch (err) {
       setError(err instanceof Error ? err.message : "authentication failed");
+      deps.onError?.(err);
     } finally {
       setIsLoading(false);
     }

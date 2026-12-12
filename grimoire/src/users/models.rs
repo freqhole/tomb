@@ -502,13 +502,6 @@ impl From<AuthError> for ErrorDetail {
     }
 }
 
-#[cfg(feature = "webauthn")]
-impl From<webauthn_rs::prelude::WebauthnError> for AuthError {
-    fn from(err: webauthn_rs::prelude::WebauthnError) -> Self {
-        AuthError::WebAuthn(err.to_string())
-    }
-}
-
 /// Result type for auth operations
 pub type AuthResult<T> = Result<T, AuthError>;
 

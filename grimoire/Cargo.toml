@@ -93,7 +93,7 @@ zod_gen_derive = "=1.3.0"
 
 [features]
 default = ["webauthn", "libmpv-playback"]
-webauthn = ["webauthn-rs", "haruspex/webauthn"]
+webauthn = ["haruspex/webauthn"]
 # lan discovery over mdns/dns-sd for the federation endpoint (see
 # haruspex's `augur` module). off by default, same as haruspex's own
 # augur feature - pulls in real per-platform networking deps.
@@ -132,16 +132,13 @@ windows-sys = { version = "0.101", features = [
 [target.'cfg(target_arch = "arm")'.dependencies]
 libmpv2-sys = { version = "4.0.1", optional = true, features = ["use-bindgen"] }
 
-[dependencies.webauthn-rs]
-workspace = true
-optional = true
-
 [dependencies.openssl]
 workspace = true
 optional = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+webauthn-rs = { workspace = true }
 # webauthn credential-compatibility test's minimal software authenticator:
 # real p-256 keygen, sha-256 hashing, and ecdsa signing - the same crate
 # webauthn-rs itself already links transitively, so this adds no new

@@ -13,6 +13,8 @@ use crate::sqlite::{test_pool, SqliteChallengeStore, SqliteCredentialStore, Sqli
 use crate::stores::{ChallengeKind, ChallengeStore as _, IdentityStore as _};
 
 use super::ceremony::{RegisterStartArgs, WebauthnCeremony, WebauthnError};
+use super::{PasskeyBackend, RegisteredPasskey};
+use serde_json::{json, Value};
 
 const RP_ID: &str = "localhost";
 const RP_NAME: &str = "freqhole test";
@@ -44,6 +46,204 @@ async fn seed_identity(identities: &SqliteIdentityStore) -> Uuid {
         .await
         .unwrap();
     id
+}
+
+struct TestBackend;
+
+impl PasskeyBackend for TestBackend {
+    fn start_registration(
+        &self,
+        _: &str,
+        _: Uuid,
+        _: &str,
+        excluded: &[Value],
+    ) -> Result<(Value, String), WebauthnError> {
+        Ok((json!({"excluded": excluded}), "registration".into()))
+    }
+
+    fn finish_registration(
+        &self,
+        _: &str,
+        credential: Value,
+        state: &str,
+    ) -> Result<RegisteredPasskey, WebauthnError> {
+        assert_eq!(state, "registration");
+        if credential != json!("valid") {
+            return Err(WebauthnError::InvalidCredential("rejected".into()));
+        }
+        Ok(RegisteredPasskey {
+            credential_id: vec![1, 2],
+            credential_data: json!({"opaque": true}),
+        })
+    }
+
+    fn start_authentication(
+        &self,
+        _: &str,
+        credentials: &[Value],
+    ) -> Result<(Value, String), WebauthnError> {
+        assert_eq!(credentials, &[json!({"opaque": true})]);
+        Ok((json!("targeted"), "targeted".into()))
+    }
+
+    fn start_discoverable_authentication(&self, _: &str) -> Result<(Value, String), WebauthnError> {
+        Ok((json!("discoverable"), "discoverable".into()))
+    }
+
+    fn credential_id(&self, credential: &Value) -> Result<Vec<u8>, WebauthnError> {
+        if credential == &json!("valid") {
+            Ok(vec![1, 2])
+        } else {
+            Err(WebauthnError::InvalidCredential("rejected".into()))
+        }
+    }
+
+    fn finish_authentication(
+        &self,
+        _: &str,
+        credential: Value,
+        state: &str,
+    ) -> Result<Vec<u8>, WebauthnError> {
+        assert_eq!(state, "targeted");
+        self.credential_id(&credential)
+    }
+
+    fn finish_discoverable_authentication(
+        &self,
+        _: &str,
+        credential: Value,
+        state: &str,
+        stored_credential: Value,
+    ) -> Result<Vec<u8>, WebauthnError> {
+        assert_eq!(state, "discoverable");
+        assert_eq!(stored_credential, json!({"opaque": true}));
+        self.credential_id(&credential)
+    }
+}
+
+#[tokio::test]
+async fn provider_neutral_backend_drives_registration_and_both_login_flows() {
+    let (credentials, challenges, identities) = ceremony_stores().await;
+    let identity_id = seed_identity(&identities).await;
+    let ceremony = WebauthnCeremony {
+        rp_id: RP_ID,
+        rp_name: RP_NAME,
+        credentials: &credentials,
+        challenges: &challenges,
+        identities: &identities,
+    };
+    let args = || RegisterStartArgs {
+        identity_id,
+        username: "alice",
+        is_account_link: true,
+        invite_code: Some("invite"),
+        now: 1000,
+        challenge_ttl_secs: 100,
+    };
+    let (_, nonce) = ceremony
+        .register_start_with_backend(&TestBackend, ORIGIN, args())
+        .await
+        .unwrap();
+    let outcome = ceremony
+        .register_finish_with_backend(
+            &TestBackend,
+            ORIGIN,
+            &nonce,
+            json!("valid"),
+            Some("device"),
+            1001,
+        )
+        .await
+        .unwrap();
+    assert!(outcome.is_account_link);
+    assert_eq!(outcome.invite_code.as_deref(), Some("invite"));
+    assert_eq!(outcome.credential.credential_id, vec![1, 2]);
+    assert_eq!(
+        identities
+            .devices_for_identity(identity_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(matches!(
+        ceremony
+            .register_finish_with_backend(&TestBackend, ORIGIN, &nonce, json!("valid"), None, 1002)
+            .await,
+        Err(WebauthnError::InvalidChallenge)
+    ));
+
+    let (challenge, _) = ceremony
+        .register_start_with_backend(&TestBackend, ORIGIN, args())
+        .await
+        .unwrap();
+    assert_eq!(challenge["excluded"], json!([{"opaque": true}]));
+    for identity in [Some((identity_id, "alice")), None] {
+        let (_, nonce) = ceremony
+            .login_start_with_backend(&TestBackend, ORIGIN, identity, 1010, 100)
+            .await
+            .unwrap();
+        let outcome = ceremony
+            .login_finish_with_backend(&TestBackend, ORIGIN, &nonce, json!("valid"), None, 1011)
+            .await
+            .unwrap();
+        assert_eq!(outcome.identity_id, identity_id);
+    }
+    use crate::stores::CredentialStore as _;
+    assert_eq!(
+        credentials
+            .get_credential(&[1, 2])
+            .await
+            .unwrap()
+            .unwrap()
+            .last_used_at,
+        Some(1011)
+    );
+
+    let (_, nonce) = ceremony
+        .login_start_with_backend(&TestBackend, ORIGIN, None, 1010, 100)
+        .await
+        .unwrap();
+    assert!(matches!(
+        ceremony
+            .login_finish_with_backend(
+                &TestBackend,
+                ORIGIN,
+                &nonce,
+                json!("bad"),
+                Some("not-linked"),
+                1011
+            )
+            .await,
+        Err(WebauthnError::InvalidCredential(_))
+    ));
+    assert_eq!(
+        identities
+            .devices_for_identity(identity_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let (_, nonce) = ceremony
+        .register_start_with_backend(&TestBackend, ORIGIN, args())
+        .await
+        .unwrap();
+    assert!(matches!(
+        ceremony
+            .register_finish_with_backend(&TestBackend, ORIGIN, &nonce, json!("bad"), None, 1001)
+            .await,
+        Err(WebauthnError::InvalidCredential(_))
+    ));
+    assert_eq!(
+        credentials
+            .list_for_identity(identity_id)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
