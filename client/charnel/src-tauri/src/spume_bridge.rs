@@ -223,15 +223,14 @@ pub fn notify_scan_complete_full(
 /// notify spume that a "repair library" run (scan + full image-repair
 /// batch chain, see `commands::repair_library_run`) has fully completed -
 /// unlike `notify_scan_complete_full` above, this only ever fires once
-/// BOTH phases are done, and carries a pre-formatted `message` so spume
-/// doesn't have to (incorrectly) guess at "scan complete" wording for a
-/// run that did far more than scan.
+/// BOTH phases are done. a pre-formatted `message`, when present, describes
+/// changes from both phases; an empty run still triggers query invalidation.
 pub fn notify_repair_library_complete(
     app: &AppHandle<Wry>,
     songs_added: u32,
     albums_added: u32,
     artists_added: u32,
-    message: String,
+    message: Option<String>,
 ) -> Result<(), String> {
     emit_event(
         app,
@@ -244,7 +243,7 @@ pub fn notify_repair_library_complete(
             restored_songs: None,
             purged_scan_dirs: None,
             source: Some("repair_library".to_string()),
-            message: Some(message),
+            message,
         },
     )
 }

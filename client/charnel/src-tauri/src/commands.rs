@@ -2037,6 +2037,89 @@ async fn enqueue_repair_images_job(
     Ok(())
 }
 
+fn repair_library_completion_message(
+    songs_added: u32,
+    albums_added: u32,
+    artists_added: u32,
+    totals: &grimoire::maintenance::RepairLibraryImagesResult,
+) -> Option<String> {
+    let counts = [
+        (songs_added, "song", "added"),
+        (albums_added, "album", "added"),
+        (artists_added, "artist", "added"),
+        (
+            totals.songs_waveforms_backfilled,
+            "song waveform",
+            "backfilled",
+        ),
+        (
+            totals.albums_thumbnails_backfilled,
+            "album thumbnail",
+            "backfilled",
+        ),
+        (
+            totals.videos_waveforms_backfilled,
+            "video waveform",
+            "backfilled",
+        ),
+        (
+            totals.videos_thumbnails_backfilled,
+            "video thumbnail",
+            "backfilled",
+        ),
+        (
+            totals.videos_posters_regenerated,
+            "video poster",
+            "regenerated",
+        ),
+        (
+            totals.albums_thumbnails_removed_overapplied,
+            "over-applied image",
+            "removed",
+        ),
+        (
+            totals.albums_left_ambiguous,
+            "album",
+            "with ambiguous artwork",
+        ),
+    ];
+    let mut parts: Vec<String> = counts
+        .into_iter()
+        .filter(|(count, _, _)| *count > 0)
+        .map(|(count, noun, action)| {
+            let plural = if count == 1 { "" } else { "s" };
+            format!("{count} {noun}{plural} {action}")
+        })
+        .collect();
+    if !totals.errors.is_empty() {
+        let count = totals.errors.len();
+        let plural = if count == 1 { "" } else { "s" };
+        parts.push(format!("{count} error{plural}"));
+    }
+    (!parts.is_empty()).then(|| format!("repair library complete: {}", parts.join(", ")))
+}
+
+#[cfg(test)]
+mod repair_library_completion_tests {
+    use super::repair_library_completion_message;
+    use grimoire::maintenance::RepairLibraryImagesResult;
+
+    #[test]
+    fn reports_only_changes_and_errors() {
+        let mut totals = RepairLibraryImagesResult::default();
+        assert_eq!(repair_library_completion_message(0, 0, 0, &totals), None);
+
+        totals.songs_waveforms_backfilled = 2;
+        totals
+            .errors
+            .push(grimoire::ErrorDetail::new("test", "test", "test"));
+        assert_eq!(
+            repair_library_completion_message(0, 1, 0, &totals).as_deref(),
+            Some("repair library complete: 1 album added, 2 song waveforms backfilled, 1 error")
+        );
+    }
+}
+
 /// both phases have settled - pull the terminal `RepairLibraryImages`
 /// batch's own totals, diff overview stats against `baseline`, notify
 /// spume, and stash the final result for `repair_library_run_status`.
@@ -2078,22 +2161,8 @@ async fn finish_repair_library_session(
     })
     .unwrap_or_default();
 
-    let message = format!(
-        "repair library complete: {} song(s) scanned, {} song waveform(s) backfilled, \
-         {} album thumbnail(s) backfilled, {} video waveform(s) backfilled, \
-         {} video thumbnail(s) backfilled, {} over-applied image(s) removed{}",
-        songs_added,
-        totals.songs_waveforms_backfilled,
-        totals.albums_thumbnails_backfilled,
-        totals.videos_waveforms_backfilled,
-        totals.videos_thumbnails_backfilled,
-        totals.albums_thumbnails_removed_overapplied,
-        if totals.errors.is_empty() {
-            String::new()
-        } else {
-            format!(" ({} error(s))", totals.errors.len())
-        },
-    );
+    let message =
+        repair_library_completion_message(songs_added, albums_added, artists_added, &totals);
 
     if let Err(e) = crate::spume_bridge::notify_repair_library_complete(
         app_handle,
@@ -2109,7 +2178,9 @@ async fn finish_repair_library_session(
         session_id.to_string(),
         RepairLibraryStatus {
             done: true,
-            message: Some(message),
+            message: Some(
+                message.unwrap_or_else(|| "repair library complete: nothing changed".to_string()),
+            ),
         },
     );
 
