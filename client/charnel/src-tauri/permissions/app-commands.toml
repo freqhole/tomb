@@ -120,6 +120,8 @@ commands.allow = [
     "jobs_events_snapshot",
     "jobs_events_subscribe",
     "jobs_events_unsubscribe",
+    "library_availability_subscribe",
+    "library_availability_unsubscribe",
     "radio_queue_events_subscribe",
     "radio_queue_events_unsubscribe",
     "nearby_peers_subscribe",
