@@ -30,8 +30,8 @@ export function PosterArtwork(props: { children: JSX.Element }) {
   return (
     <div
       ref={container}
-      class="absolute inset-0 overflow-hidden [&_img]:transition-transform [&_img]:duration-300 [&_img]:ease-out [&_img]:scale-[var(--poster-zoom)] group-hover:[&_img]:scale-100 motion-reduce:[&_img]:transition-none"
-      style={{ "--poster-zoom": zoom() }}
+      class="absolute inset-0 overflow-hidden [&_img]:[transform:scale(var(--poster-zoom))] [&_img]:transition-[scale] [&_img]:duration-300 [&_img]:ease-out [&_img]:scale-100 group-hover:[&_img]:scale-[var(--poster-hover-zoom)] motion-reduce:[&_img]:transition-none"
+      style={{ "--poster-zoom": zoom(), "--poster-hover-zoom": 1 / zoom() }}
     >
       {props.children}
     </div>
