@@ -16,6 +16,8 @@ export interface AuthFormData {
 export interface AuthFormDeps {
   /** starting mode. defaults to "login". */
   initialMode?: AuthMode;
+  /** initial editable username. */
+  initialUsername?: string;
   /** reactive read of the current loading state (e.g. `() => isLoading()`).
    *  while true, submit and passkey handlers no-op instead of firing
    *  another request. defaults to `() => false`. */
@@ -48,7 +50,7 @@ export interface AuthFormState {
 export function createAuthForm(deps: AuthFormDeps = {}): AuthFormState {
   const isLoading = deps.loading ?? (() => false);
   const [mode, setMode] = createSignal<AuthMode>(deps.initialMode ?? "login");
-  const [username, setUsername] = createSignal("");
+  const [username, setUsername] = createSignal(deps.initialUsername ?? "");
   const [inviteCode, setInviteCode] = createSignal("");
 
   function currentData(): AuthFormData {

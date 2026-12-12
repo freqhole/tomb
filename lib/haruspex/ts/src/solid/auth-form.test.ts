@@ -19,6 +19,22 @@ describe("createAuthForm", () => {
     });
   });
 
+  it("uses the initial username for submission while allowing edits", async () => {
+    await createRoot(async (dispose) => {
+      const onSubmit = vi.fn();
+      const form = createAuthForm({ initialUsername: "viz", onSubmit });
+      expect(form.isSubmitDisabled()).toBe(false);
+      form.setUsername("alice");
+      await form.handleSubmit();
+      expect(onSubmit).toHaveBeenCalledWith({
+        username: "alice",
+        inviteCode: undefined,
+        mode: "login",
+      });
+      dispose();
+    });
+  });
+
   it("isSubmitDisabled is true until a username is entered", () => {
     createRoot((dispose) => {
       const form = createAuthForm();
