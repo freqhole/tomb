@@ -22,11 +22,12 @@ import type { PatchVideoGroupReviewRequest } from "@freqhole/api-client";
 import { queryClient } from "../../queryClient";
 import { videoQueryKeys } from "../queries/queryKeys";
 import { queryKeys } from "../../music/queries/queryKeys";
+import { invalidateOfflineMediaQueries } from "../../music/queries/cacheUpdates";
 
 // broad invalidation so any other view (video grid tiles, series detail
 // episode rows, etc.) picks up content_type/series/season changes made
 // during review — mirrors EditVideoModal.tsx's invalidateVideoQueries.
-function invalidateVideoQueries(): void {
+function invalidateVideoQueries(): Promise<void> {
   void queryClient.invalidateQueries({ queryKey: videoQueryKeys.videos.all() });
   void queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.all() });
   // moving a video into a music type can create (and moving it out can
@@ -34,6 +35,7 @@ function invalidateVideoQueries(): void {
   void queryClient.invalidateQueries({ queryKey: queryKeys.albums.all() });
   void queryClient.invalidateQueries({ queryKey: queryKeys.artists.all() });
   void queryClient.invalidateQueries({ queryKey: ["artist", "albums"] });
+  return invalidateOfflineMediaQueries(queryClient, videoQueryKeys.videos.all()[1]);
 }
 
 // ----------------------------------------------------------------------------
@@ -212,7 +214,7 @@ export function useVideoImportReview(
       setError(msg);
       throw new Error(msg);
     }
-    invalidateVideoQueries();
+    await invalidateVideoQueries();
     refetch();
   }
 
@@ -244,7 +246,7 @@ export function useVideoImportReview(
       setError(msg);
       throw new Error(msg);
     }
-    invalidateVideoQueries();
+    await invalidateVideoQueries();
     refetch();
   }
 
@@ -259,7 +261,7 @@ export function useVideoImportReview(
       setError(msg);
       throw new Error(msg);
     }
-    invalidateVideoQueries();
+    await invalidateVideoQueries();
     refetch();
   }
 

@@ -116,7 +116,10 @@ export function TracksComparisonSection(props: {
               <For each={props.songs ?? []}>
                 {(s) => (
                   <li class="flex items-baseline gap-2 px-1 py-0.5">
-                    <span class="text-[var(--color-text-muted)] tabular-nums w-12 flex-shrink-0">
+                    <span
+                      class="text-[var(--color-text-muted)] tabular-nums w-12 flex-shrink-0 truncate"
+                      title={`${s.disc_number > 1 ? `${s.disc_number}.` : ""}${s.track_number || "—"}`}
+                    >
                       {s.disc_number > 1 ? `${s.disc_number}.` : ""}
                       {s.track_number || "—"}
                     </span>

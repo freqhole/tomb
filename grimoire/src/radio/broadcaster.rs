@@ -1999,7 +1999,7 @@ impl Broadcaster {
                 "[radio-broadcaster] station {} mid-song failure on '{}': {e}; rolling to next track",
                 self.station_id, track.title
             );
-            return Ok(());
+            return Err(e);
         }
 
         if skipped_by_admin {

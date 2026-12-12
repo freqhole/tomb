@@ -80,6 +80,39 @@ export type { HttpRemote, P2PRemote, Remote, RemoteRef, TransportType };
  */
 export type RemoteLike = RemoteRef;
 
+type AvailabilityRevisionListener = (
+  revision: string,
+  requestedAt: number,
+  remote: RemoteLike,
+) => void;
+const availabilityListeners = new Map<string, Set<AvailabilityRevisionListener>>();
+
+export function subscribeLibraryAvailabilityRevisions(
+  remoteId: string,
+  listener: AvailabilityRevisionListener,
+): () => void {
+  let listeners = availabilityListeners.get(remoteId);
+  if (!listeners) availabilityListeners.set(remoteId, listeners = new Set());
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) availabilityListeners.delete(remoteId);
+  };
+}
+
+function clientWithAvailability(remote: RemoteLike, transport: Transport): ApiClient {
+  return new FreqholeClient(transport, (revision, requestedAt) => {
+    if (!remote.remote_id) return;
+    for (const listener of availabilityListeners.get(remote.remote_id) ?? []) {
+      try {
+        listener(revision, requestedAt, remote);
+      } catch (cause) {
+        console.error("[availability] could not apply response revision", cause);
+      }
+    }
+  });
+}
+
 /**
  * create a transient http remote for one-off connections.
  * use this when you don't have a saved Remote yet (auth flows, connectivity tests).
@@ -297,7 +330,7 @@ export async function getClientForRemote(remote: RemoteLike): Promise<ApiClient>
       if (!peerAddr) {
         throw new Error("peer_addr required for app transport");
       }
-      return new FreqholeClient(await createCharnelTransport(peerAddr));
+      return clientWithAvailability(remote, await createCharnelTransport(peerAddr));
     }
 
     case "wasm": {
@@ -306,19 +339,19 @@ export async function getClientForRemote(remote: RemoteLike): Promise<ApiClient>
       }
       const clientNode = await getMiddenNode();
       const clientCacheName = remote.remote_id ? getRemoteCacheName(remote.remote_id) : undefined;
-      return new FreqholeClient(new WasmTransport(clientNode, peerAddr, clientCacheName));
+      return clientWithAvailability(remote, new WasmTransport(clientNode, peerAddr, clientCacheName));
     }
 
     case "http":
     default: {
       // charnel-managed remotes use IPC (no base_url needed)
       if (isCharnelMode() && remote.is_charnel_managed) {
-        return new FreqholeClient(createCharnelLocalTransport(""));
+        return clientWithAvailability(remote, createCharnelLocalTransport(""));
       }
       if (!baseUrl) {
         throw new Error("base_url required for http transport");
       }
-      return new FreqholeClient(new HttpTransport(baseUrl, remote.api_key));
+      return clientWithAvailability(remote, new HttpTransport(baseUrl, remote.api_key));
     }
   }
 }

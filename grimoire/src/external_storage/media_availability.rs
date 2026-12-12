@@ -1002,6 +1002,8 @@ mod tests {
             let series = sqlx::query_as!(
                 crate::video::entities::series::VideoSeries,
                 r#"SELECT id AS "id!", title AS "title!", description, poster_blob_id,
+                   (SELECT COUNT(*) FROM video_seasonz WHERE series_id = video_seriez.id AND deleted_at IS NULL) AS "season_count?: i64",
+                   (SELECT COUNT(*) FROM videoz WHERE series_id = video_seriez.id AND deleted_at IS NULL) AS "episode_count?: i64",
                    created_at AS "created_at!", updated_at AS "updated_at!",
                    deleted_at, deleted_by, created_by, updated_by,
                    EXISTS (SELECT 1 FROM library_offline_series_view o

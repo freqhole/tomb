@@ -466,6 +466,8 @@ export async function invalidateMusicLibraryQueries(
 ): Promise<void> {
   await client.invalidateQueries({
     predicate: ({ queryKey: key }) => {
+      if (key[0] === "known-offline-media" || key[0] === "offline-media-summary")
+        return key[1] === sourceId;
       if (key[0] === "artist") return true; // legacy artist subqueries aren't source-scoped.
       if (key[0] === "album" && key[1] === "songs") {
         return key[2] === sourceId || (key[2] === "remote" && key[3] === sourceId);
@@ -477,6 +479,13 @@ export async function invalidateMusicLibraryQueries(
     },
     // list queries disable refetchOnMount, so stale inactive caches also need a refresh.
     refetchType: "all",
+  });
+}
+
+export function invalidateOfflineMediaQueries(client: QueryClient, sourceId: string): Promise<void> {
+  return client.invalidateQueries({
+    predicate: ({ queryKey }) => queryKey[1] === sourceId &&
+      (queryKey[0] === "known-offline-media" || queryKey[0] === "offline-media-summary"),
   });
 }
 

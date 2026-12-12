@@ -1,14 +1,11 @@
-// video series card — mirrors PlaylistCard.tsx's shape/simplicity (poster
-// thumbnail, title, description, favorite toggle) since VideoSeries
-// carries no aggregate season/episode counts on its own (unlike
-// VideoSeriesDetailPanel's stats row, which computes those from a full
-// series-detail fetch this card doesn't have).
+// video series card — poster, title, collection counts, and favorite toggle.
 import { Show, createSignal } from "solid-js";
 import { FavoriteHeart } from "../../components/ratings/FavoriteHeart";
 import { MediaImage } from "../../components/media/MediaImage";
 import { MarqueeText } from "../../components/text/MarqueeText";
 import { OfflineBadge } from "../../components/badges/OfflineBadge";
 import type { VideoSeries } from "../data/types";
+import { PosterArtwork } from "./PosterArtwork";
 
 export interface VideoSeriesCardProps {
   series: VideoSeries;
@@ -24,10 +21,17 @@ export interface VideoSeriesCardProps {
 
 export function VideoSeriesCard(props: VideoSeriesCardProps) {
   const [isCardHovered, setIsCardHovered] = createSignal(false);
+  const metadata = () => {
+    const parts = ["series"];
+    const { season_count, episode_count } = props.series;
+    if (season_count != null) parts.push(`${season_count} ${season_count === 1 ? "sn" : "sns"}`);
+    if (episode_count != null) parts.push(`${episode_count} ${episode_count === 1 ? "ep" : "eps"}`);
+    return parts.join(" · ");
+  };
 
   return (
     <div
-      class="bg-[var(--color-bg-primary)] rounded-lg p-4 hover:bg-[var(--color-bg-elevated)] transition-colors cursor-pointer group"
+      class="relative aspect-[2/3] overflow-hidden bg-[var(--color-bg-primary)] rounded-lg hover:bg-[var(--color-bg-elevated)] transition-colors cursor-pointer group"
       classList={{ "opacity-60": props.series.is_offline }}
       onClick={() => props.onClick?.(props.series)}
       onContextMenu={(e) => {
@@ -42,22 +46,20 @@ export function VideoSeriesCard(props: VideoSeriesCardProps) {
       onMouseEnter={() => setIsCardHovered(true)}
       onMouseLeave={() => setIsCardHovered(false)}
     >
-      <div class="relative mb-3 rounded-lg transition-all duration-300 group-hover:rounded-none">
-        <div class="w-full aspect-square bg-[var(--color-bg-elevated)] rounded-lg relative">
-          <div class="absolute inset-0 rounded-lg group-hover:rounded-none overflow-hidden">
-            <MediaImage
-              blobId={props.series.poster_blob_id}
-              remoteBlobId={props.series.poster_blob_id}
-              remoteServerId={props.series.remote_server_id}
-              imageUrl={props.imageUrl}
-              alt={props.series.title}
-              showFallback={true}
-              thumbnailSize={200}
-              domainType="video_series"
-              class="w-full h-full"
-            />
-          </div>
-        </div>
+      <div class="absolute inset-0 bg-[var(--color-bg-elevated)]">
+        <PosterArtwork>
+          <MediaImage
+            blobId={props.series.poster_blob_id}
+            remoteBlobId={props.series.poster_blob_id}
+            remoteServerId={props.series.remote_server_id}
+            imageUrl={props.imageUrl}
+            alt={props.series.title}
+            showFallback={true}
+            objectFit="contain"
+            domainType="video_series"
+            class="w-full h-full"
+          />
+        </PosterArtwork>
         <Show when={props.isFavorite !== undefined}>
           <div
             class="absolute top-2 right-2 z-40 transition-opacity duration-200"
@@ -78,20 +80,26 @@ export function VideoSeriesCard(props: VideoSeriesCardProps) {
           </div>
         </Show>
       </div>
-      <div class="space-y-1 min-w-0">
+      {/* overdraw only the background to avoid subpixel seams at the clipped tile edge. */}
+      <div class="absolute inset-x-0 bottom-0 z-40 before:absolute before:-inset-x-px before:inset-y-0 before:-z-10 before:bg-black/70 before:content-[''] px-2 py-1.5 space-y-0.5 min-w-0">
         <OfflineBadge isOffline={props.series.is_offline} />
         <MarqueeText
           text={props.series.title}
-          class="text-[var(--color-text-primary)] font-medium text-xs group-hover:text-[var(--color-accent-500)] transition-colors"
+          class="text-white font-medium text-xs leading-tight group-hover:text-[var(--color-accent-500)] transition-colors"
           isHovering={isCardHovered}
         />
         <Show when={props.series.description}>
           <MarqueeText
             text={props.series.description!}
-            class="text-xs text-[var(--color-text-secondary)] group-hover:text-[var(--color-text-primary)] transition-colors"
+            class="text-xs leading-tight text-white/75 group-hover:text-white transition-colors"
             isHovering={isCardHovered}
           />
         </Show>
+        <MarqueeText
+          text={metadata()}
+          class="text-xs leading-tight text-white/75 group-hover:text-white transition-colors"
+          isHovering={isCardHovered}
+        />
       </div>
     </div>
   );

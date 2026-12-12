@@ -28,6 +28,7 @@ import {
   addToLoadingSet,
   removeFromLoadingSet,
   updateLoadingProgress,
+  withLoadingProgress,
   isSongOnDiskEphemeral,
 } from "../download";
 import { canSyncSong, syncSongToLocal } from "../sync";
@@ -887,17 +888,19 @@ export async function preCacheNextP2PSongs(
 
   // await first song to ensure immediate next song is ready for playback
   const [firstEntry, ...restEntries] = songsToProcess;
+  const firstSong = firstEntry.song;
 
   try {
-    if (shouldSync && canSyncSong(firstEntry.song)) {
+    if (shouldSync && canSyncSong(firstSong)) {
       // sync mode: download to OPFS + create IDB records
-      addToLoadingSet(firstEntry.sha256);
-      const result = await syncSongToLocal(firstEntry.song, (received, total) => {
-        if (total > 0) {
-          updateLoadingProgress(firstEntry.sha256, received / total);
-        }
-      });
-      removeFromLoadingSet(firstEntry.sha256);
+      const result = await withLoadingProgress(
+        firstEntry.sha256,
+        (onProgress) =>
+          syncSongToLocal(firstSong, (received, total) => {
+            onProgress(total > 0 ? received / total : null);
+          }),
+        { deferUntilProgress: true }
+      );
       if (result.success) {
         debug(
           "blobResolver",
@@ -1047,13 +1050,15 @@ export async function preCacheNextP2PSongs(
   if (syncEntries.length > 0) {
     void (async () => {
       for (const entry of syncEntries) {
-        addToLoadingSet(entry.sha256);
         try {
-          const result = await syncSongToLocal(entry.song, (received, total) => {
-            if (total > 0) {
-              updateLoadingProgress(entry.sha256, received / total);
-            }
-          });
+          const result = await withLoadingProgress(
+            entry.sha256,
+            (onProgress) =>
+              syncSongToLocal(entry.song, (received, total) => {
+                onProgress(total > 0 ? received / total : null);
+              }),
+            { deferUntilProgress: true }
+          );
           if (result.success) {
             if (!result.skipped) {
               void queryClient.invalidateQueries({ queryKey: queryKeys.songs.all() });
@@ -1069,8 +1074,6 @@ export async function preCacheNextP2PSongs(
           }
         } catch (err) {
           warn("blobResolver", `p2p sync threw for ${entry.sha256.slice(0, 8)}:`, err);
-        } finally {
-          removeFromLoadingSet(entry.sha256);
         }
       }
     })();

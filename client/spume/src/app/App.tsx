@@ -92,6 +92,7 @@ import {
 import { togglePlayback } from "../music/services/audio/player";
 import { initLibmpvPreference } from "../music/services/audio/select";
 import { initVideoWindowPreference } from "../music/services/audio/selectVideo";
+import { scanSummary } from "./services/charnel/scanSummary";
 import { installEphemeralReconciler } from "../music/services/audio/ephemeralFetch";
 import { installRelayRateLimitWatcher } from "./services/relayHealthWarnings";
 import { initRemotePlaybackBootstrap } from "../cenotaph/adapters/bootstrap";
@@ -737,31 +738,9 @@ export function App() {
           },
           refetchType: "all",
         });
-        // show toast notification
         {
-          const d = event.data;
-          if (d.message) {
-            // pre-formatted override (e.g. a "repair library" run) -
-            // spume's own generic song/album/artist wording below can't
-            // express image-repair totals, so show it verbatim instead.
-            toast.success(d.message);
-            break;
-          }
-          const parts = [
-            `${d.songs_added} songs`,
-            `${d.albums_added} albums`,
-            `${d.artists_added} artists added`,
-          ];
-          if (d.restored_songs && d.restored_songs > 0) {
-            parts.push(`${d.restored_songs} restored`);
-          }
-          if (d.blobs_deleted && d.blobs_deleted > 0) {
-            parts.push(`${d.blobs_deleted} missing`);
-          }
-          if (d.purged_scan_dirs && d.purged_scan_dirs > 0) {
-            parts.push(`${d.purged_scan_dirs} dirs purged`);
-          }
-          toast.success(`scan complete: ${parts.join(", ")}`);
+          const message = scanSummary(event.data);
+          if (message) toast.success(message);
         }
         break;
 

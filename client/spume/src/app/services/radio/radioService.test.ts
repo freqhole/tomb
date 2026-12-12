@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => {
     updating = false;
     mode = "sequence";
     end = 0;
+    failNextAppend = false;
     buffered: TimeRanges;
     constructor() {
       super();
@@ -20,6 +21,10 @@ const mocks = vi.hoisted(() => {
       };
     }
     appendBuffer(bytes: Uint8Array) {
+      if (this.failNextAppend) {
+        this.failNextAppend = false;
+        throw new DOMException("buffer full", "QuotaExceededError");
+      }
       this.updating = true;
       queueMicrotask(() => {
         this.end += bytes[0];
@@ -57,6 +62,7 @@ const mocks = vi.hoisted(() => {
     timelineDuration: 60,
     remote: null as { remote_id: string } | null,
     analytics: vi.fn(),
+    tuneError: null as Error | null,
   };
 });
 
@@ -72,6 +78,7 @@ vi.mock("../../api/client", () => ({
       meta: (json: string) => void,
       chunk: (seq: number, init: boolean, bytes: Uint8Array) => void
     ) => {
+      if (mocks.tuneError) throw mocks.tuneError;
       mocks.hello = hello;
       mocks.meta = meta;
       mocks.chunk = chunk;
@@ -129,6 +136,8 @@ import {
   radioConnectPhase,
   applyTimelineNowPlaying,
   markTimelinePlaybackStarted,
+  radioStatus,
+  radioError,
 } from "./radioService";
 import { getClientForRemote } from "../../api/client";
 
@@ -190,6 +199,7 @@ beforeEach(() => {
   mocks.timelineDuration = 60;
   mocks.remote = null;
   mocks.analytics.mockClear();
+  mocks.tuneError = null;
   audio = document.createElement("video");
   paused = true;
   Object.defineProperties(audio, {
@@ -214,6 +224,48 @@ afterEach(() => {
 });
 
 describe("radio display follows buffered playback", () => {
+  it("does not retry a failed quota-recovery connection indefinitely", async () => {
+    await tune("song");
+    mocks.tuneError = new Error("broadcaster unavailable");
+    mocks.MediaSourceStub.instances.at(-1)!.source.failNextAppend = true;
+    mocks.chunk!(12, false, new Uint8Array([3]));
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+    expect(radioStatus()).toBe("error");
+    const attempts = mocks.MediaSourceStub.instances.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.MediaSourceStub.instances.length).toBe(attempts);
+  });
+
+  it("retunes once after quota failure and stops if the fresh buffer also fails", async () => {
+    await tune("song");
+    const oldSource = mocks.MediaSourceStub.instances.at(-1)!;
+    oldSource.source.failNextAppend = true;
+    mocks.chunk!(12, false, new Uint8Array([3]));
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+
+    const freshSource = mocks.MediaSourceStub.instances.at(-1)!;
+    expect(freshSource).not.toBe(oldSource);
+    expect(radioStatus()).toBe("connecting");
+    mocks.hello!(JSON.stringify({
+      init_seq: 10,
+      codec: 'audio/mp4; codecs="mp4a.40.2"',
+      now_playing: nowPlaying("first", "song"),
+    }));
+    await chunks(10, 60);
+    expect(radioStatus()).toBe("playing");
+    expect(audio.muted).toBe(false);
+
+    freshSource.source.failNextAppend = true;
+    mocks.chunk!(12, false, new Uint8Array([3]));
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+    expect(mocks.MediaSourceStub.instances.at(-1)).toBe(freshSource);
+    expect(radioStatus()).toBe("error");
+    expect(radioError()).toBe("radio buffer recovery failed; please reconnect");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mocks.MediaSourceStub.instances.at(-1)).toBe(freshSource);
+    expect(paused).toBe(true);
+  });
+
   it("distinguishes station preparation from an init-only stream and playable video data", async () => {
     await tuneIntoRadio("a".repeat(64), { stationId: "station" });
     mocks.hello!(JSON.stringify({

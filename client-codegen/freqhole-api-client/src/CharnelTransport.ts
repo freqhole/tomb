@@ -16,6 +16,7 @@ import type { CloseReason, EventFilter, JobEvent, JobStateSnapshot } from "./cod
 import type { RadioQueueEvent, RadioQueueEventFilter } from "./codegen/schema.js";
 import { JobEventsStreamClosed, RadioQueueEventsStreamClosed } from "./CharnelLocalTransport.js";
 import { bytesToBase64 } from "./base64.js";
+import { charnelLibraryAvailability } from "./libraryAvailability.js";
 
 // tauri invoke function type
 type InvokeFn = (cmd: string, args?: unknown) => Promise<unknown>;
@@ -707,6 +708,10 @@ export class CharnelTransport implements Transport {
 
   subscribeJobEvents(filter?: EventFilter, signal?: AbortSignal): AsyncIterable<JobEvent> {
     return charnelRemoteJobEventsIterable(this.peerAddr, filter, signal);
+  }
+
+  subscribeLibraryAvailability(signal?: AbortSignal): AsyncIterable<string> {
+    return charnelLibraryAvailability(this.peerAddr, signal);
   }
 
   // -----------------------------------------------------------------

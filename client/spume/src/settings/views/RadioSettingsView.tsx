@@ -159,10 +159,17 @@ function StationRow(props: { station: PublicStation }) {
             <span class="text-[10px] uppercase tracking-wide text-emerald-400">default</span>
           </Show>
         </div>
-        <div class="text-xs text-neutral-400 truncate">
-          {props.station.listener_count} listening
-          {props.station.now_playing.title ? ` · ${props.station.now_playing.title}` : ""}
-        </div>
+        <Show when={props.station.listener_count > 0 || props.station.now_playing.title}>
+          <div class="text-xs text-neutral-400 truncate">
+            <Show when={props.station.listener_count > 0}>
+              {props.station.listener_count} listening
+            </Show>
+            <Show when={props.station.now_playing.title}>
+              {props.station.listener_count > 0 ? " · " : ""}
+              {props.station.now_playing.title}
+            </Show>
+          </div>
+        </Show>
       </div>
       <button
         class="text-xs px-2 py-1 rounded border border-neutral-700 hover:border-neutral-500 disabled:opacity-40 disabled:cursor-not-allowed"

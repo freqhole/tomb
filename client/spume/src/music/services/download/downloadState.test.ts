@@ -27,6 +27,7 @@ import {
   resetLoadingState,
   unmarkSongSynced,
   updateLoadingProgress,
+  withLoadingProgress,
 } from "./downloadState";
 import { syncTrackingKey } from "../storage/types";
 
@@ -37,6 +38,44 @@ beforeEach(() => {
 });
 
 describe("addToLoadingSet / isLoading / removeFromLoadingSet", () => {
+  it("keeps local-presence checks quiet but still shows real transfer progress", async () => {
+    await withLoadingProgress(
+      "already local",
+      async () => {
+        expect(isLoading("already local")).toBe(false);
+      },
+      { deferUntilProgress: true }
+    );
+    await withLoadingProgress(
+      "remote download",
+      async (onProgress) => {
+        expect(isLoading("remote download")).toBe(false);
+        onProgress(null);
+        expect(isLoading("remote download")).toBe(true);
+        onProgress(0.5);
+        expect(getLoadingProgress("remote download")).toBe(0.5);
+      },
+      { deferUntilProgress: true }
+    );
+    expect(isLoading("remote download")).toBe(false);
+  });
+
+  it("retains immediate loading by default and cleans up failed deferred transfers", async () => {
+    await withLoadingProgress("playback", async () => {
+      expect(isLoading("playback")).toBe(true);
+    });
+    await expect(
+      withLoadingProgress(
+        "failed",
+        async (onProgress) => {
+          onProgress(null);
+          throw new Error("transfer failed");
+        },
+        { deferUntilProgress: true }
+      )
+    ).rejects.toThrow("transfer failed");
+    expect(isLoading("failed")).toBe(false);
+  });
   it("tracks an id as loading until removed", () => {
     expect(isLoading("song-1")).toBe(false);
     addToLoadingSet("song-1");

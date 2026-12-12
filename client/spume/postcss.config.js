@@ -16,7 +16,8 @@ import tailwindcss from "@tailwindcss/postcss";
 // whack-a-mole than hand-picking individual @csstools/* plugins one
 // newly-discovered function at a time. only applied for the one build
 // that actually needs it (see vite.config.ts's needsLegacySafariTarget).
-const needsLegacySafariTarget = !!process.env.VITE_LEGACY_SAFARI_TARGET;
+const needsLegacySafariTarget =
+  !!process.env.VITE_CHARNEL_MODE && process.env.VITE_LEGACY_SAFARI_TARGET === "true";
 
 // tailwind's neutral palette uses "none" for oklch()'s hue component on
 // pure grays (oklch(97% 0 none) - hue is meaningless at zero chroma).

@@ -37,6 +37,7 @@ interface RadioHistoryListProps {
    *  history across every station, where there's no single remote to use. */
   remoteRef?: RemoteRef;
   remoteId?: string;
+  awaitingRequest?: boolean;
 }
 
 export function RadioHistoryList(props: RadioHistoryListProps) {
@@ -368,7 +369,9 @@ export function RadioHistoryList(props: RadioHistoryListProps) {
         fallback={
           <div class="text-sm text-neutral-500 px-1 py-4">
             <Show when={!loading()} fallback={<span>loading…</span>}>
-              no history yet — tune into a station to start tracking what plays.
+              {props.awaitingRequest
+                ? "no history yet — find a song or video and add it to this request station, then listen to track what plays."
+                : "no history yet — tune into a station to start tracking what plays."}
             </Show>
           </div>
         }

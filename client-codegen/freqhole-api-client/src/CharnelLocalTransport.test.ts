@@ -1,15 +1,24 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CharnelLocalTransport } from "./CharnelLocalTransport.js";
 import { createUploadMethods } from "./domains/upload.js";
+import { charnelLibraryAvailability } from "./libraryAvailability.js";
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  channels: [] as Array<{ onmessage: (frame: unknown) => void }>,
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: mocks.invoke,
   convertFileSrc: vi.fn(),
+  Channel: class {
+    onmessage = (_frame: unknown) => {};
+    constructor() { mocks.channels.push(this); }
+  },
 }));
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.channels.length = 0;
   mocks.invoke.mockImplementation(async (command: string) => {
     if (command === "p2p_import_begin") return "upload";
     if (command === "local_import_finish") return "/tmp/video.mp4";
@@ -55,4 +64,30 @@ describe("Charnel local video upload", () => {
       filePath: "/tmp/video.mp4",
     });
   });
+});
+
+describe("Charnel library availability channels", () => {
+  for (const targetPeer of [undefined, "remote-peer"]) {
+    it(`hydrates and cleans up the ${targetPeer ? "remote" : "local"} channel`, async () => {
+      mocks.invoke.mockImplementation(async (command: string) => {
+        if (command === "library_availability_subscribe") {
+          mocks.channels[0].onmessage({ kind: "revision", revision: "initial" });
+          mocks.channels[0].onmessage({ kind: "revision", revision: "latest" });
+          return "session";
+        }
+      });
+      const controller = new AbortController();
+      const stream = charnelLibraryAvailability(targetPeer, controller.signal);
+      expect((await stream.next()).value).toBe("latest");
+      controller.abort();
+      expect((await stream.next()).done).toBe(true);
+      expect(mocks.invoke).toHaveBeenCalledWith("library_availability_subscribe", {
+        targetPeer,
+        events: expect.anything(),
+      });
+      expect(mocks.invoke).toHaveBeenLastCalledWith("library_availability_unsubscribe", {
+        sessionId: "session",
+      });
+    });
+  }
 });

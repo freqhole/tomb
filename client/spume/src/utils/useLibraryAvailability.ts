@@ -1,7 +1,11 @@
-import { createQuery, useQueryClient } from "@tanstack/solid-query";
-import { createEffect, createMemo } from "solid-js";
-import { ZodError } from "zod";
-import { getClientForRemote } from "../app/api/client";
+import { createQuery, useQueryClient, type QueryClient } from "@tanstack/solid-query";
+import { createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import {
+  getClientForRemote,
+  subscribeLibraryAvailabilityRevisions,
+  type ApiClient,
+  type RemoteLike,
+} from "../app/api/client";
 import { getCurrentRemote } from "../music/data/currentState";
 import { error } from "./logger";
 import { refreshQueuedAvailability } from "../music/services/queue/refreshAvailability";
@@ -14,58 +18,118 @@ const MEDIA_QUERY_ROOTS = new Set([
   "offline-media-summary",
 ]);
 
-function unsupported(cause: unknown): boolean {
-  return cause instanceof ZodError &&
-    cause.issues.some((issue) => issue.path.includes("route_not_found"));
+interface Subscription {
+  references: number;
+  revision: Accessor<string | undefined>;
+  release: () => void;
+}
+const subscriptions = new WeakMap<QueryClient, Map<string, Subscription>>();
+
+function acquire(cache: QueryClient, remote: RemoteLike & { remote_id: string }): Subscription {
+  let remotes = subscriptions.get(cache);
+  if (!remotes) subscriptions.set(cache, remotes = new Map());
+  const existing = remotes.get(remote.remote_id);
+  if (existing) {
+    existing.references++;
+    return existing;
+  }
+  const [revision, setRevision] = createSignal(
+    cache.getQueryData<string>(["library-availability-revision", remote.remote_id]),
+  );
+  const controller = new AbortController();
+  let streaming = false;
+  let observedAt = -Infinity;
+
+  const apply = (next: string, requestedAt: number) => {
+    if (controller.signal.aborted || requestedAt <= observedAt) return;
+    observedAt = requestedAt;
+    if (revision() === next) return;
+    setRevision(next);
+    cache.setQueryData(["library-availability-revision", remote.remote_id], next);
+    void cache.invalidateQueries({
+      predicate: (query) => {
+        const root = query.queryKey[0];
+        if (typeof root !== "string" || !MEDIA_QUERY_ROOTS.has(root)) return false;
+        if (query.queryKey.includes(remote.remote_id)) return true;
+        // these legacy detail keys don't carry a source; scoped list keys do.
+        return getCurrentRemote()?.remote_id === remote.remote_id &&
+          (root === "artist" ||
+            (root === "album" && query.queryKey.length === 2) ||
+            (root === "playlists" && query.queryKey[2] === "songs"));
+      },
+    }).catch((cause) => error("availability", "failed to refresh library queries", cause));
+  };
+
+  const start = async (target: RemoteLike) => {
+    if (streaming || controller.signal.aborted) return;
+    streaming = true;
+    const requestedAt = performance.now();
+    try {
+      const client: ApiClient = await getClientForRemote(target);
+      if (controller.signal.aborted) return;
+      const subscribe = client.transport.subscribeLibraryAvailability;
+      if (!subscribe) return;
+      let initial = true;
+      for await (const next of subscribe.call(client.transport, controller.signal)) {
+        apply(next, initial ? requestedAt : performance.now());
+        initial = false;
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        error("availability", "availability subscription stopped; next request will catch up", cause);
+    } finally {
+      streaming = false;
+    }
+  };
+  const unsubscribe = subscribeLibraryAvailabilityRevisions(
+    remote.remote_id,
+    (next, requestedAt, target) => {
+      apply(next, requestedAt);
+      // reconnect on ordinary traffic, not an idle retry/polling timer.
+      void start(target);
+    },
+  );
+  const entry: Subscription = {
+    references: 1,
+    revision,
+    release: () => {
+      if (--entry.references !== 0) return;
+      controller.abort();
+      unsubscribe();
+      remotes.delete(remote.remote_id);
+    },
+  };
+  remotes.set(remote.remote_id, entry);
+  void start(remote);
+  return entry;
 }
 
 export function useLibraryAvailability(
-  remote: () => Parameters<typeof getClientForRemote>[0] | undefined = () =>
-    getCurrentRemote() ?? undefined
+  remote: () => RemoteLike | undefined = () => getCurrentRemote() ?? undefined,
 ) {
-  const client = useQueryClient();
-  const revision = createQuery<string>(() => ({
-    queryKey: ["library-availability-revision", remote()?.remote_id],
-    enabled: !!remote(),
-    staleTime: 5_000,
-    refetchInterval: (query) => unsupported(query.state.error) ? false : 5_000,
-    retry: (count, cause) => count < 1 && !unsupported(cause),
-    queryFn: async () => {
-      const target = remote();
-      if (!target) throw new Error("library availability requires a remote");
-      const api = await getClientForRemote(target);
-      const response = await api.music.libraryAvailabilityRevision();
-      if (!response.success) throw response.error;
-      const key = ["library-availability-revision", target.remote_id];
-      if (client.getQueryData(key) !== response.data.revision) {
-        await client.invalidateQueries({
-          predicate: (query) => {
-            const root = query.queryKey[0];
-            if (typeof root !== "string" || !MEDIA_QUERY_ROOTS.has(root)) return false;
-            // some detail/playlist keys predate source scoping. refresh those
-            // too when the active library changes, without flushing other data.
-            return query.queryKey.includes(target.remote_id) ||
-              getCurrentRemote()?.remote_id === target.remote_id;
-          },
-        });
-      }
-      return response.data.revision;
-    },
-  }));
+  const cache = useQueryClient();
+  const [subscription, setSubscription] = createSignal<Subscription>();
+  createEffect(() => {
+    const target = remote();
+    setSubscription(undefined);
+    if (!target?.remote_id) return;
+    const entry = acquire(cache, { ...target, remote_id: target.remote_id });
+    setSubscription(entry);
+    onCleanup(entry.release);
+  });
   const queueKey = createMemo(() => JSON.stringify(
     (appState()?.queue ?? []).flatMap((item) => {
       const media = item.kind === "song" ? item.song : item.video;
       return media.source_type === "remote" && media.remote_server_id === remote()?.remote_id
         ? [[item.kind, media.id, media.queue_entry_id]]
         : [];
-    })
+    }),
   ));
   const queue = createQuery<boolean>(() => ({
-    queryKey: ["queue-availability", remote()?.remote_id, revision.data, queueKey()],
-    enabled: !!remote() && revision.isSuccess && queueKey() !== "[]",
-    staleTime: 5_000,
+    queryKey: ["queue-availability", remote()?.remote_id, subscription()?.revision(), queueKey()],
+    enabled: !!remote()?.remote_id && queueKey() !== "[]",
+    staleTime: Infinity,
     retry: 1,
-    refetchInterval: (query) => query.state.error ? 5_000 : false,
     queryFn: async ({ signal }) => {
       const target = remote();
       if (!target) throw new Error("queue availability requires a remote");
@@ -74,8 +138,6 @@ export function useLibraryAvailability(
     },
   }));
   createEffect(() => {
-    if (revision.error)
-      error("availability", "failed to refresh library availability", revision.error);
     if (queue.error)
       error("availability", "failed to refresh queued media availability", queue.error);
   });

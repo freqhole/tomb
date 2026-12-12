@@ -360,7 +360,10 @@ export function MusicBrainzTrackComparison(props: MusicBrainzTrackComparisonProp
                   "bg-red-500/10": !hasBoth(),
                 }}
               >
-                <span class="text-[var(--color-text-tertiary)] w-8 text-right flex-shrink-0">
+                <span
+                  class="text-[var(--color-text-tertiary)] w-8 text-right flex-shrink-0 truncate"
+                  title={`${(props.release.media?.length || 0) > 1 ? `${match.discNumber}.` : ""}${match.trackNumber}`}
+                >
                   <Show when={(props.release.media?.length || 0) > 1}>
                     <span class="text-[var(--color-text-tertiary)] opacity-50">
                       {match.discNumber}.

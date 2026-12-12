@@ -69,6 +69,9 @@ export interface BlobFetchOptions {
  * transport interface - implemented by HttpTransport, AppTransport, WasmTransport
  */
 export interface Transport {
+  /** real push only; HTTP clients catch up through ordinary response revisions. */
+  subscribeLibraryAvailability?(signal?: AbortSignal): AsyncIterable<string>;
+
   /**
    * make an API request
    * @param method - HTTP method (GET, POST, etc)

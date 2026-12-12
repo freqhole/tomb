@@ -4,6 +4,7 @@ import { getEntityTags } from "./entityTags";
 import type { PaginatedVideos, VideoQueryParams, VideoSummary } from "../../../data/types";
 import type { ImageMetadata } from "../../../../music/services/storage/types";
 import { debug } from "../../../../utils/logger";
+import { videoCollectionKey } from "../../../utils/browseItems";
 
 // local-only bookkeeping fields kept on the stored row but not part of
 // the server-derived VideoSummary shape. `images` is overridden from
@@ -127,6 +128,7 @@ export async function getLocalVideos(params?: VideoQueryParams): Promise<Paginat
   const db = await getVideoDB();
   let items = (await db.getAll(STORE_VIDEOS)) as VideoSummary[];
   items = items.map((video) => ({ ...video, is_offline: false }));
+  items = items.filter((video) => video.deleted_at == null);
 
   if (params?.search) {
     const searchLower = params.search.toLowerCase();
@@ -252,8 +254,18 @@ export async function getLocalVideos(params?: VideoQueryParams): Promise<Paginat
     const aSeason = a.season_id ? (seasonNumberById.get(a.season_id) ?? 0) : 0;
     const bSeason = b.season_id ? (seasonNumberById.get(b.season_id) ?? 0) : 0;
     if (aSeason !== bSeason) return aSeason - bSeason;
-    return (a.episode_number ?? 0) - (b.episode_number ?? 0);
+    return (a.episode_number ?? 0) - (b.episode_number ?? 0) || a.id.localeCompare(b.id);
   });
+
+  if (params?.group_collections) {
+    const seen = new Set<string>();
+    items = items.filter((video) => {
+      const key = videoCollectionKey(video);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
 
   const total_count = items.length;
   const paged = items.slice(offset, offset + limit);

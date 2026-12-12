@@ -40,6 +40,8 @@ describe("music library write invalidation", () => {
       queryKeys.albums.songs("album", "local"),
       queryKeys.artists.albums("artist"),
       ["library-albums", "local"],
+      ["known-offline-media", "local", "songs"],
+      ["offline-media-summary", "local"],
     ];
     const queryFn = vi.fn().mockResolvedValue("before deletion");
     try {

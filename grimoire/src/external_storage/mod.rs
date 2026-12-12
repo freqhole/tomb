@@ -12,6 +12,7 @@
 //! errors, never an empty device list.
 
 pub mod availability;
+pub mod availability_events;
 pub mod events;
 pub mod file_ops;
 pub mod inventory;

@@ -1,6 +1,7 @@
 // storybook story for MediaThumbnail component
 import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { expect } from "storybook/test";
 import { MediaThumbnail } from "../src/components/media/MediaThumbnail";
 
 const meta = {
@@ -99,6 +100,19 @@ export const VeryHighIndexNumber: Story = {
     thumbnailUrl: "https://picsum.photos/seed/album6/200/200",
     hideIndex: false,
     size: 48,
+  },
+};
+
+export const LongTrackNumber: Story = {
+  args: { indexText: "123456789-123456789", size: 40, showPlayIcon: false },
+  play: async ({ canvasElement }) => {
+    const thumbnail = canvasElement.querySelector<HTMLElement>("[data-thumbnail]")!;
+    const label = [...thumbnail.querySelectorAll("span")].find((span) =>
+      span.textContent?.includes("123456789-123456789")
+    )!;
+    expect(label.getBoundingClientRect().width).toBeLessThanOrEqual(thumbnail.clientWidth);
+    expect(label.getBoundingClientRect().height).toBe(parseFloat(getComputedStyle(label).lineHeight));
+    expect(label.scrollWidth).toBeGreaterThan(label.clientWidth);
   },
 };
 

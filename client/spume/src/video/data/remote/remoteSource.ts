@@ -100,6 +100,7 @@ export class RemoteVideoDataSource implements VideoDataSource {
       filters.content_types = params.content_types;
     }
     return {
+      group_collections: params?.group_collections ?? false,
       params: {
         q: params?.search ?? null,
         search_fields: null,
@@ -165,7 +166,10 @@ export class RemoteVideoDataSource implements VideoDataSource {
     const result = await client.video.queryVideoSeries({
       q: params?.search ?? null,
       search_fields: null,
-      filters: { hide_offline: params?.hide_offline ?? false, offline_only: params?.offline_only ?? false },
+      filters: {
+        hide_offline: params?.hide_offline ?? false,
+        offline_only: params?.offline_only ?? false,
+      },
       sort_by: null,
       sort_direction: null,
       limit: params?.limit ?? null,

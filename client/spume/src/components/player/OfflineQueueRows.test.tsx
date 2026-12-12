@@ -2,11 +2,13 @@
 
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QueueSongRow } from "./QueueSongRow";
 import { VideoQueueRow } from "./VideoQueueRow";
 import { SongRow } from "../songs/SongRow";
 import type { Song } from "../../music/services/storage/types";
+import { isSongSyncedLocally } from "../../music/services/download";
+import { isVideoSyncedLocally } from "../../video/services/syncState";
 
 vi.mock("../../app/services/charnel", () => ({ isCharnelMode: () => false }));
 vi.mock("../../utils/isMobile", () => ({ isMobile: () => false }));
@@ -26,7 +28,7 @@ vi.mock("../../music/services/cache/blobCache", () => ({
 }));
 vi.mock("../../music/services/download", () => ({
   isSongOnDiskEphemeral: () => false,
-  isSongSyncedLocally: () => false,
+  isSongSyncedLocally: vi.fn(() => false),
   getLoadingProgress: () => undefined,
 }));
 vi.mock("../../music/services/storage/audioAccess", () => ({
@@ -46,7 +48,7 @@ vi.mock("../../video/queries/series", () => ({
   useVideoSeasonsQuery: () => ({ data: [] }),
 }));
 vi.mock("../forms/VideoSeasonAutocomplete", () => ({ formatSeasonLabel: vi.fn() }));
-vi.mock("../../video/services/syncState", () => ({ isVideoSyncedLocally: () => false }));
+vi.mock("../../video/services/syncState", () => ({ isVideoSyncedLocally: vi.fn(() => false) }));
 
 const song: Song = {
   id: "song",
@@ -84,12 +86,125 @@ const song: Song = {
 
 let dispose: (() => void) | undefined;
 let host: HTMLDivElement | undefined;
+beforeEach(() => vi.clearAllMocks());
 afterEach(() => {
   dispose?.();
   host?.remove();
 });
 
 describe("offline row feedback", () => {
+  it.each(["song", "video"])("%s reserves HTML dragging for mouse interaction", (kind) => {
+    const props = {
+      index: 0,
+      isCurrentlyPlaying: false,
+      isUpNext: false,
+      isDragging: false,
+      isDropTarget: false,
+      top: 0,
+      progress: 0,
+      onClick: vi.fn(),
+      onDoubleClick: vi.fn(),
+      onRemove: vi.fn(),
+      onDragStart: vi.fn(),
+      onDragOver: vi.fn(),
+      onDragLeave: vi.fn(),
+      onDragEnd: vi.fn(),
+      onDrop: vi.fn(),
+      onPointerDown: vi.fn(),
+    };
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    dispose = render(
+      () =>
+        kind === "song" ? (
+          <QueueSongRow {...props} song={song} />
+        ) : (
+          <VideoQueueRow
+            {...props}
+            video={{
+              id: "video",
+              title: "video",
+              content_type: "movie",
+              media_blob_id: "blob",
+              created_at: 0,
+              updated_at: 0,
+              source_type: "remote",
+              is_offline: false,
+            }}
+          />
+        ),
+      host
+    );
+    const row = host.querySelector<HTMLDivElement>("[draggable]")!;
+    expect(row.draggable).toBe(true);
+    for (const pointerType of ["touch", "mouse"]) {
+      const event = new MouseEvent("pointerdown", { bubbles: true, button: 0 });
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      row.dispatchEvent(event);
+      expect(row.draggable).toBe(pointerType === "mouse");
+    }
+  });
+
+  it.each(["song", "video"])(
+    "%s keeps its availability underline while already-local media is checked",
+    (kind) => {
+      const [synced, setSynced] = createSignal(false);
+      vi.mocked(isSongSyncedLocally).mockImplementation(synced);
+      vi.mocked(isVideoSyncedLocally).mockImplementation(synced);
+      const props = {
+        index: 0,
+        isCurrentlyPlaying: false,
+        isUpNext: false,
+        isDragging: false,
+        isDropTarget: false,
+        top: 0,
+        progress: 0,
+        loadingIds: new Set(["song", "video"]),
+        onClick: vi.fn(),
+        onDoubleClick: vi.fn(),
+        onRemove: vi.fn(),
+        onDragStart: vi.fn(),
+        onDragOver: vi.fn(),
+        onDragLeave: vi.fn(),
+        onDragEnd: vi.fn(),
+        onDrop: vi.fn(),
+        onPointerDown: vi.fn(),
+      };
+      host = document.createElement("div");
+      document.body.appendChild(host);
+      dispose = render(
+        () =>
+          kind === "song" ? (
+            <QueueSongRow {...props} song={{ ...song, sha256: "song" }} />
+          ) : (
+            <VideoQueueRow
+              {...props}
+              video={{
+                id: "video",
+                title: "video",
+                content_type: "movie",
+                media_blob_id: "blob",
+                created_at: 0,
+                updated_at: 0,
+                source_type: "remote",
+                is_offline: false,
+              }}
+            />
+          ),
+        host
+      );
+      const duration = host.querySelector<HTMLSpanElement>("span.tabular-nums")!;
+      expect(duration.style.animation).toContain("pulse-text");
+      expect(host.querySelector('[class*="h-0.5"]')).not.toBeNull();
+      setSynced(true);
+      expect(duration.style.animation).toBe("");
+      expect(duration.style.textDecoration).toBe("underline");
+      expect(host.querySelector('[class*="h-0.5"]')).toBeNull();
+      setSynced(false);
+      expect(duration.style.animation).toContain("pulse-text");
+    }
+  );
+
   it.each(["song", "video"])(
     "%s queue badges update without changing removal, drag or manual-play callbacks",
     (kind) => {

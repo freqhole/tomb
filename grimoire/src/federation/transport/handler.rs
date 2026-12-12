@@ -329,8 +329,8 @@ async fn handle_stream(
                 offal_dispatch(&path, &caller, json_body, to_offal_method(&method)).await;
 
             // convert GrimoireResponse to HTTP-like response
-            let (status, response_body) = if response.success {
-                (200u16, serde_json::to_string(&response).unwrap_or_default())
+            let status = if response.success {
+                200u16
             } else {
                 // map error types to status codes
                 let status = if response.errors.iter().any(|e| e.error_type == "forbidden") {
@@ -350,8 +350,13 @@ async fn handle_stream(
                 } else {
                     500
                 };
-                (status, serde_json::to_string(&response).unwrap_or_default())
+                status
             };
+            let json = crate::offal::response_json(&response, !is_public)
+                .await
+                .map_err(|error| format!("could not prepare API response: {error}"))?;
+            let response_body = serde_json::to_string(&json)
+                .map_err(|error| format!("could not serialize API response: {error}"))?;
 
             let resp = PeerMessage::ApiResponse {
                 id,

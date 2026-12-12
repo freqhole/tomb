@@ -24,8 +24,8 @@ pub use admin_protocol::{AdminMessage, ADMIN_ALPN};
 pub use connection::{ApiResponse, BlobStreamInfo, EnsureBlobOutcome, PeerConnection};
 pub use endpoint::{active_outgoing_transfers, ActiveOutgoingTransfer, FederationEndpoint};
 pub use events_client::{
-    snapshot_events_remote, subscribe_events_remote, subscribe_radio_queue_events_remote,
-    EventsRemoteStream,
+    snapshot_events_remote, subscribe_events_remote, subscribe_library_availability_remote,
+    subscribe_radio_queue_events_remote, EventsRemoteStream,
 };
 pub use events_protocol::{EventsClientMsg, EventsProtocol, EventsServerMsg, EVENTS_ALPN};
 pub use freqhole_protocol::FreqholeProtocol;

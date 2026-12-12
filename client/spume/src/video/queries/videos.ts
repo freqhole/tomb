@@ -10,10 +10,12 @@ import { getVideoDataSource } from "../data";
 import type { VideoQueryParams } from "../data/types";
 import type { TagFilter } from "../../components/forms/TagFilterPicker";
 import { videoQueryKeys } from "./queryKeys";
+import { invalidateOfflineMediaQueries } from "../../music/queries/cacheUpdates";
 import { getCurrentRemote } from "../../music/data";
 import { getClientForRemote } from "../../app/api/client";
 
 interface UseVideosQueryOptions {
+  groupCollections?: () => boolean;
   hideOffline?: () => boolean;
   search?: () => string | undefined;
   tagFilters?: () => TagFilter[];
@@ -32,15 +34,19 @@ export function useVideosQuery(options?: UseVideosQueryOptions) {
   const contentTypes = options?.contentTypes;
 
   return createInfiniteQuery(() => ({
-    queryKey: [...videoQueryKeys.videos.list(
-      search?.(),
-      tagFilters?.(),
-      sortField(),
-      sortDirection(),
-      undefined,
-      undefined,
-      contentTypes?.()
-    ), options?.hideOffline?.() ?? false],
+    queryKey: [
+      ...videoQueryKeys.videos.list(
+        search?.(),
+        tagFilters?.(),
+        sortField(),
+        sortDirection(),
+        undefined,
+        undefined,
+        contentTypes?.()
+      ),
+      options?.hideOffline?.() ?? false,
+      options?.groupCollections?.() ?? false,
+    ],
     queryFn: async ({ pageParam }: { pageParam: number }) => {
       const dataSource = getVideoDataSource();
       const currentTagFilters = tagFilters?.();
@@ -48,6 +54,7 @@ export function useVideosQuery(options?: UseVideosQueryOptions) {
       const excludeTags = currentTagFilters?.filter((f) => f.mode === "exclude").map((f) => f.tag);
       const currentContentTypes = contentTypes?.();
       return dataSource.getVideos({
+        group_collections: options?.groupCollections?.() ?? false,
         hide_offline: options?.hideOffline?.(),
         offset: pageParam,
         limit: pageSize,
@@ -202,10 +209,12 @@ export function useUpdateVideoMutation() {
       await dataSource.updateVideo(params);
     },
     onSuccess: (_result, params) => {
+      queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.all(), refetchType: "all" });
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.videos.all() });
       queryClient.invalidateQueries({
         queryKey: videoQueryKeys.videos.detail(params.video_id),
       });
+      return invalidateOfflineMediaQueries(queryClient, videoQueryKeys.videos.all()[1]);
     },
   }));
 }
@@ -222,7 +231,9 @@ export function useDeleteVideoMutation() {
       await dataSource.deleteVideo(videoId);
     },
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.all(), refetchType: "all" });
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.videos.all() });
+      return invalidateOfflineMediaQueries(queryClient, videoQueryKeys.videos.all()[1]);
     },
   }));
 }

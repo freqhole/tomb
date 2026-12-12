@@ -9,6 +9,7 @@ import {
 import { getVideoDataSource } from "../data";
 import type { VideoSeason, VideoSeries, VideoSummary } from "../data/types";
 import { videoQueryKeys } from "./queryKeys";
+import { invalidateOfflineMediaQueries } from "../../music/queries/cacheUpdates";
 import type { CurrentRemoteInfo } from "../../music/data/currentState";
 
 interface UseVideoSeriesListQueryOptions {
@@ -163,6 +164,7 @@ export function useCreateVideoSeasonMutation() {
       return dataSource.createVideoSeason(params);
     },
     onSuccess: (_result, params) => {
+      queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.all(), refetchType: "all" });
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.seasons(params.series_id) });
     },
   }));
@@ -225,6 +227,7 @@ export function useMergeVideoSeasonMutation() {
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.seasons(params.series_id) });
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.detail(params.series_id) });
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.videos.all() });
+      queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.all(), refetchType: "all" });
     },
   }));
 }
@@ -270,6 +273,7 @@ export function useDeleteVideoSeriesMutation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.series.all() });
       queryClient.invalidateQueries({ queryKey: videoQueryKeys.videos.all() });
+      return invalidateOfflineMediaQueries(queryClient, videoQueryKeys.videos.all()[1]);
     },
   }));
 }

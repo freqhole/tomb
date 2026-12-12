@@ -2538,7 +2538,7 @@ export function AppLayout(props: AppLayoutProps) {
                       it so the badge has more room for the connect-phase
                       text above instead (was previously "N listening" even
                       mid-tune, which just reads as noise). */}
-                    <Show when={radioStatus() !== "connecting"}>
+                    <Show when={radioStatus() !== "connecting" && radioListenerCount() > 0}>
                       <span class="opacity-70 normal-case font-medium tabular-nums">
                         {radioListenerCount()} listening
                       </span>

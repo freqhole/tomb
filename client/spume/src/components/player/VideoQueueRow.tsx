@@ -48,16 +48,23 @@ export interface VideoQueueRowProps {
   onDragEnd: () => void;
   onDrop: () => void;
   onPointerDown: (e: PointerEvent) => void;
+  onTouchStart?: (e: TouchEvent) => void;
 }
 
 export function VideoQueueRow(props: VideoQueueRowProps) {
   const [isRowHovered, setIsRowHovered] = createSignal(false);
+  const [touchPointer, setTouchPointer] = createSignal(false);
 
   // accessors, not values: these must stay callable so the style attribute
   // that reads them re-runs as download progress ticks in.
   const loadingProgress = () => getLoadingProgress(props.video.id);
   const hasLoadingProgress = () => typeof loadingProgress() === "number";
   const loadingPercent = () => Math.min((loadingProgress() as number) * 100, 100);
+  const availableOffline = () =>
+    props.video.source_type === "local" ||
+    isVideoSyncedLocally(props.video.id) ||
+    isRemoteBlobCachedReactive(props.video.remote_server_id, props.video.media_blob_id);
+  const isDownloading = () => props.loadingIds?.has(props.video.id) && !availableOffline();
   const localPosterUrl = useLocalVideoPosterUrl(() =>
     props.video.source_type === "local" ? props.video.poster_opfs_path : null
   );
@@ -137,7 +144,7 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
 
   return (
     <div
-      draggable={!isCharnelMode()}
+      draggable={!isCharnelMode() && !touchPointer()}
       class={`absolute top-0 left-0 w-full flex items-center py-2 pl-2 group overflow-hidden cursor-move transition-all duration-200 ${
         props.isDropTarget
           ? "bg-[var(--color-accent-500)]/20 border-t-2 border-[var(--color-accent-500)] scale-[1.02]"
@@ -149,7 +156,11 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
                 ? "rounded-lg"
                 : "hover:bg-[var(--color-accent-500)]/10 rounded-lg"
       }`}
-      style={{ transform: `translateY(${props.top}px)` }}
+      style={{
+        transform: `translateY(${props.top}px)`,
+        "-webkit-touch-callout": touchPointer() ? "none" : undefined,
+        "user-select": touchPointer() ? "none" : undefined,
+      }}
       onMouseEnter={() => setIsRowHovered(true)}
       onMouseLeave={() => setIsRowHovered(false)}
       onDragStart={props.onDragStart}
@@ -157,7 +168,14 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
       onDragLeave={props.onDragLeave}
       onDragEnd={props.onDragEnd}
       onDrop={props.onDrop}
-      onPointerDown={props.onPointerDown}
+      onPointerDown={(e) => {
+        setTouchPointer(e.pointerType === "touch");
+        props.onPointerDown(e);
+      }}
+      onTouchStart={(e) => {
+        setTouchPointer(true);
+        props.onTouchStart?.(e);
+      }}
       {...tapOrDblClick(
         () => props.onClick(),
         () => props.onDoubleClick()
@@ -250,6 +268,7 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
         cornerBadgeIcon="video"
         hideCornerBadge={isRowHovered()}
         size={48}
+        aspectRatio="poster"
         class="mr-3 relative z-10"
       />
 
@@ -283,36 +302,9 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
           <span
             class="text-xs text-shadow-glow px-1 tabular-nums text-center min-w-[2.5rem]"
             style={{
-              color: (() => {
-                const isLoading = props.loadingIds?.has(props.video.id);
-                if (isLoading) return undefined;
-                return "var(--color-text-secondary)";
-              })(),
-              animation: props.loadingIds?.has(props.video.id)
-                ? "pulse-text 4s ease-in-out infinite"
-                : undefined,
-              "text-decoration": (() => {
-                const isLoading = props.loadingIds?.has(props.video.id);
-                if (isLoading) return undefined;
-
-                // local (opfs-backed) videos are always available offline
-                if (props.video.source_type === "local") return "underline";
-
-                // a remote video may have since been synced to local
-                // storage (syncVideoToLocal.ts) without this queue item's
-                // own source_type snapshot being updated
-                if (isVideoSyncedLocally(props.video.id)) return "underline";
-
-                // for remote videos, underline once the resolved playback
-                // blob is cached (approximated via media_blob_id - the
-                // actual played blob may differ if a rendition was
-                // selected, a known/accepted approximation)
-                const isCached = isRemoteBlobCachedReactive(
-                  props.video.remote_server_id,
-                  props.video.media_blob_id
-                );
-                return isCached ? "underline" : undefined;
-              })(),
+              color: isDownloading() ? undefined : "var(--color-text-secondary)",
+              animation: isDownloading() ? "pulse-text 4s ease-in-out infinite" : undefined,
+              "text-decoration": availableOffline() ? "underline" : undefined,
             }}
           >
             {formatDuration(props.video.duration_seconds ?? undefined)}
@@ -322,7 +314,7 @@ export function VideoQueueRow(props: VideoQueueRowProps) {
               dynamic style attribute into an effect, whereas computing it in a
               wrapper that returns jsx bakes in a static string that never
               updates (Show only re-runs its children when `when` toggles). */}
-          <Show when={props.loadingIds?.has(props.video.id)}>
+          <Show when={isDownloading()}>
             <div
               class="w-full h-0.5 overflow-hidden rounded-full"
               style={{ "margin-top": "-2px", background: "rgba(168, 85, 247, 0.2)" }}

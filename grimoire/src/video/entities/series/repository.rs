@@ -32,6 +32,8 @@ pub async fn create_video_series(req: CreateVideoSeriesRequest) -> GrimoireRespo
             EXISTS (SELECT 1 FROM library_offline_series_view o
                     WHERE o.entity_type = 'video_series' AND o.entity_id = video_seriez.id) as "is_offline!: bool",
             title as "title!",
+            (SELECT COUNT(*) FROM video_seasonz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "season_count?: i64",
+            (SELECT COUNT(*) FROM videoz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "episode_count?: i64",
             description,
             poster_blob_id,
             created_at as "created_at!",
@@ -82,6 +84,8 @@ pub async fn find_video_series_by_title(title: &str) -> GrimoireResponse<Option<
             EXISTS (SELECT 1 FROM library_offline_series_view o
                     WHERE o.entity_type = 'video_series' AND o.entity_id = video_seriez.id) as "is_offline!: bool",
             title as "title!",
+            (SELECT COUNT(*) FROM video_seasonz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "season_count?: i64",
+            (SELECT COUNT(*) FROM videoz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "episode_count?: i64",
             description,
             poster_blob_id,
             created_at as "created_at!",
@@ -161,6 +165,8 @@ pub async fn get_video_series(id: &str) -> GrimoireResponse<VideoSeries> {
             EXISTS (SELECT 1 FROM library_offline_series_view o
                     WHERE o.entity_type = 'video_series' AND o.entity_id = video_seriez.id) as "is_offline!: bool",
             title as "title!",
+            (SELECT COUNT(*) FROM video_seasonz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "season_count?: i64",
+            (SELECT COUNT(*) FROM videoz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "episode_count?: i64",
             description,
             poster_blob_id,
             created_at as "created_at!",
@@ -218,6 +224,8 @@ pub async fn list_video_seriez(
             EXISTS (SELECT 1 FROM library_offline_series_view o
                     WHERE o.entity_type = 'video_series' AND o.entity_id = video_seriez.id) as "is_offline!: bool",
             title as "title!",
+            (SELECT COUNT(*) FROM video_seasonz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "season_count?: i64",
+            (SELECT COUNT(*) FROM videoz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "episode_count?: i64",
             description,
             poster_blob_id,
             created_at as "created_at!",
@@ -274,6 +282,8 @@ pub async fn update_video_series(req: UpdateVideoSeriesRequest) -> GrimoireRespo
                 EXISTS (SELECT 1 FROM library_offline_series_view o
                         WHERE o.entity_type = 'video_series' AND o.entity_id = video_seriez.id) as "is_offline!: bool",
                 title as "title!",
+                (SELECT COUNT(*) FROM video_seasonz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "season_count?: i64",
+                (SELECT COUNT(*) FROM videoz WHERE series_id = video_seriez.id AND deleted_at IS NULL) as "episode_count?: i64",
                 description,
                 poster_blob_id,
                 created_at as "created_at!",

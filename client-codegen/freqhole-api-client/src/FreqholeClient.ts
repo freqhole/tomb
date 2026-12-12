@@ -36,7 +36,10 @@ export class FreqholeClient {
   public readonly upload: ReturnType<typeof createUploadMethods>;
   public readonly video: ReturnType<typeof createVideoMethods>;
 
-  constructor(public readonly transport: Transport) {
+  constructor(
+    public readonly transport: Transport,
+    private readonly onLibraryAvailabilityRevision?: (revision: string, requestedAt: number) => void,
+  ) {
     const call = this.createCallFn();
     this.admin = createAdminMethods(call);
     this.app = createAppMethods(call);
@@ -95,6 +98,7 @@ export class FreqholeClient {
           : undefined;
 
       try {
+        const requestedAt = performance.now();
         const response = await this.transport.request(method, finalPath, body);
 
         // handle errors: status >= 400 OR status 0 (IPC/network failure)
@@ -117,6 +121,14 @@ export class FreqholeClient {
           // with no trace anywhere, making it look like a data-wiring bug.
           console.warn(`[API] ${domain}.${routeName} failed:`, json.message, json.errors);
           return { success: false, error: toZodError(response.body, response.status) };
+        }
+        if (json.library_availability_revision !== undefined) {
+          if (typeof json.library_availability_revision === "string" &&
+              json.library_availability_revision.length > 0) {
+            this.onLibraryAvailabilityRevision?.(json.library_availability_revision, requestedAt);
+          } else {
+            console.warn("[API] invalid library availability revision");
+          }
         }
 
         const data = json.data ?? json;

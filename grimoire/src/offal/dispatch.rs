@@ -40,6 +40,29 @@ fn find_route(path: &str, method: Option<Method>) -> Option<(&'static str, Route
 /// and let the client reconnect + re-snapshot.
 pub type EventStream = BoxStream<'static, Result<JsonValue, CloseReason>>;
 
+/// authenticated JSON responses carry a revision so HTTP clients and missed
+/// push subscribers catch up on their next ordinary request.
+pub async fn response_json(
+    response: &GrimoireResponse<JsonValue>,
+    authenticated: bool,
+) -> crate::GrimoireResult<JsonValue> {
+    let mut json = serde_json::to_value(response)?;
+    if response.success && authenticated {
+        let result = async {
+            let pool = crate::database::connect().await?;
+            crate::external_storage::availability_events::refresh(&pool).await
+        }
+        .await;
+        match result {
+            Ok(revision) => json["library_availability_revision"] = JsonValue::String(revision),
+            Err(error) => {
+                tracing::warn!(%error, "could not attach library availability revision");
+            }
+        }
+    }
+    Ok(json)
+}
+
 /// dispatch an API request to its handler
 ///
 /// transports call this after authenticating the caller.

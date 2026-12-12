@@ -304,49 +304,58 @@ async function syncVideoViaCharnel(
     return { success: false, error: `remote ${remoteId} not found` };
   }
 
-  const blobId = originalOnly ? video.media_blob_id : resolvePlaybackTarget(video, useVideoWindow()).blobId;
+  const blobId = originalOnly
+    ? video.media_blob_id
+    : resolvePlaybackTarget(video, useVideoWindow()).blobId;
 
   // resolves+pulls a specific blob id - factored out so a rendition
   // attempt can fall back to the original (or vice versa) below without
   // duplicating the blake3-shortcut/metadata-fetch logic.
   const attemptSync = (id: string): Promise<VideoSyncResult> =>
-    withLoadingProgress(video.id, async (onProgress) => {
-      const meta = await fetchBlobMetadata(remoteId, id, remoteOverride);
-      // prefer a blake3 the caller already knows (e.g. cenotaph's
-      // mediaRefResolve.ts sets `video.blake3` directly from the wire
-      // MediaRef's own hash, computed once by the peer that imported the
-      // bytes) over re-deriving one from this metadata fetch - which is
-      // explicitly best-effort and swallows ANY failure (unreachable peer,
-      // timeout, etc.) into an empty `{}`. blindly trusting `meta.blake3`
-      // meant a flaky/slow metadata round trip could throw away a
-      // perfectly good, already-known hash and fail the whole sync with
-      // "video blob has no blake3" even though one was known the entire
-      // time - the actual root cause of "queue a video from a remote
-      // controller" never resolving in charnel mode.
-      //
-      // BUT `video.blake3` is always the ORIGINAL blob's hash - if `id`
-      // is a transcoded rendition instead (a different blob, almost
-      // always a different size), pairing that rendition's blobId with
-      // the original's blake3 pulls the ORIGINAL's bytes (iroh-blobs
-      // fetches by blake3, not blobId) while validating against the
-      // rendition's `meta.size` - a guaranteed size mismatch, and on
-      // successful pulls (no size check) silently plays back the
-      // original (often web-incompatible, e.g. raw DVD MPEG-2) file
-      // instead of the compatible rendition. only take the shortcut
-      // when `id` IS the original blob.
-      const isOriginalBlob = id === video.media_blob_id;
-      const blake3 = isOriginalBlob ? (video.blake3 ?? meta.blake3 ?? null) : (meta.blake3 ?? null);
-      onProgress(null);
-      return syncVideoViaLocalGrimoire(
-        video,
-        remote,
-        id,
-        blake3,
-        meta.size,
-        meta.mime,
-        (received, total) => onProgress(total > 0 ? received / total : null)
-      );
-    });
+    withLoadingProgress(
+      video.id,
+      async (onProgress) => {
+        const meta = await fetchBlobMetadata(remoteId, id, remoteOverride);
+        // prefer a blake3 the caller already knows (e.g. cenotaph's
+        // mediaRefResolve.ts sets `video.blake3` directly from the wire
+        // MediaRef's own hash, computed once by the peer that imported the
+        // bytes) over re-deriving one from this metadata fetch - which is
+        // explicitly best-effort and swallows ANY failure (unreachable peer,
+        // timeout, etc.) into an empty `{}`. blindly trusting `meta.blake3`
+        // meant a flaky/slow metadata round trip could throw away a
+        // perfectly good, already-known hash and fail the whole sync with
+        // "video blob has no blake3" even though one was known the entire
+        // time - the actual root cause of "queue a video from a remote
+        // controller" never resolving in charnel mode.
+        //
+        // BUT `video.blake3` is always the ORIGINAL blob's hash - if `id`
+        // is a transcoded rendition instead (a different blob, almost
+        // always a different size), pairing that rendition's blobId with
+        // the original's blake3 pulls the ORIGINAL's bytes (iroh-blobs
+        // fetches by blake3, not blobId) while validating against the
+        // rendition's `meta.size` - a guaranteed size mismatch, and on
+        // successful pulls (no size check) silently plays back the
+        // original (often web-incompatible, e.g. raw DVD MPEG-2) file
+        // instead of the compatible rendition. only take the shortcut
+        // when `id` IS the original blob.
+        const isOriginalBlob = id === video.media_blob_id;
+        const blake3 = isOriginalBlob
+          ? (video.blake3 ?? meta.blake3 ?? null)
+          : (meta.blake3 ?? null);
+        return syncVideoViaLocalGrimoire(
+          video,
+          remote,
+          id,
+          blake3,
+          meta.size,
+          meta.mime,
+          (received, total) => {
+            if (received > 0) onProgress(total > 0 ? received / total : null);
+          }
+        );
+      },
+      { deferUntilProgress: true }
+    );
 
   let result = await attemptSync(blobId);
   if (!result.success && blobId !== video.media_blob_id) {
@@ -408,7 +417,7 @@ export async function syncVideoToLocal(
   // tauri's webview (WKWebView on macOS) supports OPFS getFileHandle/
   // getDirectoryHandle but not the async createWritable() writable-stream
   // api, so writeVideoToOPFS below would throw. charnel-mode syncs instead go
-  // through the local grimoire, which pulls the bytes natively by blake3 -
+  // through the local grimoire, which pulls the bytes directly by blake3 -
   // same split music's syncSongToLocal.ts uses. charnel has no "stream
   // without persisting" alternative at all (see docs/
   // cenotaph-charnel-native-playback-rewire-plan.md's gst-window gap) and

@@ -14,6 +14,7 @@ import type {
   RadioQueueEventFilter,
 } from "./codegen/schema.js";
 import { bytesToBase64 } from "./base64.js";
+import { charnelLibraryAvailability } from "./libraryAvailability.js";
 
 // tauri invoke function type
 type InvokeFn = (cmd: string, args?: unknown) => Promise<unknown>;
@@ -497,6 +498,10 @@ export class CharnelLocalTransport implements Transport {
 
   subscribeJobEvents(filter?: EventFilter, signal?: AbortSignal): AsyncIterable<JobEvent> {
     return charnelJobEventsIterable(filter, signal);
+  }
+
+  subscribeLibraryAvailability(signal?: AbortSignal): AsyncIterable<string> {
+    return charnelLibraryAvailability(undefined, signal);
   }
 
   // -----------------------------------------------------------------

@@ -107,7 +107,7 @@ export function Tab(props: TabProps) {
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       classList={{
-        "px-4 py-2 text-sm font-medium transition-colors relative flex items-center gap-2": true,
+        "px-4 py-2 text-sm font-medium transition-colors relative flex items-center gap-2 focus:outline-offset-[-2px]": true,
         "text-[var(--color-accent-500)] border-b-2 border-[var(--color-accent-500)] -mb-[2px]":
           isActive(),
         "text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]": !isActive(),

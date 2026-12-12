@@ -50,6 +50,7 @@ vi.mock("./syncVideoViaLocalGrimoire", () => ({
   syncVideoViaLocalGrimoire: (...a: unknown[]) => syncVideoViaLocalGrimoire(...a),
 }));
 
+const loadingProgress = vi.fn();
 vi.mock("../../../music/services/download", () => ({
   addToLoadingSet: vi.fn(),
   updateLoadingProgress: vi.fn(),
@@ -57,7 +58,7 @@ vi.mock("../../../music/services/download", () => ({
   withLoadingProgress: async (
     _id: string,
     run: (onProgress: (p: number | null) => void) => Promise<unknown>
-  ) => run(() => {}),
+  ) => run(loadingProgress),
 }));
 const getSyncQueueToLocal = vi.fn(() => true);
 vi.mock("../../../app/services/storage/db", () => ({
@@ -150,6 +151,19 @@ beforeEach(() => {
 });
 
 describe("syncVideoToLocal (charnel mode)", () => {
+  it("keeps local checks quiet and reports progress only after bytes arrive", async () => {
+    syncVideoViaLocalGrimoire.mockImplementationOnce(async (...args: unknown[]) => {
+      const report = args[6];
+      if (typeof report !== "function") throw new Error("missing transfer progress callback");
+      report(0, 100);
+      expect(loadingProgress).not.toHaveBeenCalled();
+      report(50, 100);
+      return { success: true, videoId: "row-1" };
+    });
+    await syncVideoToLocal(video({ blake3: "known-blake3" }), remote);
+    expect(loadingProgress).toHaveBeenCalledExactlyOnceWith(0.5);
+  });
+
   it("still syncs using the video's own already-known blake3 when the metadata fetch returns none", async () => {
     const v = video({ blake3: "b3-video-1" } as Partial<QueuedVideo>);
 
@@ -279,10 +293,16 @@ describe("syncVideoToLocal (charnel mode)", () => {
     syncVideoViaLocalGrimoire.mockResolvedValue({ success: false, error: "original unavailable" });
     const v = video({
       blake3: "original-blake3",
-      renditions: [{
-        blob_id: RENDITION_BLOB_ID, label: "compatible", mime: null,
-        blake3: null, width: null, height: null,
-      }],
+      renditions: [
+        {
+          blob_id: RENDITION_BLOB_ID,
+          label: "compatible",
+          mime: null,
+          blake3: null,
+          width: null,
+          height: null,
+        },
+      ],
     });
     const result = await syncVideoToLocal(v, remote, { force: true, originalOnly: true });
     expect(result.success).toBe(false);

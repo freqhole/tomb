@@ -543,7 +543,7 @@ export function VideoDetailView() {
               <div class="wide:hidden flex flex-col items-center gap-3 p-4">
                 <ContextMenu actions={videoContextMenuActions()}>
                   <div
-                    class={`w-48 aspect-video rounded-lg overflow-hidden flex-shrink-0 cursor-pointer ${
+                    class={`w-40 aspect-[2/3] rounded-lg overflow-hidden flex-shrink-0 cursor-pointer ${
                       (video().source_type === "remote" ? video().poster_blob_id : localPosterUrl())
                         ? ""
                         : "bg-[var(--color-bg-base)]"
@@ -570,7 +570,6 @@ export function VideoDetailView() {
                         remoteServerId={video().remote_server_id}
                         alt={video().title}
                         showFallback={true}
-                        thumbnailSize={200}
                         domainType="video"
                         objectFit="contain"
                         class="w-full h-full"
@@ -775,7 +774,7 @@ export function VideoDetailView() {
 
                 <ContextMenu actions={videoContextMenuActions()}>
                   <div
-                    class={`w-96 aspect-video rounded-lg overflow-hidden flex-shrink-0 cursor-pointer ${
+                    class={`w-64 aspect-[2/3] rounded-lg overflow-hidden flex-shrink-0 cursor-pointer ${
                       (video().source_type === "remote" ? video().poster_blob_id : localPosterUrl())
                         ? ""
                         : "bg-[var(--color-bg-base)]"
@@ -802,7 +801,6 @@ export function VideoDetailView() {
                         remoteServerId={video().remote_server_id}
                         alt={video().title}
                         showFallback={true}
-                        thumbnailSize={200}
                         domainType="video"
                         objectFit="contain"
                         class="w-full h-full"

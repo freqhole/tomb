@@ -46,6 +46,7 @@ export type {
   ActiveTransferLike,
 } from "./WasmTransport.js";
 export type { Transport, TransportResponse, BlobData } from "./transport.js";
+export { LibraryAvailabilityStreamClosed } from "./libraryAvailability.js";
 
 // shared error parsing/human-message conventions - the canonical place to
 // turn a server error_type into user-facing text (see docs/error-handling.md)

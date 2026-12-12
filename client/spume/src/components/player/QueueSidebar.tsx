@@ -27,7 +27,8 @@ import {
   setAutoDownloadEnabled,
   getSyncQueueToLocal,
 } from "../../app/services/storage/db";
-import { onAutoDownloadEnabled } from "../../music/services/autoDownload";
+import { onAutoDownloadEnabled, pauseAutoDownload } from "../../music/services/autoDownload";
+import { getActiveDownloadCount, isDownloadsPaused } from "../../music/services/download";
 import { isRemoteTargetActive } from "../../app/services/players/activeTarget";
 import {
   optimisticRemoteQueue,
@@ -51,6 +52,7 @@ import { ContextMenu, type MenuAction } from "../overlays/ContextMenu";
 import { MarqueeText } from "../text/MarqueeText";
 import { getBackgroundConfig } from "../../app/services/backgroundImage";
 import type { RadioRequestRow } from "../radio/useRadioRequestQueue";
+import { createQueueTouchDrag } from "./queueTouchDrag";
 
 type QueueTab = "queue" | "history";
 
@@ -221,7 +223,7 @@ export interface QueueSidebarProps {
   upNextIndex?: number;
   /** callback when resume downloads button is clicked */
   onResumeDownloads?: () => void;
-  /** number of songs pending download (for resume button count) */
+  /** number of media items pending download */
   pendingDownloadCount?: number;
 }
 
@@ -230,6 +232,8 @@ export function QueueSidebar(props: QueueSidebarProps) {
   let scrollElementRef: HTMLDivElement | undefined;
   let historyScrollRef: HTMLDivElement | undefined;
   let radioRowsRef: HTMLDivElement | undefined;
+  let localRowsRef: HTMLDivElement | undefined;
+  let remoteRowsRef: HTMLDivElement | undefined;
 
   // track which item we've scrolled to (plain var, not reactive)
   let lastScrolledItemKey: string | null = null;
@@ -303,7 +307,96 @@ export function QueueSidebar(props: QueueSidebarProps) {
     target: HTMLElement;
     list: "local" | "remote" | "radio";
   } | null = null;
+  let pointerDragId: number | undefined;
+  let pointerCaptureTarget: HTMLElement | undefined;
   const DRAG_THRESHOLD = 8; // pixels of movement before drag activates
+
+  const resetPointerDragging = () => {
+    const target = pointerCaptureTarget;
+    const id = pointerDragId;
+    pointerCaptureTarget = undefined;
+    pointerDragId = undefined;
+    pendingPointerDrag = null;
+    radioDrag = undefined;
+    setPointerDragIndex(null);
+    setRemotePointerDragIndex(null);
+    setRadioPointerDragIndex(null);
+    setDropTargetIndex(null);
+    setRemoteDropTargetIndex(null);
+    setRadioDropTargetIndex(null);
+    if (target && id !== undefined && target.hasPointerCapture(id))
+      target.releasePointerCapture(id);
+  };
+
+  type TouchDragSource =
+    | { list: "local" | "remote"; index: number }
+    | { list: "radio"; index: number; requestId: string };
+
+  const updatePointerDropTarget = (
+    list: TouchDragSource["list"],
+    fromIndex: number,
+    clientY: number
+  ) => {
+    const container =
+      list === "radio" ? radioRowsRef : list === "remote" ? remoteRowsRef : localRowsRef;
+    if (!container) return;
+    const count =
+      list === "radio"
+        ? (props.radioRequestQueue?.rows().length ?? 0)
+        : list === "remote"
+          ? remoteQueue().length
+          : props.items.length;
+    const targetIndex = Math.max(
+      0,
+      Math.min(
+        Math.floor((clientY - container.getBoundingClientRect().top) / ROW_HEIGHT),
+        count - 1
+      )
+    );
+    const dropIndex = count > 0 && targetIndex !== fromIndex ? targetIndex : null;
+    if (list === "radio") setRadioDropTargetIndex(dropIndex);
+    else if (list === "remote") setRemoteDropTargetIndex(dropIndex);
+    else setDropTargetIndex(dropIndex);
+  };
+
+  const touchDrag = createQueueTouchDrag<TouchDragSource>({
+    onStart: (source) => {
+      if (source.list === "radio") setRadioPointerDragIndex(source.index);
+      else if (source.list === "remote") setRemotePointerDragIndex(source.index);
+      else setPointerDragIndex(source.index);
+    },
+    onMove: (source, clientY) => updatePointerDropTarget(source.list, source.index, clientY),
+    onDrop: (source) => {
+      if (source.list === "radio") {
+        const toIndex = radioDropTargetIndex();
+        const queue = props.radioRequestQueue;
+        if (toIndex !== null && queue?.rows().some((row) => row.id === source.requestId)) {
+          queue.onReorder(source.requestId, toIndex);
+        }
+      } else if (source.list === "remote") {
+        const toIndex = remoteDropTargetIndex();
+        if (toIndex !== null) void remoteReorderQueue(source.index, toIndex);
+      } else {
+        const toIndex = dropTargetIndex();
+        if (toIndex !== null) props.onReorder?.(source.index, toIndex);
+      }
+    },
+    onCancel: resetPointerDragging,
+  });
+  const startTouchDrag = (event: TouchEvent, source: TouchDragSource) => {
+    if (!props.isOpen || pendingPointerDrag || pointerDragId !== undefined) return;
+    touchDrag.start(event, source);
+  };
+  createEffect(() => {
+    if (!props.isOpen || activeTab() !== "queue") {
+      touchDrag.cancel();
+      resetPointerDragging();
+    }
+  });
+  onCleanup(() => {
+    touchDrag.cancel();
+    resetPointerDragging();
+  });
 
   // global dragend cleanup to prevent stuck drag state
   onMount(() => {
@@ -330,16 +423,16 @@ export function QueueSidebar(props: QueueSidebarProps) {
     onCleanup(stop);
   });
 
-  // pointer drag fallback for Tauri queues; browser queues use HTML5 dragging.
+  // mouse pointer fallback for Tauri; touch sorting uses the deliberate hold above.
   onMount(() => {
     const resetRadioDrag = () => {
-      if (pendingPointerDrag?.list === "radio") pendingPointerDrag = null;
-      radioDrag = undefined;
-      setRadioPointerDragIndex(null);
-      setRadioDropTargetIndex(null);
+      resetPointerDragging();
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType === "touch" || touchDrag.isEngaged()) return;
+      const id = pointerDragId ?? pendingPointerDrag?.pointerId;
+      if (id === undefined || e.pointerId !== id) return;
       if (radioDrag && e.pointerId !== radioDrag.pointerId) return;
       if (!radioDrag && !isCharnelMode()) return;
       // check if we have a pending drag that should activate
@@ -355,6 +448,8 @@ export function QueueSidebar(props: QueueSidebarProps) {
           } else {
             setPointerDragIndex(pendingPointerDrag.index);
           }
+          pointerDragId = pendingPointerDrag.pointerId;
+          pointerCaptureTarget = pendingPointerDrag.target;
           pendingPointerDrag.target.setPointerCapture(pendingPointerDrag.pointerId);
           pendingPointerDrag = null;
         }
@@ -363,19 +458,7 @@ export function QueueSidebar(props: QueueSidebarProps) {
 
       const radioIdx = radioPointerDragIndex();
       if (radioIdx !== null) {
-        // own bounding rect, not the shared scrollEl's - the radio
-        // section sits above the local queue's own rows inside the same
-        // scroll container, so reusing scrollEl's rect would need to
-        // subtract the radio section's own height first; anchoring to
-        // its own container sidesteps that entirely.
-        const sectionEl = radioRowsRef;
-        if (!sectionEl) return;
-        const rect = sectionEl.getBoundingClientRect();
-        const relativeY = e.clientY - rect.top;
-        const targetIndex = Math.floor(relativeY / ROW_HEIGHT);
-        const rowCount = props.radioRequestQueue?.rows().length ?? 0;
-        const clampedTarget = Math.max(0, Math.min(targetIndex, rowCount - 1));
-        setRadioDropTargetIndex(clampedTarget !== radioIdx ? clampedTarget : null);
+        updatePointerDropTarget("radio", radioIdx, e.clientY);
         return;
       }
 
@@ -383,28 +466,17 @@ export function QueueSidebar(props: QueueSidebarProps) {
       const idx = remoteIdx !== null ? null : pointerDragIndex();
       if (remoteIdx === null && idx === null) return;
 
-      // find which row we're over based on Y position
-      const scrollEl = scrollElementRef;
-      if (!scrollEl) return;
-
-      const rect = scrollEl.getBoundingClientRect();
-      const scrollTop = scrollEl.scrollTop;
-      const relativeY = e.clientY - rect.top + scrollTop;
-
-      // calculate target index based on position (68px per row)
-      const targetIndex = Math.floor(relativeY / 68);
-
       if (remoteIdx !== null) {
-        const clampedTarget = Math.max(0, Math.min(targetIndex, remoteQueue().length - 1));
-        setRemoteDropTargetIndex(clampedTarget !== remoteIdx ? clampedTarget : null);
+        updatePointerDropTarget("remote", remoteIdx, e.clientY);
         return;
       }
-
-      const clampedTarget = Math.max(0, Math.min(targetIndex, props.items.length - 1));
-      setDropTargetIndex(clampedTarget !== idx ? clampedTarget : null);
+      if (idx !== null) updatePointerDropTarget("local", idx, e.clientY);
     };
 
     const handlePointerUp = (e: PointerEvent) => {
+      if (e.pointerType === "touch" || touchDrag.isEngaged()) return;
+      const id = pointerDragId ?? pendingPointerDrag?.pointerId;
+      if (id === undefined || e.pointerId !== id) return;
       if (radioDrag) {
         if (e.pointerId !== radioDrag.pointerId) return;
         const toIndex = radioDropTargetIndex();
@@ -426,8 +498,7 @@ export function QueueSidebar(props: QueueSidebarProps) {
         if (toIndex !== null && remoteFromIndex !== toIndex) {
           void remoteReorderQueue(remoteFromIndex, toIndex);
         }
-        setRemotePointerDragIndex(null);
-        setRemoteDropTargetIndex(null);
+        resetPointerDragging();
         return;
       }
 
@@ -438,27 +509,29 @@ export function QueueSidebar(props: QueueSidebarProps) {
         props.onReorder?.(fromIndex, toIndex);
       }
 
-      setPointerDragIndex(null);
-      setDropTargetIndex(null);
+      resetPointerDragging();
     };
 
     const handlePointerCancel = (e: PointerEvent) => {
-      if (radioDrag?.pointerId === e.pointerId) resetRadioDrag();
+      if (e.pointerType === "touch" || touchDrag.isEngaged()) return;
+      const id = pointerDragId ?? pendingPointerDrag?.pointerId;
+      if (id !== undefined && e.pointerId === id) resetPointerDragging();
     };
     document.addEventListener("pointermove", handlePointerMove);
     document.addEventListener("pointerup", handlePointerUp);
     document.addEventListener("pointercancel", handlePointerCancel);
+    document.addEventListener("lostpointercapture", handlePointerCancel);
     onCleanup(() => {
       document.removeEventListener("pointermove", handlePointerMove);
       document.removeEventListener("pointerup", handlePointerUp);
       document.removeEventListener("pointercancel", handlePointerCancel);
+      document.removeEventListener("lostpointercapture", handlePointerCancel);
     });
   });
 
   // combined dragged index (works for both HTML5 drag and pointer drag)
-  const effectiveDraggedIndex = () => (isCharnelMode() ? pointerDragIndex() : draggedIndex());
-  const effectiveRemoteDraggedIndex = () =>
-    isCharnelMode() ? remotePointerDragIndex() : remoteDraggedIndex();
+  const effectiveDraggedIndex = () => pointerDragIndex() ?? draggedIndex();
+  const effectiveRemoteDraggedIndex = () => remotePointerDragIndex() ?? remoteDraggedIndex();
 
   const virtualizer = createVirtualizer({
     get count() {
@@ -749,21 +822,36 @@ export function QueueSidebar(props: QueueSidebarProps) {
           </div>
         </div>
 
-        {/* resume downloads row - shows when sync_queue_to_local is enabled and there are pending downloads */}
         <Show
           when={
             activeTab() === "queue" &&
+            !isRemoteTargetActive() &&
             getSyncQueueToLocal() &&
-            props.pendingDownloadCount &&
-            props.pendingDownloadCount > 0
+            getAutoDownloadEnabled() &&
+            ((props.pendingDownloadCount ?? 0) > 0 || getActiveDownloadCount() > 0)
           }
         >
           <div class="px-4 py-1.5">
             <button
               class="w-full px-3 py-1 text-xs text-[var(--color-accent-500)] hover:text-[var(--color-accent-400)] hover:bg-[var(--color-accent-500)]/10 rounded transition-colors text-center"
-              onClick={() => props.onResumeDownloads?.()}
+              title={
+                isDownloadsPaused()
+                  ? "resume automatic downloads"
+                  : "pause automatic downloads; active transfers may finish"
+              }
+              onClick={() => {
+                if (isDownloadsPaused()) {
+                  props.onResumeDownloads?.();
+                } else {
+                  pauseAutoDownload();
+                }
+              }}
             >
-              resume downloads ({props.pendingDownloadCount} pending)
+              {isDownloadsPaused() ? "resume" : "pause"} downloads
+              <Show when={(props.pendingDownloadCount ?? 0) > 0}>
+                {" "}
+                ({props.pendingDownloadCount} pending)
+              </Show>
             </button>
           </div>
         </Show>
@@ -882,6 +970,7 @@ export function QueueSidebar(props: QueueSidebarProps) {
                     but not yet draggable/removable since they don't have
                     a real remote index yet. */}
                 <div
+                  ref={remoteRowsRef}
                   class="relative p-2"
                   style={{ height: `${optimisticRemoteQueue().length * ROW_HEIGHT}px` }}
                 >
@@ -955,6 +1044,11 @@ export function QueueSidebar(props: QueueSidebarProps) {
                             void remoteReorderQueue(fromIndex, toIndex);
                           }}
                           onPointerDown={(e) => {
+                            if (e.pointerType === "touch") {
+                              e.stopPropagation();
+                              return;
+                            }
+                            if (touchDrag.isEngaged()) return;
                             // pointer-based drag for Tauri only (HTML5
                             // drag doesn't work in WKWebView) - see the local
                             // queue's identical pattern above.
@@ -968,6 +1062,9 @@ export function QueueSidebar(props: QueueSidebarProps) {
                                 list: "remote",
                               };
                             }
+                          }}
+                          onTouchStart={(e) => {
+                            if (!isPending()) startTouchDrag(e, { list: "remote", index: i });
                           }}
                         />
                       );
@@ -991,7 +1088,9 @@ export function QueueSidebar(props: QueueSidebarProps) {
                     <div class="text-xs uppercase tracking-wide text-[var(--color-text-muted)] truncate">
                       {queue().stationName} queue
                       <Show when={queue().rows().length > 0 || queue().hasNowPlaying()}>
-                        <span class="ml-2 normal-case">{queue().rows().length + (queue().hasNowPlaying() ? 1 : 0)}</span>
+                        <span class="ml-2 normal-case">
+                          {queue().rows().length + (queue().hasNowPlaying() ? 1 : 0)}
+                        </span>
                       </Show>
                     </div>
                     <Show when={queue().rows().length > 0 || queue().hasNowPlaying()}>
@@ -1007,24 +1106,28 @@ export function QueueSidebar(props: QueueSidebarProps) {
                   </div>
                   <Show when={queue().nowPlaying?.()}>
                     {(row) => (
-                      <ContextMenu actions={[{
-                        label: "remove",
-                        icon: "close",
-                        onClick: () => queue().onSkip?.(row().itemId),
-                      }]}>
-                      <RadioRequestQueueRow
-                        row={row()}
-                        index={0}
-                        thumbnailUrl={queue().nowPlayingThumbUrl?.() ?? null}
-                        isCurrentlyPlaying={true}
-                        isDragging={false}
-                        isDropTarget={false}
-                        draggableEnabled={false}
-                        onRemove={(e) => {
-                          e.stopPropagation();
-                          queue().onSkip?.(row().itemId);
-                        }}
-                      />
+                      <ContextMenu
+                        actions={[
+                          {
+                            label: "remove",
+                            icon: "close",
+                            onClick: () => queue().onSkip?.(row().itemId),
+                          },
+                        ]}
+                      >
+                        <RadioRequestQueueRow
+                          row={row()}
+                          index={0}
+                          thumbnailUrl={queue().nowPlayingThumbUrl?.() ?? null}
+                          isCurrentlyPlaying={true}
+                          isDragging={false}
+                          isDropTarget={false}
+                          draggableEnabled={false}
+                          onRemove={(e) => {
+                            e.stopPropagation();
+                            queue().onSkip?.(row().itemId);
+                          }}
+                        />
                       </ContextMenu>
                     )}
                   </Show>
@@ -1085,6 +1188,11 @@ export function QueueSidebar(props: QueueSidebarProps) {
                               onDragEnd={handleRadioDragEnd}
                               onDrop={() => handleRadioDrop(i())}
                               onPointerDown={(e) => {
+                                if (e.pointerType === "touch") {
+                                  e.stopPropagation();
+                                  return;
+                                }
+                                if (touchDrag.isEngaged()) return;
                                 if (
                                   isCharnelMode() &&
                                   e.isPrimary &&
@@ -1102,6 +1210,13 @@ export function QueueSidebar(props: QueueSidebarProps) {
                                   };
                                 }
                               }}
+                              onTouchStart={(e) =>
+                                startTouchDrag(e, {
+                                  list: "radio",
+                                  index: i(),
+                                  requestId: row.id,
+                                })
+                              }
                             />
                           </ContextMenu>
                         )}
@@ -1135,6 +1250,7 @@ export function QueueSidebar(props: QueueSidebarProps) {
                 on each render. */}
             <Show when={props.items.length > 0}>
               <div
+                ref={localRowsRef}
                 class="relative p-2"
                 style={{
                   height: `${virtualizer.getTotalSize()}px`,
@@ -1183,6 +1299,11 @@ export function QueueSidebar(props: QueueSidebarProps) {
                       onDragEnd: handleDragEnd,
                       onDrop: () => handleDrop(itemIndex),
                       onPointerDown: (e: PointerEvent) => {
+                        if (e.pointerType === "touch") {
+                          e.stopPropagation();
+                          return;
+                        }
+                        if (touchDrag.isEngaged()) return;
                         // pointer-based drag for Tauri only - set up pending drag
                         if (isCharnelMode() && e.button === 0) {
                           pendingPointerDrag = {
@@ -1194,6 +1315,8 @@ export function QueueSidebar(props: QueueSidebarProps) {
                           };
                         }
                       },
+                      onTouchStart: (e: TouchEvent) =>
+                        startTouchDrag(e, { list: "local", index: itemIndex }),
                     };
 
                     return (

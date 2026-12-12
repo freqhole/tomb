@@ -50,9 +50,6 @@
         // deployment doesn't reload-loop forever.
         var RELOAD_GUARD_KEY = "freqhole-stale-asset-reload";
 
-        // shared by both failure paths below - extracted so the
-        // unhandledrejection handler (added for the legacy/SystemJS path,
-        // see its own comment) doesn't duplicate this logic.
         function selfHeal(assetDescription) {
           if (sessionStorage.getItem(RELOAD_GUARD_KEY)) {
             console.error(
@@ -121,24 +118,7 @@
           true
         );
 
-        // the legacy/old-Safari build (@vitejs/plugin-legacy, see
-        // client/spume/vite.config.ts's needsLegacySafariTarget) loads its
-        // entry via `System.import(...)` (SystemJS), NOT a native
-        // <script src> load - SystemJS fetches the file itself (fetch/XHR)
-        // and evals the response as a module body, so a stale index.html
-        // referencing a since-deleted hash surfaces as an UNHANDLED PROMISE
-        // REJECTION (a SyntaxError from evaling HTML as JS, confirmed real
-        // 2026-10-07: "Unexpected token '<'"), never a script/link `error`
-        // event - completely invisible to the listener above. a bare
-        // SyntaxError here is specific enough to this exact scenario (any
-        // other genuine app bug would virtually never surface as an
-        // *uncaught* SyntaxError specifically) to safely key off without a
-        // more precise signal.
-        window.addEventListener("unhandledrejection", function (event) {
-          if (event.reason instanceof SyntaxError) {
-            selfHeal("legacy entry (SystemJS import failed - stale asset?)");
-          }
-        });
+        // __LEGACY_ASSET_RECOVERY__
       })();
     </script>
     <link rel="stylesheet" href="/src/design-system/theme.css" />
