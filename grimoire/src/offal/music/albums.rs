@@ -221,6 +221,7 @@ pub async fn query(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonVal
 
     params.user_id = Some(target_user_id);
     params.caller_is_admin = Some(caller.is_admin());
+    params.caller_user_id = Some(caller.user_id.clone());
 
     let response = query_albums(params).await;
     response.map(|data| serde_json::to_value(data).unwrap())
@@ -245,6 +246,7 @@ pub async fn status_counts(caller: &Caller, body: JsonValue) -> GrimoireResponse
     };
     // ensure user context is set so favorites/ratings filters work correctly
     params.user_id = Some(caller.user_id.clone());
+    params.caller_user_id = Some(caller.user_id.clone());
     let response = query_album_status_counts(params).await;
     response.map(|data| serde_json::to_value(data).unwrap())
 }

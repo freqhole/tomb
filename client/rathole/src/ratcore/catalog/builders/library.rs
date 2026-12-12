@@ -15,10 +15,10 @@ pub(in crate::ratcore::catalog) fn scan() -> AdminCommand {
             ArgSpec {
                 name: "domain".to_string(),
                 kind: ArgKind::OneOf {
-                    choices: vec!["music".to_string(), "video".to_string()],
+                    choices: vec!["both".to_string(), "music".to_string(), "video".to_string()],
                 },
                 required: false,
-                help: Some("media pipeline to scan for (defaults to music)".to_string()),
+                help: Some("media type to scan for (defaults to audio & video)".to_string()),
             },
             ArgSpec {
                 name: "recursive".to_string(),
@@ -79,7 +79,29 @@ pub(in crate::ratcore::catalog) fn move_directory() -> AdminCommand {
                 required: true,
                 help: Some("select directory to move/relocate".to_string()),
             },
-            path_arg("new path (where the files moved to on disk)"),
+            ArgSpec {
+                name: "new_path".to_string(),
+                kind: ArgKind::Text {
+                    placeholder: "(leave blank to keep the current path)".to_string(),
+                },
+                required: false,
+                help: Some("new path where the files moved to on disk".to_string()),
+            },
+            ArgSpec {
+                name: "domain".to_string(),
+                kind: ArgKind::OneOf {
+                    choices: vec![
+                        "keep current".to_string(),
+                        "both".to_string(),
+                        "music".to_string(),
+                        "video".to_string(),
+                    ],
+                },
+                required: false,
+                help: Some(
+                    "saved media type; keep current preserves the existing choice".to_string(),
+                ),
+            },
             ArgSpec {
                 name: "dry_run".to_string(),
                 kind: ArgKind::Bool { default: false },

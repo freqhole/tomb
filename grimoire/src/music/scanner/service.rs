@@ -62,6 +62,51 @@ pub async fn scan_directory(
     }
 }
 
+/// scan the selected media pipelines within one job session.
+pub async fn scan_directory_for_domain(
+    path: &str,
+    session_id: &str,
+    recursive: bool,
+    domain: crate::external_storage::sources::SourceDomain,
+) -> GrimoireResponse<DirectoryScanOutcome> {
+    use crate::external_storage::sources::SourceDomain;
+    match domain {
+        SourceDomain::Music => scan_directory(path, session_id, recursive, None, None, false).await,
+        SourceDomain::Video => {
+            crate::video::scan_directory(path, session_id, recursive, None, None, false).await
+        }
+        SourceDomain::Both => {
+            let music = scan_directory(path, session_id, recursive, None, None, false).await;
+            let video =
+                crate::video::scan_directory(path, session_id, recursive, None, None, false).await;
+            match (music.data, video.data) {
+                (Some(m), Some(v)) if music.success && video.success => {
+                    let merged = DirectoryScanOutcome {
+                        file_count: m.file_count + v.file_count,
+                        files_queued: m.files_queued + v.files_queued,
+                        files_skipped: m.files_skipped + v.files_skipped,
+                        jobs_created: m.jobs_created + v.jobs_created,
+                    };
+                    GrimoireResponse::success(
+                        format!(
+                            "scanned directory: {} file(s) found, {} queued for import, {} unchanged or intentionally deleted, {} job(s) created",
+                            merged.file_count, merged.files_queued, merged.files_skipped, merged.jobs_created
+                        ),
+                        merged,
+                    )
+                }
+                _ => GrimoireResponse::failure(
+                    format!(
+                        "both-domain scan partially failed: music={}, video={}",
+                        music.message, video.message
+                    ),
+                    music.errors.into_iter().chain(video.errors).collect(),
+                ),
+            }
+        }
+    }
+}
+
 /// Import a single audio file into the music library
 ///
 /// Attempts to extract metadata from the file and create a complete

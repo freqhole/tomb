@@ -135,6 +135,8 @@ export interface AnalyticsEvent {
   type: AnalyticsEventType;
   payload: {
     media_blob_id?: string;
+    // original and rendition content hashes, for matching local library copies
+    blake3s?: string[];
     song_id?: string;
     video_id?: string;
     session_id?: string;

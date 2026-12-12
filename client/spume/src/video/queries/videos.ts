@@ -13,8 +13,10 @@ import { videoQueryKeys } from "./queryKeys";
 import { invalidateOfflineMediaQueries } from "../../music/queries/cacheUpdates";
 import { getCurrentRemote } from "../../music/data";
 import { getClientForRemote } from "../../app/api/client";
+import type { MediaFilters } from "../../utils/mediaFilters";
 
 interface UseVideosQueryOptions {
+  mediaFilters?: () => MediaFilters;
   groupCollections?: () => boolean;
   hideOffline?: () => boolean;
   search?: () => string | undefined;
@@ -46,6 +48,7 @@ export function useVideosQuery(options?: UseVideosQueryOptions) {
       ),
       options?.hideOffline?.() ?? false,
       options?.groupCollections?.() ?? false,
+      options?.mediaFilters?.() ?? {},
     ],
     queryFn: async ({ pageParam }: { pageParam: number }) => {
       const dataSource = getVideoDataSource();
@@ -54,6 +57,7 @@ export function useVideosQuery(options?: UseVideosQueryOptions) {
       const excludeTags = currentTagFilters?.filter((f) => f.mode === "exclude").map((f) => f.tag);
       const currentContentTypes = contentTypes?.();
       return dataSource.getVideos({
+        ...options?.mediaFilters?.(),
         group_collections: options?.groupCollections?.() ?? false,
         hide_offline: options?.hideOffline?.(),
         offset: pageParam,
@@ -63,8 +67,7 @@ export function useVideosQuery(options?: UseVideosQueryOptions) {
         sort_direction: sortDirection(),
         include_tags: includeTags && includeTags.length > 0 ? includeTags : undefined,
         exclude_tags: excludeTags && excludeTags.length > 0 ? excludeTags : undefined,
-        content_types:
-          currentContentTypes && currentContentTypes.length > 0 ? currentContentTypes : undefined,
+        content_types: currentContentTypes,
       });
     },
     getNextPageParam: (lastPage, allPages) => {

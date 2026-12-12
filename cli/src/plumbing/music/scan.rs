@@ -109,7 +109,7 @@ pub async fn handle_command(action: ScanAction) -> CommandOutput<serde_json::Val
 
             // record the scanned directory for future rescans (before queueing job
             // so that other scans can skip this subdir)
-            let _ = record_scanned_directory(&path, 0, None).await;
+            let _ = record_scanned_directory(&path, 0, None, None).await;
 
             // create a ScanDirectory job instead of scanning synchronously
             let scan_params = ScanDirectoryParams {

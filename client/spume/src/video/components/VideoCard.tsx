@@ -85,6 +85,7 @@ export interface VideoCardProps {
 }
 
 export function VideoCard(props: VideoCardProps): JSX.Element {
+  let caption: HTMLDivElement | undefined;
   const localPosterUrl = useLocalVideoPosterUrl(() =>
     props.video.source_type === "local" ? props.video.poster_opfs_path : null
   );
@@ -164,7 +165,7 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
     >
       {/* poster area */}
       <div class="absolute inset-0 bg-[var(--color-bg-base)]">
-        <PosterArtwork>
+        <PosterArtwork caption={() => caption}>
           <Show
             when={props.video.source_type === "remote"}
             fallback={
@@ -257,7 +258,10 @@ export function VideoCard(props: VideoCardProps): JSX.Element {
       </div>
 
       {/* title + subtitle + metadata + taxons + tags */}
-      <div class="absolute inset-x-0 bottom-0 z-40 before:absolute before:-inset-x-px before:inset-y-0 before:-z-10 before:bg-black/70 before:content-[''] px-2 py-1.5 space-y-0.5 min-w-0">
+      <div
+        ref={caption}
+        class="absolute inset-x-0 bottom-0 z-40 before:absolute before:-inset-x-px before:inset-y-0 before:-z-10 before:bg-black/70 before:content-[''] px-2 py-1.5 space-y-0.5 min-w-0"
+      >
         <OfflineBadge isOffline={props.video.is_offline} />
         <MarqueeText
           text={props.video.title}

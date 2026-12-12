@@ -241,7 +241,7 @@ pub async fn register_target_directory(target_root: &str, created_by: Option<Str
     .fetch_one(&pool)
     .await
     .unwrap_or(0);
-    let _ = crate::jobs::record_scanned_directory(target_root, count, created_by).await;
+    let _ = crate::jobs::record_scanned_directory(target_root, count, created_by, None).await;
 }
 
 /// checks whether `target_root` is now fully done for BOTH domains (zero

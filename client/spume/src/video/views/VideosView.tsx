@@ -40,20 +40,15 @@ import { useQueryClient } from "@tanstack/solid-query";
 import { videoQueryKeys } from "../queries/queryKeys";
 import type { VideoQueryParams, VideoSeries, VideoSummary } from "../data/types";
 import { videoBrowseItems } from "../utils/browseItems";
+import { videoSortFields } from "../utils/videoSort";
+import { getMediaFilters, mediaFilterOptions } from "../../utils/mediaFilters";
+import type { TableSortDirection } from "../../components/controls/SortableTableHeader";
 
 export interface VideosViewProps {
   onAddMedia?: () => void;
 }
 
 type VideoSortField = NonNullable<VideoQueryParams["sort_by"]>;
-
-const videoSortFields = [
-  { value: "added_at", label: "date added", description: "sort by date added" },
-  { value: "title", label: "title", description: "sort by video title" },
-  { value: "series", label: "series", description: "sort by series name" },
-  { value: "release_date", label: "release date", description: "sort by release date" },
-  { value: "duration", label: "duration", description: "sort by duration" },
-];
 
 // fixed, closed set of video content types - reuses pageInfo's generic
 // statusFilterOptions/selectedStatusFilters mechanism (built for the
@@ -96,6 +91,18 @@ export function VideosView(props: VideosViewProps) {
     "videos.sortDirection",
     "desc"
   );
+  const [activeSortField, setActiveSortField] = createSignal<VideoSortField | undefined>(
+    sortField() === "added_at" && sortDirection() === "desc" ? undefined : sortField()
+  );
+  const headerSortState = () => {
+    const field = activeSortField();
+    return field ? { field, direction: sortDirection() } : undefined;
+  };
+  const handleHeaderSort = (field: VideoSortField, direction: TableSortDirection) => {
+    setActiveSortField(direction ? field : undefined);
+    setSortField(direction ? field : "added_at");
+    setSortDirection(direction ?? "desc");
+  };
 
   // top-nav search wiring: read the same `q` query param AlbumsView reads
   // (VideosView was never wired up to it, unlike VideoSeriesView).
@@ -118,7 +125,9 @@ export function VideosView(props: VideosViewProps) {
     []
   );
   const effectiveContentTypes = createMemo(() => {
-    const filters = contentTypeFilters();
+    const filters = contentTypeFilters().filter((filter) =>
+      ALL_CONTENT_TYPES.includes(filter.value)
+    );
     if (filters.length === 0) return undefined;
     const included = filters.filter((f) => f.mode === "include").map((f) => f.value);
     const excluded = new Set(filters.filter((f) => f.mode === "exclude").map((f) => f.value));
@@ -131,6 +140,7 @@ export function VideosView(props: VideosViewProps) {
   const [groupTable, setGroupTable] = useHistoryState("videos.groupTable", true);
   const groupCollections = () => viewMode() === "grid" || groupTable();
   const videosQuery = useVideosQuery({
+    mediaFilters: () => getMediaFilters(contentTypeFilters()),
     groupCollections,
     hideOffline: availability.hideOffline,
     search: searchQuery,
@@ -303,7 +313,7 @@ export function VideosView(props: VideosViewProps) {
       ...availability.pageInfo(),
       title: "videos",
       count: videosQuery.data?.pages[0]?.total_count ?? 0,
-      sortFields: videoSortFields,
+      sortFields: [...videoSortFields],
       sortBy: sortField(),
       sortDirection: sortDirection(),
       defaultSortBy: "added_at",
@@ -311,6 +321,9 @@ export function VideosView(props: VideosViewProps) {
       onSortChange: (field, direction) => {
         setSortField(field as VideoSortField);
         setSortDirection(direction);
+        setActiveSortField(
+          field === "added_at" && direction === "desc" ? undefined : (field as VideoSortField)
+        );
       },
       availableTags: availableTags(),
       selectedTagFilters: tagFilters(),
@@ -319,9 +332,9 @@ export function VideosView(props: VideosViewProps) {
       onRemoveTag: handleRemoveTag,
       onToggleTagMode: handleToggleTagMode,
       onClearAllTags: handleClearAllTags,
-      statusFilterOptions: contentTypeOptions,
+      statusFilterOptions: [...contentTypeOptions, ...mediaFilterOptions],
       selectedStatusFilters: contentTypeFilters(),
-      statusFilterLabel: "content type",
+      statusFilterLabel: "filter",
       onAddStatusFilter: handleAddContentType,
       onRemoveStatusFilter: handleRemoveContentType,
       onToggleStatusFilterMode: handleToggleContentTypeMode,
@@ -430,6 +443,8 @@ export function VideosView(props: VideosViewProps) {
               }
             >
               <VideosTable
+                sortState={headerSortState()}
+                onSortChange={handleHeaderSort}
                 videos={videos()}
                 series={series()}
                 groupCollections={groupCollections()}

@@ -72,6 +72,10 @@
   overflow-y: auto;
 }
 
+.job-progress-heading .dismiss-btn {
+  margin-left: auto;
+}
+
 .job-progress-row {
   display: flex;
   flex-wrap: wrap;
@@ -946,6 +950,12 @@ button.small {
   background: rgba(13, 5, 9, 0.93);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
   margin-top: 0;
+}
+
+.scan-progress-card--sticky.job-progress {
+  background: rgba(13, 5, 9, 0.78);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
 }
 
 .scan-progress-header {

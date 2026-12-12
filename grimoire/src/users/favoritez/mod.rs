@@ -8,6 +8,7 @@
 //! `crate::music::analytics::feed_events`, which simply no-ops for target
 //! types it doesn't recognize yet, e.g. video).
 
+pub(crate) mod browse_filters;
 pub mod favorites;
 pub mod models;
 pub mod ratings;

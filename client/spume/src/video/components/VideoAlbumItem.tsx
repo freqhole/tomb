@@ -14,6 +14,7 @@ export function VideoAlbumItem(props: {
   showRating?: boolean;
   showFavorite?: boolean;
 }) {
+  let caption: HTMLDivElement | undefined;
   const albumQuery = useAlbumQuery(() => props.albumId);
   const title = () => albumQuery.data?.title ?? "album videos";
   const kind = () =>
@@ -50,9 +51,12 @@ export function VideoAlbumItem(props: {
           onClick={() => props.onClick?.(props.albumId)}
         >
           <div class="absolute inset-0 bg-[var(--color-bg-elevated)]">
-            <PosterArtwork>{artwork("w-full h-full")}</PosterArtwork>
+            <PosterArtwork caption={() => caption}>{artwork("w-full h-full")}</PosterArtwork>
           </div>
-          <div class="absolute inset-x-0 bottom-0 z-40 before:absolute before:-inset-x-px before:inset-y-0 before:-z-10 before:bg-black/70 before:content-[''] px-2 py-1.5 space-y-0.5 min-w-0 text-xs leading-tight">
+          <div
+            ref={caption}
+            class="absolute inset-x-0 bottom-0 z-40 before:absolute before:-inset-x-px before:inset-y-0 before:-z-10 before:bg-black/70 before:content-[''] px-2 py-1.5 space-y-0.5 min-w-0 text-xs leading-tight"
+          >
             <MarqueeText text={title()} class="text-white font-medium" />
             <MarqueeText
               text={details()}
@@ -77,9 +81,10 @@ export function VideoAlbumItem(props: {
         <td class="px-2 py-1">{artwork("w-8 h-12 rounded")}</td>
         <td class="px-2 py-1 text-[var(--color-text-primary)] max-w-[260px]">
           <MarqueeText text={title()} />
+          <MarqueeText text={details()} class="text-[10px] text-[var(--color-text-secondary)]" />
         </td>
-        <td colSpan={9} class="px-2 py-1 text-[var(--color-text-secondary)]">
-          <MarqueeText text={`${details()} · ${kind()}`} />
+        <td colSpan={8} class="px-2 py-1 text-[var(--color-text-secondary)]">
+          <MarqueeText text={contentTypeLabel(props.video.content_type)} />
         </td>
         <Show when={props.showRating}>
           <td />

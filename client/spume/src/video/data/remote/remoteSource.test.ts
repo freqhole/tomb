@@ -20,6 +20,28 @@ beforeEach(() => {
 });
 
 describe("video collection query contract", () => {
+  it.each([true, false])(
+    "preserves media filter mode %s and an empty content selection",
+    async (include) => {
+      const source = new RemoteVideoDataSource({
+        remote_id: "remote",
+        base_url: "https://example.com",
+      });
+      await source.getVideos({
+        beloved: include,
+        top_rated: include,
+        content_types: [],
+        sort_by: "rating",
+      });
+      const request = schema.QueryVideosRequestSchema.parse(queryVideos.mock.calls[0][0]);
+      expect(request.params.filters).toMatchObject({
+        beloved: include,
+        top_rated: include,
+        content_types: [],
+      });
+      expect(request.params.sort_by).toBe("rating");
+    }
+  );
   it.each([true, false, undefined])(
     "forwards grouping %s as a typed request field",
     async (group) => {

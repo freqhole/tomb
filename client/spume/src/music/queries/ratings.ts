@@ -3,6 +3,7 @@ import { createMutation, useQueryClient } from "@tanstack/solid-query";
 import { debug, error as logError } from "../../utils/logger";
 import { getDataSource } from "../data";
 import { queryKeys } from "./queryKeys";
+import { invalidateAlbumMediaFilterQueries } from "./cacheUpdates";
 
 // rating target types
 export type RatingTarget = "song" | "album" | "artist" | "video";
@@ -36,6 +37,9 @@ export function useSetRatingMutation() {
 
     onSuccess: (rating, variables) => {
       debug("ratings", "onSuccess:", { rating, variables });
+      if (variables.targetType === "album") {
+        void invalidateAlbumMediaFilterQueries(queryClient, "top_rated");
+      }
 
       // invalidate queries to trigger refetch with updated rating
       const queryKeysToInvalidate = getQueryKeysToInvalidate(variables.targetType);

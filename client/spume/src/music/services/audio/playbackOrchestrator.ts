@@ -150,7 +150,8 @@ export function installPlaybackOrchestrator(): void {
             // non-parseable url, skip base_url routing.
           }
           void queueAnalyticsEvent("play_complete", {
-            media_blob_id: currentSong.media_blob_id ?? currentSong.sha256,
+            media_blob_id: currentSong.media_blob_id ?? undefined,
+            blake3s: currentSong.blake3 ? [currentSong.blake3] : undefined,
             song_id: currentSong.id,
             target_remote_id: currentSong.remote_server_id ?? undefined,
             target_base_url: targetBaseUrl,

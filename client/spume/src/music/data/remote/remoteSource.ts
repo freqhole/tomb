@@ -200,6 +200,8 @@ export class RemoteMusicDataSource implements MusicDataSource {
     const filters: Record<string, any> = {};
     if (params?.hide_offline !== undefined) filters.hide_offline = params.hide_offline;
     if (params?.offline_only !== undefined) filters.offline_only = params.offline_only;
+    if (params?.beloved !== undefined) filters.beloved = params.beloved;
+    if (params?.top_rated !== undefined) filters.top_rated = params.top_rated;
 
     // map our individual filter fields to the filters object
     if (params?.artist_id) filters.artist_id = params.artist_id;

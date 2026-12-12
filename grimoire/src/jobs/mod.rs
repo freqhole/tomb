@@ -58,7 +58,8 @@ pub use music::{
 pub use music::{
     get_deduplicated_directories, get_scanned_directory_paths, list_scanned_directories,
     purge_missing_scanned_directories, record_scanned_directory, remove_scanned_directory,
-    repair_library_orphans, restore_reappeared_blobs_and_songs, ScannedDirectory,
+    repair_library_orphans, restore_reappeared_blobs_and_songs, update_scanned_directory_domain,
+    ScannedDirectory,
 };
 
 // re-export directory tag rules

@@ -10,12 +10,13 @@ import type { TrackedJob } from "../jobs";
 const mock = vi.hoisted(() => ({
   dispatch: vi.fn(),
   jobs: undefined as undefined | (() => TrackedJob[]),
+  error: undefined as undefined | (() => string),
 }));
 vi.mock("../jobs", () => ({
   useJobs: () => ({
     jobs: () => mock.jobs!(),
     connected: () => true,
-    error: () => "",
+    error: () => mock.error?.() ?? "",
     dispatch: mock.dispatch,
   }),
 }));
@@ -60,7 +61,64 @@ afterEach(() => {
   dispose?.();
   host.remove();
   mock.dispatch.mockReset();
+  mock.error = undefined;
   vi.useRealTimers();
+});
+
+describe("related job dismissal", () => {
+  const panel = () => host.querySelector('[aria-label="related jobs"]');
+  const close = () => host.querySelector<HTMLButtonElement>('[aria-label="dismiss library jobs"]');
+
+  it("dismisses failures without deleting jobs or resurfacing the same failures", () => {
+    const setJobs = mount([job("failed")]);
+    expect(close()).not.toBeNull();
+    close()!.click();
+    expect(panel()).toBeNull();
+    expect(mock.jobs!()).toHaveLength(1);
+    setJobs([{ ...job("failed"), last_message: "more details" }]);
+    expect(panel()).toBeNull();
+  });
+
+  it.each(["running", "pending"])("does not allow dismissal while jobs are %s", (status) => {
+    const setJobs = mount([job("failed"), { ...job(status), job_id: "active" }]);
+    expect(panel()).not.toBeNull();
+    expect(close()).toBeNull();
+    setJobs([job("failed")]);
+    expect(close()).not.toBeNull();
+  });
+
+  it.each(["running", "pending"])(
+    "reopens for %s jobs and allows dismissal again when they fail",
+    (status) => {
+      const setJobs = mount([job("failed")]);
+      close()!.click();
+      setJobs([job(status)]);
+      expect(panel()).not.toBeNull();
+      expect(close()).toBeNull();
+      setJobs([job("failed")]);
+      expect(close()).not.toBeNull();
+    },
+  );
+
+  it("reopens for a new failure but not when a dismissed failure is removed", () => {
+    const setJobs = mount([job("failed"), { ...job("failed"), job_id: "second" }]);
+    close()!.click();
+    setJobs([job("failed")]);
+    expect(panel()).toBeNull();
+    setJobs([job("failed"), { ...job("failed"), job_id: "new failure" }]);
+    expect(panel()).not.toBeNull();
+    expect(close()).not.toBeNull();
+  });
+
+  it("allows dismissing a connection error and reopens for a different error", () => {
+    const [error, setError] = createSignal("offline");
+    mock.error = error;
+    mount();
+    close()!.click();
+    expect(panel()).toBeNull();
+    setError("connection reset");
+    expect(panel()?.textContent).toContain("connection reset");
+  });
 });
 
 describe("blob reference maintenance", () => {

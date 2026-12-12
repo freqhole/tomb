@@ -1452,7 +1452,7 @@ pub async fn scan_directory(
                 }
             }
         },
-        None => Some(grimoire::MediaDomain::Music),
+        None => None,
     };
 
     // set up directory tag rules if tags were specified
@@ -1524,6 +1524,15 @@ pub async fn scan_directory(
     let session_id_clone = session_id.clone();
     let scan_job_id = job.id.clone();
     let scanned_path = path.clone();
+    let source_domain = match domain {
+        Some(grimoire::MediaDomain::Music) => {
+            grimoire::external_storage::sources::SourceDomain::Music
+        }
+        Some(grimoire::MediaDomain::Video) => {
+            grimoire::external_storage::sources::SourceDomain::Video
+        }
+        None => grimoire::external_storage::sources::SourceDomain::Both,
+    };
     let shutdown_token = app_handle.state::<ShutdownToken>().inner().clone();
     tauri::async_runtime::spawn(async move {
         poll_scan_jobs_until_complete(
@@ -1531,6 +1540,7 @@ pub async fn scan_directory(
             session_id_clone,
             scan_job_id,
             scanned_path,
+            source_domain,
             shutdown_token,
         )
         .await;
@@ -2624,6 +2634,7 @@ async fn poll_scan_jobs_until_complete(
     session_id: String,
     scan_job_id: String,
     scanned_path: String,
+    domain: grimoire::external_storage::sources::SourceDomain,
     shutdown_token: ShutdownToken,
 ) {
     use grimoire::jobs::{list_jobs, JobStatus};
@@ -2731,12 +2742,16 @@ async fn poll_scan_jobs_until_complete(
                                 result_str,
                             ) {
                                 Ok(scan_result) => {
-                                    let _ = grimoire::jobs::record_scanned_directory(
+                                    let recorded = grimoire::jobs::record_scanned_directory(
                                         &scanned_path,
                                         scan_result.files_discovered as i64,
                                         None,
+                                        Some(domain),
                                     )
                                     .await;
+                                    if !recorded.success {
+                                        tracing::error!(error = %recorded.message, "scan-poll: failed to save scanned directory");
+                                    }
                                 }
                                 Err(e) => {
                                     tracing::warn!(error = %e, "scan-poll: failed to parse scan job result");

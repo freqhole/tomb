@@ -23,6 +23,9 @@ import {
   getOrCreateArtist,
   getOrCreateGenre,
   getRating,
+  getRatingsMap,
+  getFavoritedTargetIds,
+  listFavoritedSongAlbumArtistIds,
   getSongById,
   getSongsByIds as dbGetSongsByIds,
   initMusicDB,
@@ -73,6 +76,7 @@ import type {
   SuggestionsResponse,
 } from "../types";
 import { debug } from "../../../utils/logger";
+import { parseAlbumMetadata, topFolksonomyTags } from "../../../library/data/albumMetadata";
 
 // count items in a local playlist by entity type (playlist_items is shared
 // across entity types - see STORE_PLAYLIST_ITEMS's doc comment)
@@ -105,11 +109,13 @@ function buildSongImages(song: Song): ImageMetadata[] {
 
 // helper to construct ImageMetadata from database image records
 function adaptDatabaseImages(
-  dbImages?: Array<Omit<Partial<ImageMetadata>, "is_primary"> & {
-    blob_id?: string;
-    is_primary: number | boolean;
-    type?: string;
-  }>
+  dbImages?: Array<
+    Omit<Partial<ImageMetadata>, "is_primary"> & {
+      blob_id?: string;
+      is_primary: number | boolean;
+      type?: string;
+    }
+  >
 ): ImageMetadata[] {
   if (!dbImages?.length) return [];
 
@@ -245,8 +251,6 @@ export class LocalMusicDataSource implements MusicDataSource {
     const albumId = params?.album_id;
 
     const results = await queryAlbums({
-      limit,
-      offset,
       albumId,
     });
 
@@ -269,18 +273,93 @@ export class LocalMusicDataSource implements MusicDataSource {
     });
 
     const albumResults = await Promise.all(albumPromises);
-    const albums = albumResults.filter((a) => a !== null) as AlbumSummary[];
-
-    // TODO: get total count properly from database
-    // for now, assume has_more if we got a full page
-    const hasMore = albums.length === limit;
+    let albums: AlbumSummary[] = albumResults.filter((a) => a !== null);
+    if (params?.search) {
+      const search = params.search.toLowerCase();
+      albums = albums.filter((album) =>
+        `${album.title} ${album.artist_name}`.toLowerCase().includes(search)
+      );
+    }
+    if (params?.beloved !== undefined) {
+      const [direct, derived] = await Promise.all([
+        getFavoritedTargetIds("album"),
+        listFavoritedSongAlbumArtistIds(),
+      ]);
+      const ids = new Set([...direct, ...derived.album_ids]);
+      albums = albums.filter((album) => ids.has(album.album_id) === params.beloved);
+    }
+    if (params?.top_rated !== undefined) {
+      const ratings = await getRatingsMap("album");
+      albums = albums.filter(
+        (album) => (ratings.get(album.album_id) ?? 0) >= 4 === params.top_rated
+      );
+    }
+    if (params?.include_tags?.length || params?.exclude_tags?.length) {
+      const included = new Set(params.include_tags);
+      const excluded = new Set(params.exclude_tags);
+      albums = await Promise.all(
+        albums.map(async (album) => ({
+          ...album,
+          tags: (await getAlbumTags(album.album_id)).map((tag) => tag.name),
+        }))
+      );
+      albums = albums.filter(
+        (album) =>
+          (included.size === 0 || album.tags?.some((tag) => included.has(tag))) &&
+          !album.tags?.some((tag) => excluded.has(tag))
+      );
+    }
+    const sortValue = (album: AlbumSummary): string | number => {
+      switch (params?.sort_by) {
+        case "title":
+          return album.title;
+        case "artist":
+          return album.artist_name;
+        case "year":
+        case "release_date":
+          return album.release_date ?? String(album.year ?? "");
+        case "song_count":
+          return album.song_count;
+        case "duration":
+          return album.total_duration;
+        case "genres":
+          return (album.genres ?? [])
+            .map((genre) => genre.name)
+            .sort()
+            .join(", ");
+        case "folksonomy":
+          return topFolksonomyTags(parseAlbumMetadata(album.metadata))
+            .map((tag) => tag.name)
+            .join(", ");
+        case "mb_lookup_status":
+          return album.mb_lookup_status ?? "";
+        case "mb_lookup_at":
+          return album.mb_lookup_at ?? 0;
+        default:
+          return album.created_at ?? 0;
+      }
+    };
+    albums.sort((a, b) => {
+      const aValue = sortValue(a);
+      const bValue = sortValue(b);
+      const comparison =
+        typeof aValue === "number" && typeof bValue === "number"
+          ? aValue - bValue
+          : String(aValue).localeCompare(String(bValue));
+      return (
+        comparison * (params?.sort_direction === "asc" ? 1 : -1) ||
+        a.album_id.localeCompare(b.album_id)
+      );
+    });
+    const total = albums.length;
+    const items = albums.slice(offset, offset + limit);
 
     return {
-      items: albums,
-      total: albums.length,
+      items,
+      total,
       offset,
       limit,
-      has_more: hasMore,
+      has_more: offset + items.length < total,
     };
   }
 
@@ -419,9 +498,10 @@ export class LocalMusicDataSource implements MusicDataSource {
     const allPlaylists = await db.getAll(STORE_PLAYLISTS);
     const search = params?.search?.trim().toLowerCase();
     const matchingPlaylists = search
-      ? allPlaylists.filter((playlist) =>
-          (playlist.title || "").toLowerCase().includes(search) ||
-          playlist.description?.toLowerCase().includes(search)
+      ? allPlaylists.filter(
+          (playlist) =>
+            (playlist.title || "").toLowerCase().includes(search) ||
+            playlist.description?.toLowerCase().includes(search)
         )
       : allPlaylists;
 

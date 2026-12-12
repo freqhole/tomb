@@ -13,8 +13,10 @@ import type { AlbumSummary, PaginatedResponse } from "../../music/data/types";
 import { adaptApiImage, adaptApiUrls } from "../../music/data/remote/adapters";
 import type { MbLookupStatus } from "../data/albumMetadata";
 import { isInFlight } from "../data/mbStatusGroups";
+import type { MediaFilters } from "../../utils/mediaFilters";
 
 export interface LibraryAlbumsQueryOptions {
+  mediaFilters?: Accessor<MediaFilters>;
   hideOffline?: Accessor<boolean>;
   remote: Accessor<Remote | undefined>;
   search?: Accessor<string | undefined>;
@@ -51,9 +53,14 @@ export function useLibraryAlbumsQuery(opts: LibraryAlbumsQueryOptions) {
       opts.sortDirection?.() ?? null,
       opts.pendingReview?.() ?? null,
       opts.hideOffline?.() ?? false,
+      opts.mediaFilters?.() ?? {},
     ],
     enabled: !!opts.remote(),
-    queryFn: async ({ pageParam }: { pageParam: number }): Promise<PaginatedResponse<AlbumSummary>> => {
+    queryFn: async ({
+      pageParam,
+    }: {
+      pageParam: number;
+    }): Promise<PaginatedResponse<AlbumSummary>> => {
       const remote = opts.remote();
       const pageSize = resolvePageSize();
       if (!remote) {
@@ -63,7 +70,7 @@ export function useLibraryAlbumsQuery(opts: LibraryAlbumsQueryOptions) {
       const result = await client.music.queryAlbums({
         q: opts.search?.() ?? null,
         search_fields: null,
-        filters: { hide_offline: opts.hideOffline?.() ?? false },
+        filters: { hide_offline: opts.hideOffline?.() ?? false, ...opts.mediaFilters?.() },
         sort_by: opts.sortBy?.() ?? null,
         sort_direction: opts.sortDirection?.() ?? null,
         limit: pageSize,
@@ -135,8 +142,7 @@ export function useLibraryAlbumsQuery(opts: LibraryAlbumsQueryOptions) {
     refetchInterval: (query) => {
       if (opts.disablePolling) return false;
       const data = query.state.data as
-        | { pages?: Array<{ items: Array<{ mb_lookup_status?: string | null }> }> }
-        | undefined;
+        { pages?: Array<{ items: Array<{ mb_lookup_status?: string | null }> }> } | undefined;
       const pages = data?.pages ?? [];
       for (const p of pages) {
         for (const it of p.items) {

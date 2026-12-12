@@ -76,7 +76,8 @@ pub use models::{
 // re-export scanned directories
 pub use scanned_directories::{
     get_deduplicated_directories, get_scanned_directory_paths, list_scanned_directories,
-    record_scanned_directory, remove_scanned_directory, ScannedDirectory,
+    record_scanned_directory, remove_scanned_directory, update_scanned_directory_domain,
+    ScannedDirectory,
 };
 
 // re-export directory tag rules

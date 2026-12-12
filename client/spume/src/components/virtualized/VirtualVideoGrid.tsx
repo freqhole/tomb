@@ -1,7 +1,7 @@
 // virtualized video grid — mirrors VirtualAlbumGrid.tsx's structure
 // (see components/virtualized/VirtualAlbumGrid.tsx) for the video domain.
 // no context-menu / favorite-toggle props — not in scope for this pass.
-import { createVirtualizer } from "@tanstack/solid-virtual";
+import { createVirtualizer, type VirtualItem } from "@tanstack/solid-virtual";
 import {
   createEffect,
   createMemo,
@@ -19,7 +19,7 @@ import { VideoCard } from "../../video/components/VideoCard";
 import { VideoSeriesCard } from "../../video/components/VideoSeriesCard";
 import { VideoAlbumItem } from "../../video/components/VideoAlbumItem";
 import type { VideoSeries, VideoSummary } from "../../video/data/types";
-import { videoBrowseItems } from "../../video/utils/browseItems";
+import { videoBrowseItems, type VideoBrowseItem } from "../../video/utils/browseItems";
 import { ContextMenu, type MenuAction } from "../overlays/ContextMenu";
 
 export interface VirtualVideoGridProps {
@@ -78,8 +78,31 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
   };
 
   const columns = () => getColumnsForWidth(containerWidth());
-  const items = createMemo(() =>
-    videoBrowseItems(props.videos, props.series, props.groupCollections)
+  // preserve keyed card snapshots when paging only adds items.
+  const items = createMemo<VideoBrowseItem[]>((previous = []) =>
+    videoBrowseItems(props.videos, props.series, props.groupCollections).map((item, index) => {
+      const existing = previous[index];
+      if (existing?.kind === "video" && item.kind === "video" && existing.video === item.video) {
+        return existing;
+      }
+      if (
+        existing?.kind === "album" &&
+        item.kind === "album" &&
+        existing.albumId === item.albumId &&
+        existing.video === item.video
+      ) {
+        return existing;
+      }
+      if (
+        existing?.kind === "series" &&
+        item.kind === "series" &&
+        existing.seriesId === item.seriesId &&
+        existing.series === item.series
+      ) {
+        return existing;
+      }
+      return item;
+    })
   );
 
   const getCardHeight = () => {
@@ -153,6 +176,20 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
     overscan: 2,
   });
 
+  // the virtualizer can replace snapshots without changing their layout.
+  const virtualRows = createMemo<VirtualItem[]>((previous = []) => {
+    const byKey = new Map(previous.map((row) => [row.key, row]));
+    return rowVirtualizer.getVirtualItems().map((row) => {
+      const existing = byKey.get(row.key);
+      return existing &&
+        existing.index === row.index &&
+        existing.start === row.start &&
+        existing.size === row.size
+        ? existing
+        : row;
+    });
+  });
+
   createEffect(() => {
     columns(); // track
     rowVirtualizer.measure();
@@ -191,7 +228,7 @@ export function VirtualVideoGrid(props: VirtualVideoGridProps): JSX.Element {
           padding: `${gap}px`,
         }}
       >
-        <For each={rowVirtualizer.getVirtualItems()}>
+        <For each={virtualRows()}>
           {(virtualRow) => {
             const columnIndices = createMemo(() => {
               const startIndex = virtualRow.index * columns();

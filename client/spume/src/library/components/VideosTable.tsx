@@ -30,7 +30,7 @@ import type { MenuAction } from "../../components/overlays/ContextMenu";
 import { formatDuration } from "../../utils/formatDuration";
 import { formatRelativeTime } from "../../utils/dateTime";
 import { useLocalVideoPosterUrl } from "../../video/components/VideoCard";
-import type { VideoSeries, VideoSummary } from "../../video/data/types";
+import type { VideoSeason, VideoSeries, VideoSummary } from "../../video/data/types";
 import { videoBrowseItems, type VideoBrowseItem } from "../../video/utils/browseItems";
 import { getVideoDataSource } from "../../video/data";
 import { formatSeasonLabel } from "../../components/forms/VideoSeasonAutocomplete";
@@ -47,8 +47,18 @@ import { useVideoSeriesListQuery } from "../../video/queries/series";
 import { useVideoEntityTagsQuery } from "../../video/queries/tags";
 import { videoQueryKeys } from "../../video/queries/queryKeys";
 import { VideoAlbumItem } from "../../video/components/VideoAlbumItem";
+import { useAlbumQuery } from "../../music/queries/songs";
+import { contentTypeLabel } from "../../video/utils/contentType";
+import type { VideoSortField } from "../../video/utils/videoSort";
+import {
+  SortableTableHeader,
+  type TableSortDirection,
+  type TableSortState,
+} from "../../components/controls/SortableTableHeader";
 
 export interface VideosTableProps {
+  sortState?: TableSortState<VideoSortField>;
+  onSortChange?: (field: VideoSortField, direction: TableSortDirection) => void;
   videos: VideoSummary[];
   series?: VideoSeries[];
   groupCollections?: boolean;
@@ -83,7 +93,7 @@ function VideoRow(props: {
   onRowClick?: (videoId: string, index: number, event: MouseEvent) => void;
   taxonLabels?: string[];
   seriesTitle?: string;
-  seasonLabel?: string;
+  season?: VideoSeason;
 }) {
   const localPosterUrl = useLocalVideoPosterUrl(() =>
     props.video.source_type === "local" ? props.video.poster_opfs_path : null
@@ -94,10 +104,20 @@ function VideoRow(props: {
   // which is remote-only) - mirrors useVideoContextMenu's per-row usage.
   const tagsQuery = useVideoEntityTagsQuery("video", () => props.video.id);
 
-  const seriesLabel = () => (props.video.series_id ? (props.seriesTitle ?? "") : "");
-
-  const episodeLabel = () =>
-    props.video.episode_number != null ? String(props.video.episode_number) : "";
+  const albumQuery = useAlbumQuery(() => props.video.album_id ?? undefined);
+  const details = () =>
+    [
+      props.seriesTitle,
+      albumQuery.isError ? "could not load album details" : albumQuery.data?.artist_name,
+      albumQuery.data?.title,
+      props.video.description,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const seasonEpisode = () =>
+    props.season?.season_number == null && props.video.episode_number == null
+      ? ""
+      : `${props.season?.season_number ?? "-"}/${props.video.episode_number ?? "-"}`;
 
   const addedLabel = () => {
     const ts = props.video.added_at;
@@ -133,12 +153,24 @@ function VideoRow(props: {
       </td>
       <td class="px-2 py-1 text-[var(--color-text-primary)] max-w-[260px]">
         <MarqueeText text={props.video.title} />
+        <Show when={details()}>
+          <MarqueeText text={details()} class="text-[10px] text-[var(--color-text-secondary)]" />
+        </Show>
       </td>
-      <td class="px-2 py-1 text-[var(--color-text-secondary)]">{seriesLabel()}</td>
       <td class="px-2 py-1 text-[var(--color-text-secondary)]">
-        {props.video.season_id ? (props.seasonLabel ?? "") : ""}
+        {contentTypeLabel(props.video.content_type)}
       </td>
-      <td class="px-2 py-1 text-[var(--color-text-secondary)]">{episodeLabel()}</td>
+      <td class="px-2 py-1 text-[var(--color-text-secondary)]">
+        <span
+          title={
+            props.season
+              ? formatSeasonLabel(props.season.season_number, props.season.title)
+              : undefined
+          }
+        >
+          {seasonEpisode()}
+        </span>
+      </td>
       <td class="px-2 py-1 text-[var(--color-text-muted)] whitespace-nowrap">
         <MarqueeText text={props.video.release_date ?? ""} />
       </td>
@@ -270,8 +302,14 @@ function SeriesRow(props: {
         </td>
         <td class="px-2 py-1 text-[var(--color-text-primary)] max-w-[260px]">
           <MarqueeText text={series()?.title ?? "series details"} />
+          <Show when={series()?.description}>
+            <MarqueeText
+              text={series()?.description ?? ""}
+              class="text-[10px] text-[var(--color-text-secondary)]"
+            />
+          </Show>
         </td>
-        <td colSpan={9} class="px-2 py-1 text-[var(--color-text-secondary)]">
+        <td colSpan={8} class="px-2 py-1 text-[var(--color-text-secondary)]">
           series
         </td>
         <Show when={props.showRating}>
@@ -340,7 +378,7 @@ export function VideosTable(props: VideosTableProps) {
         blake3: v.blake3 ?? null,
       }));
 
-  // series id -> title lookup for the series column (self-contained,
+  // series id -> title lookup for the title column (self-contained,
   // mirrors the taxon-loading block below's "own its data" pattern).
   const seriesListQuery = useVideoSeriesListQuery({ pageSize: 500 });
   const seriesTitleById = createMemo(() => {
@@ -357,14 +395,14 @@ export function VideosTable(props: VideosTableProps) {
       ...new Set(selectableVideos().flatMap((video) => (video.series_id ? [video.series_id] : []))),
     ].sort()
   );
-  const [seasonsBySeriesId] = createResource(seriesIds, async (ids) => {
-    if (ids.length === 0) return new Map<string, string>();
+  const [seasonsById] = createResource(seriesIds, async (ids) => {
+    if (ids.length === 0) return new Map<string, VideoSeason>();
     const dataSource = getVideoDataSource();
     const seasonLists = await Promise.all(ids.map((id) => dataSource.getVideoSeasons(id)));
-    const map = new Map<string, string>();
+    const map = new Map<string, VideoSeason>();
     for (const seasons of seasonLists) {
       for (const season of seasons) {
-        map.set(season.id, formatSeasonLabel(season.season_number, season.title));
+        map.set(season.id, season);
       }
     }
     return map;
@@ -584,9 +622,7 @@ export function VideosTable(props: VideosTableProps) {
                       seriesTitle={
                         video.series_id ? seriesTitleById().get(video.series_id) : undefined
                       }
-                      seasonLabel={
-                        video.season_id ? seasonsBySeriesId()?.get(video.season_id) : undefined
-                      }
+                      season={video.season_id ? seasonsById()?.get(video.season_id) : undefined}
                     />
                   );
                 }}
@@ -598,21 +634,79 @@ export function VideosTable(props: VideosTableProps) {
             <tfoot class="sticky bottom-0 bg-black z-10">
               <tr class="text-left text-[var(--color-text-muted)] border-t border-[var(--color-border-subtle)]">
                 <th class="px-2 py-2 w-10"></th>
-                <th class="px-2 py-2 font-medium">title</th>
-                <th class="px-2 py-2 font-medium w-24">series</th>
-                <th class="px-2 py-2 font-medium w-24">season</th>
-                <th class="px-2 py-2 font-medium w-16">episode</th>
-                <th class="px-2 py-2 font-medium w-24">release date</th>
-                <th class="px-2 py-2 font-medium w-32">taxons</th>
-                <th class="px-2 py-2 font-medium w-28">tags</th>
-                <th class="px-2 py-2 font-medium w-20">duration</th>
-                <th class="px-2 py-2 font-medium w-16">plays</th>
-                <th class="px-2 py-2 font-medium w-24">added</th>
+                <SortableTableHeader
+                  field="title"
+                  label="title"
+                  sortState={props.sortState}
+                  onSortChange={props.onSortChange}
+                />
+                <SortableTableHeader
+                  field="content_type"
+                  label="kind"
+                  class="w-24"
+                  sortState={props.sortState}
+                  onSortChange={props.onSortChange}
+                />
+                <th class="px-2 py-2 font-medium w-16">sn/ep</th>
+                <SortableTableHeader
+                  field="release_date"
+                  label="released"
+                  class="w-24"
+                  sortState={props.sortState}
+                  onSortChange={props.onSortChange}
+                />
+                <SortableTableHeader
+                  field="taxons"
+                  label="taxons"
+                  class="w-32"
+                  sortState={props.sortState}
+                  onSortChange={props.onSortChange}
+                />
+                <SortableTableHeader
+                  field="tags"
+                  label="tags"
+                  class="w-28"
+                  sortState={props.sortState}
+                  onSortChange={props.onSortChange}
+                />
+                <SortableTableHeader
+                  field="duration"
+                  label="duration"
+                  class="w-20"
+                  sortState={props.sortState}
+                  onSortChange={props.onSortChange}
+                />
+                <SortableTableHeader
+                  field="play_count"
+                  label="plays"
+                  class="w-16"
+                  sortState={props.sortState}
+                  onSortChange={props.onSortChange}
+                />
+                <SortableTableHeader
+                  field="added_at"
+                  label="added"
+                  class="w-24"
+                  sortState={props.sortState}
+                  onSortChange={props.onSortChange}
+                />
                 <Show when={props.onVideoRatingChange}>
-                  <th class="px-2 py-2 font-medium w-24">rating</th>
+                  <SortableTableHeader
+                    field="rating"
+                    label="rating"
+                    class="w-24"
+                    sortState={props.sortState}
+                    onSortChange={props.onSortChange}
+                  />
                 </Show>
                 <Show when={props.favoriteVideoIds}>
-                  <th class="px-2 py-2 font-medium w-10"></th>
+                  <SortableTableHeader
+                    field="favorite"
+                    label="favorite"
+                    class="w-10"
+                    sortState={props.sortState}
+                    onSortChange={props.onSortChange}
+                  />
                 </Show>
               </tr>
             </tfoot>

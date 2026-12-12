@@ -9,6 +9,9 @@ import { RemoteMusicDataSource } from "../data/remote/remoteSource";
 import type { MusicDataSource } from "../data/types";
 import { queryKeys } from "./queryKeys";
 import { invalidateMusicLibraryQueries } from "./cacheUpdates";
+import type { AlbumSortField } from "../utils/albumSort";
+import type { MediaFilters } from "../../utils/mediaFilters";
+export type { AlbumSortField } from "../utils/albumSort";
 
 // pick a data source: a remote-scoped one when an explicit remote is
 // supplied (e.g. the library view's selected remote), otherwise the
@@ -23,14 +26,7 @@ function pickAlbumSource(remote: Remote | undefined): MusicDataSource {
 }
 
 export type SongSortField =
-  | "added_at"
-  | "title"
-  | "artist"
-  | "album"
-  | "genre"
-  | "year"
-  | "duration"
-  | "play_count";
+  "added_at" | "title" | "artist" | "album" | "genre" | "year" | "duration" | "play_count";
 
 export type SongSortDirection = "asc" | "desc";
 
@@ -55,14 +51,17 @@ export function useSongsInfiniteQuery(options?: UseSongsInfiniteQueryOptions) {
   const tagFilters = options?.tagFilters;
 
   return createInfiniteQuery(() => ({
-    queryKey: [...queryKeys.songs.infinite({
-      sortField: sortField(),
-      sortDirection: sortDirection(),
-      artistId: artistId?.(),
-      albumId: albumId?.(),
-      search: query?.(),
-      tagFilters: tagFilters?.(),
-    }), options?.hideOffline?.() ?? false],
+    queryKey: [
+      ...queryKeys.songs.infinite({
+        sortField: sortField(),
+        sortDirection: sortDirection(),
+        artistId: artistId?.(),
+        albumId: albumId?.(),
+        search: query?.(),
+        tagFilters: tagFilters?.(),
+      }),
+      options?.hideOffline?.() ?? false,
+    ],
     queryFn: async ({ pageParam }: { pageParam: number }) => {
       debug("songsQuery", "fetching songs page:", {
         pageParam,
@@ -73,12 +72,8 @@ export function useSongsInfiniteQuery(options?: UseSongsInfiniteQueryOptions) {
 
       // build query params with tag filters
       const currentTagFilters = tagFilters?.();
-      const includeTags = currentTagFilters
-        ?.filter((f) => f.mode === "include")
-        .map((f) => f.tag);
-      const excludeTags = currentTagFilters
-        ?.filter((f) => f.mode === "exclude")
-        .map((f) => f.tag);
+      const includeTags = currentTagFilters?.filter((f) => f.mode === "include").map((f) => f.tag);
+      const excludeTags = currentTagFilters?.filter((f) => f.mode === "exclude").map((f) => f.tag);
 
       const response = await dataSource.getSongs({
         hide_offline: options?.hideOffline?.(),
@@ -89,10 +84,8 @@ export function useSongsInfiniteQuery(options?: UseSongsInfiniteQueryOptions) {
         search: query?.(),
         artist_id: artistId?.(),
         album_id: albumId?.(),
-        include_tags:
-          includeTags && includeTags.length > 0 ? includeTags : undefined,
-        exclude_tags:
-          excludeTags && excludeTags.length > 0 ? excludeTags : undefined,
+        include_tags: includeTags && includeTags.length > 0 ? includeTags : undefined,
+        exclude_tags: excludeTags && excludeTags.length > 0 ? excludeTags : undefined,
       });
 
       debug("songsQuery", "received songs page:", {
@@ -120,7 +113,7 @@ export function useSongsInfiniteQuery(options?: UseSongsInfiniteQueryOptions) {
 // simple query hook for fetching a single song by id
 export function useSongQuery(
   songId: Accessor<string | undefined>,
-  remote?: Accessor<Remote | undefined>,
+  remote?: Accessor<Remote | undefined>
 ) {
   return createQuery(() => ({
     queryKey: [...queryKeys.songs.detail(songId() || ""), remote?.()?.remote_id ?? null] as const,
@@ -139,9 +132,8 @@ export function useSongQuery(
 
 // albums query hooks
 
-export type AlbumSortField = "title" | "artist" | "year" | "song_count" | "added_at";
-
 interface UseAlbumsQueryOptions {
+  mediaFilters?: Accessor<MediaFilters>;
   hideOffline?: Accessor<boolean>;
   query?: Accessor<string | undefined>;
   pageSize?: number;
@@ -158,7 +150,11 @@ export function useAlbumsQuery(options?: UseAlbumsQueryOptions) {
   const sortDirection = options?.sortDirection || (() => "desc" as const);
 
   return createInfiniteQuery(() => ({
-    queryKey: [...queryKeys.albums.list(query?.(), tagFilters?.(), sortField?.(), sortDirection?.()), options?.hideOffline?.() ?? false],
+    queryKey: [
+      ...queryKeys.albums.list(query?.(), tagFilters?.(), sortField?.(), sortDirection?.()),
+      options?.hideOffline?.() ?? false,
+      options?.mediaFilters?.() ?? {},
+    ],
     queryFn: async ({ pageParam }: { pageParam: number }) => {
       const dataSource = getDataSource();
       if (!dataSource.getAlbums) {
@@ -173,24 +169,19 @@ export function useAlbumsQuery(options?: UseAlbumsQueryOptions) {
 
       // build query params with tag filters
       const currentTagFilters = tagFilters?.();
-      const includeTags = currentTagFilters
-        ?.filter((f) => f.mode === "include")
-        .map((f) => f.tag);
-      const excludeTags = currentTagFilters
-        ?.filter((f) => f.mode === "exclude")
-        .map((f) => f.tag);
+      const includeTags = currentTagFilters?.filter((f) => f.mode === "include").map((f) => f.tag);
+      const excludeTags = currentTagFilters?.filter((f) => f.mode === "exclude").map((f) => f.tag);
 
       return dataSource.getAlbums({
+        ...options?.mediaFilters?.(),
         hide_offline: options?.hideOffline?.(),
         offset: pageParam,
         limit: pageSize,
         search: query?.(),
         sort_by: sortField?.(),
         sort_direction: sortDirection?.(),
-        include_tags:
-          includeTags && includeTags.length > 0 ? includeTags : undefined,
-        exclude_tags:
-          excludeTags && excludeTags.length > 0 ? excludeTags : undefined,
+        include_tags: includeTags && includeTags.length > 0 ? includeTags : undefined,
+        exclude_tags: excludeTags && excludeTags.length > 0 ? excludeTags : undefined,
       });
     },
     getNextPageParam: (lastPage) => {
@@ -237,8 +228,7 @@ export function useAlbumSongsQuery(
     queryKey: queryKeys.albums.songs(albumId() || "", remote?.()?.remote_id),
     queryFn: async () => {
       const id = albumId();
-      if (!id)
-        return { items: [], total: 0, offset: 0, limit: 100, has_more: false };
+      if (!id) return { items: [], total: 0, offset: 0, limit: 100, has_more: false };
 
       const dataSource = pickAlbumSource(remote?.());
       if (!dataSource.getAlbumSongs) {
@@ -355,8 +345,7 @@ export function useArtistSongsQuery(artistId: Accessor<string | undefined>) {
     queryKey: queryKeys.artists.songs(artistId() || ""),
     queryFn: async () => {
       const id = artistId();
-      if (!id)
-        return { items: [], total: 0, offset: 0, limit: 100, has_more: false };
+      if (!id) return { items: [], total: 0, offset: 0, limit: 100, has_more: false };
 
       const dataSource = getDataSource();
       if (!dataSource.getArtistSongs) {
@@ -365,12 +354,12 @@ export function useArtistSongsQuery(artistId: Accessor<string | undefined>) {
 
       // the artist panel orders album groups by their release_date taxon;
       // year remains the server-side fallback ordering.
-      const result = await dataSource.getArtistSongs(id, { 
+      const result = await dataSource.getArtistSongs(id, {
         limit: 1000,
         sort_by: "year",
         sort_direction: "desc",
       });
-      
+
       // songs already have thumbnail_url from data source
       return result;
     },
@@ -422,9 +411,7 @@ export function useUpdateSongsMutation() {
   const queryClient = useQueryClient();
 
   return createMutation(() => ({
-    mutationFn: async (
-      params: UpdateSongsMutationParams & { remote?: Remote },
-    ) => {
+    mutationFn: async (params: UpdateSongsMutationParams & { remote?: Remote }) => {
       const { remote, ...updateParams } = params;
       const dataSource = pickAlbumSource(remote);
       if (!dataSource.updateSong) {

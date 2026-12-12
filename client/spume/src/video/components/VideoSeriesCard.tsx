@@ -20,6 +20,7 @@ export interface VideoSeriesCardProps {
 }
 
 export function VideoSeriesCard(props: VideoSeriesCardProps) {
+  let caption: HTMLDivElement | undefined;
   const [isCardHovered, setIsCardHovered] = createSignal(false);
   const metadata = () => {
     const parts = ["series"];
@@ -47,7 +48,7 @@ export function VideoSeriesCard(props: VideoSeriesCardProps) {
       onMouseLeave={() => setIsCardHovered(false)}
     >
       <div class="absolute inset-0 bg-[var(--color-bg-elevated)]">
-        <PosterArtwork>
+        <PosterArtwork caption={() => caption}>
           <MediaImage
             blobId={props.series.poster_blob_id}
             remoteBlobId={props.series.poster_blob_id}
@@ -81,7 +82,10 @@ export function VideoSeriesCard(props: VideoSeriesCardProps) {
         </Show>
       </div>
       {/* overdraw only the background to avoid subpixel seams at the clipped tile edge. */}
-      <div class="absolute inset-x-0 bottom-0 z-40 before:absolute before:-inset-x-px before:inset-y-0 before:-z-10 before:bg-black/70 before:content-[''] px-2 py-1.5 space-y-0.5 min-w-0">
+      <div
+        ref={caption}
+        class="absolute inset-x-0 bottom-0 z-40 before:absolute before:-inset-x-px before:inset-y-0 before:-z-10 before:bg-black/70 before:content-[''] px-2 py-1.5 space-y-0.5 min-w-0"
+      >
         <OfflineBadge isOffline={props.series.is_offline} />
         <MarqueeText
           text={props.series.title}

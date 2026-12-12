@@ -47,19 +47,14 @@ import { queryClient } from "../../queryClient";
 import { BulkSendToRemoteModal } from "../../components/modals/BulkSendToRemoteModal";
 import { getLatestBulkSendJobId } from "../../app/services/send/bulkSendJobs";
 import { toast } from "../../components/feedback/Toast";
+import type { StatusFilter } from "../../app/services/pageInfo";
+import { getMediaFilters, mediaFilterOptions } from "../../utils/mediaFilters";
+import { albumSortFields } from "../utils/albumSort";
 
 export interface AlbumsViewProps {
   onAddMedia: () => void;
   onAlbumClick?: (albumId: string) => void;
 }
-
-const albumSortFields = [
-  { value: "added_at", label: "date added", description: "sort by date added" },
-  { value: "title", label: "title", description: "sort by album title" },
-  { value: "artist", label: "artist", description: "sort by artist name" },
-  { value: "year", label: "year", description: "sort by release year" },
-  { value: "song_count", label: "tracks", description: "sort by track count" },
-];
 
 export function AlbumsView(props: AlbumsViewProps) {
   const navigate = useNavigate();
@@ -92,6 +87,10 @@ export function AlbumsView(props: AlbumsViewProps) {
 
   // tag filtering state (persisted in browser history)
   const [tagFilters, setTagFilters] = useHistoryState<TagFilter[]>("albums.tagFilters", []);
+  const [mediaFilters, setMediaFilters] = useHistoryState<StatusFilter[]>(
+    "albums.mediaFilters",
+    []
+  );
 
   // fetch available tags
   const tagsQuery = useTagsQuery();
@@ -108,6 +107,7 @@ export function AlbumsView(props: AlbumsViewProps) {
   // fetch albums using query hook with sorting
   const availability = useAvailabilityFilter("albums");
   const albumsQuery = useAlbumsQuery({
+    mediaFilters: () => getMediaFilters(mediaFilters()),
     hideOffline: availability.hideOffline,
     pageSize: 250,
     query: searchQuery,
@@ -119,7 +119,15 @@ export function AlbumsView(props: AlbumsViewProps) {
   // reset virtual grid when query param or tag filters change
   createEffect(
     on(
-      () => [searchQuery(), tagFilters(), sortField(), sortDirection(), availability.hideOffline()] as const,
+      () =>
+        [
+          searchQuery(),
+          tagFilters(),
+          mediaFilters(),
+          sortField(),
+          sortDirection(),
+          availability.hideOffline(),
+        ] as const,
       () => {
         setIsResetting(true);
         setTimeout(() => setIsResetting(false), 0);
@@ -190,7 +198,7 @@ export function AlbumsView(props: AlbumsViewProps) {
       ...availability.pageInfo(),
       title: "albums",
       count,
-      sortFields: albumSortFields,
+      sortFields: [...albumSortFields],
       sortBy: sortField(),
       sortDirection: sortDirection(),
       defaultSortBy: "added_at",
@@ -206,6 +214,25 @@ export function AlbumsView(props: AlbumsViewProps) {
       onRemoveTag: handleRemoveTag,
       onToggleTagMode: handleToggleMode,
       onClearAllTags: handleClearAllTags,
+      statusFilterOptions: mediaFilterOptions,
+      selectedStatusFilters: mediaFilters(),
+      statusFilterLabel: "filter",
+      onAddStatusFilter: (value) => {
+        if (!mediaFilters().some((filter) => filter.value === value)) {
+          setMediaFilters([...mediaFilters(), { value, mode: "include" }]);
+        }
+      },
+      onRemoveStatusFilter: (value) =>
+        setMediaFilters(mediaFilters().filter((filter) => filter.value !== value)),
+      onToggleStatusFilterMode: (value) =>
+        setMediaFilters(
+          mediaFilters().map((filter) =>
+            filter.value === value
+              ? { ...filter, mode: filter.mode === "include" ? "exclude" : "include" }
+              : filter
+          )
+        ),
+      onClearStatusFilters: () => setMediaFilters([]),
     });
   });
 

@@ -31,6 +31,7 @@ pub struct RecordVideoPlayRequest {
     pub session_id: Option<String>,
     /// requires played_seconds and duration_seconds; plays require a ratio >0.9.
     /// resume position is tracked independently and never qualifies a play.
+    /// set skip_feed_events to true only for mirrored remote plays.
     pub event_data: Option<serde_json::Value>,
 }
 

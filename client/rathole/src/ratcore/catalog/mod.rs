@@ -443,7 +443,76 @@ pub fn row_album_and_artist(row: &serde_json::Value) -> (Option<String>, Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ratcore::app::{ArgKind, CommandKind};
+    use crate::ratcore::app::{ArgKind, CommandForm, CommandKind};
+    use crate::ratcore::views::command_form::build_body;
+
+    #[test]
+    fn scan_forms_default_to_both_and_accept_each_media_type() {
+        let command = builders::library::scan();
+        let form = CommandForm::new_with_prefill(&command, &serde_json::json!({"path": "/media"}));
+        assert_eq!(build_body(&command, &form, None).unwrap()["domain"], "both");
+        for domain in ["music", "video", "both"] {
+            let form = CommandForm::new_with_prefill(
+                &command,
+                &serde_json::json!({"path": "/media", "domain": domain}),
+            );
+            let body = build_body(&command, &form, None).unwrap();
+            assert_eq!(body["path"], "/media");
+            assert_eq!(body["domain"], domain);
+            assert_eq!(body["recursive"], true);
+        }
+    }
+
+    #[test]
+    fn scan_directory_edit_can_save_media_type_without_moving() {
+        let command = builders::library::move_directory();
+        for domain in ["music", "video", "both"] {
+            let form = CommandForm::new_with_prefill(
+                &command,
+                &serde_json::json!({"old_path": "/media", "domain": domain}),
+            );
+            let body = build_body(&command, &form, None).unwrap();
+            assert_eq!(body["old_path"], "/media");
+            assert_eq!(body["new_path"], "/media");
+            assert_eq!(body["domain"], domain);
+            assert_eq!(body["dry_run"], false);
+        }
+    }
+
+    #[test]
+    fn scan_directory_path_edit_preserves_media_type_unless_selected() {
+        let command = builders::library::move_directory();
+        let prefill = serde_json::json!({
+            "old_path": "/media",
+            "new_path": "/new/media",
+            "dry_run": true,
+        });
+        let form = CommandForm::new_with_prefill(&command, &prefill);
+        let body = build_body(&command, &form, None).unwrap();
+        assert_eq!(body["new_path"], "/new/media");
+        assert_eq!(body["dry_run"], true);
+        assert!(body.get("domain").is_none());
+        assert!(body.get("path").is_none());
+
+        let mut prefill = prefill;
+        prefill["domain"] = serde_json::json!("video");
+        let form = CommandForm::new_with_prefill(&command, &prefill);
+        assert_eq!(
+            build_body(&command, &form, None).unwrap()["domain"],
+            "video"
+        );
+    }
+
+    #[test]
+    fn scan_directory_edit_rejects_no_changes() {
+        let command = builders::library::move_directory();
+        let form =
+            CommandForm::new_with_prefill(&command, &serde_json::json!({"old_path": "/media"}));
+        assert_eq!(
+            build_body(&command, &form, None).unwrap_err(),
+            "enter a new path or choose a media type to save",
+        );
+    }
 
     #[test]
     fn core_maintenance_actions_are_available_once() {

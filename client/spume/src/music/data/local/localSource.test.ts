@@ -11,8 +11,15 @@
 // use their real primary key) and matching getSongById's own expectation.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Song } from "../../services/storage/types";
+import type { AlbumQueryResult, Song } from "../../services/storage/types";
 
+const queryAlbums = vi.fn(async (..._args: unknown[]): Promise<AlbumQueryResult[]> => []);
+const getRatingsMap = vi.fn(async (..._args: unknown[]) => new Map<string, number>());
+const getFavoritedTargetIds = vi.fn(async (..._args: unknown[]) => new Set<string>());
+const listFavoritedSongAlbumArtistIds = vi.fn(async () => ({
+  album_ids: new Set<string>(),
+  artist_ids: new Set<string>(),
+}));
 const querySongsWithDetails = vi.fn(async (): Promise<Song[]> => []);
 const checkFavorite = vi.fn(async (..._args: unknown[]) => false);
 const getSongById = vi.fn(async (...args: unknown[]) => {
@@ -47,10 +54,13 @@ vi.mock("../../services/storage/db", () => ({
   getOrCreateArtist: vi.fn(),
   getOrCreateGenre: vi.fn(),
   getRating: vi.fn(),
+  getRatingsMap: (...args: unknown[]) => getRatingsMap(...args),
+  getFavoritedTargetIds: (...args: unknown[]) => getFavoritedTargetIds(...args),
+  listFavoritedSongAlbumArtistIds: () => listFavoritedSongAlbumArtistIds(),
   getSongById: (...a: unknown[]) => getSongById(...a),
   getSongsByIds: vi.fn(),
   initMusicDB: (...a: unknown[]) => initMusicDB(...a),
-  queryAlbums: vi.fn(async () => []),
+  queryAlbums: (...args: unknown[]) => queryAlbums(...args),
   queryArtists: vi.fn(async () => []),
   queryGenres: vi.fn(),
   querySongsWithDetails: (...a: unknown[]) => querySongsWithDetails(...(a as [])),
@@ -77,6 +87,58 @@ vi.mock("../../services/storage/playlists", () => ({
 
 import { LocalMusicDataSource } from "./localSource";
 
+it("filters and sorts local albums before pagination, including favorite tracks", async () => {
+  const albums: AlbumQueryResult[] = ["a", "b", "c", "d"].map((id) => ({
+    album: {
+      album_id: id,
+      title: id,
+      artist_id: null,
+      album_type: "album",
+      release_date: null,
+      release_date_precision: null,
+      label: null,
+      genre_id: null,
+      year: null,
+      created_at: 1,
+      updated_at: 1,
+    },
+    artist_name: "artist",
+    song_count: 1,
+    total_duration: 1,
+  }));
+  queryAlbums.mockResolvedValueOnce(albums).mockResolvedValueOnce(albums);
+  getRatingsMap.mockResolvedValue(
+    new Map([
+      ["a", 4],
+      ["b", 3],
+      ["c", 5],
+    ])
+  );
+  getFavoritedTargetIds.mockResolvedValue(new Set(["a"]));
+  listFavoritedSongAlbumArtistIds.mockResolvedValue({
+    album_ids: new Set(["c"]),
+    artist_ids: new Set(),
+  });
+  const source = new LocalMusicDataSource();
+  const result = await source.getAlbums({
+    beloved: true,
+    top_rated: true,
+    sort_by: "title",
+    sort_direction: "asc",
+    limit: 1,
+    offset: 1,
+  });
+  expect(result.items.map((album) => album.album_id)).toEqual(["c"]);
+  expect(result.total).toBe(2);
+  expect(result.has_more).toBe(false);
+  const excluded = await source.getAlbums({
+    top_rated: false,
+    sort_by: "title",
+    sort_direction: "asc",
+  });
+  expect(excluded.items.map((album) => album.album_id)).toEqual(["b", "d"]);
+});
+
 it("searches local playlists before pagination", async () => {
   const playlists = [
     { playlist_id: "one", title: "other", description: null, updated_at: 3 },
@@ -97,11 +159,19 @@ it("searches local playlists before pagination", async () => {
 it("preserves local and remote playlist image references", async () => {
   const images = [
     { local_blob_id: "local", is_primary: true, blob_type: "original" },
-    { remote_blob_id: "remote", remote_server_id: "friend", remote_url: "https://example.test/image", is_primary: false, blob_type: "preview" },
+    {
+      remote_blob_id: "remote",
+      remote_server_id: "friend",
+      remote_url: "https://example.test/image",
+      is_primary: false,
+      blob_type: "preview",
+    },
     { blob_id: "legacy", is_primary: 1, type: "thumbnail" },
   ];
   initMusicDB.mockResolvedValue({
-    getAll: vi.fn().mockResolvedValue([{ playlist_id: "one", title: "mix", updated_at: 1, images }]),
+    getAll: vi
+      .fn()
+      .mockResolvedValue([{ playlist_id: "one", title: "mix", updated_at: 1, images }]),
     getAllFromIndex: vi.fn().mockResolvedValue([]),
   });
   const result = await new LocalMusicDataSource().getPlaylists();
@@ -138,7 +208,7 @@ describe("LocalMusicDataSource.searchSuggestions (song branch)", () => {
     vi.clearAllMocks();
   });
 
-  it("gives two different local-only songs (both sha256: \"\") distinct suggestion values via their ids", async () => {
+  it('gives two different local-only songs (both sha256: "") distinct suggestion values via their ids', async () => {
     querySongsWithDetails.mockResolvedValueOnce([
       localSong({ id: "song-a", title: "alpha song" }),
       localSong({ id: "song-b", title: "alpha beta" }),
@@ -214,4 +284,3 @@ describe("LocalMusicDataSource.getSongById (content-hash fallback)", () => {
     expect(result).toBeNull();
   });
 });
-
