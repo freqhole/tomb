@@ -18,11 +18,12 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
 
-/// upper bound on how long a single stdout read may block before we declare
-/// ffmpeg wedged. with `-re` pacing and 3s frag_duration, a healthy ffmpeg
-/// produces a chunk every ~3s; 30s is generous enough to avoid false
-/// positives on slow disks while still catching real hangs.
+/// allow slow input probing and initial video encoding before media starts.
 const STDOUT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// once media is flowing, several missing 3s fragments indicate a stalled encoder.
+const STREAM_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// stdout EOF proves no more media can arrive; only allow brief process cleanup.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// keep at most this many recent stderr lines around so an exit-status
 /// failure can include the most useful tail in its error message.
@@ -143,6 +144,8 @@ impl Encoder {
 
         let mut cmd = Command::new(&ffmpeg);
         cmd.arg("-hide_banner")
+            // stop on decode errors instead of broadcasting a damaged track.
+            .arg("-xerror")
             .args(&args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -234,7 +237,12 @@ impl Encoder {
             }
 
             let read_fut = self.stdout.read(&mut self.read_buf);
-            let n = match tokio::time::timeout(STDOUT_READ_TIMEOUT, read_fut).await {
+            let read_timeout = if self.seq > 1 {
+                STREAM_READ_TIMEOUT
+            } else {
+                STDOUT_READ_TIMEOUT
+            };
+            let n = match tokio::time::timeout(read_timeout, read_fut).await {
                 Ok(Ok(n)) => n,
                 Ok(Err(e)) => {
                     return Err(GrimoireError::ProcessingFailed {
@@ -252,7 +260,7 @@ impl Encoder {
                     return Err(GrimoireError::ProcessingFailed {
                         message: format!(
                             "radio: ffmpeg stdout idle for >{:?} on {} (stderr: {})",
-                            STDOUT_READ_TIMEOUT,
+                            read_timeout,
                             self.label,
                             self.snapshot_stderr()
                         ),
@@ -274,9 +282,9 @@ impl Encoder {
     /// after stdout EOF, await ffmpeg's exit and convert non-zero status
     /// into an error so the broadcaster's retry path fires.
     async fn verify_clean_exit(&mut self) -> GrimoireResult<()> {
-        match self.child.wait().await {
-            Ok(status) if status.success() => Ok(()),
-            Ok(status) => Err(GrimoireError::ProcessingFailed {
+        match tokio::time::timeout(EXIT_TIMEOUT, self.child.wait()).await {
+            Ok(Ok(status)) if status.success() => Ok(()),
+            Ok(Ok(status)) => Err(GrimoireError::ProcessingFailed {
                 message: format!(
                     "radio: ffmpeg exited with {} for {} (stderr: {})",
                     status,
@@ -284,9 +292,20 @@ impl Encoder {
                     self.snapshot_stderr()
                 ),
             }),
-            Err(e) => Err(GrimoireError::ProcessingFailed {
+            Ok(Err(e)) => Err(GrimoireError::ProcessingFailed {
                 message: format!("radio: failed to await ffmpeg exit for {}: {e}", self.label),
             }),
+            Err(_) => {
+                self.interrupt();
+                Err(GrimoireError::ProcessingFailed {
+                    message: format!(
+                        "radio: ffmpeg did not exit within {:?} after stdout EOF for {} (stderr: {})",
+                        EXIT_TIMEOUT,
+                        self.label,
+                        self.snapshot_stderr()
+                    ),
+                })
+            }
         }
     }
 
@@ -504,6 +523,97 @@ mod build_ffmpeg_args_tests {
     fn substitutes_input_with_no_start_position() {
         let args = build_ffmpeg_args("-i {input} -c:a aac", "/tmp/song.mp3", None).unwrap();
         assert_eq!(args, vec!["-i", "/tmp/song.mp3", "-c:a", "aac"]);
+    }
+
+    #[cfg(all(test, unix))]
+    mod exit_tests {
+        use super::*;
+
+        fn encoder_for_script(script: &str) -> Encoder {
+            let mut child = Command::new("sh")
+                .args(["-c", script])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            let stdout = child.stdout.take().unwrap();
+            Encoder {
+                child,
+                stdout,
+                parser: BoxParser::new(),
+                read_buf: vec![0; 1024],
+                seq: 0,
+                eof: false,
+                stderr_tail: Arc::new(Mutex::new(StderrTail::default())),
+                label: "test track".to_string(),
+            }
+        }
+
+        #[tokio::test]
+        async fn reports_failed_exit_with_track_and_stderr() {
+            let mut encoder = encoder_for_script("exit 1");
+            encoder
+                .stderr_tail
+                .lock()
+                .unwrap()
+                .push("decode failed".to_string());
+            let error = encoder.next_chunk().await.unwrap_err().to_string();
+            assert!(error.contains("ffmpeg exited with"));
+            assert!(error.contains("test track"));
+            assert!(error.contains("decode failed"));
+        }
+
+        #[tokio::test]
+        async fn bounds_wait_for_exit_after_stdout_closes() {
+            let mut encoder = encoder_for_script("exec 1>&-; exec sleep 60");
+            assert_eq!(
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    encoder.stdout.read(&mut encoder.read_buf)
+                )
+                .await
+                .unwrap()
+                .unwrap(),
+                0
+            );
+            tokio::time::pause();
+            let started = tokio::time::Instant::now();
+            let error = encoder.verify_clean_exit().await.unwrap_err().to_string();
+            assert!(error.contains("after stdout EOF"), "{error}");
+            assert!(error.contains("test track"));
+            assert!(encoder.eof);
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "cleanup took {:?}",
+                started.elapsed()
+            );
+        }
+
+        #[tokio::test]
+        async fn stops_a_stalled_stream_without_waiting_thirty_seconds() {
+            let mut encoder = encoder_for_script("printf started; exec sleep 60");
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    encoder.stdout.read(&mut encoder.read_buf)
+                )
+                .await
+                .unwrap()
+                .unwrap()
+                    > 0
+            );
+            encoder.seq = 2;
+            tokio::time::pause();
+            let started = tokio::time::Instant::now();
+            let error = encoder.next_chunk().await.unwrap_err().to_string();
+            assert!(error.contains("stdout idle"), "{error}");
+            assert!(
+                started.elapsed() < Duration::from_secs(11),
+                "stall detection took {:?}",
+                started.elapsed()
+            );
+        }
     }
 
     #[test]

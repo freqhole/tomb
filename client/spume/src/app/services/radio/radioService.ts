@@ -965,6 +965,8 @@ interface TuneOptions {
   preservePlayback?: boolean;
   /** internal: mark auto-reconnect retunes for diagnostics. */
   autoReconnect?: boolean;
+  /** internal: allow only one fresh-media retry after a quota failure. */
+  quotaRecoveryAttempted?: boolean;
   /** set by `radioResume()` - tells the broadcaster where this listener
    *  would like to pick back up, for the case where it already gave up
    *  on that track and went idle (see `ResumeHint`'s own doc comment in
@@ -1573,10 +1575,8 @@ export async function tuneIntoRadio(
           (e as { name?: unknown }).name === "QuotaExceededError";
         if (isQuotaError) {
           quotaErrorCount += 1;
-          // log the buffered span size at the moment of failure - the
-          // one piece of context a generic catch-all can't tell you.
           console.warn(
-            "[radio] appendBuffer hit QuotaExceededError; resetting SourceBuffer to recover:",
+            "[radio] appendBuffer hit QuotaExceededError:",
             {
               bufferedSpanS:
                 sb.buffered.length > 0
@@ -1585,6 +1585,34 @@ export async function tuneIntoRadio(
               chunkBytes: next.bytes.byteLength,
             }
           );
+          // an in-place reset discards the current init and waits for the
+          // next song, potentially leaving minutes of silence. retune once
+          // to obtain the current init and catchup media on a fresh MediaSource.
+          if (opts.quotaRecoveryAttempted || !activeSession) {
+            radioPause();
+            bumpTuneAttemptId();
+            batch(() => {
+              setStatus("error");
+              setError("radio buffer recovery failed; please reconnect");
+            });
+          } else {
+            const recoveryPeer = activeSession.peerAddr;
+            const recoveryOptions: TuneOptions = {
+              ...opts,
+              stationId: currentStationId() ?? opts.stationId,
+              stationName: activeSession.stationName ?? opts.stationName,
+              isLocal: activeSession.isLocal,
+              resumeHint: undefined,
+              preservePlayback: false,
+              autoReconnect: true,
+              userInitiated: false,
+              quotaRecoveryAttempted: true,
+            };
+            void tuneIntoRadio(recoveryPeer, recoveryOptions).catch((error) => {
+              console.warn("[radio] quota recovery retune failed:", error);
+            });
+          }
+          return;
         } else {
           console.warn("[radio] appendBuffer failed; resetting SourceBuffer to recover:", e);
         }
@@ -1965,6 +1993,7 @@ export async function tuneIntoRadio(
       userInitiated: false,
       preservePlayback: true,
       autoReconnect: true,
+      quotaRecoveryAttempted: opts.quotaRecoveryAttempted,
     };
     try {
       activeSession.leave();
@@ -2563,6 +2592,7 @@ export async function tuneIntoRadio(
         userInitiated: false,
         preservePlayback: true,
         autoReconnect: true,
+        quotaRecoveryAttempted: opts.quotaRecoveryAttempted,
       };
 
       if (activeSession) {

@@ -5,6 +5,11 @@ import type { JSX } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DiscoveredStation } from "../../app/services/radio/radioDiscovery";
 import { RadioView } from "./RadioView";
+import { showShareModal } from "../hooks/modals";
+import { buildSharePayload } from "../../components/share/buildSharePayload";
+import { buildShareUrls, decodeShareToken } from "../../utils/permalink";
+import { createRemote } from "../../app/services/remotes/remoteManager";
+import { createPendingRemote } from "../../app/services/storage/db";
 
 const mocks = vi.hoisted(() => ({
   discover: vi.fn(),
@@ -68,7 +73,10 @@ vi.mock("../../app/services/storage/db", () => ({
   deletePendingRemoteByPeerAddr: vi.fn(),
   getPendingRemoteByPeerAddr: async () => null,
 }));
-vi.mock("../../app/services/charnel", () => ({ isCharnelMode: () => false }));
+vi.mock("../../app/services/charnel", () => ({
+  isCharnelMode: () => false,
+  getLocalNodeId: () => null,
+}));
 vi.mock("../../app/services/radio/radioHistory", () => ({
   getHistoryPage: async () => [],
   countHistory: async () => 0,
@@ -151,6 +159,46 @@ function button(text: string): HTMLButtonElement {
 }
 
 describe("radio stations", () => {
+  it.each([
+    ["query_param", "wasm"],
+    ["pending", "wasm"],
+    ["query_param", "http"],
+    ["pending", "http"],
+  ] as const)(
+    "shares a %s %s station without adding its remote",
+    async (kind, transport) => {
+      const shared = station("guest station");
+      shared.description = "guest-accessible radio";
+      const identity = { kind, id: "guest source", label: "radio host" };
+      shared.source =
+        transport === "wasm"
+          ? { ...identity, peer_addr: "a".repeat(64) }
+          : { ...identity, base_url: "https://radio.example.com" };
+      await mount([shared]);
+      host.querySelector<HTMLLIElement>("li")!.querySelector("button")!.click();
+      host.querySelector<HTMLButtonElement>('button[title="share station"]')!.click();
+
+      expect(showShareModal).toHaveBeenCalledOnce();
+      const options = vi.mocked(showShareModal).mock.calls[0][0];
+      const source = options.source();
+      expect(source).toBeTruthy();
+      const payload = buildSharePayload(options.target, source!);
+      const urls = buildShareUrls(payload, "https://spume.freqhole.net");
+      expect(decodeShareToken(new URL(urls.webUrl).searchParams.get("share")!)).toMatchObject({
+        s:
+          transport === "wasm"
+            ? { n: shared.source.peer_addr }
+            : { h: shared.source.base_url },
+        k: "radio_station",
+        i: shared.station_id,
+        t: shared.name,
+        a: shared.description,
+      });
+      expect(createRemote).not.toHaveBeenCalled();
+      expect(createPendingRemote).not.toHaveBeenCalled();
+    }
+  );
+
   it("groups and labels request stations without showing zero listeners", async () => {
     await mount([
       station("ordinary", { title: "rotation", songId: "song" }),

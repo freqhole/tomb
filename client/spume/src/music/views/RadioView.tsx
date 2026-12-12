@@ -685,14 +685,35 @@ export function RadioView() {
       toast.error("this station cannot be shared yet");
       return;
     }
-    const source = remoteForSource(station.source);
-    if (!source) {
-      const kind = station.source.kind;
-      if (kind === "pending" || kind === "query_param") {
-        toast.error("add this remote before sharing its stations");
-      } else {
-        toast.error("could not resolve source for sharing");
+    let source = remoteForSource(station.source);
+    if (!source && station.source.kind !== "self") {
+      const identity = {
+        remote_id: station.source.id,
+        name: station.source.label,
+        is_active: false,
+        last_connected_at: null,
+        created_at: Date.now(),
+        updated_at: Date.now(),
+        description: null,
+        image_url: null,
+        image_blob_id: null,
+        version: null,
+        last_info_check: null,
+      };
+      // sharing only needs the source identity, not a saved address-book entry.
+      if (station.source.peer_addr) {
+        source = {
+          ...identity,
+          transport: "wasm",
+          peer_addr: station.source.peer_addr,
+          base_url: station.source.base_url,
+        };
+      } else if (station.source.base_url) {
+        source = { ...identity, transport: "http", base_url: station.source.base_url };
       }
+    }
+    if (!source) {
+      toast.error("could not resolve source for sharing");
       return;
     }
     showShareModal({
