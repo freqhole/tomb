@@ -1608,6 +1608,39 @@ pub fn run() {
             .build(),
     );
 
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("window-state-position")
+            .on_window_ready(|window| {
+                if window.label() != "main" {
+                    return;
+                }
+                let correct_position = || -> tauri::Result<()> {
+                    if window.is_decorated()?
+                        || window.is_fullscreen()?
+                        || !window.is_maximized()?
+                    {
+                        return Ok(());
+                    }
+                    // tao recognizes borderless maximization by size alone, so
+                    // restoring a screen-sized window can leave it at an old position.
+                    if let Some(monitor) = window.current_monitor()? {
+                        let position = monitor.work_area().position;
+                        if window.outer_position()? != position {
+                            window.set_position(position)?;
+                        }
+                    } else {
+                        tracing::warn!("could not find monitor for restored maximized window");
+                    }
+                    Ok(())
+                };
+                if let Err(error) = correct_position() {
+                    tracing::warn!(%error, "failed to correct restored maximized window position");
+                }
+            })
+            .build(),
+    );
+
     builder
         .invoke_handler(tauri::generate_handler![
             commands::check_setup_status,
