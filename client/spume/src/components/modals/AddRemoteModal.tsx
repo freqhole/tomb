@@ -20,6 +20,7 @@ import {
 import type { PeerServerInfo, PendingRemote, SavedRemote } from "@freqhole/haruspex/flows";
 import {
   createAddPeer,
+  KnockRequestFields,
   PendingConnections,
   type PendingConnectionsClasses,
 } from "@freqhole/haruspex/solid";
@@ -1064,40 +1065,17 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
                         </div>
                       </Show>
 
-                      <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md space-y-3">
-                        <p class="text-sm text-[var(--color-text-secondary)]">
-                          request access to this server. the admin will review your request.
-                        </p>
-                        <div>
-                          <label
-                            for="knock-username"
-                            class="block text-xs font-medium text-[var(--color-text-primary)] mb-1"
-                          >
-                            your name
-                          </label>
-                          <input
-                            id="knock-username"
-                            type="text"
-                            value={getCurrentUser()?.username ?? ""}
-                            placeholder="how should we address you?"
-                            class="w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)]"
-                          />
-                        </div>
-                        <div>
-                          <label
-                            for="knock-message"
-                            class="block text-xs font-medium text-[var(--color-text-primary)] mb-1"
-                          >
-                            message
-                          </label>
-                          <textarea
-                            id="knock-message"
-                            placeholder="say who you are and mention something only the admin would know (but no passwords or secrets!)"
-                            rows={3}
-                            class="w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)] resize-none"
-                          />
-                        </div>
-                      </div>
+                      <KnockRequestFields
+                        idPrefix="knock"
+                        initialUsername={getCurrentUser()?.username ?? ""}
+                        classes={{
+                          container: "p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md space-y-3",
+                          description: "text-sm text-[var(--color-text-secondary)]",
+                          label: "block text-xs font-medium text-[var(--color-text-primary)] mb-1",
+                          input: "w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)]",
+                          message: "w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)] resize-none",
+                        }}
+                      />
                     </Show>
 
                     <Show when={s().subStep !== "knock_form"}>

@@ -18,7 +18,7 @@ import { STORE_APP_STATE, STORE_PENDING_REMOTES, STORE_REMOTES } from "../storag
 import { parseRemotes, type PendingRemote } from "../storage/types";
 import { debug, error as errorLog } from "../../../utils/logger";
 import { listRemotes, upsertRemote, type UpsertRemoteRequest } from "./sqliteRemotes";
-import { createPendingRemoteSqlite } from "./sqlitePendingRemotes";
+import { createPendingRemoteWithIdSqlite } from "./sqlitePendingRemotes";
 
 const DRAIN_FLAG_KEY = "remotes_drained_to_sqlite_at";
 
@@ -142,12 +142,8 @@ async function setPendingDrainFlag(timestamp: number): Promise<void> {
  * bookkeeping even though it runs in the same boot step).
  *
  * - non-destructive: IDB rows are NOT deleted; they remain as a backup
- * - idempotent: a `pending_remotes_drained_to_sqlite_at` flag in
- *   STORE_APP_STATE prevents repeat drains - the only safety net needed
- *   here (unlike established remotes, a pending row has no id/peer_addr
- *   uniqueness to dedup against even if this somehow ran twice - sqlite
- *   always assigns a fresh id on create, so an id-based dedup check
- *   against the drained rows would never actually match anything)
+ * - retries use the original IDB id in a separate SQLite id namespace;
+ *   the completion flag is written only after every row succeeds
  *
  * safe to call on every boot; only runs once. no-op outside tauri context.
  */
@@ -173,11 +169,7 @@ export async function drainIdbPendingRemotesToSqlite(): Promise<void> {
 
     for (const p of idbPending) {
       try {
-        // sqlite assigns its own fresh id on create (same as the IDB
-        // store always has, via generateUUID() at creation time) - the
-        // original IDB id isn't preserved, since nothing else references
-        // a pending remote by id across a drain boundary like this.
-        await createPendingRemoteSqlite({
+        await createPendingRemoteWithIdSqlite(`idb-pending:${p.id}`, {
           peer_addr: p.peer_addr,
           transport: p.transport,
           stage: p.stage,
@@ -192,7 +184,7 @@ export async function drainIdbPendingRemotesToSqlite(): Promise<void> {
         });
         drained++;
       } catch (e) {
-        errorLog(`[pending-remotes-drain] failed to create ${p.id}:`, e);
+        throw new Error(`failed to import pending remote ${p.id}`, { cause: e });
       }
     }
 

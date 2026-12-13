@@ -43,6 +43,11 @@ pub async fn pending_remotez_command(
         PendingRemoteCommand::Create { request } => {
             serde_json::to_value(repo.create(&request).await.map_err(|e| e.to_string())?)
         }
+        PendingRemoteCommand::CreateWithId { id, request } => serde_json::to_value(
+            repo.create_with_id(&id, &request)
+                .await
+                .map_err(|e| e.to_string())?,
+        ),
         PendingRemoteCommand::Update { id, request } => serde_json::to_value(
             repo.update(&id, &request)
                 .await

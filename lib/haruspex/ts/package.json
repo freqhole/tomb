@@ -93,6 +93,7 @@
         "@types/node": "^26.6.12",
         "@vitest/coverage-v8": "^5.1.2",
         "fake-indexeddb": "^6.2.9",
+        "jsdom": "^31.2.0",
         "solid-js": "^1.9.20",
         "typescript": "^5.9.3",
         "vitest": "^5.1.2",

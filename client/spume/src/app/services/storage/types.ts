@@ -359,32 +359,8 @@ export interface RadioHistoryEntry {
 }
 
 // pending remote stage - tracks progress of adding a new remote
-export type PendingRemoteStage =
-  | "testing" // connection test in progress
-  | "connected" // test connection succeeded, have server info
-  | "failed" // connection failed (timeout, unreachable, etc.)
-  | "knock_pending" // knock request was sent, awaiting response
-  | "knock_accepted" // knock was accepted, can complete setup
-  | "knock_rejected"; // knock was rejected
+export type { PendingRemoteStage } from "@freqhole/haruspex/flows";
 
 // pending remote — tracks in-progress remote additions
-export interface PendingRemote {
-  id: string; // uuid
-  peer_addr: string; // node_id or http url
-  transport: "http" | "wasm" | "app";
-  stage: PendingRemoteStage;
-  created_at: number;
-  updated_at: number;
-  // server info (from /api/hello)
-  server_name: string | null;
-  server_description: string | null;
-  server_version: string | null;
-  // cached server image (base64 encoded)
-  server_image_data: string | null;
-  server_image_type: string | null;
-  // knock info (optional, only if knock was sent)
-  knock_username: string | null;
-  knock_message: string | null;
-  // error info (optional, only if stage is "failed")
-  error_message: string | null;
-}
+export type PendingRemote =
+  import("@freqhole/haruspex/flows").StoredPendingRemote<"http" | "wasm" | "app">;

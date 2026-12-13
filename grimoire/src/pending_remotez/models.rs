@@ -84,11 +84,8 @@ pub struct PendingRemote {
     pub error_message: Option<String>,
 }
 
-/// request shape for creating a pending remote. `id`/`created_at`/
-/// `updated_at` are managed by the repository (unlike `remotez`'s upsert,
-/// which lets the caller supply `remote_id` - pending remotes are always
-/// freshly created with a server-generated id, mirroring the IDB store's
-/// own `generateUUID()` call at creation time).
+/// request shape for creating a pending remote. timestamps are managed by
+/// the repository; callers may supply an id for idempotent imports.
 #[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
 pub struct CreatePendingRemoteRequest {
     pub peer_addr: String,
@@ -141,6 +138,10 @@ pub enum PendingRemoteCommand {
         peer_addr: String,
     },
     Create {
+        request: CreatePendingRemoteRequest,
+    },
+    CreateWithId {
+        id: String,
         request: CreatePendingRemoteRequest,
     },
     Update {

@@ -194,7 +194,7 @@ framework-free core subpaths; `solid-js` is an optional peer dep used only by `.
 | `./webauthn`    | credential codecs + transport-injected ceremony runners                      |
 | `./knock`       | knock requester/responder state machines over idb stores                     |
 | `./share`       | share-token codec + peer-address parsing/detection                           |
-| `./flows`       | headless add-peer FSM (send(event) -> effects)                               |
+| `./flows`       | add-peer state machine and pending-connection IndexedDB storage              |
 | `./hub`         | validated hub targets/contracts + injected clients and HTTP adapter           |
 | `./i18n`        | provider-neutral translator types, generated Fluent contracts and adapter    |
 | `./protocol`    | friendz zod schemas + codec + FriendzClient (fixture-validated against rust) |
@@ -215,13 +215,21 @@ completion reports success before closing can unmount that owner.
 target changes, close and back discard obsolete results and dismiss timers;
 cancellation does not undo storage/network operations already committed.
 pending presentation imports no stylesheet: `classes`, `Image` and
-`translate` are injected, while selection, retry and persistence stay in the app.
+`translate` are injected, while selection, retry and backend choice stay in the app.
+`KnockRequestFields` likewise supplies translatable, style-injected access
+request inputs; the host owns form submission and peer policy.
+`createPendingConnectionSchema` runs during a host-owned IndexedDB upgrade;
+`createPendingConnectionStore` uses that database and its existing
+`pending_remotes` records in place. the host supplies the database connection,
+store name and ID generator, and remains responsible for closing the connection.
+charnel continues to use its SQLite backend instead.
 charnel's user administration uses `createUserAdmin` with a target-bound
 transport adapter. it owns loading and mutations for users, peers, knocks and
 invites, discards late results after a target change, and exposes failures to
 the view. confirmation dialogs and styling remain in the app.
 run `npm run test:coverage` from `ts/` for the HTML, LCOV and JSON coverage
-reports in `ts/coverage/`; PR CI uploads the same reports.
+reports in `ts/coverage/`; PR CI uploads the same reports. rendered component
+tests run alongside the framework-free tests.
 `createReauthFlow` exposes
 `onError` for consumer logging while retaining a user-visible error.
 

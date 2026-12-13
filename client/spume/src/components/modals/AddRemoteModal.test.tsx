@@ -26,7 +26,7 @@ const fixture = vi.hoisted(() => {
     })),
     getServerInfo: vi.fn(async () => info),
     whoami: async () => false,
-    sendKnock: async () => {},
+    sendKnock: vi.fn(async () => {}),
     checkKnockStatus: async () => "pending",
     authenticateHttp: vi.fn(async () => {}),
     redeemInvite: async () => {},
@@ -226,4 +226,26 @@ it("loads pending connections reactively, preserves typed input and removes the 
   host.querySelector<HTMLButtonElement>('button[title="remove"]')?.click();
   await vi.waitFor(() => expect(host.querySelector('button[title="remove"]')).toBeNull());
   expect(address.value).toBe("https://pending.example");
+});
+
+it("submits a knock from the shared fields with the selected peer", async () => {
+  const peer = "a".repeat(64);
+  vi.mocked(fixture.deps.getServerInfo).mockResolvedValue({
+    ...fixture.info, knocking_enabled: true,
+  });
+  mount();
+  input("#remote-url", peer);
+  button("test connection").click();
+  await vi.waitFor(() => expect(host.querySelector("#knock-username")).not.toBeNull());
+  input("#knock-username", " alice ");
+  const message = host.querySelector<HTMLTextAreaElement>("#knock-message")!;
+  message.value = "   ";
+  button("request access").click();
+  expect(fixture.deps.sendKnock).not.toHaveBeenCalled();
+  message.value = " hello ";
+  message.dispatchEvent(new Event("input", { bubbles: true }));
+  button("request access").click();
+  await vi.waitFor(() =>
+    expect(fixture.deps.sendKnock).toHaveBeenCalledWith(peer, "alice", "hello")
+  );
 });

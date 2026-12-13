@@ -13,6 +13,11 @@ export {
 export type { AddPeerContext, TransitionResult } from "./add-peer/machine.js";
 export { createAddPeerFlow } from "./add-peer/runner.js";
 export type { AddPeerFlow } from "./add-peer/runner.js";
+export {
+  createPendingConnectionSchema,
+  createPendingConnectionStore,
+  type StoredPendingRemote,
+} from "./add-peer/pending-store.js";
 export type {
   AddPeerEffect,
   AddPeerEvent,
