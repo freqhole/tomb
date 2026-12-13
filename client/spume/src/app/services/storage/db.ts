@@ -4,6 +4,7 @@ import { createSignal } from "solid-js";
 import {
   createPendingConnectionSchema,
   createPendingConnectionStore,
+  createSavedConnectionSchema,
 } from "@freqhole/haruspex/flows";
 import { persistIdentity, resolveIdentity, type IdentityStore } from "@freqhole/haruspex/identity";
 import { clearInProgressTracking } from "../../../music/services/cache/inProgressTracking";
@@ -66,14 +67,7 @@ async function initAppDB(): Promise<IDBPDatabase> {
       }
 
       // create remotes store (v2)
-      if (!db.objectStoreNames.contains(STORE_REMOTES)) {
-        const remotesStore = db.createObjectStore(STORE_REMOTES, {
-          keyPath: "remote_id",
-        });
-        remotesStore.createIndex("by_name", "name");
-        remotesStore.createIndex("by_is_active", "is_active");
-        remotesStore.createIndex("by_created_at", "created_at");
-      }
+      createSavedConnectionSchema(unwrap(db), STORE_REMOTES);
 
       // create queue_history store (v3)
       if (!db.objectStoreNames.contains(STORE_QUEUE_HISTORY)) {

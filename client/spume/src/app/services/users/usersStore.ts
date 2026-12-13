@@ -1,16 +1,9 @@
 // shared "known peer identity" store - mirrors grimoire's users::{User,
 // UserPeerNode} repository pattern (grimoire/src/users/repository.rs) as
 // closely as idb allows, kept as two separate stores rather than
-// flattened. browser-world is always exactly 1 node_id : 1 user today,
-// but keeping the same shape as grimoire means a real grimoire-backed
-// multi-device user later is a straightforward mapping, not a redesign
-// (see docs/player-peer-trust-bridge-plan.md).
-//
-// used by BOTH services/players/pairedPlayers.ts (outbound - players this
-// instance dials) and cenotaph/adapters/trustStoreAdapter.ts
-// (inbound - controllers trusted to dial this instance), since both are
-// just "known peer identities" and there's no reason to keep two separate,
-// structurally-identical stores for them.
+// flattened. multiple node IDs can refer to one user; this local store
+// currently backs inbound controller trust in browser mode. it is not proof
+// that linked node IDs belong to the same person.
 
 import { initAppDB } from "../storage/db";
 import { generateUUID } from "../../../utils/uuid";
@@ -40,12 +33,6 @@ function joinUserAndPeerNode(user: User, peerNode: UserPeerNode): PeerNodeWithUs
 export async function getUser(userId: string): Promise<User | null> {
   const db = await initAppDB();
   return (await db.get(STORE_USERS, userId)) ?? null;
-}
-
-export async function getUserByUsername(username: string): Promise<User | null> {
-  const db = await initAppDB();
-  const all = (await db.getAll(STORE_USERS)) as User[];
-  return all.find((u) => u.username === username) ?? null;
 }
 
 export async function createUser(input: { username: string; role: UserRole }): Promise<User> {
@@ -117,15 +104,19 @@ export async function touchPeerNode(nodeId: string): Promise<void> {
   await db.put(STORE_USER_PEER_NODES, { ...existing, last_seen_at: Date.now() });
 }
 
-// hard-deletes the peer node AND its linked user (browser-world users
-// exist only to back exactly one peer node today - see module doc comment
-// above), matching grimoire's `remove_peer_node`/`hard_delete_peer_node`
-// pair but collapsed to one call since there's no soft-delete ui yet.
+// remove the user only when no other node still refers to it.
 export async function removePeerNode(nodeId: string): Promise<void> {
   const db = await initAppDB();
-  const peerNode = (await db.get(STORE_USER_PEER_NODES, nodeId)) as UserPeerNode | undefined;
-  await db.delete(STORE_USER_PEER_NODES, nodeId);
-  if (peerNode) await deleteUser(peerNode.user_id);
+  const tx = db.transaction([STORE_USERS, STORE_USER_PEER_NODES], "readwrite");
+  const nodes = tx.objectStore(STORE_USER_PEER_NODES);
+  const peerNode = (await nodes.get(nodeId)) as UserPeerNode | undefined;
+  if (peerNode) {
+    await nodes.delete(nodeId);
+    if ((await nodes.index("by_user_id").count(peerNode.user_id)) === 0) {
+      await tx.objectStore(STORE_USERS).delete(peerNode.user_id);
+    }
+  }
+  await tx.done;
 }
 
 export async function findUserByNodeId(nodeId: string): Promise<PeerNodeWithUser | null> {
@@ -150,29 +141,45 @@ export async function listPeerNodesWithUsers(): Promise<PeerNodeWithUser[]> {
   return joined;
 }
 
-/** mirrors grimoire's `admin_dispatch::handlers::peers::allow` - link
- * node_id to an existing user (by node_id, falling back to username) or
- * create a new one, then upsert the peer-node link. shared by both
- * `pairedPlayers.savePairedPlayer` (outbound) and
- * `trustStoreAdapter.trustController` (inbound) - see module doc comment
- * above for why both share this same pair of stores. */
+/** trust an existing node or create a separate local user for a new node. */
 export async function allowPeer(
   nodeId: string,
   username: string,
   role: UserRole
 ): Promise<PeerNodeWithUser> {
-  const existingPeerNode = await getPeerNode(nodeId);
-  if (existingPeerNode) {
-    const updatedUser = (await updateUser(existingPeerNode.user_id, { username, role })) ?? null;
-    if (updatedUser) {
-      const peerNode = await upsertPeerNode(updatedUser.id, nodeId);
-      return joinUserAndPeerNode(updatedUser, peerNode);
-    }
-  }
-  const existingUser = await getUserByUsername(username);
-  const user = existingUser
-    ? ((await updateUser(existingUser.id, { role })) ?? existingUser)
-    : await createUser({ username, role });
-  const peerNode = await upsertPeerNode(user.id, nodeId);
+  const db = await initAppDB();
+  const tx = db.transaction([STORE_USERS, STORE_USER_PEER_NODES], "readwrite");
+  const users = tx.objectStore(STORE_USERS);
+  const nodes = tx.objectStore(STORE_USER_PEER_NODES);
+  const existingPeerNode = (await nodes.get(nodeId)) as UserPeerNode | undefined;
+  const existingUser = existingPeerNode
+    ? ((await users.get(existingPeerNode.user_id)) as User | undefined)
+    : undefined;
+  const now = Date.now();
+  const user: User = existingUser
+    ? { ...existingUser, username, role, updated_at: now }
+    : {
+        id: generateUUID(),
+        username,
+        role,
+        api_key: null,
+        created_at: now,
+        updated_at: now,
+        deleted_at: null,
+        haruspex_user_id: null,
+        metadata: null,
+      };
+  const peerNode: UserPeerNode = {
+    node_id: nodeId,
+    user_id: user.id,
+    instance_name: existingPeerNode?.instance_name ?? null,
+    metadata: existingPeerNode?.metadata ?? null,
+    created_at: existingPeerNode?.created_at ?? now,
+    last_seen_at: existingPeerNode?.last_seen_at ?? null,
+    deleted_at: null,
+  };
+  await users.put(user);
+  await nodes.put(peerNode);
+  await tx.done;
   return joinUserAndPeerNode(user, peerNode);
 }

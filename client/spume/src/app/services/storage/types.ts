@@ -285,10 +285,9 @@ export interface SharedItemEntry {
 export type UserRole = "admin" | "member" | "viewer";
 
 // mirrors grimoire's `users::User` (grimoire/src/users/models.rs) as
-// closely as idb allows - a single, shared record of "a known peer
-// identity", used for BOTH outbound player pairing (see
-// services/players/pairedPlayers.ts) and inbound controller trust (see
-// cenotaph/adapters/trustStoreAdapter.ts). kept as its own store
+// closely as idb allows - a local record of a known peer identity used by
+// inbound controller trust (see cenotaph/adapters/trustStoreAdapter.ts).
+// kept as its own store
 // rather than flattened into `UserPeerNode` below, and kept structurally
 // identical to grimoire's own `User` (not renamed/reshaped for browser
 // convenience), so a future real grimoire-backed multi-device user is a

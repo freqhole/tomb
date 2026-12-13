@@ -18,6 +18,11 @@ export {
   createPendingConnectionStore,
   type StoredPendingRemote,
 } from "./add-peer/pending-store.js";
+export {
+  createSavedConnectionSchema,
+  createSavedConnectionStore,
+  type StoredConnection,
+} from "./add-peer/saved-store.js";
 export type {
   AddPeerEffect,
   AddPeerEvent,

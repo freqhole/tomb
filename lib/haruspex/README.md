@@ -194,7 +194,7 @@ framework-free core subpaths; `solid-js` is an optional peer dep used only by `.
 | `./webauthn`    | credential codecs + transport-injected ceremony runners                      |
 | `./knock`       | knock requester/responder state machines over idb stores                     |
 | `./share`       | share-token codec + peer-address parsing/detection                           |
-| `./flows`       | add-peer state machine and pending-connection IndexedDB storage              |
+| `./flows`       | add-peer state machine and saved/pending connection IndexedDB storage        |
 | `./hub`         | validated hub targets/contracts + injected clients and HTTP adapter           |
 | `./i18n`        | provider-neutral translator types, generated Fluent contracts and adapter    |
 | `./protocol`    | friendz zod schemas + codec + FriendzClient (fixture-validated against rust) |
@@ -222,7 +222,10 @@ request inputs; the host owns form submission and peer policy.
 `createPendingConnectionStore` uses that database and its existing
 `pending_remotes` records in place. the host supplies the database connection,
 store name and ID generator, and remains responsible for closing the connection.
-charnel continues to use its SQLite backend instead.
+`createSavedConnectionSchema` and `createSavedConnectionStore` similarly adopt
+an existing host store. the host supplies its record parser; active-connection
+updates preserve extra fields and commit together. charnel continues to use
+its SQLite backend instead.
 charnel's user administration uses `createUserAdmin` with a target-bound
 transport adapter. it owns loading and mutations for users, peers, knocks and
 invites, discards late results after a target change, and exposes failures to
