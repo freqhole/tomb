@@ -22,5 +22,11 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/i18n/generated.ts", "src/testing/**"],
+      reporter: ["text", "html", "lcov", "json-summary"],
+    },
   },
 });

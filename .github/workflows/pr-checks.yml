@@ -160,6 +160,12 @@ jobs:
         # reliquary::testing) never compile or run there. cover them here.
         run: cargo test -p reliquary -p haruspex --all-features --lib
 
+      - name: haruspex integration and account example tests
+        run: >-
+          cargo test -p haruspex --features webauthn,test-utils
+          --test protocol_fixtures --test webauthn_two_transports
+          --example account-hub
+
   web-check:
     name: web (typecheck + vitest + circular deps)
     if: github.head_ref != 'changeset-release/main'
@@ -240,6 +246,10 @@ jobs:
         with:
           node-version: 24
 
+      - name: install + build haruspex
+        working-directory: lib/haruspex/ts
+        run: npm ci && npm run build
+
       - name: install deps
         working-directory: client/charnel
         run: npm ci
@@ -272,9 +282,20 @@ jobs:
         working-directory: lib/haruspex/ts
         run: npm run typecheck
 
-      - name: unit tests
+      - name: unit tests with coverage
         working-directory: lib/haruspex/ts
-        run: npm test
+        run: npm run test:coverage
+
+      - name: upload TypeScript coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: haruspex-ts-coverage
+          path: lib/haruspex/ts/coverage/
+          if-no-files-found: error
+
+      - name: build account website
+        working-directory: lib/haruspex/ts
+        run: npm run build:www
 
   reliquary-ts-check:
     name: reliquary (typecheck + vitest)

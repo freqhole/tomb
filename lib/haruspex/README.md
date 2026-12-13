@@ -216,6 +216,12 @@ target changes, close and back discard obsolete results and dismiss timers;
 cancellation does not undo storage/network operations already committed.
 pending presentation imports no stylesheet: `classes`, `Image` and
 `translate` are injected, while selection, retry and persistence stay in the app.
+charnel's user administration uses `createUserAdmin` with a target-bound
+transport adapter. it owns loading and mutations for users, peers, knocks and
+invites, discards late results after a target change, and exposes failures to
+the view. confirmation dialogs and styling remain in the app.
+run `npm run test:coverage` from `ts/` for the HTML, LCOV and JSON coverage
+reports in `ts/coverage/`; PR CI uploads the same reports.
 `createReauthFlow` exposes
 `onError` for consumer logging while retaining a user-visible error.
 

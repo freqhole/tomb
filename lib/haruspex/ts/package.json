@@ -71,6 +71,7 @@
         "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && tsc -p tsconfig.json",
         "typecheck": "tsc --noEmit",
         "test": "vitest run",
+        "test:coverage": "vitest run --coverage",
         "dev:www": "npm run generate:i18n && vite --config www/vite.config.ts",
         "preview:www": "vite preview --config www/vite.config.ts --host localhost --port 4176 --strictPort",
         "build:www": "npm run generate:i18n && tsc -p www/tsconfig.json && vite build --config www/vite.config.ts"
@@ -90,6 +91,7 @@
     },
     "devDependencies": {
         "@types/node": "^26.6.12",
+        "@vitest/coverage-v8": "^5.1.2",
         "fake-indexeddb": "^6.2.9",
         "solid-js": "^1.9.20",
         "typescript": "^5.9.3",
