@@ -10,6 +10,7 @@ import {
 } from "./codec.js";
 import type {
   AuthOutcome,
+  RegistrationRecovery,
   WebauthnTransport,
   WhoamiOutcome,
 } from "./transport.js";
@@ -29,7 +30,7 @@ export type CeremonyResult =
  * from a plain transport error, instead of pattern-matching the message
  * string.
  */
-export interface CeremonyFailure {
+export interface CeremonyFailure extends RegistrationRecovery {
   success: false;
   error: string;
   /** the thrown value's `name`, if it has one (e.g. a `DOMException`'s
@@ -103,8 +104,7 @@ function resolveGetCredential(deps: PasskeyCeremonyDeps): GetCredentialFn {
 
 export interface RegisterPasskeyArgs {
   username: string;
-  /** required unless the caller already has an authenticated device link
-   *  to the target identity. */
+  /** host policy decides whether signup needs an invite or account link. */
   inviteCode?: string;
 }
 
@@ -139,14 +139,32 @@ export async function registerWithPasskey(
     }
 
     const serialized = serializeRegistrationCredential(credential);
-    const finish = await transport.registerFinish({
+    const request = {
       nonce: start.data.nonce,
       origin,
       credential: serialized,
-    });
-    if (!finish.success) return { success: false, error: finish.error };
-
-    return { success: true, ...finish.data };
+    };
+    async function finishRegistration(): Promise<CeremonyResult> {
+      try {
+        const finish = await transport.registerFinish(request);
+        if (!finish.success) {
+          return {
+            success: false,
+            error: finish.error,
+            registrationRecovery: true,
+            retryRegistration: finish.retryable === false ? undefined : finishRegistration,
+          };
+        }
+        return { success: true, ...finish.data };
+      } catch (err) {
+        return {
+          ...ceremonyFailureFromThrown(err, "registration completion failed"),
+          registrationRecovery: true,
+          retryRegistration: finishRegistration,
+        };
+      }
+    }
+    return finishRegistration();
   } catch (err) {
     return ceremonyFailureFromThrown(err, "registration failed");
   }

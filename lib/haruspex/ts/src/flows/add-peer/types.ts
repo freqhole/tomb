@@ -69,6 +69,12 @@ export interface SavedRemote {
 // states
 // ---------------------------------------------------------------------------
 
+export interface AddPeerAuthData {
+  mode: "login" | "register";
+  username: string;
+  inviteCode?: string;
+}
+
 export type AddPeerState =
   | {
       step: "url";
@@ -87,6 +93,9 @@ export type AddPeerState =
   | {
       step: "auth";
       error: string | null;
+      registrationRecovery?: import("../../webauthn/transport.js").RegistrationRecovery;
+      authPending?: boolean;
+      authData?: AddPeerAuthData;
       serverInfo: PeerServerInfo | null;
       peerAddr: string | null;
       url: string;
@@ -156,7 +165,10 @@ export type AddPeerEvent =
   | { type: "CONNECTION_RESULT"; outcome: ConnectionOutcome }
   | { type: "KNOCK_SENT_RESULT"; ok: boolean; error?: string }
   | { type: "KNOCK_STATUS_RESULT"; outcome: KnockStatusOutcome }
-  | { type: "AUTH_RESULT"; ok: boolean; error?: string }
+  | { type: "AUTH_RESULT"; ok: boolean; error?: string;
+      registrationRecovery?: import("../../webauthn/transport.js").RegistrationRecovery }
+  | { type: "RETRY_REGISTRATION" }
+  | { type: "CLEAR_REGISTRATION_RECOVERY"; mode?: "login" | "register" }
   | {
       type: "REMOTE_CREATED";
       ok: boolean;
@@ -205,6 +217,8 @@ export type AddPeerEffect =
       inviteCode: string;
     }
   | { type: "AUTH_PASSKEY_LOGIN"; target: PeerTarget; username?: string }
+  | { type: "RETRY_REGISTRATION";
+      retry: NonNullable<import("../../webauthn/transport.js").RegistrationRecovery["retryRegistration"]> }
   | { type: "CREATE_REMOTE"; peerAddr: string | null; url: string }
   | { type: "CANCEL_IN_FLIGHT" }
   | { type: "SCHEDULE_TIMER"; id: string; ms: number }

@@ -33,6 +33,7 @@ use openssl::pkey::{PKey, Private};
 use openssl::sign::Signer;
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
+use webauthn_rs::prelude::{RegisterPublicKeyCredential, Url, WebauthnBuilder};
 
 use haruspex::identity::Identity;
 use haruspex::onboarding::completion::{
@@ -41,6 +42,7 @@ use haruspex::onboarding::completion::{
 use haruspex::onboarding::RegistrationError;
 use haruspex::sqlite::{SqliteChallengeStore, SqliteCredentialStore, SqliteIdentityStore};
 use haruspex::sqlite::{SqliteInviteStore, SqliteRegistrationStore};
+use haruspex::stores::{ChallengeKind, ChallengeStore as _, Credential, SaveChallengeArgs};
 use haruspex::stores::{CredentialStore as _, IdentityStore as _, InviteCode};
 use haruspex::testing::open_in_memory;
 use haruspex::webauthn::{
@@ -50,6 +52,90 @@ use haruspex::webauthn::{
 const RP_ID: &str = "localhost";
 const RP_NAME: &str = "freqhole test";
 const ORIGIN: &str = "https://localhost:8443";
+
+#[tokio::test]
+async fn legacy_credentials_and_inflight_challenges_need_no_provider_migration() {
+    let (credentials, challenges, identities) = ceremony_stores().await;
+    let identity_id = seed_identity(&identities, "old-flow-user").await;
+    let rp_origin = Url::parse(ORIGIN).unwrap();
+    let webauthn = WebauthnBuilder::new(RP_ID, &rp_origin)
+        .unwrap()
+        .rp_name(RP_NAME)
+        .build()
+        .unwrap();
+    let (challenge, state) = webauthn
+        .start_passkey_registration(identity_id, "old-flow-user", "old-flow-user", None)
+        .unwrap();
+    let mut authenticator = SoftwareAuthenticator::new(vec![0xAA; 16]);
+    let response = authenticator.register(
+        &extract_challenge(&serde_json::to_value(challenge).unwrap()),
+        ORIGIN,
+    );
+    let response: RegisterPublicKeyCredential = serde_json::from_value(response).unwrap();
+    let passkey = webauthn
+        .finish_passkey_registration(&response, &state)
+        .unwrap();
+    let now = 1000;
+    credentials
+        .add_credential(Credential {
+            id: String::new(),
+            identity_id,
+            credential_id: passkey.cred_id().to_vec(),
+            credential_data: serde_json::to_value(&passkey).unwrap(),
+            name: None,
+            created_at: now,
+            last_used_at: None,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+    let ceremony = WebauthnCeremony {
+        rp_id: RP_ID,
+        rp_name: RP_NAME,
+        credentials: &credentials,
+        challenges: &challenges,
+        identities: &identities,
+    };
+    let (challenge, nonce) = ceremony
+        .login_start(ORIGIN, Some((identity_id, "old-flow-user")), now, 900)
+        .await
+        .unwrap();
+    let assertion = authenticator.authenticate(&extract_challenge(&challenge), ORIGIN);
+    assert_eq!(
+        ceremony
+            .login_finish(ORIGIN, &nonce, assertion, None, now + 1)
+            .await
+            .unwrap()
+            .identity_id,
+        identity_id
+    );
+    let (challenge, state) = webauthn.start_passkey_authentication(&[passkey]).unwrap();
+    let nonce = challenges
+        .save(SaveChallengeArgs {
+            kind: ChallengeKind::Authentication,
+            challenge_json: serde_json::to_string(&state).unwrap(),
+            identity_id: Some(identity_id),
+            username: Some("old-flow-user".to_string()),
+            is_account_link: false,
+            invite_code: None,
+            created_at: now,
+            expires_at: now + 900,
+        })
+        .await
+        .unwrap();
+    let assertion = authenticator.authenticate(
+        &extract_challenge(&serde_json::to_value(challenge).unwrap()),
+        ORIGIN,
+    );
+    assert_eq!(
+        ceremony
+            .login_finish(ORIGIN, &nonce, assertion, None, now + 2)
+            .await
+            .unwrap()
+            .identity_id,
+        identity_id
+    );
+}
 
 // ---- minimal software authenticator ------------------------------------
 

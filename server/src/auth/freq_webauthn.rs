@@ -68,12 +68,14 @@ pub async fn register_finish(
         .await
         .map_err(|e| ApiError::Internal(format!("failed to get session: {}", e)))?
         .ok_or_else(|| ApiError::BadRequest("no registration in progress".to_string()))?;
-    let _ = session.remove_value(REGISTER_NONCE_KEY).await;
-
     let user = webauthn_ceremony::register_finish(&origin.0, &nonce, credential).await?;
 
     // create session to auto-login
     session::save_session(&session, &user.id, &user.username, &user.role.to_string()).await?;
+    session
+        .remove_value(REGISTER_NONCE_KEY)
+        .await
+        .map_err(|error| ApiError::Internal(format!("failed to clear registration session: {error}")))?;
 
     Ok(Json(serde_json::json!({
         "success": true,

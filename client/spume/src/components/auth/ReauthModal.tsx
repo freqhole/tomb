@@ -42,6 +42,9 @@ export function ReauthModal(props: ReauthModalProps) {
           loading={flow.isLoading()}
           error={undefined}
           showModeToggle={true}
+          registrationRecovery={flow.registrationRecovery()}
+          onRetryRegistration={flow.canRetryRegistration() ? flow.retryRegistration : undefined}
+          onModeChange={flow.clearRecovery}
         />
       </div>
     </Modal>

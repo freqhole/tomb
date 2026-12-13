@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config";
+import solid from "vite-plugin-solid";
 
 export default defineConfig({
+  plugins: [solid()],
   resolve: {
     // solid-js publishes separate server/browser builds behind package.json
     // export conditions; without this, vitest's default "node" condition

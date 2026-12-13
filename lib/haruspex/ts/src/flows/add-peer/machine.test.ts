@@ -485,7 +485,7 @@ describe("completion", () => {
       { type: "TIMER_FIRED", id: DISMISS_TIMER_ID },
     ]);
     expect(ctx.step).toBe("url");
-    expect(effects).toEqual([{ type: "CALL_ON_CLOSE" }, { type: "CALL_ON_SUCCESS", remote }]);
+    expect(effects).toEqual([{ type: "CALL_ON_SUCCESS", remote }, { type: "CALL_ON_CLOSE" }]);
   });
 });
 

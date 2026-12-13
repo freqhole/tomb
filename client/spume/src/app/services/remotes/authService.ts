@@ -12,6 +12,8 @@ import {
   registerWithPasskey,
   loginWithPasskey,
   whoami as webauthnWhoami,
+  type RegistrationRecovery,
+  isWebAuthnAvailable,
 } from "@freqhole/haruspex/webauthn";
 import { getClientForRemote, httpRemote, isCharnelAvailable } from "../../api/client";
 import { createWebauthnTransport } from "./webauthnTransport";
@@ -21,7 +23,7 @@ import { debug } from "../../../utils/logger";
 // p2p webauthn flows
 // ============================================================================
 
-export interface P2PAuthResult {
+export interface P2PAuthResult extends RegistrationRecovery {
   success: boolean;
   userId?: string;
   username?: string;
@@ -52,7 +54,7 @@ export async function registerWithWebauthnP2P(
   });
   if (!result.success) {
     debug("webauthn-p2p", "p2p registration error:", result.error);
-    return { success: false, error: result.error };
+    return result;
   }
   debug("webauthn-p2p", "p2p registration complete:", result);
   return { success: true, userId: result.userId, username: result.username };
@@ -74,7 +76,7 @@ export async function loginWithWebauthnP2P(
   const result = await loginWithPasskey(createWebauthnTransport(p2pRemoteFor(peerAddr)), { username });
   if (!result.success) {
     debug("webauthn-p2p", "p2p login failed:", result.error);
-    return { success: false, error: result.error };
+    return result;
   }
   debug("webauthn-p2p", "p2p login complete:", result);
   return { success: true, userId: result.userId, username: result.username };
@@ -103,13 +105,13 @@ export async function addPasskeyWithNodeAuth(
   });
   if (!result.success) {
     debug("webauthn-p2p-nodeauth", "registration failed:", result.error);
-    return { success: false, error: result.error };
+    return result;
   }
   debug("webauthn-p2p-nodeauth", "first passkey registered:", result);
   return { success: true, userId: result.userId, username: result.username };
 }
 
-export interface AuthResult {
+export interface AuthResult extends RegistrationRecovery {
   success: boolean;
   error?: string;
 }
@@ -170,20 +172,14 @@ export async function loginWithWebauthn(
   const result = await loginWithPasskey(createWebauthnTransport(httpRemote(baseUrl)), { username });
   if (!result.success) {
     console.error("webauthn login failed:", result.error);
-    return { success: false, error: result.error };
+    return result;
   }
   debug("webauthn", "login complete!");
   return { success: true };
 }
 
 // check if webauthn is supported and available in current context
-export function isWebAuthnAvailable(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    typeof navigator.credentials !== "undefined" &&
-    typeof navigator.credentials.create === "function"
-  );
-}
+export { isWebAuthnAvailable } from "@freqhole/haruspex/webauthn";
 
 // check if a ceremony failure indicates passkey is not available (vs other errors)
 //
@@ -251,12 +247,12 @@ export async function registerWithWebauthn(
 
   if (!result.success) {
     const noCredential = result.error === "browser did not return a credential";
-    if (isPasskeyUnavailableError(result.name) || noCredential) {
+    if (!result.registrationRecovery && (isPasskeyUnavailableError(result.name) || noCredential)) {
       debug("webauthn", "passkey creation unavailable, falling back to invite redemption");
       return fallbackToInviteRedemption(baseUrl, username, inviteCode);
     }
     console.error("webauthn registration failed:", result.error);
-    return { success: false, error: result.error };
+    return result;
   }
 
   debug("webauthn", "registration complete!");

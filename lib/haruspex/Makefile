@@ -2,6 +2,13 @@
 
 DATABASE_URL ?= sqlite:$(CURDIR)/haruspex.db
 
+.PHONY: www-dev www-build
+www-dev:
+	cd ts && npm run dev:www
+
+www-build:
+	cd ts && npm run build:www
+
 .PHONY: db-setup
 db-setup: db-migrate
 

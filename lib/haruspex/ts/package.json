@@ -13,6 +13,14 @@
         "dist"
     ],
     "exports": {
+        "./i18n": {
+            "types": "./dist/i18n/index.d.ts",
+            "import": "./dist/i18n/index.js"
+        },
+        "./hub": {
+            "types": "./dist/hub/index.d.ts",
+            "import": "./dist/hub/index.js"
+        },
         ".": {
             "types": "./dist/index.d.ts",
             "import": "./dist/index.js"
@@ -59,9 +67,17 @@
         }
     },
     "scripts": {
-        "build": "node -e \"require('fs').copyFileSync('../README.md','README.md')\" && tsc -p tsconfig.json",
+        "generate:i18n": "node scripts/generate-i18n.mjs",
+        "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && tsc -p tsconfig.json",
         "typecheck": "tsc --noEmit",
-        "test": "vitest run"
+        "test": "vitest run",
+        "dev:www": "npm run generate:i18n && vite --config www/vite.config.ts",
+        "preview:www": "vite preview --config www/vite.config.ts --host localhost --port 4176 --strictPort",
+        "build:www": "npm run generate:i18n && tsc -p www/tsconfig.json && vite build --config www/vite.config.ts"
+    },
+    "dependencies": {
+        "@fluent/bundle": "^0.19.1",
+        "@fluent/syntax": "^0.19.0"
     },
     "peerDependencies": {
         "solid-js": "^1.9.20",
@@ -78,6 +94,8 @@
         "solid-js": "^1.9.20",
         "typescript": "^5.9.3",
         "vitest": "^5.1.2",
+        "vite-plugin-solid": "^2.11.17",
+        "vite": "^8.4.2",
         "zod": "^4.6.7"
     }
 }

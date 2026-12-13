@@ -316,6 +316,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn managed_member_reads_require_current_active_admin() {
+        let (store, pool) = store().await;
+        let (alice, bob, charlie) = accounts(&pool).await;
+        let group = store
+            .create_group_as(alice, new_group("team"))
+            .await
+            .unwrap();
+        store
+            .add_member_as(alice, group.id, bob, 101)
+            .await
+            .unwrap();
+        let members = store.members_as(alice, group.id).await.unwrap();
+        assert_eq!(members.len(), 2);
+        assert!(members
+            .iter()
+            .any(|member| member.identity_id == alice && member.is_admin));
+        assert!(members
+            .iter()
+            .any(|member| member.identity_id == bob && !member.is_admin));
+        for actor in [bob, charlie] {
+            assert!(matches!(
+                store.members_as(actor, group.id).await,
+                Err(GroupManagementError::NotAuthorized)
+            ));
+        }
+        store
+            .set_admin_as(alice, group.id, bob, true)
+            .await
+            .unwrap();
+        assert_eq!(store.members_as(bob, group.id).await.unwrap().len(), 2);
+        store
+            .set_admin_as(alice, group.id, bob, false)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.members_as(bob, group.id).await,
+            Err(GroupManagementError::NotAuthorized)
+        ));
+    }
+
+    #[tokio::test]
     async fn managed_group_supports_multiple_admins_and_live_group_grant_revocation() {
         use std::sync::Arc;
         let (store, pool) = store().await;

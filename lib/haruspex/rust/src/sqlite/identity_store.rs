@@ -24,6 +24,46 @@ impl SqliteIdentityStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
+
+    pub async fn find_by_username(&self, username: &str) -> Result<Option<Identity>, StoreError> {
+        let row: Option<IdentityRow> = sqlx::query_as(
+            "SELECT id, username, created_at, metadata, deleted_at FROM identityz WHERE username = ?1",
+        ).bind(username).fetch_optional(&self.pool).await?;
+        row.map(TryInto::try_into).transpose()
+    }
+}
+
+/// identity-only hosts have no separate app account write before activation.
+#[async_trait]
+impl crate::onboarding::RegistrationAccounts for SqliteIdentityStore {
+    async fn username_exists(
+        &self,
+        username: &str,
+    ) -> Result<bool, crate::onboarding::RegistrationError> {
+        Ok(self.find_by_username(username).await?.is_some())
+    }
+
+    async fn account_for_identity(
+        &self,
+        identity_id: Uuid,
+        _now: i64,
+    ) -> Result<Option<Identity>, crate::onboarding::RegistrationError> {
+        Ok(self
+            .get_identity(identity_id)
+            .await?
+            .filter(|identity| identity.deleted_at.is_none() && identity.username.is_some()))
+    }
+}
+
+#[async_trait]
+impl crate::onboarding::completion::RegistrationAccountCompletion for SqliteIdentityStore {
+    async fn complete_account(
+        &self,
+        _pending: &crate::onboarding::completion::PendingRegistration,
+        _invite: Option<&crate::stores::InviteCode>,
+    ) -> Result<Option<serde_json::Value>, crate::onboarding::RegistrationError> {
+        Ok(None)
+    }
 }
 
 #[derive(sqlx::FromRow)]

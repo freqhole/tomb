@@ -180,4 +180,29 @@ impl ManagedGroupStore for SqliteGroupStore {
             })
             .collect()
     }
+
+    async fn members_as(
+        &self,
+        actor: Uuid,
+        group_id: Uuid,
+    ) -> Result<Vec<crate::stores::group_store::ManagedGroupMember>, GroupManagementError> {
+        let mut tx = self.pool.begin().await.map_err(StoreError::from)?;
+        require_admin(&mut tx, actor, group_id).await?;
+        let members: Vec<(String, Option<String>, bool)> = sqlx::query_as(
+            "SELECT m.identity_id, i.username, (m.is_admin = 1 AND i.deleted_at IS NULL AND i.username IS NOT NULL) AS is_admin FROM membershipz m JOIN identityz i ON i.id = m.identity_id WHERE m.group_id = ?1 ORDER BY m.identity_id",
+        ).bind(group_id.to_string()).fetch_all(&mut *tx).await.map_err(StoreError::from)?;
+        tx.commit().await.map_err(StoreError::from)?;
+        members
+            .into_iter()
+            .map(|(identity_id, username, is_admin)| {
+                Ok(crate::stores::group_store::ManagedGroupMember {
+                    identity_id: Uuid::parse_str(&identity_id).map_err(|error| {
+                        StoreError::Conflict(format!("invalid group member identity: {error}"))
+                    })?,
+                    username,
+                    is_admin,
+                })
+            })
+            .collect()
+    }
 }

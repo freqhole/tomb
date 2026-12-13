@@ -17,14 +17,12 @@ import {
   Show,
   Switch,
 } from "solid-js";
-import type {
-  AddPeerFlow,
-  AddPeerState,
-  PeerServerInfo,
-  PendingRemote,
-  SavedRemote,
-} from "@freqhole/haruspex/flows";
-import { createAddPeerFlow } from "@freqhole/haruspex/flows";
+import type { PeerServerInfo, PendingRemote, SavedRemote } from "@freqhole/haruspex/flows";
+import {
+  createAddPeer,
+  PendingConnections,
+  type PendingConnectionsClasses,
+} from "@freqhole/haruspex/solid";
 import { getLocalNodeId, getLocalNodeIdAsync, isCharnelAvailable } from "../../app/api/client";
 import { addPeerFlowDeps } from "../../app/services/remotes/addPeerFlowAdapter";
 import { getServerInfo } from "../../app/services/remotes/authService";
@@ -119,10 +117,34 @@ async function resolveServerImageUrl(
 
 let nextAddRemoteModalId = 0;
 
+const pendingConnectionsClasses: PendingConnectionsClasses = {
+  section: "pt-4 border-t border-[var(--color-border-default)]",
+  title: "text-sm font-medium text-[var(--color-text-primary)] mb-2",
+  list: "space-y-2",
+  row: "flex items-center gap-2 p-2 bg-[var(--color-bg-secondary)] rounded border border-[var(--color-border-default)]",
+  selection: "flex items-center gap-2 flex-1 min-w-0 text-left cursor-pointer",
+  image: "w-10 h-10 rounded overflow-hidden flex-shrink-0 bg-[var(--color-bg-tertiary)]",
+  fallback: "w-full h-full flex items-center justify-center text-[var(--color-text-tertiary)]",
+  imageContent: "w-full h-full object-cover",
+  body: "flex-1 min-w-0",
+  name: "block text-sm font-medium text-[var(--color-text-primary)] truncate",
+  status: "block text-xs text-[var(--color-text-tertiary)]",
+  error: "block text-xs text-[var(--color-status-error)] mt-0.5 truncate",
+  actions: "flex gap-1",
+  action:
+    "p-1.5 cursor-pointer text-[var(--color-text-secondary)] hover:text-[var(--color-accent-primary)] hover:bg-[var(--color-accent-primary)]/10 rounded transition-colors",
+};
+
 export function AddRemoteModal(props: AddRemoteModalProps) {
   const viewportStyle = useVisualViewportStyle();
-  const flow: AddPeerFlow = createAddPeerFlow(addPeerFlowDeps);
-  const [state, setState] = createSignal<AddPeerState>(flow.state());
+  const peer = createAddPeer({
+    ...addPeerFlowDeps,
+    onClose: () => {
+      if (props.isOpen) props.onClose();
+    },
+    onSuccess: (remote) => props.onSuccess?.(remote),
+  });
+  const { state, dispatch } = peer;
 
   // register with the global modal stack (mirrors Modal.tsx's own
   // registration) so opening this dismisses the floating mini video player.
@@ -132,11 +154,6 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
     pushModal(id, () => props.onClose());
     onCleanup(() => popModal(id));
   });
-
-  const dispatch = async (event: Parameters<AddPeerFlow["dispatch"]>[0]) => {
-    await flow.dispatch(event);
-    setState(flow.state());
-  };
 
   // hint: if current origin is a valid remote server that's not already added
   const [originHint, setOriginHint] = createSignal<string | null>(null);
@@ -622,7 +639,10 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
     on(
       () => props.isOpen,
       (isOpen) => {
-        if (!isOpen) return;
+        if (!isOpen) {
+          void dispatch({ type: "MODAL_CLOSE" });
+          return;
+        }
         void dispatch({ type: "MODAL_OPEN", initialInput: props.initialValue });
         if (props.initialValue) {
           setInputValue(props.initialValue);
@@ -670,36 +690,15 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
 
   const isBusy = () => {
     const s = state();
-    return s.step === "testing" && s.progress !== null;
+    return s.step === "auth" && !!s.authPending;
   };
 
   const handleClose = () => {
-    const s = state();
     // allow close during testing (cancels the connection), but not during auth
-    if (s.step !== "testing" && isBusy()) return;
+    if (isBusy()) return;
     setOriginHint(null);
     void dispatch({ type: "MODAL_CLOSE" });
-    props.onClose();
   };
-
-  // once REMOTE_CREATED lands, dismiss + notify after the flow's own
-  // auto-dismiss timer (COMPLETE_DISMISS_MS, scheduled by the machine
-  // itself) - watch for the transition into "complete" and act once.
-  createEffect(
-    on(
-      () => {
-        const s = state();
-        return s.step === "complete" ? s.remote : null;
-      },
-      (remote) => {
-        if (!remote) return;
-        setTimeout(() => {
-          props.onClose();
-          props.onSuccess?.(remote);
-        }, 1500);
-      }
-    )
-  );
 
   const canGoBack = () => {
     const s = state();
@@ -757,6 +756,7 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
   };
 
   const handleRetryPending = (pending: PendingRemote) => {
+    if (!inputValue().trim()) setInputValue(pending.peer_addr);
     void dispatch({ type: "RETRY_PENDING", pending });
   };
 
@@ -919,6 +919,7 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
               <Show when={canGoBack()}>
                 <button
                   type="button"
+                  aria-label="back"
                   class="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
                   onClick={handleBack}
                 >
@@ -936,6 +937,7 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
             </div>
             <button
               type="button"
+              aria-label="close"
               class="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] transition-colors"
               onClick={handleClose}
               disabled={isBusy()}
@@ -955,507 +957,368 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
           <div class="p-6 overflow-y-auto flex-1 min-h-0">
             <Switch>
               {/* step 1: enter url (or the knock request form, a sub-step of "url") */}
-              <Match when={state().step === "url"}>
-                {(() => {
-                  const s = state() as Extract<AddPeerState, { step: "url" }>;
-                  return (
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (s.subStep === "knock_form") {
-                          const form = e.currentTarget;
-                          const usernameInput =
-                            form.querySelector<HTMLInputElement>("#knock-username");
-                          const messageInput =
-                            form.querySelector<HTMLTextAreaElement>("#knock-message");
-                          const username = usernameInput?.value?.trim() || "";
-                          const message = messageInput?.value?.trim() || "";
-                          if (!username || !message) return;
-                          handleRequestAccess(username, message);
-                        } else {
-                          handleTestConnection(inputValue());
-                        }
-                      }}
-                      class="space-y-4"
-                    >
-                      <div>
-                        <label
-                          for="remote-url"
-                          class="block text-sm font-medium text-[var(--color-text-primary)] mb-2"
-                        >
-                          server url or peer id
-                        </label>
-                        <div class="flex gap-2">
-                          <input
-                            id="remote-url"
-                            type="text"
-                            value={inputValue()}
-                            onInput={(e) => setInputValue(e.currentTarget.value)}
-                            placeholder="https://music.example.com or node_id"
-                            class="flex-1 px-3 py-2 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent-primary)] focus:border-transparent font-mono text-sm"
-                            disabled={s.subStep === "knock_form"}
-                          />
-                          <Show when={canScanQr()}>
-                            <button
-                              type="button"
-                              onClick={() => setShowScanner(true)}
-                              disabled={s.subStep === "knock_form"}
-                              class="px-3 py-2 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-accent-primary)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                              title="scan QR code"
-                            >
-                              <svg
-                                class="w-5 h-5"
-                                fill="none"
-                                stroke="currentColor"
-                                viewBox="0 0 24 24"
-                              >
-                                <path
-                                  stroke-linecap="round"
-                                  stroke-linejoin="round"
-                                  stroke-width="2"
-                                  d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h2M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"
-                                />
-                              </svg>
-                            </button>
-                          </Show>
-                        </div>
-                        <p class="mt-1 text-xs text-[var(--color-text-tertiary)]">
-                          enter a URL for HTTP, or paste a 64-char node_id for P2P
-                        </p>
-                      </div>
-
-                      <Show when={s.error}>
-                        <div class="p-3 bg-[var(--color-status-error)]/10 border border-[var(--color-status-error)] rounded-md space-y-2">
-                          <p class="text-sm text-[var(--color-status-error)]">{s.error}</p>
-                          <button
-                            type="button"
-                            class="text-sm text-[var(--color-status-error)] underline hover:no-underline"
-                            onClick={() => handleTestConnection(inputValue())}
-                          >
-                            try again?
-                          </button>
-                        </div>
-                      </Show>
-
-                      {/* request access form - shown when knocking is enabled */}
-                      <Show when={s.subStep === "knock_form"}>
-                        <Show when={s.serverInfo}>
-                          <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md">
-                            <div class="flex items-start gap-3">
-                              <MediaImage
-                                imageUrl={serverImageUrl() ?? null}
-                                alt={s.serverInfo?.name ?? "Server"}
-                                class="w-12 h-12 rounded object-cover"
-                              />
-                              <div class="flex-1 min-w-0">
-                                <p class="text-sm font-medium text-[var(--color-text-primary)]">
-                                  {s.serverInfo?.name}
-                                </p>
-                                <Show when={s.serverInfo?.description}>
-                                  <p class="text-xs text-[var(--color-text-secondary)] mt-0.5">
-                                    {s.serverInfo?.description}
-                                  </p>
-                                </Show>
-                                <p class="text-xs text-[var(--color-text-tertiary)] mt-1">
-                                  P2P • version {s.serverInfo?.version}
-                                </p>
-                              </div>
-                            </div>
-                          </div>
-                        </Show>
-
-                        <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md space-y-3">
-                          <p class="text-sm text-[var(--color-text-secondary)]">
-                            request access to this server. the admin will review your request.
-                          </p>
-                          <div>
-                            <label
-                              for="knock-username"
-                              class="block text-xs font-medium text-[var(--color-text-primary)] mb-1"
-                            >
-                              your name
-                            </label>
-                            <input
-                              id="knock-username"
-                              type="text"
-                              value={getCurrentUser()?.username ?? ""}
-                              placeholder="how should we address you?"
-                              class="w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)]"
-                            />
-                          </div>
-                          <div>
-                            <label
-                              for="knock-message"
-                              class="block text-xs font-medium text-[var(--color-text-primary)] mb-1"
-                            >
-                              message
-                            </label>
-                            <textarea
-                              id="knock-message"
-                              placeholder="say who you are and mention something only the admin would know (but no passwords or secrets!)"
-                              rows={3}
-                              class="w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)] resize-none"
-                            />
-                          </div>
-                        </div>
-                      </Show>
-
-                      <Show when={s.subStep !== "knock_form"}>
-                        <Button type="submit" variant="primary" class="w-full">
-                          test connection
-                        </Button>
-                      </Show>
-
-                      {/* below the button (not above it) so the primary action
-                          stays right under the input and any error. hidden in the
-                          knock form, where there's no address field to fill in. */}
-                      <Show when={nearbyPeers().length > 0 && s.subStep !== "knock_form"}>
-                        <div>
-                          <p class="mb-2 text-xs font-medium text-[var(--color-text-secondary)]">
-                            nearby peerz
-                          </p>
-                          <div class="space-y-1">
-                            <For each={nearbyPeers()}>
-                              {(peer) => {
-                                const details = () => nearbyPeerDetails()[peer.nodeId];
-                                return (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleTestConnection(peer.nodeId)}
-                                    class="w-full flex items-center gap-2 px-3 py-2 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md text-left text-sm hover:border-[var(--color-accent-primary)] transition-colors"
-                                  >
-                                    <MediaImage
-                                      imageUrl={details()?.imageUrl}
-                                      alt=""
-                                      size="xs"
-                                      class="rounded flex-shrink-0"
-                                    />
-                                    <span class="flex-1 min-w-0">
-                                      <span class="block truncate text-[var(--color-text-primary)]">
-                                        {details()?.name ||
-                                          peer.userData ||
-                                          `${peer.nodeId.slice(0, 16)}…`}
-                                      </span>
-                                      <Show when={details()?.name || peer.userData}>
-                                        <span class="block truncate font-mono text-xs text-[var(--color-text-tertiary)]">
-                                          {peer.nodeId.slice(0, 16)}…
-                                        </span>
-                                      </Show>
-                                    </span>
-                                  </button>
-                                );
-                              }}
-                            </For>
-                          </div>
-                        </div>
-                      </Show>
-                      <Show when={s.subStep === "knock_form"}>
-                        <div class="flex gap-2">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() => void dispatch({ type: "CANCEL_KNOCK" })}
-                            class="flex-1"
-                          >
-                            cancel
-                          </Button>
-                          <Button type="submit" variant="primary" class="flex-1">
-                            request access
-                          </Button>
-                        </div>
-                      </Show>
-
-                      {/* let users with an invite code skip the knock
-                              flow and go straight to register/login. */}
-                      <Show when={s.subStep === "knock_form" && s.peerAddr && s.serverInfo}>
-                        <div class="text-center pt-4 border-t border-[var(--color-border-default)]">
-                          <p class="text-sm text-[var(--color-text-secondary)] mb-2">
-                            have an invite code?{" "}
-                            <button
-                              type="button"
-                              class="text-sm text-[var(--color-accent-primary)] hover:underline"
-                              onClick={() => void dispatch({ type: "USE_INVITE_CODE" })}
-                            >
-                              use it to register
-                            </button>
-                          </p>
-                          <Show when={s.serverInfo?.passkey_p2p_enabled}>
-                            <button
-                              type="button"
-                              class="w-full mt-1 py-2 text-sm font-medium rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
-                              onClick={() => void dispatch({ type: "PASSKEY_SIGNIN" })}
-                            >
-                              sign in with passkey
-                            </button>
-                          </Show>
-                          <Show when={isCharnelAvailable() && showCharnelLink()}>
-                            <div class="space-y-2 mt-2">
-                              <div class="flex gap-2">
-                                <input
-                                  type="text"
-                                  readOnly
-                                  value={charnelSpumeLink() ?? ""}
-                                  class="flex-1 px-3 py-2 text-xs rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] select-all cursor-text"
-                                  onClick={(e) => (e.target as HTMLInputElement).select()}
-                                />
-                              </div>
-                              <div class="flex gap-2">
-                                <button
-                                  type="button"
-                                  class="flex-1 py-2 text-sm font-medium rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
-                                  onClick={handleCharnelLinkCopy}
-                                >
-                                  {charnelLinkCopied() ? "copied!" : "copy link"}
-                                </button>
-                                <button
-                                  type="button"
-                                  class="flex-1 py-2 text-sm font-medium rounded-lg bg-[var(--color-accent-primary)] text-white hover:opacity-90 transition-opacity"
-                                  onClick={handleCharnelLinkOpen}
-                                >
-                                  open in browser
-                                </button>
-                              </div>
-                            </div>
-                          </Show>
-                        </div>
-                      </Show>
-                      {/* a knockable player_device peer lands here by default
-                          (see the add-peer machine's CONNECTION_RESULT) -
-                          keep its pin pairing reachable alongside the
-                          knock request, same as the "auth" step. */}
-                      <Show when={s.subStep === "knock_form" && s.serverInfo?.player_device}>
-                        <PlayerPairingSection
-                          peerAddr={s.peerAddr}
-                          serverInfo={s.serverInfo}
-                          divider
+              <Match when={peer.url()}>
+                {(s) => (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (s().subStep === "knock_form") {
+                        const form = e.currentTarget;
+                        const usernameInput =
+                          form.querySelector<HTMLInputElement>("#knock-username");
+                        const messageInput =
+                          form.querySelector<HTMLTextAreaElement>("#knock-message");
+                        const username = usernameInput?.value?.trim() || "";
+                        const message = messageInput?.value?.trim() || "";
+                        if (!username || !message) return;
+                        handleRequestAccess(username, message);
+                      } else {
+                        handleTestConnection(inputValue());
+                      }
+                    }}
+                    class="space-y-4"
+                  >
+                    <div>
+                      <label
+                        for="remote-url"
+                        class="block text-sm font-medium text-[var(--color-text-primary)] mb-2"
+                      >
+                        server url or peer id
+                      </label>
+                      <div class="flex gap-2">
+                        <input
+                          id="remote-url"
+                          type="text"
+                          value={inputValue()}
+                          onInput={(e) => setInputValue(e.currentTarget.value)}
+                          placeholder="https://music.example.com or node_id"
+                          class="flex-1 px-3 py-2 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent-primary)] focus:border-transparent font-mono text-sm"
+                          disabled={s().subStep === "knock_form"}
                         />
-                      </Show>
-                      {/* hint: use current origin if it's a valid server */}
-                      <Show when={originHint() && s.subStep !== "knock_form"}>
-                        <div class="text-center pt-2 border-t border-[var(--color-border-default)]">
+                        <Show when={canScanQr()}>
                           <button
                             type="button"
-                            class="text-sm text-[var(--color-accent-primary)] hover:underline"
-                            onClick={() => {
-                              setInputValue(originHint()!);
-                              handleTestConnection(originHint()!);
-                            }}
+                            onClick={() => setShowScanner(true)}
+                            disabled={s().subStep === "knock_form"}
+                            class="px-3 py-2 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:border-[var(--color-accent-primary)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            title="scan QR code"
                           >
-                            use {originHint()}
+                            <svg
+                              class="w-5 h-5"
+                              fill="none"
+                              stroke="currentColor"
+                              viewBox="0 0 24 24"
+                            >
+                              <path
+                                stroke-linecap="round"
+                                stroke-linejoin="round"
+                                stroke-width="2"
+                                d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h2M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"
+                              />
+                            </svg>
                           </button>
-                        </div>
-                      </Show>
-
-                      {/* pending remotes list */}
-                      <Show when={s.pendingRemotes.length > 0}>
-                        <div class="pt-4 border-t border-[var(--color-border-default)]">
-                          <h3 class="text-sm font-medium text-[var(--color-text-primary)] mb-2">
-                            pending connections
-                          </h3>
-                          <div class="space-y-2">
-                            <For each={s.pendingRemotes}>
-                              {(pending) => (
-                                <div
-                                  class="flex items-center gap-2 p-2 bg-[var(--color-bg-secondary)] rounded border border-[var(--color-border-default)] cursor-pointer"
-                                  onClick={() => {
-                                    // don't clobber something the user's already typed/pasted
-                                    if (inputValue().trim()) return;
-                                    setInputValue(pending.peer_addr);
-                                  }}
-                                >
-                                  {/* server image */}
-                                  <div class="w-10 h-10 rounded overflow-hidden flex-shrink-0 bg-[var(--color-bg-tertiary)]">
-                                    <Show
-                                      when={pending.server_image_data}
-                                      fallback={
-                                        <div class="w-full h-full flex items-center justify-center text-[var(--color-text-tertiary)]">
-                                          <svg
-                                            class="w-5 h-5"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            viewBox="0 0 24 24"
-                                          >
-                                            <path
-                                              stroke-linecap="round"
-                                              stroke-linejoin="round"
-                                              stroke-width="1.5"
-                                              d="M5 12h14M12 5l7 7-7 7"
-                                            />
-                                          </svg>
-                                        </div>
-                                      }
-                                    >
-                                      <img
-                                        src={`data:${pending.server_image_type || "image/png"};base64,${pending.server_image_data}`}
-                                        alt={pending.server_name || "server"}
-                                        class="w-full h-full object-cover"
-                                      />
-                                    </Show>
-                                  </div>
-                                  <div class="flex-1 min-w-0">
-                                    <p class="text-sm font-medium text-[var(--color-text-primary)] truncate">
-                                      {pending.server_name ||
-                                        pending.peer_addr.slice(0, 16) + "..."}
-                                    </p>
-                                    <p class="text-xs text-[var(--color-text-tertiary)]">
-                                      {pending.stage === "testing" && "testing connection..."}
-                                      {pending.stage === "connected" && "ready to connect"}
-                                      {pending.stage === "failed" && (
-                                        <span class="text-[var(--color-status-error)]">
-                                          connection failed
-                                        </span>
-                                      )}
-                                      {pending.stage === "knock_pending" && "waiting for approval"}
-                                      {pending.stage === "knock_accepted" && "access granted"}
-                                      {pending.stage === "knock_rejected" && "request rejected"}
-                                    </p>
-                                    <Show
-                                      when={pending.stage === "failed" && pending.error_message}
-                                    >
-                                      <p
-                                        class="text-xs text-[var(--color-status-error)] mt-0.5 truncate"
-                                        title={pending.error_message ?? undefined}
-                                      >
-                                        {pending.error_message}
-                                      </p>
-                                    </Show>
-                                  </div>
-                                  <div class="flex gap-1">
-                                    <button
-                                      type="button"
-                                      class="p-1.5 cursor-pointer text-[var(--color-text-secondary)] hover:text-[var(--color-accent-primary)] hover:bg-[var(--color-accent-primary)]/10 rounded transition-colors"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        if (!inputValue().trim()) {
-                                          setInputValue(pending.peer_addr);
-                                        }
-                                        handleRetryPending(pending);
-                                      }}
-                                      title={
-                                        pending.stage === "connected"
-                                          ? "continue setup"
-                                          : pending.stage === "failed" ||
-                                              pending.stage === "testing"
-                                            ? "retry connection"
-                                            : "check status"
-                                      }
-                                      disabled={pending.stage === "testing"}
-                                    >
-                                      <svg
-                                        class="w-4 h-4"
-                                        classList={{ "animate-spin": pending.stage === "testing" }}
-                                        style={{ "animation-direction": "reverse" }}
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                      >
-                                        <path
-                                          stroke-linecap="round"
-                                          stroke-linejoin="round"
-                                          stroke-width="2"
-                                          d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                                        />
-                                      </svg>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      class="p-1.5 cursor-pointer text-[var(--color-text-secondary)] hover:text-[var(--color-accent-primary)] hover:bg-[var(--color-accent-primary)]/10 rounded transition-colors"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleDeletePending(pending);
-                                      }}
-                                      title="remove"
-                                    >
-                                      <svg
-                                        class="w-4 h-4"
-                                        fill="none"
-                                        stroke="currentColor"
-                                        viewBox="0 0 24 24"
-                                      >
-                                        <path
-                                          stroke-linecap="round"
-                                          stroke-linejoin="round"
-                                          stroke-width="2"
-                                          d="M6 18L18 6M6 6l12 12"
-                                        />
-                                      </svg>
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </For>
-                          </div>
-                        </div>
-                      </Show>
-                    </form>
-                  );
-                })()}
-              </Match>
-
-              {/* step 2: testing connection */}
-              <Match when={state().step === "testing"}>
-                {(() => {
-                  const s = state() as Extract<AddPeerState, { step: "testing" }>;
-                  return (
-                    <div class="flex flex-col items-center justify-center py-8 space-y-4">
-                      <div class="w-12 h-12 border-4 border-[var(--color-accent-primary)] border-t-transparent rounded-full animate-spin" />
-                      <p class="text-sm text-[var(--color-text-secondary)]">
-                        {s.progress ||
-                          (s.peerAddr
-                            ? `connecting via P2P to ${s.peerAddr.slice(0, 16)}...`
-                            : `connecting to ${s.url}...`)}
+                        </Show>
+                      </div>
+                      <p class="mt-1 text-xs text-[var(--color-text-tertiary)]">
+                        enter a URL for HTTP, or paste a 64-char node_id for P2P
                       </p>
                     </div>
-                  );
-                })()}
-              </Match>
 
-              {/* step 3: authenticate */}
-              <Match when={state().step === "auth"}>
-                {(() => {
-                  const s = state() as Extract<AddPeerState, { step: "auth" }>;
-                  return (
-                    <div class="space-y-4">
-                      {/* server info display - show if available */}
-                      <Show when={s.serverInfo}>
+                    <Show when={s().error}>
+                      <div class="p-3 bg-[var(--color-status-error)]/10 border border-[var(--color-status-error)] rounded-md space-y-2">
+                        <p class="text-sm text-[var(--color-status-error)]">{s().error}</p>
+                        <button
+                          type="button"
+                          class="text-sm text-[var(--color-status-error)] underline hover:no-underline"
+                          onClick={() => handleTestConnection(inputValue())}
+                        >
+                          try again?
+                        </button>
+                      </div>
+                    </Show>
+
+                    {/* request access form - shown when knocking is enabled */}
+                    <Show when={s().subStep === "knock_form"}>
+                      <Show when={s().serverInfo}>
                         <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md">
                           <div class="flex items-start gap-3">
                             <MediaImage
                               imageUrl={serverImageUrl() ?? null}
-                              alt={s.serverInfo?.name ?? "Server"}
+                              alt={s().serverInfo?.name ?? "Server"}
                               class="w-12 h-12 rounded object-cover"
                             />
                             <div class="flex-1 min-w-0">
                               <p class="text-sm font-medium text-[var(--color-text-primary)]">
-                                {s.serverInfo?.name}
+                                {s().serverInfo?.name}
                               </p>
-                              <Show when={s.serverInfo?.description}>
+                              <Show when={s().serverInfo?.description}>
                                 <p class="text-xs text-[var(--color-text-secondary)] mt-0.5">
-                                  {s.serverInfo?.description}
+                                  {s().serverInfo?.description}
                                 </p>
                               </Show>
                               <p class="text-xs text-[var(--color-text-tertiary)] mt-1">
-                                {s.peerAddr && <span>P2P • </span>}
-                                version {s.serverInfo?.version}
+                                P2P • version {s().serverInfo?.version}
                               </p>
                             </div>
                           </div>
                         </div>
                       </Show>
 
-                      {/* P2P-specific info when no server info */}
-                      <Show when={s.peerAddr && !s.serverInfo}>
-                        <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md">
-                          <p class="text-sm text-[var(--color-text-secondary)]">
-                            P2P peer: <code class="text-xs">{s.peerAddr!.slice(0, 16)}...</code>
-                          </p>
-                          <p class="text-xs text-[var(--color-text-tertiary)] mt-2">
-                            register with an invite code to connect
-                          </p>
+                      <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md space-y-3">
+                        <p class="text-sm text-[var(--color-text-secondary)]">
+                          request access to this server. the admin will review your request.
+                        </p>
+                        <div>
+                          <label
+                            for="knock-username"
+                            class="block text-xs font-medium text-[var(--color-text-primary)] mb-1"
+                          >
+                            your name
+                          </label>
+                          <input
+                            id="knock-username"
+                            type="text"
+                            value={getCurrentUser()?.username ?? ""}
+                            placeholder="how should we address you?"
+                            class="w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)]"
+                          />
                         </div>
-                      </Show>
+                        <div>
+                          <label
+                            for="knock-message"
+                            class="block text-xs font-medium text-[var(--color-text-primary)] mb-1"
+                          >
+                            message
+                          </label>
+                          <textarea
+                            id="knock-message"
+                            placeholder="say who you are and mention something only the admin would know (but no passwords or secrets!)"
+                            rows={3}
+                            class="w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)] resize-none"
+                          />
+                        </div>
+                      </div>
+                    </Show>
 
-                      {/* normal remote auth/knock flow - shown for a
+                    <Show when={s().subStep !== "knock_form"}>
+                      <Button type="submit" variant="primary" class="w-full">
+                        test connection
+                      </Button>
+                    </Show>
+
+                    {/* below the button (not above it) so the primary action
+                          stays right under the input and any error. hidden in the
+                          knock form, where there's no address field to fill in. */}
+                    <Show when={nearbyPeers().length > 0 && s().subStep !== "knock_form"}>
+                      <div>
+                        <p class="mb-2 text-xs font-medium text-[var(--color-text-secondary)]">
+                          nearby peerz
+                        </p>
+                        <div class="space-y-1">
+                          <For each={nearbyPeers()}>
+                            {(peer) => {
+                              const details = () => nearbyPeerDetails()[peer.nodeId];
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => handleTestConnection(peer.nodeId)}
+                                  class="w-full flex items-center gap-2 px-3 py-2 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md text-left text-sm hover:border-[var(--color-accent-primary)] transition-colors"
+                                >
+                                  <MediaImage
+                                    imageUrl={details()?.imageUrl}
+                                    alt=""
+                                    size="xs"
+                                    class="rounded flex-shrink-0"
+                                  />
+                                  <span class="flex-1 min-w-0">
+                                    <span class="block truncate text-[var(--color-text-primary)]">
+                                      {details()?.name ||
+                                        peer.userData ||
+                                        `${peer.nodeId.slice(0, 16)}…`}
+                                    </span>
+                                    <Show when={details()?.name || peer.userData}>
+                                      <span class="block truncate font-mono text-xs text-[var(--color-text-tertiary)]">
+                                        {peer.nodeId.slice(0, 16)}…
+                                      </span>
+                                    </Show>
+                                  </span>
+                                </button>
+                              );
+                            }}
+                          </For>
+                        </div>
+                      </div>
+                    </Show>
+                    <Show when={s().subStep === "knock_form"}>
+                      <div class="flex gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          onClick={() => void dispatch({ type: "CANCEL_KNOCK" })}
+                          class="flex-1"
+                        >
+                          cancel
+                        </Button>
+                        <Button type="submit" variant="primary" class="flex-1">
+                          request access
+                        </Button>
+                      </div>
+                    </Show>
+
+                    {/* let users with an invite code skip the knock
+                              flow and go straight to register/login. */}
+                    <Show when={s().subStep === "knock_form" && s().peerAddr && s().serverInfo}>
+                      <div class="text-center pt-4 border-t border-[var(--color-border-default)]">
+                        <p class="text-sm text-[var(--color-text-secondary)] mb-2">
+                          have an invite code?{" "}
+                          <button
+                            type="button"
+                            class="text-sm text-[var(--color-accent-primary)] hover:underline"
+                            onClick={() => void dispatch({ type: "USE_INVITE_CODE" })}
+                          >
+                            use it to register
+                          </button>
+                        </p>
+                        <Show when={s().serverInfo?.passkey_p2p_enabled}>
+                          <button
+                            type="button"
+                            class="w-full mt-1 py-2 text-sm font-medium rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
+                            onClick={() => void dispatch({ type: "PASSKEY_SIGNIN" })}
+                          >
+                            sign in with passkey
+                          </button>
+                        </Show>
+                        <Show when={isCharnelAvailable() && showCharnelLink()}>
+                          <div class="space-y-2 mt-2">
+                            <div class="flex gap-2">
+                              <input
+                                type="text"
+                                readOnly
+                                value={charnelSpumeLink() ?? ""}
+                                class="flex-1 px-3 py-2 text-xs rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] select-all cursor-text"
+                                onClick={(e) => (e.target as HTMLInputElement).select()}
+                              />
+                            </div>
+                            <div class="flex gap-2">
+                              <button
+                                type="button"
+                                class="flex-1 py-2 text-sm font-medium rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
+                                onClick={handleCharnelLinkCopy}
+                              >
+                                {charnelLinkCopied() ? "copied!" : "copy link"}
+                              </button>
+                              <button
+                                type="button"
+                                class="flex-1 py-2 text-sm font-medium rounded-lg bg-[var(--color-accent-primary)] text-white hover:opacity-90 transition-opacity"
+                                onClick={handleCharnelLinkOpen}
+                              >
+                                open in browser
+                              </button>
+                            </div>
+                          </div>
+                        </Show>
+                      </div>
+                    </Show>
+                    {/* a knockable player_device peer lands here by default
+                          (see the add-peer machine's CONNECTION_RESULT) -
+                          keep its pin pairing reachable alongside the
+                          knock request, same as the "auth" step. */}
+                    <Show when={s().subStep === "knock_form" && s().serverInfo?.player_device}>
+                      <PlayerPairingSection
+                        peerAddr={s().peerAddr}
+                        serverInfo={s().serverInfo}
+                        divider
+                      />
+                    </Show>
+                    {/* hint: use current origin if it's a valid server */}
+                    <Show when={originHint() && s().subStep !== "knock_form"}>
+                      <div class="text-center pt-2 border-t border-[var(--color-border-default)]">
+                        <button
+                          type="button"
+                          class="text-sm text-[var(--color-accent-primary)] hover:underline"
+                          onClick={() => {
+                            setInputValue(originHint()!);
+                            handleTestConnection(originHint()!);
+                          }}
+                        >
+                          use {originHint()}
+                        </button>
+                      </div>
+                    </Show>
+
+                    {/* pending remotes list */}
+                    <PendingConnections
+                      pending={s().pendingRemotes}
+                      onSelect={(pending) => {
+                        if (!inputValue().trim()) setInputValue(pending.peer_addr);
+                      }}
+                      onRetry={handleRetryPending}
+                      onRemove={handleDeletePending}
+                      classes={pendingConnectionsClasses}
+                    />
+                  </form>
+                )}
+              </Match>
+
+              {/* step 2: testing connection */}
+              <Match when={peer.testing()}>
+                {(s) => (
+                  <div class="flex flex-col items-center justify-center py-8 space-y-4">
+                    <div class="w-12 h-12 border-4 border-[var(--color-accent-primary)] border-t-transparent rounded-full animate-spin" />
+                    <p class="text-sm text-[var(--color-text-secondary)]">
+                      {s().progress ||
+                        (s().peerAddr
+                          ? `connecting via P2P to ${s().peerAddr?.slice(0, 16)}...`
+                          : `connecting to ${s().url}...`)}
+                    </p>
+                  </div>
+                )}
+              </Match>
+
+              {/* step 3: authenticate */}
+              <Match when={peer.auth()}>
+                {(s) => (
+                  <div class="space-y-4">
+                    {/* server info display - show if available */}
+                    <Show when={s().serverInfo}>
+                      <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md">
+                        <div class="flex items-start gap-3">
+                          <MediaImage
+                            imageUrl={serverImageUrl() ?? null}
+                            alt={s().serverInfo?.name ?? "Server"}
+                            class="w-12 h-12 rounded object-cover"
+                          />
+                          <div class="flex-1 min-w-0">
+                            <p class="text-sm font-medium text-[var(--color-text-primary)]">
+                              {s().serverInfo?.name}
+                            </p>
+                            <Show when={s().serverInfo?.description}>
+                              <p class="text-xs text-[var(--color-text-secondary)] mt-0.5">
+                                {s().serverInfo?.description}
+                              </p>
+                            </Show>
+                            <p class="text-xs text-[var(--color-text-tertiary)] mt-1">
+                              {s().peerAddr && <span>P2P • </span>}
+                              version {s().serverInfo?.version}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </Show>
+
+                    {/* P2P-specific info when no server info */}
+                    <Show when={s().peerAddr && !s().serverInfo}>
+                      <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md">
+                        <p class="text-sm text-[var(--color-text-secondary)]">
+                          P2P peer: <code class="text-xs">{s().peerAddr!.slice(0, 16)}...</code>
+                        </p>
+                        <p class="text-xs text-[var(--color-text-tertiary)] mt-2">
+                          register with an invite code to connect
+                        </p>
+                      </div>
+                    </Show>
+
+                    {/* normal remote auth/knock flow - shown for a
                           player_device peer like rathole too (it's both a
                           real remote AND a pairable player, unlike a pure
                           web/cenotaph player - see server_info()'s doc
@@ -1465,89 +1328,105 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
                           "add it as a general remote too" - the pin form
                           below should be front and center, not buried
                           under an unrelated login/knock form. */}
-                      <Show when={!playerOnly() || !s.serverInfo?.player_device}>
-                        <AuthForm
-                          initialMode={s.peerAddr ? "register" : "login"}
-                          initialUsername={getCurrentUser()?.username ?? ""}
-                          onSubmit={handleAuth}
-                          onPasskeyClick={handlePasskeyAuth}
-                          error={s.error || undefined}
-                          showModeToggle={!s.peerAddr}
-                          hidePasskeyInfo={!!s.peerAddr || isCharnelAvailable()}
-                          hidePasskeyButton={!s.peerAddr && isCharnelAvailable()}
-                        />
-
-                        {/* request access option for P2P when knocking is enabled */}
-                        <Show
-                          when={
-                            s.peerAddr &&
-                            (s.serverInfo?.knocking_enabled || s.serverInfo?.passkey_p2p_enabled)
+                    <Show when={!playerOnly() || !s().serverInfo?.player_device}>
+                      <AuthForm
+                        initialMode={s().authData?.mode ?? (s().peerAddr ? "register" : "login")}
+                        initialUsername={s().authData?.username ?? getCurrentUser()?.username ?? ""}
+                        initialInviteCode={s().authData?.inviteCode}
+                        onSubmit={(data) =>
+                          s().peerAddr && data.mode === "login"
+                            ? handlePasskeyAuth(data)
+                            : handleAuth(data)
+                        }
+                        onPasskeyClick={handlePasskeyAuth}
+                        error={s().error || undefined}
+                        showModeToggle={!s().peerAddr}
+                        hidePasskeyInfo={!!s().peerAddr || isCharnelAvailable()}
+                        hidePasskeyButton={!s().peerAddr && isCharnelAvailable()}
+                        loading={s().authPending}
+                        registrationRecovery={s().registrationRecovery?.registrationRecovery}
+                        onRetryRegistration={
+                          s().registrationRecovery?.retryRegistration
+                            ? () => dispatch({ type: "RETRY_REGISTRATION" })
+                            : undefined
+                        }
+                        onModeChange={(mode) => {
+                          if (s().registrationRecovery) {
+                            void dispatch({ type: "CLEAR_REGISTRATION_RECOVERY", mode });
                           }
-                        >
-                          <div class="text-center pt-4 border-t border-[var(--color-border-default)]">
-                            <Show when={s.serverInfo?.knocking_enabled}>
-                              <p class="text-sm text-[var(--color-text-secondary)] mb-2">
-                                don't have an invite code?
-                              </p>
-                              <button
-                                type="button"
-                                class="text-sm text-[var(--color-accent-primary)] hover:underline"
-                                onClick={() => void dispatch({ type: "REQUEST_ACCESS" })}
-                              >
-                                request access from the admin
-                              </button>
-                            </Show>
-                            <Show when={s.serverInfo?.passkey_p2p_enabled}>
-                              <Show when={isCharnelAvailable() && showCharnelLink()}>
-                                <div class="space-y-2 mt-2">
-                                  <div class="flex gap-2">
-                                    <input
-                                      type="text"
-                                      readOnly
-                                      value={charnelSpumeLink() ?? ""}
-                                      class="flex-1 px-3 py-2 text-xs rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] select-all cursor-text"
-                                      onClick={(e) => (e.target as HTMLInputElement).select()}
-                                    />
-                                  </div>
-                                  <div class="flex gap-2">
-                                    <button
-                                      type="button"
-                                      class="flex-1 py-2 text-sm font-medium rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
-                                      onClick={handleCharnelLinkCopy}
-                                    >
-                                      {charnelLinkCopied() ? "copied!" : "copy link"}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      class="flex-1 py-2 text-sm font-medium rounded-lg bg-[var(--color-accent-primary)] text-white hover:opacity-90 transition-opacity"
-                                      onClick={handleCharnelLinkOpen}
-                                    >
-                                      open in browser
-                                    </button>
-                                  </div>
-                                </div>
-                              </Show>
-                            </Show>
-                          </div>
-                        </Show>
-                      </Show>
+                        }}
+                      />
 
-                      {/* freqhole-player device: pairing is available IN ADDITION to
+                      {/* request access option for P2P when knocking is enabled */}
+                      <Show
+                        when={
+                          s().peerAddr &&
+                          (s().serverInfo?.knocking_enabled || s().serverInfo?.passkey_p2p_enabled)
+                        }
+                      >
+                        <div class="text-center pt-4 border-t border-[var(--color-border-default)]">
+                          <Show when={s().serverInfo?.knocking_enabled}>
+                            <p class="text-sm text-[var(--color-text-secondary)] mb-2">
+                              don't have an invite code?
+                            </p>
+                            <button
+                              type="button"
+                              class="text-sm text-[var(--color-accent-primary)] hover:underline"
+                              onClick={() => void dispatch({ type: "REQUEST_ACCESS" })}
+                            >
+                              request access from the admin
+                            </button>
+                          </Show>
+                          <Show when={s().serverInfo?.passkey_p2p_enabled}>
+                            <Show when={isCharnelAvailable() && showCharnelLink()}>
+                              <div class="space-y-2 mt-2">
+                                <div class="flex gap-2">
+                                  <input
+                                    type="text"
+                                    readOnly
+                                    value={charnelSpumeLink() ?? ""}
+                                    class="flex-1 px-3 py-2 text-xs rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-tertiary)] text-[var(--color-text-secondary)] select-all cursor-text"
+                                    onClick={(e) => (e.target as HTMLInputElement).select()}
+                                  />
+                                </div>
+                                <div class="flex gap-2">
+                                  <button
+                                    type="button"
+                                    class="flex-1 py-2 text-sm font-medium rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
+                                    onClick={handleCharnelLinkCopy}
+                                  >
+                                    {charnelLinkCopied() ? "copied!" : "copy link"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="flex-1 py-2 text-sm font-medium rounded-lg bg-[var(--color-accent-primary)] text-white hover:opacity-90 transition-opacity"
+                                    onClick={handleCharnelLinkOpen}
+                                  >
+                                    open in browser
+                                  </button>
+                                </div>
+                              </div>
+                            </Show>
+                          </Show>
+                        </div>
+                      </Show>
+                    </Show>
+
+                    {/* freqhole-player device: pairing is available IN ADDITION to
                           the normal remote flow above, not instead of it -
                           unless it's the ONLY thing shown (scannedPlayerQr,
                           see above), in which case the divider/spacing above
                           it would be a floating rule with nothing above to
                           separate from. */}
-                      <Show when={s.serverInfo?.player_device}>
-                        <PlayerPairingSection
-                          peerAddr={s.peerAddr}
-                          serverInfo={s.serverInfo}
-                          divider={!playerOnly()}
-                        />
-                      </Show>
-                    </div>
-                  );
-                })()}
+                    <Show when={s().serverInfo?.player_device}>
+                      <PlayerPairingSection
+                        peerAddr={s().peerAddr}
+                        serverInfo={s().serverInfo}
+                        divider={!playerOnly()}
+                      />
+                    </Show>
+                  </div>
+                )}
               </Match>
 
               {/* step: knock sent - waiting for approval */}
@@ -1585,37 +1464,34 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
               </Match>
 
               {/* step 4: complete */}
-              <Match when={state().step === "complete"}>
-                {(() => {
-                  const s = state() as Extract<AddPeerState, { step: "complete" }>;
-                  return (
-                    <div class="flex flex-col items-center justify-center py-8 space-y-4">
-                      <div class="w-16 h-16 rounded-full bg-[var(--color-status-success)]/10 flex items-center justify-center">
-                        <svg
-                          class="w-8 h-8 text-[var(--color-status-success)]"
-                          fill="currentColor"
-                          viewBox="0 0 20 20"
-                        >
-                          <path
-                            fill-rule="evenodd"
-                            d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-                            clip-rule="evenodd"
-                          />
-                        </svg>
-                      </div>
-                      <div class="text-center">
-                        <h3 class="text-lg font-semibold text-[var(--color-text-primary)] mb-1">
-                          {s.alreadyExisted ? "already connected" : "remote added!"}
-                        </h3>
-                        <p class="text-sm text-[var(--color-text-secondary)]">
-                          {s.remote.peer_addr
-                            ? `P2P peer ${s.remote.peer_addr.slice(0, 16)}... is ready`
-                            : `${s.remote.base_url} is ready to use`}
-                        </p>
-                      </div>
+              <Match when={peer.complete()}>
+                {(s) => (
+                  <div class="flex flex-col items-center justify-center py-8 space-y-4">
+                    <div class="w-16 h-16 rounded-full bg-[var(--color-status-success)]/10 flex items-center justify-center">
+                      <svg
+                        class="w-8 h-8 text-[var(--color-status-success)]"
+                        fill="currentColor"
+                        viewBox="0 0 20 20"
+                      >
+                        <path
+                          fill-rule="evenodd"
+                          d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
+                          clip-rule="evenodd"
+                        />
+                      </svg>
                     </div>
-                  );
-                })()}
+                    <div class="text-center">
+                      <h3 class="text-lg font-semibold text-[var(--color-text-primary)] mb-1">
+                        {s().alreadyExisted ? "already connected" : "remote added!"}
+                      </h3>
+                      <p class="text-sm text-[var(--color-text-secondary)]">
+                        {s().remote.peer_addr
+                          ? `P2P peer ${s().remote.peer_addr?.slice(0, 16)}... is ready`
+                          : `${s().remote.base_url} is ready to use`}
+                      </p>
+                    </div>
+                  </div>
+                )}
               </Match>
             </Switch>
           </div>

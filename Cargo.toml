@@ -64,10 +64,6 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2.4"
 uuid = { version = "1.0", features = ["v4", "v5", "serde"] }
 openssl = { version = "0.10", features = ["vendored"] }
-webauthn-rs = { version = "0.6", features = [
-    "danger-allow-state-serialisation",
-    "conditional-ui",
-] }
 reqwest = { version = "0.13", features = [
     "json",
     "rustls",

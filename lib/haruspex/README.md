@@ -54,7 +54,8 @@ rust/               crate: haruspex
   examples/         runnable walkthroughs (see below)
   fixtures/         committed protocol wire fixtures (shared with ts)
 ts/                 npm: @freqhole/haruspex
-  src/{identity,webauthn,knock,share,flows,protocol,permissions,state,solid,testing}
+  src/{identity,webauthn,knock,share,flows,hub,protocol,permissions,state,solid,testing}
+  www/              thin PWA composition; no spume imports or separate package
 docs/               design notes specific to this repo
 ```
 
@@ -94,12 +95,15 @@ creation cannot claim somebody else's username or create a second account.
 its app database is still separate: an account row may precede activation,
 but completion can resume after either database restarts. expired or
 permanently rejected partial accounts need an explicit repair/recovery flow;
-they are not silently activated. clients do not yet retain failed finish
-requests for a user-driven retry. abandoned preparation does not claim a username.
+they are not silently activated. clients retain an uncertain finish request in
+memory for a user-driven retry without another credential prompt. closing the
+flow discards it; expiry never extends. a lost successful response can require
+sign-in instead. abandoned preparation does not claim a username.
 
 `ManagedGroupStore` extends the existing `GroupStore` with group-local
 administration. creation adds the creator as a member/admin in one transaction;
 only current active admins can add/remove members or promote/demote admins.
+member-list reads use the same checked `members_as` boundary.
 the last active admin cannot be removed/demoted. these operations share the
 existing group/membership writes, and membership removal takes effect on the
 next ACL evaluation. hosts still enforce authenticated callers and their
@@ -114,7 +118,71 @@ cargo run --example acl-roles --features test-utils            # grants, groups,
 cargo run --example role-backfill --features test-utils        # legacy role column -> grants
 cargo run --example knock-exchange --features test-utils       # knock lifecycle + policy
 cargo run --example two-peer-knock-iroh --features "iroh test-utils"  # real iroh, two endpoints
+cargo run -p haruspex --example account-hub --features webauthn     # local account/group HTTP example
 ```
+
+## account website
+
+from the tomb root:
+
+```bash
+make -C lib/haruspex www-dev
+make -C lib/haruspex www-build
+cargo run -p haruspex --example account-hub --features webauthn
+```
+
+open `http://localhost:4176` and add `http://localhost:4177` as a hub.
+the example persists accounts, groups and sessions in `data/haruspex-example/`.
+it binds only to loopback, accepts the configured localhost website origin and
+uses development cookies; it is not a production deployment. `--origin`,
+`--port`, `--locale` and `--data-dir` configure it. `--web-dir` can serve a built shell.
+
+the website is just shared hub selection, account state, auth and group
+components wired together. only hub addresses enter its dedicated IndexedDB
+directory; there is no localStorage adapter. HTTP uses
+credentialed `/api/` requests with validated JSON contracts; iroh targets are
+recognized but need an injected adapter and visibly fail without one.
+
+deploy `ts/dist-www/` to any static host, including Cloudflare. set
+`VITE_HARUSPEX_HUB` at build time for an initial hub and `HARUSPEX_WWW_BASE`
+for a subpath (leading/trailing `/`). the production service worker caches
+only the public shell, never account/API responses. HTTPS hosts need an
+appropriate HTTP adapter, trusted-origin/CORS and cookie policy; cross-site
+cookies may be blocked by browsers. localhost passkeys do not transfer to a
+different relying-party domain. email providers, device-key proof and
+federation are not implemented by this example.
+
+`www/style.css` uses plain HTML selectors and overridable color variables,
+with light/dark system preference and magenta accents. shared components
+import no stylesheet; apps can replace their presentation or inject styled
+auth controls. spume includes the shared Solid output in its Tailwind scan.
+the website itself does not require Tailwind or a theme-switcher component.
+
+`www/main.tsx` only boots the site. `www/site.config.ts` selects localization,
+storage, transports, component replacements and optional CSS token overrides;
+defaults reuse shared components. `www/sw.template.js` holds the worker code; the build
+only supplies its public asset list and cache version.
+
+### shared Fluent localization
+
+`rust/i18n/en-US/haruspex.ftl` is the shared source for site, auth, hub and group
+copy. `cd ts && npm run generate:i18n` generates TS resources, message keys and
+required argument names; builds run it automatically. generated files are not
+edited by hand. values accept strings/numbers; these are message contracts,
+not domain schemas. generation rejects message/term references until their
+argument dependencies are supported, rather than emitting incomplete types.
+
+site config selects the locale and catalogs; append FTL fragments to override
+branding or other copy without forking shared views. missing messages use the
+configured fallback locale (English by default); malformed resources and
+formatting failures throw explicitly. shared views accept `UiTranslator`, not
+Fluent types, and keep English defaults for existing consumers such as spume.
+
+the Rust example embeds the same catalog, including debug builds, using
+dev-only `i18n-embed`, `rust-embed` and `i18n-embed-fl`. `fl!` checks message IDs
+and arguments at compile time. localization stays out of auth/ACL business
+logic. structured error-code/argument translation is still a separate slice;
+do not translate errors by matching prose.
 
 ## ts: getting started
 
@@ -127,6 +195,8 @@ framework-free core subpaths; `solid-js` is an optional peer dep used only by `.
 | `./knock`       | knock requester/responder state machines over idb stores                     |
 | `./share`       | share-token codec + peer-address parsing/detection                           |
 | `./flows`       | headless add-peer FSM (send(event) -> effects)                               |
+| `./hub`         | validated hub targets/contracts + injected clients and HTTP adapter           |
+| `./i18n`        | provider-neutral translator types, generated Fluent contracts and adapter    |
 | `./protocol`    | friendz zod schemas + codec + FriendzClient (fixture-validated against rust) |
 | `./permissions` | role-hierarchy logic over an injected role table                             |
 | `./state`       | peer-names, endpoint-control (framework-free singletons)                     |
@@ -134,8 +204,19 @@ framework-free core subpaths; `solid-js` is an optional peer dep used only by `.
 | `./testing`     | fixtures + fakes for consumer test suites                                    |
 
 spume's auth form, reauthentication modal, and per-remote auth-status cache
-use the shared `./solid` state primitives; markup, transport bindings and
-remote-specific refresh policy stay in spume. `createReauthFlow` exposes
+use shared `./solid` state and auth-form presentation; spume supplies its
+styled fields/buttons, transport bindings and remote-specific refresh policy.
+its add-remote modal uses `createAddPeer` for reactive lifecycle/cleanup and
+`PendingConnections` for pending-list presentation. the framework-free
+`createAddPeerFlow` also offers `subscribe(listener)` with an unsubscribe
+function; changed states include intermediate async transitions, not just
+completed dispatches. the Solid owner disposes its runner and timers.
+completion reports success before closing can unmount that owner.
+target changes, close and back discard obsolete results and dismiss timers;
+cancellation does not undo storage/network operations already committed.
+pending presentation imports no stylesheet: `classes`, `Image` and
+`translate` are injected, while selection, retry and persistence stay in the app.
+`createReauthFlow` exposes
 `onError` for consumer logging while retaining a user-visible error.
 
 ```ts

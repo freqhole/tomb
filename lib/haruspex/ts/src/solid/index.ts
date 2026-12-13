@@ -1,9 +1,16 @@
-// solid-js integration module: headless auth-form/reauth-flow/auth-status/
-// knock-inbox state primitives (behavior + accessibility-relevant state
-// only, zero markup or styling opinions - consumers render their own
-// components around these), and the AddPeerFlow FSM lives in ./flows for
-// a rendered shell to be built over later. solid-js is an optional peer
-// dep - keep this the only subpath that imports it.
+// optional SolidJS state and presentation; transports stay in consuming apps.
+export { createAddPeer } from "./add-peer.js";
+export {
+  PendingConnections,
+  type PendingConnectionsProps,
+  type PendingConnectionImageProps,
+  type PendingConnectionsClasses,
+} from "./pending-connections.jsx";
+export { createHubSelection, type HubSelection } from "./hub-selection.js";
+export { HubSelector, type HubSelectorProps } from "./hub-selector.jsx";
+export { createHubAccount, type HubAccountState } from "./hub-account.js";
+export { GroupPanel, type GroupPanelProps } from "./group-panel.jsx";
+export { HubAccountPanel, type HubAccountPanelProps } from "./hub-account-view.jsx";
 
 export {
   createAuthForm,
@@ -14,9 +21,16 @@ export {
 } from "./auth-form.js";
 export {
   createReauthFlow,
+  type AuthenticationAttempt,
   type ReauthFlowDeps,
   type ReauthFlowState,
 } from "./reauth-flow.js";
+export {
+  AuthFormView,
+  type AuthFormViewProps,
+  type AuthFieldProps,
+  type AuthButtonProps,
+} from "./auth-form-view.jsx";
 export { createAuthStatus, type AuthStatusStore } from "./auth-status.js";
 export {
   createKnockInbox,

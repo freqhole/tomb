@@ -98,7 +98,7 @@ webauthn = ["haruspex/webauthn"]
 # haruspex's `augur` module). off by default, same as haruspex's own
 # augur feature - pulls in real per-platform networking deps.
 augur = ["haruspex/augur"]
-vendored-openssl = ["openssl"]
+vendored-openssl = ["haruspex/vendored-openssl"]
 # libmpv audio backend. disable for headless / cross-compile targets
 # without system libmpv available at link time.
 libmpv-playback = ["dep:libmpv2", "dep:libmpv2-sys"]
@@ -132,15 +132,5 @@ windows-sys = { version = "0.101", features = [
 [target.'cfg(target_arch = "arm")'.dependencies]
 libmpv2-sys = { version = "4.0.1", optional = true, features = ["use-bindgen"] }
 
-[dependencies.openssl]
-workspace = true
-optional = true
-
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-webauthn-rs = { workspace = true }
-# webauthn credential-compatibility test's minimal software authenticator:
-# real p-256 keygen, sha-256 hashing, and ecdsa signing - the same crate
-# webauthn-rs itself already links transitively, so this adds no new
-# native dependency.
-openssl = { workspace = true }

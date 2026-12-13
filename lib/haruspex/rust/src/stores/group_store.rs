@@ -82,6 +82,11 @@ pub enum GroupManagementError {
 /// these rights are group-local, not app roles or service admission grants.
 #[async_trait]
 pub trait ManagedGroupStore: GroupStore {
+    async fn members_as(
+        &self,
+        actor: Uuid,
+        group_id: Uuid,
+    ) -> Result<Vec<ManagedGroupMember>, GroupManagementError>;
     async fn create_group_as(
         &self,
         actor: Uuid,
@@ -108,4 +113,11 @@ pub trait ManagedGroupStore: GroupStore {
         identity_id: Uuid,
     ) -> Result<(), GroupManagementError>;
     async fn admins_of(&self, group_id: Uuid) -> Result<Vec<Uuid>, StoreError>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ManagedGroupMember {
+    pub identity_id: Uuid,
+    pub username: Option<String>,
+    pub is_admin: bool,
 }
