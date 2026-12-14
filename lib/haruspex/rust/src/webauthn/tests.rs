@@ -8,9 +8,14 @@
 
 use uuid::Uuid;
 
+use crate::challenge::sqlite::SqliteChallengeStore;
+use crate::challenge::ChallengeKind;
+use crate::challenge::ChallengeStore as _;
+use crate::credential::sqlite::SqliteCredentialStore;
+use crate::identity::sqlite::SqliteIdentityStore;
 use crate::identity::Identity;
-use crate::sqlite::{test_pool, SqliteChallengeStore, SqliteCredentialStore, SqliteIdentityStore};
-use crate::stores::{ChallengeKind, ChallengeStore as _, IdentityStore as _};
+use crate::identity::IdentityStore as _;
+use crate::sqlite::test_pool;
 
 use super::ceremony::{RegisterStartArgs, WebauthnCeremony, WebauthnError};
 use super::{PasskeyBackend, RegisteredPasskey};
@@ -23,13 +28,18 @@ const ORIGIN: &str = "https://localhost:8443";
 #[cfg(test)]
 mod completion {
     use super::*;
-    use crate::onboarding::completion::{
+    use crate::acl::Role;
+    use crate::credential::CredentialStore;
+    use crate::invite::sqlite::SqliteInviteStore;
+    use crate::invite::InviteCode;
+    use crate::invite::InviteCodeType;
+    use crate::invite::InviteStore;
+    use crate::registration::completion::{
         finish_registration_with_backend, FinishRegistrationArgs, PendingRegistration,
         RegistrationAccountCompletion, RegistrationStore,
     };
-    use crate::onboarding::RegistrationError;
-    use crate::sqlite::{SqliteInviteStore, SqliteRegistrationStore};
-    use crate::stores::{CredentialStore, InviteCode, InviteCodeType, InviteStore, Role};
+    use crate::registration::sqlite::SqliteRegistrationStore;
+    use crate::registration::RegistrationError;
     use async_trait::async_trait;
 
     struct Stores {
@@ -113,7 +123,7 @@ mod completion {
             accounts: &dyn RegistrationAccountCompletion,
             nonce: &str,
             now: i64,
-        ) -> Result<crate::stores::Credential, RegistrationError> {
+        ) -> Result<crate::credential::Credential, RegistrationError> {
             finish_registration_with_backend(
                 &self.ceremony(),
                 &TestBackend,
@@ -458,7 +468,7 @@ mod completion {
                     if expire_completion { None } else { Some(102) },
                 )
                 .await;
-            let mut old = crate::stores::Credential {
+            let mut old = crate::credential::Credential {
                 id: String::new(),
                 identity_id,
                 credential_id: b"old".to_vec(),
@@ -820,7 +830,7 @@ async fn provider_neutral_backend_drives_registration_and_both_login_flows() {
             .unwrap();
         assert_eq!(outcome.identity_id, identity_id);
     }
-    use crate::stores::CredentialStore as _;
+    use crate::credential::CredentialStore as _;
     assert_eq!(
         credentials
             .get_credential(&[1, 2])
@@ -879,7 +889,8 @@ async fn provider_neutral_backend_drives_registration_and_both_login_flows() {
 
 #[tokio::test]
 async fn login_rejects_identity_deleted_after_challenge_without_linking_device() {
-    use crate::stores::{Credential, CredentialStore};
+    use crate::credential::Credential;
+    use crate::credential::CredentialStore;
 
     let (credentials, challenges, identities) = ceremony_stores().await;
     let identity_id = seed_identity(&identities).await;

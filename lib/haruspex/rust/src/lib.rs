@@ -4,9 +4,9 @@
 //! knock access-request protocol, and the friendz peer protocol. see the
 //! repo README for the full design.
 //!
-//! this crate ships: the identity module (`identity`), the store traits
-//! (`stores`) every app-facing api sits behind, sqlite implementations of
-//! all of them (`sqlite`), the acl evaluator (`acl`) - `effective_role`,
+//! capabilities own their store traits and sqlite implementations, including
+//! identity (`identity`), credentials (`credential`), and the acl evaluator
+//! (`acl`) - `effective_role`,
 //! the `RoleResolver` seam, `Caller`, and the `on_access_changed` revocation
 //! hook - the knock accept side-effect seam (`knock`) - `KnockOutcome` and
 //! the `KnockPolicy` trait - the friendz wire protocol (`protocol`),
@@ -25,14 +25,21 @@
 #![allow(clippy::double_must_use)]
 
 pub mod acl;
+pub mod challenge;
+pub mod credential;
 pub mod error;
+pub mod friend;
+pub mod group;
 pub mod hub_admin;
 pub mod identity;
+pub mod invite;
 pub mod knock;
-pub mod onboarding;
+pub mod pending_remote;
+pub mod profile;
 pub mod protocol;
+pub mod registration;
 pub mod sqlite;
-pub mod stores;
+pub mod wordlist;
 
 /// webauthn ceremony handlers and provider boundary. wraps `webauthn-rs`;
 /// off by default, see `Cargo.toml`'s `webauthn` feature.

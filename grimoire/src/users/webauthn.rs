@@ -10,12 +10,15 @@
 //! still use a cookie session rather than the p2p nonce flow) already
 //! expects.
 
+use crate::cutover::haruspex::haruspex_bridge;
 use crate::database;
 use crate::response::GrimoireResponse;
-use crate::cutover::haruspex::haruspex_bridge;
 use crate::users::models::WebAuthnCredential;
-use haruspex::sqlite::{SqliteCredentialStore, SqliteIdentityStore};
-use haruspex::stores::{Credential, CredentialManagementStore, CredentialStore};
+use haruspex::credential::sqlite::SqliteCredentialStore;
+use haruspex::credential::Credential;
+use haruspex::credential::CredentialManagementStore;
+use haruspex::credential::CredentialStore;
+use haruspex::identity::sqlite::SqliteIdentityStore;
 use time::OffsetDateTime;
 
 /// open haruspex's database, mapping a connection failure to an
@@ -185,7 +188,7 @@ impl WebAuthnService {
             return GrimoireResponse::success("ok", None);
         };
 
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool);
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool);
         match haruspex_bridge::grimoire_user_id_for_identity(&identities, row.identity_id).await {
             Ok(user_id) => GrimoireResponse::success("ok", user_id),
             Err(e) => GrimoireResponse::failure("failed to look up credential", vec![e.into()]),

@@ -735,14 +735,14 @@ impl UserService {
             })?;
 
         match invite_code.availability_at(OffsetDateTime::now_utc().unix_timestamp()) {
-            haruspex::onboarding::invite_policy::InviteAvailability::Available => Ok(invite_code),
-            haruspex::onboarding::invite_policy::InviteAvailability::Expired => {
+            haruspex::invite::policy::InviteAvailability::Available => Ok(invite_code),
+            haruspex::invite::policy::InviteAvailability::Expired => {
                 Err(AuthError::InviteCodeExpired)
             }
-            haruspex::onboarding::invite_policy::InviteAvailability::Exhausted => {
+            haruspex::invite::policy::InviteAvailability::Exhausted => {
                 Err(AuthError::InviteCodeAlreadyUsed)
             }
-            haruspex::onboarding::invite_policy::InviteAvailability::Inactive => {
+            haruspex::invite::policy::InviteAvailability::Inactive => {
                 Err(AuthError::InvalidInviteCode)
             }
         }
@@ -964,7 +964,7 @@ impl UserService {
 
     /// validate username format and constraints
     fn validate_username(&self, username: &str) -> AuthResult<()> {
-        haruspex::onboarding::validate_username(username).map_err(|error| {
+        haruspex::registration::validate_username(username).map_err(|error| {
             AuthError::InvalidUsername {
                 reason: error.reason.to_string(),
             }

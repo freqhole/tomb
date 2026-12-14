@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 
+use super::PeerProfile;
 use crate::error::StoreError;
-use crate::identity::PeerProfile;
 
 /// peer profile crud. `upsert_profile` is a coalesce-based partial upsert -
 /// passing `None` for a field leaves the existing value alone, so partial

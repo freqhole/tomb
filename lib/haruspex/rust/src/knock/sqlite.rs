@@ -12,11 +12,8 @@ use async_trait::async_trait;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
+use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};
 use crate::error::StoreError;
-use crate::stores::knock_store::{
-    KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus,
-};
-use crate::stores::KnockStore;
 
 pub struct SqliteKnockStore {
     pool: SqlitePool,
@@ -250,8 +247,8 @@ impl KnockStore for SqliteKnockStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acl::Role;
     use crate::sqlite::test_pool;
-    use crate::stores::grant_store::Role;
     use serde_json::json;
 
     async fn store() -> SqliteKnockStore {

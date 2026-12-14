@@ -34,7 +34,7 @@ async-trait = "0.1"
 # the node id strings themselves.
 ed25519-dalek = "3"
 hex = "0.4"
-# invite-code + api-key generation (see stores::invite_store and
+# invite-code + api-key generation (see invite and
 # identity::api_key).
 rand = { workspace = true }
 # the webauthn ceremony module (feature-gated, see below).
@@ -113,7 +113,7 @@ data-encoding = { version = "2", optional = true }
 
 [features]
 default = []
-# the webauthn ceremony handlers (register/login start+finish) + ChallengeStore.
+# the webauthn ceremony handlers (register/login start+finish).
 # wraps webauthn-rs; off by default since not every consumer needs passkeys
 # (e.g. a pure p2p node with no browser-facing rp).
 webauthn = ["dep:webauthn-rs"]

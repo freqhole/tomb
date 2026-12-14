@@ -1,15 +1,14 @@
 //! the unified knock (access-request) record.
 //!
 //! this module owns the record shape, dedup rule, and last-decision-wins
-//! resolution semantics - the `KnockPolicy` trait and `KnockOutcome` the
-//! accept side-effect produces live in `crate::knock`.
+//! resolution semantics alongside the knock acceptance policy.
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::acl::Role;
 use crate::error::StoreError;
-use crate::stores::grant_store::Role;
 
 /// who initiated the knock: a peer knocking on us (`Inbound`) or us knocking
 /// on a peer (`Outbound`).

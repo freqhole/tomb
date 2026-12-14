@@ -360,7 +360,7 @@ async fn mark_online_if_new(service: &FriendzService, node_id: &str, username: &
 mod tests {
     use super::super::messages::BrowseCapability;
     use super::*;
-    use crate::stores::Role;
+    use crate::acl::Role;
 
     fn caller(node_id: &str) -> Caller {
         Caller::new(node_id, Role::Viewer)

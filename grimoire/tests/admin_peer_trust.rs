@@ -1,7 +1,9 @@
 use grimoire::admin_dispatch;
 use grimoire::offal::Caller;
 use grimoire::users::{CreateUserRequest, UserRole, UserService};
-use haruspex::stores::{CredentialStore, IdentityStore, InviteStore};
+use haruspex::credential::CredentialStore;
+use haruspex::identity::IdentityStore;
+use haruspex::invite::InviteStore;
 use serde_json::json;
 
 #[tokio::test]
@@ -211,7 +213,7 @@ level = "warn"
 
     let pool = haruspex::sqlite::open(temp.path()).await.unwrap();
     let alternate_id = uuid::Uuid::new_v4();
-    let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
+    let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
     let device = identities.resolve_device(&second).await.unwrap().unwrap();
     let mut existing = identities
         .get_identity(device.identity_id)
@@ -298,13 +300,13 @@ level = "warn"
             .success
     );
     assert!(!service.get_user_by_node_id(&"d".repeat(64)).await.success);
-    let invites = haruspex::sqlite::SqliteInviteStore::new(pool.clone());
+    let invites = haruspex::invite::sqlite::SqliteInviteStore::new(pool.clone());
     invites
-        .create_invite(haruspex::stores::InviteCode {
+        .create_invite(haruspex::invite::InviteCode {
             id: uuid::Uuid::new_v4(),
             code: "alternate-link".into(),
-            code_type: haruspex::stores::InviteCodeType::AccountLink,
-            grants_role: haruspex::stores::Role::Member,
+            code_type: haruspex::invite::InviteCodeType::AccountLink,
+            grants_role: haruspex::acl::Role::Member,
             link_for_user_id: Some(alternate_id),
             link_expires_at: None,
             created_at: 1,
@@ -383,9 +385,9 @@ level = "warn"
     let node = "c".repeat(64);
     assert!(service.add_peer_node(&owner.id, &node, None).await.success);
     let device = identities.resolve_device(&node).await.unwrap().unwrap();
-    let credentials = haruspex::sqlite::SqliteCredentialStore::new(pool);
+    let credentials = haruspex::credential::sqlite::SqliteCredentialStore::new(pool);
     let credential = credentials
-        .add_credential(haruspex::stores::Credential {
+        .add_credential(haruspex::credential::Credential {
             id: String::new(),
             identity_id: device.identity_id,
             credential_id: b"mapping-owner-passkey".to_vec(),

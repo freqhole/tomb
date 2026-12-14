@@ -1,16 +1,12 @@
 //! pending-remote registry models
 //!
-//! shapes mirror client/spume/src/app/services/storage/types.ts's
-//! `PendingRemote` interface so rows round-trip cleanly between sqlite and
-//! the spume client, even though they're backed by the same `remotez`
-//! table established remotes use (see this module's mod.rs doc comment).
+//! contracts for pending connections, shared by host integrations.
 
 use serde::{Deserialize, Serialize};
-use zod_gen_derive::ZodSchema;
 
 /// stage of an in-progress remote addition - mirrors spume's
 /// `PendingRemoteStage` union exactly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PendingRemoteStage {
     /// connection test in progress
@@ -58,7 +54,7 @@ impl From<String> for PendingRemoteStage {
 /// `remotez.remote_id` column - a pending row gets a server-generated
 /// uuid the moment it's created, same as before this was folded into
 /// remotez.
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingRemote {
     pub id: String,
     pub peer_addr: String,
@@ -86,7 +82,7 @@ pub struct PendingRemote {
 
 /// request shape for creating a pending remote. timestamps are managed by
 /// the repository; callers may supply an id for idempotent imports.
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreatePendingRemoteRequest {
     pub peer_addr: String,
     pub transport: String,
@@ -105,7 +101,7 @@ pub struct CreatePendingRemoteRequest {
 /// is optional - only supplied fields are changed (mirrors the IDB
 /// store's `Partial<Omit<PendingRemote, "id" | "created_at">>` update
 /// shape). `updated_at` is always bumped to now.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, ZodSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpsertPendingRemoteRequest {
     pub peer_addr: Option<String>,
     pub transport: Option<String>,
@@ -118,40 +114,4 @@ pub struct UpsertPendingRemoteRequest {
     pub knock_username: Option<String>,
     pub knock_message: Option<String>,
     pub error_message: Option<String>,
-}
-
-/// single tauri-command multiplexer for every pending-remote operation -
-/// mirrors `video_window::backend::VideoCommand`'s shape (a tagged enum,
-/// not a loose `action: String` + json blob), so sub-commands are
-/// compiler-checked and exhaustively matched on the rust side, while
-/// still registering as exactly one tauri command/ACL entry instead of
-/// seven. not registered for `ZodSchema`/codegen - like `VideoCommand`,
-/// this is a tauri-ipc-only shape, not an offal http/p2p route.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PendingRemoteCommand {
-    List,
-    Get {
-        id: String,
-    },
-    GetByPeerAddr {
-        peer_addr: String,
-    },
-    Create {
-        request: CreatePendingRemoteRequest,
-    },
-    CreateWithId {
-        id: String,
-        request: CreatePendingRemoteRequest,
-    },
-    Update {
-        id: String,
-        request: UpsertPendingRemoteRequest,
-    },
-    Remove {
-        id: String,
-    },
-    RemoveByPeerAddr {
-        peer_addr: String,
-    },
 }

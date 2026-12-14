@@ -2,7 +2,7 @@
 //!
 //! `subject_kind`/`subject_id` and `resource_kind`/`resource_id` are plain
 //! columns rather than a canonical-json dedup key (contrast
-//! `sqlite::knock_store`'s `scope_key`) - `Subject` and `Resource` are both
+//! `knock::sqlite`'s `scope_key`) - `Subject` and `Resource` are both
 //! flat enough that indexing their fields directly is simpler and lets
 //! `grants_for`/`grants_on` filter in sql instead of deserializing every row.
 
@@ -10,9 +10,8 @@ use async_trait::async_trait;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
+use super::{GrantStore, Resource, Role, RoleGrant, Subject};
 use crate::error::StoreError;
-use crate::stores::grant_store::{Resource, Role, RoleGrant, Subject};
-use crate::stores::GrantStore;
 
 pub struct SqliteGrantStore {
     pool: SqlitePool,

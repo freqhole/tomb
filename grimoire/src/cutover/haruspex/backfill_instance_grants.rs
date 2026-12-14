@@ -11,7 +11,11 @@
 //! writes the same rows again - see haruspex's own
 //! `examples/role-backfill.rs`, which this mirrors.
 
-use haruspex::stores::{GrantStore, Resource, Role as HaruspexRole, RoleGrant, Subject};
+use haruspex::acl::GrantStore;
+use haruspex::acl::Resource;
+use haruspex::acl::Role as HaruspexRole;
+use haruspex::acl::RoleGrant;
+use haruspex::acl::Subject;
 use serde::Serialize;
 use sqlx::SqlitePool;
 
@@ -80,7 +84,7 @@ fn store_error(context: &str) -> impl Fn(haruspex::error::StoreError) -> Grimoir
 /// so tests can exercise the actual backfill logic against an in-memory
 /// haruspex db without going through `connect_haruspex()`.
 async fn backfill_instance_grants_via(
-    identities: &dyn haruspex::stores::IdentityUniqueMetadataStore,
+    identities: &dyn haruspex::identity::IdentityUniqueMetadataStore,
     grants: &dyn GrantStore,
     users: &[SourceUser],
     now: i64,
@@ -116,8 +120,8 @@ async fn backfill_instance_grants_via(
 pub async fn backfill_instance_grants() -> GrimoireResult<BackfillReport> {
     let grimoire_pool = database::connect().await?;
     let haruspex_pool = database::connect_haruspex().await?;
-    let identities = haruspex::sqlite::SqliteIdentityStore::new(haruspex_pool.clone());
-    let grants = haruspex::sqlite::SqliteGrantStore::new(haruspex_pool);
+    let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(haruspex_pool.clone());
+    let grants = haruspex::acl::sqlite::SqliteGrantStore::new(haruspex_pool);
 
     let users = fetch_source_users(&grimoire_pool).await?;
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -128,7 +132,7 @@ pub async fn backfill_instance_grants() -> GrimoireResult<BackfillReport> {
 mod tests {
     use super::*;
     use haruspex::acl::AclEvaluator;
-    use haruspex::stores::GroupStore;
+    use haruspex::group::GroupStore;
     use std::sync::Arc;
 
     async fn test_pool() -> SqlitePool {
@@ -152,10 +156,10 @@ mod tests {
     #[tokio::test]
     async fn backfills_one_instance_grant_per_live_user_root_maps_to_admin() {
         let pool = test_pool().await;
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
-        let grants = haruspex::sqlite::SqliteGrantStore::new(pool.clone());
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
+        let grants = haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone());
         let groups: Arc<dyn GroupStore> =
-            Arc::new(haruspex::sqlite::SqliteGroupStore::new(pool.clone()));
+            Arc::new(haruspex::group::sqlite::SqliteGroupStore::new(pool.clone()));
 
         let users = vec![
             user("root-user", "root"),
@@ -193,8 +197,8 @@ mod tests {
     #[tokio::test]
     async fn rerunning_the_backfill_is_idempotent() {
         let pool = test_pool().await;
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
-        let grants = haruspex::sqlite::SqliteGrantStore::new(pool.clone());
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
+        let grants = haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone());
 
         let users = vec![user("admin-user", "admin")];
 
@@ -225,10 +229,10 @@ mod tests {
     #[tokio::test]
     async fn a_role_downgrade_is_reflected_on_rerun() {
         let pool = test_pool().await;
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
-        let grants = haruspex::sqlite::SqliteGrantStore::new(pool.clone());
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
+        let grants = haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone());
         let groups: Arc<dyn GroupStore> =
-            Arc::new(haruspex::sqlite::SqliteGroupStore::new(pool.clone()));
+            Arc::new(haruspex::group::sqlite::SqliteGroupStore::new(pool.clone()));
 
         backfill_instance_grants_via(&identities, &grants, &[user("demoted-user", "admin")], 1000)
             .await

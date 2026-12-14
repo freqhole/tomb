@@ -4,11 +4,10 @@ use async_trait::async_trait;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
+use super::store::{InviteCode, InviteCodeType, InviteManagementStore, InviteStore};
+use crate::acl::Role;
 use crate::error::StoreError;
 use crate::identity::DeviceNode;
-use crate::stores::grant_store::Role;
-use crate::stores::invite_store::{InviteCode, InviteCodeType};
-use crate::stores::{InviteManagementStore, InviteStore};
 
 pub struct SqliteInviteStore {
     pool: SqlitePool,
@@ -70,7 +69,7 @@ impl SqliteInviteStore {
             ));
         }
         let linked = match device {
-            Some(device) => Some(super::identity_store::add_device_on(&mut tx, device).await?),
+            Some(device) => Some(crate::identity::sqlite::add_device_on(&mut tx, device).await?),
             None => None,
         };
         tx.commit().await?;
@@ -282,7 +281,7 @@ impl InviteManagementStore for SqliteInviteStore {
     }
 }
 
-pub(super) async fn redeem_on(
+pub(crate) async fn redeem_on(
     connection: &mut sqlx::SqliteConnection,
     code: &str,
     used_by: Uuid,
@@ -549,8 +548,8 @@ mod tests {
                 .use_count,
             0
         );
-        let identities = super::super::SqliteIdentityStore::new(store.pool.clone());
-        use crate::stores::IdentityStore;
+        let identities = crate::identity::sqlite::SqliteIdentityStore::new(store.pool.clone());
+        use crate::identity::IdentityStore;
         identities
             .add_device(device(other, "occupied"))
             .await

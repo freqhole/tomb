@@ -33,8 +33,11 @@
 use std::sync::Arc;
 
 use haruspex::acl::AclEvaluator;
+use haruspex::acl::GrantStore;
+use haruspex::acl::Resource;
+use haruspex::acl::Role as HaruspexRole;
 use haruspex::error::StoreError;
-use haruspex::stores::{GrantStore, GroupStore, Resource, Role as HaruspexRole};
+use haruspex::group::GroupStore;
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
@@ -100,15 +103,16 @@ async fn scoped_grant_role(
     now: i64,
 ) -> GrimoireResult<Option<HaruspexRole>> {
     let pool = database::connect_haruspex().await?;
-    let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
+    let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
     let identity_id = haruspex_bridge::checked_identity_id_for_user(&identities, &caller.user_id)
         .await
         .map_err(|e| GrimoireError::ProcessingFailed {
             message: format!("acl identity lookup failed: {e}"),
         })?;
     let grants: Arc<dyn GrantStore> =
-        Arc::new(haruspex::sqlite::SqliteGrantStore::new(pool.clone()));
-    let groups: Arc<dyn GroupStore> = Arc::new(haruspex::sqlite::SqliteGroupStore::new(pool));
+        Arc::new(haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone()));
+    let groups: Arc<dyn GroupStore> =
+        Arc::new(haruspex::group::sqlite::SqliteGroupStore::new(pool));
     let evaluator = AclEvaluator::new(grants, groups);
     scoped_grant_role_via(&evaluator, identity_id, scope, now)
         .await
@@ -236,8 +240,10 @@ pub(crate) async fn caller_meets_scope(caller: &Caller, scope: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use haruspex::acl::RoleGrant;
+    use haruspex::acl::Subject;
     use haruspex::identity::Identity;
-    use haruspex::stores::{IdentityStore, RoleGrant, Subject};
+    use haruspex::identity::IdentityStore;
     use sqlx::SqlitePool;
 
     fn caller(role: UserRole) -> Caller {
@@ -324,7 +330,7 @@ mod tests {
         grimoire_user_id: &str,
         role: HaruspexRole,
     ) -> Uuid {
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
         let identity_id = haruspex_bridge::identity_id_for_existing_user(grimoire_user_id);
         identities
             .upsert_identity(Identity {
@@ -337,7 +343,7 @@ mod tests {
             .await
             .expect("seed identity");
 
-        let grants = haruspex::sqlite::SqliteGrantStore::new(pool.clone());
+        let grants = haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone());
         grants
             .grant(RoleGrant {
                 subject: Subject::Identity { identity_id },
@@ -354,9 +360,9 @@ mod tests {
 
     fn evaluator_for(pool: &SqlitePool) -> AclEvaluator {
         let grants: Arc<dyn GrantStore> =
-            Arc::new(haruspex::sqlite::SqliteGrantStore::new(pool.clone()));
+            Arc::new(haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone()));
         let groups: Arc<dyn GroupStore> =
-            Arc::new(haruspex::sqlite::SqliteGroupStore::new(pool.clone()));
+            Arc::new(haruspex::group::sqlite::SqliteGroupStore::new(pool.clone()));
         AclEvaluator::new(grants, groups)
     }
 

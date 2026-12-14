@@ -17,12 +17,11 @@
 
 use std::collections::HashSet;
 
+use haruspex::identity::sqlite::SqliteIdentityStore;
 use haruspex::identity::Identity;
-use haruspex::sqlite::SqliteIdentityStore;
-use haruspex::stores::knock_store::{
-    KnockDirection, KnockScope, KnockStatus as HaruspexKnockStatus,
-};
-use haruspex::stores::{IdentityStore, IdentityUniqueMetadataStore};
+use haruspex::identity::IdentityStore;
+use haruspex::identity::IdentityUniqueMetadataStore;
+use haruspex::knock::{KnockDirection, KnockScope, KnockStatus as HaruspexKnockStatus};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use time::OffsetDateTime;

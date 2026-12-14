@@ -7,9 +7,9 @@ use crate::response::GrimoireResponse;
 use std::path::Path;
 use std::sync::OnceLock;
 
-pub use haruspex::onboarding::invite_code::generate_numeric_code;
-use haruspex::onboarding::wordlist_management::{self, WordlistRules};
-pub use haruspex::onboarding::wordlist_management::{WordlistError, WordlistStats};
+pub use haruspex::invite::code::generate_numeric_code;
+use haruspex::wordlist::management::{self as wordlist_management, WordlistRules};
+pub use haruspex::wordlist::management::{WordlistError, WordlistStats};
 
 /// Global wordlist storage
 static WORDLIST: OnceLock<Vec<String>> = OnceLock::new();
@@ -98,9 +98,9 @@ pub fn generate_word_code(word_count: usize) -> GrimoireResponse<String> {
         }
     };
 
-    match haruspex::onboarding::invite_code::generate_word_code(words, word_count) {
+    match haruspex::invite::code::generate_word_code(words, word_count) {
         Ok(code) => GrimoireResponse::success("Word code generated successfully", code),
-        Err(haruspex::onboarding::invite_code::InviteCodeGenerationError::EmptyWordlist) => {
+        Err(haruspex::invite::code::InviteCodeGenerationError::EmptyWordlist) => {
             GrimoireResponse::failure(
                 "No valid words in wordlist",
                 vec![WordlistError::NoValidWords.into()],

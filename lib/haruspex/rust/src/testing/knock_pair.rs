@@ -17,14 +17,13 @@ use std::collections::HashMap;
 
 use uuid::Uuid;
 
+use crate::acl::Role;
+use crate::knock::sqlite::SqliteKnockStore;
+use crate::knock::{
+    KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore,
+};
 use crate::protocol::codec::{read_message, write_message, CodecError};
 use crate::protocol::messages::{CoreMessage, FriendzMessage, WireKnockScope};
-use crate::sqlite::SqliteKnockStore;
-use crate::stores::grant_store::Role;
-use crate::stores::knock_store::{
-    KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus,
-};
-use crate::stores::KnockStore;
 
 use super::open_in_memory;
 

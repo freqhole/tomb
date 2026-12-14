@@ -4,9 +4,8 @@ use async_trait::async_trait;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
+use super::{Group, GroupStore, Membership};
 use crate::error::StoreError;
-use crate::stores::group_store::{Group, Membership};
-use crate::stores::GroupStore;
 
 pub struct SqliteGroupStore {
     pub(super) pool: SqlitePool,
@@ -175,10 +174,14 @@ pub(super) async fn add_member_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acl::GrantStore;
+    use crate::acl::Resource;
+    use crate::acl::Role;
+    use crate::acl::RoleGrant;
+    use crate::acl::Subject;
+    use crate::group::GroupManagementError;
+    use crate::group::ManagedGroupStore;
     use crate::sqlite::test_pool;
-    use crate::stores::{
-        GrantStore, GroupManagementError, ManagedGroupStore, Resource, Role, RoleGrant, Subject,
-    };
 
     async fn store() -> (SqliteGroupStore, SqlitePool) {
         let pool = test_pool().await;
@@ -362,7 +365,7 @@ mod tests {
         let (store, pool) = store().await;
         let (alice, bob, charlie) = accounts(&pool).await;
         let store = Arc::new(store);
-        let grants = Arc::new(crate::sqlite::SqliteGrantStore::new(pool));
+        let grants = Arc::new(crate::acl::sqlite::SqliteGrantStore::new(pool));
         let evaluator = crate::acl::AclEvaluator::new(grants.clone(), store.clone());
         let group = store
             .create_group_as(alice, new_group("team"))

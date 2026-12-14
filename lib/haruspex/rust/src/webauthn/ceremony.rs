@@ -7,7 +7,7 @@
 //!
 //! resolving an invite code to a target user (or checking a username is
 //! free) happens BEFORE calling into the webauthn ceremony, through
-//! `onboarding::prepare_registration` - this crate's own `InviteStore` is a
+//! `registration::prepare_registration` - this crate's own `InviteStore` is a
 //! separate concern from the ceremony itself. so `register_start` here
 //! takes an already-resolved `identity_id` (the identity the new passkey
 //! will belong to - freshly created by the caller for a brand-new
@@ -16,7 +16,7 @@
 //! along in the `ChallengeStore` row across the nonce round-trip so
 //! `register_finish`'s caller can act on them afterward (e.g. mark the
 //! invite code redeemed) - this module never validates or redeems a code
-//! itself. `onboarding::completion` uses `verify_registration` to stage
+//! itself. `registration::completion` uses `verify_registration` to stage
 //! the verified result and activate it together with invite/device writes.
 //!
 //! # node linking
@@ -30,11 +30,14 @@ use serde_json::Value as JsonValue;
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::challenge::ChallengeKind;
+use crate::challenge::ChallengeStore;
+use crate::challenge::SaveChallengeArgs;
+use crate::credential::Credential;
+use crate::credential::CredentialStore;
 use crate::error::StoreError;
 use crate::identity::DeviceNode;
-use crate::stores::{
-    ChallengeKind, ChallengeStore, Credential, CredentialStore, IdentityStore, SaveChallengeArgs,
-};
+use crate::identity::IdentityStore;
 
 use super::rp::PasskeyRp;
 use super::PasskeyBackend;

@@ -16,7 +16,7 @@
 //!    (hello/hello-ok) and an inline data url (`avatarDataUrl`) is allowed
 //!    on profile-response/identity-update (status quo, documented here).
 //! 5. knock outcome status vocabulary is `pending | accepted | denied`
-//!    (`crate::stores::KnockStatus` already matches this).
+//!    (`crate::knock::KnockStatus` already matches this).
 //! 6. optionality style: every `Option<T>` field is
 //!    `skip_serializing_if = "Option::is_none"` and every `Vec<T>` field is
 //!    `#[serde(default, skip_serializing_if = "Vec::is_empty")]` - applied
@@ -44,7 +44,8 @@
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::stores::{KnockScope, KnockStatus, Role};
+use crate::acl::Role;
+use crate::knock::{KnockScope, KnockStatus};
 
 fn default_version() -> u8 {
     1
@@ -72,7 +73,7 @@ pub enum BrowseCapability {
 }
 
 /// the wire shape of a knock's scope - camelCase, distinct from
-/// `crate::stores::KnockScope` (whose fields are snake_case, a storage
+/// `crate::knock::KnockScope` (whose fields are snake_case, a storage
 /// concern) but otherwise structurally identical. converts to/from the
 /// store type via [`WireKnockScope::to_store`]/[`WireKnockScope::from_store`]
 /// at the app/store boundary.

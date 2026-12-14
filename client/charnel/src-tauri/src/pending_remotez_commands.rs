@@ -11,14 +11,43 @@
 //! functions, now backend-selected the same way `remoteManager.ts`
 //! already picks between `sqliteBackend`/`idbBackend`).
 //!
-//! see grimoire/src/pending_remotez/ for the underlying repository - it
-//! operates on the same `remotez` table established remotes use, not a
-//! separate table.
+//! the shared haruspex store operates on the same `remotez` table established
+//! remotes use, not a separate table.
 
-use grimoire::pending_remotez::{PendingRemoteCommand, PendingRemoteRepository};
+use haruspex::pending_remote::{CreatePendingRemoteRequest, UpsertPendingRemoteRequest};
+use serde::Deserialize;
 use serde_json::Value as JsonValue;
 
 use crate::commands::ensure_initialized_pub as ensure_initialized;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PendingRemoteCommand {
+    List,
+    Get {
+        id: String,
+    },
+    GetByPeerAddr {
+        peer_addr: String,
+    },
+    Create {
+        request: CreatePendingRemoteRequest,
+    },
+    CreateWithId {
+        id: String,
+        request: CreatePendingRemoteRequest,
+    },
+    Update {
+        id: String,
+        request: UpsertPendingRemoteRequest,
+    },
+    Remove {
+        id: String,
+    },
+    RemoveByPeerAddr {
+        peer_addr: String,
+    },
+}
 
 #[tauri::command]
 pub async fn pending_remotez_command(
@@ -26,7 +55,9 @@ pub async fn pending_remotez_command(
     command: PendingRemoteCommand,
 ) -> Result<JsonValue, String> {
     ensure_initialized(&app_handle).await?;
-    let repo = PendingRemoteRepository::new();
+    let repo = grimoire::pending_remotez::open_store()
+        .await
+        .map_err(|e| e.to_string())?;
 
     let value = match command {
         PendingRemoteCommand::List => {

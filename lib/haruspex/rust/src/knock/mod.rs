@@ -1,7 +1,7 @@
-//! the knock accept side-effect: `KnockOutcome` + the `KnockPolicy` seam.
+//! knock records, persistence and acceptance policies.
 //!
-//! `crate::stores::knock_store` owns the knock record itself (scope, dedup,
-//! decision log); this module owns what happens when a responder decides to
+//! the store owns the knock record itself (scope, dedup, decision log);
+//! acceptance policies define what happens when a responder decides to
 //! accept one - tomb's "create user with role", skein's "write acl entry",
 //! and playlistz's "store grant" are all `KnockPolicy` implementations of
 //! the same seam.
@@ -28,12 +28,16 @@
 //! pre-approved and drives it through `record_decision` + `on_accept`
 //! itself. the "is this resource collaborative" predicate is app-specific
 //! data haruspex does not own (same reasoning as `Resource` ancestry, see
-//! `crate::stores::grant_store::Resource`'s doc comment), so it stays
+//! `crate::acl::Resource`'s doc comment), so it stays
 //! app-side; this crate ships only the two calls the dispatcher chains
 //! together.
 
 pub mod account;
+pub mod decision;
 pub mod policy;
+pub mod sqlite;
+pub mod store;
 
 pub use account::{AccountKnockAccounts, AccountKnockChoice, AccountKnockPolicy};
 pub use policy::{GrantOnAcceptPolicy, KnockOutcome, KnockPolicy, PolicyError};
+pub use store::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};

@@ -59,7 +59,7 @@ pub async fn register_start(
     invite_code: Option<&str>,
 ) -> Result<RegisterStartResult, WebauthnCeremonyError> {
     use crate::cutover::haruspex::haruspex_bridge::GrimoireRegistrationAccounts;
-    use haruspex::onboarding::prepare_registration;
+    use haruspex::registration::prepare_registration;
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
     let rp_id = crate::config::extract_rp_id(origin)
@@ -70,7 +70,7 @@ pub async fn register_start(
     let pool = crate::database::connect_haruspex()
         .await
         .map_err(|e| WebauthnCeremonyError::Internal(format!("failed to open auth store: {e}")))?;
-    let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+    let invites = haruspex::invite::sqlite::SqliteInviteStore::new(pool);
     let prepared = prepare_registration(
         &identities,
         &invites,
@@ -121,7 +121,7 @@ pub async fn register_finish(
 ) -> Result<User, WebauthnCeremonyError> {
     use crate::cutover::haruspex::haruspex_bridge;
     use crate::users::UserService;
-    use haruspex::onboarding::completion::{finish_registration, FinishRegistrationArgs};
+    use haruspex::registration::completion::{finish_registration, FinishRegistrationArgs};
     use haruspex::webauthn::WebauthnCeremony;
 
     let rp_id = crate::config::extract_rp_id(origin)
@@ -141,8 +141,8 @@ pub async fn register_finish(
     let pool = crate::database::connect_haruspex().await.map_err(|error| {
         WebauthnCeremonyError::Internal(format!("failed to open auth store: {error}"))
     })?;
-    let registrations = haruspex::sqlite::SqliteRegistrationStore::new(pool.clone());
-    let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+    let registrations = haruspex::registration::sqlite::SqliteRegistrationStore::new(pool.clone());
+    let invites = haruspex::invite::sqlite::SqliteInviteStore::new(pool);
     let saved = finish_registration(
         &ceremony,
         &registrations,
@@ -272,7 +272,7 @@ pub async fn login_finish(
 #[cfg(feature = "webauthn")]
 /// `node_id` must come from the authenticated transport, not the request body.
 pub(crate) async fn complete_verified_login(
-    identities: &dyn haruspex::stores::IdentityStore,
+    identities: &dyn haruspex::identity::IdentityStore,
     identity_id: uuid::Uuid,
     node_id: Option<&str>,
     now: i64,
@@ -297,7 +297,7 @@ pub(crate) async fn complete_verified_login(
 
 #[cfg(feature = "webauthn")]
 async fn admit_verified_login(
-    identities: &dyn haruspex::stores::IdentityStore,
+    identities: &dyn haruspex::identity::IdentityStore,
     identity_id: uuid::Uuid,
     user: User,
     node_id: Option<&str>,
@@ -338,9 +338,9 @@ async fn admit_verified_login(
 #[cfg(feature = "webauthn")]
 async fn haruspex_webauthn_stores() -> Result<
     (
-        haruspex::sqlite::SqliteCredentialStore,
-        haruspex::sqlite::SqliteChallengeStore,
-        haruspex::sqlite::SqliteIdentityStore,
+        haruspex::credential::sqlite::SqliteCredentialStore,
+        haruspex::challenge::sqlite::SqliteChallengeStore,
+        haruspex::identity::sqlite::SqliteIdentityStore,
     ),
     WebauthnCeremonyError,
 > {
@@ -348,9 +348,9 @@ async fn haruspex_webauthn_stores() -> Result<
         WebauthnCeremonyError::Internal(format!("failed to open auth store: {}", e))
     })?;
     Ok((
-        haruspex::sqlite::SqliteCredentialStore::new(pool.clone()),
-        haruspex::sqlite::SqliteChallengeStore::new(pool.clone()),
-        haruspex::sqlite::SqliteIdentityStore::new(pool),
+        haruspex::credential::sqlite::SqliteCredentialStore::new(pool.clone()),
+        haruspex::challenge::sqlite::SqliteChallengeStore::new(pool.clone()),
+        haruspex::identity::sqlite::SqliteIdentityStore::new(pool),
     ))
 }
 
@@ -394,9 +394,9 @@ fn map_webauthn_error(err: haruspex::webauthn::WebauthnError) -> WebauthnCeremon
 
 #[cfg(feature = "webauthn")]
 pub(crate) fn map_registration_error(
-    error: haruspex::onboarding::RegistrationError,
+    error: haruspex::registration::RegistrationError,
 ) -> WebauthnCeremonyError {
-    use haruspex::onboarding::RegistrationError;
+    use haruspex::registration::RegistrationError;
     match error {
         RegistrationError::Webauthn(error) => map_webauthn_error(error),
         RegistrationError::InvalidCompletion => {
@@ -458,14 +458,14 @@ pub async fn login_finish(
 #[cfg(all(test, feature = "webauthn"))]
 mod tests {
     use super::*;
+    use haruspex::identity::IdentityStore;
     use haruspex::identity::{DeviceNode, Identity};
-    use haruspex::stores::IdentityStore;
 
     #[tokio::test]
     async fn verified_login_checks_account_before_linking_and_reports_conflicts() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         haruspex::sqlite::migrate(&pool).await.unwrap();
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool);
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool);
         let user = User {
             id: "app-user".into(),
             username: "alice".into(),

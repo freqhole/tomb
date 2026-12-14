@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use async_trait::async_trait;
 use uuid::Uuid;
 
+use super::{DeviceNode, Identity};
 use crate::error::StoreError;
-use crate::identity::{DeviceNode, Identity};
 
 /// identity/device crud, plus the batch resolvers
 /// PHASE_4_HARUSPEX_RUST.md calls for so an app-level join across node ids

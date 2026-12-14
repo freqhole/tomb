@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use crate::error::StoreError;
 use crate::identity::Identity;
-use crate::stores::{IdentityCompareAndSetStore, InviteStore};
+use crate::identity::IdentityCompareAndSetStore;
+use crate::invite::InviteStore;
 
 #[derive(Debug, Error)]
 pub enum RegistrationError {
@@ -172,16 +173,19 @@ pub async fn prepare_registration(
 }
 
 pub mod completion;
-pub mod invite_code;
-pub mod invite_policy;
-pub mod wordlist;
-pub mod wordlist_management;
+mod identity;
+pub mod sqlite;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sqlite::{test_pool, SqliteIdentityStore, SqliteInviteStore};
-    use crate::stores::{IdentityStore, InviteCode, InviteCodeType, Role};
+    use crate::acl::Role;
+    use crate::identity::sqlite::SqliteIdentityStore;
+    use crate::identity::IdentityStore;
+    use crate::invite::sqlite::SqliteInviteStore;
+    use crate::invite::InviteCode;
+    use crate::invite::InviteCodeType;
+    use crate::sqlite::test_pool;
 
     #[derive(Default)]
     struct Accounts {

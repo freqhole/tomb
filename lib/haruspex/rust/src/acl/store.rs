@@ -1,7 +1,7 @@
 //! role grants for the acl evaluator (PHASE_4_HARUSPEX_RUST.md, "grants +
 //! acl: the unified model").
 //!
-//! the sqlite implementation lives at `crate::sqlite::grant_store` and the
+//! the sqlite implementation lives at `crate::acl::sqlite` and the
 //! evaluation logic (`effective_role`, resource ancestry, the `RoleResolver`
 //! seam, `Caller`, the `on_access_changed` hook) lives in `crate::acl` - this
 //! module owns the entity shapes and the store trait only.

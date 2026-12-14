@@ -3,9 +3,8 @@
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
+use super::{FriendDirection, FriendEdge, FriendStatus, FriendStore};
 use crate::error::StoreError;
-use crate::stores::friend_store::{FriendDirection, FriendEdge, FriendStatus};
-use crate::stores::FriendStore;
 
 pub struct SqliteFriendStore {
     pool: SqlitePool,

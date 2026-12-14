@@ -18,7 +18,7 @@ use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh::{Endpoint, EndpointAddr, PublicKey};
 
 use crate::acl::caller::Caller;
-use crate::stores::Role;
+use crate::acl::Role;
 
 use super::codec::{self, CodecError};
 use super::messages::{FriendzMessage, DISCOVERY_SWEEP_MS, FRIENDZ_ALPN, HEARTBEAT_INTERVAL_MS};

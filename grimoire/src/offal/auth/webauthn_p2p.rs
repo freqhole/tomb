@@ -178,7 +178,7 @@ fn webauthn_error_response(err: haruspex::webauthn::WebauthnError) -> GrimoireRe
 
 #[cfg(feature = "webauthn")]
 fn registration_error_response(
-    error: haruspex::onboarding::RegistrationError,
+    error: haruspex::registration::RegistrationError,
 ) -> GrimoireResponse<JsonValue> {
     use crate::users::webauthn_ceremony::{map_registration_error, WebauthnCeremonyError};
     match map_registration_error(error) {
@@ -192,9 +192,9 @@ fn registration_error_response(
 #[cfg(feature = "webauthn")]
 async fn haruspex_webauthn_stores() -> Result<
     (
-        haruspex::sqlite::SqliteCredentialStore,
-        haruspex::sqlite::SqliteChallengeStore,
-        haruspex::sqlite::SqliteIdentityStore,
+        haruspex::credential::sqlite::SqliteCredentialStore,
+        haruspex::challenge::sqlite::SqliteChallengeStore,
+        haruspex::identity::sqlite::SqliteIdentityStore,
     ),
     GrimoireResponse<JsonValue>,
 > {
@@ -202,9 +202,9 @@ async fn haruspex_webauthn_stores() -> Result<
         .await
         .map_err(|e| internal_error(&format!("failed to open auth store: {}", e)))?;
     Ok((
-        haruspex::sqlite::SqliteCredentialStore::new(pool.clone()),
-        haruspex::sqlite::SqliteChallengeStore::new(pool.clone()),
-        haruspex::sqlite::SqliteIdentityStore::new(pool),
+        haruspex::credential::sqlite::SqliteCredentialStore::new(pool.clone()),
+        haruspex::challenge::sqlite::SqliteChallengeStore::new(pool.clone()),
+        haruspex::identity::sqlite::SqliteIdentityStore::new(pool),
     ))
 }
 
@@ -215,7 +215,7 @@ async fn haruspex_webauthn_stores() -> Result<
 pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
     use crate::cutover::haruspex::haruspex_bridge;
     use crate::users::UserService;
-    use haruspex::onboarding::prepare_registration;
+    use haruspex::registration::prepare_registration;
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
     let req: P2pRegisterStartRequest = match serde_json::from_value(body) {
@@ -240,7 +240,7 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
             Ok(pool) => pool,
             Err(error) => return internal_error(&format!("failed to open auth store: {error}")),
         };
-        let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+        let invites = haruspex::invite::sqlite::SqliteInviteStore::new(pool);
         let prepared = match prepare_registration(
             &identities,
             &invites,
@@ -333,7 +333,7 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
 pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
     use crate::cutover::haruspex::haruspex_bridge;
     use crate::users::UserService;
-    use haruspex::onboarding::completion::{finish_registration, FinishRegistrationArgs};
+    use haruspex::registration::completion::{finish_registration, FinishRegistrationArgs};
     use haruspex::webauthn::WebauthnCeremony;
 
     let req: P2pRegisterFinishRequest = match serde_json::from_value(body) {
@@ -364,8 +364,8 @@ pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireRespo
         Ok(pool) => pool,
         Err(error) => return internal_error(&format!("failed to open auth store: {error}")),
     };
-    let registrations = haruspex::sqlite::SqliteRegistrationStore::new(pool.clone());
-    let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+    let registrations = haruspex::registration::sqlite::SqliteRegistrationStore::new(pool.clone());
+    let invites = haruspex::invite::sqlite::SqliteInviteStore::new(pool);
     let saved = match finish_registration(
         &ceremony,
         &registrations,

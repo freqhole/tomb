@@ -13,9 +13,9 @@
 
 use uuid::Uuid;
 
+use super::{ApiKeyEnsureStore, IdentityStore};
 use crate::error::StoreError;
 use crate::identity::Identity;
-use crate::stores::{ApiKeyEnsureStore, IdentityStore};
 
 /// generate a cryptographically random api key: 32 bytes of entropy,
 /// hex-encoded to a 64-character string.
@@ -76,7 +76,8 @@ pub async fn validate_api_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sqlite::{test_pool, SqliteIdentityStore};
+    use crate::identity::sqlite::SqliteIdentityStore;
+    use crate::sqlite::test_pool;
 
     async fn store_with_identity() -> (SqliteIdentityStore, Identity) {
         let store = SqliteIdentityStore::new(test_pool().await);

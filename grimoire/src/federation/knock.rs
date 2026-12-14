@@ -14,13 +14,16 @@ use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
 use crate::events::{emit, GrimoireEvent};
 use crate::response::GrimoireResponse;
-use haruspex::knock::{AccountKnockChoice, AccountKnockPolicy, KnockPolicy};
-use haruspex::sqlite::{SqliteIdentityStore, SqliteKnockStore};
-use haruspex::stores::knock_store::{
-    KnockDecision, KnockDirection, KnockRecord as HaruspexKnockRecord, KnockScope,
-    KnockStatus as HaruspexKnockStatus,
+use haruspex::acl::Role;
+use haruspex::identity::sqlite::SqliteIdentityStore;
+use haruspex::identity::IdentityStore;
+use haruspex::knock::decision::{self, KnockProcessingError};
+use haruspex::knock::sqlite::SqliteKnockStore;
+use haruspex::knock::{
+    AccountKnockChoice, AccountKnockPolicy, KnockDecision, KnockDirection,
+    KnockRecord as HaruspexKnockRecord, KnockScope, KnockStatus as HaruspexKnockStatus,
+    KnockStore as HaruspexKnockStore,
 };
-use haruspex::stores::{IdentityStore, KnockStore as HaruspexKnockStore, Role};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -152,6 +155,24 @@ fn haruspex_record_to_knock_request(record: HaruspexKnockRecord) -> KnockRequest
         processed_by: record.processed_by,
         from_deleted_peer: None,
         deleted_user_username: None,
+    }
+}
+
+fn processing_error(id: &str, error: KnockProcessingError) -> GrimoireError {
+    match error {
+        KnockProcessingError::NotFound => GrimoireError::KnockNotFound { id: id.to_string() },
+        KnockProcessingError::AlreadyProcessed => {
+            GrimoireError::KnockAlreadyProcessed { id: id.to_string() }
+        }
+        KnockProcessingError::NotAccepted => GrimoireError::ProcessingFailed {
+            message: "failed to accept knock".to_string(),
+        },
+        KnockProcessingError::Policy(error) => GrimoireError::ProcessingFailed {
+            message: error.message,
+        },
+        KnockProcessingError::Store(error) => GrimoireError::ProcessingFailed {
+            message: error.to_string(),
+        },
     }
 }
 
@@ -376,21 +397,9 @@ pub async fn accept_knock(
     let store = SqliteKnockStore::new(pool.clone());
     let identities = SqliteIdentityStore::new(pool);
 
-    let record = store
-        .get_knock(knock_uuid)
+    let record = decision::pending(&store, knock_uuid)
         .await
-        .map_err(|e| GrimoireError::ProcessingFailed {
-            message: e.to_string(),
-        })?
-        .ok_or_else(|| GrimoireError::KnockNotFound {
-            id: knock_id.to_string(),
-        })?;
-
-    if record.status != HaruspexKnockStatus::Pending {
-        return Err(GrimoireError::KnockAlreadyProcessed {
-            id: knock_id.to_string(),
-        });
-    }
+        .map_err(|error| processing_error(knock_id, error))?;
 
     // refuse if this node_id already maps to a soft-deleted peer/user.
     // the admin must explicitly restore the user/peer first so we don't
@@ -448,36 +457,9 @@ pub async fn accept_knock(
         choice,
     };
 
-    // run the account-creation side effect before advancing the knock's
-    // stored status: `on_accept` only reads the record's scope/node_id/
-    // created_at (not its status), so calling it while the record is
-    // still pending is safe, and it means a failure (username clash, db
-    // error) leaves the knock pending for the admin to retry.
-    let outcome = policy
-        .on_accept(&record)
+    let updated = decision::accept(&store, knock_uuid, &policy, admin_user_id)
         .await
-        .map_err(|e| GrimoireError::ProcessingFailed { message: e.message })?;
-    if outcome.status != HaruspexKnockStatus::Accepted {
-        return Err(GrimoireError::ProcessingFailed {
-            message: "failed to accept knock".to_string(),
-        });
-    }
-
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    let updated = store
-        .record_decision(
-            knock_uuid,
-            KnockDecision {
-                by_node_id: admin_user_id.to_string(),
-                outcome: HaruspexKnockStatus::Accepted,
-                granted_role: None,
-                at: now,
-            },
-        )
-        .await
-        .map_err(|e| GrimoireError::ProcessingFailed {
-            message: e.to_string(),
-        })?;
+        .map_err(|error| processing_error(knock_id, error))?;
 
     let knock = haruspex_record_to_knock_request(updated);
 
@@ -516,37 +498,9 @@ pub async fn reject_knock(knock_id: &str, admin_user_id: &str) -> GrimoireResult
     let pool = database::connect_haruspex().await?;
     let store = SqliteKnockStore::new(pool);
 
-    let record = store
-        .get_knock(knock_uuid)
+    let updated = decision::reject(&store, knock_uuid, admin_user_id)
         .await
-        .map_err(|e| GrimoireError::ProcessingFailed {
-            message: e.to_string(),
-        })?
-        .ok_or_else(|| GrimoireError::KnockNotFound {
-            id: knock_id.to_string(),
-        })?;
-
-    if record.status != HaruspexKnockStatus::Pending {
-        return Err(GrimoireError::KnockAlreadyProcessed {
-            id: knock_id.to_string(),
-        });
-    }
-
-    let now = OffsetDateTime::now_utc().unix_timestamp();
-    let updated = store
-        .record_decision(
-            knock_uuid,
-            KnockDecision {
-                by_node_id: admin_user_id.to_string(),
-                outcome: HaruspexKnockStatus::Denied,
-                granted_role: None,
-                at: now,
-            },
-        )
-        .await
-        .map_err(|e| GrimoireError::ProcessingFailed {
-            message: e.to_string(),
-        })?;
+        .map_err(|error| processing_error(knock_id, error))?;
 
     Ok(haruspex_record_to_knock_request(updated))
 }

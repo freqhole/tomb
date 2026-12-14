@@ -37,8 +37,11 @@ pub mod access_changed;
 pub mod caller;
 pub mod evaluator;
 pub mod resolver;
+pub mod sqlite;
+pub mod store;
 
 pub use access_changed::{AccessChangeHub, AccessChangeSubject};
 pub use caller::Caller;
 pub use evaluator::AclEvaluator;
 pub use resolver::RoleResolver;
+pub use store::{GrantStore, Resource, Role, RoleGrant, Subject};

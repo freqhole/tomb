@@ -5,14 +5,15 @@ use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
+use super::completion::{PendingRegistration, RegistrationStore};
+use crate::credential::Credential;
 use crate::identity::{DeviceNode, Identity};
-use crate::onboarding::completion::{PendingRegistration, RegistrationStore};
-use crate::onboarding::RegistrationError;
-use crate::stores::{Credential, InviteCode};
+use crate::invite::InviteCode;
+use crate::registration::RegistrationError;
 
-use super::credential_store::insert_credential;
-use super::identity_store::{add_device_on, IdentityRow};
-use super::invite_store::redeem_on;
+use crate::credential::sqlite::insert_credential;
+use crate::identity::sqlite::{add_device_on, IdentityRow};
+use crate::invite::sqlite::redeem_on;
 
 pub struct SqliteRegistrationStore {
     pool: SqlitePool,
@@ -198,9 +199,14 @@ impl RegistrationStore for SqliteRegistrationStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acl::Role;
+    use crate::identity::sqlite::SqliteIdentityStore;
     use crate::identity::Identity;
-    use crate::sqlite::{test_pool, SqliteIdentityStore, SqliteInviteStore};
-    use crate::stores::{IdentityStore, InviteCodeType, InviteStore, Role};
+    use crate::identity::IdentityStore;
+    use crate::invite::sqlite::SqliteInviteStore;
+    use crate::invite::InviteCodeType;
+    use crate::invite::InviteStore;
+    use crate::sqlite::test_pool;
     use serde_json::json;
     use uuid::Uuid;
 

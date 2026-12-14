@@ -16,9 +16,9 @@ use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::policy::{InviteAvailability, InviteUsage};
+use crate::acl::Role;
 use crate::error::StoreError;
-use crate::onboarding::invite_policy::{InviteAvailability, InviteUsage};
-use crate::stores::grant_store::Role;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]

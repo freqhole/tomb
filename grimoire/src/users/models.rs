@@ -235,11 +235,8 @@ pub struct InviteCode {
 }
 
 impl InviteCode {
-    pub fn availability_at(
-        &self,
-        now: i64,
-    ) -> haruspex::onboarding::invite_policy::InviteAvailability {
-        haruspex::onboarding::invite_policy::InviteUsage {
+    pub fn availability_at(&self, now: i64) -> haruspex::invite::policy::InviteAvailability {
+        haruspex::invite::policy::InviteUsage {
             is_active: self.is_active,
             expires_at: self.link_expires_at,
             max_uses: self.max_uses,
@@ -261,13 +258,13 @@ impl InviteCode {
     /// Check if the account link code has expired
     pub fn is_expired(&self) -> bool {
         self.availability_at(OffsetDateTime::now_utc().unix_timestamp())
-            == haruspex::onboarding::invite_policy::InviteAvailability::Expired
+            == haruspex::invite::policy::InviteAvailability::Expired
     }
 
     /// Check if the code is valid for use (active, not expired, under its redemption quota)
     pub fn is_valid_for_use(&self) -> bool {
         self.availability_at(OffsetDateTime::now_utc().unix_timestamp())
-            == haruspex::onboarding::invite_policy::InviteAvailability::Available
+            == haruspex::invite::policy::InviteAvailability::Available
     }
 
     /// Get the target user ID for account link codes
@@ -521,7 +518,7 @@ pub type AuthResult<T> = Result<T, AuthError>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use haruspex::onboarding::invite_policy::InviteAvailability;
+    use haruspex::invite::policy::InviteAvailability;
 
     #[test]
     fn invite_availability_uses_shared_policy() {

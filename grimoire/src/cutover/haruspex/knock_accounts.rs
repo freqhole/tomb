@@ -1,10 +1,11 @@
 //! temporary account adapter for shared knock acceptance.
 
 use async_trait::async_trait;
+use haruspex::acl::Role;
+use haruspex::identity::sqlite::SqliteIdentityStore;
 use haruspex::identity::Identity;
+use haruspex::identity::IdentityStore;
 use haruspex::knock::{AccountKnockAccounts, PolicyError};
-use haruspex::sqlite::SqliteIdentityStore;
-use haruspex::stores::{IdentityStore, Role};
 
 use super::haruspex_bridge;
 use crate::response::GrimoireResponse;

@@ -9,8 +9,8 @@ use uuid::Uuid;
 use haruspex::identity::attestation::{
     attestation_message, verify_device_attestation, DeviceAttestation,
 };
+use haruspex::identity::IdentityStore;
 use haruspex::identity::{DeviceNode, Identity};
-use haruspex::stores::IdentityStore;
 use haruspex::testing::{identity_store, open_in_memory};
 
 #[tokio::main]

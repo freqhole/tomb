@@ -35,15 +35,23 @@ use serde_json::Value as JsonValue;
 use uuid::Uuid;
 use webauthn_rs::prelude::{RegisterPublicKeyCredential, Url, WebauthnBuilder};
 
+use haruspex::challenge::sqlite::SqliteChallengeStore;
+use haruspex::challenge::ChallengeKind;
+use haruspex::challenge::ChallengeStore as _;
+use haruspex::challenge::SaveChallengeArgs;
+use haruspex::credential::sqlite::SqliteCredentialStore;
+use haruspex::credential::Credential;
+use haruspex::credential::CredentialStore as _;
+use haruspex::identity::sqlite::SqliteIdentityStore;
 use haruspex::identity::Identity;
-use haruspex::onboarding::completion::{
+use haruspex::identity::IdentityStore as _;
+use haruspex::invite::sqlite::SqliteInviteStore;
+use haruspex::invite::InviteCode;
+use haruspex::registration::completion::{
     finish_registration, FinishRegistrationArgs, PendingRegistration, RegistrationAccountCompletion,
 };
-use haruspex::onboarding::RegistrationError;
-use haruspex::sqlite::{SqliteChallengeStore, SqliteCredentialStore, SqliteIdentityStore};
-use haruspex::sqlite::{SqliteInviteStore, SqliteRegistrationStore};
-use haruspex::stores::{ChallengeKind, ChallengeStore as _, Credential, SaveChallengeArgs};
-use haruspex::stores::{CredentialStore as _, IdentityStore as _, InviteCode};
+use haruspex::registration::sqlite::SqliteRegistrationStore;
+use haruspex::registration::RegistrationError;
 use haruspex::testing::open_in_memory;
 use haruspex::webauthn::{
     LoginFinishOutcome, RegisterFinishOutcome, RegisterStartArgs, WebauthnCeremony, WebauthnError,

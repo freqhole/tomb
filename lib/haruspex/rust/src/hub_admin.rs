@@ -13,7 +13,7 @@
 //!
 //! # store mapping (deliberately different from skein's flat tables)
 //!
-//! - friend allow/remove/block/list: [`crate::stores::FriendStore`] (already
+//! - friend allow/remove/block/list: [`crate::friend::FriendStore`] (already
 //!   has the right status vocabulary - allowed/accepted/blocked/pending, no
 //!   new store needed).
 //! - admin promote/demote: NOT skein's separate `adminz` flat allow-list.
@@ -25,7 +25,7 @@
 //!   checks go through the same [`AclEvaluator`] every other privilege check
 //!   in this crate uses - there is no second admin bookkeeping table to keep
 //!   in sync.
-//! - profile get/set: [`crate::stores::PeerDirectory`]'s `is_self` row for
+//! - profile get/set: [`crate::profile::PeerDirectory`]'s `is_self` row for
 //!   `local_node_id`. skein's `HubProfile` in-memory `RwLock` is a read
 //!   cache in front of the same `userz` table this maps to; haruspex has no
 //!   equivalent cache here since `PeerDirectory::get_profile` is already a
@@ -44,11 +44,15 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::acl::GrantStore;
 use crate::acl::{AccessChangeHub, AccessChangeSubject, AclEvaluator, Caller};
-use crate::identity::{DeviceNode, Identity, PeerProfile};
-use crate::stores::friend_store::{FriendDirection, FriendEdge, FriendStatus};
-use crate::stores::grant_store::{Resource, Role, RoleGrant, Subject};
-use crate::stores::{FriendStore, GrantStore, IdentityStore, PeerDirectory};
+use crate::acl::{Resource, Role, RoleGrant, Subject};
+use crate::friend::FriendStore;
+use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
+use crate::identity::IdentityStore;
+use crate::identity::{DeviceNode, Identity};
+use crate::profile::PeerDirectory;
+use crate::profile::PeerProfile;
 
 // ---------------------------------------------------------------------------
 // types
@@ -527,10 +531,12 @@ impl<'a> HubAdmin<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sqlite::{
-        test_pool, SqliteFriendStore, SqliteGrantStore, SqliteGroupStore, SqliteIdentityStore,
-        SqlitePeerDirectory,
-    };
+    use crate::acl::sqlite::SqliteGrantStore;
+    use crate::friend::sqlite::SqliteFriendStore;
+    use crate::group::sqlite::SqliteGroupStore;
+    use crate::identity::sqlite::SqliteIdentityStore;
+    use crate::profile::sqlite::SqlitePeerDirectory;
+    use crate::sqlite::test_pool;
     use sqlx::SqlitePool;
     use std::sync::Arc;
 

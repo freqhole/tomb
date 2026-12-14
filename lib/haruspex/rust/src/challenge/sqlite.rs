@@ -4,9 +4,8 @@ use async_trait::async_trait;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
+use super::{Challenge, ChallengeKind, ChallengeStore, SaveChallengeArgs};
 use crate::error::StoreError;
-use crate::stores::challenge_store::{Challenge, ChallengeKind, SaveChallengeArgs};
-use crate::stores::ChallengeStore;
 
 pub struct SqliteChallengeStore {
     pool: SqlitePool,

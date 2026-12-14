@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
-use super::group_store::{add_member_on, create_group_on, SqliteGroupStore};
+use super::sqlite::{add_member_on, create_group_on, SqliteGroupStore};
+use super::{Group, GroupManagementError, ManagedGroupStore, Membership};
 use crate::error::StoreError;
-use crate::stores::{Group, GroupManagementError, ManagedGroupStore, Membership};
 
 async fn active_account(
     connection: &mut SqliteConnection,
@@ -185,7 +185,7 @@ impl ManagedGroupStore for SqliteGroupStore {
         &self,
         actor: Uuid,
         group_id: Uuid,
-    ) -> Result<Vec<crate::stores::group_store::ManagedGroupMember>, GroupManagementError> {
+    ) -> Result<Vec<crate::group::ManagedGroupMember>, GroupManagementError> {
         let mut tx = self.pool.begin().await.map_err(StoreError::from)?;
         require_admin(&mut tx, actor, group_id).await?;
         let members: Vec<(String, Option<String>, bool)> = sqlx::query_as(
@@ -195,7 +195,7 @@ impl ManagedGroupStore for SqliteGroupStore {
         members
             .into_iter()
             .map(|(identity_id, username, is_admin)| {
-                Ok(crate::stores::group_store::ManagedGroupMember {
+                Ok(crate::group::ManagedGroupMember {
                     identity_id: Uuid::parse_str(&identity_id).map_err(|error| {
                         StoreError::Conflict(format!("invalid group member identity: {error}"))
                     })?,

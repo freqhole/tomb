@@ -5,7 +5,7 @@ use std::path::Path;
 
 use thiserror::Error;
 
-use super::wordlist::WordlistService;
+use super::service::WordlistService;
 
 #[derive(Debug, Error)]
 pub enum WordlistError {

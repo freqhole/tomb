@@ -3,14 +3,16 @@
 //! This module handles all database interactions for the user system,
 //! including users, invite codes, favorites, ratings, and sessions.
 
-use crate::database;
 use crate::cutover::haruspex::haruspex_bridge;
+use crate::database;
 use crate::users::models::*;
-use haruspex::stores::{
-    DeviceManagementStore, IdentityStore, InviteCode as HaruspexInviteCode,
-    InviteCodeType as HaruspexInviteCodeType, InviteManagementStore, InviteStore,
-    Role as HaruspexRole,
-};
+use haruspex::acl::Role as HaruspexRole;
+use haruspex::identity::DeviceManagementStore;
+use haruspex::identity::IdentityStore;
+use haruspex::invite::InviteCode as HaruspexInviteCode;
+use haruspex::invite::InviteCodeType as HaruspexInviteCodeType;
+use haruspex::invite::InviteManagementStore;
+use haruspex::invite::InviteStore;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -46,9 +48,9 @@ impl From<UserRow> for User {
 
 /// open haruspex's identity store, the same way every other haruspex-
 /// backed store in this crate reports a connection failure.
-async fn identity_store() -> AuthResult<haruspex::sqlite::SqliteIdentityStore> {
+async fn identity_store() -> AuthResult<haruspex::identity::sqlite::SqliteIdentityStore> {
     let pool = database::connect_haruspex().await?;
-    Ok(haruspex::sqlite::SqliteIdentityStore::new(pool))
+    Ok(haruspex::identity::sqlite::SqliteIdentityStore::new(pool))
 }
 
 /// haruspex's device rows don't track a separate creation timestamp -
@@ -69,9 +71,9 @@ fn device_to_peer_node(device: haruspex::identity::DeviceNode, user_id: &str) ->
 
 /// open haruspex's invite store, the same way every other haruspex-backed
 /// store in this crate reports a connection failure.
-async fn invite_store() -> AuthResult<haruspex::sqlite::SqliteInviteStore> {
+async fn invite_store() -> AuthResult<haruspex::invite::sqlite::SqliteInviteStore> {
     let pool = database::connect_haruspex().await?;
-    Ok(haruspex::sqlite::SqliteInviteStore::new(pool))
+    Ok(haruspex::invite::sqlite::SqliteInviteStore::new(pool))
 }
 
 fn to_haruspex_role(role: UserRole) -> HaruspexRole {
@@ -381,7 +383,12 @@ impl UserRepository {
     async fn prepare_api_key_user(
         &self,
         user_id: &str,
-    ) -> AuthResult<(User, haruspex::sqlite::SqliteIdentityStore, Uuid, i64)> {
+    ) -> AuthResult<(
+        User,
+        haruspex::identity::sqlite::SqliteIdentityStore,
+        Uuid,
+        i64,
+    )> {
         let user = self
             .find_user_by_id(user_id)
             .await?

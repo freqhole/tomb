@@ -3,9 +3,9 @@
 use async_trait::async_trait;
 
 use super::{KnockOutcome, KnockPolicy, PolicyError};
+use super::{KnockRecord, KnockScope, KnockStatus};
+use crate::acl::Role;
 use crate::identity::Identity;
-use crate::stores::knock_store::{KnockRecord, KnockScope, KnockStatus};
-use crate::stores::Role;
 
 /// the responder chooses whether to create an account or link an existing one.
 #[derive(Debug, Clone)]
@@ -81,7 +81,7 @@ impl<A: AccountKnockAccounts> KnockPolicy for AccountKnockPolicy<'_, A> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stores::knock_store::KnockDirection;
+    use crate::knock::KnockDirection;
     use std::sync::Mutex;
     use uuid::Uuid;
 

@@ -7,18 +7,19 @@ use axum::{
     Json, Router,
 };
 use haruspex::{
-    identity::Identity,
-    onboarding::{
+    challenge::sqlite::SqliteChallengeStore,
+    credential::sqlite::SqliteCredentialStore,
+    group::{
+        sqlite::SqliteGroupStore, store::ManagedGroupMember, Group, GroupManagementError,
+        GroupStore, ManagedGroupStore,
+    },
+    identity::{sqlite::SqliteIdentityStore, Identity, IdentityStore},
+    invite::sqlite::SqliteInviteStore,
+    registration::{
         completion::{finish_registration, FinishRegistrationArgs},
-        prepare_registration, RegistrationError,
-    },
-    sqlite::{
-        SqliteChallengeStore, SqliteCredentialStore, SqliteGroupStore, SqliteIdentityStore,
-        SqliteInviteStore, SqliteRegistrationStore,
-    },
-    stores::{
-        group_store::ManagedGroupMember, Group, GroupManagementError, GroupStore, IdentityStore,
-        ManagedGroupStore,
+        prepare_registration,
+        sqlite::SqliteRegistrationStore,
+        RegistrationError,
     },
     webauthn::{RegisterStartArgs, WebauthnCeremony, WebauthnError},
 };

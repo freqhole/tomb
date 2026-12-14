@@ -5,7 +5,7 @@
 //! Used for generating memorable invite codes and managing word collections.
 
 pub mod management;
-pub use haruspex::onboarding::wordlist as service;
+pub use haruspex::wordlist::service;
 
 // Re-export commonly used types
 pub use management::{

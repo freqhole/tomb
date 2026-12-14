@@ -6,9 +6,10 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::RegistrationError;
+use crate::credential::Credential;
 use crate::identity::Identity;
-use crate::stores::{Credential, InviteCode};
+use crate::invite::InviteCode;
+use crate::registration::RegistrationError;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PendingRegistration {
@@ -88,7 +89,7 @@ pub struct FinishRegistrationArgs<'a> {
 pub async fn finish_registration(
     ceremony: &crate::webauthn::WebauthnCeremony<'_>,
     registrations: &dyn RegistrationStore,
-    invites: &dyn crate::stores::InviteStore,
+    invites: &dyn crate::invite::InviteStore,
     accounts: &dyn RegistrationAccountCompletion,
     args: FinishRegistrationArgs<'_>,
 ) -> Result<Credential, RegistrationError> {
@@ -100,7 +101,7 @@ pub async fn finish_registration_with_backend(
     ceremony: &crate::webauthn::WebauthnCeremony<'_>,
     backend: &dyn crate::webauthn::PasskeyBackend,
     registrations: &dyn RegistrationStore,
-    invites: &dyn crate::stores::InviteStore,
+    invites: &dyn crate::invite::InviteStore,
     accounts: &dyn RegistrationAccountCompletion,
     args: FinishRegistrationArgs<'_>,
 ) -> Result<Credential, RegistrationError> {
@@ -120,7 +121,7 @@ async fn finish_registration_inner(
     ceremony: &crate::webauthn::WebauthnCeremony<'_>,
     backend: Option<&dyn crate::webauthn::PasskeyBackend>,
     registrations: &dyn RegistrationStore,
-    invites: &dyn crate::stores::InviteStore,
+    invites: &dyn crate::invite::InviteStore,
     accounts: &dyn RegistrationAccountCompletion,
     args: FinishRegistrationArgs<'_>,
 ) -> Result<Credential, RegistrationError> {

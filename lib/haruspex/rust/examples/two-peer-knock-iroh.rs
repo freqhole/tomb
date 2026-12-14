@@ -29,14 +29,15 @@ use iroh::endpoint::presets;
 use iroh::protocol::Router;
 use iroh::{Endpoint, RelayMode};
 
+use haruspex::acl::GrantStore;
+use haruspex::acl::Role;
 use haruspex::knock::policy::{GrantOnAcceptPolicy, KnockPolicy};
+use haruspex::knock::sqlite::SqliteKnockStore;
+use haruspex::knock::{KnockDecision, KnockDirection, KnockScope, KnockStatus, KnockStore};
 use haruspex::protocol::codec;
 use haruspex::protocol::iroh_transport::FriendzProtocolHandler;
 use haruspex::protocol::messages::{CoreMessage, FriendzMessage, WireKnockScope, FRIENDZ_ALPN};
 use haruspex::protocol::service::FriendzService;
-use haruspex::stores::grant_store::Role;
-use haruspex::stores::knock_store::{KnockDecision, KnockDirection, KnockScope, KnockStatus};
-use haruspex::stores::{GrantStore, KnockStore};
 use haruspex::testing::{grant_store, identity_store, knock_store, open_in_memory};
 
 /// one composition root: an iroh endpoint + router running the friendz
@@ -45,9 +46,9 @@ use haruspex::testing::{grant_store, identity_store, knock_store, open_in_memory
 /// at the end.
 struct AuthPeer {
     endpoint: Endpoint,
-    identities: Arc<haruspex::sqlite::SqliteIdentityStore>,
+    identities: Arc<haruspex::identity::sqlite::SqliteIdentityStore>,
     grants: Arc<dyn GrantStore>,
-    knocks: Arc<haruspex::sqlite::SqliteKnockStore>,
+    knocks: Arc<SqliteKnockStore>,
 }
 
 async fn build_peer(local_username: &str) -> AuthPeer {
@@ -94,9 +95,9 @@ async fn build_peer(local_username: &str) -> AuthPeer {
 /// ride `dispatch`'s generic reply path.
 #[derive(Clone)]
 struct KnockResponder {
-    identities: Arc<haruspex::sqlite::SqliteIdentityStore>,
+    identities: Arc<haruspex::identity::sqlite::SqliteIdentityStore>,
     grants: Arc<dyn GrantStore>,
-    knocks: Arc<haruspex::sqlite::SqliteKnockStore>,
+    knocks: Arc<SqliteKnockStore>,
     local_node_id: String,
 }
 

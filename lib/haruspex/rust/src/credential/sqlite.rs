@@ -10,8 +10,8 @@ use async_trait::async_trait;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
+use super::{Credential, CredentialManagementStore, CredentialStore};
 use crate::error::StoreError;
-use crate::stores::{Credential, CredentialManagementStore, CredentialStore};
 
 pub struct SqliteCredentialStore {
     pool: SqlitePool,
@@ -53,7 +53,7 @@ impl TryFrom<CredentialRow> for Credential {
     }
 }
 
-pub(super) async fn insert_credential(
+pub(crate) async fn insert_credential(
     connection: &mut SqliteConnection,
     credential: Credential,
 ) -> Result<Credential, StoreError> {

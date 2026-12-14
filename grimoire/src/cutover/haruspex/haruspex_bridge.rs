@@ -14,7 +14,8 @@
 
 use haruspex::error::StoreError;
 use haruspex::identity::Identity;
-use haruspex::stores::{IdentityStore, IdentityUniqueMetadataStore};
+use haruspex::identity::IdentityStore;
+use haruspex::identity::IdentityUniqueMetadataStore;
 use uuid::Uuid;
 
 /// namespace used to derive a stable haruspex identity id from a grimoire
@@ -147,7 +148,7 @@ pub(crate) struct GrimoireRegistrationAccounts<'a> {
 
 #[cfg(feature = "webauthn")]
 #[async_trait::async_trait]
-impl haruspex::onboarding::RegistrationAccounts for GrimoireRegistrationAccounts<'_> {
+impl haruspex::registration::RegistrationAccounts for GrimoireRegistrationAccounts<'_> {
     fn new_identity(&self, username: &str, now: i64) -> Identity {
         let mut user_id = Uuid::new_v4().simple().to_string();
         user_id.truncate(16);
@@ -157,13 +158,13 @@ impl haruspex::onboarding::RegistrationAccounts for GrimoireRegistrationAccounts
     async fn username_exists(
         &self,
         username: &str,
-    ) -> Result<bool, haruspex::onboarding::RegistrationError> {
+    ) -> Result<bool, haruspex::registration::RegistrationError> {
         crate::users::repository::UserRepository::new()
             .find_user_by_username(username)
             .await
             .map(|user| user.is_some())
             .map_err(|error| {
-                haruspex::onboarding::RegistrationError::AccountLookup(error.to_string())
+                haruspex::registration::RegistrationError::AccountLookup(error.to_string())
             })
     }
 
@@ -171,7 +172,7 @@ impl haruspex::onboarding::RegistrationAccounts for GrimoireRegistrationAccounts
         &self,
         identity_id: Uuid,
         _now: i64,
-    ) -> Result<Option<Identity>, haruspex::onboarding::RegistrationError> {
+    ) -> Result<Option<Identity>, haruspex::registration::RegistrationError> {
         let Some(mut identity) = self.identities.get_identity(identity_id).await? else {
             return Ok(None);
         };
@@ -190,13 +191,13 @@ impl haruspex::onboarding::RegistrationAccounts for GrimoireRegistrationAccounts
             .find_user_by_id(user_id)
             .await
             .map_err(|error| {
-                haruspex::onboarding::RegistrationError::AccountLookup(error.to_string())
+                haruspex::registration::RegistrationError::AccountLookup(error.to_string())
             })?;
         let Some(user) = user.filter(|user| user.deleted_at.is_none()) else {
             return Ok(None);
         };
         if identity_id_for_existing_user(&user.id) != identity_id {
-            return Err(haruspex::onboarding::RegistrationError::AccountLookup(
+            return Err(haruspex::registration::RegistrationError::AccountLookup(
                 "account identity does not match the current ID mapping".to_string(),
             ));
         }
@@ -207,17 +208,17 @@ impl haruspex::onboarding::RegistrationAccounts for GrimoireRegistrationAccounts
 
 #[cfg(feature = "webauthn")]
 #[async_trait::async_trait]
-impl haruspex::onboarding::completion::RegistrationAccountCompletion
+impl haruspex::registration::completion::RegistrationAccountCompletion
     for GrimoireRegistrationAccounts<'_>
 {
     async fn complete_account(
         &self,
-        pending: &haruspex::onboarding::completion::PendingRegistration,
-        invite: Option<&haruspex::stores::InviteCode>,
-    ) -> Result<Option<serde_json::Value>, haruspex::onboarding::RegistrationError> {
+        pending: &haruspex::registration::completion::PendingRegistration,
+        invite: Option<&haruspex::invite::InviteCode>,
+    ) -> Result<Option<serde_json::Value>, haruspex::registration::RegistrationError> {
         use crate::users::{repository::UserRepository, AuthError, UserRole};
-        use haruspex::onboarding::RegistrationError;
-        use haruspex::stores::Role;
+        use haruspex::acl::Role;
+        use haruspex::registration::RegistrationError;
 
         let identity = self
             .identities
@@ -248,7 +249,7 @@ impl haruspex::onboarding::completion::RegistrationAccountCompletion
                 .map_err(|error| RegistrationError::AccountLookup(error.to_string()))?
                 .ok_or(RegistrationError::InvalidCompletion)?
         } else {
-            haruspex::onboarding::validate_username(&pending.username)?;
+            haruspex::registration::validate_username(&pending.username)?;
             let role = match invite
                 .map(|invite| invite.grants_role)
                 .unwrap_or(Role::Member)
@@ -309,15 +310,16 @@ pub(crate) async fn grimoire_user_id_for_identity(
 mod tests {
     use super::*;
     #[cfg(feature = "webauthn")]
-    use haruspex::onboarding::RegistrationAccounts;
+    use haruspex::credential::Credential;
+    use haruspex::credential::CredentialStore;
     #[cfg(feature = "webauthn")]
-    use haruspex::stores::{Credential, CredentialStore};
+    use haruspex::registration::RegistrationAccounts;
 
     #[tokio::test]
     async fn checked_identity_id_rejects_foreign_or_missing_metadata_without_writing() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         haruspex::sqlite::migrate(&pool).await.unwrap();
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool);
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool);
         let id = identity_id_for_existing_user("account");
         assert_eq!(
             checked_identity_id_for_user(&identities, "account")
@@ -350,7 +352,7 @@ mod tests {
     async fn ensure_preserves_metadata_and_rejects_deleted_or_unmapped_identities() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         haruspex::sqlite::migrate(&pool).await.unwrap();
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool);
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool);
         let user_id = "account";
         let id = ensure_identity_for_user(&identities, user_id, "alice", 100)
             .await
@@ -397,7 +399,7 @@ mod tests {
     async fn ensure_rejects_a_non_derived_mapping_without_creating_a_second_identity() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         haruspex::sqlite::migrate(&pool).await.unwrap();
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool);
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool);
         let mut existing = identity_for_user("account", "alice", 100);
         existing.id = Uuid::new_v4();
         existing.username = None;
@@ -439,8 +441,8 @@ mod tests {
     async fn prepared_registration_keeps_credentials_on_the_legacy_bridge_identity() {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         haruspex::sqlite::migrate(&pool).await.unwrap();
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
-        let credentials = haruspex::sqlite::SqliteCredentialStore::new(pool);
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
+        let credentials = haruspex::credential::sqlite::SqliteCredentialStore::new(pool);
         let accounts = GrimoireRegistrationAccounts {
             identities: &identities,
         };
@@ -482,14 +484,14 @@ mod tests {
     #[tokio::test]
     #[cfg(feature = "webauthn")]
     async fn account_link_completion_rejects_changed_account_mapping() {
-        use haruspex::onboarding::completion::{
+        use haruspex::registration::completion::{
             PendingRegistration, RegistrationAccountCompletion,
         };
-        use haruspex::onboarding::RegistrationError;
+        use haruspex::registration::RegistrationError;
 
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         haruspex::sqlite::migrate(&pool).await.unwrap();
-        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool);
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool);
         let mut identity = identity_for_user("original", "alice", 100);
         identity.metadata = Some(serde_json::json!({"grimoire_user_id": "different"}));
         let identity_id = identity.id;

@@ -12,12 +12,11 @@ use async_trait::async_trait;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use crate::error::StoreError;
-use crate::identity::{DeviceNode, Identity};
-use crate::stores::{
-    ApiKeyEnsureStore, DeviceManagementStore, IdentityCompareAndSetStore, IdentityStore,
-    IdentityUniqueMetadataStore,
+use super::{
+    ApiKeyEnsureStore, DeviceManagementStore, DeviceNode, Identity, IdentityCompareAndSetStore,
+    IdentityStore, IdentityUniqueMetadataStore,
 };
+use crate::error::StoreError;
 
 pub struct SqliteIdentityStore {
     pool: SqlitePool,
@@ -36,41 +35,8 @@ impl SqliteIdentityStore {
     }
 }
 
-/// identity-only hosts have no separate app account write before activation.
-#[async_trait]
-impl crate::onboarding::RegistrationAccounts for SqliteIdentityStore {
-    async fn username_exists(
-        &self,
-        username: &str,
-    ) -> Result<bool, crate::onboarding::RegistrationError> {
-        Ok(self.find_by_username(username).await?.is_some())
-    }
-
-    async fn account_for_identity(
-        &self,
-        identity_id: Uuid,
-        _now: i64,
-    ) -> Result<Option<Identity>, crate::onboarding::RegistrationError> {
-        Ok(self
-            .get_identity(identity_id)
-            .await?
-            .filter(|identity| identity.deleted_at.is_none() && identity.username.is_some()))
-    }
-}
-
-#[async_trait]
-impl crate::onboarding::completion::RegistrationAccountCompletion for SqliteIdentityStore {
-    async fn complete_account(
-        &self,
-        _pending: &crate::onboarding::completion::PendingRegistration,
-        _invite: Option<&crate::stores::InviteCode>,
-    ) -> Result<Option<serde_json::Value>, crate::onboarding::RegistrationError> {
-        Ok(None)
-    }
-}
-
 #[derive(sqlx::FromRow)]
-pub(super) struct IdentityRow {
+pub(crate) struct IdentityRow {
     id: String,
     username: Option<String>,
     created_at: i64,
@@ -612,7 +578,7 @@ impl DeviceManagementStore for SqliteIdentityStore {
     }
 }
 
-pub(super) async fn add_device_on(
+pub(crate) async fn add_device_on(
     connection: &mut sqlx::SqliteConnection,
     device: DeviceNode,
 ) -> Result<DeviceNode, StoreError> {
@@ -796,7 +762,7 @@ mod tests {
     #[tokio::test]
     async fn unique_metadata_check_serializes_competing_creations() {
         let directory = tempfile::tempdir().unwrap();
-        let pool = super::super::open(directory.path()).await.unwrap();
+        let pool = crate::sqlite::open(directory.path()).await.unwrap();
         let first = SqliteIdentityStore::new(pool.clone());
         let second = SqliteIdentityStore::new(pool);
         let mut alice = new_identity(None);
@@ -820,7 +786,7 @@ mod tests {
     #[tokio::test]
     async fn compare_and_set_waits_for_a_writer_and_detects_its_change() {
         let directory = tempfile::tempdir().unwrap();
-        let pool = super::super::open(directory.path()).await.unwrap();
+        let pool = crate::sqlite::open(directory.path()).await.unwrap();
         let store = SqliteIdentityStore::new(pool.clone());
         let original = new_identity(Some("alice"));
         store.upsert_identity(original.clone()).await.unwrap();
@@ -1016,7 +982,7 @@ mod tests {
     #[tokio::test]
     async fn scoped_mutations_do_not_change_a_concurrently_reassigned_device() {
         let directory = tempfile::tempdir().unwrap();
-        let pool = super::super::open(directory.path()).await.unwrap();
+        let pool = crate::sqlite::open(directory.path()).await.unwrap();
         let store = SqliteIdentityStore::new(pool.clone());
         let owner = new_identity(Some("owner"));
         let other = new_identity(Some("other"));
@@ -1081,7 +1047,7 @@ mod tests {
     #[tokio::test]
     async fn add_device_waits_for_another_writer() {
         let directory = tempfile::tempdir().unwrap();
-        let pool = super::super::open(directory.path()).await.unwrap();
+        let pool = crate::sqlite::open(directory.path()).await.unwrap();
         let store = SqliteIdentityStore::new(pool.clone());
         let identity = new_identity(Some("alice"));
         store.upsert_identity(identity.clone()).await.unwrap();

@@ -7,10 +7,11 @@
 use async_trait::async_trait;
 use uuid::Uuid;
 
+use super::{KnockRecord, KnockScope, KnockStatus};
+use crate::acl::GrantStore;
+use crate::acl::{Resource, Role, RoleGrant, Subject};
+use crate::identity::IdentityStore;
 use crate::identity::{DeviceNode, Identity};
-use crate::stores::grant_store::{Resource, Role, RoleGrant, Subject};
-use crate::stores::knock_store::{KnockRecord, KnockScope, KnockStatus};
-use crate::stores::{GrantStore, IdentityStore};
 
 /// the reason an `on_accept` side effect could not be completed. carries a
 /// human-readable description suitable for surfacing to an operator (e.g.
@@ -197,8 +198,10 @@ impl<'a> KnockPolicy for GrantOnAcceptPolicy<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sqlite::{test_pool, SqliteGrantStore, SqliteIdentityStore};
-    use crate::stores::knock_store::KnockDirection;
+    use crate::acl::sqlite::SqliteGrantStore;
+    use crate::identity::sqlite::SqliteIdentityStore;
+    use crate::knock::KnockDirection;
+    use crate::sqlite::test_pool;
 
     async fn policy_stores() -> (SqliteIdentityStore, SqliteGrantStore) {
         let pool = test_pool().await;

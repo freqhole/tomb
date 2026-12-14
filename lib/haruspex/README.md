@@ -8,6 +8,15 @@ without a relay hop. rust crate `haruspex` + npm package `@freqhole/haruspex`.
 
 ## architecture
 
+[protocol notes](docs/README.md) describe current behavior. the
+[roadmap](../../docs/interoperability-roadmap.md) tracks proposed identity,
+access and replication designs.
+
+the target is a distributed collection of hub instances: each has its own
+identity and bootstrapped root administrator, and negotiates trust and sharing
+with peers. an app can host a hub or use one; no central server is required.
+hub federation and trust negotiation are not yet implemented.
+
 protocol logic is transport-agnostic: it takes (caller identity, message) and returns
 responses. iroh p2p, http, or ipc bindings are thin shells around the same core. this is a
 decentralized, peer-to-peer system - peers talk to peers; some are always-on, some ephemeral.
@@ -29,8 +38,8 @@ graph LR
     S --- DB[(haruspex.db<br/>own sqlite file)]
 ```
 
-- each library owns its OWN sqlite db file (`haruspex.db`) - never tables inside a host
-  app's db. cross-domain joins are an app concern (batch resolvers provided).
+- identity data uses `haruspex.db`; the pending-remote adapter also supports a
+  host's existing `remotez` table. cross-domain joins are an app concern.
 - apps extend the wire protocol with namespaced `AppExtension` messages (`myapp:thing`)
   without forking this repo.
 
@@ -39,30 +48,36 @@ graph LR
 ```
 rust/               crate: haruspex
   src/
-    identity/       users, device node ids, attestation
-    stores/         store traits + sqlite impls (identity, knock, friendz, groups, invites, credentials)
-    acl/            evaluator: role grants, live groups, resource ancestry, RoleResolver seam
-    knock/          knock lifecycle + KnockPolicy trait
-    onboarding.rs   shared registration preparation over stores + an app account lookup seam
-    onboarding/     staged passkey completion + an idempotent app account adapter
+    identity/       identities, devices, attestation and storage
+    acl/            grants, evaluation and storage
+    challenge/      single-use challenge storage
+    credential/     credential storage
+    friend/         friend relationships and storage
+    group/          group membership, administration and storage
+    invite/         invitation policy, codes and storage
+    knock/          knock lifecycle, policies and storage
+    pending_remote/ pending connections and the host SQLite adapter
+    profile/        peer profiles and storage
+    registration/   preparation and staged passkey completion
+    wordlist/       generation, loading and validation
     webauthn/       ceremony handlers (feature: webauthn)
     protocol/       friendz messages, codec, FriendzService, gossip; iroh shell (feature: iroh)
     augur/          lan discovery over mdns/dns-sd (feature: augur) - see tomb's
                     docs/lan-mdns-discovery-plan.md for the full design
-    sqlite/         pool open/migrations
+    sqlite/         pool opening and migrations
     testing/        fixtures + fake stores (feature: test-utils)
   examples/         runnable walkthroughs (see below)
   fixtures/         committed protocol wire fixtures (shared with ts)
 ts/                 npm: @freqhole/haruspex
   src/{identity,webauthn,knock,share,flows,hub,protocol,permissions,state,solid,testing}
   www/              thin PWA composition; no spume imports or separate package
-docs/               design notes specific to this repo
+docs/               current protocol and API notes
 ```
 
 ## rust: getting started
 
 ```rust
-use haruspex::stores::IdentityStore;
+use haruspex::identity::IdentityStore;
 use haruspex::testing::{identity_store, open_in_memory};
 
 let pool = open_in_memory().await;           // or sqlite::open(path) in an app
@@ -76,16 +91,17 @@ features: `webauthn` (passkey ceremonies), `iroh` (friendz ProtocolHandler), `au
 (lan discovery over mdns/dns-sd), `test-utils` (in-memory fixtures). default = none of
 them - the core is dependency-light.
 
-`onboarding::prepare_registration` validates an optional invite, resolves
+`registration::prepare_registration` validates an optional invite, resolves
 account-link targets and prepares an identity. it does not admit a user,
 redeem a code or complete registration; callers retain their service policy.
 freqhole's HTTP/P2P adapters use this shared flow through a legacy account-ID
 bridge. `InviteStore::redeem` separately consumes a code transactionally,
 checking active status, expiry and quota at redemption time.
-`SqliteInviteStore::redeem_account_link_device` also commits the device link
-with redemption; the caller must authenticate the node and authorize the link.
+`SqliteInviteStore::redeem_account_link` verifies the active target and can
+commit a device link with redemption; the caller must authenticate the node
+and authorize the link.
 
-`onboarding::completion::finish_registration` verifies before activating.
+`registration::completion::finish_registration` verifies before activating.
 verified responses are staged in `haruspex.db`, outside the login credential
 store. an app prepares its account idempotently; then `SqliteRegistrationStore`
 atomically claims the username, consumes the invite, activates the passkey and

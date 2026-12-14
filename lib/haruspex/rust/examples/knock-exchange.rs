@@ -5,8 +5,8 @@
 //!
 //! run with: `cargo run --example knock-exchange --features test-utils`
 
-use haruspex::stores::grant_store::Role;
-use haruspex::stores::knock_store::{KnockScope, KnockStatus};
+use haruspex::acl::Role;
+use haruspex::knock::{KnockScope, KnockStatus};
 use haruspex::testing::knock_pair;
 
 #[tokio::main]

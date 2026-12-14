@@ -7,9 +7,8 @@
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
+use super::{PeerDirectory, PeerProfile};
 use crate::error::StoreError;
-use crate::identity::PeerProfile;
-use crate::stores::PeerDirectory;
 
 pub struct SqlitePeerDirectory {
     pool: SqlitePool,
