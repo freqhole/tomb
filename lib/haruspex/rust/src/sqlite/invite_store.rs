@@ -5,6 +5,7 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::error::StoreError;
+use crate::identity::DeviceNode;
 use crate::stores::grant_store::Role;
 use crate::stores::invite_store::{InviteCode, InviteCodeType};
 use crate::stores::InviteStore;
@@ -16,6 +17,43 @@ pub struct SqliteInviteStore {
 impl SqliteInviteStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
+    }
+
+    /// redeem an account-link code and link the transport-authenticated device
+    /// in one transaction. callers must authenticate the node and authorize
+    /// the account link before supplying it.
+    pub async fn redeem_account_link_device(
+        &self,
+        code: &str,
+        device: DeviceNode,
+        now: i64,
+    ) -> Result<DeviceNode, StoreError> {
+        if device.deleted_at.is_some() {
+            return Err(StoreError::Conflict(
+                "cannot link a deleted device".to_string(),
+            ));
+        }
+        let mut tx = self.pool.begin().await?;
+        let invite = redeem_on(&mut tx, code, device.identity_id, now).await?;
+        if !invite.is_account_link() || invite.link_for_user_id != Some(device.identity_id) {
+            return Err(StoreError::Conflict(
+                "invalid account-link target".to_string(),
+            ));
+        }
+        let active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM identityz WHERE id = ?1 AND deleted_at IS NULL)",
+        )
+        .bind(device.identity_id.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        if !active {
+            return Err(StoreError::Conflict(
+                "account-link target is inactive".to_string(),
+            ));
+        }
+        let linked = super::identity_store::add_device_on(&mut tx, device).await?;
+        tx.commit().await?;
+        Ok(linked)
     }
 }
 
@@ -388,6 +426,127 @@ mod tests {
         assert!(matches!(result, Err(StoreError::Conflict(_))));
         let invite = store.find_by_code("OLD-LINK").await.unwrap().unwrap();
         assert_eq!(invite.use_count, 0);
+    }
+
+    #[tokio::test]
+    async fn account_link_device_is_atomic_and_single_use() {
+        let store = store().await;
+        let target = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        seed_identity(&store, target).await;
+        seed_identity(&store, other).await;
+        let mut code = invite("LINK-DEVICE");
+        code.code_type = InviteCodeType::AccountLink;
+        code.link_for_user_id = Some(target);
+        code.link_expires_at = Some(300);
+        store.create_invite(code).await.unwrap();
+
+        let device = |identity_id, node_id: &str| DeviceNode {
+            identity_id,
+            node_id: node_id.to_string(),
+            instance_name: None,
+            created_at: 200,
+            last_seen_at: 200,
+            deleted_at: None,
+        };
+        store.create_invite(invite("REGULAR")).await.unwrap();
+        assert!(store
+            .redeem_account_link_device("REGULAR", device(target, "regular"), 200)
+            .await
+            .is_err());
+        assert_eq!(
+            store
+                .find_by_code("REGULAR")
+                .await
+                .unwrap()
+                .unwrap()
+                .use_count,
+            0
+        );
+        let identities = super::super::SqliteIdentityStore::new(store.pool.clone());
+        use crate::stores::IdentityStore;
+        identities
+            .add_device(device(other, "occupied"))
+            .await
+            .unwrap();
+
+        for invalid in [device(other, "wrong-target"), device(target, "occupied")] {
+            assert!(store
+                .redeem_account_link_device("LINK-DEVICE", invalid, 200)
+                .await
+                .is_err());
+            assert_eq!(
+                store
+                    .find_by_code("LINK-DEVICE")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .use_count,
+                0
+            );
+        }
+        assert!(store
+            .redeem_account_link_device("LINK-DEVICE", device(target, "expired"), 301)
+            .await
+            .is_err());
+        assert_eq!(
+            store
+                .find_by_code("LINK-DEVICE")
+                .await
+                .unwrap()
+                .unwrap()
+                .use_count,
+            0
+        );
+        assert!(identities
+            .resolve_device("wrong-target")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(identities
+            .resolve_device("expired")
+            .await
+            .unwrap()
+            .is_none());
+        sqlx::query("UPDATE identityz SET deleted_at = 199 WHERE id = ?1")
+            .bind(target.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert!(store
+            .redeem_account_link_device("LINK-DEVICE", device(target, "inactive"), 200)
+            .await
+            .is_err());
+        assert_eq!(
+            store
+                .find_by_code("LINK-DEVICE")
+                .await
+                .unwrap()
+                .unwrap()
+                .use_count,
+            0
+        );
+        sqlx::query("UPDATE identityz SET deleted_at = NULL WHERE id = ?1")
+            .bind(target.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let (first, second) = tokio::join!(
+            store.redeem_account_link_device("LINK-DEVICE", device(target, "first"), 200),
+            store.redeem_account_link_device("LINK-DEVICE", device(target, "second"), 200)
+        );
+        assert_eq!(first.is_ok() as u8 + second.is_ok() as u8, 1);
+        let nodes = identities.devices_for_identity(target).await.unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(
+            store
+                .find_by_code("LINK-DEVICE")
+                .await
+                .unwrap()
+                .unwrap()
+                .use_count,
+            1
+        );
     }
 
     #[tokio::test]

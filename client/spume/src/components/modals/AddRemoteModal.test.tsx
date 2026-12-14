@@ -180,6 +180,8 @@ it("updates auth recovery in the same step, retains drafts and completes once be
   await vi.waitFor(() =>
     expect(host.querySelector('input[placeholder="enter your username"]')).not.toBeNull()
   );
+  expect(host.textContent).toContain("version");
+  expect(host.textContent).not.toContain("P2P • version");
   input('input[placeholder="enter your username"]', "alice");
   button("create one").click();
   input('input[placeholder="enter your invite code"]', "join");
@@ -237,6 +239,7 @@ it("submits a knock from the shared fields with the selected peer", async () => 
   input("#remote-url", peer);
   button("test connection").click();
   await vi.waitFor(() => expect(host.querySelector("#knock-username")).not.toBeNull());
+  expect(host.textContent).toContain("P2P • version");
   input("#knock-username", " alice ");
   const message = host.querySelector<HTMLTextAreaElement>("#knock-message")!;
   message.value = "   ";

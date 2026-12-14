@@ -1,6 +1,7 @@
 //! knock-exchange: two in-memory peers over a duplex channel exercising the
-//! full knock lifecycle - request -> pending -> accept -> grant visible.
+//! knock lifecycle - request -> pending -> accepted outcome.
 //! no iroh at all; this is the pure-logic seed example
+//! this fixture records an outcome; it does not create an ACL grant.
 //!
 //! run with: `cargo run --example knock-exchange --features test-utils`
 
@@ -34,7 +35,7 @@ async fn main() {
         received.node_id, received.message
     );
 
-    println!("peer-b accepts, granting member access");
+    println!("peer-b accepts and records a member-role outcome");
     let decided = pair
         .b
         .decide(
@@ -62,5 +63,12 @@ async fn main() {
     );
 
     assert_eq!(outcome.status, KnockStatus::Accepted);
-    println!("grant visible on both sides - exchange complete");
+    assert_eq!(
+        outcome
+            .decisions
+            .last()
+            .and_then(|d| d.granted_role.as_deref()),
+        Some("member")
+    );
+    println!("outcome recorded on both sides; no ACL grant was created");
 }

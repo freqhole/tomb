@@ -6,7 +6,12 @@ import {
   createPendingConnectionStore,
   createSavedConnectionSchema,
 } from "@freqhole/haruspex/flows";
-import { persistIdentity, resolveIdentity, type IdentityStore } from "@freqhole/haruspex/identity";
+import {
+  createPeerTrustSchema,
+  persistIdentity,
+  resolveIdentity,
+  type IdentityStore,
+} from "@freqhole/haruspex/identity";
 import { clearInProgressTracking } from "../../../music/services/cache/inProgressTracking";
 import type { ImageMetadata, Song } from "../../../music/services/storage/types";
 import {
@@ -138,28 +143,7 @@ async function initAppDB(): Promise<IDBPDatabase> {
         db.createObjectStore(STORE_PLAYER_SESSION);
       }
 
-      // create users store (v13) — mirrors grimoire's `users::User`
-      // exactly, one record per known peer identity (see
-      // app/services/users/usersStore.ts).
-      if (!db.objectStoreNames.contains(STORE_USERS)) {
-        const usersStore = db.createObjectStore(STORE_USERS, { keyPath: "id" });
-        usersStore.createIndex("by_username", "username");
-        usersStore.createIndex("by_created_at", "created_at");
-      }
-
-      // create user_peer_nodes store (v13) — mirrors grimoire's
-      // `users::UserPeerNode` exactly, maps a node_id to a users.id.
-      // replaces both paired_players (outbound - players this instance
-      // dials) and trusted_controllers (inbound - controllers trusted to
-      // dial this instance), since both are just "known peer identities"
-      // (see docs/player-peer-trust-bridge-plan.md).
-      if (!db.objectStoreNames.contains(STORE_USER_PEER_NODES)) {
-        const userPeerNodesStore = db.createObjectStore(STORE_USER_PEER_NODES, {
-          keyPath: "node_id",
-        });
-        userPeerNodesStore.createIndex("by_user_id", "user_id");
-        userPeerNodesStore.createIndex("by_created_at", "created_at");
-      }
+      createPeerTrustSchema(unwrap(db), STORE_USERS, STORE_USER_PEER_NODES);
 
       // one-time app_state data fixup (v14): current_sha256->current_item_key
       // rename + legacy (pre-`kind`-discriminant) queue item backfill. runs

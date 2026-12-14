@@ -1,6 +1,5 @@
-//! identity-lifecycle: generate an identity, add a second device node id,
-//! resolve both node ids back to the same identity, and verify a device
-//! attestation chain
+//! identity-lifecycle: create an identity and demonstrate the limits of
+//! an existing device's signed statement about a proposed second device
 //!
 //! run with: `cargo run --example identity-lifecycle --features test-utils`
 
@@ -34,9 +33,7 @@ async fn main() {
         identity.id, identity.username
     );
 
-    // the first device: a laptop, say. an iroh node id is an ed25519
-    // public key, hex-encoded - we generate a real keypair here so the
-    // attestation step below has something to verify against.
+    // fixed keys are test fixtures only; never use them for real devices.
     let laptop_key = SigningKey::from_bytes(&[1u8; 32]);
     let laptop_node_id = hex::encode(laptop_key.verifying_key().to_bytes());
     identities
@@ -52,8 +49,8 @@ async fn main() {
         .expect("register laptop device");
     println!("registered device: {laptop_node_id} (alice's laptop)");
 
-    // a second device: a phone, attested by the laptop (an existing member
-    // device vouching that the new node id belongs to the same identity).
+    // the laptop signs a statement about a proposed phone. this is not
+    // proof that the phone controls its key or authority to add the phone.
     let phone_key = SigningKey::from_bytes(&[2u8; 32]);
     let phone_node_id = hex::encode(phone_key.verifying_key().to_bytes());
 
@@ -68,31 +65,26 @@ async fn main() {
     };
 
     verify_device_attestation(&attestation).expect("attestation signature verifies");
-    println!("verified attestation: laptop vouches for phone");
+    println!("verified the laptop's signature, not the phone's ownership");
+    let mut tampered = attestation.clone();
+    tampered.new_node_id = hex::encode(
+        SigningKey::from_bytes(&[3u8; 32])
+            .verifying_key()
+            .to_bytes(),
+    );
+    assert!(verify_device_attestation(&tampered).is_err());
 
-    identities
-        .add_device(DeviceNode {
-            identity_id: identity.id,
-            node_id: phone_node_id.clone(),
-            instance_name: Some("alice's phone".to_string()),
-            created_at: 1_700_000_100,
-            last_seen_at: 1_700_000_100,
-            deleted_at: None,
-        })
-        .await
-        .expect("register phone device");
-    println!("registered device: {phone_node_id} (alice's phone)");
-
-    // both node ids resolve back to the same identity.
+    // signature verification does not enroll the proposed device.
     let resolved = identities
         .identities_for(&[laptop_node_id.clone(), phone_node_id.clone()])
         .await
         .expect("batch resolve");
-    assert_eq!(resolved.len(), 2);
-    for (node_id, resolved_identity) in &resolved {
-        assert_eq!(resolved_identity.id, identity.id);
-        println!("  {node_id} -> identity {}", resolved_identity.id);
-    }
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(
+        resolved.get(&laptop_node_id).map(|item| item.id),
+        Some(identity.id)
+    );
+    assert!(!resolved.contains_key(&phone_node_id));
 
     let devices = identities
         .devices_for_identity(identity.id)
@@ -103,7 +95,7 @@ async fn main() {
         identity.id,
         devices.len()
     );
-    assert_eq!(devices.len(), 2);
+    assert_eq!(devices.len(), 1);
 
-    println!("identity lifecycle complete: one identity, two devices, one verified attestation");
+    println!("identity lifecycle complete: the proposed device remains unlinked");
 }

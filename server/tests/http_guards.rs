@@ -368,6 +368,180 @@ async fn range_request_against_reliquary_only_blob_returns_partial_content() {
 const ALLOWED_ORIGIN: &str = "http://localhost:1420";
 
 #[tokio::test]
+async fn http_invite_rejects_claimed_peer_without_consuming_the_code() {
+    let app = app().await;
+    let service = UserService::new();
+    let user = service
+        .get_user_by_username("test-member")
+        .await
+        .data
+        .expect("member exists");
+    let code = service
+        .generate_self_account_link(&user.id)
+        .await
+        .data
+        .expect("create account-link code")
+        .code;
+    let node_id = "a".repeat(64);
+
+    for (header_node, body_node) in [(true, false), (false, true)] {
+        let body = serde_json::json!({
+            "invite_code": &code,
+            "node_id": body_node.then_some(&node_id),
+        });
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri("/api/auth/invite")
+            .header(header::ORIGIN, ALLOWED_ORIGIN)
+            .header(header::CONTENT_TYPE, "application/json");
+        if header_node {
+            builder = builder.header("X-Peer-Node-Id", &node_id);
+        }
+        let response = app
+            .router
+            .clone()
+            .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert!(service.check_invite_code(&code).await.success);
+        assert!(service.get_user_by_node_id(&node_id).await.data.is_none());
+    }
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/auth/invite")
+        .header("X-Peer-Node-Id", &node_id)
+        .header(header::ORIGIN, "http://evil.example.com")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "invite_code": code }).to_string(),
+        ))
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(json["error"].as_str().unwrap().contains("not allowed"));
+    assert!(service.check_invite_code(&code).await.success);
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/auth/invite")
+        .header(header::ORIGIN, ALLOWED_ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "invite_code": code }).to_string(),
+        ))
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!service.check_invite_code(&code).await.success);
+}
+
+#[tokio::test]
+async fn p2p_account_link_invite_keeps_code_on_device_conflict() {
+    let _app = app().await;
+    let service = UserService::new();
+    let target = service
+        .get_user_by_username("test-viewer")
+        .await
+        .data
+        .unwrap();
+    let other = service
+        .get_user_by_username("test-member")
+        .await
+        .data
+        .unwrap();
+    let occupied = "b".repeat(64);
+    let available = "c".repeat(64);
+    assert!(
+        service
+            .add_peer_node(&other.id, &occupied, None)
+            .await
+            .success
+    );
+    let code = service
+        .generate_self_account_link(&target.id)
+        .await
+        .data
+        .expect("create account-link code")
+        .code;
+    let caller = grimoire::offal::Caller::new("guest", "guest", UserRole::Viewer);
+    let request = |node_id: &str| serde_json::json!({ "invite_code": &code, "node_id": node_id });
+
+    let result = grimoire::offal::auth::users::redeem_invite(&caller, request(&occupied)).await;
+    assert!(!result.success);
+    assert!(service.check_invite_code(&code).await.success);
+    assert_eq!(
+        service
+            .get_user_by_node_id(&occupied)
+            .await
+            .data
+            .unwrap()
+            .id,
+        other.id
+    );
+
+    let result = grimoire::offal::auth::users::redeem_invite(&caller, request(&available)).await;
+    assert!(result.success, "{:?}", result.errors);
+    assert_eq!(
+        service
+            .get_user_by_node_id(&available)
+            .await
+            .data
+            .unwrap()
+            .id,
+        target.id
+    );
+    let replay = grimoire::offal::auth::users::redeem_invite(&caller, request(&available)).await;
+    assert!(!replay.success);
+}
+
+#[tokio::test]
+async fn account_link_invite_rejects_deleted_user() {
+    let app = app().await;
+    let service = UserService::new();
+    let user = service
+        .register_user(&CreateUserRequest {
+            username: "deleted-invite-user".to_string(),
+            role: Some(UserRole::Viewer),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    let code = service
+        .generate_self_account_link(&user.id)
+        .await
+        .data
+        .unwrap()
+        .code;
+    assert!(service.delete_user(&user.id, &user).await.success);
+    let caller = grimoire::offal::Caller::new("guest", "guest", UserRole::Viewer);
+    let result = grimoire::offal::auth::users::redeem_invite(
+        &caller,
+        serde_json::json!({ "invite_code": &code, "node_id": "d".repeat(64) }),
+    )
+    .await;
+    assert!(!result.success);
+    assert!(service.check_invite_code(&code).await.success);
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/auth/invite")
+        .header(header::ORIGIN, ALLOWED_ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "invite_code": &code }).to_string(),
+        ))
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(service.check_invite_code(&code).await.success);
+}
+
+#[tokio::test]
 async fn register_start_with_malformed_body_is_not_a_500() {
     let app = app().await;
     let req = Request::builder()

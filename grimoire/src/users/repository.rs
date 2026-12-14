@@ -605,6 +605,47 @@ impl UserRepository {
         Ok(())
     }
 
+    pub async fn redeem_account_link_device(
+        &self,
+        code: &str,
+        user_id: &str,
+        node_id: &str,
+    ) -> AuthResult<()> {
+        let store = invite_store().await?;
+        let identities = identity_store().await?;
+        let invite = store
+            .find_by_code(code)
+            .await?
+            .ok_or(AuthError::InvalidInviteCode)?;
+        let identity_id = invite
+            .link_for_user_id
+            .filter(|_| invite.is_account_link())
+            .ok_or(AuthError::InvalidInviteCode)?;
+        if haruspex_bridge::grimoire_user_id_for_identity(&identities, identity_id)
+            .await?
+            .as_deref()
+            != Some(user_id)
+        {
+            return Err(AuthError::InvalidInviteCode);
+        }
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        store
+            .redeem_account_link_device(
+                code,
+                haruspex::identity::DeviceNode {
+                    identity_id,
+                    node_id: node_id.to_string(),
+                    instance_name: None,
+                    created_at: now,
+                    last_seen_at: now,
+                    deleted_at: None,
+                },
+                now,
+            )
+            .await?;
+        Ok(())
+    }
+
     /// List invite codes with filtering
     pub async fn list_invite_codes(&self, active_only: bool) -> AuthResult<Vec<InviteCode>> {
         let identities = identity_store().await?;
@@ -905,6 +946,14 @@ impl UserRepository {
             Some(user) if user.deleted_at.is_none() => Ok(Some(user)),
             _ => Ok(None),
         }
+    }
+
+    pub async fn peer_node_is_registered(&self, node_id: &str) -> AuthResult<bool> {
+        Ok(identity_store()
+            .await?
+            .resolve_device(node_id)
+            .await?
+            .is_some())
     }
 
     /// Create a user with haruspex identity (for federation sync)

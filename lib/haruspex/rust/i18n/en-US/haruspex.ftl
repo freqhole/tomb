@@ -60,6 +60,7 @@ peer-pending-continue = continue setup
 peer-pending-retry = retry connection
 peer-pending-check = check status
 peer-pending-remove = remove
+peer-server-version = version { $version }
 knock-request-description = request access to this server. the admin will review your request.
 knock-request-name = your name
 knock-request-name-placeholder = how should we address you?

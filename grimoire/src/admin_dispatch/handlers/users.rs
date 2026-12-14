@@ -1,7 +1,7 @@
 //! user-management handlers (list/get/create/update_role/delete/restore + account-link).
 
 use crate::admin_dispatch::helpers::{
-    bad_request, decode, fetch_caller_user, map_response, parse_role, to_value,
+    bad_request, decode, fetch_caller_user, fetch_peer_target, map_response, parse_role, to_value,
 };
 use crate::admin_dispatch::types::users::{
     AdminAccountLinkResponse, AdminUserSummary, AdminUsersAddPeerNodeRequest,
@@ -302,7 +302,11 @@ pub(in crate::admin_dispatch) async fn add_peer_node(
         Ok(v) => v,
         Err(r) => return r,
     };
-    let resp = UserService::new()
+    let service = UserService::new();
+    if let Err(response) = fetch_peer_target(&service, &req.user_id).await {
+        return response;
+    }
+    let resp = service
         .upsert_peer_node(&req.user_id, &req.node_id, req.instance_name.as_deref())
         .await;
     to_value(map_response(

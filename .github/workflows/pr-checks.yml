@@ -166,6 +166,18 @@ jobs:
           --test protocol_fixtures --test webauthn_two_transports
           --example account-hub
 
+      - name: grimoire peer trust integration test
+        run: cargo test -p grimoire --test admin_peer_trust
+
+      - name: invite transport integration tests
+        run: cargo test -p server --test http_guards invite
+
+      - name: run haruspex protocol walkthroughs
+        run: |
+          cargo run -p haruspex --example identity-lifecycle --features test-utils
+          cargo run -p haruspex --example acl-roles --features test-utils
+          cargo run -p haruspex --example knock-exchange --features test-utils
+
   web-check:
     name: web (typecheck + vitest + circular deps)
     if: github.head_ref != 'changeset-release/main'

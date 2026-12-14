@@ -1,13 +1,17 @@
 //! peer-node management handlers (list/remove/restore/allow).
 
-use crate::admin_dispatch::helpers::{bad_request, decode, map_response, parse_role, to_value};
+use crate::admin_dispatch::helpers::{
+    bad_request, decode, fetch_peer_target, map_response, parse_role, to_value,
+};
 use crate::admin_dispatch::types::peers::{
     AdminPeerNodeSummary, AdminPeerSummary, AdminPeersAllowRequest, AdminPeersAllowResponse,
     AdminPeersHardDeleteRequest, AdminPeersHardDeleteResponse, AdminPeersListAllRequest,
     AdminPeersListForUserRequest, AdminPeersReassignUserRequest, AdminPeersRemoveRequest,
     AdminPeersRestoreRequest,
 };
+use crate::error::ErrorDetail;
 use crate::response::GrimoireResponse;
+use crate::users::repository::UserRepository;
 use crate::users::{CreateUserRequest, UserRole, UserService};
 use serde_json::Value as JsonValue;
 
@@ -93,12 +97,8 @@ pub(in crate::admin_dispatch) async fn reassign_user(
     };
 
     let svc = UserService::new();
-    let target = match svc.get_user(&req.user_id).await.data {
-        Some(u) => u,
-        None => return bad_request(format!("user not found: {}", req.user_id)),
-    };
-    if target.role == UserRole::Root || target.username.eq_ignore_ascii_case("freqroot") {
-        return bad_request("cannot assign peers to the root user".to_string());
+    if let Err(response) = fetch_peer_target(&svc, &req.user_id).await {
+        return response;
     }
 
     let resp = svc
@@ -110,8 +110,8 @@ pub(in crate::admin_dispatch) async fn reassign_user(
 /// allow a peer node by linking (or creating) a user with the given role.
 /// args: `{ node_id, username?, role?, user_id? }`
 /// - if `user_id` is set, links to that existing user
-/// - else if `username` matches an existing user, links to it
-/// - else creates a new user (`username` defaults to `peer_<first8>`)
+/// - otherwise reuses the active node's owner or creates a new user
+///   (`username` defaults to `peer_<first8>`); names never link users
 ///
 /// returns `{ user_id, username, node_id, created_user }` to mirror the
 /// legacy `allow_peer` tauri command shape.
@@ -139,28 +139,55 @@ pub(in crate::admin_dispatch) async fn allow(args: JsonValue) -> GrimoireRespons
 
     let service = UserService::new();
     let (user, created_user) = if let Some(uid) = req.user_id {
-        match service.get_user(&uid).await.data {
-            Some(u) => (u, false),
-            None => return bad_request(format!("user not found: {}", uid)),
+        match fetch_peer_target(&service, &uid).await {
+            Ok(user) => (user, false),
+            Err(response) => return response,
         }
     } else {
-        let username = req
-            .username
-            .unwrap_or_else(|| format!("peer_{}", &node_id[..8]));
-
-        if let Some(existing) = service.get_user_by_username(&username).await.data {
-            (existing, false)
-        } else {
-            let create_req = CreateUserRequest {
-                username: username.clone(),
-                role: Some(user_role),
-                invite_code: None,
-            };
-            match service.register_user(&create_req).await {
-                GrimoireResponse { data: Some(u), .. } => (u, true),
-                resp => {
-                    return GrimoireResponse::failure("failed to create user", resp.errors);
+        let repository = UserRepository::new();
+        match repository.find_user_by_node_id(&node_id).await {
+            Ok(Some(user)) => match fetch_peer_target(&service, &user.id).await {
+                Ok(user) => (user, false),
+                Err(response) => return response,
+            },
+            Ok(None) => {
+                match repository.peer_node_is_registered(&node_id).await {
+                    Ok(true) => {
+                        return GrimoireResponse::failure(
+                            "peer node already registered",
+                            vec![ErrorDetail::new(
+                                "peer_node_already_registered",
+                                "peer node already registered",
+                                "restore or repair the existing peer association",
+                            )],
+                        );
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        return GrimoireResponse::failure(
+                            "failed to check peer node",
+                            vec![error.into()],
+                        );
+                    }
                 }
+                let create_req = CreateUserRequest {
+                    username: req
+                        .username
+                        .unwrap_or_else(|| format!("peer_{}", &node_id[..8])),
+                    role: Some(user_role),
+                    invite_code: None,
+                };
+                match service.register_user(&create_req).await {
+                    GrimoireResponse {
+                        data: Some(user), ..
+                    } => (user, true),
+                    response => {
+                        return GrimoireResponse::failure("failed to create user", response.errors);
+                    }
+                }
+            }
+            Err(error) => {
+                return GrimoireResponse::failure("failed to find peer user", vec![error.into()]);
             }
         }
     };

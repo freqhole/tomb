@@ -1,16 +1,38 @@
 import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { closeAppDB } from "../storage/db";
-import {
-  allowPeer,
-  createUser,
-  findUserByNodeId,
-  getPeerNode,
-  getUser,
-  removePeerNode,
-  upsertPeerNode,
-} from "./usersStore";
+import { closeAppDB, initAppDB } from "../storage/db";
+import { STORE_USERS, STORE_USER_PEER_NODES, type User, type UserPeerNode } from "../storage/types";
+import { allowPeer, findUserByNodeId, removePeerNode } from "./usersStore";
+
+async function seedExistingUser(): Promise<User> {
+  const db = await initAppDB();
+  const user: User = {
+    id: "existing-user",
+    username: "alice",
+    role: "member",
+    api_key: null,
+    created_at: 1,
+    updated_at: 1,
+    deleted_at: null,
+    haruspex_user_id: null,
+    metadata: "existing metadata",
+  };
+  await db.put(STORE_USERS, user);
+  for (const node_id of ["first", "second"]) {
+    const node: UserPeerNode = {
+      node_id,
+      user_id: user.id,
+      instance_name: null,
+      metadata: null,
+      created_at: 1,
+      last_seen_at: null,
+      deleted_at: null,
+    };
+    await db.put(STORE_USER_PEER_NODES, node);
+  }
+  return user;
+}
 
 describe("browser peer trust", () => {
   beforeEach(() => {
@@ -20,31 +42,29 @@ describe("browser peer trust", () => {
   afterEach(() => closeAppDB());
 
   it("preserves a user and their other node when removing one node", async () => {
-    const user = await createUser({ username: "alice", role: "member" });
-    await upsertPeerNode(user.id, "first");
-    await upsertPeerNode(user.id, "second");
+    const user = await seedExistingUser();
+    const db = await initAppDB();
     await removePeerNode("first");
     expect(await findUserByNodeId("first")).toBeNull();
-    expect(await getUser(user.id)).toEqual(user);
+    expect(await db.get(STORE_USERS, user.id)).toEqual(user);
     expect(await findUserByNodeId("second")).toMatchObject({
       user_id: user.id,
       username: "alice",
       role: "member",
     });
     await removePeerNode("second");
-    expect(await getUser(user.id)).toBeNull();
+    expect(await db.get(STORE_USERS, user.id)).toBeUndefined();
   });
 
   it("handles concurrent removals and missing nodes", async () => {
-    const user = await createUser({ username: "alice", role: "viewer" });
-    await upsertPeerNode(user.id, "first");
-    await upsertPeerNode(user.id, "second");
+    const user = await seedExistingUser();
+    const db = await initAppDB();
     await Promise.all([
       removePeerNode("first"),
       removePeerNode("second"),
       removePeerNode("missing"),
     ]);
-    expect(await getUser(user.id)).toBeNull();
+    expect(await db.get(STORE_USERS, user.id)).toBeUndefined();
     expect(await findUserByNodeId("first")).toBeNull();
     expect(await findUserByNodeId("second")).toBeNull();
   });
@@ -73,7 +93,8 @@ describe("browser peer trust", () => {
   it("does not leave an orphan node when trust and removal race", async () => {
     await allowPeer("first", "alice", "viewer");
     await Promise.all([removePeerNode("first"), allowPeer("first", "alice", "member")]);
-    const node = await getPeerNode("first");
+    const node = (await (await initAppDB()).get(STORE_USER_PEER_NODES, "first")) as
+      UserPeerNode | undefined;
     if (node) expect(await findUserByNodeId("first")).toMatchObject({ user_id: node.user_id });
   });
 });

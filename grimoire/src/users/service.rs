@@ -796,6 +796,23 @@ impl UserService {
         }
     }
 
+    /// redeem an account-link code for a transport-authenticated peer.
+    pub(crate) async fn redeem_account_link_device(
+        &self,
+        code: &str,
+        user_id: &str,
+        node_id: &str,
+    ) -> GrimoireResponse<()> {
+        match self
+            .repository
+            .redeem_account_link_device(code, user_id, node_id)
+            .await
+        {
+            Ok(()) => GrimoireResponse::success("peer linked", ()),
+            Err(error) => GrimoireResponse::failure("failed to link peer", vec![error.into()]),
+        }
+    }
+
     /// Create an account-link invite code for a user (internal use only)
     ///
     /// This bypasses the normal admin authorization check and is meant for

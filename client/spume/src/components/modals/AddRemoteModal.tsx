@@ -22,6 +22,7 @@ import {
   createAddPeer,
   KnockRequestFields,
   PendingConnections,
+  PeerServerSummary,
   type PendingConnectionsClasses,
 } from "@freqhole/haruspex/solid";
 import { getLocalNodeId, getLocalNodeIdAsync, isCharnelAvailable } from "../../app/api/client";
@@ -134,6 +135,16 @@ const pendingConnectionsClasses: PendingConnectionsClasses = {
   actions: "flex gap-1",
   action:
     "p-1.5 cursor-pointer text-[var(--color-text-secondary)] hover:text-[var(--color-accent-primary)] hover:bg-[var(--color-accent-primary)]/10 rounded transition-colors",
+};
+
+const peerServerSummaryClasses = {
+  container:
+    "p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md",
+  row: "flex items-start gap-3",
+  body: "flex-1 min-w-0",
+  name: "text-sm font-medium text-[var(--color-text-primary)]",
+  description: "text-xs text-[var(--color-text-secondary)] mt-0.5",
+  version: "text-xs text-[var(--color-text-tertiary)] mt-1",
 };
 
 export function AddRemoteModal(props: AddRemoteModalProps) {
@@ -1041,39 +1052,34 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
                     {/* request access form - shown when knocking is enabled */}
                     <Show when={s().subStep === "knock_form"}>
                       <Show when={s().serverInfo}>
-                        <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md">
-                          <div class="flex items-start gap-3">
-                            <MediaImage
-                              imageUrl={serverImageUrl() ?? null}
-                              alt={s().serverInfo?.name ?? "Server"}
-                              class="w-12 h-12 rounded object-cover"
-                            />
-                            <div class="flex-1 min-w-0">
-                              <p class="text-sm font-medium text-[var(--color-text-primary)]">
-                                {s().serverInfo?.name}
-                              </p>
-                              <Show when={s().serverInfo?.description}>
-                                <p class="text-xs text-[var(--color-text-secondary)] mt-0.5">
-                                  {s().serverInfo?.description}
-                                </p>
-                              </Show>
-                              <p class="text-xs text-[var(--color-text-tertiary)] mt-1">
-                                P2P • version {s().serverInfo?.version}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
+                        {(info) => (
+                          <PeerServerSummary
+                            info={info()}
+                            p2p
+                            classes={peerServerSummaryClasses}
+                            image={
+                              <MediaImage
+                                imageUrl={serverImageUrl() ?? null}
+                                alt={info().name}
+                                class="w-12 h-12 rounded object-cover"
+                              />
+                            }
+                          />
+                        )}
                       </Show>
 
                       <KnockRequestFields
                         idPrefix="knock"
                         initialUsername={getCurrentUser()?.username ?? ""}
                         classes={{
-                          container: "p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md space-y-3",
+                          container:
+                            "p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md space-y-3",
                           description: "text-sm text-[var(--color-text-secondary)]",
                           label: "block text-xs font-medium text-[var(--color-text-primary)] mb-1",
-                          input: "w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)]",
-                          message: "w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)] resize-none",
+                          input:
+                            "w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)]",
+                          message:
+                            "w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)] resize-none",
                         }}
                       />
                     </Show>
@@ -1259,29 +1265,20 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
                   <div class="space-y-4">
                     {/* server info display - show if available */}
                     <Show when={s().serverInfo}>
-                      <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-md">
-                        <div class="flex items-start gap-3">
-                          <MediaImage
-                            imageUrl={serverImageUrl() ?? null}
-                            alt={s().serverInfo?.name ?? "Server"}
-                            class="w-12 h-12 rounded object-cover"
-                          />
-                          <div class="flex-1 min-w-0">
-                            <p class="text-sm font-medium text-[var(--color-text-primary)]">
-                              {s().serverInfo?.name}
-                            </p>
-                            <Show when={s().serverInfo?.description}>
-                              <p class="text-xs text-[var(--color-text-secondary)] mt-0.5">
-                                {s().serverInfo?.description}
-                              </p>
-                            </Show>
-                            <p class="text-xs text-[var(--color-text-tertiary)] mt-1">
-                              {s().peerAddr && <span>P2P • </span>}
-                              version {s().serverInfo?.version}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
+                      {(info) => (
+                        <PeerServerSummary
+                          info={info()}
+                          p2p={!!s().peerAddr}
+                          classes={peerServerSummaryClasses}
+                          image={
+                            <MediaImage
+                              imageUrl={serverImageUrl() ?? null}
+                              alt={info().name}
+                              class="w-12 h-12 rounded object-cover"
+                            />
+                          }
+                        />
+                      )}
                     </Show>
 
                     {/* P2P-specific info when no server info */}

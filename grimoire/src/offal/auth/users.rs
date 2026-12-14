@@ -580,15 +580,27 @@ pub async fn redeem_invite(_caller: &Caller, body: JsonValue) -> GrimoireRespons
             }
         };
 
-        // do not report a successful login unless invite redemption succeeded
-        let redemption = service.mark_invite_used(&req.invite_code, &user.id).await;
-        if !redemption.is_success() {
-            return GrimoireResponse::failure(&redemption.message, redemption.errors);
+        if user.deleted_at.is_some() {
+            return GrimoireResponse::failure(
+                "linked user not found",
+                vec![ErrorDetail::new(
+                    "not_found",
+                    "user not found",
+                    "the linked user is inactive",
+                )],
+            );
         }
 
-        // link peer node_id if provided (for P2P auth)
-        if let Some(ref node_id) = req.node_id {
-            let _ = service.add_peer_node(&user.id, node_id, None).await;
+        let redemption = match req.node_id.as_deref() {
+            Some(node_id) => {
+                service
+                    .redeem_account_link_device(&req.invite_code, &user.id, node_id)
+                    .await
+            }
+            None => service.mark_invite_used(&req.invite_code, &user.id).await,
+        };
+        if !redemption.is_success() {
+            return GrimoireResponse::failure(&redemption.message, redemption.errors);
         }
 
         return GrimoireResponse::success(

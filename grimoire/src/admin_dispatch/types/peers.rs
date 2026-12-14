@@ -126,8 +126,8 @@ pub struct AdminPeersReassignUserRequest {
 
 /// request for `peers_allow`.
 ///
-/// if `user_id` is set, links to that existing user; otherwise the
-/// handler falls back to `username` (and creates the user if absent).
+/// if `user_id` is set, links to that existing user; otherwise reuses
+/// the node's active owner or creates a user. matching names do not link.
 #[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
 pub struct AdminPeersAllowRequest {
     pub node_id: String,

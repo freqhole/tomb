@@ -68,6 +68,7 @@ use haruspex::testing::{identity_store, open_in_memory};
 let pool = open_in_memory().await;           // or sqlite::open(path) in an app
 let identities = identity_store(&pool);
 let alice = identities.upsert_identity(/* Identity { .. } */).await?;
+// the caller must authorize the link and verify device control first.
 identities.add_device(/* DeviceNode { node_id, .. } */).await?;
 ```
 
@@ -81,6 +82,8 @@ redeem a code or complete registration; callers retain their service policy.
 freqhole's HTTP/P2P adapters use this shared flow through a legacy account-ID
 bridge. `InviteStore::redeem` separately consumes a code transactionally,
 checking active status, expiry and quota at redemption time.
+`SqliteInviteStore::redeem_account_link_device` also commits the device link
+with redemption; the caller must authenticate the node and authorize the link.
 
 `onboarding::completion::finish_registration` verifies before activating.
 verified responses are staged in `haruspex.db`, outside the login credential
@@ -113,10 +116,10 @@ existing groups do not acquire guessed administrators during migration.
 examples (each runnable, each a tiny tour):
 
 ```bash
-cargo run --example identity-lifecycle --features test-utils   # identity + devices + attestation
+cargo run --example identity-lifecycle --features test-utils   # identity + signature limits
 cargo run --example acl-roles --features test-utils            # grants, groups, evaluator
 cargo run --example role-backfill --features test-utils        # legacy role column -> grants
-cargo run --example knock-exchange --features test-utils       # knock lifecycle + policy
+cargo run --example knock-exchange --features test-utils       # knock outcome, not an ACL grant
 cargo run --example two-peer-knock-iroh --features "iroh test-utils"  # real iroh, two endpoints
 cargo run -p haruspex --example account-hub --features webauthn     # local account/group HTTP example
 ```
@@ -218,6 +221,8 @@ pending presentation imports no stylesheet: `classes`, `Image` and
 `translate` are injected, while selection, retry and backend choice stay in the app.
 `KnockRequestFields` likewise supplies translatable, style-injected access
 request inputs; the host owns form submission and peer policy.
+`PeerServerSummary` presents the peer's name, description and version; the host
+supplies its image and styles.
 `createPendingConnectionSchema` runs during a host-owned IndexedDB upgrade;
 `createPendingConnectionStore` uses that database and its existing
 `pending_remotes` records in place. the host supplies the database connection,
@@ -226,6 +231,11 @@ store name and ID generator, and remains responsible for closing the connection.
 an existing host store. the host supplies its record parser; active-connection
 updates preserve extra fields and commit together. charnel continues to use
 its SQLite backend instead.
+`createPeerTrustSchema` and `createIdbPeerTrustStore` adopt the host's existing
+browser peer/user stores. the host supplies the database and record factories;
+trust and removal update both stores atomically and retain host-owned fields.
+matching names do not link new peers. these local records do not prove device
+ownership, and existing multi-node links are not verified by the store.
 charnel's user administration uses `createUserAdmin` with a target-bound
 transport adapter. it owns loading and mutations for users, peers, knocks and
 invites, discards late results after a target change, and exposes failures to

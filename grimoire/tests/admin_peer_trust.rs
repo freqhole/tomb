@@ -1,0 +1,167 @@
+use grimoire::admin_dispatch;
+use grimoire::offal::Caller;
+use grimoire::users::{CreateUserRequest, UserRole, UserService};
+use serde_json::json;
+
+#[tokio::test]
+async fn peer_trust_never_links_by_name_or_targets_root() {
+    let temp = tempfile::tempdir().expect("create isolated data directory");
+    let config = format!(
+        r#"data_dir = "{}"
+[database]
+filename = "grimoire.db"
+[media]
+max_fs_file_size = 104857600
+supported_audio_formats = ["mp3", "flac"]
+[musicbrainz]
+enabled = false
+[logging]
+level = "warn"
+"#,
+        temp.path().display()
+    );
+    let config_path = temp.path().join("freqhole-config.toml");
+    std::fs::write(&config_path, config).expect("write config");
+    std::fs::write(temp.path().join("grimoire.db"), b"").expect("create database");
+    grimoire::config::init_config(Some(config_path)).expect("init config");
+    grimoire::database::run_migrations()
+        .await
+        .expect("run migrations");
+
+    let service = UserService::new();
+    let root = service.bootstrap_root_user("freqroot").await.data.unwrap();
+    let alice = service
+        .register_user(&CreateUserRequest {
+            username: "alice".to_string(),
+            role: Some(UserRole::Admin),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    let caller = Caller::new(&root.id, &root.username, UserRole::Root);
+    let first = "a".repeat(64);
+    let second = "b".repeat(64);
+
+    let duplicate = admin_dispatch::handle(
+        "peers_allow",
+        json!({ "node_id": first, "username": "alice", "role": "viewer" }),
+        &caller,
+    )
+    .await;
+    assert!(!duplicate.success);
+    assert!(duplicate
+        .errors
+        .iter()
+        .any(|error| error.error_type == "user_already_exists"));
+    assert!(service.get_user_by_node_id(&first).await.data.is_none());
+    assert!(service
+        .get_user_peer_nodes(&alice.id, false)
+        .await
+        .data
+        .unwrap()
+        .is_empty());
+
+    for (command, args) in [
+        (
+            "peers_allow",
+            json!({ "node_id": first, "user_id": root.id }),
+        ),
+        (
+            "users_add_peer_node",
+            json!({ "node_id": first, "user_id": root.id }),
+        ),
+        (
+            "peers_reassign_user",
+            json!({ "node_id": first, "user_id": root.id }),
+        ),
+    ] {
+        let response = admin_dispatch::handle(command, args, &caller).await;
+        assert!(!response.success, "{command} allowed root assignment");
+        assert!(response.errors.iter().any(|error| {
+            error
+                .detail
+                .contains("cannot assign peers to the root user")
+        }));
+    }
+
+    let created = admin_dispatch::handle(
+        "peers_allow",
+        json!({ "node_id": first, "username": "other", "role": "viewer" }),
+        &caller,
+    )
+    .await;
+    assert!(created.success, "{:?}", created.errors);
+    let id = created.data.unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let retried = admin_dispatch::handle(
+        "peers_allow",
+        json!({ "node_id": first, "username": "alice", "role": "admin" }),
+        &caller,
+    )
+    .await;
+    assert!(retried.success, "{:?}", retried.errors);
+    assert_eq!(retried.data.unwrap()["user_id"], id);
+    assert_eq!(
+        service.get_user_by_node_id(&first).await.data.unwrap().role,
+        UserRole::Viewer
+    );
+    assert!(service.remove_peer_node(&id, &first).await.success);
+    let removed = admin_dispatch::handle(
+        "peers_allow",
+        json!({ "node_id": first, "username": "unusedname" }),
+        &caller,
+    )
+    .await;
+    assert!(!removed.success);
+    assert!(removed
+        .errors
+        .iter()
+        .any(|error| error.error_type == "peer_node_already_registered"));
+    assert!(service
+        .get_user_by_username("unusedname")
+        .await
+        .data
+        .is_none());
+
+    let explicit = admin_dispatch::handle(
+        "users_add_peer_node",
+        json!({ "node_id": second, "user_id": alice.id }),
+        &caller,
+    )
+    .await;
+    assert!(explicit.success, "{:?}", explicit.errors);
+    assert_eq!(
+        service.get_user_by_node_id(&second).await.data.unwrap().id,
+        alice.id
+    );
+
+    assert!(service.delete_user(&alice.id, &root).await.success);
+    for (command, args) in [
+        (
+            "peers_allow",
+            json!({ "node_id": second, "user_id": alice.id }),
+        ),
+        (
+            "users_add_peer_node",
+            json!({ "node_id": second, "user_id": alice.id }),
+        ),
+        (
+            "peers_reassign_user",
+            json!({ "node_id": second, "user_id": alice.id }),
+        ),
+    ] {
+        let response = admin_dispatch::handle(command, args, &caller).await;
+        assert!(
+            !response.success,
+            "{command} allowed deleted user assignment"
+        );
+        assert!(response.errors.iter().any(|error| {
+            error
+                .detail
+                .contains("cannot assign peers to a deleted user")
+        }));
+    }
+}
