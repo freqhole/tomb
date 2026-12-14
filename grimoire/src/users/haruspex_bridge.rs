@@ -25,11 +25,27 @@ const GRIMOIRE_USER_NAMESPACE: Uuid = Uuid::from_bytes([
 ]);
 
 /// deterministically derive a haruspex identity id for an existing grimoire
-/// user. pure and side-effect free - safe to call for read-only lookups
-/// even if no identity row has been created for this user yet (a store
-/// query against a nonexistent identity id just returns nothing).
+/// user. callers accessing stored identity data must also check its mapping.
 pub(crate) fn identity_id_for_existing_user(user_id: &str) -> Uuid {
     Uuid::new_v5(&GRIMOIRE_USER_NAMESPACE, user_id.as_bytes())
+}
+
+/// check the derived identity's mapping without creating or changing it.
+/// a missing identity retains the existing no-row behavior. this check is
+/// not atomic with later operations or a global uniqueness check.
+pub(crate) async fn checked_identity_id_for_user(
+    identities: &dyn IdentityStore,
+    user_id: &str,
+) -> Result<Uuid, StoreError> {
+    let id = identity_id_for_existing_user(user_id);
+    if let Some(identity) = identities.get_identity(id).await? {
+        if !identity_maps_to_user(&identity, user_id) {
+            return Err(StoreError::Conflict(
+                "identity does not have the expected account mapping".to_string(),
+            ));
+        }
+    }
+    Ok(id)
 }
 
 pub(crate) fn identity_maps_to_user(identity: &Identity, user_id: &str) -> bool {
@@ -42,6 +58,20 @@ pub(crate) fn grimoire_user_id_from_identity(identity: &Identity) -> Option<&str
         .as_ref()
         .and_then(|metadata| metadata.get("grimoire_user_id"))
         .and_then(serde_json::Value::as_str)
+}
+
+pub(crate) fn checked_grimoire_user_id_from_identity(
+    identity: &Identity,
+) -> Result<Option<&str>, StoreError> {
+    let Some(user_id) = grimoire_user_id_from_identity(identity) else {
+        return Ok(None);
+    };
+    if identity.id != identity_id_for_existing_user(user_id) {
+        return Err(StoreError::Conflict(
+            "account identity does not match the current ID mapping".to_string(),
+        ));
+    }
+    Ok(Some(user_id))
 }
 
 /// ensure a haruspex identity exists (with current username and the
@@ -282,6 +312,39 @@ mod tests {
     use haruspex::onboarding::RegistrationAccounts;
     #[cfg(feature = "webauthn")]
     use haruspex::stores::{Credential, CredentialStore};
+
+    #[tokio::test]
+    async fn checked_identity_id_rejects_foreign_or_missing_metadata_without_writing() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        haruspex::sqlite::migrate(&pool).await.unwrap();
+        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool);
+        let id = identity_id_for_existing_user("account");
+        assert_eq!(
+            checked_identity_id_for_user(&identities, "account")
+                .await
+                .unwrap(),
+            id
+        );
+        for metadata in [None, Some(serde_json::json!({"grimoire_user_id": "other"}))] {
+            let mut identity = identity_for_user("account", "alice", 100);
+            identity.metadata = metadata;
+            identities.upsert_identity(identity.clone()).await.unwrap();
+            assert!(matches!(
+                checked_identity_id_for_user(&identities, "account").await,
+                Err(StoreError::Conflict(_))
+            ));
+            assert_eq!(identities.get_identity(id).await.unwrap(), Some(identity));
+        }
+        let mut identity = identity_for_user("account", "alice", 100);
+        identity.deleted_at = Some(101);
+        identities.upsert_identity(identity).await.unwrap();
+        assert_eq!(
+            checked_identity_id_for_user(&identities, "account")
+                .await
+                .unwrap(),
+            id
+        );
+    }
 
     #[tokio::test]
     async fn ensure_preserves_metadata_and_rejects_deleted_or_unmapped_identities() {

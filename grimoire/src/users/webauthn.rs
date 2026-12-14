@@ -14,7 +14,7 @@ use crate::database;
 use crate::response::GrimoireResponse;
 use crate::users::haruspex_bridge;
 use crate::users::models::WebAuthnCredential;
-use haruspex::sqlite::SqliteCredentialStore;
+use haruspex::sqlite::{SqliteCredentialStore, SqliteIdentityStore};
 use haruspex::stores::{Credential, CredentialManagementStore, CredentialStore};
 use time::OffsetDateTime;
 
@@ -74,7 +74,14 @@ impl WebAuthnService {
             Ok(p) => p,
             Err(e) => return GrimoireResponse::failure("failed to list credentials", vec![e]),
         };
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let identity_id =
+            match haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await {
+                Ok(id) => id,
+                Err(e) => {
+                    return GrimoireResponse::failure("failed to list credentials", vec![e.into()])
+                }
+            };
         let credentials = SqliteCredentialStore::new(pool);
         let rows = match credentials.list_for_identity(identity_id).await {
             Ok(rows) => rows,
@@ -108,7 +115,14 @@ impl WebAuthnService {
             Ok(p) => p,
             Err(e) => return GrimoireResponse::failure("failed to delete credential", vec![e]),
         };
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let identity_id =
+            match haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await {
+                Ok(id) => id,
+                Err(e) => {
+                    return GrimoireResponse::failure("failed to delete credential", vec![e.into()])
+                }
+            };
         let credentials = SqliteCredentialStore::new(pool);
         match credentials
             .remove_for_identity(identity_id, credential_row_id)
@@ -130,7 +144,15 @@ impl WebAuthnService {
             Ok(p) => p,
             Err(e) => return GrimoireResponse::failure("failed to update passkey name", vec![e]),
         };
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let identity_id = match haruspex_bridge::checked_identity_id_for_user(&identities, user_id)
+            .await
+        {
+            Ok(id) => id,
+            Err(e) => {
+                return GrimoireResponse::failure("failed to update passkey name", vec![e.into()])
+            }
+        };
         let credentials = SqliteCredentialStore::new(pool);
         match credentials
             .rename_for_identity(identity_id, credential_row_id, name.map(str::to_string))

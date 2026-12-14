@@ -306,12 +306,12 @@ async fn admit_verified_login(
             "passkey authentication failed".into(),
         ));
     }
+    if crate::users::haruspex_bridge::identity_id_for_existing_user(&user.id) != identity_id {
+        return Err(WebauthnCeremonyError::Internal(
+            "account identity does not match the current ID mapping".into(),
+        ));
+    }
     if let Some(node_id) = node_id {
-        if crate::users::haruspex_bridge::identity_id_for_existing_user(&user.id) != identity_id {
-            return Err(WebauthnCeremonyError::Internal(
-                "account identity does not match the current ID mapping".into(),
-            ));
-        }
         identities
             .add_device(haruspex::identity::DeviceNode {
                 identity_id,
@@ -509,6 +509,10 @@ mod tests {
         assert!(identities.resolve_device("denied").await.unwrap().is_none());
         assert!(matches!(
             admit_verified_login(&identities, other_id, user.clone(), Some("wrong-id"), 102).await,
+            Err(WebauthnCeremonyError::Internal(_))
+        ));
+        assert!(matches!(
+            admit_verified_login(&identities, other_id, user.clone(), None, 102).await,
             Err(WebauthnCeremonyError::Internal(_))
         ));
         assert!(identities

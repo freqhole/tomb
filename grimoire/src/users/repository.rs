@@ -277,7 +277,7 @@ impl UserRepository {
                 Some(identity) => identity,
                 None => return Ok(None),
             };
-        let user_id = match haruspex_bridge::grimoire_user_id_from_identity(&identity) {
+        let user_id = match haruspex_bridge::checked_grimoire_user_id_from_identity(&identity)? {
             Some(id) => id,
             None => return Ok(None),
         };
@@ -478,6 +478,8 @@ impl UserRepository {
     /// a cascade failure is returned but does not roll back the user row.
     // CUTOVER(0.2.0): the legacy user_peer_nodez cascade below can be deleted once grimoire.user_peer_nodez table is dropped
     pub async fn delete_user(&self, user_id: &str) -> AuthResult<()> {
+        let identities = identity_store().await?;
+        haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
         let pool = database::connect().await?;
 
         let now = OffsetDateTime::now_utc().unix_timestamp();
@@ -509,8 +511,8 @@ impl UserRepository {
 
         tx.commit().await?;
 
-        let identities = identity_store().await?;
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identity_id =
+            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
         identities.remove_all_devices(identity_id, now).await?;
 
         Ok(())
@@ -747,7 +749,8 @@ impl UserRepository {
     pub async fn list_own_invite_codes(&self, user_id: &str) -> AuthResult<Vec<InviteCode>> {
         let store = invite_store().await?;
         let identities = identity_store().await?;
-        let target_identity = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let target_identity =
+            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
 
         let mut own_codes = Vec::new();
         for invite in store.list_account_links(target_identity).await? {
@@ -882,6 +885,8 @@ impl UserRepository {
     /// `used_by_id`, `link_for_user_id`, `jobs.user_id`) are NULLed out
     /// to preserve the historical row.
     pub async fn hard_delete_user(&self, user_id: &str) -> AuthResult<()> {
+        let identities = identity_store().await?;
+        haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
         let pool = database::connect().await?;
         let mut tx = pool.begin().await?;
 
@@ -949,8 +954,8 @@ impl UserRepository {
         // haruspex's own cascading FKs (`device_nodez`, `credentialz`,
         // `api_keyz` all reference `identityz(id) ON DELETE CASCADE`) take
         // care of the rest in one call.
-        let identities = identity_store().await?;
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identity_id =
+            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
         identities.hard_delete_identity(identity_id).await?;
 
         Ok(())
@@ -973,10 +978,11 @@ impl UserRepository {
             Some(identity) if identity.deleted_at.is_none() => identity,
             _ => return Ok(None),
         };
-        let grimoire_user_id = match haruspex_bridge::grimoire_user_id_from_identity(&identity) {
-            Some(id) => id,
-            None => return Ok(None),
-        };
+        let grimoire_user_id =
+            match haruspex_bridge::checked_grimoire_user_id_from_identity(&identity)? {
+                Some(id) => id,
+                None => return Ok(None),
+            };
 
         match self.find_user_by_id(grimoire_user_id).await? {
             Some(user) if user.deleted_at.is_none() => Ok(Some(user)),
@@ -1107,7 +1113,8 @@ impl UserRepository {
         include_deleted: bool,
     ) -> AuthResult<Vec<UserPeerNode>> {
         let identities = identity_store().await?;
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identity_id =
+            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
         let devices = identities.devices_for_identity(identity_id).await?;
 
         Ok(devices
@@ -1129,7 +1136,8 @@ impl UserRepository {
     /// node_id)` so a mismatched owner silently does nothing.
     pub async fn remove_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
         let identities = identity_store().await?;
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identity_id =
+            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
 
         let now = OffsetDateTime::now_utc().unix_timestamp();
         identities
@@ -1143,7 +1151,8 @@ impl UserRepository {
     /// isn't currently registered to `user_id`.
     pub async fn restore_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
         let identities = identity_store().await?;
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identity_id =
+            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
 
         identities
             .restore_owned_device(identity_id, node_id)
@@ -1158,7 +1167,8 @@ impl UserRepository {
     /// row remains visible behind the "show deleted" toggle.
     pub async fn hard_delete_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
         let identities = identity_store().await?;
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let identity_id =
+            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
 
         identities
             .hard_delete_owned_device(identity_id, node_id)
@@ -1231,7 +1241,8 @@ impl UserRepository {
 
         let mut result = Vec::new();
         for user in users {
-            let identity_id = haruspex_bridge::identity_id_for_existing_user(&user.id);
+            let identity_id =
+                haruspex_bridge::checked_identity_id_for_user(&identities, &user.id).await?;
             for device in identities.devices_for_identity(identity_id).await? {
                 let active = device.deleted_at.is_none() && user.deleted_at.is_none();
                 if !include_deleted && !active {
@@ -1263,7 +1274,8 @@ impl UserRepository {
         let users = self.list_users(&UserQueryParams::default()).await?;
 
         for user in users {
-            let identity_id = haruspex_bridge::identity_id_for_existing_user(&user.id);
+            let identity_id =
+                haruspex_bridge::checked_identity_id_for_user(&identities, &user.id).await?;
             let devices = identities.devices_for_identity(identity_id).await?;
             if devices.iter().any(|d| d.deleted_at.is_none()) {
                 return Ok(true);

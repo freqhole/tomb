@@ -98,8 +98,13 @@ async fn scoped_grant_role(
     scope: &str,
     now: i64,
 ) -> GrimoireResult<Option<HaruspexRole>> {
-    let identity_id = haruspex_bridge::identity_id_for_existing_user(&caller.user_id);
     let pool = database::connect_haruspex().await?;
+    let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
+    let identity_id = haruspex_bridge::checked_identity_id_for_user(&identities, &caller.user_id)
+        .await
+        .map_err(|e| GrimoireError::ProcessingFailed {
+            message: format!("acl identity lookup failed: {e}"),
+        })?;
     let grants: Arc<dyn GrantStore> =
         Arc::new(haruspex::sqlite::SqliteGrantStore::new(pool.clone()));
     let groups: Arc<dyn GroupStore> = Arc::new(haruspex::sqlite::SqliteGroupStore::new(pool));
