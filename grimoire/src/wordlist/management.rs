@@ -4,28 +4,15 @@
 //! memorable invite codes using words instead of random characters.
 
 use crate::response::GrimoireResponse;
-use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
-use thiserror::Error;
 
 pub use haruspex::onboarding::invite_code::generate_numeric_code;
+use haruspex::onboarding::wordlist_management::{self, WordlistRules};
+pub use haruspex::onboarding::wordlist_management::{WordlistError, WordlistStats};
 
 /// Global wordlist storage
 static WORDLIST: OnceLock<Vec<String>> = OnceLock::new();
-
-/// Wordlist-related errors
-#[derive(Debug, Error)]
-pub enum WordlistError {
-    #[error("Wordlist file not found: {0}")]
-    FileNotFound(String),
-    #[error("IO error reading wordlist: {0}")]
-    IoError(#[from] std::io::Error),
-    #[error("No valid words found in wordlist")]
-    NoValidWords,
-    #[error("Wordlist validation failed: {0}")]
-    ValidationFailed(String),
-}
 
 /// Configuration for wordlist loading
 pub struct WordlistConfig {
@@ -47,36 +34,31 @@ impl Default for WordlistConfig {
     }
 }
 
+impl WordlistConfig {
+    fn rules(&self) -> WordlistRules {
+        WordlistRules {
+            min_words: self.min_words,
+            min_word_length: self.min_word_length,
+            max_word_length: self.max_word_length,
+        }
+    }
+}
+
 /// Initialize and validate the wordlist
 pub fn initialize_wordlist(config: &WordlistConfig) -> GrimoireResponse<()> {
-    // Check if file exists
-    if !Path::new(&config.file_path).exists() {
-        return GrimoireResponse::failure(
-            "Wordlist file not found",
-            vec![WordlistError::FileNotFound(config.file_path.clone()).into()],
-        );
-    }
-
-    // Load and parse the wordlist
-    let content = match fs::read_to_string(&config.file_path) {
-        Ok(c) => c,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "Failed to read wordlist file",
-                vec![WordlistError::IoError(e).into()],
-            )
-        }
-    };
-
-    let words = match parse_wordlist(&content) {
-        Ok(w) => w,
-        Err(e) => return GrimoireResponse::failure("Failed to parse wordlist", vec![e.into()]),
-    };
-
-    // Validate the wordlist
-    if let Err(e) = validate_wordlist_internal(&words, config) {
-        return GrimoireResponse::failure("Wordlist validation failed", vec![e.into()]);
-    }
+    let words =
+        match wordlist_management::load_wordlist(Path::new(&config.file_path), &config.rules()) {
+            Ok(words) => words,
+            Err(error) => {
+                let message = match &error {
+                    WordlistError::FileNotFound(_) => "Wordlist file not found",
+                    WordlistError::IoError(_) => "Failed to read wordlist file",
+                    WordlistError::NoValidWords => "Failed to parse wordlist",
+                    WordlistError::ValidationFailed(_) => "Wordlist validation failed",
+                };
+                return GrimoireResponse::failure(message, vec![error.into()]);
+            }
+        };
 
     // Store in global static
     if WORDLIST.set(words).is_err() {
@@ -127,101 +109,17 @@ pub fn generate_word_code(word_count: usize) -> GrimoireResponse<String> {
     }
 }
 
-/// Parse wordlist from file content
-fn parse_wordlist(content: &str) -> Result<Vec<String>, WordlistError> {
-    let words: Vec<String> = content
-        .lines()
-        .map(|line| line.trim())
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| line.to_lowercase())
-        .filter(|word| word.chars().all(|c| c.is_ascii_alphabetic()))
-        .collect();
-
-    if words.is_empty() {
-        return Err(WordlistError::NoValidWords);
-    }
-
-    Ok(words)
-}
-
 /// Validate wordlist meets requirements
 pub fn validate_wordlist(words: &[String], config: &WordlistConfig) -> GrimoireResponse<()> {
-    match validate_wordlist_internal(words, config) {
+    match wordlist_management::validate_wordlist(words, &config.rules()) {
         Ok(()) => GrimoireResponse::success("Wordlist validation passed", ()),
         Err(e) => GrimoireResponse::failure("Wordlist validation failed", vec![e.into()]),
     }
 }
 
-/// Internal validation function that returns Result
-fn validate_wordlist_internal(
-    words: &[String],
-    config: &WordlistConfig,
-) -> Result<(), WordlistError> {
-    // Check minimum word count
-    if words.len() < config.min_words {
-        return Err(WordlistError::ValidationFailed(format!(
-            "Too few words: {} (minimum: {})",
-            words.len(),
-            config.min_words
-        )));
-    }
-
-    // Check word lengths
-    let invalid_words: Vec<_> = words
-        .iter()
-        .filter(|word| word.len() < config.min_word_length || word.len() > config.max_word_length)
-        .collect();
-
-    if !invalid_words.is_empty() {
-        return Err(WordlistError::ValidationFailed(format!(
-            "Words with invalid length (must be {}-{} chars): {:?}",
-            config.min_word_length, config.max_word_length, invalid_words
-        )));
-    }
-
-    // Check for duplicates
-    let mut unique_words = std::collections::HashSet::new();
-    let mut duplicates = Vec::new();
-
-    for word in words {
-        if !unique_words.insert(word) {
-            duplicates.push(word);
-        }
-    }
-
-    if !duplicates.is_empty() {
-        return Err(WordlistError::ValidationFailed(format!(
-            "Duplicate words found: {:?}",
-            duplicates
-        )));
-    }
-
-    Ok(())
-}
-
 /// Get wordlist statistics for debugging/monitoring
 pub fn get_stats() -> Option<WordlistStats> {
-    let words = get_wordlist()?;
-
-    Some(WordlistStats {
-        word_count: words.len(),
-        entropy_bits: (words.len() as f64).log2(),
-        avg_word_length: words.iter().map(|w| w.len()).sum::<usize>() as f64 / words.len() as f64,
-        combinations_2_words: (words.len() as f64).powi(2) as u64,
-        combinations_3_words: (words.len() as f64).powi(3) as u64,
-        combinations_4_words: (words.len() as f64).powi(4) as u64,
-    })
-}
-
-/// Statistics about the loaded wordlist
-#[derive(Debug)]
-pub struct WordlistStats {
-    pub word_count: usize,
-    pub entropy_bits: f64,
-    pub avg_word_length: f64,
-    pub combinations_2_words: u64,
-    pub combinations_3_words: u64,
-    pub combinations_4_words: u64,
+    wordlist_management::wordlist_stats(get_wordlist()?)
 }
 
 #[cfg(test)]
@@ -240,7 +138,7 @@ cherry
 DURIAN
 "#;
 
-        let words = parse_wordlist(content).unwrap();
+        let words = wordlist_management::parse_wordlist(content).unwrap();
         assert_eq!(words, vec!["apple", "banana", "cherry", "durian"]);
     }
 
@@ -296,7 +194,7 @@ cherry
 _underscore
 "#;
 
-        let words = parse_wordlist(content).unwrap();
+        let words = wordlist_management::parse_wordlist(content).unwrap();
         assert_eq!(words, vec!["apple", "cherry"]);
     }
 

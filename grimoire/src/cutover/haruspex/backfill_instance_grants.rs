@@ -15,9 +15,10 @@ use haruspex::stores::{GrantStore, Resource, Role as HaruspexRole, RoleGrant, Su
 use serde::Serialize;
 use sqlx::SqlitePool;
 
+use super::haruspex_bridge;
 use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
-use crate::users::{haruspex_bridge, UserRole};
+use crate::users::UserRole;
 
 /// who backfilled grants are recorded as `granted_by` - matches haruspex's
 /// own proving example so the two are easy to cross-reference.

@@ -3,7 +3,7 @@
 //!
 //! credentials live in haruspex's own sqlite database (see
 //! `crate::database::connect_haruspex`), keyed by a haruspex identity id
-//! rather than grimoire's own user id - `crate::users::haruspex_bridge`
+//! rather than grimoire's own user id - `crate::cutover::haruspex::haruspex_bridge`
 //! translates between the two so this module's public surface
 //! (`WebAuthnService`) can stay keyed on grimoire user ids, the way every
 //! caller (the p2p ceremony handlers and the http webauthn routes, which
@@ -12,7 +12,7 @@
 
 use crate::database;
 use crate::response::GrimoireResponse;
-use crate::users::haruspex_bridge;
+use crate::cutover::haruspex::haruspex_bridge;
 use crate::users::models::WebAuthnCredential;
 use haruspex::sqlite::{SqliteCredentialStore, SqliteIdentityStore};
 use haruspex::stores::{Credential, CredentialManagementStore, CredentialStore};

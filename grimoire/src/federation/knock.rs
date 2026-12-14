@@ -241,7 +241,8 @@ impl KnockPolicy for GrimoireKnockPolicy {
             Ok(pool) => SqliteIdentityStore::new(pool),
             Err(e) => return Err(PolicyError::new(format!("database error: {e}"))),
         };
-        let identity_id = crate::users::haruspex_bridge::identity_id_for_existing_user(&user.id);
+        let identity_id =
+            crate::cutover::haruspex::haruspex_bridge::identity_id_for_existing_user(&user.id);
         let account = match identities.get_identity(identity_id).await {
             Ok(identity) => identity,
             Err(e) => return Err(PolicyError::new(format!("failed to load identity: {e}"))),
@@ -438,7 +439,7 @@ pub async fn list_knocks(include_all: bool) -> GrimoireResponse<Vec<KnockRequest
 
         let user_state = match identities_by_node.get(&knock.node_id) {
             Some(identity) => {
-                match crate::users::haruspex_bridge::grimoire_user_id_for_identity(
+                match crate::cutover::haruspex::haruspex_bridge::grimoire_user_id_for_identity(
                     &identities,
                     identity.id,
                 )
@@ -531,14 +532,15 @@ pub async fn accept_knock(
             message: e.to_string(),
         })?
     {
-        let grimoire_user_id = crate::users::haruspex_bridge::grimoire_user_id_for_identity(
-            &identities,
-            device.identity_id,
-        )
-        .await
-        .map_err(|e| GrimoireError::ProcessingFailed {
-            message: e.to_string(),
-        })?;
+        let grimoire_user_id =
+            crate::cutover::haruspex::haruspex_bridge::grimoire_user_id_for_identity(
+                &identities,
+                device.identity_id,
+            )
+            .await
+            .map_err(|e| GrimoireError::ProcessingFailed {
+                message: e.to_string(),
+            })?;
 
         if let Some(grimoire_user_id) = grimoire_user_id {
             if let Some(existing_user) = crate::users::UserService::new()

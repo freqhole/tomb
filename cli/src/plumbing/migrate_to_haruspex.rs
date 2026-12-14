@@ -3,7 +3,7 @@
 //! tables.
 
 use crate::plumbing::utils::CommandOutput;
-use grimoire::users::migrate_to_haruspex;
+use grimoire::cutover::haruspex::migrate_to_haruspex;
 
 /// run the grimoire auth tables -> haruspex database migration.
 ///

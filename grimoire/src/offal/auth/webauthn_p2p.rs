@@ -213,7 +213,8 @@ async fn haruspex_webauthn_stores() -> Result<
 /// path: POST /api/auth/webauthn/register/start
 #[cfg(feature = "webauthn")]
 pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::users::{haruspex_bridge, UserService};
+    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::UserService;
     use haruspex::onboarding::prepare_registration;
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
@@ -330,7 +331,8 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
 /// path: POST /api/auth/webauthn/register/finish
 #[cfg(feature = "webauthn")]
 pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::users::{haruspex_bridge, UserService};
+    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::UserService;
     use haruspex::onboarding::completion::{finish_registration, FinishRegistrationArgs};
     use haruspex::webauthn::WebauthnCeremony;
 
@@ -418,7 +420,7 @@ pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireRespo
 /// the user is identified from the credential's embedded userHandle in login_finish.
 #[cfg(feature = "webauthn")]
 pub async fn login_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::users::haruspex_bridge;
+    use crate::cutover::haruspex::haruspex_bridge;
     use haruspex::webauthn::WebauthnCeremony;
 
     let req: P2pLoginStartRequest = match serde_json::from_value(body) {

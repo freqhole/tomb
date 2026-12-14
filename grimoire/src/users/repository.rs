@@ -4,7 +4,7 @@
 //! including users, invite codes, favorites, ratings, and sessions.
 
 use crate::database;
-use crate::users::haruspex_bridge;
+use crate::cutover::haruspex::haruspex_bridge;
 use crate::users::models::*;
 use haruspex::stores::{
     DeviceManagementStore, IdentityStore, InviteCode as HaruspexInviteCode,

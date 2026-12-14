@@ -58,7 +58,7 @@ pub async fn register_start(
     username: &str,
     invite_code: Option<&str>,
 ) -> Result<RegisterStartResult, WebauthnCeremonyError> {
-    use crate::users::haruspex_bridge::GrimoireRegistrationAccounts;
+    use crate::cutover::haruspex::haruspex_bridge::GrimoireRegistrationAccounts;
     use haruspex::onboarding::prepare_registration;
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
@@ -119,7 +119,8 @@ pub async fn register_finish(
     nonce: &str,
     credential: JsonValue,
 ) -> Result<User, WebauthnCeremonyError> {
-    use crate::users::{haruspex_bridge, UserService};
+    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::UserService;
     use haruspex::onboarding::completion::{finish_registration, FinishRegistrationArgs};
     use haruspex::webauthn::WebauthnCeremony;
 
@@ -185,7 +186,7 @@ pub async fn login_start(
     origin: &str,
     username: Option<&str>,
 ) -> Result<LoginStartResult, WebauthnCeremonyError> {
-    use crate::users::haruspex_bridge;
+    use crate::cutover::haruspex::haruspex_bridge;
     use haruspex::webauthn::WebauthnCeremony;
 
     let rp_id = crate::config::extract_rp_id(origin)
@@ -276,7 +277,8 @@ pub(crate) async fn complete_verified_login(
     node_id: Option<&str>,
     now: i64,
 ) -> Result<User, WebauthnCeremonyError> {
-    use crate::users::{haruspex_bridge, UserService};
+    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::UserService;
 
     let user_id = haruspex_bridge::grimoire_user_id_for_identity(identities, identity_id)
         .await
@@ -306,7 +308,9 @@ async fn admit_verified_login(
             "passkey authentication failed".into(),
         ));
     }
-    if crate::users::haruspex_bridge::identity_id_for_existing_user(&user.id) != identity_id {
+    if crate::cutover::haruspex::haruspex_bridge::identity_id_for_existing_user(&user.id)
+        != identity_id
+    {
         return Err(WebauthnCeremonyError::Internal(
             "account identity does not match the current ID mapping".into(),
         ));
@@ -473,7 +477,8 @@ mod tests {
             haruspex_user_id: None,
             metadata: None,
         };
-        let identity_id = crate::users::haruspex_bridge::identity_id_for_existing_user(&user.id);
+        let identity_id =
+            crate::cutover::haruspex::haruspex_bridge::identity_id_for_existing_user(&user.id);
         let other_id = uuid::Uuid::new_v4();
         for id in [identity_id, other_id] {
             identities

@@ -4,7 +4,7 @@
 //! user.
 
 use crate::plumbing::utils::CommandOutput;
-use grimoire::users::backfill_instance_grants;
+use grimoire::cutover::haruspex::backfill_instance_grants;
 
 /// backfill real haruspex `RoleGrant` rows on the instance resource from
 /// grimoire's own `user_accountz.role` column.

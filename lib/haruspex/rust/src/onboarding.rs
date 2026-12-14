@@ -174,6 +174,8 @@ pub async fn prepare_registration(
 pub mod completion;
 pub mod invite_code;
 pub mod invite_policy;
+pub mod wordlist;
+pub mod wordlist_management;
 
 #[cfg(test)]
 mod tests {

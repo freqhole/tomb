@@ -1,4 +1,4 @@
-//! Wordlist service for grimoire
+//! wordlist service for invite-code setup
 //!
 //! This module provides high-level wordlist services that handle generation,
 //! validation, and statistics for wordlists used in invite code generation.

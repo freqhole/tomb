@@ -28,9 +28,9 @@ use sqlx::SqlitePool;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+use super::haruspex_bridge;
 use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
-use crate::users::haruspex_bridge;
 
 /// namespace used to derive a stable haruspex knock id from a grimoire
 /// `knock_requestz` row's own id. grimoire's original id is a short hex
@@ -937,7 +937,7 @@ mod tests {
     // tests that touch real db pools (the pools are process-wide
     // singletons, so this can't safely share a process with unrelated
     // tests) - run explicitly with:
-    // cargo test -p grimoire --lib -- --ignored --exact users::migrate_to_haruspex::tests::test_migrate_to_haruspex_full_flow_is_idempotent
+    // cargo test -p grimoire --lib -- --ignored --exact cutover::haruspex::migrate_to_haruspex::tests::test_migrate_to_haruspex_full_flow_is_idempotent
     #[tokio::test]
     #[ignore = "needs its own process: touches the real db pool singletons"]
     async fn test_migrate_to_haruspex_full_flow_is_idempotent() {

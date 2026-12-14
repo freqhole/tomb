@@ -39,11 +39,12 @@ use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
 use crate::api_registry::RouteAuth;
+use crate::cutover::haruspex::haruspex_bridge;
 use crate::database;
 use crate::error::{ErrorDetail, GrimoireError, GrimoireResult};
 use crate::offal::Caller;
 use crate::response::GrimoireResponse;
-use crate::users::{haruspex_bridge, UserRole};
+use crate::users::UserRole;
 
 /// grimoire's role hierarchy maps onto haruspex's grantable roles one for
 /// one - both distinguish root/admin/member/viewer with the same ordering.

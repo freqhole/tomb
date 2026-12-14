@@ -12,13 +12,10 @@ pub mod webauthn;
 pub mod webauthn_ceremony;
 pub mod webauthn_models;
 
-mod backfill_instance_grants;
-pub(crate) mod haruspex_bridge;
-mod migrate_to_haruspex;
-
-pub use backfill_instance_grants::{backfill_instance_grants, BackfillReport};
-pub use migrate_to_haruspex::{
-    migrate_to_haruspex, MigrationReport, TableCounts, UnresolvedUserRef,
+// CUTOVER: preserve the old public entry points until the migration is removed.
+pub use crate::cutover::haruspex::{
+    backfill_instance_grants, migrate_to_haruspex, BackfillReport, MigrationReport, TableCounts,
+    UnresolvedUserRef,
 };
 
 // Re-export commonly used types

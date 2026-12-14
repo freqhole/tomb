@@ -83,7 +83,7 @@ impl MigrationOutcome {
 }
 
 /// one-line summary of a haruspex auth migration report.
-fn summarize_haruspex_report(report: &crate::users::MigrationReport) -> String {
+fn summarize_haruspex_report(report: &crate::cutover::haruspex::MigrationReport) -> String {
     let tables = [
         &report.identities,
         &report.api_keys,
@@ -321,7 +321,7 @@ pub async fn upgrade_config_and_migrate(
         skip_reason()
     } else {
         crate::progress::report("running haruspex auth migration...".to_string());
-        match crate::users::migrate_to_haruspex().await {
+        match crate::cutover::haruspex::migrate_to_haruspex().await {
             Ok(report) => {
                 let summary = summarize_haruspex_report(&report);
                 let tables = [
