@@ -1,6 +1,7 @@
 use grimoire::admin_dispatch;
 use grimoire::offal::Caller;
 use grimoire::users::{CreateUserRequest, UserRole, UserService};
+use haruspex::stores::{IdentityStore, InviteStore};
 use serde_json::json;
 
 #[tokio::test]
@@ -138,7 +139,136 @@ level = "warn"
         alice.id
     );
 
+    assert!(service.remove_peer_node(&root.id, &second).await.success);
+    assert!(
+        service
+            .hard_delete_peer_node(&root.id, &second)
+            .await
+            .success
+    );
+    assert_eq!(
+        service.get_user_by_node_id(&second).await.data.unwrap().id,
+        alice.id
+    );
+    assert!(service.remove_peer_node(&alice.id, &second).await.success);
+    assert!(service.restore_peer_node(&root.id, &second).await.success);
+    assert!(service.get_user_by_node_id(&second).await.data.is_none());
+    assert!(service.restore_peer_node(&alice.id, &second).await.success);
+    assert_eq!(
+        service.get_user_by_node_id(&second).await.data.unwrap().id,
+        alice.id
+    );
+
+    let wordlist_path = temp.path().join("words.txt");
+    std::fs::write(&wordlist_path, "apple\nbanana\npear\n").unwrap();
+    let initialized = grimoire::wordlist::management::initialize_wordlist(
+        &grimoire::wordlist::management::WordlistConfig {
+            file_path: wordlist_path.to_string_lossy().into_owned(),
+            min_words: 3,
+            min_word_length: 3,
+            max_word_length: 12,
+        },
+    );
+    assert!(initialized.success, "{:?}", initialized.errors);
+    let invite = service
+        .create_account_link_code_internal(&alice.id)
+        .await
+        .data
+        .unwrap();
+    assert_eq!(
+        service
+            .list_own_invite_codes(&alice.id)
+            .await
+            .data
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        !service
+            .revoke_own_invite_code(&invite.code, &root.id)
+            .await
+            .success
+    );
+    assert!(
+        service
+            .revoke_own_invite_code(&invite.code, &alice.id)
+            .await
+            .success
+    );
+    assert!(
+        !service
+            .revoke_own_invite_code(&invite.code, &alice.id)
+            .await
+            .success
+    );
+    assert!(service
+        .list_own_invite_codes(&alice.id)
+        .await
+        .data
+        .unwrap()
+        .is_empty());
+
+    let pool = haruspex::sqlite::open(temp.path()).await.unwrap();
+    let alternate_id = uuid::Uuid::new_v4();
+    let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
+    identities
+        .upsert_identity(haruspex::identity::Identity {
+            id: alternate_id,
+            username: None,
+            created_at: 1,
+            metadata: Some(json!({"grimoire_user_id": alice.id})),
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+    let invites = haruspex::sqlite::SqliteInviteStore::new(pool);
+    invites
+        .create_invite(haruspex::stores::InviteCode {
+            id: uuid::Uuid::new_v4(),
+            code: "alternate-link".into(),
+            code_type: haruspex::stores::InviteCodeType::AccountLink,
+            grants_role: haruspex::stores::Role::Member,
+            link_for_user_id: Some(alternate_id),
+            link_expires_at: None,
+            created_at: 1,
+            used_at: None,
+            used_by: None,
+            is_active: true,
+            max_uses: 1,
+            use_count: 0,
+        })
+        .await
+        .unwrap();
+    assert!(service
+        .list_own_invite_codes(&alice.id)
+        .await
+        .data
+        .unwrap()
+        .is_empty());
+    assert!(
+        service
+            .revoke_own_invite_code("alternate-link", &alice.id)
+            .await
+            .success
+    );
+    assert!(
+        !invites
+            .find_by_code("alternate-link")
+            .await
+            .unwrap()
+            .unwrap()
+            .is_active
+    );
+
     assert!(service.delete_user(&alice.id, &root).await.success);
+    let deleted_nodes = service
+        .get_user_peer_nodes(&alice.id, true)
+        .await
+        .data
+        .unwrap();
+    assert_eq!(deleted_nodes.len(), 1);
+    assert!(deleted_nodes[0].deleted_at.is_some());
     for (command, args) in [
         (
             "peers_allow",

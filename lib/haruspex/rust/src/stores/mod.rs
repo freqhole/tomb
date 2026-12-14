@@ -16,12 +16,14 @@ pub mod knock_store;
 pub mod peer_directory;
 
 pub use challenge_store::{Challenge, ChallengeKind, ChallengeStore, SaveChallengeArgs};
-pub use credential_store::{Credential, CredentialStore};
+pub use credential_store::{Credential, CredentialManagementStore, CredentialStore};
 pub use friend_store::{FriendDirection, FriendEdge, FriendStatus, FriendStore};
 pub use grant_store::{GrantStore, Resource, Role, RoleGrant, Subject};
 pub use group_store::{Group, GroupManagementError, GroupStore, ManagedGroupStore, Membership};
-pub use identity_store::IdentityStore;
-pub use invite_store::{generate_invite_code, InviteCode, InviteCodeType, InviteStore};
+pub use identity_store::{DeviceManagementStore, IdentityStore};
+pub use invite_store::{
+    generate_invite_code, InviteCode, InviteCodeType, InviteManagementStore, InviteStore,
+};
 pub use knock_store::{
     KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore,
 };

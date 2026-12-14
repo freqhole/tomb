@@ -110,6 +110,9 @@ pub async fn prepare_registration(
                 .account_for_identity(target, now)
                 .await?
                 .ok_or(RegistrationError::InvalidInvite)?;
+            if account.id != target || account.deleted_at.is_some() {
+                return Err(RegistrationError::InvalidInvite);
+            }
             let expected = account
                 .username
                 .as_deref()
@@ -293,6 +296,68 @@ mod tests {
         assert_eq!(
             identities.get_identity(existing.id).await.unwrap().unwrap(),
             existing
+        );
+    }
+
+    #[tokio::test]
+    async fn account_link_rejects_a_different_or_deleted_account_identity() {
+        struct WrongAccount(Identity);
+        #[async_trait]
+        impl RegistrationAccounts for WrongAccount {
+            async fn username_exists(&self, _: &str) -> Result<bool, RegistrationError> {
+                Ok(false)
+            }
+            async fn account_for_identity(
+                &self,
+                _: Uuid,
+                _: i64,
+            ) -> Result<Option<Identity>, RegistrationError> {
+                Ok(Some(self.0.clone()))
+            }
+        }
+
+        let pool = test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let invites = SqliteInviteStore::new(pool);
+        let target = account();
+        identities.upsert_identity(target.clone()).await.unwrap();
+        let mut code = invite("link");
+        code.code_type = InviteCodeType::AccountLink;
+        code.link_for_user_id = Some(target.id);
+        invites.create_invite(code).await.unwrap();
+
+        let mut wrong = account();
+        assert_ne!(wrong.id, target.id);
+        for invalid in [wrong.clone(), {
+            wrong.id = target.id;
+            wrong.deleted_at = Some(100);
+            wrong
+        }] {
+            assert!(matches!(
+                prepare_registration(
+                    &identities,
+                    &invites,
+                    &WrongAccount(invalid),
+                    "alice",
+                    Some("link"),
+                    101
+                )
+                .await,
+                Err(RegistrationError::InvalidInvite)
+            ));
+        }
+        assert_eq!(
+            identities.get_identity(target.id).await.unwrap(),
+            Some(target)
+        );
+        assert_eq!(
+            invites
+                .find_by_code("link")
+                .await
+                .unwrap()
+                .unwrap()
+                .use_count,
+            0
         );
     }
 

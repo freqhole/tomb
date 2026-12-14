@@ -782,6 +782,75 @@ async fn provider_neutral_backend_drives_registration_and_both_login_flows() {
 }
 
 #[tokio::test]
+async fn login_rejects_identity_deleted_after_challenge_without_linking_device() {
+    use crate::stores::{Credential, CredentialStore};
+
+    let (credentials, challenges, identities) = ceremony_stores().await;
+    let identity_id = seed_identity(&identities).await;
+    credentials
+        .add_credential(Credential {
+            id: String::new(),
+            identity_id,
+            credential_id: vec![1, 2],
+            credential_data: json!({"opaque": true}),
+            name: None,
+            created_at: 1000,
+            last_used_at: None,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+    let ceremony = WebauthnCeremony {
+        rp_id: RP_ID,
+        rp_name: RP_NAME,
+        credentials: &credentials,
+        challenges: &challenges,
+        identities: &identities,
+    };
+    let mut nonces = Vec::new();
+    for target in [Some((identity_id, "alice")), None] {
+        let (_, nonce) = ceremony
+            .login_start_with_backend(&TestBackend, ORIGIN, target, 1010, 100)
+            .await
+            .unwrap();
+        nonces.push(nonce);
+    }
+
+    let mut identity = identities.get_identity(identity_id).await.unwrap().unwrap();
+    identity.deleted_at = Some(1011);
+    identities.upsert_identity(identity).await.unwrap();
+    for nonce in nonces {
+        assert!(matches!(
+            ceremony
+                .login_finish_with_backend(
+                    &TestBackend,
+                    ORIGIN,
+                    &nonce,
+                    json!("valid"),
+                    Some("device"),
+                    1012
+                )
+                .await,
+            Err(WebauthnError::AuthenticationFailed)
+        ));
+    }
+    assert!(identities
+        .devices_for_identity(identity_id)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        credentials
+            .get_credential(&[1, 2])
+            .await
+            .unwrap()
+            .unwrap()
+            .last_used_at,
+        None
+    );
+}
+
+#[tokio::test]
 async fn register_start_persists_a_challenge_with_the_right_fields() {
     let (credentials, challenges, identities) = ceremony_stores().await;
     let identity_id = seed_identity(&identities).await;

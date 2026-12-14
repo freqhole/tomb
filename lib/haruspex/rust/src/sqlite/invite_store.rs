@@ -8,7 +8,7 @@ use crate::error::StoreError;
 use crate::identity::DeviceNode;
 use crate::stores::grant_store::Role;
 use crate::stores::invite_store::{InviteCode, InviteCodeType};
-use crate::stores::InviteStore;
+use crate::stores::{InviteManagementStore, InviteStore};
 
 pub struct SqliteInviteStore {
     pool: SqlitePool,
@@ -244,6 +244,41 @@ impl InviteStore for SqliteInviteStore {
         .await?;
 
         self.find_by_code(code).await?.ok_or(StoreError::NotFound)
+    }
+}
+
+#[async_trait]
+impl InviteManagementStore for SqliteInviteStore {
+    async fn list_account_links(&self, identity_id: Uuid) -> Result<Vec<InviteCode>, StoreError> {
+        let rows: Vec<InviteRow> = sqlx::query_as(
+            r#"
+            SELECT id, code, code_type, grants_role, link_for_user_id, link_expires_at,
+                   created_at, used_at, used_by, is_active, max_uses, use_count
+            FROM invite_codez
+            WHERE link_for_user_id = ?1 AND code_type = 'account-link'
+              AND is_active = 1 AND used_at IS NULL
+            ORDER BY created_at DESC
+            "#,
+        )
+        .bind(identity_id.to_string())
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter().map(TryInto::try_into).collect()
+    }
+
+    async fn deactivate_for_identity(
+        &self,
+        code: &str,
+        identity_id: Uuid,
+    ) -> Result<bool, StoreError> {
+        let result = sqlx::query(
+            "UPDATE invite_codez SET is_active = 0 WHERE code = ?1 AND link_for_user_id = ?2 AND is_active = 1",
+        )
+        .bind(code)
+        .bind(identity_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() != 0)
     }
 }
 
@@ -684,6 +719,100 @@ mod tests {
         let active = store.list_active().await.unwrap();
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].code, "AAAA-BBBB");
+    }
+
+    #[tokio::test]
+    async fn identity_scoped_invite_management_preserves_visibility_and_ownership() {
+        let store = store().await;
+        let owner = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        seed_identity(&store, owner).await;
+        seed_identity(&store, other).await;
+
+        for (code, target, created, kind, active, expiry) in [
+            (
+                "expired",
+                owner,
+                100,
+                InviteCodeType::AccountLink,
+                true,
+                Some(1),
+            ),
+            (
+                "recent",
+                owner,
+                200,
+                InviteCodeType::AccountLink,
+                true,
+                None,
+            ),
+            ("used", owner, 300, InviteCodeType::AccountLink, true, None),
+            (
+                "inactive",
+                owner,
+                400,
+                InviteCodeType::AccountLink,
+                false,
+                None,
+            ),
+            ("other", other, 500, InviteCodeType::AccountLink, true, None),
+            ("regular", owner, 600, InviteCodeType::Invite, true, None),
+        ] {
+            let mut item = invite(code);
+            item.link_for_user_id = Some(target);
+            item.created_at = created;
+            item.code_type = kind;
+            item.is_active = active;
+            item.link_expires_at = expiry;
+            store.create_invite(item).await.unwrap();
+        }
+        store.redeem("used", owner, 700).await.unwrap();
+        let visible = store.list_account_links(owner).await.unwrap();
+        assert_eq!(
+            visible
+                .iter()
+                .map(|item| item.code.as_str())
+                .collect::<Vec<_>>(),
+            vec!["recent", "expired"]
+        );
+        assert!(!store
+            .deactivate_for_identity("recent", other)
+            .await
+            .unwrap());
+        assert!(!store
+            .deactivate_for_identity("inactive", owner)
+            .await
+            .unwrap());
+        assert!(store
+            .deactivate_for_identity("regular", owner)
+            .await
+            .unwrap());
+        assert!(store
+            .deactivate_for_identity("recent", owner)
+            .await
+            .unwrap());
+        assert!(!store
+            .deactivate_for_identity("recent", owner)
+            .await
+            .unwrap());
+
+        sqlx::query("UPDATE invite_codez SET link_for_user_id = ?1 WHERE code = 'expired'")
+            .bind(other.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert!(!store
+            .deactivate_for_identity("expired", owner)
+            .await
+            .unwrap());
+        assert!(
+            store
+                .find_by_code("expired")
+                .await
+                .unwrap()
+                .unwrap()
+                .is_active
+        );
     }
 
     #[tokio::test]

@@ -63,6 +63,18 @@ async fn app() -> &'static TestApp {
     APP.get_or_init(build_test_app).await
 }
 
+async fn auth_test_pool(app: &TestApp) -> sqlx::SqlitePool {
+    let options = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(app._tempdir.path().join("data").join("haruspex.db"))
+        .foreign_keys(true)
+        .busy_timeout(std::time::Duration::from_secs(5));
+    sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await
+        .unwrap()
+}
+
 /// build a fresh grimoire instance (config, migrations, users) and the
 /// equivalent of `server::start_server`'s router assembly, minus the parts
 /// that don't matter for these tests (tcp bind, cors, compression, tracing).
@@ -399,6 +411,295 @@ async fn invite_availability_keeps_existing_error_types() {
     assert!(service.deactivate_invite_code(&code, &root).await.success);
     let inactive = service.check_invite_code(&code).await;
     assert_eq!(inactive.errors[0].error_type, "invalid_invite_code");
+}
+
+#[cfg(feature = "webauthn")]
+#[tokio::test]
+async fn passkey_account_link_preserves_target_identity_and_metadata() {
+    let _app = app().await;
+    let service = UserService::new();
+    let user = service
+        .register_user(&CreateUserRequest {
+            username: "passkey-link-target".to_string(),
+            role: Some(UserRole::Member),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    let code = service
+        .generate_self_account_link(&user.id)
+        .await
+        .data
+        .unwrap()
+        .code;
+    let pool = auth_test_pool(_app).await;
+    let identity_id: String =
+        sqlx::query_scalar("SELECT link_for_user_id FROM invite_codez WHERE code = ?1")
+            .bind(&code)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let metadata = serde_json::json!({"grimoire_user_id": user.id, "extra": {"keep": true}});
+    sqlx::query("UPDATE identityz SET metadata = ?1 WHERE id = ?2")
+        .bind(metadata.to_string())
+        .bind(&identity_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let result = grimoire::users::webauthn_ceremony::register_start(
+        ALLOWED_ORIGIN,
+        &user.username,
+        Some(&code),
+    )
+    .await
+    .expect("start account-link registration");
+    let challenge_identity: String =
+        sqlx::query_scalar("SELECT identity_id FROM webauthn_challengez WHERE nonce = ?1")
+            .bind(&result.nonce)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(challenge_identity, identity_id);
+    let stored_metadata: String =
+        sqlx::query_scalar("SELECT metadata FROM identityz WHERE id = ?1")
+            .bind(&identity_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&stored_metadata).unwrap(),
+        metadata
+    );
+    assert!(service.check_invite_code(&code).await.success);
+}
+
+#[cfg(feature = "webauthn")]
+#[tokio::test]
+async fn passkey_account_link_rejects_unmapped_identity_without_consuming_invite() {
+    let _app = app().await;
+    let service = UserService::new();
+    let user = service
+        .register_user(&CreateUserRequest {
+            username: "passkey-unmapped-target".to_string(),
+            role: Some(UserRole::Member),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    let pool = auth_test_pool(_app).await;
+    let identity_id = uuid::Uuid::new_v4().to_string();
+    let metadata = serde_json::json!({"grimoire_user_id": user.id});
+    sqlx::query(
+        "INSERT INTO identityz (id, username, created_at, metadata) VALUES (?1, ?2, ?3, ?4)",
+    )
+    .bind(&identity_id)
+    .bind(&user.username)
+    .bind(100_i64)
+    .bind(metadata.to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, created_at, is_active, max_uses, use_count) VALUES (?1, ?2, 'account-link', 'member', ?3, ?4, 1, 1, 0)")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind("non-derived-link")
+        .bind(&identity_id)
+        .bind(100_i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let result = grimoire::users::webauthn_ceremony::register_start(
+        ALLOWED_ORIGIN,
+        &user.username,
+        Some("non-derived-link"),
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(grimoire::users::webauthn_ceremony::WebauthnCeremonyError::Internal(_))
+    ));
+    let use_count: i64 = sqlx::query_scalar("SELECT use_count FROM invite_codez WHERE code = ?1")
+        .bind("non-derived-link")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(use_count, 0);
+    let identities: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identityz WHERE username = ?1")
+        .bind(&user.username)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(identities, 1);
+}
+
+#[tokio::test]
+async fn passkey_management_keeps_mutations_scoped_to_owner() {
+    let _app = app().await;
+    let users = UserService::new();
+    let owner = users
+        .register_user(&CreateUserRequest {
+            username: "passkey-owner".to_string(),
+            role: Some(UserRole::Member),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    let other = users
+        .register_user(&CreateUserRequest {
+            username: "passkey-other".to_string(),
+            role: Some(UserRole::Member),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    let code = users
+        .generate_self_account_link(&owner.id)
+        .await
+        .data
+        .unwrap()
+        .code;
+    let pool = auth_test_pool(_app).await;
+    let identity_id: String =
+        sqlx::query_scalar("SELECT link_for_user_id FROM invite_codez WHERE code = ?1")
+            .bind(code)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let credential_row_id = uuid::Uuid::new_v4().to_string();
+    sqlx::query("INSERT INTO credentialz (id, identity_id, credential_id, credential_data, name, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+        .bind(&credential_row_id)
+        .bind(identity_id)
+        .bind(credential_row_id.as_bytes())
+        .bind("{}")
+        .bind("original")
+        .bind(100_i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let credentials = grimoire::users::WebAuthnService::new();
+    assert!(
+        credentials
+            .update_passkey_name(&credential_row_id, &other.id, Some("wrong"))
+            .await
+            .success
+    );
+    assert!(
+        credentials
+            .delete_credential(&credential_row_id, &other.id)
+            .await
+            .success
+    );
+    assert_eq!(
+        credentials
+            .list_credentials_meta(&owner.id)
+            .await
+            .data
+            .unwrap()[0]
+            .name
+            .as_deref(),
+        Some("original")
+    );
+    assert!(
+        credentials
+            .update_passkey_name(&credential_row_id, &owner.id, Some("renamed"))
+            .await
+            .success
+    );
+    assert_eq!(
+        credentials
+            .list_credentials_meta(&owner.id)
+            .await
+            .data
+            .unwrap()[0]
+            .name
+            .as_deref(),
+        Some("renamed")
+    );
+    assert!(
+        credentials
+            .delete_credential(&credential_row_id, &owner.id)
+            .await
+            .success
+    );
+    assert!(credentials
+        .list_credentials_meta(&owner.id)
+        .await
+        .data
+        .unwrap()
+        .is_empty());
+}
+
+#[cfg(feature = "webauthn")]
+#[tokio::test]
+async fn targeted_passkey_login_rejects_deleted_app_accounts_on_both_transports() {
+    let app = app().await;
+    let users = UserService::new();
+    let user = users
+        .register_user(&CreateUserRequest {
+            username: "passkey-deleted-account".to_string(),
+            role: Some(UserRole::Member),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    let code = users
+        .generate_self_account_link(&user.id)
+        .await
+        .data
+        .unwrap()
+        .code;
+    let pool = auth_test_pool(app).await;
+    let identity_id: String =
+        sqlx::query_scalar("SELECT link_for_user_id FROM invite_codez WHERE code = ?1")
+            .bind(code)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let metadata = serde_json::json!({"grimoire_user_id": user.id, "extra": true}).to_string();
+    sqlx::query("UPDATE identityz SET metadata = ?1 WHERE id = ?2")
+        .bind(&metadata)
+        .bind(&identity_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(users.delete_user(&user.id, &user).await.success);
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/auth/webauthn/login/start")
+        .header(header::ORIGIN, ALLOWED_ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::json!({ "username": user.username }).to_string(),
+        ))
+        .unwrap();
+    let response = app.router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["error"], "passkey authentication failed");
+
+    let caller = grimoire::offal::Caller::new("guest", "guest", UserRole::Viewer);
+    let result = grimoire::offal::auth::webauthn_p2p::login_start(
+        &caller,
+        serde_json::json!({"username": user.username, "origin": ALLOWED_ORIGIN}),
+    )
+    .await;
+    assert!(!result.success);
+    assert_eq!(result.message, "passkey authentication failed");
+    let after: String = sqlx::query_scalar("SELECT metadata FROM identityz WHERE id = ?1")
+        .bind(identity_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(after, metadata);
 }
 
 #[tokio::test]

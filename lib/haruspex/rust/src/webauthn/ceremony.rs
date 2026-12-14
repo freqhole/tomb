@@ -359,44 +359,46 @@ impl<'a> WebauthnCeremony<'a> {
                 .ok_or(WebauthnError::InvalidChallenge)?,
         };
 
-        let identity_id = if challenge.kind == ChallengeKind::DiscoverableAuthentication {
-            // identify the owning identity from the credential's raw id
-            // directly, rather than trusting a user handle the authenticator
-            // may not have sent.
-            let cred_id = backend.credential_id(&credential)?;
-            let stored = self
-                .credentials
-                .get_credential(&cred_id)
-                .await?
-                .ok_or(WebauthnError::AuthenticationFailed)?;
-            let identity_id = stored.identity_id;
+        let (identity_id, credential_id) =
+            if challenge.kind == ChallengeKind::DiscoverableAuthentication {
+                // identify the owning identity from the credential's raw id
+                // directly, rather than trusting a user handle the authenticator
+                // may not have sent.
+                let cred_id = backend.credential_id(&credential)?;
+                let stored = self
+                    .credentials
+                    .get_credential(&cred_id)
+                    .await?
+                    .ok_or(WebauthnError::AuthenticationFailed)?;
+                let identity_id = stored.identity_id;
 
-            let credential_id = backend.finish_discoverable_authentication(
-                origin,
-                credential,
-                &challenge.challenge_json,
-                stored.credential_data,
-            )?;
+                let credential_id = backend.finish_discoverable_authentication(
+                    origin,
+                    credential,
+                    &challenge.challenge_json,
+                    stored.credential_data,
+                )?;
 
-            self.credentials
-                .touch_last_used(&credential_id, now)
-                .await?;
+                (identity_id, credential_id)
+            } else {
+                let identity_id = challenge.identity_id.ok_or_else(|| {
+                    WebauthnError::Ceremony("challenge missing identity_id".to_string())
+                })?;
 
-            identity_id
-        } else {
-            let identity_id = challenge.identity_id.ok_or_else(|| {
-                WebauthnError::Ceremony("challenge missing identity_id".to_string())
-            })?;
+                let credential_id =
+                    backend.finish_authentication(origin, credential, &challenge.challenge_json)?;
 
-            let credential_id =
-                backend.finish_authentication(origin, credential, &challenge.challenge_json)?;
+                (identity_id, credential_id)
+            };
 
-            self.credentials
-                .touch_last_used(&credential_id, now)
-                .await?;
-
-            identity_id
-        };
+        self.identities
+            .get_identity(identity_id)
+            .await?
+            .filter(|identity| identity.deleted_at.is_none())
+            .ok_or(WebauthnError::AuthenticationFailed)?;
+        self.credentials
+            .touch_last_used(&credential_id, now)
+            .await?;
 
         if let Some(node_id) = node_id {
             self.link_node(identity_id, node_id, now).await?;

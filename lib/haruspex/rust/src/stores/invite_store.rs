@@ -143,6 +143,22 @@ pub trait InviteStore: Send + Sync {
     async fn update_grants_role(&self, code: &str, role: Role) -> Result<InviteCode, StoreError>;
 }
 
+/// identity-scoped invite management. callers must authorize the identity.
+#[async_trait]
+pub trait InviteManagementStore: Send + Sync {
+    /// list active, never-used account-link codes, newest first. expired
+    /// codes remain visible until deactivated.
+    async fn list_account_links(&self, identity_id: Uuid) -> Result<Vec<InviteCode>, StoreError>;
+
+    /// deactivate an active code only if its target still matches.
+    /// returns whether a code was deactivated, regardless of its type.
+    async fn deactivate_for_identity(
+        &self,
+        code: &str,
+        identity_id: Uuid,
+    ) -> Result<bool, StoreError>;
+}
+
 /// generate a random invite code: four groups of four uppercase
 /// alphanumeric characters (drawn from an ambiguity-reduced alphabet - no
 /// `0`/`O`/`1`/`I`), hyphen-separated, e.g. `"7K4M-QRT9-2XCV-8FHN"`. this

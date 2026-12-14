@@ -94,3 +94,28 @@ pub trait IdentityStore: Send + Sync {
         new_identity_id: Uuid,
     ) -> Result<(), StoreError>;
 }
+
+/// device lifecycle operations scoped to an identity. missing and foreign
+/// devices are unchanged; these operations do not authorize the caller.
+#[async_trait]
+pub trait DeviceManagementStore: Send + Sync {
+    async fn remove_owned_device(
+        &self,
+        identity_id: Uuid,
+        node_id: &str,
+        now: i64,
+    ) -> Result<(), StoreError>;
+    async fn restore_owned_device(
+        &self,
+        identity_id: Uuid,
+        node_id: &str,
+    ) -> Result<(), StoreError>;
+    async fn hard_delete_owned_device(
+        &self,
+        identity_id: Uuid,
+        node_id: &str,
+    ) -> Result<(), StoreError>;
+    async fn remove_all_devices(&self, identity_id: Uuid, now: i64) -> Result<u64, StoreError>;
+    async fn hard_delete_device_by_node(&self, node_id: &str) -> Result<u64, StoreError>;
+    async fn touch_active_device(&self, node_id: &str, now: i64) -> Result<(), StoreError>;
+}

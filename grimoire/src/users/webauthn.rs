@@ -15,7 +15,7 @@ use crate::response::GrimoireResponse;
 use crate::users::haruspex_bridge;
 use crate::users::models::WebAuthnCredential;
 use haruspex::sqlite::SqliteCredentialStore;
-use haruspex::stores::{Credential, CredentialStore};
+use haruspex::stores::{Credential, CredentialManagementStore, CredentialStore};
 use time::OffsetDateTime;
 
 /// open haruspex's database, mapping a connection failure to an
@@ -110,18 +110,10 @@ impl WebAuthnService {
         };
         let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
         let credentials = SqliteCredentialStore::new(pool);
-        let rows = match credentials.list_for_identity(identity_id).await {
-            Ok(rows) => rows,
-            Err(e) => {
-                return GrimoireResponse::failure("failed to delete credential", vec![e.into()])
-            }
-        };
-
-        let Some(target) = rows.into_iter().find(|c| c.id == credential_row_id) else {
-            return GrimoireResponse::success("credential deleted", ());
-        };
-
-        match credentials.remove_credential(&target.credential_id).await {
+        match credentials
+            .remove_for_identity(identity_id, credential_row_id)
+            .await
+        {
             Ok(()) => GrimoireResponse::success("credential deleted", ()),
             Err(e) => GrimoireResponse::failure("failed to delete credential", vec![e.into()]),
         }
@@ -140,18 +132,8 @@ impl WebAuthnService {
         };
         let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
         let credentials = SqliteCredentialStore::new(pool);
-        let owns_row = match credentials.list_for_identity(identity_id).await {
-            Ok(rows) => rows.iter().any(|c| c.id == credential_row_id),
-            Err(e) => {
-                return GrimoireResponse::failure("failed to update passkey name", vec![e.into()])
-            }
-        };
-        if !owns_row {
-            return GrimoireResponse::success("passkey name updated", ());
-        }
-
         match credentials
-            .rename_credential(credential_row_id, name.map(str::to_string))
+            .rename_for_identity(identity_id, credential_row_id, name.map(str::to_string))
             .await
         {
             Ok(()) => GrimoireResponse::success("passkey name updated", ()),

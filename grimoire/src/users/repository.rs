@@ -7,8 +7,9 @@ use crate::database;
 use crate::users::haruspex_bridge;
 use crate::users::models::*;
 use haruspex::stores::{
-    IdentityStore, InviteCode as HaruspexInviteCode, InviteCodeType as HaruspexInviteCodeType,
-    InviteStore, Role as HaruspexRole,
+    DeviceManagementStore, IdentityStore, InviteCode as HaruspexInviteCode,
+    InviteCodeType as HaruspexInviteCodeType, InviteManagementStore, InviteStore,
+    Role as HaruspexRole,
 };
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -432,8 +433,8 @@ impl UserRepository {
     ///
     /// also cascade-soft-deletes all of the user's currently-active devices.
     /// device state lives in haruspex's own database, so it can't share
-    /// this transaction - the cascade runs as a best-effort follow-up once
-    /// the user row itself is committed as deleted.
+    /// this transaction - the cascade runs after the user row is committed.
+    /// a cascade failure is returned but does not roll back the user row.
     // CUTOVER(0.2.0): the legacy user_peer_nodez cascade below can be deleted once grimoire.user_peer_nodez table is dropped
     pub async fn delete_user(&self, user_id: &str) -> AuthResult<()> {
         let pool = database::connect().await?;
@@ -469,11 +470,7 @@ impl UserRepository {
 
         let identities = identity_store().await?;
         let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
-        for device in identities.devices_for_identity(identity_id).await? {
-            if device.deleted_at.is_none() {
-                identities.remove_device(&device.node_id).await?;
-            }
-        }
+        identities.remove_all_devices(identity_id, now).await?;
 
         Ok(())
     }
@@ -690,21 +687,20 @@ impl UserRepository {
         if !invite.is_active {
             return Ok(false);
         }
-        let owner_matches = match invite.link_for_user_id {
+        let identity_id = match invite.link_for_user_id {
             Some(identity_id) => {
-                haruspex_bridge::grimoire_user_id_for_identity(&identities, identity_id)
+                if haruspex_bridge::grimoire_user_id_for_identity(&identities, identity_id)
                     .await?
                     .as_deref()
-                    == Some(user_id)
+                    != Some(user_id)
+                {
+                    return Ok(false);
+                }
+                identity_id
             }
-            None => false,
+            None => return Ok(false),
         };
-        if !owner_matches {
-            return Ok(false);
-        }
-
-        store.deactivate(code).await?;
-        Ok(true)
+        Ok(store.deactivate_for_identity(code, identity_id).await?)
     }
 
     /// List active account-link codes belonging to a specific user.
@@ -714,15 +710,9 @@ impl UserRepository {
         let target_identity = haruspex_bridge::identity_id_for_existing_user(user_id);
 
         let mut own_codes = Vec::new();
-        for invite in store.list_active().await? {
-            if invite.used_at.is_none()
-                && invite.code_type == HaruspexInviteCodeType::AccountLink
-                && invite.link_for_user_id == Some(target_identity)
-            {
-                own_codes.push(to_grimoire_invite_code(&identities, invite).await?);
-            }
+        for invite in store.list_account_links(target_identity).await? {
+            own_codes.push(to_grimoire_invite_code(&identities, invite).await?);
         }
-        own_codes.sort_by_key(|invite| std::cmp::Reverse(invite.created_at));
         Ok(own_codes)
     }
 
@@ -791,10 +781,8 @@ impl UserRepository {
     /// Restore a soft-deleted user (set deleted_at = NULL).
     ///
     /// devices tracked in haruspex are NOT auto-restored here: haruspex's
-    /// `remove_device` stamps its own `deleted_at` internally rather than
-    /// accepting one, so there's no reliable way to tell a device that was
-    /// cascade-deleted alongside this user apart from one removed
-    /// individually beforehand. restore those explicitly via
+    /// matching timestamps do not prove which devices were removed with the
+    /// user rather than individually. restore those explicitly via
     /// `restore_peer_node` after restoring the user.
     // CUTOVER(0.2.0): the legacy user_peer_nodez restore logic below (matched by deleted_at timestamp) can be deleted once grimoire.user_peer_nodez table is dropped
     pub async fn restore_user(&self, user_id: &str) -> AuthResult<User> {
@@ -1102,12 +1090,10 @@ impl UserRepository {
         let identities = identity_store().await?;
         let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
 
-        if let Some(device) = identities.resolve_device(node_id).await? {
-            if device.identity_id == identity_id {
-                identities.remove_device(node_id).await?;
-            }
-        }
-
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        identities
+            .remove_owned_device(identity_id, node_id, now)
+            .await?;
         Ok(())
     }
 
@@ -1118,21 +1104,9 @@ impl UserRepository {
         let identities = identity_store().await?;
         let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
 
-        if let Some(device) = identities.resolve_device(node_id).await? {
-            if device.identity_id == identity_id {
-                identities
-                    .add_device(haruspex::identity::DeviceNode {
-                        identity_id,
-                        node_id: node_id.to_string(),
-                        instance_name: None,
-                        created_at: device.last_seen_at,
-                        last_seen_at: device.last_seen_at,
-                        deleted_at: None,
-                    })
-                    .await?;
-            }
-        }
-
+        identities
+            .restore_owned_device(identity_id, node_id)
+            .await?;
         Ok(())
     }
 
@@ -1145,26 +1119,19 @@ impl UserRepository {
         let identities = identity_store().await?;
         let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
 
-        if let Some(device) = identities.resolve_device(node_id).await? {
-            if device.identity_id == identity_id {
-                identities.hard_delete_device(node_id).await?;
-            }
-        }
-
+        identities
+            .hard_delete_owned_device(identity_id, node_id)
+            .await?;
         Ok(())
     }
 
     /// Permanently delete every peer-node row for the given node id,
     /// regardless of user ownership. returns rows deleted.
     pub async fn hard_delete_peer_node_by_node_id(&self, node_id: &str) -> AuthResult<u64> {
-        let identities = identity_store().await?;
-
-        if identities.resolve_device(node_id).await?.is_some() {
-            identities.hard_delete_device(node_id).await?;
-            Ok(1)
-        } else {
-            Ok(0)
-        }
+        Ok(identity_store()
+            .await?
+            .hard_delete_device_by_node(node_id)
+            .await?)
     }
 
     /// Move a peer-node mapping to a different user and clear any
@@ -1191,15 +1158,11 @@ impl UserRepository {
     /// Update last_seen_at for a peer node (for tracking active connections).
     /// no-op for soft-deleted rows.
     pub async fn touch_peer_node(&self, node_id: &str) -> AuthResult<()> {
-        let identities = identity_store().await?;
-
-        if let Some(device) = identities.resolve_device(node_id).await? {
-            if device.deleted_at.is_none() {
-                let now = OffsetDateTime::now_utc().unix_timestamp();
-                identities.touch_device(node_id, now).await?;
-            }
-        }
-
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        identity_store()
+            .await?
+            .touch_active_device(node_id, now)
+            .await?;
         Ok(())
     }
 

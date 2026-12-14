@@ -42,3 +42,20 @@ pub trait CredentialStore: Send + Sync {
     async fn rename_credential(&self, id: &str, new_name: Option<String>)
         -> Result<(), StoreError>;
 }
+
+/// owner-scoped passkey changes. a missing or foreign row is a no-op.
+#[async_trait]
+pub trait CredentialManagementStore: Send + Sync {
+    async fn remove_for_identity(
+        &self,
+        identity_id: Uuid,
+        credential_row_id: &str,
+    ) -> Result<(), StoreError>;
+
+    async fn rename_for_identity(
+        &self,
+        identity_id: Uuid,
+        credential_row_id: &str,
+        new_name: Option<String>,
+    ) -> Result<(), StoreError>;
+}

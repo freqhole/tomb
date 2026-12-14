@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::error::StoreError;
 use crate::identity::{DeviceNode, Identity};
-use crate::stores::IdentityStore;
+use crate::stores::{DeviceManagementStore, IdentityStore};
 
 pub struct SqliteIdentityStore {
     pool: SqlitePool,
@@ -413,6 +413,80 @@ impl IdentityStore for SqliteIdentityStore {
     }
 }
 
+#[async_trait]
+impl DeviceManagementStore for SqliteIdentityStore {
+    async fn remove_owned_device(
+        &self,
+        identity_id: Uuid,
+        node_id: &str,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        sqlx::query("UPDATE device_nodez SET deleted_at = ?1 WHERE identity_id = ?2 AND node_id = ?3 AND deleted_at IS NULL")
+            .bind(now)
+            .bind(identity_id.to_string())
+            .bind(node_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn restore_owned_device(
+        &self,
+        identity_id: Uuid,
+        node_id: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query("UPDATE device_nodez SET deleted_at = NULL WHERE identity_id = ?1 AND node_id = ?2 AND deleted_at IS NOT NULL")
+            .bind(identity_id.to_string())
+            .bind(node_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn hard_delete_owned_device(
+        &self,
+        identity_id: Uuid,
+        node_id: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM device_nodez WHERE identity_id = ?1 AND node_id = ?2")
+            .bind(identity_id.to_string())
+            .bind(node_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn remove_all_devices(&self, identity_id: Uuid, now: i64) -> Result<u64, StoreError> {
+        let result = sqlx::query(
+            "UPDATE device_nodez SET deleted_at = ?1 WHERE identity_id = ?2 AND deleted_at IS NULL",
+        )
+        .bind(now)
+        .bind(identity_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected())
+    }
+
+    async fn hard_delete_device_by_node(&self, node_id: &str) -> Result<u64, StoreError> {
+        let result = sqlx::query("DELETE FROM device_nodez WHERE node_id = ?1")
+            .bind(node_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
+
+    async fn touch_active_device(&self, node_id: &str, now: i64) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE device_nodez SET last_seen_at = ?1 WHERE node_id = ?2 AND deleted_at IS NULL",
+        )
+        .bind(now)
+        .bind(node_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
 pub(super) async fn add_device_on(
     connection: &mut sqlx::SqliteConnection,
     device: DeviceNode,
@@ -545,6 +619,182 @@ mod tests {
 
         let resolved = store.resolve_device("node-a").await.unwrap().unwrap();
         assert_eq!(resolved, device);
+    }
+
+    #[tokio::test]
+    async fn scoped_device_lifecycle_keeps_ownership_and_metadata() {
+        let store = store().await;
+        let owner = new_identity(Some("owner"));
+        let other = new_identity(Some("other"));
+        store.upsert_identity(owner.clone()).await.unwrap();
+        store.upsert_identity(other.clone()).await.unwrap();
+        for (identity_id, node_id) in [
+            (owner.id, "first"),
+            (owner.id, "second"),
+            (other.id, "other"),
+        ] {
+            store
+                .add_device(DeviceNode {
+                    identity_id,
+                    node_id: node_id.into(),
+                    instance_name: Some("laptop".into()),
+                    created_at: 10,
+                    last_seen_at: 20,
+                    deleted_at: None,
+                })
+                .await
+                .unwrap();
+        }
+
+        store
+            .remove_owned_device(other.id, "first", 30)
+            .await
+            .unwrap();
+        store.restore_owned_device(other.id, "first").await.unwrap();
+        store
+            .hard_delete_owned_device(other.id, "first")
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .resolve_device("first")
+                .await
+                .unwrap()
+                .unwrap()
+                .deleted_at,
+            None
+        );
+
+        store
+            .remove_owned_device(owner.id, "first", 30)
+            .await
+            .unwrap();
+        store.restore_owned_device(other.id, "first").await.unwrap();
+        store.touch_active_device("first", 40).await.unwrap();
+        let removed = store.resolve_device("first").await.unwrap().unwrap();
+        assert_eq!(removed.deleted_at, Some(30));
+        assert_eq!(removed.last_seen_at, 20);
+        store.restore_owned_device(owner.id, "first").await.unwrap();
+        let restored = store.resolve_device("first").await.unwrap().unwrap();
+        assert_eq!(restored.deleted_at, None);
+        assert_eq!(restored.created_at, 10);
+        assert_eq!(restored.last_seen_at, 20);
+        assert_eq!(restored.instance_name.as_deref(), Some("laptop"));
+        store.touch_active_device("second", 45).await.unwrap();
+        assert_eq!(
+            store
+                .resolve_device("second")
+                .await
+                .unwrap()
+                .unwrap()
+                .last_seen_at,
+            45
+        );
+
+        store
+            .remove_owned_device(owner.id, "first", 50)
+            .await
+            .unwrap();
+        assert_eq!(store.remove_all_devices(owner.id, 60).await.unwrap(), 1);
+        assert_eq!(
+            store
+                .resolve_device("first")
+                .await
+                .unwrap()
+                .unwrap()
+                .deleted_at,
+            Some(50)
+        );
+        assert_eq!(
+            store
+                .resolve_device("second")
+                .await
+                .unwrap()
+                .unwrap()
+                .deleted_at,
+            Some(60)
+        );
+        assert_eq!(
+            store
+                .resolve_device("other")
+                .await
+                .unwrap()
+                .unwrap()
+                .deleted_at,
+            None
+        );
+        store
+            .hard_delete_owned_device(owner.id, "first")
+            .await
+            .unwrap();
+        assert!(store.resolve_device("first").await.unwrap().is_none());
+        assert_eq!(store.hard_delete_device_by_node("second").await.unwrap(), 1);
+        assert_eq!(store.hard_delete_device_by_node("second").await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn scoped_mutations_do_not_change_a_concurrently_reassigned_device() {
+        let directory = tempfile::tempdir().unwrap();
+        let pool = super::super::open(directory.path()).await.unwrap();
+        let store = SqliteIdentityStore::new(pool.clone());
+        let owner = new_identity(Some("owner"));
+        let other = new_identity(Some("other"));
+        store.upsert_identity(owner.clone()).await.unwrap();
+        store.upsert_identity(other.clone()).await.unwrap();
+
+        for action in ["remove", "restore", "delete"] {
+            store
+                .add_device(DeviceNode {
+                    identity_id: owner.id,
+                    node_id: action.into(),
+                    instance_name: None,
+                    created_at: 1,
+                    last_seen_at: 1,
+                    deleted_at: None,
+                })
+                .await
+                .unwrap();
+            if action == "restore" {
+                store
+                    .remove_owned_device(owner.id, action, 10)
+                    .await
+                    .unwrap();
+            }
+            let mut writer = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+            sqlx::query("UPDATE device_nodez SET identity_id = ?1 WHERE node_id = ?2")
+                .bind(other.id.to_string())
+                .bind(action)
+                .execute(&mut *writer)
+                .await
+                .unwrap();
+            let worker = SqliteIdentityStore::new(pool.clone());
+            let owner_id = owner.id;
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let task = tokio::spawn(async move {
+                started.send(()).unwrap();
+                match action {
+                    "remove" => worker.remove_owned_device(owner_id, action, 20).await,
+                    "restore" => worker.restore_owned_device(owner_id, action).await,
+                    "delete" => worker.hard_delete_owned_device(owner_id, action).await,
+                    _ => unreachable!(),
+                }
+            });
+            ready.await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            writer.commit().await.unwrap();
+            tokio::time::timeout(std::time::Duration::from_secs(5), task)
+                .await
+                .expect("scoped mutation should finish after reassignment")
+                .unwrap()
+                .unwrap();
+
+            let device = store.resolve_device(action).await.unwrap().unwrap();
+            assert_eq!(device.identity_id, other.id);
+            assert_eq!(
+                device.deleted_at,
+                if action == "restore" { Some(10) } else { None }
+            );
+        }
     }
 
     #[tokio::test]

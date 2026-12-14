@@ -418,7 +418,7 @@ pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireRespo
 /// the user is identified from the credential's embedded userHandle in login_finish.
 #[cfg(feature = "webauthn")]
 pub async fn login_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::users::{haruspex_bridge, UserService};
+    use crate::users::haruspex_bridge;
     use haruspex::webauthn::WebauthnCeremony;
 
     let req: P2pLoginStartRequest = match serde_json::from_value(body) {
@@ -444,25 +444,11 @@ pub async fn login_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<
     let username = req.username.as_deref().filter(|s| !s.is_empty());
 
     let targeted_identity = if let Some(username) = username {
-        let user_service = UserService::new();
-        let user_resp = user_service.get_user_by_username(username).await;
-        if !user_resp.is_success() {
-            // return the same error as a non-existent user to avoid user enumeration
-            return bad_request("passkey authentication failed");
+        match haruspex_bridge::active_login_identity(&identities, username, now).await {
+            Ok(Some(identity)) => Some(identity),
+            Ok(None) => return bad_request("passkey authentication failed"),
+            Err(error) => return internal_error(&format!("failed to prepare identity: {error}")),
         }
-        let user = user_resp.data.unwrap();
-        let identity_id = match haruspex_bridge::ensure_identity_for_user(
-            &identities,
-            &user.id,
-            &user.username,
-            now,
-        )
-        .await
-        {
-            Ok(id) => id,
-            Err(e) => return internal_error(&format!("failed to prepare identity: {}", e)),
-        };
-        Some((identity_id, user.username))
     } else {
         None
     };
@@ -506,7 +492,7 @@ pub async fn login_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<
 /// subsequent p2p requests from that node are auto-authenticated by node_id lookup.
 #[cfg(feature = "webauthn")]
 pub async fn login_finish(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::users::{haruspex_bridge, UserService};
+    use crate::users::webauthn_ceremony::{complete_verified_login, WebauthnCeremonyError};
     use haruspex::webauthn::WebauthnCeremony;
 
     let req: P2pLoginFinishRequest = match serde_json::from_value(body) {
@@ -534,51 +520,31 @@ pub async fn login_finish(_caller: &Caller, body: JsonValue) -> GrimoireResponse
     };
 
     let outcome = match ceremony
-        .login_finish(
-            &req.origin,
-            &req.nonce,
-            req.credential,
-            req.node_id.as_deref(),
-            now,
-        )
+        .login_finish(&req.origin, &req.nonce, req.credential, None, now)
         .await
     {
         Ok(o) => o,
         Err(e) => return webauthn_error_response(e),
     };
 
-    let user_id = match haruspex_bridge::grimoire_user_id_for_identity(
+    let user = match complete_verified_login(
         &identities,
         outcome.identity_id,
+        req.node_id.as_deref(),
+        now,
     )
     .await
     {
-        Ok(Some(id)) => id,
-        Ok(None) => return internal_error("identity is missing its linked grimoire user"),
-        Err(e) => return internal_error(&format!("failed to resolve user: {}", e)),
+        Ok(user) => user,
+        Err(WebauthnCeremonyError::BadRequest(message)) => return bad_request(&message),
+        Err(WebauthnCeremonyError::Internal(message)) => return internal_error(&message),
     };
-
-    let user_service = UserService::new();
-
-    // link node_id to the grimoire user (this is the key p2p auth payoff:
-    // subsequent requests from this node are auto-authenticated without a
-    // passkey; see register_finish's comment on haruspex's own device_nodez
-    // table being updated separately by the ceremony above)
-    if let Some(ref node_id) = req.node_id {
-        let _ = user_service
-            .add_peer_node(&user_id, node_id, Some("passkey login"))
-            .await;
-    }
-
-    // return basic user info; over p2p the node_id link is the "session"
-    let user_resp = user_service.get_user(&user_id).await;
-    let username = user_resp.data.map(|u| u.username).unwrap_or_default();
 
     GrimoireResponse::success(
         "authentication successful",
         json!({
-            "user_id": user_id,
-            "username": username,
+            "user_id": user.id,
+            "username": user.username,
         }),
     )
 }

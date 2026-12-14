@@ -11,7 +11,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StoreError;
-use crate::stores::{Credential, CredentialStore};
+use crate::stores::{Credential, CredentialManagementStore, CredentialStore};
 
 pub struct SqliteCredentialStore {
     pool: SqlitePool,
@@ -167,6 +167,43 @@ impl CredentialStore for SqliteCredentialStore {
     }
 }
 
+#[async_trait]
+impl CredentialManagementStore for SqliteCredentialStore {
+    async fn remove_for_identity(
+        &self,
+        identity_id: Uuid,
+        credential_row_id: &str,
+    ) -> Result<(), StoreError> {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        sqlx::query(
+            "UPDATE credentialz SET deleted_at = ?1 WHERE id = ?2 AND identity_id = ?3 AND deleted_at IS NULL",
+        )
+        .bind(now)
+        .bind(credential_row_id)
+        .bind(identity_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn rename_for_identity(
+        &self,
+        identity_id: Uuid,
+        credential_row_id: &str,
+        new_name: Option<String>,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "UPDATE credentialz SET name = ?1 WHERE id = ?2 AND identity_id = ?3 AND deleted_at IS NULL",
+        )
+        .bind(new_name.as_deref())
+        .bind(credential_row_id)
+        .bind(identity_id.to_string())
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,5 +330,54 @@ mod tests {
 
         store.remove_credential(b"cred-a").await.unwrap();
         assert!(store.get_credential(b"cred-a").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn scoped_management_only_changes_active_credentials_of_the_owner() {
+        let (store, pool) = store().await;
+        let owner = seed_identity(&pool).await;
+        let other = seed_identity(&pool).await;
+        let saved = store
+            .add_credential(credential(owner, b"cred-a"))
+            .await
+            .unwrap();
+
+        store
+            .rename_for_identity(other, &saved.id, Some("wrong".to_string()))
+            .await
+            .unwrap();
+        store.remove_for_identity(other, &saved.id).await.unwrap();
+        assert_eq!(
+            store.get_credential(b"cred-a").await.unwrap(),
+            Some(saved.clone())
+        );
+
+        store
+            .rename_for_identity(owner, &saved.id, Some("renamed".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .get_credential(b"cred-a")
+                .await
+                .unwrap()
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("renamed")
+        );
+        store.remove_for_identity(owner, &saved.id).await.unwrap();
+        store
+            .rename_for_identity(owner, &saved.id, Some("too late".to_string()))
+            .await
+            .unwrap();
+        store.remove_for_identity(owner, &saved.id).await.unwrap();
+        assert!(store.get_credential(b"cred-a").await.unwrap().is_none());
+        let name: Option<String> = sqlx::query_scalar("SELECT name FROM credentialz WHERE id = ?1")
+            .bind(&saved.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(name.as_deref(), Some("renamed"));
     }
 }

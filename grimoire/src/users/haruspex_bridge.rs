@@ -59,6 +59,23 @@ fn identity_for_user(user_id: &str, username: &str, now: i64) -> Identity {
 }
 
 #[cfg(feature = "webauthn")]
+pub(crate) async fn active_login_identity(
+    identities: &dyn IdentityStore,
+    username: &str,
+    now: i64,
+) -> crate::users::models::AuthResult<Option<(Uuid, String)>> {
+    let Some(user) = crate::users::repository::UserRepository::new()
+        .find_user_by_username(username)
+        .await?
+        .filter(|user| user.deleted_at.is_none())
+    else {
+        return Ok(None);
+    };
+    let identity_id = ensure_identity_for_user(identities, &user.id, &user.username, now).await?;
+    Ok(Some((identity_id, user.username)))
+}
+
+#[cfg(feature = "webauthn")]
 pub(crate) struct GrimoireRegistrationAccounts<'a> {
     pub identities: &'a dyn IdentityStore,
 }
@@ -88,19 +105,38 @@ impl haruspex::onboarding::RegistrationAccounts for GrimoireRegistrationAccounts
     async fn account_for_identity(
         &self,
         identity_id: Uuid,
-        now: i64,
+        _now: i64,
     ) -> Result<Option<Identity>, haruspex::onboarding::RegistrationError> {
-        let Some(user_id) = grimoire_user_id_for_identity(self.identities, identity_id).await?
+        let Some(mut identity) = self.identities.get_identity(identity_id).await? else {
+            return Ok(None);
+        };
+        if identity.deleted_at.is_some() {
+            return Ok(None);
+        }
+        let Some(user_id) = identity
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.get("grimoire_user_id"))
+            .and_then(serde_json::Value::as_str)
         else {
             return Ok(None);
         };
         let user = crate::users::repository::UserRepository::new()
-            .find_user_by_id(&user_id)
+            .find_user_by_id(user_id)
             .await
             .map_err(|error| {
                 haruspex::onboarding::RegistrationError::AccountLookup(error.to_string())
             })?;
-        Ok(user.map(|user| identity_for_user(&user.id, &user.username, now)))
+        let Some(user) = user.filter(|user| user.deleted_at.is_none()) else {
+            return Ok(None);
+        };
+        if identity_id_for_existing_user(&user.id) != identity_id {
+            return Err(haruspex::onboarding::RegistrationError::AccountLookup(
+                "account identity does not match the current ID mapping".to_string(),
+            ));
+        }
+        identity.username = Some(user.username);
+        Ok(Some(identity))
     }
 }
 

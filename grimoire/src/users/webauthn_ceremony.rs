@@ -185,7 +185,7 @@ pub async fn login_start(
     origin: &str,
     username: Option<&str>,
 ) -> Result<LoginStartResult, WebauthnCeremonyError> {
-    use crate::users::{haruspex_bridge, UserService};
+    use crate::users::haruspex_bridge;
     use haruspex::webauthn::WebauthnCeremony;
 
     let rp_id = crate::config::extract_rp_id(origin)
@@ -197,23 +197,16 @@ pub async fn login_start(
     let username = username.filter(|s| !s.is_empty());
 
     let targeted_identity = if let Some(username) = username {
-        let user_service = UserService::new();
-        let user_resp = user_service.get_user_by_username(username).await;
-        if !user_resp.is_success() {
-            // same error as "no credentials for this user" - never reveal
-            // whether the username exists.
-            return Err(WebauthnCeremonyError::BadRequest(
-                "passkey authentication failed".to_string(),
-            ));
-        }
-        let user = user_resp.data.unwrap();
-        let identity_id =
-            haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
+        Some(
+            haruspex_bridge::active_login_identity(&identities, username, now)
                 .await
                 .map_err(|e| {
-                    WebauthnCeremonyError::Internal(format!("failed to prepare identity: {}", e))
-                })?;
-        Some((identity_id, user.username))
+                    WebauthnCeremonyError::Internal(format!("failed to prepare identity: {e}"))
+                })?
+                .ok_or_else(|| {
+                    WebauthnCeremonyError::BadRequest("passkey authentication failed".to_string())
+                })?,
+        )
     } else {
         None
     };
@@ -251,7 +244,6 @@ pub async fn login_finish(
     nonce: &str,
     credential: JsonValue,
 ) -> Result<User, WebauthnCeremonyError> {
-    use crate::users::{haruspex_bridge, UserService};
     use haruspex::webauthn::WebauthnCeremony;
 
     let rp_id = crate::config::extract_rp_id(origin)
@@ -273,31 +265,68 @@ pub async fn login_finish(
         .await
         .map_err(map_webauthn_error)?;
 
-    let user_id = match haruspex_bridge::grimoire_user_id_for_identity(
-        &identities,
-        outcome.identity_id,
-    )
-    .await
-    {
-        Ok(Some(id)) => id,
-        Ok(None) => {
-            return Err(WebauthnCeremonyError::Internal(
-                "identity is missing its linked grimoire user".to_string(),
-            ))
-        }
-        Err(e) => {
-            return Err(WebauthnCeremonyError::Internal(format!(
-                "failed to resolve user: {}",
-                e
-            )))
-        }
-    };
+    complete_verified_login(&identities, outcome.identity_id, None, now).await
+}
 
-    UserService::new()
-        .get_user(&user_id)
+#[cfg(feature = "webauthn")]
+/// `node_id` must come from the authenticated transport, not the request body.
+pub(crate) async fn complete_verified_login(
+    identities: &dyn haruspex::stores::IdentityStore,
+    identity_id: uuid::Uuid,
+    node_id: Option<&str>,
+    now: i64,
+) -> Result<User, WebauthnCeremonyError> {
+    use crate::users::{haruspex_bridge, UserService};
+
+    let user_id = haruspex_bridge::grimoire_user_id_for_identity(identities, identity_id)
         .await
-        .data
-        .ok_or_else(|| WebauthnCeremonyError::Internal("no user data".to_string()))
+        .map_err(|error| {
+            WebauthnCeremonyError::Internal(format!("failed to resolve user: {error}"))
+        })?
+        .ok_or_else(|| {
+            WebauthnCeremonyError::Internal("identity is missing its linked grimoire user".into())
+        })?;
+    let response = UserService::new().get_user(&user_id).await;
+    let user = response.data.ok_or_else(|| {
+        WebauthnCeremonyError::Internal(format!("failed to load user: {}", response.message))
+    })?;
+    admit_verified_login(identities, identity_id, user, node_id, now).await
+}
+
+#[cfg(feature = "webauthn")]
+async fn admit_verified_login(
+    identities: &dyn haruspex::stores::IdentityStore,
+    identity_id: uuid::Uuid,
+    user: User,
+    node_id: Option<&str>,
+    now: i64,
+) -> Result<User, WebauthnCeremonyError> {
+    if user.deleted_at.is_some() {
+        return Err(WebauthnCeremonyError::BadRequest(
+            "passkey authentication failed".into(),
+        ));
+    }
+    if let Some(node_id) = node_id {
+        if crate::users::haruspex_bridge::identity_id_for_existing_user(&user.id) != identity_id {
+            return Err(WebauthnCeremonyError::Internal(
+                "account identity does not match the current ID mapping".into(),
+            ));
+        }
+        identities
+            .add_device(haruspex::identity::DeviceNode {
+                identity_id,
+                node_id: node_id.to_string(),
+                instance_name: Some("passkey login".to_string()),
+                created_at: now,
+                last_seen_at: now,
+                deleted_at: None,
+            })
+            .await
+            .map_err(|error| {
+                WebauthnCeremonyError::Internal(format!("failed to link device: {error}"))
+            })?;
+    }
+    Ok(user)
 }
 
 /// open haruspex's credential/challenge/identity stores, all backed by the
@@ -420,4 +449,91 @@ pub async fn login_finish(
     Err(WebauthnCeremonyError::Internal(
         "server was built without webauthn support".to_string(),
     ))
+}
+
+#[cfg(all(test, feature = "webauthn"))]
+mod tests {
+    use super::*;
+    use haruspex::identity::{DeviceNode, Identity};
+    use haruspex::stores::IdentityStore;
+
+    #[tokio::test]
+    async fn verified_login_checks_account_before_linking_and_reports_conflicts() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        haruspex::sqlite::migrate(&pool).await.unwrap();
+        let identities = haruspex::sqlite::SqliteIdentityStore::new(pool);
+        let user = User {
+            id: "app-user".into(),
+            username: "alice".into(),
+            role: crate::users::UserRole::Member,
+            api_key: None,
+            created_at: 100,
+            updated_at: 100,
+            deleted_at: None,
+            haruspex_user_id: None,
+            metadata: None,
+        };
+        let identity_id = crate::users::haruspex_bridge::identity_id_for_existing_user(&user.id);
+        let other_id = uuid::Uuid::new_v4();
+        for id in [identity_id, other_id] {
+            identities
+                .upsert_identity(Identity {
+                    id,
+                    username: None,
+                    created_at: 100,
+                    metadata: None,
+                    deleted_at: None,
+                })
+                .await
+                .unwrap();
+        }
+        identities
+            .add_device(DeviceNode {
+                identity_id: other_id,
+                node_id: "occupied".into(),
+                instance_name: None,
+                created_at: 100,
+                last_seen_at: 100,
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+        let deleted = User {
+            deleted_at: Some(101),
+            ..user.clone()
+        };
+        assert!(matches!(
+            admit_verified_login(&identities, identity_id, deleted, Some("denied"), 102).await,
+            Err(WebauthnCeremonyError::BadRequest(_))
+        ));
+        assert!(identities.resolve_device("denied").await.unwrap().is_none());
+        assert!(matches!(
+            admit_verified_login(&identities, other_id, user.clone(), Some("wrong-id"), 102).await,
+            Err(WebauthnCeremonyError::Internal(_))
+        ));
+        assert!(identities
+            .resolve_device("wrong-id")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            admit_verified_login(
+                &identities,
+                identity_id,
+                user.clone(),
+                Some("occupied"),
+                102
+            )
+            .await,
+            Err(WebauthnCeremonyError::Internal(_))
+        ));
+        let admitted =
+            admit_verified_login(&identities, identity_id, user.clone(), Some("allowed"), 102)
+                .await
+                .unwrap();
+        assert_eq!(admitted.id, user.id);
+        let linked = identities.resolve_device("allowed").await.unwrap().unwrap();
+        assert_eq!(linked.identity_id, identity_id);
+        assert_eq!(linked.instance_name.as_deref(), Some("passkey login"));
+    }
 }
