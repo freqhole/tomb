@@ -449,41 +449,15 @@ pub async fn regenerate_api_key(caller: &Caller, _body: JsonValue) -> GrimoireRe
 ///
 /// path: GET /api/auth/api-key/status
 pub async fn api_key_status(caller: &Caller, _body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let service = UserService::new();
-    let user_response = service.get_user(&caller.user_id).await;
-
-    match user_response.data {
-        Some(user) => {
-            let has_key = user
-                .api_key
-                .as_ref()
-                .map(|k| !k.is_empty())
-                .unwrap_or(false);
-            let api_key_preview = if has_key {
-                user.api_key.as_ref().map(|k| {
-                    if k.len() >= 16 {
-                        format!("{}...{}", &k[..8], &k[k.len() - 8..])
-                    } else {
-                        "***".to_string()
-                    }
-                })
-            } else {
-                None
-            };
-
-            GrimoireResponse::success(
-                "api key status retrieved",
-                serde_json::json!({
-                    "has_api_key": has_key,
-                    "api_key_preview": api_key_preview
-                }),
-            )
-        }
-        None => GrimoireResponse::failure(
-            "user not found",
-            vec![ErrorDetail::new("not_found", "not found", "user not found")],
-        ),
-    }
+    UserService::new()
+        .api_key_status(&caller.user_id)
+        .await
+        .map(|status| {
+            serde_json::json!({
+                "has_api_key": status.has_api_key,
+                "api_key_preview": status.api_key_preview
+            })
+        })
 }
 
 /// redeem invite code (public endpoint)

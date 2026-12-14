@@ -6,12 +6,10 @@
 //! deployment still carries pre-haruspex data in grimoire's original
 //! tables.
 //!
-//! safe to run multiple times: identities go through
-//! `IdentityStore::upsert_identity` (already an upsert), and every other
-//! table uses `INSERT OR IGNORE` keyed on the target table's own primary
-//! key, so a rerun after a partial or complete prior run only fills in
-//! whatever is still missing. reads grimoire's own auth tables and writes
-//! into haruspex's database - the one exception is clearing grimoire's own
+//! existing mapped identities are preserved on retry. other tables use
+//! `INSERT OR IGNORE`, so a retry can reimport rows removed after an earlier
+//! run. reads grimoire's own auth tables and writes into haruspex's database;
+//! it also clears grimoire's own
 //! `tower_sessions` table at the end of a run, signing out every
 //! currently-logged-in user (see `flush_sessions`), since a session
 //! established before this cutover shouldn't be trusted against the new
@@ -24,7 +22,7 @@ use haruspex::sqlite::SqliteIdentityStore;
 use haruspex::stores::knock_store::{
     KnockDirection, KnockScope, KnockStatus as HaruspexKnockStatus,
 };
-use haruspex::stores::IdentityStore;
+use haruspex::stores::{IdentityStore, IdentityUniqueMetadataStore};
 use serde::Serialize;
 use sqlx::SqlitePool;
 use time::OffsetDateTime;
@@ -358,10 +356,8 @@ fn store_error(context: &str) -> impl Fn(haruspex::error::StoreError) -> Grimoir
     }
 }
 
-/// migrate every `user_accountz` row into haruspex's `identityz` table via
-/// `IdentityStore::upsert_identity`, preserving the original id, username,
-/// created_at and deleted_at rather than stamping "now" the way
-/// `ensure_identity_for_user` does for live single-user operations.
+/// copy missing identities from app accounts. keep existing identities only
+/// when their recorded account mapping matches, without overwriting them.
 /// returns the source rows too, since every later table's migration needs
 /// to know which grimoire user ids exist.
 async fn migrate_identities(
@@ -375,28 +371,53 @@ async fn migrate_identities(
         counts.examined += 1;
         let identity_id = haruspex_bridge::identity_id_for_existing_user(&user.id);
 
-        let existed = identities
+        let existing = identities
             .get_identity(identity_id)
             .await
-            .map_err(store_error("failed to look up haruspex identity"))?
-            .is_some();
-
-        let metadata = merge_identity_metadata(user.metadata.as_deref(), &user.id);
-        identities
-            .upsert_identity(Identity {
-                id: identity_id,
-                username: Some(user.username.clone()),
-                created_at: user.created_at,
-                metadata: Some(metadata),
-                deleted_at: user.deleted_at,
-            })
-            .await
-            .map_err(store_error("failed to migrate identity"))?;
-
-        if existed {
-            counts.already_existed += 1;
-        } else {
-            counts.inserted += 1;
+            .map_err(store_error("failed to look up haruspex identity"))?;
+        match existing {
+            Some(existing) => {
+                if !haruspex_bridge::identity_maps_to_user(&existing, &user.id) {
+                    return Err(GrimoireError::ProcessingFailed {
+                        message: format!(
+                            "identity {identity_id} does not have the expected account mapping"
+                        ),
+                    });
+                }
+                if !identities
+                    .compare_and_set_with_unique_metadata(
+                        Some(&existing),
+                        existing.clone(),
+                        "grimoire_user_id",
+                    )
+                    .await
+                    .map_err(store_error("failed to validate identity mapping"))?
+                {
+                    return Err(GrimoireError::ProcessingFailed {
+                        message: format!("identity {identity_id} changed during migration; retry"),
+                    });
+                }
+                counts.already_existed += 1;
+            }
+            None => {
+                let identity = Identity {
+                    id: identity_id,
+                    username: Some(user.username.clone()),
+                    created_at: user.created_at,
+                    metadata: Some(merge_identity_metadata(user.metadata.as_deref(), &user.id)),
+                    deleted_at: user.deleted_at,
+                };
+                if !identities
+                    .compare_and_set_with_unique_metadata(None, identity, "grimoire_user_id")
+                    .await
+                    .map_err(store_error("failed to migrate identity"))?
+                {
+                    return Err(GrimoireError::ProcessingFailed {
+                        message: format!("identity {identity_id} changed during migration; retry"),
+                    });
+                }
+                counts.inserted += 1;
+            }
         }
     }
 
@@ -1193,8 +1214,23 @@ level = "warn"
         .expect("count dead challenge");
         assert_eq!(dead_challenge_count, 0);
 
-        // --- second run: must be a clean no-op, proving idempotence ---
+        let identities = SqliteIdentityStore::new(haruspex_pool.clone());
+        let user_a_id = haruspex_bridge::identity_id_for_existing_user("usera01");
+        let mut current = identities.get_identity(user_a_id).await.unwrap().unwrap();
+        current.username = Some("new-alice".to_string());
+        current.metadata = Some(serde_json::json!({
+            "grimoire_user_id": "usera01",
+            "extra": {"keep": true}
+        }));
+        current.deleted_at = Some(1800);
+        identities.upsert_identity(current.clone()).await.unwrap();
+
+        // a retry must not replace more recent identity state.
         let report2 = migrate_to_haruspex().await.expect("second migration run");
+        assert_eq!(
+            identities.get_identity(user_a_id).await.unwrap(),
+            Some(current.clone())
+        );
 
         assert_eq!(report2.identities.inserted, 0);
         assert_eq!(report2.identities.already_existed, 2);
@@ -1215,6 +1251,30 @@ level = "warn"
         assert_eq!(
             report2.flushed_sessions, 0,
             "nothing left to flush on a rerun with no new sessions created in between"
+        );
+
+        current.metadata = Some(serde_json::json!({"grimoire_user_id": "another-user"}));
+        identities.upsert_identity(current.clone()).await.unwrap();
+        assert!(migrate_to_haruspex().await.is_err());
+        assert_eq!(
+            identities.get_identity(user_a_id).await.unwrap(),
+            Some(current.clone())
+        );
+
+        current.metadata = Some(serde_json::json!({"grimoire_user_id": "usera01"}));
+        identities.upsert_identity(current).await.unwrap();
+        let duplicate = Identity {
+            id: Uuid::new_v4(),
+            username: None,
+            created_at: 3000,
+            metadata: Some(serde_json::json!({"grimoire_user_id": "userb02"})),
+            deleted_at: Some(3001),
+        };
+        identities.upsert_identity(duplicate.clone()).await.unwrap();
+        assert!(migrate_to_haruspex().await.is_err());
+        assert_eq!(
+            identities.get_identity(duplicate.id).await.unwrap(),
+            Some(duplicate)
         );
     }
 }

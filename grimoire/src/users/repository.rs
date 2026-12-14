@@ -277,13 +277,12 @@ impl UserRepository {
                 Some(identity) => identity,
                 None => return Ok(None),
             };
-        let user_id =
-            match haruspex_bridge::grimoire_user_id_for_identity(&identities, identity.id).await? {
-                Some(id) => id,
-                None => return Ok(None),
-            };
+        let user_id = match haruspex_bridge::grimoire_user_id_from_identity(&identity) {
+            Some(id) => id,
+            None => return Ok(None),
+        };
 
-        match self.find_user_by_id(&user_id).await? {
+        match self.find_user_by_id(user_id).await? {
             Some(user) if user.deleted_at.is_none() => Ok(Some(User {
                 api_key: Some(api_key.to_string()),
                 ..user
@@ -379,14 +378,10 @@ impl UserRepository {
             .ok_or(AuthError::UserNotFound)
     }
 
-    /// Set or update a user's API key (an empty string revokes it).
-    ///
-    /// the key itself is persisted in haruspex's `api_keyz` table
-    /// (`IdentityStore::set_api_key`, one active key per identity) rather
-    /// than as a column on this user's own row. `user_accountz.updated_at`
-    /// still gets bumped, preserving that side effect for callers keyed
-    /// off it.
-    pub async fn set_api_key(&self, user_id: &str, api_key: &str) -> AuthResult<User> {
+    async fn prepare_api_key_user(
+        &self,
+        user_id: &str,
+    ) -> AuthResult<(User, haruspex::sqlite::SqliteIdentityStore, Uuid, i64)> {
         let user = self
             .find_user_by_id(user_id)
             .await?
@@ -397,16 +392,51 @@ impl UserRepository {
         let identity_id =
             haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
                 .await?;
+        Ok((user, identities, identity_id, now))
+    }
 
-        let stored_key = if api_key.is_empty() {
-            None
-        } else {
-            Some(api_key.to_string())
+    /// issue a new key, replacing any existing key.
+    pub async fn generate_api_key(&self, user_id: &str) -> AuthResult<User> {
+        let (user, identities, identity_id, now) = self.prepare_api_key_user(user_id).await?;
+        let key = haruspex::identity::api_key::issue_api_key(&identities, identity_id).await?;
+        self.update_api_key_timestamp(user_id, now).await?;
+        Ok(User {
+            api_key: Some(key),
+            ..user
+        })
+    }
+
+    /// revoke a key without returning it.
+    pub async fn revoke_api_key(&self, user_id: &str) -> AuthResult<User> {
+        let (user, identities, identity_id, now) = self.prepare_api_key_user(user_id).await?;
+        haruspex::identity::api_key::revoke_api_key(&identities, identity_id).await?;
+        self.update_api_key_timestamp(user_id, now).await?;
+        Ok(User {
+            api_key: None,
+            ..user
+        })
+    }
+
+    /// check the current store without creating or changing an identity.
+    pub async fn has_api_key(&self, user_id: &str) -> AuthResult<bool> {
+        let identities = identity_store().await?;
+        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
+        let Some(identity) = identities.get_identity(identity_id).await? else {
+            return Ok(false);
         };
-        identities
-            .set_api_key(identity_id, stored_key.clone())
-            .await?;
+        if !haruspex_bridge::identity_maps_to_user(&identity, user_id) {
+            return Err(haruspex::error::StoreError::Conflict(
+                "identity does not have the expected account mapping".to_string(),
+            )
+            .into());
+        }
+        if identity.deleted_at.is_some() {
+            return Ok(false);
+        }
+        Ok(identities.has_api_key(identity_id).await?)
+    }
 
+    async fn update_api_key_timestamp(&self, user_id: &str, now: i64) -> AuthResult<()> {
         let pool = database::connect().await?;
         sqlx::query!(
             "UPDATE user_accountz SET updated_at = ?1 WHERE id = ?2",
@@ -415,18 +445,29 @@ impl UserRepository {
         )
         .execute(&pool)
         .await?;
-
-        Ok(User {
-            api_key: stored_key,
-            ..user
-        })
+        Ok(())
     }
 
-    /// whether `user_id` currently has an active api key.
-    pub async fn has_api_key(&self, user_id: &str) -> AuthResult<bool> {
+    /// issue an api key only when the identity does not already have one.
+    pub async fn ensure_api_key(&self, user: User) -> AuthResult<(User, bool)> {
         let identities = identity_store().await?;
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
-        Ok(identities.has_api_key(identity_id).await?)
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let identity_id =
+            haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
+                .await?;
+        let Some(key) =
+            haruspex::identity::api_key::ensure_api_key(&identities, identity_id).await?
+        else {
+            return Ok((user, false));
+        };
+        self.update_api_key_timestamp(&user.id, now).await?;
+        Ok((
+            User {
+                api_key: Some(key),
+                ..user
+            },
+            true,
+        ))
     }
 
     /// Soft delete a user account.
@@ -514,8 +555,7 @@ impl UserRepository {
     ///
     /// `code` is generated by the caller (grimoire's own word-based
     /// `wordlist::management::generate_word_code`) - this only persists it.
-    /// haruspex's `InviteStore` has no code generator of its own; it just
-    /// stores whatever string it's given.
+    /// haruspex's `InviteStore` stores the supplied code string.
     pub async fn create_invite_code(
         &self,
         code: &str,
@@ -929,15 +969,16 @@ impl UserRepository {
             _ => return Ok(None),
         };
 
-        let grimoire_user_id =
-            match haruspex_bridge::grimoire_user_id_for_identity(&identities, device.identity_id)
-                .await?
-            {
-                Some(id) => id,
-                None => return Ok(None),
-            };
+        let identity = match identities.get_identity(device.identity_id).await? {
+            Some(identity) if identity.deleted_at.is_none() => identity,
+            _ => return Ok(None),
+        };
+        let grimoire_user_id = match haruspex_bridge::grimoire_user_id_from_identity(&identity) {
+            Some(id) => id,
+            None => return Ok(None),
+        };
 
-        match self.find_user_by_id(&grimoire_user_id).await? {
+        match self.find_user_by_id(grimoire_user_id).await? {
             Some(user) if user.deleted_at.is_none() => Ok(Some(user)),
             _ => Ok(None),
         }

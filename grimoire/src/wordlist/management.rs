@@ -9,6 +9,8 @@ use std::path::Path;
 use std::sync::OnceLock;
 use thiserror::Error;
 
+pub use haruspex::onboarding::invite_code::generate_numeric_code;
+
 /// Global wordlist storage
 static WORDLIST: OnceLock<Vec<String>> = OnceLock::new();
 
@@ -114,45 +116,15 @@ pub fn generate_word_code(word_count: usize) -> GrimoireResponse<String> {
         }
     };
 
-    if words.is_empty() {
-        return GrimoireResponse::failure(
-            "No valid words in wordlist",
-            vec![WordlistError::NoValidWords.into()],
-        );
+    match haruspex::onboarding::invite_code::generate_word_code(words, word_count) {
+        Ok(code) => GrimoireResponse::success("Word code generated successfully", code),
+        Err(haruspex::onboarding::invite_code::InviteCodeGenerationError::EmptyWordlist) => {
+            GrimoireResponse::failure(
+                "No valid words in wordlist",
+                vec![WordlistError::NoValidWords.into()],
+            )
+        }
     }
-
-    use rand::seq::IndexedRandom;
-    use rand::RngExt;
-    let mut rng = rand::rng();
-
-    let selected_words: Vec<String> = (0..word_count)
-        .map(|_| words.choose(&mut rng).unwrap().clone())
-        .collect();
-
-    // generate 4 random digits
-    let digits: String = (0..4)
-        .map(|_| rng.random_range(0..10).to_string())
-        .collect();
-
-    // insert digits at a random position (0 to word_count inclusive)
-    let insert_pos = rng.random_range(0..=word_count);
-    let mut parts: Vec<String> = selected_words;
-    parts.insert(insert_pos, digits);
-
-    let code = parts.join("-");
-    GrimoireResponse::success("Word code generated successfully", code)
-}
-
-/// generate a random numeric code (default use: 6 digits) - phone-keypad
-/// friendly, used for player-pairing invite codes (rathole/cenotaph's live
-/// pin UX) rather than the word-based codes normal user invites use.
-/// does not require the wordlist to be initialized.
-pub fn generate_numeric_code(digits: usize) -> String {
-    use rand::RngExt;
-    let mut rng = rand::rng();
-    (0..digits)
-        .map(|_| rng.random_range(0..10).to_string())
-        .collect()
 }
 
 /// Parse wordlist from file content

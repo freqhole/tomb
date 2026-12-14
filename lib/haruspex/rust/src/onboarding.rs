@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::error::StoreError;
 use crate::identity::Identity;
-use crate::stores::{IdentityStore, InviteStore};
+use crate::stores::{IdentityCompareAndSetStore, InviteStore};
 
 #[derive(Debug, Error)]
 pub enum RegistrationError {
@@ -61,8 +61,8 @@ pub fn validate_username(username: &str) -> Result<(), InvalidUsername> {
 }
 
 /// app account lookup seam while consumers retain their own account IDs.
-/// implementations return the identity and metadata appropriate for that
-/// account, without persisting it. failed lookups must not mean "available".
+/// implementations return the current identity with the account's username,
+/// without persisting it. failed lookups must not mean "available".
 #[async_trait]
 pub trait RegistrationAccounts: Send + Sync {
     fn new_identity(&self, username: &str, now: i64) -> Identity {
@@ -89,7 +89,7 @@ pub struct PreparedRegistration {
 }
 
 pub async fn prepare_registration(
-    identities: &dyn IdentityStore,
+    identities: &dyn IdentityCompareAndSetStore,
     invites: &dyn InviteStore,
     accounts: &dyn RegistrationAccounts,
     username: &str,
@@ -105,6 +105,11 @@ pub async fn prepare_registration(
         if invite.is_account_link() {
             let target = invite
                 .link_for_user_id
+                .ok_or(RegistrationError::InvalidInvite)?;
+            let current = identities
+                .get_identity(target)
+                .await?
+                .filter(|identity| identity.deleted_at.is_none())
                 .ok_or(RegistrationError::InvalidInvite)?;
             let account = accounts
                 .account_for_identity(target, now)
@@ -123,9 +128,25 @@ pub async fn prepare_registration(
                     expected: expected.to_string(),
                 });
             }
-            let identity_id = identities.upsert_identity(account).await?.id;
+            if account.created_at != current.created_at || account.metadata != current.metadata {
+                return Err(StoreError::Conflict(
+                    "identity changed while preparing registration; retry".to_string(),
+                )
+                .into());
+            }
+            let mut updated = current.clone();
+            updated.username = account.username;
+            if !identities
+                .compare_and_set_identity(Some(&current), updated)
+                .await?
+            {
+                return Err(StoreError::Conflict(
+                    "identity changed while preparing registration; retry".to_string(),
+                )
+                .into());
+            }
             return Ok(PreparedRegistration {
-                identity_id,
+                identity_id: target,
                 is_account_link: true,
             });
         }
@@ -137,21 +158,28 @@ pub async fn prepare_registration(
     }
     let mut pending = accounts.new_identity(username, now);
     pending.username = None;
-    let identity = identities.upsert_identity(pending).await?;
+    let identity_id = pending.id;
+    if !identities.compare_and_set_identity(None, pending).await? {
+        return Err(StoreError::Conflict(
+            "registration identity already exists; retry".to_string(),
+        )
+        .into());
+    }
     Ok(PreparedRegistration {
-        identity_id: identity.id,
+        identity_id,
         is_account_link: false,
     })
 }
 
 pub mod completion;
+pub mod invite_code;
 pub mod invite_policy;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sqlite::{test_pool, SqliteIdentityStore, SqliteInviteStore};
-    use crate::stores::{InviteCode, InviteCodeType, Role};
+    use crate::stores::{IdentityStore, InviteCode, InviteCodeType, Role};
 
     #[derive(Default)]
     struct Accounts {
@@ -358,6 +386,112 @@ mod tests {
                 .unwrap()
                 .use_count,
             0
+        );
+    }
+
+    #[tokio::test]
+    async fn account_link_does_not_overwrite_concurrent_identity_changes() {
+        struct RacingAccount {
+            store: SqliteIdentityStore,
+            original: Identity,
+            replacement: Identity,
+        }
+        #[async_trait]
+        impl RegistrationAccounts for RacingAccount {
+            async fn username_exists(&self, _: &str) -> Result<bool, RegistrationError> {
+                Ok(false)
+            }
+            async fn account_for_identity(
+                &self,
+                _: Uuid,
+                _: i64,
+            ) -> Result<Option<Identity>, RegistrationError> {
+                self.store.upsert_identity(self.replacement.clone()).await?;
+                Ok(Some(self.original.clone()))
+            }
+        }
+
+        for deleted in [false, true] {
+            let pool = test_pool().await;
+            let identities = SqliteIdentityStore::new(pool.clone());
+            let invites = SqliteInviteStore::new(pool.clone());
+            let original = account();
+            identities.upsert_identity(original.clone()).await.unwrap();
+            let mut code = invite("link");
+            code.code_type = InviteCodeType::AccountLink;
+            code.link_for_user_id = Some(original.id);
+            invites.create_invite(code).await.unwrap();
+            let mut replacement = original.clone();
+            if deleted {
+                replacement.deleted_at = Some(102);
+            } else {
+                replacement.metadata = Some(serde_json::json!({"updated": true}));
+            }
+            let accounts = RacingAccount {
+                store: SqliteIdentityStore::new(pool),
+                original: original.clone(),
+                replacement: replacement.clone(),
+            };
+            assert!(matches!(
+                prepare_registration(&identities, &invites, &accounts, "alice", Some("link"), 103)
+                    .await,
+                Err(RegistrationError::Store(StoreError::Conflict(_)))
+            ));
+            assert_eq!(
+                identities.get_identity(original.id).await.unwrap(),
+                Some(replacement)
+            );
+            assert_eq!(
+                invites
+                    .find_by_code("link")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .use_count,
+                0
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn new_registration_does_not_replace_an_existing_identity() {
+        struct ReusedId(Identity);
+        #[async_trait]
+        impl RegistrationAccounts for ReusedId {
+            fn new_identity(&self, _: &str, _: i64) -> Identity {
+                self.0.clone()
+            }
+            async fn username_exists(&self, _: &str) -> Result<bool, RegistrationError> {
+                Ok(false)
+            }
+            async fn account_for_identity(
+                &self,
+                _: Uuid,
+                _: i64,
+            ) -> Result<Option<Identity>, RegistrationError> {
+                Ok(None)
+            }
+        }
+        let pool = test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let invites = SqliteInviteStore::new(pool);
+        let original = account();
+        identities.upsert_identity(original.clone()).await.unwrap();
+        assert!(matches!(
+            prepare_registration(
+                &identities,
+                &invites,
+                &ReusedId(original.clone()),
+                "bob",
+                None,
+                101
+            )
+            .await,
+            Err(RegistrationError::Store(StoreError::Conflict(_)))
+        ));
+        assert_eq!(
+            identities.get_identity(original.id).await.unwrap(),
+            Some(original)
         );
     }
 

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::RegistrationError;
+use crate::identity::Identity;
 use crate::stores::{Credential, InviteCode};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -32,7 +33,9 @@ pub trait RegistrationStore: Send + Sync {
     ) -> Result<Option<PendingRegistration>, RegistrationError>;
     /// redeem the invite, activate the credential, link the device, and
     /// consume the staged completion in one transaction. metadata replaces
-    /// the identity's metadata when supplied, otherwise it is preserved.
+    /// the identity's metadata when supplied, otherwise it is preserved. this
+    /// older operation does not check for identity changes during account
+    /// completion; registration flows should use `activate_checked`.
     async fn activate(
         &self,
         nonce: &str,
@@ -40,6 +43,22 @@ pub trait RegistrationStore: Send + Sync {
         expected_invite: Option<&InviteCode>,
         now: i64,
     ) -> Result<Credential, RegistrationError>;
+
+    /// activate only if the identity still matches the value read before
+    /// account completion. stores must implement this for checked completion.
+    async fn activate_checked(
+        &self,
+        _nonce: &str,
+        _expected_identity: &Identity,
+        _metadata: Option<Value>,
+        _expected_invite: Option<&InviteCode>,
+        _now: i64,
+    ) -> Result<Credential, RegistrationError> {
+        Err(crate::error::StoreError::Conflict(
+            "checked registration activation is not supported by this store".to_string(),
+        )
+        .into())
+    }
 }
 
 /// an app with a separate account database prepares its account idempotently,
@@ -184,8 +203,14 @@ async fn finish_registration_inner(
         ),
         None => None,
     };
+    let identity = ceremony
+        .identities
+        .get_identity(pending.credential.identity_id)
+        .await?
+        .filter(|identity| identity.deleted_at.is_none())
+        .ok_or(RegistrationError::InvalidCompletion)?;
     let metadata = accounts.complete_account(&pending, invite.as_ref()).await?;
     registrations
-        .activate(args.nonce, metadata, invite.as_ref(), args.now)
+        .activate_checked(args.nonce, &identity, metadata, invite.as_ref(), args.now)
         .await
 }

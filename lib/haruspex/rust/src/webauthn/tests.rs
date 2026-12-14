@@ -282,6 +282,102 @@ mod completion {
     }
 
     #[tokio::test]
+    async fn completion_rejects_identity_change_during_account_check() {
+        struct ChangingAccount<'a>(&'a SqliteIdentityStore, u8);
+        #[async_trait]
+        impl RegistrationAccountCompletion for ChangingAccount<'_> {
+            async fn complete_account(
+                &self,
+                pending: &PendingRegistration,
+                _: Option<&InviteCode>,
+            ) -> Result<Option<Value>, RegistrationError> {
+                let mut identity = self
+                    .0
+                    .get_identity(pending.credential.identity_id)
+                    .await?
+                    .unwrap();
+                match self.1 {
+                    0 => identity.metadata = Some(json!({"new": true})),
+                    1 => identity.metadata = Some(json!({"grimoire_user_id": "different"})),
+                    _ => identity.deleted_at = Some(101),
+                }
+                self.0.upsert_identity(identity).await?;
+                Ok(Some(json!({"stale": true})))
+            }
+        }
+
+        for change in 0..3 {
+            let stores = Stores::new(test_pool().await);
+            let identity_id = seed_identity(&stores.identities).await;
+            stores.invite(Some(identity_id), None).await;
+            let (_, nonce) = stores
+                .ceremony()
+                .register_start_with_backend(
+                    &TestBackend,
+                    ORIGIN,
+                    RegisterStartArgs {
+                        identity_id,
+                        username: "alice",
+                        is_account_link: true,
+                        invite_code: Some("join"),
+                        now: 100,
+                        challenge_ttl_secs: 100,
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                stores
+                    .finish(&ChangingAccount(&stores.identities, change), &nonce, 101)
+                    .await,
+                Err(RegistrationError::InvalidCompletion)
+            ));
+            let identity = stores
+                .identities
+                .get_identity(identity_id)
+                .await
+                .unwrap()
+                .unwrap();
+            match change {
+                0 => assert_eq!(identity.metadata, Some(json!({"new": true}))),
+                1 => assert_eq!(
+                    identity.metadata,
+                    Some(json!({"grimoire_user_id": "different"}))
+                ),
+                _ => assert_eq!(identity.deleted_at, Some(101)),
+            }
+            assert!(stores
+                .credentials
+                .list_for_identity(identity_id)
+                .await
+                .unwrap()
+                .is_empty());
+            assert!(stores
+                .identities
+                .devices_for_identity(identity_id)
+                .await
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                stores
+                    .invites
+                    .find_by_code("join")
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .use_count,
+                0
+            );
+            assert!(stores
+                .registrations
+                .pending(&nonce, 102)
+                .await
+                .unwrap()
+                .is_some());
+        }
+    }
+
+    #[tokio::test]
     async fn retry_survives_both_database_restarts_and_checks_transport_and_response() {
         let tmp = tempfile::tempdir().unwrap();
         let auth_path = tmp.path().join("auth.db");

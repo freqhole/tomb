@@ -79,7 +79,7 @@ fn store_error(context: &str) -> impl Fn(haruspex::error::StoreError) -> Grimoir
 /// so tests can exercise the actual backfill logic against an in-memory
 /// haruspex db without going through `connect_haruspex()`.
 async fn backfill_instance_grants_via(
-    identities: &dyn haruspex::stores::IdentityStore,
+    identities: &dyn haruspex::stores::IdentityUniqueMetadataStore,
     grants: &dyn GrantStore,
     users: &[SourceUser],
     now: i64,

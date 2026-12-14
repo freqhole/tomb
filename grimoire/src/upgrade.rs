@@ -192,9 +192,8 @@ fn summarize_contentless_cleanup_report(
 /// last version whose grimoire db could still have rows that never made
 /// it into haruspex/reliquary - anyone upgrading from newer than this has
 /// already been through a run that migrated everything there was to
-/// migrate (both are safe to rerun regardless - see their own doc
-/// comments - but a full-table rescan is real cost on a large library, so
-/// skip it once it can't possibly find anything new). same
+/// migrate. the auth migration can reimport rows removed after an earlier
+/// run, so a rerun needs review. same
 /// self-terminating gate shape as `LAST_VERSION_WITH_STALE_RADIO_DEFAULTS_RISK`.
 const LAST_VERSION_NEEDING_HARUSPEX_RELIQUARY_MIGRATION: &str = "0.3.1";
 

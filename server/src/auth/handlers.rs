@@ -1,10 +1,7 @@
 //! authentication route handlers
 
 use axum::{extract::Extension, response::IntoResponse, Json};
-use grimoire::users::{
-    ApiKeyRegenerateResponse, ApiKeyStatusResponse, RedeemInviteRequest, UserService,
-    WhoAmIResponse,
-};
+use grimoire::users::{ApiKeyRegenerateResponse, RedeemInviteRequest, UserService, WhoAmIResponse};
 use tower_sessions::Session;
 
 use crate::{
@@ -45,34 +42,21 @@ pub async fn api_key_status(
 ) -> ApiResult<impl IntoResponse> {
     let service = UserService::new();
 
-    let user_response = service.get_user(&user.user_id).await;
-    if !user_response.is_success() {
-        return Err(ApiError::Unauthorized);
+    let response = service.api_key_status(&user.user_id).await;
+    if !response.is_success() {
+        if response
+            .errors
+            .iter()
+            .any(|error| error.error_type == "user_not_found")
+        {
+            return Err(ApiError::Unauthorized);
+        }
+        return Err(ApiError::Internal(response.message));
     }
-
-    let user_data = user_response
+    let status = response
         .data
-        .ok_or_else(|| ApiError::Internal("User data missing".to_string()))?;
-
-    let has_key = user_data.api_key.is_some() && !user_data.api_key.as_ref().unwrap().is_empty();
-    let api_key_preview = if has_key {
-        user_data.api_key.as_ref().map(|k| {
-            if k.len() >= 16 {
-                format!("{}...{}", &k[..8], &k[k.len() - 8..])
-            } else {
-                "***".to_string()
-            }
-        })
-    } else {
-        None
-    };
-
-    let response = ApiKeyStatusResponse {
-        has_api_key: has_key,
-        api_key_preview,
-    };
-
-    Ok(Json(response))
+        .ok_or_else(|| ApiError::Internal("api key status missing".to_string()))?;
+    Ok(Json(status))
 }
 
 /// regenerate api key - generate new api key for current user

@@ -20,7 +20,10 @@ pub use credential_store::{Credential, CredentialManagementStore, CredentialStor
 pub use friend_store::{FriendDirection, FriendEdge, FriendStatus, FriendStore};
 pub use grant_store::{GrantStore, Resource, Role, RoleGrant, Subject};
 pub use group_store::{Group, GroupManagementError, GroupStore, ManagedGroupStore, Membership};
-pub use identity_store::{DeviceManagementStore, IdentityStore};
+pub use identity_store::{
+    ApiKeyEnsureStore, DeviceManagementStore, IdentityCompareAndSetStore, IdentityStore,
+    IdentityUniqueMetadataStore,
+};
 pub use invite_store::{
     generate_invite_code, InviteCode, InviteCodeType, InviteManagementStore, InviteStore,
 };

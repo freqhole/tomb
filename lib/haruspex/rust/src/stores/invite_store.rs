@@ -7,13 +7,9 @@
 //! `InviteCode` uses the shared invite availability policy. callers must
 //! also authorize creation and validate the target and granted role.
 //!
-//! a word-based code generator (drawing memorable words from a wordlist) is
-//! deliberately not included here - this crate does not ship word assets.
-//! `generate_invite_code` in this module produces a code
-//! from random bytes instead (see its doc comment for the exact shape); an
-//! app with its own wordlist asset is free to generate its own code string
-//! and pass it to `create_invite` - this store's trait only persists
-//! whatever code string it's given, it never generates one itself.
+//! `generate_invite_code` produces an alphanumeric code. the onboarding
+//! module also supports caller-supplied wordlists and numeric codes. the
+//! store only persists the code string it is given.
 
 use async_trait::async_trait;
 use rand::RngExt;

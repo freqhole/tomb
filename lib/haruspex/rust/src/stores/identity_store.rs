@@ -95,6 +95,46 @@ pub trait IdentityStore: Send + Sync {
     ) -> Result<(), StoreError>;
 }
 
+/// atomic conditional identity writes for read-modify-write operations.
+#[async_trait]
+pub trait IdentityCompareAndSetStore: IdentityStore {
+    /// write `identity` only if its current value equals `expected`.
+    /// `None` expects the identity not to exist. returns false on a mismatch.
+    /// an existing identity's creation time cannot be changed.
+    async fn compare_and_set_identity(
+        &self,
+        expected: Option<&Identity>,
+        identity: Identity,
+    ) -> Result<bool, StoreError>;
+}
+
+/// conditional writes that also check an application-selected metadata key.
+#[async_trait]
+pub trait IdentityUniqueMetadataStore: IdentityCompareAndSetStore {
+    /// compare and write only when no other identity, including a deleted
+    /// one, has the same string value for `key`. the desired identity must
+    /// contain that string value. returns false on an identity mismatch and
+    /// a conflict on a duplicate value.
+    ///
+    /// the check and write are atomic, but other store methods do not enforce
+    /// this constraint; callers sharing the key must use this operation.
+    async fn compare_and_set_with_unique_metadata(
+        &self,
+        expected: Option<&Identity>,
+        identity: Identity,
+        key: &str,
+    ) -> Result<bool, StoreError>;
+}
+
+/// atomic api-key issuance when an identity does not already have a key.
+#[async_trait]
+pub trait ApiKeyEnsureStore: Send + Sync {
+    /// returns true when `key` was stored, false when the identity already
+    /// had a key. a key belonging to another identity is a conflict.
+    async fn set_api_key_if_absent(&self, identity_id: Uuid, key: &str)
+        -> Result<bool, StoreError>;
+}
+
 /// device lifecycle operations scoped to an identity. missing and foreign
 /// devices are unchanged; these operations do not authorize the caller.
 #[async_trait]

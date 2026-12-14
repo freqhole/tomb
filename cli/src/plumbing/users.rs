@@ -555,7 +555,14 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
                     return CommandOutput::failure("User not found", vec![], ());
                 };
 
-                if user.api_key.is_none() {
+                let status = service.api_key_status(&user.id).await;
+                if !status.success {
+                    return CommandOutput::failure(status.message, status.errors, ());
+                }
+                let Some(status) = status.data else {
+                    return CommandOutput::failure("api key status missing", vec![], ());
+                };
+                if !status.has_api_key {
                     return CommandOutput::failure("User does not have an API key", vec![], ());
                 }
 
@@ -583,16 +590,19 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
                     return CommandOutput::failure("User not found", vec![], ());
                 };
 
-                let has_key = user.api_key.is_some() && !user.api_key.as_ref().unwrap().is_empty();
+                let status = service.api_key_status(&user.id).await;
+                if !status.success {
+                    return CommandOutput::failure(status.message, status.errors, ());
+                }
+                let Some(status) = status.data else {
+                    return CommandOutput::failure("api key status missing", vec![], ());
+                };
+                let has_key = status.has_api_key;
                 let data = serde_json::json!({
                     "user_id": user.id,
                     "username": user.username,
                     "has_api_key": has_key,
-                    "api_key_preview": if has_key {
-                        user.api_key.as_ref().map(|k| format!("{}...{}", &k[..8], &k[k.len()-8..]))
-                    } else {
-                        None
-                    }
+                    "api_key_preview": status.api_key_preview
                 });
 
                 let message = if has_key {

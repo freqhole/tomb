@@ -378,10 +378,7 @@ impl UserService {
     ///
     /// Returns the user with the newly generated API key
     pub async fn generate_api_key(&self, user_id: &str) -> GrimoireResponse<User> {
-        // Generate a secure random API key (32 bytes = 64 hex characters)
-        let api_key = Self::generate_secure_api_key();
-
-        match self.repository.set_api_key(user_id, &api_key).await {
+        match self.repository.generate_api_key(user_id).await {
             Ok(user) => GrimoireResponse::success("API key generated successfully", user),
             Err(err) => GrimoireResponse::failure("Failed to generate API key", vec![err.into()]),
         }
@@ -389,21 +386,37 @@ impl UserService {
 
     /// Revoke (clear) a user's API key
     ///
-    /// Sets the API key to an empty string, effectively revoking it
     pub async fn revoke_api_key(&self, user_id: &str) -> GrimoireResponse<User> {
-        match self.repository.set_api_key(user_id, "").await {
+        match self.repository.revoke_api_key(user_id).await {
             Ok(user) => GrimoireResponse::success("API key revoked successfully", user),
             Err(err) => GrimoireResponse::failure("Failed to revoke API key", vec![err.into()]),
         }
     }
 
-    /// Generate a cryptographically secure random API key
-    ///
-    /// Returns a 64-character hexadecimal string (32 bytes of entropy).
-    /// delegates to haruspex's own generator (`identity::api_key::generate_api_key`) -
-    /// same shape, one less place implementing the same random-bytes-to-hex logic.
-    fn generate_secure_api_key() -> String {
-        haruspex::identity::api_key::generate_api_key()
+    /// check whether an account has an active API key.
+    pub async fn api_key_status(&self, user_id: &str) -> GrimoireResponse<ApiKeyStatusResponse> {
+        match self.repository.find_user_by_id(user_id).await {
+            Ok(Some(user)) if user.deleted_at.is_none() => {}
+            Ok(_) => {
+                return GrimoireResponse::failure(
+                    "user not found",
+                    vec![AuthError::UserNotFound.into()],
+                )
+            }
+            Err(error) => {
+                return GrimoireResponse::failure("failed to get user", vec![error.into()])
+            }
+        }
+        match self.repository.has_api_key(user_id).await {
+            Ok(has_api_key) => GrimoireResponse::success(
+                "api key status retrieved",
+                ApiKeyStatusResponse {
+                    has_api_key,
+                    api_key_preview: None,
+                },
+            ),
+            Err(error) => GrimoireResponse::failure("failed to check api key", vec![error.into()]),
+        }
     }
 
     /// Ensure a user has an API key, generating one if missing
@@ -415,29 +428,15 @@ impl UserService {
     /// Used during federation sync to ensure federated users can authenticate
     /// for P2P api requests.
     pub async fn ensure_api_key(&self, user: User) -> GrimoireResponse<User> {
-        // the key itself now lives in haruspex's own store, keyed by
-        // identity id rather than as a column on `user`, so checking
-        // `user.api_key` (only ever populated right after a fresh
-        // generate/ensure call) can't tell us whether one already exists -
-        // ask haruspex directly.
-        match self.repository.has_api_key(&user.id).await {
-            Ok(true) => GrimoireResponse::success("user already has api key", user),
-            Ok(false) => {
-                let api_key = Self::generate_secure_api_key();
-                match self.repository.set_api_key(&user.id, &api_key).await {
-                    Ok(updated_user) => GrimoireResponse::success(
-                        "api key generated for federated user",
-                        updated_user,
-                    ),
-                    Err(err) => GrimoireResponse::failure(
-                        "failed to generate api key for federated user",
-                        vec![err.into()],
-                    ),
-                }
+        match self.repository.ensure_api_key(user).await {
+            Ok((user, true)) => {
+                GrimoireResponse::success("api key generated for federated user", user)
             }
-            Err(err) => {
-                GrimoireResponse::failure("failed to check for existing api key", vec![err.into()])
-            }
+            Ok((user, false)) => GrimoireResponse::success("user already has api key", user),
+            Err(err) => GrimoireResponse::failure(
+                "failed to ensure api key for federated user",
+                vec![err.into()],
+            ),
         }
     }
 

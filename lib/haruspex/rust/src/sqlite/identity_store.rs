@@ -9,12 +9,15 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use sqlx::{QueryBuilder, Sqlite, SqlitePool};
+use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use crate::error::StoreError;
 use crate::identity::{DeviceNode, Identity};
-use crate::stores::{DeviceManagementStore, IdentityStore};
+use crate::stores::{
+    ApiKeyEnsureStore, DeviceManagementStore, IdentityCompareAndSetStore, IdentityStore,
+    IdentityUniqueMetadataStore,
+};
 
 pub struct SqliteIdentityStore {
     pool: SqlitePool,
@@ -67,7 +70,7 @@ impl crate::onboarding::completion::RegistrationAccountCompletion for SqliteIden
 }
 
 #[derive(sqlx::FromRow)]
-struct IdentityRow {
+pub(super) struct IdentityRow {
     id: String,
     username: Option<String>,
     created_at: i64,
@@ -121,33 +124,8 @@ impl TryFrom<DeviceRow> for DeviceNode {
 #[async_trait]
 impl IdentityStore for SqliteIdentityStore {
     async fn upsert_identity(&self, identity: Identity) -> Result<Identity, StoreError> {
-        let id = identity.id.to_string();
-        let metadata = identity
-            .metadata
-            .as_ref()
-            .map(serde_json::to_string)
-            .transpose()?;
-
-        let row: IdentityRow = sqlx::query_as(
-            r#"
-            INSERT INTO identityz (id, username, created_at, metadata, deleted_at)
-            VALUES (?1, ?2, ?3, ?4, ?5)
-            ON CONFLICT(id) DO UPDATE SET
-                username = excluded.username,
-                metadata = excluded.metadata,
-                deleted_at = excluded.deleted_at
-            RETURNING id, username, created_at, metadata, deleted_at
-            "#,
-        )
-        .bind(&id)
-        .bind(&identity.username)
-        .bind(identity.created_at)
-        .bind(&metadata)
-        .bind(identity.deleted_at)
-        .fetch_one(&self.pool)
-        .await?;
-
-        row.try_into()
+        let mut connection = self.pool.acquire().await?;
+        upsert_identity_on(&mut connection, identity).await
     }
 
     async fn get_identity(&self, identity_id: Uuid) -> Result<Option<Identity>, StoreError> {
@@ -413,6 +391,153 @@ impl IdentityStore for SqliteIdentityStore {
     }
 }
 
+async fn upsert_identity_on(
+    connection: &mut SqliteConnection,
+    identity: Identity,
+) -> Result<Identity, StoreError> {
+    let metadata = identity
+        .metadata
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    let row: IdentityRow = sqlx::query_as(
+        r#"
+        INSERT INTO identityz (id, username, created_at, metadata, deleted_at)
+        VALUES (?1, ?2, ?3, ?4, ?5)
+        ON CONFLICT(id) DO UPDATE SET
+            username = excluded.username,
+            metadata = excluded.metadata,
+            deleted_at = excluded.deleted_at
+        RETURNING id, username, created_at, metadata, deleted_at
+        "#,
+    )
+    .bind(identity.id.to_string())
+    .bind(&identity.username)
+    .bind(identity.created_at)
+    .bind(&metadata)
+    .bind(identity.deleted_at)
+    .fetch_one(connection)
+    .await?;
+    row.try_into()
+}
+
+#[async_trait]
+impl IdentityCompareAndSetStore for SqliteIdentityStore {
+    async fn compare_and_set_identity(
+        &self,
+        expected: Option<&Identity>,
+        identity: Identity,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let changed = compare_and_set_identity_on(&mut tx, expected, identity, None).await?;
+        tx.commit().await?;
+        Ok(changed)
+    }
+}
+
+async fn compare_and_set_identity_on(
+    connection: &mut SqliteConnection,
+    expected: Option<&Identity>,
+    identity: Identity,
+    unique_metadata: Option<(&str, &str)>,
+) -> Result<bool, StoreError> {
+    if expected.is_some_and(|expected| expected.id != identity.id) {
+        return Err(StoreError::Conflict(
+            "identity IDs do not match".to_string(),
+        ));
+    }
+    let row: Option<IdentityRow> = sqlx::query_as(
+        "SELECT id, username, created_at, metadata, deleted_at FROM identityz WHERE id = ?1",
+    )
+    .bind(identity.id.to_string())
+    .fetch_optional(&mut *connection)
+    .await?;
+    let current: Option<Identity> = row.map(TryInto::try_into).transpose()?;
+    if current.as_ref() != expected {
+        return Ok(false);
+    }
+    if current
+        .as_ref()
+        .is_some_and(|current| current.created_at != identity.created_at)
+    {
+        return Err(StoreError::Conflict(
+            "identity creation time cannot be changed".to_string(),
+        ));
+    }
+    if let Some((key, value)) = unique_metadata {
+        let duplicate: Option<String> = sqlx::query_scalar(
+            "SELECT identityz.id FROM identityz, json_each(identityz.metadata) AS item \
+             WHERE json_type(identityz.metadata) = 'object' AND item.key = ?1 \
+             AND item.type = 'text' AND item.value = ?2 AND identityz.id != ?3 LIMIT 1",
+        )
+        .bind(key)
+        .bind(value)
+        .bind(identity.id.to_string())
+        .fetch_optional(&mut *connection)
+        .await?;
+        if let Some(id) = duplicate {
+            return Err(StoreError::Conflict(format!(
+                "identity metadata key {key} is already associated with identity {id}"
+            )));
+        }
+    }
+    upsert_identity_on(connection, identity).await?;
+    Ok(true)
+}
+
+#[async_trait]
+impl IdentityUniqueMetadataStore for SqliteIdentityStore {
+    async fn compare_and_set_with_unique_metadata(
+        &self,
+        expected: Option<&Identity>,
+        identity: Identity,
+        key: &str,
+    ) -> Result<bool, StoreError> {
+        let value = identity
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata.as_object())
+            .and_then(|metadata| metadata.get(key))
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| {
+                StoreError::Conflict("identity metadata key must contain a string".to_string())
+            })?
+            .to_string();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let changed =
+            compare_and_set_identity_on(&mut tx, expected, identity, Some((key, &value))).await?;
+        tx.commit().await?;
+        Ok(changed)
+    }
+}
+
+#[async_trait]
+impl ApiKeyEnsureStore for SqliteIdentityStore {
+    async fn set_api_key_if_absent(
+        &self,
+        identity_id: Uuid,
+        key: &str,
+    ) -> Result<bool, StoreError> {
+        let result = sqlx::query(
+            "INSERT INTO api_keyz (identity_id, api_key, issued_at) \
+             SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM api_keyz WHERE identity_id = ?1) \
+             ON CONFLICT(identity_id) DO NOTHING",
+        )
+        .bind(identity_id.to_string())
+        .bind(key)
+        .bind(time::OffsetDateTime::now_utc().unix_timestamp())
+        .execute(&self.pool)
+        .await;
+        match result {
+            Ok(result) => Ok(result.rows_affected() == 1),
+            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => Err(
+                StoreError::Conflict("api key already issued to a different identity".to_string()),
+            ),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
 #[async_trait]
 impl DeviceManagementStore for SqliteIdentityStore {
     async fn remove_owned_device(
@@ -574,6 +699,162 @@ mod tests {
 
         let fetched = store.get_identity(identity.id).await.unwrap().unwrap();
         assert_eq!(fetched.username.as_deref(), Some("alice2"));
+    }
+
+    #[tokio::test]
+    async fn compare_and_set_rejects_stale_or_mismatched_identity_updates() {
+        let store = store().await;
+        let identity = new_identity(Some("alice"));
+        assert!(store
+            .compare_and_set_identity(None, identity.clone())
+            .await
+            .unwrap());
+        assert!(!store
+            .compare_and_set_identity(None, identity.clone())
+            .await
+            .unwrap());
+
+        let mut updated = identity.clone();
+        updated.metadata = Some(serde_json::json!({"retained": true}));
+        store.upsert_identity(updated.clone()).await.unwrap();
+        let mut stale_change = identity.clone();
+        stale_change.username = Some("new-name".into());
+        assert!(!store
+            .compare_and_set_identity(Some(&identity), stale_change)
+            .await
+            .unwrap());
+        assert_eq!(
+            store.get_identity(identity.id).await.unwrap(),
+            Some(updated.clone())
+        );
+
+        let mut wrong_time = updated.clone();
+        wrong_time.created_at += 1;
+        assert!(store
+            .compare_and_set_identity(Some(&updated), wrong_time)
+            .await
+            .is_err());
+        let mut wrong_id = updated.clone();
+        wrong_id.id = Uuid::new_v4();
+        assert!(store
+            .compare_and_set_identity(Some(&updated), wrong_id)
+            .await
+            .is_err());
+        let mut desired = updated.clone();
+        desired.username = Some("new-name".into());
+        assert!(store
+            .compare_and_set_identity(Some(&updated), desired.clone())
+            .await
+            .unwrap());
+        assert_eq!(
+            store.get_identity(identity.id).await.unwrap(),
+            Some(desired)
+        );
+    }
+
+    #[tokio::test]
+    async fn unique_metadata_check_rejects_other_and_deleted_identities() {
+        let store = store().await;
+        let mut existing = new_identity(None);
+        existing.metadata = Some(serde_json::json!({"account": "a", "other": true}));
+        existing.deleted_at = Some(10);
+        store.upsert_identity(existing.clone()).await.unwrap();
+
+        let mut desired = new_identity(Some("alice"));
+        desired.metadata = Some(serde_json::json!({"account": "a"}));
+        assert!(matches!(
+            store
+                .compare_and_set_with_unique_metadata(None, desired.clone(), "account")
+                .await,
+            Err(StoreError::Conflict(_))
+        ));
+        assert!(store.get_identity(desired.id).await.unwrap().is_none());
+        assert_eq!(
+            store.get_identity(existing.id).await.unwrap(),
+            Some(existing)
+        );
+
+        desired.metadata = Some(serde_json::json!({"account": "b"}));
+        assert!(store
+            .compare_and_set_with_unique_metadata(None, desired.clone(), "account")
+            .await
+            .unwrap());
+        assert!(!store
+            .compare_and_set_with_unique_metadata(None, desired.clone(), "account")
+            .await
+            .unwrap());
+        let mut invalid = desired.clone();
+        invalid.metadata = Some(serde_json::json!({"account": 42}));
+        assert!(matches!(
+            store
+                .compare_and_set_with_unique_metadata(Some(&desired), invalid, "account")
+                .await,
+            Err(StoreError::Conflict(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn unique_metadata_check_serializes_competing_creations() {
+        let directory = tempfile::tempdir().unwrap();
+        let pool = super::super::open(directory.path()).await.unwrap();
+        let first = SqliteIdentityStore::new(pool.clone());
+        let second = SqliteIdentityStore::new(pool);
+        let mut alice = new_identity(None);
+        alice.metadata = Some(serde_json::json!({"account": "same"}));
+        let mut bob = new_identity(None);
+        bob.metadata = alice.metadata.clone();
+        let (a, b) = tokio::join!(
+            first.compare_and_set_with_unique_metadata(None, alice.clone(), "account"),
+            second.compare_and_set_with_unique_metadata(None, bob.clone(), "account"),
+        );
+        assert!(matches!(
+            (&a, &b),
+            (Ok(true), Err(StoreError::Conflict(_))) | (Err(StoreError::Conflict(_)), Ok(true))
+        ));
+        assert_ne!(
+            first.get_identity(alice.id).await.unwrap().is_some(),
+            first.get_identity(bob.id).await.unwrap().is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn compare_and_set_waits_for_a_writer_and_detects_its_change() {
+        let directory = tempfile::tempdir().unwrap();
+        let pool = super::super::open(directory.path()).await.unwrap();
+        let store = SqliteIdentityStore::new(pool.clone());
+        let original = new_identity(Some("alice"));
+        store.upsert_identity(original.clone()).await.unwrap();
+        let mut writer = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        sqlx::query("UPDATE identityz SET metadata = ?1 WHERE id = ?2")
+            .bind(r#"{"new":true}"#)
+            .bind(original.id.to_string())
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+        let worker = SqliteIdentityStore::new(pool);
+        let expected = original.clone();
+        let mut desired = original.clone();
+        desired.username = Some("new-name".into());
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            started.send(()).unwrap();
+            worker
+                .compare_and_set_identity(Some(&expected), desired)
+                .await
+        });
+        ready.await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        writer.commit().await.unwrap();
+        assert!(
+            !tokio::time::timeout(std::time::Duration::from_secs(5), task)
+                .await
+                .expect("identity update should finish after the writer commits")
+                .unwrap()
+                .unwrap()
+        );
+        let current = store.get_identity(original.id).await.unwrap().unwrap();
+        assert_eq!(current.username, original.username);
+        assert_eq!(current.metadata, Some(serde_json::json!({"new": true})));
     }
 
     #[tokio::test]

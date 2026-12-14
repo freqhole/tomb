@@ -16,6 +16,7 @@ use axum::{
     body::Body,
     extract::Extension,
     http::{header, Request, StatusCode},
+    response::IntoResponse,
     Router,
 };
 use http_body_util::BodyExt;
@@ -73,6 +74,124 @@ async fn auth_test_pool(app: &TestApp) -> sqlx::SqlitePool {
         .connect_with(options)
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn concurrent_api_key_ensure_preserves_the_issued_key() {
+    let _ = app().await;
+    let service = UserService::new();
+    let mut user = service
+        .register_user(&CreateUserRequest {
+            username: "api-key-ensure".to_string(),
+            role: Some(UserRole::Member),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    assert!(service.generate_api_key(&user.id).await.success);
+    assert!(service.revoke_api_key(&user.id).await.success);
+    user.api_key = None;
+
+    let (first, second) = tokio::join!(
+        service.ensure_api_key(user.clone()),
+        service.ensure_api_key(user.clone()),
+    );
+    assert!(first.success, "{:?}", first.errors);
+    assert!(second.success, "{:?}", second.errors);
+    let first = first.data.unwrap().api_key;
+    let second = second.data.unwrap().api_key;
+    assert_ne!(
+        first.is_some(),
+        second.is_some(),
+        "expected one newly issued key"
+    );
+    let key = first.or(second).unwrap();
+    let resolved = service.get_user_by_api_key(&key).await.data.unwrap();
+    assert_eq!(resolved.id, user.id);
+    assert!(service.ensure_api_key(user).await.success);
+    assert!(service.get_user_by_api_key(&key).await.success);
+}
+
+#[tokio::test]
+async fn api_key_lifecycle_reports_shared_store_state_on_both_handlers() {
+    let _ = app().await;
+    let service = UserService::new();
+    let user = service
+        .register_user(&CreateUserRequest {
+            username: "api-key-lifecycle".to_string(),
+            role: Some(UserRole::Member),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    let caller = grimoire::offal::Caller::new(&user.id, &user.username, user.role);
+    let auth_user = server::auth::middleware::AuthenticatedUser {
+        user_id: user.id.clone(),
+        username: user.username.clone(),
+        role: user.role,
+    };
+
+    assert!(
+        !service
+            .api_key_status(&user.id)
+            .await
+            .data
+            .unwrap()
+            .has_api_key
+    );
+    let first = service
+        .generate_api_key(&user.id)
+        .await
+        .data
+        .unwrap()
+        .api_key
+        .unwrap();
+    let offal =
+        grimoire::offal::auth::users::api_key_status(&caller, serde_json::Value::Null).await;
+    let offal_data = offal.data.unwrap();
+    assert_eq!(offal_data["has_api_key"], true);
+    assert!(offal_data["api_key_preview"].is_null());
+
+    let response = server::auth::handlers::api_key_status(Extension(auth_user.clone()))
+        .await
+        .unwrap()
+        .into_response();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status["has_api_key"], true);
+    assert!(status.get("api_key_preview").is_none());
+
+    let second = service
+        .generate_api_key(&user.id)
+        .await
+        .data
+        .unwrap()
+        .api_key
+        .unwrap();
+    assert!(!service.get_user_by_api_key(&first).await.success);
+    assert!(service.get_user_by_api_key(&second).await.success);
+    assert!(service.revoke_api_key(&user.id).await.success);
+    assert!(
+        !service
+            .api_key_status(&user.id)
+            .await
+            .data
+            .unwrap()
+            .has_api_key
+    );
+    assert!(!service.get_user_by_api_key(&second).await.success);
+    let offal =
+        grimoire::offal::auth::users::api_key_status(&caller, serde_json::Value::Null).await;
+    assert_eq!(offal.data.unwrap()["has_api_key"], false);
+    let response = server::auth::handlers::api_key_status(Extension(auth_user))
+        .await
+        .unwrap()
+        .into_response();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status["has_api_key"], false);
 }
 
 /// build a fresh grimoire instance (config, migrations, users) and the

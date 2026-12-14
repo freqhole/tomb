@@ -7,8 +7,8 @@ use grimoire::users::migrate_to_haruspex;
 
 /// run the grimoire auth tables -> haruspex database migration.
 ///
-/// safe to run repeatedly (identities upsert, everything else is
-/// `INSERT OR IGNORE`). only reads from grimoire's original auth tables
+/// retries can reimport credentials, devices and other auth records removed
+/// after an earlier run. only reads from grimoire's original auth tables
 /// and writes into haruspex's database - the one exception is clearing
 /// `tower_sessions` at the end, signing out every currently-logged-in
 /// user, since a session established before this cutover shouldn't be
@@ -36,6 +36,9 @@ pub async fn handle_command() -> CommandOutput<serde_json::Value> {
                     report.unexpected_knock_status.len(),
                 )
             };
+            let message = format!(
+                "{message}; warning: reruns can reimport auth records removed after an earlier migration"
+            );
             let data = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);
             if clean {
                 CommandOutput::success(message, data)

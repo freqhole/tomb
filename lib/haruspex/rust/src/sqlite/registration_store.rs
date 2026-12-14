@@ -5,13 +5,13 @@ use async_trait::async_trait;
 use serde_json::Value;
 use sqlx::SqlitePool;
 
-use crate::identity::DeviceNode;
+use crate::identity::{DeviceNode, Identity};
 use crate::onboarding::completion::{PendingRegistration, RegistrationStore};
 use crate::onboarding::RegistrationError;
 use crate::stores::{Credential, InviteCode};
 
 use super::credential_store::insert_credential;
-use super::identity_store::add_device_on;
+use super::identity_store::{add_device_on, IdentityRow};
 use super::invite_store::redeem_on;
 
 pub struct SqliteRegistrationStore {
@@ -22,55 +22,10 @@ impl SqliteRegistrationStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
-}
-
-#[async_trait]
-impl RegistrationStore for SqliteRegistrationStore {
-    async fn stage(&self, pending: &PendingRegistration) -> Result<(), RegistrationError> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(crate::error::StoreError::from)?;
-        sqlx::query("DELETE FROM registration_completionz WHERE expires_at < ?1")
-            .bind(pending.credential.created_at)
-            .execute(&mut *tx)
-            .await
-            .map_err(crate::error::StoreError::from)?;
-        sqlx::query(
-            "INSERT INTO registration_completionz (nonce, pending_json, expires_at) VALUES (?1, ?2, ?3)",
-        )
-        .bind(&pending.nonce)
-        .bind(serde_json::to_string(pending).map_err(crate::error::StoreError::from)?)
-        .bind(pending.expires_at)
-        .execute(&mut *tx)
-        .await
-        .map_err(crate::error::StoreError::from)?;
-        tx.commit().await.map_err(crate::error::StoreError::from)?;
-        Ok(())
-    }
-
-    async fn pending(
+    async fn activate_inner(
         &self,
         nonce: &str,
-        now: i64,
-    ) -> Result<Option<PendingRegistration>, RegistrationError> {
-        let json: Option<String> = sqlx::query_scalar(
-            "SELECT pending_json FROM registration_completionz WHERE nonce = ?1 AND expires_at >= ?2",
-        )
-        .bind(nonce)
-        .bind(now)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(crate::error::StoreError::from)?;
-        json.map(|json| serde_json::from_str(&json).map_err(crate::error::StoreError::from))
-            .transpose()
-            .map_err(RegistrationError::from)
-    }
-
-    async fn activate(
-        &self,
-        nonce: &str,
+        expected_identity: Option<&Identity>,
         metadata: Option<Value>,
         expected_invite: Option<&InviteCode>,
         now: i64,
@@ -92,6 +47,22 @@ impl RegistrationStore for SqliteRegistrationStore {
             serde_json::from_str(&json.ok_or(RegistrationError::InvalidCompletion)?)
                 .map_err(crate::error::StoreError::from)?;
         let identity_id = pending.credential.identity_id.to_string();
+        if let Some(expected) = expected_identity {
+            let row: Option<IdentityRow> = sqlx::query_as(
+                "SELECT id, username, created_at, metadata, deleted_at FROM identityz WHERE id = ?1",
+            )
+            .bind(&identity_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(crate::error::StoreError::from)?;
+            let current: Option<Identity> = row
+                .map(TryInto::try_into)
+                .transpose()
+                .map_err(RegistrationError::Store)?;
+            if current.as_ref() != Some(expected) {
+                return Err(RegistrationError::InvalidCompletion);
+            }
+        }
         let updated = sqlx::query(
             "UPDATE identityz SET username = ?3, metadata = COALESCE(?1, metadata) WHERE id = ?2 AND (username IS NULL OR username = ?3) AND deleted_at IS NULL",
         )
@@ -147,6 +118,80 @@ impl RegistrationStore for SqliteRegistrationStore {
         }
         tx.commit().await.map_err(crate::error::StoreError::from)?;
         Ok(credential)
+    }
+}
+
+#[async_trait]
+impl RegistrationStore for SqliteRegistrationStore {
+    async fn stage(&self, pending: &PendingRegistration) -> Result<(), RegistrationError> {
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(crate::error::StoreError::from)?;
+        sqlx::query("DELETE FROM registration_completionz WHERE expires_at < ?1")
+            .bind(pending.credential.created_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(crate::error::StoreError::from)?;
+        sqlx::query(
+            "INSERT INTO registration_completionz (nonce, pending_json, expires_at) VALUES (?1, ?2, ?3)",
+        )
+        .bind(&pending.nonce)
+        .bind(serde_json::to_string(pending).map_err(crate::error::StoreError::from)?)
+        .bind(pending.expires_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(crate::error::StoreError::from)?;
+        tx.commit().await.map_err(crate::error::StoreError::from)?;
+        Ok(())
+    }
+
+    async fn pending(
+        &self,
+        nonce: &str,
+        now: i64,
+    ) -> Result<Option<PendingRegistration>, RegistrationError> {
+        let json: Option<String> = sqlx::query_scalar(
+            "SELECT pending_json FROM registration_completionz WHERE nonce = ?1 AND expires_at >= ?2",
+        )
+        .bind(nonce)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(crate::error::StoreError::from)?;
+        json.map(|json| serde_json::from_str(&json).map_err(crate::error::StoreError::from))
+            .transpose()
+            .map_err(RegistrationError::from)
+    }
+
+    async fn activate(
+        &self,
+        nonce: &str,
+        metadata: Option<Value>,
+        expected_invite: Option<&InviteCode>,
+        now: i64,
+    ) -> Result<Credential, RegistrationError> {
+        self.activate_inner(nonce, None, metadata, expected_invite, now)
+            .await
+    }
+
+    async fn activate_checked(
+        &self,
+        nonce: &str,
+        expected_identity: &Identity,
+        metadata: Option<Value>,
+        expected_invite: Option<&InviteCode>,
+        now: i64,
+    ) -> Result<Credential, RegistrationError> {
+        self.activate_inner(
+            nonce,
+            Some(expected_identity),
+            metadata,
+            expected_invite,
+            now,
+        )
+        .await
     }
 }
 
@@ -227,9 +272,20 @@ mod tests {
         let code = invite(&invites).await;
         let alice = stage(&pool, &registrations, "alice").await;
         let bob = stage(&pool, &registrations, "bob").await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let alice_identity = identities
+            .get_identity(alice.credential.identity_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let bob_identity = identities
+            .get_identity(bob.credential.identity_id)
+            .await
+            .unwrap()
+            .unwrap();
         let (a, b) = tokio::join!(
-            registrations.activate(&alice.nonce, None, Some(&code), 102),
-            registrations.activate(&bob.nonce, None, Some(&code), 102),
+            registrations.activate_checked(&alice.nonce, &alice_identity, None, Some(&code), 102),
+            registrations.activate_checked(&bob.nonce, &bob_identity, None, Some(&code), 102),
         );
         assert_ne!(a.is_ok(), b.is_ok());
         assert_eq!(
@@ -295,6 +351,81 @@ mod tests {
             .await
             .unwrap()
             .is_some());
+    }
+
+    #[tokio::test]
+    async fn checked_activation_rejects_changed_identity_and_keeps_retry_state() {
+        let pool = test_pool().await;
+        let registrations = SqliteRegistrationStore::new(pool.clone());
+        let invites = SqliteInviteStore::new(pool.clone());
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let code = invite(&invites).await;
+        let pending = stage(&pool, &registrations, "alice").await;
+        let original = identities
+            .get_identity(pending.credential.identity_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut current = original.clone();
+        current.metadata = Some(json!({"new": true}));
+        identities.upsert_identity(current.clone()).await.unwrap();
+
+        assert!(matches!(
+            registrations
+                .activate_checked(
+                    &pending.nonce,
+                    &original,
+                    Some(json!({"old": true})),
+                    Some(&code),
+                    102,
+                )
+                .await,
+            Err(RegistrationError::InvalidCompletion)
+        ));
+        assert_eq!(
+            identities.get_identity(original.id).await.unwrap(),
+            Some(current.clone())
+        );
+        assert!(registrations
+            .pending(&pending.nonce, 102)
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            invites
+                .find_by_code("join")
+                .await
+                .unwrap()
+                .unwrap()
+                .use_count,
+            0
+        );
+        let counts: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM credentialz), (SELECT COUNT(*) FROM device_nodez)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(counts, (0, 0));
+
+        registrations
+            .activate_checked(&pending.nonce, &current, None, Some(&code), 103)
+            .await
+            .unwrap();
+        assert_eq!(
+            identities
+                .get_identity(original.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .metadata,
+            current.metadata
+        );
+        assert!(registrations
+            .pending(&pending.nonce, 104)
+            .await
+            .unwrap()
+            .is_none());
     }
 
     #[tokio::test]

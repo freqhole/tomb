@@ -121,7 +121,7 @@ pub enum Commands {
     /// one-shot migration of grimoire's pre-haruspex auth tables
     /// (user_accountz, user_credentialz, user_peer_nodez, knock_requestz,
     /// invite_codez, webauthn_challenges) into haruspex's own database.
-    /// safe to run repeatedly.
+    /// reruns can reimport auth records removed after an earlier migration.
     MigrateToHaruspex,
 
     /// one-shot backfill of instance-scope haruspex RoleGrant rows from

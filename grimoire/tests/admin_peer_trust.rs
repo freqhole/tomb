@@ -212,6 +212,60 @@ level = "warn"
     let pool = haruspex::sqlite::open(temp.path()).await.unwrap();
     let alternate_id = uuid::Uuid::new_v4();
     let identities = haruspex::sqlite::SqliteIdentityStore::new(pool.clone());
+    let device = identities.resolve_device(&second).await.unwrap().unwrap();
+    let mut existing = identities
+        .get_identity(device.identity_id)
+        .await
+        .unwrap()
+        .unwrap();
+    existing.metadata = Some(json!({"grimoire_user_id": alice.id, "extra": {"keep": true}}));
+    identities.upsert_identity(existing.clone()).await.unwrap();
+    assert!(
+        service
+            .add_peer_node(&alice.id, &second, None)
+            .await
+            .success
+    );
+    assert_eq!(
+        identities
+            .get_identity(device.identity_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .metadata,
+        existing.metadata
+    );
+    identities
+        .set_api_key(device.identity_id, Some("identity-test-key".to_string()))
+        .await
+        .unwrap();
+    assert!(
+        service
+            .get_user_by_api_key("identity-test-key")
+            .await
+            .success
+    );
+    let mut deleted = existing.clone();
+    deleted.deleted_at = Some(42);
+    identities.upsert_identity(deleted.clone()).await.unwrap();
+    assert!(
+        !service
+            .add_peer_node(&alice.id, &second, None)
+            .await
+            .success
+    );
+    assert!(service.get_user_by_node_id(&second).await.data.is_none());
+    assert!(service
+        .get_user_by_api_key("identity-test-key")
+        .await
+        .data
+        .is_none());
+    assert_eq!(
+        identities.get_identity(device.identity_id).await.unwrap(),
+        Some(deleted)
+    );
+    identities.upsert_identity(existing).await.unwrap();
+
     identities
         .upsert_identity(haruspex::identity::Identity {
             id: alternate_id,
