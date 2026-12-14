@@ -145,6 +145,10 @@ export default function FederationView() {
   // reload whenever the active admin target changes (incl. initial mount)
   createEffect(() => {
     admin.current();
+    setExpandedKnockId(null);
+    setAcceptKnockUsername("");
+    setAcceptKnockRole("viewer");
+    setAcceptKnockUserSelection(null);
     void (async () => {
       await loadStatus();
       await loadPeers();
@@ -696,6 +700,7 @@ export default function FederationView() {
                                 initialValue={knock.username || ""}
                                 placeholder={knock.username || "search or enter username..."}
                                 defaultRole={acceptKnockRole()}
+                                requireExplicitSelection
                                 onSelect={(selection) => {
                                   setAcceptKnockUserSelection(selection);
                                   if (selection) {
@@ -706,6 +711,9 @@ export default function FederationView() {
                                   }
                                 }}
                               />
+                              <small>
+                                select an existing user to link this peer to that account
+                              </small>
                             </div>
                             <div class="form-group">
                               <label>role</label>
@@ -750,7 +758,12 @@ export default function FederationView() {
                         <Show when={expandedKnockId() !== knock.id}>
                           <button
                             class="small"
-                            onClick={() => setExpandedKnockId(knock.id)}
+                            onClick={() => {
+                              setAcceptKnockUsername("");
+                              setAcceptKnockRole("viewer");
+                              setAcceptKnockUserSelection(null);
+                              setExpandedKnockId(knock.id);
+                            }}
                             disabled={processingKnockId() === knock.id || knock.from_deleted_peer}
                             title={
                               knock.from_deleted_peer

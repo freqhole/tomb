@@ -32,6 +32,8 @@
 //! app-side; this crate ships only the two calls the dispatcher chains
 //! together.
 
+pub mod account;
 pub mod policy;
 
+pub use account::{AccountKnockAccounts, AccountKnockChoice, AccountKnockPolicy};
 pub use policy::{GrantOnAcceptPolicy, KnockOutcome, KnockPolicy, PolicyError};

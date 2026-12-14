@@ -133,7 +133,23 @@ pub async fn accept_by_id(
         return resp;
     }
 
-    let req: AcceptKnockBody = serde_json::from_value(body).unwrap_or_default();
+    let req: AcceptKnockBody = if body.is_null() {
+        AcceptKnockBody::default()
+    } else {
+        match serde_json::from_value(body) {
+            Ok(req) => req,
+            Err(error) => {
+                return GrimoireResponse::failure(
+                    "bad request",
+                    vec![ErrorDetail::new(
+                        "bad_request",
+                        "bad request",
+                        error.to_string(),
+                    )],
+                )
+            }
+        }
+    };
     let process_req = ProcessKnockRequest {
         username: req.username,
         role: req.role.unwrap_or_else(|| "member".to_string()),

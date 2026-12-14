@@ -55,7 +55,7 @@ pub enum FederationAction {
         all: bool,
     },
 
-    /// Accept a knock request - creates user and peer mapping
+    /// Accept a knock request, creating an account or linking an existing one
     AcceptKnock {
         /// ID of the knock request to accept
         id: String,
@@ -67,6 +67,10 @@ pub enum FederationAction {
         /// Role for the new user: admin, member, or viewer (default: member)
         #[arg(short, long, default_value = "member")]
         role: String,
+
+        /// Explicitly link the peer to an existing user ID
+        #[arg(long)]
+        user_id: Option<String>,
     },
 
     /// Reject a knock request
@@ -176,9 +180,12 @@ pub async fn handle_command(action: FederationAction) -> CommandOutput<serde_jso
             role,
         } => allow_peer(node_id, username, role).await,
         FederationAction::ListKnocks { all } => list_knocks(all).await,
-        FederationAction::AcceptKnock { id, username, role } => {
-            accept_knock(id, username, role).await
-        }
+        FederationAction::AcceptKnock {
+            id,
+            username,
+            role,
+            user_id,
+        } => accept_knock(id, username, role, user_id).await,
         FederationAction::RejectKnock { id } => reject_knock(id).await,
         FederationAction::DeleteKnock { id } => delete_knock(id).await,
         FederationAction::Serve => serve_p2p().await,
@@ -481,6 +488,7 @@ async fn accept_knock(
     knock_id: String,
     username: Option<String>,
     role: String,
+    user_id: Option<String>,
 ) -> CommandOutput<serde_json::Value> {
     use grimoire::federation::knock::ProcessKnockRequest;
     use grimoire::users::UserService;
@@ -488,7 +496,7 @@ async fn accept_knock(
     let request = ProcessKnockRequest {
         username,
         role,
-        user_id: None,
+        user_id,
     };
 
     // get root user for admin_user_id
@@ -509,7 +517,7 @@ async fn accept_knock(
     match grimoire::federation::knock::accept_knock(&knock_id, request, &admin_user.id).await {
         Ok(knock) => {
             let message = format!(
-                "accepted knock '{}' - created user for node {}",
+                "accepted knock '{}' - linked node {}",
                 knock_id,
                 &knock.node_id[..8]
             );

@@ -7,22 +7,20 @@
 //! status) lives in haruspex's `KnockStore`/`SqliteKnockStore`, backed by
 //! haruspex's own database (see `database::connect_haruspex`). this module
 //! adapts that shared store onto grimoire's wire types (`KnockRequest`,
-//! `KnockStatus`, ...) and supplies grimoire's own account-creation side
-//! effect for knock acceptance via `GrimoireKnockPolicy`, an implementation
-//! of haruspex's `KnockPolicy` seam.
+//! `KnockStatus`, ...) and uses the shared account acceptance policy.
 
+use crate::cutover::haruspex::knock_accounts::GrimoireKnockAccounts;
 use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
 use crate::events::{emit, GrimoireEvent};
 use crate::response::GrimoireResponse;
-use crate::users::UserRole;
-use haruspex::knock::{KnockOutcome, KnockPolicy, PolicyError};
+use haruspex::knock::{AccountKnockChoice, AccountKnockPolicy, KnockPolicy};
 use haruspex::sqlite::{SqliteIdentityStore, SqliteKnockStore};
 use haruspex::stores::knock_store::{
     KnockDecision, KnockDirection, KnockRecord as HaruspexKnockRecord, KnockScope,
     KnockStatus as HaruspexKnockStatus,
 };
-use haruspex::stores::{IdentityStore, KnockStore as HaruspexKnockStore};
+use haruspex::stores::{IdentityStore, KnockStore as HaruspexKnockStore, Role};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -128,134 +126,6 @@ pub struct KnockStatusResponse {
     pub status: KnockStatus,
     /// true if knock has been processed (accepted or rejected)
     pub processed: bool,
-}
-
-/// grimoire's own account-creation side effect for knock acceptance:
-/// resolves (or creates) the grimoire user the knock's username refers to,
-/// links the knocking node id to it, and reports back the haruspex
-/// identity `KnockOutcome`'s shape expects.
-///
-/// `KnockPolicy::on_accept` only ever receives the `KnockRecord` itself, so
-/// the admin's per-request choices (username override, an explicit
-/// existing user to link, the role to assign) live as fields on the policy
-/// instead of method arguments - the same shape haruspex's own
-/// `GrantOnAcceptPolicy` reference implementation uses for its
-/// `default_role`/`granted_by` fields. a fresh instance is built for each
-/// acceptance.
-struct GrimoireKnockPolicy {
-    role: UserRole,
-    username_override: Option<String>,
-    existing_user_id: Option<String>,
-}
-
-impl GrimoireKnockPolicy {
-    fn new(
-        role: UserRole,
-        username_override: Option<String>,
-        existing_user_id: Option<String>,
-    ) -> Self {
-        Self {
-            role,
-            username_override,
-            existing_user_id,
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl KnockPolicy for GrimoireKnockPolicy {
-    async fn on_accept(&self, knock: &HaruspexKnockRecord) -> Result<KnockOutcome, PolicyError> {
-        let requested_username = match &knock.scope {
-            KnockScope::Account { requested_username } => requested_username.clone(),
-            // grimoire only ever creates Account-scoped knocks (see
-            // `create_knock`); anything else reaching here would be a bug
-            // elsewhere in this module, not a legitimate acceptance.
-            KnockScope::Browse | KnockScope::Resource { .. } => {
-                return Err(PolicyError::new("knock scope is not an account request"));
-            }
-        };
-        let username = self
-            .username_override
-            .clone()
-            .or(requested_username)
-            .unwrap_or_default();
-        if username.is_empty() {
-            return Err(PolicyError::new("no username available for this knock"));
-        }
-
-        let user_service = crate::users::UserService::new();
-
-        // resolve the user to link this knock to. preference order:
-        //   1. explicit existing user id (admin picked an existing user)
-        //   2. existing user matching the (typed-or-knock) username
-        //   3. create a new user with that username + role
-        let user = if let Some(user_id) = &self.existing_user_id {
-            match user_service.get_user(user_id).await.data {
-                Some(u) => u,
-                None => return Err(PolicyError::new(format!("user not found: {}", user_id))),
-            }
-        } else {
-            match user_service.get_user_by_username(&username).await.data {
-                Some(existing) => existing,
-                None => {
-                    let create_request = crate::users::CreateUserRequest {
-                        username: username.clone(),
-                        role: Some(self.role),
-                        invite_code: None,
-                    };
-                    let result = user_service.register_user(&create_request).await;
-                    if !result.success {
-                        let details = if result.errors.is_empty() {
-                            result.message.clone()
-                        } else {
-                            result
-                                .errors
-                                .iter()
-                                .map(|e| e.detail.clone())
-                                .collect::<Vec<_>>()
-                                .join("; ")
-                        };
-                        return Err(PolicyError::new(format!(
-                            "could not create user `{}` from knock: {}",
-                            username, details
-                        )));
-                    }
-                    match result.data {
-                        Some(u) => u,
-                        None => return Err(PolicyError::new("user creation returned no data")),
-                    }
-                }
-            }
-        };
-
-        // link peer node to user (this is also what ensures a haruspex
-        // identity exists for the user - see `UserRepository::upsert_peer_node`)
-        let peer_result = user_service
-            .add_peer_node(&user.id, &knock.node_id, None)
-            .await;
-        if !peer_result.success {
-            return Err(PolicyError::new(peer_result.message));
-        }
-
-        let identities = match database::connect_haruspex().await {
-            Ok(pool) => SqliteIdentityStore::new(pool),
-            Err(e) => return Err(PolicyError::new(format!("database error: {e}"))),
-        };
-        let identity_id =
-            crate::cutover::haruspex::haruspex_bridge::identity_id_for_existing_user(&user.id);
-        let account = match identities.get_identity(identity_id).await {
-            Ok(identity) => identity,
-            Err(e) => return Err(PolicyError::new(format!("failed to load identity: {e}"))),
-        };
-
-        Ok(KnockOutcome {
-            status: HaruspexKnockStatus::Accepted,
-            // CUTOVER(0.2.0): role assignment already happened via `CreateUserRequest.role` above; wiring grimoire's role vocabulary onto haruspex RoleGrant rows is a separate pass (see GrimoireRoleResolver in acl_bridge.rs)
-            granted_role: None,
-            granted_resource_ids: None,
-            account,
-        })
-    }
 }
 
 fn scope_username(scope: KnockScope) -> String {
@@ -561,12 +431,22 @@ pub async fn accept_knock(
     }
 
     let role = match request.role.as_str() {
-        "admin" => UserRole::Admin,
-        "viewer" => UserRole::Viewer,
-        _ => UserRole::Member,
+        "admin" => Role::Admin,
+        "viewer" => Role::Viewer,
+        _ => Role::Member,
     };
 
-    let policy = GrimoireKnockPolicy::new(role, request.username.clone(), request.user_id.clone());
+    let choice = match request.user_id {
+        Some(account_id) => AccountKnockChoice::LinkExisting { account_id },
+        None => AccountKnockChoice::Create {
+            username_override: request.username,
+            role,
+        },
+    };
+    let policy = AccountKnockPolicy {
+        accounts: &GrimoireKnockAccounts,
+        choice,
+    };
 
     // run the account-creation side effect before advancing the knock's
     // stored status: `on_accept` only reads the record's scope/node_id/
@@ -715,4 +595,161 @@ pub async fn reject_all_knocks(admin_user_id: &str) -> GrimoireResult<u64> {
     }
 
     Ok(rejected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::users::{CreateUserRequest, UserRole, UserService};
+
+    #[tokio::test]
+    #[ignore = "needs its own process: touches the real db pool singletons"]
+    async fn account_knocks_require_explicit_existing_account_choice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config_path = tmp.path().join("config.toml");
+        std::fs::write(
+            &config_path,
+            format!(
+                "data_dir = {:?}\n[database]\nfilename = \"grimoire.db\"\n\
+                 [media]\nmax_fs_file_size = 104857600\nsupported_audio_formats = [\"mp3\"]\n\
+                 [musicbrainz]\nenabled = false\n[logging]\nlevel = \"warn\"\n",
+                tmp.path().to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        std::fs::write(tmp.path().join("grimoire.db"), b"").unwrap();
+        crate::config::init_config(Some(config_path)).unwrap();
+        database::run_migrations().await.unwrap();
+
+        let users = UserService::new();
+        let existing = users
+            .register_user(&CreateUserRequest {
+                username: "alice".into(),
+                role: Some(UserRole::Member),
+                invite_code: None,
+            })
+            .await
+            .data
+            .unwrap();
+        let node = "test-knocking-peer";
+        let knock = create_knock(
+            node,
+            CreateKnockRequest {
+                username: "alice".into(),
+                message: String::new(),
+            },
+        )
+        .await
+        .data
+        .unwrap();
+        let caller = crate::offal::Caller::new("admin", "admin", UserRole::Admin);
+        let malformed = crate::offal::admin::knocks::accept_by_id(
+            &caller,
+            &knock.id,
+            serde_json::json!({ "user_id": 42 }),
+        )
+        .await;
+        assert!(!malformed.success);
+        assert_eq!(malformed.errors[0].error_type, "bad_request");
+        assert_eq!(
+            get_knock(&knock.id).await.data.unwrap().status,
+            KnockStatus::Pending
+        );
+        let create = ProcessKnockRequest {
+            username: None,
+            role: "viewer".into(),
+            user_id: None,
+        };
+        assert!(accept_knock(&knock.id, create, "admin").await.is_err());
+        assert_eq!(
+            get_knock(&knock.id).await.data.unwrap().status,
+            KnockStatus::Pending
+        );
+        let identities = SqliteIdentityStore::new(database::connect_haruspex().await.unwrap());
+        assert!(identities.resolve_device(node).await.unwrap().is_none());
+
+        let missing = ProcessKnockRequest {
+            username: None,
+            role: "viewer".into(),
+            user_id: Some("missing-user".into()),
+        };
+        assert!(accept_knock(&knock.id, missing, "admin").await.is_err());
+        assert_eq!(
+            get_knock(&knock.id).await.data.unwrap().status,
+            KnockStatus::Pending
+        );
+
+        let deleted = users
+            .register_user(&CreateUserRequest {
+                username: "deleted".into(),
+                role: Some(UserRole::Member),
+                invite_code: None,
+            })
+            .await
+            .data
+            .unwrap();
+        sqlx::query("UPDATE user_accountz SET deleted_at = 1 WHERE id = ?")
+            .bind(&deleted.id)
+            .execute(&database::connect().await.unwrap())
+            .await
+            .unwrap();
+        let deleted_link = ProcessKnockRequest {
+            username: None,
+            role: "viewer".into(),
+            user_id: Some(deleted.id),
+        };
+        assert!(accept_knock(&knock.id, deleted_link, "admin")
+            .await
+            .is_err());
+        assert!(identities.resolve_device(node).await.unwrap().is_none());
+
+        let link = ProcessKnockRequest {
+            username: None,
+            role: "viewer".into(),
+            user_id: Some(existing.id.clone()),
+        };
+        assert_eq!(
+            accept_knock(&knock.id, link, "admin").await.unwrap().status,
+            KnockStatus::Accepted
+        );
+        let device = identities.resolve_device(node).await.unwrap().unwrap();
+        let mapped_user = crate::cutover::haruspex::haruspex_bridge::grimoire_user_id_for_identity(
+            &identities,
+            device.identity_id,
+        )
+        .await
+        .unwrap();
+        assert_eq!(mapped_user.as_deref(), Some(existing.id.as_str()));
+        assert_eq!(
+            users.get_user(&existing.id).await.data.unwrap().role,
+            UserRole::Member
+        );
+
+        let new_knock = create_knock(
+            "another-knocking-peer",
+            CreateKnockRequest {
+                username: "bob".into(),
+                message: String::new(),
+            },
+        )
+        .await
+        .data
+        .unwrap();
+        let create = ProcessKnockRequest {
+            username: None,
+            role: "viewer".into(),
+            user_id: None,
+        };
+        assert_eq!(
+            accept_knock(&new_knock.id, create, "admin")
+                .await
+                .unwrap()
+                .status,
+            KnockStatus::Accepted
+        );
+        assert_eq!(
+            users.get_user_by_username("bob").await.data.unwrap().role,
+            UserRole::Viewer
+        );
+    }
 }

@@ -10,6 +10,7 @@
 
 mod backfill_instance_grants;
 pub(crate) mod haruspex_bridge;
+pub(crate) mod knock_accounts;
 mod migrate_to_haruspex;
 
 pub use backfill_instance_grants::{backfill_instance_grants, BackfillReport};
