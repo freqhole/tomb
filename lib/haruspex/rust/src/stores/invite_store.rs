@@ -3,12 +3,9 @@
 //! (`InviteCodeType::Invite`) or to link a new device onto an existing
 //! identity (`InviteCodeType::AccountLink`).
 //!
-//! the store is crud plus the validity/expiry predicates
-//! (`InviteCode::is_valid_for_use`). authorization policy (admin-only
-//! checks, no-root-grant enforcement, target-user-exists validation) is an
-//! app-level concern - consuming apps wire their own admin gate (via
-//! `crate::acl::Caller::is_admin`) in front of `create_invite` the same way
-//! they wire one in front of any other admin action.
+//! the store provides crud and applies usage limits during redemption.
+//! `InviteCode` uses the shared invite availability policy. callers must
+//! also authorize creation and validate the target and granted role.
 //!
 //! a word-based code generator (drawing memorable words from a wordlist) is
 //! deliberately not included here - this crate does not ship word assets.
@@ -24,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::error::StoreError;
+use crate::onboarding::invite_policy::{InviteAvailability, InviteUsage};
 use crate::stores::grant_store::Role;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -90,22 +88,28 @@ pub struct InviteCode {
 }
 
 impl InviteCode {
+    pub fn availability(&self, now: i64) -> InviteAvailability {
+        InviteUsage {
+            is_active: self.is_active,
+            expires_at: self.link_expires_at,
+            max_uses: self.max_uses,
+            use_count: self.use_count,
+        }
+        .availability(now)
+    }
+
     pub fn is_account_link(&self) -> bool {
         self.code_type == InviteCodeType::AccountLink
     }
 
     pub fn is_expired(&self, now: i64) -> bool {
-        self.link_expires_at
-            .is_some_and(|expires_at| now > expires_at)
+        self.availability(now) == InviteAvailability::Expired
     }
 
     /// active, not expired, and under its redemption quota - the
-    /// redeem-time check every `InviteStore` consumer runs before
-    /// accepting a code.
+    /// availability before redemption; the store must still check atomically.
     pub fn is_valid_for_use(&self, now: i64) -> bool {
-        self.is_active
-            && !self.is_expired(now)
-            && (self.max_uses <= 0 || self.use_count < self.max_uses)
+        self.availability(now) == InviteAvailability::Available
     }
 }
 

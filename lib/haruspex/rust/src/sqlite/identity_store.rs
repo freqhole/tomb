@@ -199,7 +199,7 @@ impl IdentityStore for SqliteIdentityStore {
     }
 
     async fn add_device(&self, device: DeviceNode) -> Result<DeviceNode, StoreError> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let device = add_device_on(&mut tx, device).await?;
         tx.commit().await?;
         Ok(device)
@@ -545,6 +545,45 @@ mod tests {
 
         let resolved = store.resolve_device("node-a").await.unwrap().unwrap();
         assert_eq!(resolved, device);
+    }
+
+    #[tokio::test]
+    async fn add_device_waits_for_another_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let pool = super::super::open(directory.path()).await.unwrap();
+        let store = SqliteIdentityStore::new(pool.clone());
+        let identity = new_identity(Some("alice"));
+        store.upsert_identity(identity.clone()).await.unwrap();
+        let mut writer = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        sqlx::query("UPDATE identityz SET metadata = ?1 WHERE id = ?2")
+            .bind(r#"{"updated":true}"#)
+            .bind(identity.id.to_string())
+            .execute(&mut *writer)
+            .await
+            .unwrap();
+
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let node = DeviceNode {
+            identity_id: identity.id,
+            node_id: "node-wait".to_string(),
+            instance_name: None,
+            created_at: 1,
+            last_seen_at: 1,
+            deleted_at: None,
+        };
+        let task = tokio::spawn(async move {
+            started.send(()).unwrap();
+            store.add_device(node).await
+        });
+        ready.await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        writer.commit().await.unwrap();
+
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("device link should finish after the writer commits")
+            .unwrap();
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[tokio::test]

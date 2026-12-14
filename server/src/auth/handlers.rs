@@ -143,26 +143,23 @@ pub async fn redeem_invite(
             ApiError::Internal("account-link code missing linked user".to_string())
         })?;
 
-        // get the linked user
-        let user_response = service.get_user(&linked_user_id).await;
-        if !user_response.is_success() {
-            return Err(ApiError::BadRequest("linked user not found".to_string()));
-        }
-
-        let user = user_response
-            .data
-            .ok_or_else(|| ApiError::Internal("failed to get linked user".to_string()))?;
-        if user.deleted_at.is_some() {
-            return Err(ApiError::BadRequest("linked user not found".to_string()));
-        }
-
-        // do not create a session unless invite redemption succeeded
         let redemption = service
-            .mark_invite_used(&request.invite_code, &user.id)
+            .redeem_account_link(&request.invite_code, &linked_user_id, None)
             .await;
         if !redemption.is_success() {
-            return Err(ApiError::BadRequest("invalid invite code".to_string()));
+            if redemption
+                .errors
+                .iter()
+                .any(|error| error.error_type == "database_error")
+            {
+                tracing::error!(errors = ?redemption.errors, "account-link redemption failed");
+                return Err(ApiError::Internal(redemption.message));
+            }
+            return Err(ApiError::BadRequest(redemption.message));
         }
+        let user = redemption
+            .data
+            .ok_or_else(|| ApiError::Internal("failed to get linked user".to_string()))?;
 
         // create session for existing user
         session::save_session(&session, &user.id, &user.username, &user.role.to_string()).await?;

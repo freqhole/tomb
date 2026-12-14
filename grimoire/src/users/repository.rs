@@ -605,11 +605,11 @@ impl UserRepository {
         Ok(())
     }
 
-    pub async fn redeem_account_link_device(
+    pub async fn redeem_account_link(
         &self,
         code: &str,
         user_id: &str,
-        node_id: &str,
+        node_id: Option<&str>,
     ) -> AuthResult<()> {
         let store = invite_store().await?;
         let identities = identity_store().await?;
@@ -630,19 +630,26 @@ impl UserRepository {
         }
         let now = OffsetDateTime::now_utc().unix_timestamp();
         store
-            .redeem_account_link_device(
+            .redeem_account_link(
                 code,
-                haruspex::identity::DeviceNode {
+                identity_id,
+                node_id.map(|node_id| haruspex::identity::DeviceNode {
                     identity_id,
                     node_id: node_id.to_string(),
                     instance_name: None,
                     created_at: now,
                     last_seen_at: now,
                     deleted_at: None,
-                },
+                }),
                 now,
             )
-            .await?;
+            .await
+            .map_err(|error| match error {
+                haruspex::error::StoreError::Conflict(reason) => {
+                    AuthError::AccountLinkConflict { reason }
+                }
+                error => error.into(),
+            })?;
         Ok(())
     }
 
@@ -1022,32 +1029,6 @@ impl UserRepository {
         .await?;
 
         Ok(User::from(row))
-    }
-
-    /// Update a user's haruspex_user_id
-    pub async fn set_haruspex_user_id(
-        &self,
-        user_id: &str,
-        haruspex_user_id: &str,
-    ) -> AuthResult<()> {
-        let pool = database::connect().await?;
-
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-
-        sqlx::query!(
-            r#"
-            UPDATE user_accountz
-            SET haruspex_user_id = ?1, updated_at = ?2
-            WHERE id = ?3
-            "#,
-            haruspex_user_id,
-            now,
-            user_id
-        )
-        .execute(&pool)
-        .await?;
-
-        Ok(())
     }
 
     /// Add or update a peer node_id for a user.

@@ -170,10 +170,9 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
   // hint: if current origin is a valid remote server that's not already added
   const [originHint, setOriginHint] = createSignal<string | null>(null);
 
-  // "url" step's input box - hoisted to component scope (not local to the
-  // step's render block) so it survives state() transitions, e.g. into an
-  // error state after a failed connection test.
-  const [inputValue, setInputValue] = createSignal("");
+  const inputValue = () => peer.url()?.input ?? "";
+  const setInputValue = (input: string) =>
+    void dispatch({ type: "INPUT_CHANGE", input, preserveError: true });
 
   // "nearby peerz" (browse-for-unknown-peers) feed - only runs while
   // this modal is open, not in the background: subscribing starts the
@@ -315,12 +314,6 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
         setLocalUserRole("viewer");
         setRoleLoaded(false);
         setScannedPlayerQr(false);
-        // clear any node id/url left over from a previous session (e.g.
-        // closed via a "browse remote" toast action while still showing
-        // one, see `App.tsx`'s `closeAddRemoteModal()`) - a fresh open
-        // should always start from an empty "url" step input, not
-        // whatever was last typed/selected.
-        setInputValue("");
       }
     )
   );
@@ -657,7 +650,6 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
         }
         void dispatch({ type: "MODAL_OPEN", initialInput: props.initialValue });
         if (props.initialValue) {
-          setInputValue(props.initialValue);
           handleTestConnection(props.initialValue);
         }
       }
@@ -768,7 +760,6 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
   };
 
   const handleRetryPending = (pending: PendingRemote) => {
-    if (!inputValue().trim()) setInputValue(pending.peer_addr);
     void dispatch({ type: "RETRY_PENDING", pending });
   };
 
@@ -897,12 +888,6 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
           onResult={(text) => {
             setShowScanner(false);
             debug("AddRemoteModal", `QR scanned: ${text.slice(0, 16)}...`);
-            // fill the peer id/url field and kick off the same connection
-            // test a manually-typed + submitted value would trigger. the
-            // "url" step's input box is local state (see the "url" Match
-            // block below);
-            // dispatching QR_SCAN only updates the machine's internal ctx.input,
-            // never projected into AddPeerState) left the scan looking like a no-op.
             handleTestConnection(text);
           }}
           onError={(err) => {
@@ -1221,7 +1206,6 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
                           type="button"
                           class="text-sm text-[var(--color-accent-primary)] hover:underline"
                           onClick={() => {
-                            setInputValue(originHint()!);
                             handleTestConnection(originHint()!);
                           }}
                         >

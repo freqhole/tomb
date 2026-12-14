@@ -94,6 +94,7 @@ export function projectState(ctx: AddPeerContext): AddPeerState {
       return {
         step: "url",
         subStep: ctx.subStep,
+        input: ctx.input,
         error: ctx.error,
         pendingRemotes: ctx.pendingRemotes,
         serverInfo: ctx.serverInfo,
@@ -170,6 +171,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
       };
 
     case "INPUT_CHANGE":
+      return noop({ ...ctx, input: event.input, error: event.preserveError ? ctx.error : null });
     case "QR_SCAN":
       return noop({ ...ctx, input: event.input, error: null });
 
@@ -562,13 +564,15 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
     case "RETRY_PENDING": {
       if (ctx.step !== "url") return noop(ctx);
       const { pending } = event;
+      const input = ctx.input.trim() ? ctx.input : pending.peer_addr;
       const knockStages = ["knock_pending", "knock_accepted", "knock_rejected"];
       if (!knockStages.includes(pending.stage)) {
         // not a knock: re-run the normal connection flow for its address
-        return transition(
+        const result = transition(
           { ...ctx, subStep: "input" },
           { type: "SUBMIT_URL", input: pending.peer_addr },
         );
+        return { ...result, ctx: { ...result.ctx, input } };
       }
       const target = parsePeerAddress(pending.peer_addr) ?? {
         type: "p2p" as const,
@@ -578,7 +582,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
         ctx: {
           ...ctx,
           step: "testing",
-          input: pending.peer_addr,
+          input,
           peerAddr: target.type === "p2p" ? target.peerAddr : null,
           url: target.type === "http" ? target.url : "",
           target,

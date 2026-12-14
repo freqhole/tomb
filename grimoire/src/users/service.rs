@@ -10,6 +10,7 @@ use crate::wordlist::{
     generate_numeric_code, generate_word_code, initialize_wordlist, is_initialized,
     ManagementWordlistConfig,
 };
+use time::OffsetDateTime;
 
 /// Service for user-related business operations
 pub struct UserService {
@@ -125,34 +126,9 @@ impl UserService {
                     }
                 };
 
-                // Get the existing user
-                let user = match self.repository.find_user_by_id(target_user_id).await {
-                    Ok(Some(user)) => user,
-                    Ok(None) => {
-                        return GrimoireResponse::failure(
-                            "Target user not found",
-                            vec![AuthError::UserNotFound.into()],
-                        );
-                    }
-                    Err(err) => {
-                        return GrimoireResponse::failure(
-                            "Failed to find target user",
-                            vec![err.into()],
-                        );
-                    }
-                };
-
-                // Mark code as used
-                if let Some(invite_code) = &request.invite_code {
-                    if let Err(err) = self.repository.use_invite_code(invite_code, &user.id).await {
-                        return GrimoireResponse::failure(
-                            "Failed to mark invite code as used",
-                            vec![err.into()],
-                        );
-                    }
-                }
-
-                return GrimoireResponse::success("Account linked successfully", user);
+                return self
+                    .redeem_account_link(&code.code, target_user_id, None)
+                    .await;
             }
         }
 
@@ -759,17 +735,18 @@ impl UserService {
                 code: code.to_string(),
             })?;
 
-        if !invite_code.is_valid_for_use() {
-            if invite_code.is_expired() {
-                return Err(AuthError::InviteCodeExpired);
+        match invite_code.availability_at(OffsetDateTime::now_utc().unix_timestamp()) {
+            haruspex::onboarding::invite_policy::InviteAvailability::Available => Ok(invite_code),
+            haruspex::onboarding::invite_policy::InviteAvailability::Expired => {
+                Err(AuthError::InviteCodeExpired)
             }
-            if invite_code.max_uses > 0 && invite_code.use_count >= invite_code.max_uses {
-                return Err(AuthError::InviteCodeAlreadyUsed);
+            haruspex::onboarding::invite_policy::InviteAvailability::Exhausted => {
+                Err(AuthError::InviteCodeAlreadyUsed)
             }
-            return Err(AuthError::InvalidInviteCode);
+            haruspex::onboarding::invite_policy::InviteAvailability::Inactive => {
+                Err(AuthError::InvalidInviteCode)
+            }
         }
-
-        Ok(invite_code)
     }
 
     /// Check an invite code and return its data if valid (public version)
@@ -788,6 +765,23 @@ impl UserService {
     /// This is a public wrapper for the repository method, used when redeeming
     /// account-link codes outside the normal user registration flow.
     pub async fn mark_invite_used(&self, code: &str, used_by_id: &str) -> GrimoireResponse<()> {
+        match self.repository.find_invite_code(code).await {
+            Ok(Some(invite)) if invite.is_account_link_code() => {
+                let result = self.redeem_account_link(code, used_by_id, None).await;
+                return if result.is_success() {
+                    GrimoireResponse::success("invite code marked as used", ())
+                } else {
+                    GrimoireResponse::failure(&result.message, result.errors)
+                };
+            }
+            Err(error) => {
+                return GrimoireResponse::failure(
+                    "failed to check invite code",
+                    vec![error.into()],
+                );
+            }
+            _ => {}
+        }
         match self.repository.use_invite_code(code, used_by_id).await {
             Ok(()) => GrimoireResponse::success("invite code marked as used", ()),
             Err(err) => {
@@ -796,20 +790,34 @@ impl UserService {
         }
     }
 
-    /// redeem an account-link code for a transport-authenticated peer.
-    pub(crate) async fn redeem_account_link_device(
+    /// redeem an account-link code. callers must authenticate any supplied peer.
+    pub async fn redeem_account_link(
         &self,
         code: &str,
         user_id: &str,
-        node_id: &str,
-    ) -> GrimoireResponse<()> {
+        node_id: Option<&str>,
+    ) -> GrimoireResponse<User> {
+        let user = match self.repository.find_user_by_id(user_id).await {
+            Ok(Some(user)) if user.deleted_at.is_none() => user,
+            Ok(_) => {
+                return GrimoireResponse::failure(
+                    "linked user not found",
+                    vec![AuthError::UserNotFound.into()],
+                );
+            }
+            Err(error) => {
+                return GrimoireResponse::failure("failed to get linked user", vec![error.into()]);
+            }
+        };
         match self
             .repository
-            .redeem_account_link_device(code, user_id, node_id)
+            .redeem_account_link(code, user_id, node_id)
             .await
         {
-            Ok(()) => GrimoireResponse::success("peer linked", ()),
-            Err(error) => GrimoireResponse::failure("failed to link peer", vec![error.into()]),
+            Ok(()) => GrimoireResponse::success("account linked successfully", user),
+            Err(error) => {
+                GrimoireResponse::failure("failed to redeem account link", vec![error.into()])
+            }
         }
     }
 
@@ -999,7 +1007,7 @@ impl UserService {
     ///
     /// If a user with the haruspex_user_id already exists, updates their profile.
     /// If a deleted user with haruspex_user_id exists, restores them.
-    /// If a user with the username exists but no haruspex_user_id, links them.
+    /// A username already in use is a conflict, not proof of identity.
     /// Otherwise creates a new user.
     pub async fn sync_federated_user(
         &self,
@@ -1012,11 +1020,20 @@ impl UserService {
         let ensure_key = |user: User| async move { self.ensure_api_key(user).await };
 
         // first check if user already exists by haruspex_user_id (active users only)
-        if let Ok(Some(existing)) = self
+        let existing = match self
             .repository
             .find_user_by_haruspex_id(haruspex_user_id)
             .await
         {
+            Ok(user) => user,
+            Err(error) => {
+                return GrimoireResponse::failure(
+                    "failed to find federated user",
+                    vec![error.into()],
+                );
+            }
+        };
+        if let Some(existing) = existing {
             // user exists - update their profile (username and avatar)
             match self
                 .repository
@@ -1034,11 +1051,20 @@ impl UserService {
         }
 
         // check if there's a deleted user with this haruspex_user_id - restore them
-        if let Ok(Some(deleted)) = self
+        let deleted = match self
             .repository
             .find_user_by_haruspex_id_include_deleted(haruspex_user_id)
             .await
         {
+            Ok(user) => user,
+            Err(error) => {
+                return GrimoireResponse::failure(
+                    "failed to find federated user",
+                    vec![error.into()],
+                );
+            }
+        };
+        if let Some(deleted) = deleted {
             // found a deleted user - restore them
             if deleted.deleted_at.is_some() {
                 match self.repository.restore_user(&deleted.id).await {
@@ -1070,41 +1096,13 @@ impl UserService {
 
         // check if user exists by username
         match self.repository.find_user_by_username(username).await {
-            Ok(Some(existing)) => {
-                // user exists, link haruspex_user_id if not already set
-                if existing.haruspex_user_id.is_some() {
-                    // different haruspex_user_id - conflict
-                    return GrimoireResponse::failure(
-                        "username already exists with different haruspex identity",
-                        vec![AuthError::UserAlreadyExists {
-                            username: username.to_string(),
-                        }
-                        .into()],
-                    );
+            Ok(Some(_)) => GrimoireResponse::failure(
+                "username already exists; identity was not linked",
+                vec![AuthError::UserAlreadyExists {
+                    username: username.to_string(),
                 }
-                // link the haruspex_user_id
-                if let Err(err) = self
-                    .repository
-                    .set_haruspex_user_id(&existing.id, haruspex_user_id)
-                    .await
-                {
-                    return GrimoireResponse::failure(
-                        "failed to link haruspex identity",
-                        vec![err.into()],
-                    );
-                }
-                // re-fetch with updated data
-                match self.repository.find_user_by_id(&existing.id).await {
-                    Ok(Some(user)) => ensure_key(user).await,
-                    Ok(None) => GrimoireResponse::failure(
-                        "user not found after update",
-                        vec![AuthError::UserNotFound.into()],
-                    ),
-                    Err(err) => {
-                        GrimoireResponse::failure("failed to fetch updated user", vec![err.into()])
-                    }
-                }
-            }
+                .into()],
+            ),
             Ok(None) => {
                 // create new user
                 match self

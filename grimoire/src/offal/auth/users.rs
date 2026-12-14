@@ -553,55 +553,22 @@ pub async fn redeem_invite(_caller: &Caller, body: JsonValue) -> GrimoireRespons
             }
         };
 
-        // get the linked user
-        let user_response = service.get_user(&linked_user_id).await;
-        if !user_response.is_success() {
-            return GrimoireResponse::failure(
-                "linked user not found",
-                vec![ErrorDetail::new(
-                    "not_found",
-                    "user not found",
-                    "the linked user no longer exists",
-                )],
-            );
-        }
-
-        let user = match user_response.data {
-            Some(u) => u,
-            None => {
-                return GrimoireResponse::failure(
-                    "linked user not found",
-                    vec![ErrorDetail::new(
-                        "not_found",
-                        "user not found",
-                        "failed to get linked user",
-                    )],
-                )
-            }
-        };
-
-        if user.deleted_at.is_some() {
-            return GrimoireResponse::failure(
-                "linked user not found",
-                vec![ErrorDetail::new(
-                    "not_found",
-                    "user not found",
-                    "the linked user is inactive",
-                )],
-            );
-        }
-
-        let redemption = match req.node_id.as_deref() {
-            Some(node_id) => {
-                service
-                    .redeem_account_link_device(&req.invite_code, &user.id, node_id)
-                    .await
-            }
-            None => service.mark_invite_used(&req.invite_code, &user.id).await,
-        };
-        if !redemption.is_success() {
+        let redemption = service
+            .redeem_account_link(&req.invite_code, &linked_user_id, req.node_id.as_deref())
+            .await;
+        if !redemption.success {
             return GrimoireResponse::failure(&redemption.message, redemption.errors);
         }
+        let Some(user) = redemption.data else {
+            return GrimoireResponse::failure(
+                "failed to redeem account link",
+                vec![ErrorDetail::new(
+                    "internal_error",
+                    "internal error",
+                    "linked user is missing",
+                )],
+            );
+        };
 
         return GrimoireResponse::success(
             "logged in via account-link code",

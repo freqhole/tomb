@@ -166,6 +166,16 @@ it("shows a pending probe immediately and permits closing without accepting its 
   expect(fixture.deps.createRemote).not.toHaveBeenCalled();
 });
 
+it("keeps the submitted address and error when editing after a failed probe", async () => {
+  vi.mocked(fixture.deps.getServerInfo).mockRejectedValue(new Error("offline"));
+  mount();
+  connect();
+  await vi.waitFor(() => expect(host.textContent).toContain("connection failed: offline"));
+  expect(host.querySelector<HTMLInputElement>("#remote-url")?.value).toBe("https://hub.example");
+  input("#remote-url", "https://another.example");
+  expect(host.textContent).toContain("connection failed: offline");
+});
+
 it("updates auth recovery in the same step, retains drafts and completes once before unmounting", async () => {
   const retryRegistration = vi.fn(async () => ({ success: true }));
   vi.mocked(fixture.deps.authenticateHttp).mockRejectedValueOnce(
@@ -228,6 +238,36 @@ it("loads pending connections reactively, preserves typed input and removes the 
   host.querySelector<HTMLButtonElement>('button[title="remove"]')?.click();
   await vi.waitFor(() => expect(host.querySelector('button[title="remove"]')).toBeNull());
   expect(address.value).toBe("https://pending.example");
+});
+
+it("preserves a typed draft when a pending connection retry fails", async () => {
+  fixture.pending.push({
+    id: "pending",
+    peer_addr: "https://pending.example",
+    transport: "http",
+    stage: "connected",
+    server_name: "pending hub",
+    server_description: null,
+    server_version: "1",
+    server_image_data: null,
+    server_image_type: null,
+    knock_username: null,
+    knock_message: null,
+    error_message: null,
+  });
+  vi.mocked(fixture.deps.getServerInfo).mockRejectedValue(new Error("offline"));
+  mount();
+  await vi.waitFor(() =>
+    expect(host.querySelector('button[title="continue setup"]')).not.toBeNull()
+  );
+  input("#remote-url", "https://draft.example");
+  host.querySelector<HTMLButtonElement>('button[title="continue setup"]')?.click();
+  await vi.waitFor(() => expect(host.textContent).toContain("connection failed: offline"));
+  expect(host.querySelector<HTMLInputElement>("#remote-url")?.value).toBe("https://draft.example");
+  expect(fixture.deps.getServerInfo).toHaveBeenCalledWith({
+    type: "http",
+    url: "https://pending.example",
+  });
 });
 
 it("submits a knock from the shared fields with the selected peer", async () => {

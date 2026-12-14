@@ -1,6 +1,6 @@
-//! registration preparation shared by HTTP and P2P callers. admission policy
-//! stays with the service; preparing an identity does not admit it or consume
-//! an invite. account/credential completion is a separate operation.
+//! registration preparation shared by HTTP and P2P callers. preparing an
+//! identity does not admit it or consume an invite. account/credential
+//! completion is a separate operation.
 
 use async_trait::async_trait;
 use thiserror::Error;
@@ -142,6 +142,7 @@ pub async fn prepare_registration(
 }
 
 pub mod completion;
+pub mod invite_policy;
 
 #[cfg(test)]
 mod tests {

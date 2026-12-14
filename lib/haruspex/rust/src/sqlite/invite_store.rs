@@ -28,14 +28,32 @@ impl SqliteInviteStore {
         device: DeviceNode,
         now: i64,
     ) -> Result<DeviceNode, StoreError> {
-        if device.deleted_at.is_some() {
+        let identity_id = device.identity_id;
+        self.redeem_account_link(code, identity_id, Some(device), now)
+            .await?
+            .ok_or_else(|| StoreError::Conflict("linked device is missing".to_string()))
+    }
+
+    /// redeem an account-link code for its active target, optionally linking
+    /// a transport-authenticated device in the same transaction.
+    pub async fn redeem_account_link(
+        &self,
+        code: &str,
+        identity_id: Uuid,
+        device: Option<DeviceNode>,
+        now: i64,
+    ) -> Result<Option<DeviceNode>, StoreError> {
+        if device
+            .as_ref()
+            .is_some_and(|device| device.deleted_at.is_some() || device.identity_id != identity_id)
+        {
             return Err(StoreError::Conflict(
-                "cannot link a deleted device".to_string(),
+                "invalid account-link device".to_string(),
             ));
         }
         let mut tx = self.pool.begin().await?;
-        let invite = redeem_on(&mut tx, code, device.identity_id, now).await?;
-        if !invite.is_account_link() || invite.link_for_user_id != Some(device.identity_id) {
+        let invite = redeem_on(&mut tx, code, identity_id, now).await?;
+        if !invite.is_account_link() || invite.link_for_user_id != Some(identity_id) {
             return Err(StoreError::Conflict(
                 "invalid account-link target".to_string(),
             ));
@@ -43,7 +61,7 @@ impl SqliteInviteStore {
         let active: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM identityz WHERE id = ?1 AND deleted_at IS NULL)",
         )
-        .bind(device.identity_id.to_string())
+        .bind(identity_id.to_string())
         .fetch_one(&mut *tx)
         .await?;
         if !active {
@@ -51,7 +69,10 @@ impl SqliteInviteStore {
                 "account-link target is inactive".to_string(),
             ));
         }
-        let linked = super::identity_store::add_device_on(&mut tx, device).await?;
+        let linked = match device {
+            Some(device) => Some(super::identity_store::add_device_on(&mut tx, device).await?),
+            None => None,
+        };
         tx.commit().await?;
         Ok(linked)
     }
@@ -429,6 +450,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn redemption_agrees_with_shared_invite_availability() {
+        let store = store().await;
+        let redeemer = Uuid::new_v4();
+        seed_identity(&store, redeemer).await;
+
+        for (code, expiry, active, limit, now, attempts) in [
+            ("at-expiry", Some(200), true, 1, 200, 2),
+            ("past-expiry", Some(200), true, 1, 201, 1),
+            ("inactive", None, false, 1, 200, 1),
+            ("unlimited", None, true, -1, 200, 2),
+        ] {
+            let mut item = invite(code);
+            item.link_expires_at = expiry;
+            item.is_active = active;
+            item.max_uses = limit;
+            store.create_invite(item).await.unwrap();
+
+            for _ in 0..attempts {
+                let current = store.find_by_code(code).await.unwrap().unwrap();
+                let result = store.redeem(code, redeemer, now).await;
+                if current.is_valid_for_use(now) {
+                    assert!(result.is_ok(), "{code}: {result:?}");
+                } else {
+                    assert!(matches!(result, Err(StoreError::Conflict(_))), "{code}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn account_link_device_is_atomic_and_single_use() {
         let store = store().await;
         let target = Uuid::new_v4();
@@ -547,6 +598,69 @@ mod tests {
                 .use_count,
             1
         );
+    }
+
+    #[tokio::test]
+    async fn account_link_without_device_checks_target_and_consumes_once() {
+        let store = store().await;
+        let target = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        seed_identity(&store, target).await;
+        seed_identity(&store, other).await;
+        let mut code = invite("ACCOUNT-LINK");
+        code.code_type = InviteCodeType::AccountLink;
+        code.link_for_user_id = Some(target);
+        code.link_expires_at = Some(300);
+        store.create_invite(code).await.unwrap();
+
+        let wrong_device = DeviceNode {
+            identity_id: other,
+            node_id: "wrong-identity".to_string(),
+            instance_name: None,
+            created_at: 200,
+            last_seen_at: 200,
+            deleted_at: None,
+        };
+        assert!(store
+            .redeem_account_link("ACCOUNT-LINK", target, Some(wrong_device), 200)
+            .await
+            .is_err());
+        assert!(store
+            .redeem_account_link("ACCOUNT-LINK", other, None, 200)
+            .await
+            .is_err());
+        sqlx::query("UPDATE identityz SET deleted_at = 199 WHERE id = ?1")
+            .bind(target.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert!(store
+            .redeem_account_link("ACCOUNT-LINK", target, None, 200)
+            .await
+            .is_err());
+        assert_eq!(
+            store
+                .find_by_code("ACCOUNT-LINK")
+                .await
+                .unwrap()
+                .unwrap()
+                .use_count,
+            0
+        );
+        sqlx::query("UPDATE identityz SET deleted_at = NULL WHERE id = ?1")
+            .bind(target.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert!(store
+            .redeem_account_link("ACCOUNT-LINK", target, None, 200)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(store
+            .redeem_account_link("ACCOUNT-LINK", target, None, 200)
+            .await
+            .is_err());
     }
 
     #[tokio::test]

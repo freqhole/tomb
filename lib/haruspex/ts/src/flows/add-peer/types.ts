@@ -79,6 +79,7 @@ export type AddPeerState =
   | {
       step: "url";
       subStep: "input" | "knock_form";
+      input: string;
       error: string | null;
       pendingRemotes: PendingRemote[];
       serverInfo: PeerServerInfo | null;
@@ -126,7 +127,7 @@ export type AddPeerEvent =
   // ui events
   | { type: "MODAL_OPEN"; initialInput?: string }
   | { type: "MODAL_CLOSE" }
-  | { type: "INPUT_CHANGE"; input: string }
+  | { type: "INPUT_CHANGE"; input: string; preserveError?: boolean }
   | { type: "QR_SCAN"; input: string }
   | {
       type: "SUBMIT_URL";

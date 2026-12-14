@@ -368,6 +368,84 @@ async fn range_request_against_reliquary_only_blob_returns_partial_content() {
 const ALLOWED_ORIGIN: &str = "http://localhost:1420";
 
 #[tokio::test]
+async fn invite_availability_keeps_existing_error_types() {
+    let _app = app().await;
+    let service = UserService::new();
+    let root = service.get_first_root_user().await.data.unwrap();
+    let member = service
+        .get_user_by_username("test-member")
+        .await
+        .data
+        .unwrap();
+    let code = service
+        .create_player_pairing_code(UserRole::Member, 1, 8)
+        .await
+        .data
+        .unwrap()
+        .code;
+
+    assert!(service.check_invite_code(&code).await.success);
+    assert!(service.mark_invite_used(&code, &member.id).await.success);
+    assert!(service.deactivate_invite_code(&code, &root).await.success);
+    let used = service.check_invite_code(&code).await;
+    assert_eq!(used.errors[0].error_type, "invite_code_already_used");
+
+    let code = service
+        .create_player_pairing_code(UserRole::Member, 1, 8)
+        .await
+        .data
+        .unwrap()
+        .code;
+    assert!(service.deactivate_invite_code(&code, &root).await.success);
+    let inactive = service.check_invite_code(&code).await;
+    assert_eq!(inactive.errors[0].error_type, "invalid_invite_code");
+}
+
+#[tokio::test]
+async fn federation_sync_does_not_link_accounts_by_name() {
+    let _app = app().await;
+    let service = UserService::new();
+    let root = service.get_first_root_user().await.data.unwrap();
+    let admin = service
+        .get_user_by_username("test-admin")
+        .await
+        .data
+        .unwrap();
+    for (user, external_id) in [(&root, "external-root"), (&admin, "external-admin")] {
+        let result = service
+            .sync_federated_user(&user.username, external_id, UserRole::Viewer, None)
+            .await;
+        assert!(!result.success, "linked an account by username");
+        let unchanged = service.get_user(&user.id).await.data.unwrap();
+        assert_eq!(unchanged.haruspex_user_id, user.haruspex_user_id);
+        assert_eq!(unchanged.role, user.role);
+    }
+
+    let created = service
+        .sync_federated_user(
+            "federation-test-user",
+            "external-user",
+            UserRole::Viewer,
+            None,
+        )
+        .await
+        .data
+        .expect("create a separate federated user");
+    let updated = service
+        .sync_federated_user(
+            "federation-test-user",
+            "external-user",
+            UserRole::Member,
+            None,
+        )
+        .await
+        .data
+        .expect("update the existing federated user");
+    assert_eq!(updated.id, created.id);
+    assert_eq!(updated.role, UserRole::Viewer);
+}
+
+#[tokio::test]
 async fn http_invite_rejects_claimed_peer_without_consuming_the_code() {
     let app = app().await;
     let service = UserService::new();
@@ -436,6 +514,12 @@ async fn http_invite_rejects_claimed_peer_without_consuming_the_code() {
         .unwrap();
     let response = app.router.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["message"], "logged in via account-link code");
+    assert_eq!(json["user"]["id"], user.id);
+    assert_eq!(json["user"]["username"], user.username);
+    assert_eq!(json["user"]["role"], user.role.to_string());
     assert!(!service.check_invite_code(&code).await.success);
 }
 
@@ -455,12 +539,8 @@ async fn p2p_account_link_invite_keeps_code_on_device_conflict() {
         .unwrap();
     let occupied = "b".repeat(64);
     let available = "c".repeat(64);
-    assert!(
-        service
-            .add_peer_node(&other.id, &occupied, None)
-            .await
-            .success
-    );
+    let occupied_result = service.add_peer_node(&other.id, &occupied, None).await;
+    assert!(occupied_result.success, "{:?}", occupied_result.errors);
     let code = service
         .generate_self_account_link(&target.id)
         .await
@@ -472,6 +552,10 @@ async fn p2p_account_link_invite_keeps_code_on_device_conflict() {
 
     let result = grimoire::offal::auth::users::redeem_invite(&caller, request(&occupied)).await;
     assert!(!result.success);
+    assert!(result
+        .errors
+        .iter()
+        .any(|error| error.error_type == "account_link_conflict"));
     assert!(service.check_invite_code(&code).await.success);
     assert_eq!(
         service
@@ -485,6 +569,11 @@ async fn p2p_account_link_invite_keeps_code_on_device_conflict() {
 
     let result = grimoire::offal::auth::users::redeem_invite(&caller, request(&available)).await;
     assert!(result.success, "{:?}", result.errors);
+    let data = result.data.unwrap();
+    assert_eq!(data["message"], "logged in via account-link code");
+    assert_eq!(data["user"]["id"], target.id);
+    assert_eq!(data["user"]["username"], target.username);
+    assert_eq!(data["user"]["role"], target.role.to_string());
     assert_eq!(
         service
             .get_user_by_node_id(&available)
@@ -526,6 +615,8 @@ async fn account_link_invite_rejects_deleted_user() {
     .await;
     assert!(!result.success);
     assert!(service.check_invite_code(&code).await.success);
+    assert!(!service.mark_invite_used(&code, &user.id).await.success);
+    assert!(service.check_invite_code(&code).await.success);
 
     let request = Request::builder()
         .method("POST")
@@ -539,6 +630,62 @@ async fn account_link_invite_rejects_deleted_user() {
     let response = app.router.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(service.check_invite_code(&code).await.success);
+}
+
+#[tokio::test]
+async fn account_link_invite_registration_checks_target_and_keeps_existing_user() {
+    let _app = app().await;
+    let service = UserService::new();
+    let target = service
+        .get_user_by_username("test-viewer")
+        .await
+        .data
+        .unwrap();
+    let other = service
+        .get_user_by_username("test-member")
+        .await
+        .data
+        .unwrap();
+    let code = service
+        .generate_self_account_link(&target.id)
+        .await
+        .data
+        .unwrap()
+        .code;
+    assert!(
+        !service
+            .redeem_account_link(&code, &other.id, None)
+            .await
+            .success
+    );
+    assert!(!service.mark_invite_used(&code, &other.id).await.success);
+    assert!(service.check_invite_code(&code).await.success);
+
+    let response = service
+        .register_user(&CreateUserRequest {
+            username: "ignored-for-account-link".to_string(),
+            role: Some(UserRole::Admin),
+            invite_code: Some(code.clone()),
+        })
+        .await;
+    let linked = response.data.expect("account link should succeed");
+    assert_eq!(linked.id, target.id);
+    assert_eq!(linked.role, target.role);
+    assert!(!service.check_invite_code(&code).await.success);
+
+    let another_code = service
+        .generate_self_account_link(&target.id)
+        .await
+        .data
+        .unwrap()
+        .code;
+    assert!(
+        service
+            .mark_invite_used(&another_code, &target.id)
+            .await
+            .success
+    );
+    assert!(!service.check_invite_code(&another_code).await.success);
 }
 
 #[tokio::test]

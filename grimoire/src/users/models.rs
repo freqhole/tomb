@@ -235,6 +235,19 @@ pub struct InviteCode {
 }
 
 impl InviteCode {
+    pub fn availability_at(
+        &self,
+        now: i64,
+    ) -> haruspex::onboarding::invite_policy::InviteAvailability {
+        haruspex::onboarding::invite_policy::InviteUsage {
+            is_active: self.is_active,
+            expires_at: self.link_expires_at,
+            max_uses: self.max_uses,
+            use_count: self.use_count,
+        }
+        .availability(now)
+    }
+
     /// Check if this is an account link code (vs regular invite code)
     pub fn is_account_link_code(&self) -> bool {
         self.code_type == InviteCodeType::AccountLink
@@ -247,18 +260,14 @@ impl InviteCode {
 
     /// Check if the account link code has expired
     pub fn is_expired(&self) -> bool {
-        if let Some(expires_at) = self.link_expires_at {
-            OffsetDateTime::now_utc().unix_timestamp() > expires_at
-        } else {
-            false
-        }
+        self.availability_at(OffsetDateTime::now_utc().unix_timestamp())
+            == haruspex::onboarding::invite_policy::InviteAvailability::Expired
     }
 
     /// Check if the code is valid for use (active, not expired, under its redemption quota)
     pub fn is_valid_for_use(&self) -> bool {
-        self.is_active
-            && !self.is_expired()
-            && (self.max_uses <= 0 || self.use_count < self.max_uses)
+        self.availability_at(OffsetDateTime::now_utc().unix_timestamp())
+            == haruspex::onboarding::invite_policy::InviteAvailability::Available
     }
 
     /// Get the target user ID for account link codes
@@ -398,6 +407,9 @@ pub enum AuthError {
     #[error("Invalid invite code")]
     InvalidInviteCode,
 
+    #[error("account-link conflict: {reason}")]
+    AccountLinkConflict { reason: String },
+
     #[error("Invalid invite code format: {0}")]
     InvalidInviteCodeFormat(String),
 
@@ -466,6 +478,7 @@ impl From<AuthError> for ErrorDetail {
             AuthError::UserNotFoundByUsername { .. } => "user_not_found",
             AuthError::UserAlreadyExists { .. } => "user_already_exists",
             AuthError::InvalidInviteCode => "invalid_invite_code",
+            AuthError::AccountLinkConflict { .. } => "account_link_conflict",
             AuthError::InvalidInviteCodeFormat(_) => "invalid_invite_code_format",
             AuthError::InviteCodeNotFound { .. } => "invite_code_not_found",
             AuthError::InviteCodeAlreadyUsed => "invite_code_already_used",
@@ -508,6 +521,32 @@ pub type AuthResult<T> = Result<T, AuthError>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use haruspex::onboarding::invite_policy::InviteAvailability;
+
+    #[test]
+    fn invite_availability_uses_shared_policy() {
+        let mut invite = InviteCode {
+            id: "id".into(),
+            code: "code".into(),
+            created_at: 0,
+            used_at: None,
+            used_by_id: None,
+            is_active: true,
+            code_type: InviteCodeType::AccountLink,
+            link_for_user_id: Some("user".into()),
+            link_expires_at: Some(100),
+            grants_role: UserRole::Member,
+            max_uses: 2,
+            use_count: 1,
+        };
+        assert_eq!(invite.availability_at(100), InviteAvailability::Available);
+        assert_eq!(invite.availability_at(101), InviteAvailability::Expired);
+        invite.use_count = 2;
+        invite.is_active = false;
+        assert_eq!(invite.availability_at(100), InviteAvailability::Exhausted);
+        invite.max_uses = 0;
+        assert_eq!(invite.availability_at(100), InviteAvailability::Inactive);
+    }
 
     #[test]
     fn test_user_role_permissions() {
