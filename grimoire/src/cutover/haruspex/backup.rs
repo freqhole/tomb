@@ -1,16 +1,17 @@
 //! coordinated backups for the account cutover.
 
 use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, Executor, SqliteConnection};
 use uuid::Uuid;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AccountCutoverBackup {
     pub format_version: u8,
     pub created_at: i64,
@@ -19,9 +20,13 @@ pub struct AccountCutoverBackup {
     pub directory: PathBuf,
     pub grimoire: PathBuf,
     pub haruspex: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grimoire_blake3: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub haruspex_blake3: Option<String>,
 }
 
-async fn connect(path: &Path, read_only: bool) -> Result<SqliteConnection> {
+pub(super) async fn connect(path: &Path, read_only: bool) -> Result<SqliteConnection> {
     let options = SqliteConnectOptions::new()
         .filename(path)
         .read_only(read_only)
@@ -30,6 +35,45 @@ async fn connect(path: &Path, read_only: bool) -> Result<SqliteConnection> {
     SqliteConnection::connect_with(&options)
         .await
         .with_context(|| format!("failed to open database {}", path.display()))
+}
+
+pub(super) async fn connect_backup(path: &Path) -> Result<SqliteConnection> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .immutable(true)
+        .create_if_missing(false);
+    SqliteConnection::connect_with(&options)
+        .await
+        .with_context(|| format!("failed to open backup {}", path.display()))
+}
+
+pub(super) fn hash_backup(path: &Path) -> Result<String> {
+    let metadata = fs::symlink_metadata(path)
+        .with_context(|| format!("backup file is unavailable: {}", path.display()))?;
+    if !metadata.file_type().is_file() {
+        bail!("backup is not a regular file: {}", path.display());
+    }
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        match fs::symlink_metadata(PathBuf::from(sidecar)) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+            Ok(_) => bail!("backup has a SQLite sidecar: {}", path.display()),
+        }
+    }
+    let mut file = File::open(path)?;
+    let mut hash = blake3::Hasher::new();
+    let mut buffer = [0; 128 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+    }
+    Ok(hash.finalize().to_hex().to_string())
 }
 
 async fn require_table(connection: &mut SqliteConnection, table: &str, path: &Path) -> Result<()> {
@@ -46,6 +90,10 @@ async fn require_table(connection: &mut SqliteConnection, table: &str, path: &Pa
 }
 
 async fn snapshot(source: &Path, destination: &Path) -> Result<()> {
+    copy_database(source, destination, true).await
+}
+
+pub(super) async fn copy_database(source: &Path, destination: &Path, create: bool) -> Result<()> {
     let source = source.to_path_buf();
     let destination = destination.to_path_buf();
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -53,11 +101,17 @@ async fn snapshot(source: &Path, destination: &Path) -> Result<()> {
             .enable_all()
             .build()?;
         runtime.block_on(async {
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&destination)?;
-            let mut reader = connect(&source, true).await?;
+            if create {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&destination)?;
+            }
+            let mut reader = if create {
+                connect(&source, true).await?
+            } else {
+                connect_backup(&source).await?
+            };
             let mut writer = connect(&destination, false).await?;
             {
                 let mut source_handle = reader.lock_handle().await?;
@@ -107,7 +161,9 @@ async fn snapshot(source: &Path, destination: &Path) -> Result<()> {
                 );
             }
             backup.close().await?;
-            remove_empty_sidecars(&destination)?;
+            if create {
+                remove_empty_sidecars(&destination)?;
+            }
             fs::OpenOptions::new()
                 .write(true)
                 .open(destination)?
@@ -119,7 +175,7 @@ async fn snapshot(source: &Path, destination: &Path) -> Result<()> {
     .context("SQLite backup worker failed")?
 }
 
-fn remove_empty_sidecars(database: &Path) -> Result<()> {
+pub(super) fn remove_empty_sidecars(database: &Path) -> Result<()> {
     for suffix in ["-wal", "-shm"] {
         let mut path = database.as_os_str().to_os_string();
         path.push(suffix);
@@ -151,7 +207,7 @@ fn create_private_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn sync_directory(path: &Path) -> Result<()> {
+pub(super) fn sync_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     File::open(path)?.sync_all()?;
     #[cfg(not(unix))]
@@ -177,6 +233,14 @@ pub async fn backup_account_cutover(config_path: &Path) -> Result<AccountCutover
 pub(crate) async fn backup_with_lease(
     lease: &crate::storage_migration::OfflineDataLease,
 ) -> Result<AccountCutoverBackup> {
+    crate::cutover::haruspex::restore::ensure_no_pending(lease.config().data_dir.as_path())?;
+    backup_current_with_lease(lease, true).await
+}
+
+pub(super) async fn backup_current_with_lease(
+    lease: &crate::storage_migration::OfflineDataLease,
+    require_legacy_tables: bool,
+) -> Result<AccountCutoverBackup> {
     let config = lease.config();
     let data_dir = fs::canonicalize(&config.data_dir)?;
     let grimoire = config.database_path();
@@ -199,7 +263,9 @@ pub(crate) async fn backup_with_lease(
         .execute("BEGIN IMMEDIATE")
         .await
         .with_context(|| format!("main database is in use: {}", grimoire_path.display()))?;
-    require_table(&mut grimoire_lock, "user_accountz", &grimoire_path).await?;
+    if require_legacy_tables {
+        require_table(&mut grimoire_lock, "user_accountz", &grimoire_path).await?;
+    }
     let mut haruspex_lock = match &haruspex_path {
         Some(path) => {
             let mut connection = connect(path, false).await?;
@@ -207,7 +273,9 @@ pub(crate) async fn backup_with_lease(
                 .execute("BEGIN IMMEDIATE")
                 .await
                 .with_context(|| format!("identity database is in use: {}", path.display()))?;
-            require_table(&mut connection, "identityz", path).await?;
+            if require_legacy_tables {
+                require_table(&mut connection, "identityz", path).await?;
+            }
             Some(connection)
         }
         None => None,
@@ -220,8 +288,8 @@ pub(crate) async fn backup_with_lease(
     fs::create_dir_all(&root)?;
     let directory = root.join(Uuid::new_v4().to_string());
     create_private_directory(&directory)?;
-    let report = AccountCutoverBackup {
-        format_version: 1,
+    let mut report = AccountCutoverBackup {
+        format_version: 2,
         created_at: time::OffsetDateTime::now_utc().unix_timestamp(),
         source_grimoire: grimoire_path.clone(),
         source_haruspex: haruspex_path.clone().unwrap_or_else(|| haruspex.clone()),
@@ -229,6 +297,8 @@ pub(crate) async fn backup_with_lease(
         haruspex: haruspex_path
             .as_ref()
             .map(|_| directory.join(haruspex::sqlite::DEFAULT_DB_FILENAME)),
+        grimoire_blake3: None,
+        haruspex_blake3: None,
         directory,
     };
     let result: Result<()> = async {
@@ -252,6 +322,8 @@ pub(crate) async fn backup_with_lease(
             report.directory.display()
         )
     })?;
+    report.grimoire_blake3 = Some(hash_backup(&report.grimoire)?);
+    report.haruspex_blake3 = report.haruspex.as_deref().map(hash_backup).transpose()?;
     let manifest = report.directory.join("backup.json");
     crate::storage_migration::write_atomic(&manifest, &serde_json::to_vec_pretty(&report)?, false)?;
     sync_directory(&root)?;
@@ -343,7 +415,7 @@ mod tests {
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(report.directory.join("backup.json")).unwrap())
                 .unwrap();
-        assert_eq!(manifest["format_version"], 1);
+        assert_eq!(manifest["format_version"], 2);
         assert_eq!(
             manifest["source_grimoire"],
             fs::canonicalize(dir.path().join("grimoire.db"))

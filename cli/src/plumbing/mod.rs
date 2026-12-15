@@ -276,6 +276,31 @@ pub async fn handle_backup_account_cutover(
     utils::print_and_exit(output, OutputFormat::from_json_flag(json_output));
 }
 
+pub async fn handle_restore_account_cutover(
+    config: &std::path::Path,
+    action: grimoire::cutover::haruspex::AccountRestoreAction,
+    json_output: bool,
+) -> anyhow::Result<()> {
+    let output = match grimoire::cutover::haruspex::restore_account_cutover(config, action).await {
+        Ok(report) => {
+            let message = if report.rolled_back {
+                "account databases returned to the safety backup"
+            } else if report.source_has_checksums {
+                "account databases restored; the previous databases were saved in the safety backup"
+            } else {
+                "account databases restored; this older backup has no original checksums; the previous databases were saved in the safety backup"
+            };
+            utils::CommandOutput::success(message, report)
+        }
+        Err(error) => utils::CommandOutput::failure(
+            format!("account backup restore failed: {error:#}"),
+            vec![],
+            (),
+        ),
+    };
+    utils::print_and_exit(output, OutputFormat::from_json_flag(json_output));
+}
+
 pub async fn handle_audit_account_references(json_output: bool) -> anyhow::Result<()> {
     let output = match grimoire::cutover::haruspex::audit_account_references().await {
         Ok(report) => {

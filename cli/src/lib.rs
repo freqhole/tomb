@@ -128,6 +128,23 @@ pub enum Commands {
     /// this does not migrate accounts or media.
     BackupAccountCutover,
 
+    /// restore both account databases from an offline backup. this overwrites
+    /// current data after saving a safety backup; stop all apps first.
+    RestoreAccountCutover {
+        /// backup directory to restore
+        #[arg(long, conflicts_with_all = ["resume", "rollback"], required_unless_present_any = ["resume", "rollback"])]
+        backup: Option<std::path::PathBuf>,
+        /// resume an interrupted restore
+        #[arg(long, conflicts_with = "rollback")]
+        resume: bool,
+        /// return both databases to the safety backup made before restoring
+        #[arg(long)]
+        rollback: bool,
+        /// acknowledge that current database contents will be replaced
+        #[arg(long, required = true)]
+        confirm_overwrite: bool,
+    },
+
     /// inspect legacy media account references and identity mappings before
     /// cutover. stop writers for a coordinated report; startup runs migrations.
     AuditAccountReferences,
@@ -283,6 +300,7 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
         cli.command,
         Commands::Setup(_)
             | Commands::BackupAccountCutover
+            | Commands::RestoreAccountCutover { .. }
             | Commands::Config {
                 action: plumbing::ConfigAction::Storage { .. },
                 ..
@@ -432,6 +450,29 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
         Commands::BackupAccountCutover => {
             let config = grimoire::config::find_config(cli.config.clone())?;
             plumbing::handle_backup_account_cutover(&config, json_output).await?;
+        }
+        Commands::RestoreAccountCutover {
+            backup,
+            resume,
+            rollback,
+            confirm_overwrite,
+        } => {
+            let config = grimoire::config::find_config(cli.config.clone())?;
+            let action = match (backup, resume, rollback, confirm_overwrite) {
+                (Some(backup), false, false, true) => {
+                    grimoire::cutover::haruspex::AccountRestoreAction::Restore(backup)
+                }
+                (None, true, false, true) => {
+                    grimoire::cutover::haruspex::AccountRestoreAction::Resume
+                }
+                (None, false, true, true) => {
+                    grimoire::cutover::haruspex::AccountRestoreAction::Rollback
+                }
+                _ => anyhow::bail!(
+                    "choose one of --backup, --resume or --rollback and confirm with --confirm-overwrite"
+                ),
+            };
+            plumbing::handle_restore_account_cutover(&config, action, json_output).await?;
         }
         Commands::AuditAccountReferences => {
             plumbing::handle_audit_account_references(json_output).await?;

@@ -1474,7 +1474,7 @@ pub fn create_config_full(
 
 /// embedded config template (from assets/config/freqhole-config.toml)
 /// this is the base template with all comments preserved
-const CONFIG_TEMPLATE: &str = include_str!("../../assets/config/freqhole-config.toml");
+pub(crate) const CONFIG_TEMPLATE: &str = include_str!("../../assets/config/freqhole-config.toml");
 
 /// Generate config file content with given parameters
 /// uses toml_edit to modify the template while preserving comments
@@ -2081,6 +2081,8 @@ pub fn config_needs_upgrade(config_path: &Path) -> Result<bool, ConfigError> {
 /// keys that exist in user config but not in template are silently dropped.
 /// server.version is always set to binary version (not migrated from user config).
 pub fn upgrade_config(config_path: &Path) -> Result<ConfigUpgradeResult, ConfigError> {
+    let _locks = crate::storage_migration::lock_config_upgrade(config_path)
+        .map_err(|error| ConfigError::StorageMigration(format!("{error:#}")))?;
     // read user's current config
     let user_content =
         std::fs::read_to_string(config_path).map_err(|e| ConfigError::FileNotFound {

@@ -49,6 +49,7 @@ dirs = "7"
 gethostname = "1.1"
 which = "8"
 tempfile = "3"
+same-file = "1"
 include_dir = "0.7"
 dialoguer = "0.12"
 iroh = { workspace = true }

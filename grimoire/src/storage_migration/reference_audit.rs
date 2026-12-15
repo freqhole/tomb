@@ -25,6 +25,7 @@ pub fn audit_references(config: &Path, repair: bool) -> Result<ReferenceAudit> {
     let config = read_config_from_file(&path)?;
     let root = fs::canonicalize(&config.data_dir)?;
     let _data = lock(&root.join(DATA_LOCK), true)?;
+    crate::cutover::haruspex::restore::ensure_no_pending(&root)?;
     std::thread::spawn(move || {
         tokio::runtime::Builder::new_current_thread()
             .enable_all()
