@@ -6,6 +6,8 @@
 
 pub mod api_key;
 pub mod attestation;
+pub mod lifecycle;
+pub mod lookup;
 pub mod sqlite;
 pub mod store;
 

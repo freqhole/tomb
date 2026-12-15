@@ -120,12 +120,21 @@ pub enum Commands {
 
     /// one-shot migration of grimoire's pre-haruspex auth tables
     /// (user_accountz, user_credentialz, user_peer_nodez, knock_requestz,
-    /// invite_codez, webauthn_challenges) into haruspex's own database.
-    /// reruns can reimport auth records removed after an earlier migration.
+    /// invite_codez) into haruspex's own database. legacy WebAuthn challenges
+    /// are skipped. reruns can reimport other auth records removed earlier.
     MigrateToHaruspex,
 
+    /// take coordinated offline SQLite backups for the account cutover.
+    /// this does not migrate accounts or media.
+    BackupAccountCutover,
+
+    /// inspect legacy media account references and identity mappings before
+    /// cutover. stop writers for a coordinated report; startup runs migrations.
+    AuditAccountReferences,
+
     /// one-shot backfill of instance-scope haruspex RoleGrant rows from
-    /// grimoire's legacy user_accountz.role column. safe to run repeatedly.
+    /// grimoire's legacy user_accountz.role column; reruns overwrite shared
+    /// instance grants and must only be run while legacy roles are authoritative.
     BackfillInstanceGrants,
 
     /// Sync operations (send-to-remote: album/song/playlist receive routes)
@@ -273,6 +282,7 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
     let needs_init = !matches!(
         cli.command,
         Commands::Setup(_)
+            | Commands::BackupAccountCutover
             | Commands::Config {
                 action: plumbing::ConfigAction::Storage { .. },
                 ..
@@ -418,6 +428,13 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
         }
         Commands::MigrateToHaruspex => {
             plumbing::handle_migrate_to_haruspex(json_output).await?;
+        }
+        Commands::BackupAccountCutover => {
+            let config = grimoire::config::find_config(cli.config.clone())?;
+            plumbing::handle_backup_account_cutover(&config, json_output).await?;
+        }
+        Commands::AuditAccountReferences => {
+            plumbing::handle_audit_account_references(json_output).await?;
         }
         Commands::BackfillInstanceGrants => {
             plumbing::handle_backfill_instance_grants(json_output).await?;

@@ -91,7 +91,7 @@ async fn concurrent_api_key_ensure_preserves_the_issued_key() {
         .unwrap();
     assert!(service.generate_api_key(&user.id).await.success);
     assert!(service.revoke_api_key(&user.id).await.success);
-    user.api_key = None;
+    user.api_key = Some("stale-legacy-key".to_string());
 
     let (first, second) = tokio::join!(
         service.ensure_api_key(user.clone()),
@@ -378,6 +378,142 @@ fn bearer(api_key: &str) -> String {
 
 fn create_taxon_kind_body(slug: &str) -> String {
     serde_json::json!({ "slug": slug, "label": "test guard kind" }).to_string()
+}
+
+#[tokio::test]
+async fn deleted_account_sessions_are_denied_until_restored() {
+    use axum::{middleware, routing::get};
+    use server::auth::middleware::{optional_auth, require_auth, AuthenticatedUser};
+    use tower_sessions::Session;
+
+    let app = app().await;
+    let users = UserService::new();
+    let root = users.get_first_root_user().await.data.unwrap();
+    let user = users
+        .register_user(&CreateUserRequest {
+            username: "session-soft-delete".into(),
+            role: Some(UserRole::Member),
+            invite_code: None,
+        })
+        .await
+        .data
+        .unwrap();
+    assert!(users.generate_api_key(&user.id).await.success);
+    let login_user = user.clone();
+    let session_store = grimoire::sessions::init_session_store().await.unwrap();
+    let router = Router::new()
+        .route(
+            "/login",
+            get(move |session: Session| {
+                let user = login_user.clone();
+                async move {
+                    server::auth::session::save_session(
+                        &session,
+                        &user.id,
+                        &user.username,
+                        &user.role.to_string(),
+                    )
+                    .await
+                    .unwrap();
+                    StatusCode::OK
+                }
+            }),
+        )
+        .route(
+            "/required",
+            get(|| async { StatusCode::OK }).route_layer(middleware::from_fn(require_auth)),
+        )
+        .route(
+            "/optional",
+            get(|user: Option<Extension<AuthenticatedUser>>| async move {
+                if user.is_some() {
+                    "authenticated"
+                } else {
+                    "anonymous"
+                }
+            })
+            .route_layer(middleware::from_fn(optional_auth)),
+        )
+        .layer(SessionManagerLayer::new(session_store).with_secure(false));
+
+    let login = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let request = |path| {
+        Request::builder()
+            .uri(path)
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request("/required"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    let identity_pool = auth_test_pool(app).await;
+    sqlx::query("UPDATE identityz SET deleted_at = 1 WHERE username = ?")
+        .bind(&user.username)
+        .execute(&identity_pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request("/required"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = router.clone().oneshot(request("/optional")).await.unwrap();
+    assert_eq!(
+        response.into_body().collect().await.unwrap().to_bytes(),
+        "anonymous"
+    );
+    sqlx::query("UPDATE identityz SET deleted_at = NULL WHERE username = ?")
+        .bind(&user.username)
+        .execute(&identity_pool)
+        .await
+        .unwrap();
+    assert!(users.delete_user(&user.id, &root).await.success);
+    assert_eq!(
+        router
+            .clone()
+            .oneshot(request("/required"))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let response = router.clone().oneshot(request("/optional")).await.unwrap();
+    assert_eq!(
+        response.into_body().collect().await.unwrap().to_bytes(),
+        "anonymous"
+    );
+    assert!(users.restore_user(&user.id, &root).await.success);
+    assert_eq!(
+        router.oneshot(request("/required")).await.unwrap().status(),
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]

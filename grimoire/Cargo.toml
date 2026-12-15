@@ -13,6 +13,7 @@ sqlx = { workspace = true, features = [
     "json",
     "migrate",
 ] }
+libsqlite3-sys = { version = "=0.40.0", default-features = false }
 tokio = { workspace = true, features = ["full"] }
 tokio-util = { workspace = true }
 futures-util = { workspace = true }

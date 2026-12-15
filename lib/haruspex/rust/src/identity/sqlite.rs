@@ -327,11 +327,24 @@ impl IdentityStore for SqliteIdentityStore {
 
     async fn hard_delete_identity(&self, identity_id: Uuid) -> Result<(), StoreError> {
         let id = identity_id.to_string();
-        // cascading FK on device_nodez, credentialz, api_keyz handles child rows.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("DELETE FROM role_grantz WHERE subject_kind = 'identity' AND subject_id = ?1")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM webauthn_challengez WHERE identity_id = ?1")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM registration_completionz WHERE json_extract(pending_json, '$.credential.identity_id') = ?1")
+            .bind(&id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM identityz WHERE id = ?1")
             .bind(&id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -547,17 +560,6 @@ impl DeviceManagementStore for SqliteIdentityStore {
         Ok(())
     }
 
-    async fn remove_all_devices(&self, identity_id: Uuid, now: i64) -> Result<u64, StoreError> {
-        let result = sqlx::query(
-            "UPDATE device_nodez SET deleted_at = ?1 WHERE identity_id = ?2 AND deleted_at IS NULL",
-        )
-        .bind(now)
-        .bind(identity_id.to_string())
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected())
-    }
-
     async fn hard_delete_device_by_node(&self, node_id: &str) -> Result<u64, StoreError> {
         let result = sqlx::query("DELETE FROM device_nodez WHERE node_id = ?1")
             .bind(node_id)
@@ -642,6 +644,93 @@ mod tests {
             metadata: None,
             deleted_at: None,
         }
+    }
+
+    #[tokio::test]
+    async fn hard_delete_cleans_only_identity_auth_state() {
+        let pool = test_pool().await;
+        let store = SqliteIdentityStore::new(pool.clone());
+        let alice = new_identity(Some("alice"));
+        let bob = new_identity(Some("bob"));
+        store.upsert_identity(alice.clone()).await.unwrap();
+        store.upsert_identity(bob.clone()).await.unwrap();
+
+        for (id, kind, subject) in [
+            ("alice", "identity", alice.id),
+            ("bob", "identity", bob.id),
+            ("group", "group", alice.id),
+        ] {
+            sqlx::query("INSERT INTO role_grantz (id, subject_kind, subject_id, role, resource_kind, resource_id, granted_by, granted_at) VALUES (?1, ?2, ?3, 'admin', 'instance', 'main', 'root', 1)")
+                .bind(id).bind(kind).bind(subject.to_string()).execute(&pool).await.unwrap();
+        }
+        for (nonce, identity_id) in [
+            ("alice", Some(alice.id.to_string())),
+            ("bob", Some(bob.id.to_string())),
+            ("unbound", None),
+        ] {
+            sqlx::query("INSERT INTO webauthn_challengez (nonce, kind, challenge_json, identity_id, created_at, expires_at) VALUES (?1, 'registration', '{}', ?2, 1, 200)")
+                .bind(nonce).bind(identity_id).execute(&pool).await.unwrap();
+        }
+        for (nonce, identity_id) in [("alice", alice.id), ("bob", bob.id)] {
+            let pending = serde_json::json!({"credential": {"identity_id": identity_id}});
+            sqlx::query("INSERT INTO registration_completionz (nonce, pending_json, expires_at) VALUES (?1, ?2, 200)")
+                .bind(nonce).bind(pending.to_string()).execute(&pool).await.unwrap();
+        }
+
+        store.hard_delete_identity(alice.id).await.unwrap();
+        assert!(store.get_identity(alice.id).await.unwrap().is_none());
+        assert!(store.get_identity(bob.id).await.unwrap().is_some());
+        for (query, expected) in [
+            (
+                "SELECT id FROM role_grantz ORDER BY id",
+                vec!["bob", "group"],
+            ),
+            (
+                "SELECT nonce FROM webauthn_challengez ORDER BY nonce",
+                vec!["bob", "unbound"],
+            ),
+            (
+                "SELECT nonce FROM registration_completionz ORDER BY nonce",
+                vec!["bob"],
+            ),
+        ] {
+            let rows: Vec<String> = sqlx::query_scalar(query).fetch_all(&pool).await.unwrap();
+            assert_eq!(rows, expected);
+        }
+
+        store.upsert_identity(alice.clone()).await.unwrap();
+        let inherited: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM role_grantz WHERE subject_kind = 'identity' AND subject_id = ?1",
+        )
+        .bind(alice.id.to_string())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(inherited, 0);
+    }
+
+    #[tokio::test]
+    async fn hard_delete_rolls_back_auth_cleanup_on_failure() {
+        let pool = test_pool().await;
+        let store = SqliteIdentityStore::new(pool.clone());
+        let alice = new_identity(Some("alice"));
+        store.upsert_identity(alice.clone()).await.unwrap();
+        sqlx::query("INSERT INTO role_grantz (id, subject_kind, subject_id, role, resource_kind, resource_id, granted_by, granted_at) VALUES ('alice', 'identity', ?1, 'admin', 'instance', 'main', 'root', 1)")
+            .bind(alice.id.to_string()).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO webauthn_challengez (nonce, kind, challenge_json, identity_id, created_at, expires_at) VALUES ('alice', 'registration', '{}', ?1, 1, 200)")
+            .bind(alice.id.to_string()).execute(&pool).await.unwrap();
+        let pending = serde_json::json!({"credential": {"identity_id": alice.id}});
+        sqlx::query("INSERT INTO registration_completionz (nonce, pending_json, expires_at) VALUES ('alice', ?1, 200)")
+            .bind(pending.to_string()).execute(&pool).await.unwrap();
+        sqlx::query("CREATE TRIGGER reject_identity_delete BEFORE DELETE ON identityz BEGIN SELECT RAISE(ABORT, 'rejected'); END")
+            .execute(&pool).await.unwrap();
+
+        assert!(store.hard_delete_identity(alice.id).await.is_err());
+        assert!(store.get_identity(alice.id).await.unwrap().is_some());
+        let counts: (i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM role_grantz), (SELECT COUNT(*) FROM webauthn_challengez), (SELECT COUNT(*) FROM registration_completionz)",
+        ).fetch_one(&pool).await.unwrap();
+        assert_eq!(counts, (1, 1, 1));
     }
 
     #[tokio::test]
@@ -939,38 +1028,6 @@ mod tests {
         );
 
         store
-            .remove_owned_device(owner.id, "first", 50)
-            .await
-            .unwrap();
-        assert_eq!(store.remove_all_devices(owner.id, 60).await.unwrap(), 1);
-        assert_eq!(
-            store
-                .resolve_device("first")
-                .await
-                .unwrap()
-                .unwrap()
-                .deleted_at,
-            Some(50)
-        );
-        assert_eq!(
-            store
-                .resolve_device("second")
-                .await
-                .unwrap()
-                .unwrap()
-                .deleted_at,
-            Some(60)
-        );
-        assert_eq!(
-            store
-                .resolve_device("other")
-                .await
-                .unwrap()
-                .unwrap()
-                .deleted_at,
-            None
-        );
-        store
             .hard_delete_owned_device(owner.id, "first")
             .await
             .unwrap();
@@ -1007,6 +1064,7 @@ mod tests {
                     .await
                     .unwrap();
             }
+
             let mut writer = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
             sqlx::query("UPDATE device_nodez SET identity_id = ?1 WHERE node_id = ?2")
                 .bind(other.id.to_string())

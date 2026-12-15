@@ -213,6 +213,17 @@ impl UserService {
         }
     }
 
+    /// resolve an active account for an existing authenticated session.
+    pub async fn get_active_user(&self, user_id: &str) -> GrimoireResponse<User> {
+        match self.repository.find_active_user_by_id(user_id).await {
+            Ok(Some(user)) => GrimoireResponse::success("user found", user),
+            Ok(None) => {
+                GrimoireResponse::failure("user not found", vec![AuthError::UserNotFound.into()])
+            }
+            Err(err) => GrimoireResponse::failure("failed to get active user", vec![err.into()]),
+        }
+    }
+
     /// Get first root user (oldest created)
     ///
     /// Used by CLI/Tauri for service operations that require a real user.
@@ -314,8 +325,7 @@ impl UserService {
     }
 
     /// Restore a soft-deleted user. only admins may call this.
-    /// also restores any peer nodes that were cascade-soft-deleted with
-    /// this user (matched by `deleted_at` timestamp).
+    /// restoring the identity makes its active devices usable again.
     pub async fn restore_user(
         &self,
         user_id: &str,
@@ -419,11 +429,9 @@ impl UserService {
         }
     }
 
-    /// Ensure a user has an API key, generating one if missing
+    /// ensure a user has an API key, generating one if missing.
     ///
-    /// Returns the user with a valid API key. If the user already has an API key,
-    /// returns them unchanged. If they don't have one, generates a new key and
-    /// returns the updated user.
+    /// only a newly issued key is returned; an existing key is not exposed.
     ///
     /// Used during federation sync to ensure federated users can authenticate
     /// for P2P api requests.
@@ -1276,62 +1284,6 @@ impl UserService {
                 vec![AuthError::UserNotFound.into()],
             ),
             Err(err) => GrimoireResponse::failure("Failed to find user", vec![err.into()]),
-        }
-    }
-
-    /// Get API key for a peer by node_id
-    ///
-    /// Used by the peer request handler to authenticate requests to local server.
-    /// Returns the API key if the user exists and has one, otherwise an error.
-    /// If the user exists but has no API key, generates one first.
-    pub async fn get_api_key_for_peer(&self, node_id: &str) -> GrimoireResponse<String> {
-        // first find the user
-        let user = match self.repository.find_user_by_node_id(node_id).await {
-            Ok(Some(user)) => user,
-            Ok(None) => {
-                return GrimoireResponse::failure(
-                    "peer not found",
-                    vec![AuthError::UserNotFound.into()],
-                );
-            }
-            Err(err) => {
-                return GrimoireResponse::failure("failed to find peer", vec![err.into()]);
-            }
-        };
-
-        // check if user has API key
-        if let Some(api_key) = &user.api_key {
-            if !api_key.is_empty() {
-                return GrimoireResponse::success("api key found", api_key.clone());
-            }
-        }
-
-        // user has no API key - generate one
-        match self.ensure_api_key(user).await {
-            GrimoireResponse {
-                success: true,
-                data: Some(updated_user),
-                ..
-            } => {
-                if let Some(api_key) = updated_user.api_key {
-                    GrimoireResponse::success("api key generated", api_key)
-                } else {
-                    GrimoireResponse::failure(
-                        "failed to generate api key",
-                        vec![AuthError::InsufficientPermissions.into()],
-                    )
-                }
-            }
-            GrimoireResponse {
-                success: false,
-                message,
-                errors,
-                ..
-            } => GrimoireResponse::failure(&message, errors),
-            _ => GrimoireResponse::failure(
-                "unexpected error generating api key",
-                vec![AuthError::InsufficientPermissions.into()],
-            ),
         }
     }
 

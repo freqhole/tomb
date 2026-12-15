@@ -82,6 +82,8 @@ impl AclEvaluator {
     ///
     /// returns `None` if nothing grants any access at all - the evaluator's
     /// default is no access, never a fallback role (see module docs).
+    /// callers must authenticate and reject deleted identities separately;
+    /// grants may remain stored when an identity is soft-deleted.
     pub async fn effective_role(
         &self,
         identity_id: Uuid,

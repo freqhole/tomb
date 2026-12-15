@@ -127,9 +127,19 @@ impl RegistrationStore for SqliteRegistrationStore {
     async fn stage(&self, pending: &PendingRegistration) -> Result<(), RegistrationError> {
         let mut tx = self
             .pool
-            .begin()
+            .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(crate::error::StoreError::from)?;
+        let identity_is_active: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM identityz WHERE id = ?1 AND deleted_at IS NULL)",
+        )
+        .bind(pending.credential.identity_id.to_string())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(crate::error::StoreError::from)?;
+        if !identity_is_active {
+            return Err(RegistrationError::InvalidCompletion);
+        }
         sqlx::query("DELETE FROM registration_completionz WHERE expires_at < ?1")
             .bind(pending.credential.created_at)
             .execute(&mut *tx)
@@ -268,6 +278,39 @@ mod tests {
             })
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn deleted_identity_cannot_stage_a_registration_retry() {
+        let pool = test_pool().await;
+        let registrations = SqliteRegistrationStore::new(pool.clone());
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let mut pending = stage(&pool, &registrations, "alice").await;
+        let mut identity = identities
+            .get_identity(pending.credential.identity_id)
+            .await
+            .unwrap()
+            .unwrap();
+        identity.deleted_at = Some(102);
+        identities.upsert_identity(identity).await.unwrap();
+        pending.nonce = "retry".into();
+        assert!(matches!(
+            registrations.stage(&pending).await,
+            Err(RegistrationError::InvalidCompletion)
+        ));
+        identities
+            .hard_delete_identity(pending.credential.identity_id)
+            .await
+            .unwrap();
+        assert!(matches!(
+            registrations.stage(&pending).await,
+            Err(RegistrationError::InvalidCompletion)
+        ));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM registration_completionz")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
     }
 
     #[tokio::test]

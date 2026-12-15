@@ -210,6 +210,24 @@ impl UserRepository {
         Ok(user.map(User::from))
     }
 
+    pub async fn find_active_user_by_id(&self, user_id: &str) -> AuthResult<Option<User>> {
+        let Some(user) = self
+            .find_user_by_id(user_id)
+            .await?
+            .filter(|user| user.deleted_at.is_none())
+        else {
+            return Ok(None);
+        };
+        let identities = identity_store().await?;
+        if haruspex_bridge::checked_identity_for_user(&identities, user_id)
+            .await?
+            .is_some_and(|identity| identity.deleted_at.is_some())
+        {
+            return Ok(None);
+        }
+        Ok(Some(user))
+    }
+
     #[cfg(feature = "webauthn")]
     async fn create_registration_user_in(
         pool: &sqlx::SqlitePool,
@@ -465,7 +483,13 @@ impl UserRepository {
         let Some(key) =
             haruspex::identity::api_key::ensure_api_key(&identities, identity_id).await?
         else {
-            return Ok((user, false));
+            return Ok((
+                User {
+                    api_key: None,
+                    ..user
+                },
+                false,
+            ));
         };
         self.update_api_key_timestamp(&user.id, now).await?;
         Ok((
@@ -479,48 +503,35 @@ impl UserRepository {
 
     /// Soft delete a user account.
     ///
-    /// also cascade-soft-deletes all of the user's currently-active devices.
-    /// device state lives in haruspex's own database, so it can't share
-    /// this transaction - the cascade runs after the user row is committed.
-    /// a cascade failure is returned but does not roll back the user row.
-    // CUTOVER(0.2.0): the legacy user_peer_nodez cascade below can be deleted once grimoire.user_peer_nodez table is dropped
+    /// the associated identity is disabled without changing its devices.
+    /// the two database writes are not atomic.
     pub async fn delete_user(&self, user_id: &str) -> AuthResult<()> {
         let identities = identity_store().await?;
-        haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
         let pool = database::connect().await?;
 
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        let mut tx = pool.begin().await?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let identity = haruspex_bridge::checked_identity_for_user(&identities, user_id).await?;
 
-        sqlx::query!(
+        let deleted_at = sqlx::query_scalar!(
             r#"
             UPDATE user_accountz
-            SET deleted_at = ?1, updated_at = ?1
+            SET deleted_at = COALESCE(deleted_at, ?1), updated_at = ?1
             WHERE id = ?2
+            RETURNING deleted_at
             "#,
             now,
             user_id
         )
-        .execute(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AuthError::UserNotFound)?;
 
-        sqlx::query!(
-            r#"
-            UPDATE user_peer_nodez
-            SET deleted_at = ?1
-            WHERE user_id = ?2 AND deleted_at IS NULL
-            "#,
-            now,
-            user_id
-        )
-        .execute(&mut *tx)
-        .await?;
-
+        if let Some(identity) = identity {
+            haruspex::identity::lifecycle::set_deleted_at(&identities, &identity, Some(deleted_at))
+                .await?;
+        }
         tx.commit().await?;
-
-        let identity_id =
-            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
-        identities.remove_all_devices(identity_id, now).await?;
 
         Ok(())
     }
@@ -830,46 +841,27 @@ impl UserRepository {
 
     /// Restore a soft-deleted user (set deleted_at = NULL).
     ///
-    /// devices tracked in haruspex are NOT auto-restored here: haruspex's
-    /// matching timestamps do not prove which devices were removed with the
-    /// user rather than individually. restore those explicitly via
-    /// `restore_peer_node` after restoring the user.
-    // CUTOVER(0.2.0): the legacy user_peer_nodez restore logic below (matched by deleted_at timestamp) can be deleted once grimoire.user_peer_nodez table is dropped
+    /// restoring the identity makes its active devices usable again.
     pub async fn restore_user(&self, user_id: &str) -> AuthResult<User> {
+        let identities = identity_store().await?;
         let pool = database::connect().await?;
-        let mut tx = pool.begin().await?;
-
-        // capture the existing deleted_at before clearing it so we can
-        // restore peers that share its exact timestamp (cascade siblings).
-        let prior: Option<i64> =
-            sqlx::query_scalar!("SELECT deleted_at FROM user_accountz WHERE id = ?", user_id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .flatten();
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let identity = haruspex_bridge::checked_identity_for_user(&identities, user_id).await?;
 
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        sqlx::query!(
-            r#"UPDATE user_accountz SET deleted_at = NULL, updated_at = ?1 WHERE id = ?2"#,
+        sqlx::query_scalar!(
+            r#"UPDATE user_accountz SET deleted_at = NULL, updated_at = ?1
+               WHERE id = ?2 RETURNING id as "id!""#,
             now,
             user_id
         )
-        .execute(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(AuthError::UserNotFound)?;
 
-        if let Some(ts) = prior {
-            sqlx::query!(
-                r#"
-                UPDATE user_peer_nodez
-                SET deleted_at = NULL
-                WHERE user_id = ?1 AND deleted_at = ?2
-                "#,
-                user_id,
-                ts
-            )
-            .execute(&mut *tx)
-            .await?;
+        if let Some(identity) = &identity {
+            haruspex::identity::lifecycle::set_deleted_at(&identities, identity, None).await?;
         }
-
         tx.commit().await?;
 
         self.find_user_by_id(user_id)
@@ -877,20 +869,9 @@ impl UserRepository {
             .ok_or(AuthError::UserNotFound)
     }
 
-    /// permanently delete a user account and all of its data ("delete forever").
-    ///
-    /// this bypasses soft-delete entirely. it cleans up FK references that
-    /// don't have ON DELETE CASCADE in their schema (knock_requests,
-    /// account_link_codes, feed_eventz, jobs) before deleting the
-    /// user_accountz row. cascading FKs (invitez, user_preferences,
-    /// listen_sessions, user_peer_nodez, user_favoritez, user_ratingz,
-    /// haruspex_*) are handled automatically by sqlite.
-    ///
-    /// note: feed_eventz authored by this user (`created_by_user_id` is
-    /// NOT NULL) are deleted outright, since the row cannot exist without
-    /// an author. nullable references (`processed_by`, `updated_by_user_id`,
-    /// `used_by_id`, `link_for_user_id`, `jobs.user_id`) are NULLed out
-    /// to preserve the historical row.
+    /// permanently delete an account, preserving nullable play history.
+    /// the app and identity deletions use separate transactions; a failure
+    /// after the app transaction commits requires reconciliation.
     pub async fn hard_delete_user(&self, user_id: &str) -> AuthResult<()> {
         let identities = identity_store().await?;
         haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
@@ -907,6 +888,13 @@ impl UserRepository {
 
         sqlx::query!(
             "UPDATE play_eventz SET user_id = NULL WHERE user_id = ?",
+            user_id
+        )
+        .execute(&mut *tx)
+        .await?;
+
+        sqlx::query!(
+            "UPDATE music_play_eventz SET user_id = NULL WHERE user_id = ?",
             user_id
         )
         .execute(&mut *tx)
@@ -955,12 +943,7 @@ impl UserRepository {
 
         tx.commit().await?;
 
-        // haruspex owns its own database, so the identity + everything
-        // hanging off it (devices, credentials, api keys) isn't reachable
-        // through grimoire's own foreign keys - purge it directly.
-        // haruspex's own cascading FKs (`device_nodez`, `credentialz`,
-        // `api_keyz` all reference `identityz(id) ON DELETE CASCADE`) take
-        // care of the rest in one call.
+        // the shared identity and its auth state live in a separate database.
         let identity_id =
             haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
         identities.hard_delete_identity(identity_id).await?;
@@ -976,14 +959,10 @@ impl UserRepository {
     pub async fn find_user_by_node_id(&self, node_id: &str) -> AuthResult<Option<User>> {
         let identities = identity_store().await?;
 
-        let device = match identities.resolve_device(node_id).await? {
-            Some(d) if d.deleted_at.is_none() => d,
-            _ => return Ok(None),
-        };
-
-        let identity = match identities.get_identity(device.identity_id).await? {
-            Some(identity) if identity.deleted_at.is_none() => identity,
-            _ => return Ok(None),
+        let Some(identity) =
+            haruspex::identity::lookup::active_identity_for_device(&identities, node_id).await?
+        else {
+            return Ok(None);
         };
         let grimoire_user_id =
             match haruspex_bridge::checked_grimoire_user_id_from_identity(&identity)? {

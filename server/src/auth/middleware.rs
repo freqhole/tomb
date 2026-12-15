@@ -39,7 +39,9 @@ pub async fn require_auth(
     // Try session authentication first
     if let Some(session_data) = session::load_session(&session).await? {
         // fetch current user from DB to get fresh role (in case it changed since login)
-        let user_response = grimoire::users::get_user(&session_data.user_id).await;
+        let user_response = grimoire::users::UserService::new()
+            .get_active_user(&session_data.user_id)
+            .await;
         if let Some(user) = user_response.data {
             let auth_user = AuthenticatedUser {
                 user_id: user.id,
@@ -48,6 +50,14 @@ pub async fn require_auth(
             };
             request.extensions_mut().insert(auth_user);
             return Ok(next.run(request).await);
+        }
+        if user_response
+            .errors
+            .iter()
+            .any(|error| error.error_type != "user_not_found")
+            || user_response.errors.is_empty()
+        {
+            return Err(ApiError::Internal(user_response.message));
         }
         // user not found in DB (deleted?) - fall through to unauthorized
     }
@@ -158,12 +168,23 @@ pub async fn validate_origin(
 pub async fn optional_auth(session: Session, mut request: Request, next: Next) -> Response {
     // Try session authentication
     if let Ok(Some(session_data)) = session::load_session(&session).await {
-        let user = AuthenticatedUser {
-            user_id: session_data.user_id,
-            username: session_data.username,
-            role: grimoire::users::UserRole::from(session_data.role),
-        };
-        request.extensions_mut().insert(user);
+        let response = grimoire::users::UserService::new()
+            .get_active_user(&session_data.user_id)
+            .await;
+        if let Some(user) = response.data {
+            request.extensions_mut().insert(AuthenticatedUser {
+                user_id: user.id,
+                username: user.username,
+                role: user.role,
+            });
+        } else if response
+            .errors
+            .iter()
+            .any(|error| error.error_type != "user_not_found")
+            || response.errors.is_empty()
+        {
+            tracing::warn!(message = %response.message, "failed to authenticate session");
+        }
     }
 
     // If no session, try API key (silently fail if neither)

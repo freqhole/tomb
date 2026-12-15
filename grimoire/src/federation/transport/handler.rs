@@ -680,12 +680,23 @@ pub(crate) async fn get_caller_for_peer(node_id: &str) -> Option<Caller> {
             data: Some(user),
             ..
         } => Some(Caller::new(&user.id, &user.username, user.role)),
-        _ => {
+        response
+            if !response.success
+                && !response.errors.is_empty()
+                && response
+                    .errors
+                    .iter()
+                    .all(|error| error.error_type == "user_not_found") =>
+        {
             if crate::remotez::is_known_remote_peer(node_id).await {
                 Some(Caller::new("guest", "remote-peer", UserRole::Viewer))
             } else {
                 None
             }
+        }
+        response => {
+            warn!(message = %response.message, "failed to resolve peer account");
+            None
         }
     }
 }

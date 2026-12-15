@@ -9,13 +9,13 @@ use grimoire::cutover::haruspex::backfill_instance_grants;
 /// backfill real haruspex `RoleGrant` rows on the instance resource from
 /// grimoire's own `user_accountz.role` column.
 ///
-/// safe to run repeatedly: writing a grant upserts on (subject, resource),
-/// so a rerun just refreshes every user's grant to their current role.
+/// reruns overwrite instance grants with legacy roles. stop writers and run
+/// this only while grimoire remains the authority for those roles.
 pub async fn handle_command() -> CommandOutput<serde_json::Value> {
     match backfill_instance_grants().await {
         Ok(report) => {
             let message = format!(
-                "backfilled {} instance-scope grant(s) from {} live grimoire user(s)",
+                "backfilled {} instance-scope grant(s) from {} grimoire user(s), including deleted accounts; reruns overwrite shared instance grants",
                 report.granted, report.examined,
             );
             let data = serde_json::to_value(&report).unwrap_or(serde_json::Value::Null);

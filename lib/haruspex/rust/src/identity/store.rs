@@ -71,8 +71,8 @@ pub trait IdentityStore: Send + Sync {
     /// preferred to preserve audit history.
     async fn hard_delete_device(&self, node_id: &str) -> Result<(), StoreError>;
 
-    /// permanently delete an identity and all rows that reference it
-    /// (devices, credentials, api keys) in one atomic operation. the
+    /// permanently delete an identity, its devices, credentials, api keys,
+    /// identity-scoped grants and pending authentication state atomically. the
     /// identity id and any of its node ids are freed after this call.
     ///
     /// reserved for cleanup tooling. prefer soft-delete (`upsert_identity`
@@ -155,7 +155,6 @@ pub trait DeviceManagementStore: Send + Sync {
         identity_id: Uuid,
         node_id: &str,
     ) -> Result<(), StoreError>;
-    async fn remove_all_devices(&self, identity_id: Uuid, now: i64) -> Result<u64, StoreError>;
     async fn hard_delete_device_by_node(&self, node_id: &str) -> Result<u64, StoreError>;
     async fn touch_active_device(&self, node_id: &str, now: i64) -> Result<(), StoreError>;
 }

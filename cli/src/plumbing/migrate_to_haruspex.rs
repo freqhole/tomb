@@ -19,14 +19,13 @@ pub async fn handle_command() -> CommandOutput<serde_json::Value> {
             let clean = report.is_clean();
             let message = if clean {
                 format!(
-                    "migrated {} identity/identities, {} api key(s), {} credential(s), {} device(s), {} knock(s), {} invite(s), {} webauthn challenge(s) into haruspex, flushed {} existing session(s) (0 problems)",
+                    "migrated {} identity/identities, {} api key(s), {} credential(s), {} device(s), {} knock(s), {} invite(s) into haruspex, flushed {} existing session(s) (0 problems)",
                     report.identities.inserted,
                     report.api_keys.inserted,
                     report.credentials.inserted,
                     report.devices.inserted,
                     report.knocks.inserted,
                     report.invites.inserted,
-                    report.challenges.inserted,
                     report.flushed_sessions,
                 )
             } else {
@@ -35,6 +34,14 @@ pub async fn handle_command() -> CommandOutput<serde_json::Value> {
                     report.unresolved_user_refs.len(),
                     report.unexpected_knock_status.len(),
                 )
+            };
+            let message = if report.challenges.skipped > 0 {
+                format!(
+                    "{message}; {} legacy WebAuthn challenge(s) skipped; restart any in-progress sign-ins or registrations",
+                    report.challenges.skipped
+                )
+            } else {
+                message
             };
             let message = format!(
                 "{message}; warning: reruns can reimport auth records removed after an earlier migration"

@@ -3667,6 +3667,7 @@ dependencies = [
  "libc",
  "libmpv2",
  "libmpv2-sys",
+ "libsqlite3-sys",
  "lofty",
  "mime_guess",
  "objc2-core-foundation",

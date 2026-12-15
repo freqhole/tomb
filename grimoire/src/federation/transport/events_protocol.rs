@@ -12,8 +12,8 @@
 //! domain:
 //!
 //! 1. peer dials this ALPN and opens a bi-stream
-//! 2. server resolves `Caller` via `get_caller_for_peer(peer_id)`; if
-//!    unresolved -> `Close { Unauthorized }` and exit
+//! 2. server resolves `Caller` via `get_caller_for_peer(peer_id)` for
+//!    each subscription; if unresolved -> `Close { Unauthorized }` and exit
 //! 3. peer writes `Subscribe { id, filter }` or
 //!    `SubscribeRadioQueue { id, filter }` (one line of JSON)
 //! 4. server replies with `Snapshot { id, items }` or
@@ -33,8 +33,8 @@
 //! no per-caller visibility check - any authenticated member may already
 //! list/remove/clear/reorder any station's queue (see
 //! `offal::music::radio`'s route doc comments), so there's nothing extra
-//! to enforce here beyond the connection-level authentication every
-//! subscription already gets.
+//! to enforce here beyond checking the peer before each delivered frame.
+//! a revoked idle subscription closes when its next event arrives.
 
 use crate::federation::transport::handler::get_caller_for_peer;
 use crate::jobs::job_events::{self, CloseReason, EventFilter, JobEvent, JobStateSnapshot};
@@ -178,8 +178,6 @@ pub async fn handle_incoming(peer_node_id: PublicKey, conn: iroh::endpoint::Conn
     let node_id_str = peer_node_id.to_string();
     let node_id_short = node_id_str.chars().take(16).collect::<String>();
 
-    // accept multiple subscriptions per connection (each on its own
-    // bi-stream). pre-resolve the caller once and clone into tasks.
     let caller = get_caller_for_peer(&node_id_str).await;
     if caller.is_none() {
         warn!(
@@ -198,10 +196,10 @@ pub async fn handle_incoming(peer_node_id: PublicKey, conn: iroh::endpoint::Conn
     loop {
         match conn.accept_bi().await {
             Ok((send, recv)) => {
-                let caller = caller.clone();
+                let node_id = node_id_str.clone();
                 let node_id_short = node_id_short.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = handle_stream(send, recv, caller, &node_id_short).await {
+                    if let Err(e) = handle_stream(send, recv, &node_id, &node_id_short).await {
                         warn!("[events-p2p] stream error from {}: {}", node_id_short, e);
                     }
                 });
@@ -224,7 +222,7 @@ pub async fn handle_incoming(peer_node_id: PublicKey, conn: iroh::endpoint::Conn
 async fn handle_stream(
     mut send: iroh::endpoint::SendStream,
     recv: iroh::endpoint::RecvStream,
-    caller: Caller,
+    node_id: &str,
     node_id_short: &str,
 ) -> Result<(), String> {
     let mut reader = BufReader::new(recv);
@@ -242,6 +240,26 @@ async fn handle_stream(
     let req: EventsClientMsg = serde_json::from_str(line.trim_end())
         .map_err(|e| format!("failed to parse subscribe frame: {}", e))?;
 
+    let id = match &req {
+        EventsClientMsg::Subscribe { id, .. }
+        | EventsClientMsg::SubscribeRadioQueue { id, .. }
+        | EventsClientMsg::SubscribeLibraryAvailability { id }
+        | EventsClientMsg::Unsubscribe { id } => *id,
+    };
+    let Some(caller) = get_caller_for_peer(node_id).await else {
+        write_msg(
+            &mut send,
+            &EventsServerMsg::Close {
+                id,
+                reason: CloseReason::Unauthorized,
+            },
+        )
+        .await?;
+        send.finish()
+            .map_err(|e| format!("failed to finish stream: {}", e))?;
+        return Ok(());
+    };
+
     match req {
         EventsClientMsg::Subscribe { id, filter } => {
             info!(
@@ -249,7 +267,19 @@ async fn handle_stream(
                 id, node_id_short, caller.username
             );
             let items = job_events::snapshot(&filter, &caller).await;
-            write_msg(&mut send, &EventsServerMsg::Snapshot { id, items }).await?;
+            if !write_authorized(
+                &mut send,
+                node_id,
+                &caller,
+                id,
+                &EventsServerMsg::Snapshot { id, items },
+            )
+            .await?
+            {
+                send.finish()
+                    .map_err(|e| format!("failed to finish stream: {}", e))?;
+                return Ok(());
+            }
 
             let live = job_events::subscribe_filtered(filter, caller.clone());
             let live: Pin<Box<dyn Stream<Item = Result<JobEvent, CloseReason>> + Send>> =
@@ -260,6 +290,8 @@ async fn handle_stream(
                 &mut reader,
                 live,
                 EventsServerMsg::event,
+                node_id,
+                &caller,
                 node_id_short,
             )
             .await?;
@@ -270,11 +302,19 @@ async fn handle_stream(
                 id, filter.station_id, node_id_short, caller.username
             );
             let items = crate::offal::music::radio::snapshot_for_station(&filter.station_id).await;
-            write_msg(
+            if !write_authorized(
                 &mut send,
+                node_id,
+                &caller,
+                id,
                 &EventsServerMsg::RadioQueueSnapshot { id, items },
             )
-            .await?;
+            .await?
+            {
+                send.finish()
+                    .map_err(|e| format!("failed to finish stream: {}", e))?;
+                return Ok(());
+            }
 
             let live = queue_events::subscribe_filtered(filter);
             let live: Pin<Box<dyn Stream<Item = Result<RadioQueueEvent, CloseReason>> + Send>> =
@@ -285,6 +325,8 @@ async fn handle_stream(
                 &mut reader,
                 live,
                 EventsServerMsg::radio_queue_event,
+                node_id,
+                &caller,
                 node_id_short,
             )
             .await?;
@@ -299,6 +341,8 @@ async fn handle_stream(
                 &mut reader,
                 live,
                 EventsServerMsg::library_availability,
+                node_id,
+                &caller,
                 node_id_short,
             )
             .await?;
@@ -337,6 +381,8 @@ async fn forward_events<T>(
     reader: &mut BufReader<iroh::endpoint::RecvStream>,
     mut live: Pin<Box<dyn Stream<Item = Result<T, CloseReason>> + Send>>,
     wrap_event: fn(u64, T) -> EventsServerMsg,
+    node_id: &str,
+    caller: &Caller,
     node_id_short: &str,
 ) -> Result<(), String> {
     // persistent buffer for inbound client frames. select! may cancel an
@@ -413,12 +459,16 @@ async fn forward_events<T>(
             evt = live.next() => {
                 match evt {
                     Some(Ok(evt)) => {
-                        if let Err(e) = write_msg(send, &wrap_event(id, evt)).await {
-                            warn!(
-                                "[events-p2p] write error on stream id={} peer={}: {}",
-                                id, node_id_short, e
-                            );
-                            break;
+                        match write_authorized(send, node_id, caller, id, &wrap_event(id, evt)).await {
+                            Ok(true) => {}
+                            Ok(false) => break,
+                            Err(e) => {
+                                warn!(
+                                    "[events-p2p] write error on stream id={} peer={}: {}",
+                                    id, node_id_short, e
+                                );
+                                break;
+                            }
                         }
                     }
                     Some(Err(reason)) => {
@@ -450,6 +500,32 @@ async fn forward_events<T>(
     }
 
     Ok(())
+}
+
+async fn write_authorized(
+    send: &mut iroh::endpoint::SendStream,
+    node_id: &str,
+    caller: &Caller,
+    id: u64,
+    msg: &EventsServerMsg,
+) -> Result<bool, String> {
+    let current = get_caller_for_peer(node_id).await;
+    if current
+        .is_some_and(|current| current.user_id == caller.user_id && current.role == caller.role)
+    {
+        write_msg(send, msg).await?;
+        Ok(true)
+    } else {
+        write_msg(
+            send,
+            &EventsServerMsg::Close {
+                id,
+                reason: CloseReason::Unauthorized,
+            },
+        )
+        .await?;
+        Ok(false)
+    }
 }
 
 /// write one newline-delimited JSON frame.

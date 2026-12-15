@@ -258,6 +258,57 @@ pub async fn handle_migrate_to_haruspex(json_output: bool) -> anyhow::Result<()>
     utils::print_and_exit(output, format);
 }
 
+pub async fn handle_backup_account_cutover(
+    config: &std::path::Path,
+    json_output: bool,
+) -> anyhow::Result<()> {
+    let output = match grimoire::cutover::haruspex::backup_account_cutover(config).await {
+        Ok(report) => utils::CommandOutput::success(
+            "account cutover databases backed up; no data was migrated",
+            report,
+        ),
+        Err(error) => utils::CommandOutput::failure(
+            format!("account cutover backup failed: {error:#}"),
+            vec![],
+            (),
+        ),
+    };
+    utils::print_and_exit(output, OutputFormat::from_json_flag(json_output));
+}
+
+pub async fn handle_audit_account_references(json_output: bool) -> anyhow::Result<()> {
+    let output = match grimoire::cutover::haruspex::audit_account_references().await {
+        Ok(report) => {
+            let unresolved: i64 = report
+                .references
+                .iter()
+                .filter(|reference| {
+                    reference.kind == grimoire::cutover::haruspex::ReferenceKind::AccountOnly
+                })
+                .map(|reference| reference.unmatched + reference.account_without_identity)
+                .sum();
+            let mixed: i64 = report
+                .references
+                .iter()
+                .filter(|reference| {
+                    reference.kind == grimoire::cutover::haruspex::ReferenceKind::Mixed
+                })
+                .map(|reference| reference.unmatched)
+                .sum();
+            let summary = format!(
+                "audited {} accounts; {} missing identities, {} non-derived mappings, {} unresolved account-only references, {} unmatched mixed-field references",
+                report.accounts, report.accounts_without_identity, report.non_derived_mappings, unresolved, mixed
+            );
+            utils::CommandOutput::success(summary, report)
+        }
+        Err(error) => {
+            let message = format!("account reference audit failed: {error}");
+            utils::CommandOutput::failure(message, vec![error.into()], ())
+        }
+    };
+    utils::print_and_exit(output, OutputFormat::from_json_flag(json_output));
+}
+
 pub async fn handle_backfill_instance_grants(json_output: bool) -> anyhow::Result<()> {
     let format = OutputFormat::from_json_flag(json_output);
     let output = backfill_instance_grants::handle_command().await;

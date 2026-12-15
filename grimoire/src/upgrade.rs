@@ -102,6 +102,12 @@ fn summarize_haruspex_report(report: &crate::cutover::haruspex::MigrationReport)
         "migrated {} of {} auth row(s) into haruspex ({} already existed, {} skipped, {} session(s) flushed)",
         inserted, examined, already_existed, skipped, report.flushed_sessions
     );
+    if report.challenges.skipped > 0 {
+        summary.push_str(&format!(
+            "; {} legacy WebAuthn challenge(s) skipped; restart any in-progress sign-ins or registrations",
+            report.challenges.skipped
+        ));
+    }
     if !report.is_clean() {
         summary.push_str(&format!(
             ", problems: {} unresolved user ref(s), {} unexpected knock status value(s)",
@@ -335,6 +341,7 @@ pub async fn upgrade_config_and_migrate(
                 ];
                 let changed = tables.iter().sum::<i64>() > 0
                     || report.flushed_sessions > 0
+                    || report.challenges.skipped > 0
                     || !report.is_clean();
                 ran_outcome(&report, summary, changed)
             }
@@ -590,6 +597,16 @@ mod tests {
         .await;
         assert_eq!(result, Err("processing failed: db gone".to_string()));
         assert_eq!(*calls.borrow(), 1, "a failed round must not be retried");
+    }
+
+    #[test]
+    fn skipped_legacy_challenges_are_explained_in_upgrade_summary() {
+        let mut report = crate::cutover::haruspex::MigrationReport::default();
+        report.challenges.examined = 2;
+        report.challenges.skipped = 2;
+        let summary = summarize_haruspex_report(&report);
+        assert!(summary.contains("2 legacy WebAuthn challenge(s) skipped"));
+        assert!(summary.contains("restart any in-progress sign-ins or registrations"));
     }
 
     #[test]

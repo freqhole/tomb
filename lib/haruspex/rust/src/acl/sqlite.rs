@@ -7,7 +7,7 @@
 //! `grants_for`/`grants_on` filter in sql instead of deserializing every row.
 
 use async_trait::async_trait;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use super::{GrantStore, Resource, Role, RoleGrant, Subject};
@@ -20,6 +20,17 @@ pub struct SqliteGrantStore {
 impl SqliteGrantStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
+    }
+
+    /// apply all grants in one transaction using the same upsert as `grant`.
+    pub async fn grant_all(&self, grants: Vec<RoleGrant>) -> Result<Vec<RoleGrant>, StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut written = Vec::with_capacity(grants.len());
+        for grant in grants {
+            written.push(grant_on(&mut tx, grant).await?);
+        }
+        tx.commit().await?;
+        Ok(written)
     }
 }
 
@@ -99,15 +110,16 @@ impl TryFrom<GrantRow> for RoleGrant {
     }
 }
 
-#[async_trait]
-impl GrantStore for SqliteGrantStore {
-    async fn grant(&self, grant: RoleGrant) -> Result<RoleGrant, StoreError> {
-        let id = Uuid::new_v4().to_string();
-        let (subject_kind, subject_id) = subject_columns(&grant.subject);
-        let role = role_as_str(grant.role);
+async fn grant_on(
+    connection: &mut SqliteConnection,
+    grant: RoleGrant,
+) -> Result<RoleGrant, StoreError> {
+    let id = Uuid::new_v4().to_string();
+    let (subject_kind, subject_id) = subject_columns(&grant.subject);
+    let role = role_as_str(grant.role);
 
-        let row: GrantRow = sqlx::query_as(
-            r#"
+    let row: GrantRow = sqlx::query_as(
+        r#"
             INSERT INTO role_grantz
                 (id, subject_kind, subject_id, resource_kind, resource_id, role, granted_by, granted_at, expires_at)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
@@ -119,20 +131,27 @@ impl GrantStore for SqliteGrantStore {
             RETURNING subject_kind, subject_id, resource_kind, resource_id, role, granted_by,
                       granted_at, expires_at
             "#,
-        )
-        .bind(&id)
-        .bind(subject_kind)
-        .bind(&subject_id)
-        .bind(&grant.resource.kind)
-        .bind(&grant.resource.id)
-        .bind(role)
-        .bind(&grant.granted_by)
-        .bind(grant.granted_at)
-        .bind(grant.expires_at)
-        .fetch_one(&self.pool)
-        .await?;
+    )
+    .bind(&id)
+    .bind(subject_kind)
+    .bind(&subject_id)
+    .bind(&grant.resource.kind)
+    .bind(&grant.resource.id)
+    .bind(role)
+    .bind(&grant.granted_by)
+    .bind(grant.granted_at)
+    .bind(grant.expires_at)
+    .fetch_one(connection)
+    .await?;
 
-        row.try_into()
+    row.try_into()
+}
+
+#[async_trait]
+impl GrantStore for SqliteGrantStore {
+    async fn grant(&self, grant: RoleGrant) -> Result<RoleGrant, StoreError> {
+        let mut connection = self.pool.acquire().await?;
+        grant_on(&mut connection, grant).await
     }
 
     async fn revoke(&self, subject: Subject, resource: Resource) -> Result<(), StoreError> {

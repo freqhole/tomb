@@ -1,8 +1,9 @@
 //! CUTOVER(0.2.0): one-shot migration of grimoire's pre-haruspex auth data
 //! (`user_accountz`, `user_credentialz`, `user_peer_nodez`,
-//! `knock_requestz`, `invite_codez`, `webauthn_challenges`) into haruspex's
+//! `knock_requestz`, `invite_codez`) into haruspex's
 //! own tables (`identityz`, `api_keyz`, `credentialz`, `device_nodez`,
-//! `knockz`, `invite_codez`, `webauthn_challengez`). deleted once no
+//! `knockz`, `invite_codez`). legacy WebAuthn challenges are not copied:
+//! they may already have been consumed in haruspex. deleted once no
 //! deployment still carries pre-haruspex data in grimoire's original
 //! tables.
 //!
@@ -24,7 +25,6 @@ use haruspex::identity::IdentityUniqueMetadataStore;
 use haruspex::knock::{KnockDirection, KnockScope, KnockStatus as HaruspexKnockStatus};
 use serde::Serialize;
 use sqlx::SqlitePool;
-use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::haruspex_bridge;
@@ -86,8 +86,8 @@ pub struct TableCounts {
     /// rows whose target key already existed (a previous run, or a rerun
     /// of this one, already migrated them).
     pub already_existed: i64,
-    /// rows deliberately not migrated (currently only the "expired
-    /// webauthn challenge" case) - never a silent drop, always counted.
+    /// rows deliberately not migrated (legacy WebAuthn challenges) -
+    /// never a silent drop, always counted.
     pub skipped: i64,
 }
 
@@ -101,8 +101,8 @@ pub struct MigrationReport {
     pub knocks: TableCounts,
     pub invites: TableCounts,
     pub challenges: TableCounts,
-    /// source rows referencing a user id with no corresponding
-    /// `user_accountz` row. must be empty for a clean migration.
+    /// migrated source rows referencing a user id with no corresponding
+    /// `user_accountz` row. skipped challenges are not checked.
     pub unresolved_user_refs: Vec<UnresolvedUserRef>,
     /// knock rows whose status was none of "pending"/"accepted"/
     /// "rejected" - grimoire's schema has no CHECK constraint pinning
@@ -285,55 +285,34 @@ async fn fetch_source_invites(pool: &SqlitePool) -> GrimoireResult<Vec<SourceInv
     Ok(rows)
 }
 
-#[derive(Debug, Clone)]
-struct SourceChallenge {
-    nonce: String,
-    kind: String,
-    challenge_json: String,
-    user_id: Option<String>,
-    username: Option<String>,
-    is_account_link: i64,
-    invite_code: Option<String>,
-    created_at: i64,
-    expires_at: i64,
-}
-
-async fn fetch_source_challenges(pool: &SqlitePool) -> GrimoireResult<Vec<SourceChallenge>> {
-    let rows = sqlx::query_as!(
-        SourceChallenge,
-        r#"SELECT
-            nonce as "nonce!",
-            kind as "kind!",
-            challenge_json as "challenge_json!",
-            user_id,
-            username,
-            is_account_link as "is_account_link!",
-            invite_code,
-            created_at as "created_at!",
-            expires_at as "expires_at!"
-         FROM webauthn_challenges
-         ORDER BY created_at ASC"#
-    )
-    .fetch_all(pool)
-    .await?;
-    Ok(rows)
-}
-
-/// merge a grimoire user's existing metadata (parsed as json if present,
-/// falling back to an empty object if it's null or fails to parse) with
-/// the `grimoire_user_id` key the bridge's reverse lookup depends on. the
-/// merged value always carries `grimoire_user_id`, regardless of whatever
-/// grimoire had stored.
+/// merge valid grimoire user metadata with the bridge's account mapping.
 fn merge_identity_metadata(
     existing_metadata: Option<&str>,
     grimoire_user_id: &str,
-) -> serde_json::Value {
-    let mut metadata = existing_metadata
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-        .filter(serde_json::Value::is_object)
-        .unwrap_or_else(|| serde_json::json!({}));
+) -> GrimoireResult<serde_json::Value> {
+    let mut metadata = match existing_metadata {
+        Some(raw) => serde_json::from_str::<serde_json::Value>(raw).map_err(|error| {
+            GrimoireError::ProcessingFailed {
+                message: format!("invalid metadata for legacy account {grimoire_user_id}: {error}"),
+            }
+        })?,
+        None => serde_json::json!({}),
+    };
+    let object = metadata
+        .as_object_mut()
+        .ok_or_else(|| GrimoireError::ProcessingFailed {
+            message: format!("metadata for legacy account {grimoire_user_id} is not an object"),
+        })?;
+    if object
+        .get("grimoire_user_id")
+        .is_some_and(|value| value.as_str() != Some(grimoire_user_id))
+    {
+        return Err(GrimoireError::ProcessingFailed {
+            message: format!("metadata mapping conflict for legacy account {grimoire_user_id}"),
+        });
+    }
     metadata["grimoire_user_id"] = serde_json::Value::String(grimoire_user_id.to_string());
-    metadata
+    Ok(metadata)
 }
 
 /// grimoire's own knock wire type (`federation::knock::KnockStatus`) uses
@@ -353,6 +332,189 @@ fn store_error(context: &str) -> impl Fn(haruspex::error::StoreError) -> Grimoir
     move |e| GrimoireError::ProcessingFailed {
         message: format!("{context}: {e}"),
     }
+}
+
+async fn check_device_owner(pool: &SqlitePool, device: &SourceDevice) -> GrimoireResult<bool> {
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT identity_id FROM device_nodez WHERE node_id = ?")
+            .bind(&device.node_id)
+            .fetch_optional(pool)
+            .await?;
+    let expected = haruspex_bridge::identity_id_for_existing_user(&device.user_id).to_string();
+    if owner.as_ref().is_some_and(|owner| owner != &expected) {
+        return Err(GrimoireError::ProcessingFailed {
+            message: format!(
+                "device ownership conflict for legacy account {}",
+                device.user_id
+            ),
+        });
+    }
+    Ok(owner.is_some())
+}
+
+async fn check_credential_owner(
+    pool: &SqlitePool,
+    credential: &SourceCredential,
+) -> GrimoireResult<bool> {
+    let owner: Option<String> =
+        sqlx::query_scalar("SELECT identity_id FROM credentialz WHERE credential_id = ?")
+            .bind(&credential.credential_id)
+            .fetch_optional(pool)
+            .await?;
+    let expected = haruspex_bridge::identity_id_for_existing_user(&credential.user_id).to_string();
+    match owner {
+        Some(owner) if owner != expected => Err(GrimoireError::ProcessingFailed {
+            message: format!(
+                "credential ownership conflict for legacy account {}",
+                credential.user_id
+            ),
+        }),
+        Some(_) => Ok(true),
+        None => {
+            let id_exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM credentialz WHERE id = ?)")
+                    .bind(&credential.id)
+                    .fetch_one(pool)
+                    .await?;
+            if id_exists {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!(
+                        "credential id conflict for legacy account {}",
+                        credential.user_id
+                    ),
+                });
+            }
+            Ok(false)
+        }
+    }
+}
+
+async fn check_invite_owner(pool: &SqlitePool, invite: &SourceInvite) -> GrimoireResult<bool> {
+    let existing: Option<(String, Option<String>)> =
+        sqlx::query_as("SELECT code_type, link_for_user_id FROM invite_codez WHERE code = ?")
+            .bind(&invite.code)
+            .fetch_optional(pool)
+            .await?;
+    let code_type = invite.code_type.as_deref().unwrap_or("invite");
+    let expected_owner = invite
+        .link_for_user_id
+        .as_ref()
+        .map(|id| haruspex_bridge::identity_id_for_existing_user(id).to_string());
+    match existing {
+        Some((existing_type, existing_owner))
+            if existing_type != code_type
+                || (code_type == "account-link" && existing_owner != expected_owner) =>
+        {
+            Err(GrimoireError::ProcessingFailed {
+                message: format!("invite ownership conflict for legacy invite {}", invite.id),
+            })
+        }
+        Some(_) => Ok(true),
+        None => {
+            let id_exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM invite_codez WHERE id = ?)")
+                    .bind(invite_id_for_existing_invite(&invite.id).to_string())
+                    .fetch_one(pool)
+                    .await?;
+            if id_exists {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!("invite id conflict for legacy invite {}", invite.id),
+                });
+            }
+            Ok(false)
+        }
+    }
+}
+
+/// check existing ownership before copying any auth rows.
+async fn check_existing_ownership(
+    grimoire_pool: &SqlitePool,
+    haruspex_pool: &SqlitePool,
+    identities: &SqliteIdentityStore,
+) -> GrimoireResult<()> {
+    let users = fetch_source_users(grimoire_pool).await?;
+    let known: HashSet<_> = users.iter().map(|user| user.id.as_str()).collect();
+    for user in &users {
+        merge_identity_metadata(user.metadata.as_deref(), &user.id)?;
+        let id = haruspex_bridge::identity_id_for_existing_user(&user.id);
+        let duplicate_mapping: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM identityz WHERE json_extract(metadata, '$.grimoire_user_id') = ? AND id != ? LIMIT 1",
+        )
+        .bind(&user.id)
+        .bind(id.to_string())
+        .fetch_optional(haruspex_pool)
+        .await?;
+        if duplicate_mapping.is_some() {
+            return Err(GrimoireError::ProcessingFailed {
+                message: format!("duplicate identity mapping for legacy account {}", user.id),
+            });
+        }
+        let identity = identities
+            .get_identity(id)
+            .await
+            .map_err(store_error("failed to inspect identity"))?;
+        if let Some(identity) = identity {
+            if !haruspex_bridge::identity_maps_to_user(&identity, &user.id) {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!("identity mapping conflict for legacy account {}", user.id),
+                });
+            }
+        } else {
+            if identities
+                .find_by_username(&user.username)
+                .await
+                .map_err(store_error("failed to inspect identity username"))?
+                .is_some()
+            {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!("identity username conflict for legacy account {}", user.id),
+                });
+            }
+        }
+
+        if let Some(key) = &user.api_key {
+            if !identities
+                .has_api_key(id)
+                .await
+                .map_err(store_error("failed to inspect api key"))?
+            {
+                if let Some(owner) = identities
+                    .find_by_api_key(key)
+                    .await
+                    .map_err(store_error("failed to inspect api key owner"))?
+                {
+                    if owner.id != id {
+                        return Err(GrimoireError::ProcessingFailed {
+                            message: format!(
+                                "api key ownership conflict for legacy account {}",
+                                user.id
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    for device in fetch_source_devices(grimoire_pool).await? {
+        if known.contains(device.user_id.as_str()) {
+            check_device_owner(haruspex_pool, &device).await?;
+        }
+    }
+    for credential in fetch_source_credentials(grimoire_pool).await? {
+        if known.contains(credential.user_id.as_str()) {
+            check_credential_owner(haruspex_pool, &credential).await?;
+        }
+    }
+    for invite in fetch_source_invites(grimoire_pool).await? {
+        if invite
+            .link_for_user_id
+            .as_deref()
+            .is_none_or(|id| known.contains(id))
+        {
+            check_invite_owner(haruspex_pool, &invite).await?;
+        }
+    }
+    Ok(())
 }
 
 /// copy missing identities from app accounts. keep existing identities only
@@ -403,7 +565,7 @@ async fn migrate_identities(
                     id: identity_id,
                     username: Some(user.username.clone()),
                     created_at: user.created_at,
-                    metadata: Some(merge_identity_metadata(user.metadata.as_deref(), &user.id)),
+                    metadata: Some(merge_identity_metadata(user.metadata.as_deref(), &user.id)?),
                     deleted_at: user.deleted_at,
                 };
                 if !identities
@@ -455,6 +617,16 @@ async fn migrate_api_keys(
         if result.rows_affected() > 0 {
             counts.inserted += 1;
         } else {
+            let exists: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM api_keyz WHERE identity_id = ?)")
+                    .bind(identity_id.to_string())
+                    .fetch_one(haruspex_pool)
+                    .await?;
+            if !exists {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!("api key ownership conflict for legacy account {}", user.id),
+                });
+            }
             counts.already_existed += 1;
         }
     }
@@ -510,6 +682,14 @@ async fn migrate_credentials(
         if result.rows_affected() > 0 {
             counts.inserted += 1;
         } else {
+            if !check_credential_owner(haruspex_pool, row).await? {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!(
+                        "credential was not migrated for legacy account {}",
+                        row.user_id
+                    ),
+                });
+            }
             counts.already_existed += 1;
         }
     }
@@ -565,6 +745,11 @@ async fn migrate_devices(
         if result.rows_affected() > 0 {
             counts.inserted += 1;
         } else {
+            if !check_device_owner(haruspex_pool, row).await? {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!("device was not migrated for legacy account {}", row.user_id),
+                });
+            }
             counts.already_existed += 1;
         }
     }
@@ -734,6 +919,11 @@ async fn migrate_invites(
         if result.rows_affected() > 0 {
             counts.inserted += 1;
         } else {
+            if !check_invite_owner(haruspex_pool, row).await? {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!("invite {} was not migrated", row.id),
+                });
+            }
             counts.already_existed += 1;
         }
     }
@@ -741,72 +931,15 @@ async fn migrate_invites(
     Ok((counts, unresolved))
 }
 
-/// migrate every non-expired `webauthn_challenges` row into haruspex's
-/// `webauthn_challengez` table. a challenge past its expiry is meaningless
-/// to carry forward, so rows with `expires_at <= migration_started_at` are
-/// deliberately skipped (and counted, never silently dropped).
-async fn migrate_challenges(
-    grimoire_pool: &SqlitePool,
-    haruspex_pool: &SqlitePool,
-    known_user_ids: &HashSet<String>,
-    migration_started_at: i64,
-) -> GrimoireResult<(TableCounts, Vec<UnresolvedUserRef>)> {
-    let rows = fetch_source_challenges(grimoire_pool).await?;
-    let mut counts = TableCounts::default();
-    let mut unresolved = Vec::new();
-
-    for row in &rows {
-        counts.examined += 1;
-
-        if row.expires_at <= migration_started_at {
-            counts.skipped += 1;
-            continue;
-        }
-
-        let identity_id = match &row.user_id {
-            Some(user_id) if known_user_ids.contains(user_id) => {
-                Some(haruspex_bridge::identity_id_for_existing_user(user_id).to_string())
-            }
-            Some(user_id) => {
-                unresolved.push(UnresolvedUserRef {
-                    table: "webauthn_challenges".to_string(),
-                    row_id: row.nonce.clone(),
-                    field: "user_id".to_string(),
-                    user_id: user_id.clone(),
-                });
-                continue;
-            }
-            None => None,
-        };
-
-        let result = sqlx::query(
-            r#"
-            INSERT OR IGNORE INTO webauthn_challengez
-                (nonce, kind, challenge_json, identity_id, username, is_account_link,
-                 invite_code, created_at, expires_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-            "#,
-        )
-        .bind(&row.nonce)
-        .bind(&row.kind)
-        .bind(&row.challenge_json)
-        .bind(&identity_id)
-        .bind(&row.username)
-        .bind(row.is_account_link)
-        .bind(&row.invite_code)
-        .bind(row.created_at)
-        .bind(row.expires_at)
-        .execute(haruspex_pool)
+async fn count_skipped_challenges(grimoire_pool: &SqlitePool) -> GrimoireResult<TableCounts> {
+    let count = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM webauthn_challenges"#)
+        .fetch_one(grimoire_pool)
         .await?;
-
-        if result.rows_affected() > 0 {
-            counts.inserted += 1;
-        } else {
-            counts.already_existed += 1;
-        }
-    }
-
-    Ok((counts, unresolved))
+    Ok(TableCounts {
+        examined: count,
+        skipped: count,
+        ..TableCounts::default()
+    })
 }
 
 /// clear every existing tower_sessions row (grimoire's own `MAIN_POOL`,
@@ -827,45 +960,44 @@ async fn flush_sessions(pool: &SqlitePool) -> GrimoireResult<i64> {
 /// migrate grimoire's pre-haruspex auth data into haruspex's own database,
 /// in dependency order: identities first (every other table's rows
 /// reference one via the bridge), then api keys, credentials, devices,
-/// knocks, invites, and finally webauthn challenges. finishes by flushing
+/// knocks and invites. skips legacy webauthn challenges and finishes by flushing
 /// every existing session, since this run is the one-time cutover point
 /// where the auth backend itself changes.
 pub async fn migrate_to_haruspex() -> GrimoireResult<MigrationReport> {
     let grimoire_pool = database::connect().await?;
     let haruspex_pool = database::connect_haruspex().await?;
-    let identities = SqliteIdentityStore::new(haruspex_pool.clone());
-    let migration_started_at = OffsetDateTime::now_utc().unix_timestamp();
+    migrate_from_pools(&grimoire_pool, &haruspex_pool).await
+}
 
-    let (identities_counts, users) = migrate_identities(&grimoire_pool, &identities).await?;
+async fn migrate_from_pools(
+    grimoire_pool: &SqlitePool,
+    haruspex_pool: &SqlitePool,
+) -> GrimoireResult<MigrationReport> {
+    let identities = SqliteIdentityStore::new(haruspex_pool.clone());
+    check_existing_ownership(grimoire_pool, haruspex_pool, &identities).await?;
+    let (identities_counts, users) = migrate_identities(grimoire_pool, &identities).await?;
     let known_user_ids: HashSet<String> = users.iter().map(|u| u.id.clone()).collect();
 
-    let api_keys_counts = migrate_api_keys(&haruspex_pool, &users).await?;
+    let api_keys_counts = migrate_api_keys(haruspex_pool, &users).await?;
 
     let (credentials_counts, mut unresolved_user_refs) =
-        migrate_credentials(&grimoire_pool, &haruspex_pool, &known_user_ids).await?;
+        migrate_credentials(grimoire_pool, haruspex_pool, &known_user_ids).await?;
 
     let (devices_counts, more_unresolved) =
-        migrate_devices(&grimoire_pool, &haruspex_pool, &known_user_ids).await?;
+        migrate_devices(grimoire_pool, haruspex_pool, &known_user_ids).await?;
     unresolved_user_refs.extend(more_unresolved);
 
     let (knocks_counts, more_unresolved, unexpected_knock_status) =
-        migrate_knocks(&grimoire_pool, &haruspex_pool, &known_user_ids).await?;
+        migrate_knocks(grimoire_pool, haruspex_pool, &known_user_ids).await?;
     unresolved_user_refs.extend(more_unresolved);
 
     let (invites_counts, more_unresolved) =
-        migrate_invites(&grimoire_pool, &haruspex_pool, &known_user_ids).await?;
+        migrate_invites(grimoire_pool, haruspex_pool, &known_user_ids).await?;
     unresolved_user_refs.extend(more_unresolved);
 
-    let (challenges_counts, more_unresolved) = migrate_challenges(
-        &grimoire_pool,
-        &haruspex_pool,
-        &known_user_ids,
-        migration_started_at,
-    )
-    .await?;
-    unresolved_user_refs.extend(more_unresolved);
+    let challenges_counts = count_skipped_challenges(grimoire_pool).await?;
 
-    let flushed_sessions = flush_sessions(&grimoire_pool).await?;
+    let flushed_sessions = flush_sessions(grimoire_pool).await?;
 
     Ok(MigrationReport {
         identities: identities_counts,
@@ -884,16 +1016,263 @@ pub async fn migrate_to_haruspex() -> GrimoireResult<MigrationReport> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use time::OffsetDateTime;
+
+    async fn source_pool() -> SqlitePool {
+        let source = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        for statement in [
+            "CREATE TABLE user_accountz (id TEXT PRIMARY KEY, username TEXT, api_key TEXT, created_at INTEGER, deleted_at INTEGER, metadata TEXT)",
+            "CREATE TABLE user_peer_nodez (user_id TEXT, node_id TEXT, instance_name TEXT, created_at INTEGER, last_seen_at INTEGER, deleted_at INTEGER)",
+            "CREATE TABLE user_credentialz (id TEXT, user_id TEXT, credential_id BLOB, credential_data TEXT, name TEXT, created_at INTEGER, last_used_at INTEGER, deleted_at INTEGER)",
+            "CREATE TABLE invite_codez (id TEXT, code TEXT, code_type TEXT, grants_role TEXT, link_for_user_id TEXT, link_expires_at INTEGER, created_at INTEGER, used_at INTEGER, used_by_id TEXT, is_active INTEGER)",
+            "CREATE TABLE knock_requestz (id TEXT, node_id TEXT, username TEXT, message TEXT, status TEXT, created_at INTEGER, processed_at INTEGER, processed_by TEXT)",
+            "CREATE TABLE webauthn_challenges (nonce TEXT, kind TEXT, challenge_json TEXT, user_id TEXT, username TEXT, is_account_link INTEGER, invite_code TEXT, created_at INTEGER, expires_at INTEGER)",
+            "CREATE TABLE tower_sessions (id TEXT)",
+            "INSERT INTO tower_sessions VALUES ('session')",
+            "INSERT INTO user_accountz VALUES ('user-a', 'alice', NULL, 1, NULL, NULL)",
+        ] {
+            sqlx::query(statement).execute(&source).await.unwrap();
+        }
+        source
+    }
+
+    #[tokio::test]
+    async fn conflicting_auth_ownership_is_detected_before_copying() {
+        for conflict in [
+            "identity",
+            "username",
+            "device",
+            "credential",
+            "credential_id",
+            "api_key",
+            "invite",
+            "invite_id",
+        ] {
+            let source = source_pool().await;
+            let target = SqlitePool::connect("sqlite::memory:").await.unwrap();
+            haruspex::sqlite::migrate(&target).await.unwrap();
+            let identities = SqliteIdentityStore::new(target.clone());
+            let other = Uuid::new_v4();
+            identities
+                .upsert_identity(Identity {
+                    id: other,
+                    username: Some(
+                        if conflict == "username" {
+                            "alice"
+                        } else {
+                            "other"
+                        }
+                        .into(),
+                    ),
+                    created_at: 1,
+                    metadata: (conflict == "identity")
+                        .then(|| serde_json::json!({"grimoire_user_id": "user-a"})),
+                    deleted_at: None,
+                })
+                .await
+                .unwrap();
+            match conflict {
+                "device" => {
+                    sqlx::query("INSERT INTO user_peer_nodez VALUES ('user-a', 'node', NULL, 1, NULL, NULL)")
+                        .execute(&source).await.unwrap();
+                    sqlx::query("INSERT INTO device_nodez (identity_id, node_id, created_at, last_seen_at) VALUES (?, 'node', 1, 1)")
+                        .bind(other.to_string()).execute(&target).await.unwrap();
+                }
+                "credential" | "credential_id" => {
+                    sqlx::query("INSERT INTO user_credentialz VALUES ('credential', 'user-a', X'01', '{}', NULL, 1, NULL, NULL)")
+                        .execute(&source).await.unwrap();
+                    let bytes: &[u8] = if conflict == "credential" {
+                        b"\x01"
+                    } else {
+                        b"\x02"
+                    };
+                    sqlx::query("INSERT INTO credentialz (id, identity_id, credential_id, credential_data, created_at) VALUES ('credential', ?, ?, '{}', 1)")
+                        .bind(other.to_string()).bind(bytes).execute(&target).await.unwrap();
+                }
+                "api_key" => {
+                    sqlx::query("UPDATE user_accountz SET api_key = 'test-key'")
+                        .execute(&source)
+                        .await
+                        .unwrap();
+                    identities
+                        .set_api_key(other, Some("test-key".into()))
+                        .await
+                        .unwrap();
+                }
+                "invite" | "invite_id" => {
+                    sqlx::query("INSERT INTO invite_codez VALUES ('invite', 'source-code', 'account-link', 'member', 'user-a', NULL, 1, NULL, NULL, 1)")
+                        .execute(&source).await.unwrap();
+                    let id = if conflict == "invite_id" {
+                        invite_id_for_existing_invite("invite").to_string()
+                    } else {
+                        Uuid::new_v4().to_string()
+                    };
+                    let code = if conflict == "invite_id" {
+                        "other-code"
+                    } else {
+                        "source-code"
+                    };
+                    sqlx::query("INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, created_at) VALUES (?, ?, 'account-link', 'member', ?, 1)")
+                        .bind(id).bind(code).bind(other.to_string()).execute(&target).await.unwrap();
+                }
+                _ => {}
+            }
+            let error = migrate_from_pools(&source, &target).await.unwrap_err();
+            assert!(
+                error.to_string().contains("conflict") || error.to_string().contains("duplicate"),
+                "{conflict}: {error}"
+            );
+            assert!(
+                identities
+                    .get_identity(haruspex_bridge::identity_id_for_existing_user("user-a"))
+                    .await
+                    .unwrap()
+                    .is_none(),
+                "{conflict}"
+            );
+            let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
+                .fetch_one(&source)
+                .await
+                .unwrap();
+            assert_eq!(sessions, 1, "{conflict}");
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_metadata_is_detected_before_any_identity_is_copied() {
+        for metadata in ["not json", "[1,2,3]", r#"{"grimoire_user_id":"other"}"#] {
+            let source = source_pool().await;
+            sqlx::query("INSERT INTO user_accountz VALUES ('user-b', 'bob', NULL, 2, NULL, ?)")
+                .bind(metadata)
+                .execute(&source)
+                .await
+                .unwrap();
+            let target = SqlitePool::connect("sqlite::memory:").await.unwrap();
+            haruspex::sqlite::migrate(&target).await.unwrap();
+
+            assert!(migrate_from_pools(&source, &target).await.is_err());
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identityz")
+                .fetch_one(&target)
+                .await
+                .unwrap();
+            assert_eq!(count, 0);
+            let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
+                .fetch_one(&source)
+                .await
+                .unwrap();
+            assert_eq!(sessions, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_legacy_metadata_is_reported_even_when_identity_already_exists() {
+        let source = source_pool().await;
+        sqlx::query("UPDATE user_accountz SET metadata = 'not json'")
+            .execute(&source)
+            .await
+            .unwrap();
+        let target = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        haruspex::sqlite::migrate(&target).await.unwrap();
+        let identities = SqliteIdentityStore::new(target.clone());
+        let identity = Identity {
+            id: haruspex_bridge::identity_id_for_existing_user("user-a"),
+            username: Some("alice".into()),
+            created_at: 1,
+            metadata: Some(serde_json::json!({"grimoire_user_id": "user-a"})),
+            deleted_at: None,
+        };
+        identities.upsert_identity(identity.clone()).await.unwrap();
+
+        assert!(migrate_from_pools(&source, &target).await.is_err());
+        assert_eq!(
+            identities.get_identity(identity.id).await.unwrap(),
+            Some(identity)
+        );
+        let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
+            .fetch_one(&source)
+            .await
+            .unwrap();
+        assert_eq!(sessions, 1);
+    }
+
+    #[tokio::test]
+    async fn existing_matching_auth_rows_are_checked_on_repeat() {
+        let source = source_pool().await;
+        for statement in [
+            "INSERT INTO user_peer_nodez VALUES ('user-a', 'node', NULL, 1, NULL, NULL)",
+            "INSERT INTO user_credentialz VALUES ('credential', 'user-a', X'01', '{}', NULL, 1, NULL, NULL)",
+            "INSERT INTO invite_codez VALUES ('invite', 'source-code', 'account-link', 'member', 'user-a', NULL, 1, NULL, NULL, 1)",
+        ] {
+            sqlx::query(statement).execute(&source).await.unwrap();
+        }
+        let target = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        haruspex::sqlite::migrate(&target).await.unwrap();
+        let first = migrate_from_pools(&source, &target).await.unwrap();
+        assert!(first.is_clean());
+        assert_eq!(first.identities.inserted, 1);
+        assert_eq!(first.credentials.inserted, 1);
+        assert_eq!(first.devices.inserted, 1);
+        assert_eq!(first.invites.inserted, 1);
+        assert_eq!(first.flushed_sessions, 1);
+
+        let second = migrate_from_pools(&source, &target).await.unwrap();
+        assert!(second.is_clean());
+        assert_eq!(second.identities.already_existed, 1);
+        assert_eq!(second.credentials.already_existed, 1);
+        assert_eq!(second.devices.already_existed, 1);
+        assert_eq!(second.invites.already_existed, 1);
+        assert_eq!(second.flushed_sessions, 0);
+    }
+
+    #[tokio::test]
+    async fn legacy_challenges_are_not_recreated_after_consumption() {
+        use haruspex::challenge::{sqlite::SqliteChallengeStore, ChallengeKind, ChallengeStore};
+
+        let source = source_pool().await;
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        sqlx::query("INSERT INTO webauthn_challenges VALUES ('nonce', 'authentication', '{}', 'user-a', NULL, 0, NULL, ?, ?), ('unmigrated', 'authentication', '{}', 'user-a', NULL, 0, NULL, ?, ?)")
+            .bind(now).bind(now + 1000).bind(now).bind(now + 1000)
+            .execute(&source).await.unwrap();
+        let target = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        haruspex::sqlite::migrate(&target).await.unwrap();
+        sqlx::query("INSERT INTO webauthn_challengez (nonce, kind, challenge_json, is_account_link, created_at, expires_at) VALUES ('nonce', 'authentication', '{}', 0, ?, ?)")
+            .bind(now).bind(now + 1000).execute(&target).await.unwrap();
+
+        let first = migrate_from_pools(&source, &target).await.unwrap();
+        assert_eq!(first.challenges.examined, 2);
+        assert_eq!(first.challenges.skipped, 2);
+        assert_eq!(first.challenges.inserted, 0);
+
+        let challenges = SqliteChallengeStore::new(target.clone());
+        assert!(challenges
+            .take("unmigrated", ChallengeKind::Authentication, now)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(challenges
+            .take("nonce", ChallengeKind::Authentication, now)
+            .await
+            .unwrap()
+            .is_some());
+
+        let second = migrate_from_pools(&source, &target).await.unwrap();
+        assert_eq!(second.challenges.skipped, 2);
+        assert!(challenges
+            .take("nonce", ChallengeKind::Authentication, now)
+            .await
+            .unwrap()
+            .is_none());
+    }
 
     #[test]
     fn test_merge_identity_metadata_no_existing() {
-        let merged = merge_identity_metadata(None, "user1");
+        let merged = merge_identity_metadata(None, "user1").unwrap();
         assert_eq!(merged, serde_json::json!({ "grimoire_user_id": "user1" }));
     }
 
     #[test]
     fn test_merge_identity_metadata_preserves_existing_keys() {
-        let merged = merge_identity_metadata(Some(r#"{"foo":"bar"}"#), "user1");
+        let merged = merge_identity_metadata(Some(r#"{"foo":"bar"}"#), "user1").unwrap();
         assert_eq!(
             merged,
             serde_json::json!({ "foo": "bar", "grimoire_user_id": "user1" })
@@ -901,15 +1280,14 @@ mod tests {
     }
 
     #[test]
-    fn test_merge_identity_metadata_unparseable_defaults_to_empty_object() {
-        let merged = merge_identity_metadata(Some("not json"), "user1");
-        assert_eq!(merged, serde_json::json!({ "grimoire_user_id": "user1" }));
-    }
-
-    #[test]
-    fn test_merge_identity_metadata_non_object_defaults_to_empty_object() {
-        let merged = merge_identity_metadata(Some("[1,2,3]"), "user1");
-        assert_eq!(merged, serde_json::json!({ "grimoire_user_id": "user1" }));
+    fn test_merge_identity_metadata_rejects_unpreservable_or_conflicting_values() {
+        for metadata in ["not json", "[1,2,3]", r#"{"grimoire_user_id":"other"}"#] {
+            assert!(merge_identity_metadata(Some(metadata), "user1").is_err());
+        }
+        assert_eq!(
+            merge_identity_metadata(Some(r#"{"grimoire_user_id":"user1"}"#), "user1").unwrap(),
+            serde_json::json!({ "grimoire_user_id": "user1" })
+        );
     }
 
     #[test]
@@ -1061,8 +1439,7 @@ level = "warn"
         .await
         .expect("insert invite 2");
 
-        // one live challenge, one already-expired challenge that must not
-        // be migrated.
+        // neither a live nor an expired legacy challenge is migrated.
         sqlx::query(
             "INSERT INTO webauthn_challenges (nonce, kind, challenge_json, user_id, username, is_account_link, invite_code, created_at, expires_at)
              VALUES ('nonce-live', 'registration', '{}', NULL, 'erin', 0, NULL, 2300, ?)",
@@ -1118,8 +1495,8 @@ level = "warn"
         assert_eq!(report1.invites.inserted, 2);
 
         assert_eq!(report1.challenges.examined, 2);
-        assert_eq!(report1.challenges.inserted, 1);
-        assert_eq!(report1.challenges.skipped, 1);
+        assert_eq!(report1.challenges.inserted, 0);
+        assert_eq!(report1.challenges.skipped, 2);
 
         assert!(report1.unresolved_user_refs.is_empty());
         assert!(report1.unexpected_knock_status.is_empty());
@@ -1204,14 +1581,13 @@ level = "warn"
             Some(haruspex_bridge::identity_id_for_existing_user("usera01").to_string())
         );
 
-        // the expired challenge must not have been migrated.
-        let dead_challenge_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM webauthn_challengez WHERE nonce = 'nonce-dead'",
+        let challenge_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM webauthn_challengez WHERE nonce IN ('nonce-live', 'nonce-dead')",
         )
         .fetch_one(&haruspex_pool)
         .await
-        .expect("count dead challenge");
-        assert_eq!(dead_challenge_count, 0);
+        .expect("count legacy challenges");
+        assert_eq!(challenge_count, 0);
 
         let identities = SqliteIdentityStore::new(haruspex_pool.clone());
         let user_a_id = haruspex_bridge::identity_id_for_existing_user("usera01");
@@ -1244,8 +1620,8 @@ level = "warn"
         assert_eq!(report2.invites.inserted, 0);
         assert_eq!(report2.invites.already_existed, 2);
         assert_eq!(report2.challenges.inserted, 0);
-        assert_eq!(report2.challenges.already_existed, 1);
-        assert_eq!(report2.challenges.skipped, 1);
+        assert_eq!(report2.challenges.already_existed, 0);
+        assert_eq!(report2.challenges.skipped, 2);
         assert!(report2.is_clean());
         assert_eq!(
             report2.flushed_sessions, 0,

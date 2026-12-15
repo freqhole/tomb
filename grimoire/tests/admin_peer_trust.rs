@@ -2,7 +2,7 @@ use grimoire::admin_dispatch;
 use grimoire::offal::Caller;
 use grimoire::users::{CreateUserRequest, UserRole, UserService};
 use haruspex::credential::CredentialStore;
-use haruspex::identity::IdentityStore;
+use haruspex::identity::{DeviceManagementStore, IdentityStore};
 use haruspex::invite::InviteStore;
 use serde_json::json;
 
@@ -266,7 +266,17 @@ level = "warn"
         identities.get_identity(device.identity_id).await.unwrap(),
         Some(deleted)
     );
-    identities.upsert_identity(existing).await.unwrap();
+    // box account lifecycle futures to keep this large test within the default thread stack.
+    assert!(
+        Box::pin(service.restore_user(&alice.id, &root))
+            .await
+            .success
+    );
+    assert_eq!(
+        identities.get_identity(device.identity_id).await.unwrap(),
+        Some(existing)
+    );
+    assert!(service.get_user_by_node_id(&second).await.data.is_some());
 
     identities
         .upsert_identity(haruspex::identity::Identity {
@@ -339,14 +349,53 @@ level = "warn"
             .is_active
     );
 
-    assert!(service.delete_user(&alice.id, &root).await.success);
+    let previously_removed = "e".repeat(64);
+    identities
+        .add_device(haruspex::identity::DeviceNode {
+            identity_id: device.identity_id,
+            node_id: previously_removed.clone(),
+            instance_name: None,
+            created_at: 1,
+            last_seen_at: 1,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+    identities
+        .remove_owned_device(device.identity_id, &previously_removed, 1)
+        .await
+        .unwrap();
+    assert!(
+        Box::pin(service.delete_user(&alice.id, &root))
+            .await
+            .success
+    );
     let deleted_nodes = service
         .get_user_peer_nodes(&alice.id, true)
         .await
         .data
         .unwrap();
-    assert_eq!(deleted_nodes.len(), 1);
-    assert!(deleted_nodes[0].deleted_at.is_some());
+    assert_eq!(deleted_nodes.len(), 2);
+    assert_eq!(
+        identities
+            .get_identity(device.identity_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some(),
+        true
+    );
+    assert_eq!(
+        identities
+            .resolve_device(&second)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at,
+        None
+    );
+    assert!(service.get_user_by_node_id(&second).await.data.is_none());
     for (command, args) in [
         (
             "peers_allow",
@@ -372,6 +421,45 @@ level = "warn"
                 .contains("cannot assign peers to a deleted user")
         }));
     }
+
+    let deleted_at = identities
+        .get_identity(device.identity_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .deleted_at;
+    assert!(
+        Box::pin(service.delete_user(&alice.id, &root))
+            .await
+            .success
+    );
+    assert_eq!(
+        identities
+            .get_identity(device.identity_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at,
+        deleted_at
+    );
+    assert!(
+        Box::pin(service.restore_user(&alice.id, &root))
+            .await
+            .success
+    );
+    assert_eq!(
+        service.get_user_by_node_id(&second).await.data.unwrap().id,
+        alice.id
+    );
+    assert_eq!(
+        identities
+            .resolve_device(&previously_removed)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at,
+        Some(1)
+    );
 
     let owner = service
         .register_user(&CreateUserRequest {
@@ -443,6 +531,11 @@ level = "warn"
             .success
     );
     assert!(!service.delete_user(&owner.id, &root).await.success);
+    assert!(
+        !Box::pin(service.restore_user(&owner.id, &root))
+            .await
+            .success
+    );
     assert!(!service.hard_delete_user(&owner.id, &root).await.success);
     assert!(service.get_user(&owner.id).await.data.is_some());
     assert_eq!(

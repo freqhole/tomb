@@ -26,6 +26,7 @@ pub struct PendingRegistration {
 
 #[async_trait]
 pub trait RegistrationStore: Send + Sync {
+    /// stage only for an existing, active identity.
     async fn stage(&self, pending: &PendingRegistration) -> Result<(), RegistrationError>;
     async fn pending(
         &self,

@@ -39,14 +39,24 @@ pub(crate) async fn checked_identity_id_for_user(
     user_id: &str,
 ) -> Result<Uuid, StoreError> {
     let id = identity_id_for_existing_user(user_id);
-    if let Some(identity) = identities.get_identity(id).await? {
-        if !identity_maps_to_user(&identity, user_id) {
+    checked_identity_for_user(identities, user_id).await?;
+    Ok(id)
+}
+
+pub(crate) async fn checked_identity_for_user(
+    identities: &dyn IdentityStore,
+    user_id: &str,
+) -> Result<Option<Identity>, StoreError> {
+    let id = identity_id_for_existing_user(user_id);
+    let identity = identities.get_identity(id).await?;
+    if let Some(identity) = &identity {
+        if !identity_maps_to_user(identity, user_id) {
             return Err(StoreError::Conflict(
                 "identity does not have the expected account mapping".to_string(),
             ));
         }
     }
-    Ok(id)
+    Ok(identity)
 }
 
 pub(crate) fn identity_maps_to_user(identity: &Identity, user_id: &str) -> bool {
