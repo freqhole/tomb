@@ -48,8 +48,13 @@ pub enum OpenError {
 /// prefer [`open`] or [`open_at`] instead, which handle opening the pool
 /// too.
 pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
-    sqlx::migrate!("./migrations").run(pool).await
+    MIGRATOR.run(pool).await
 }
+
+/// haruspex's embedded migrations, exposed so a host can check how far a
+/// database file is (for example before taking a backup) without opening it
+/// through [`open`], which would apply them.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// open (creating if needed) haruspex's own sqlite db under
 /// `<data_dir>/haruspex.db` and run migrations. returns a cloneable pool.

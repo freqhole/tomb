@@ -444,3 +444,16 @@ jobs:
             echo "::error::pick patch/minor/major and write a short summary for the release notes."
             exit 1
           fi
+
+  migrations-immutable:
+    name: released migrations unchanged
+    if: github.head_ref != 'changeset-release/main'
+    runs-on: ${{ vars.LINUX_X86_64_RUNNER || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # needs release tags to know which migrations have shipped.
+          fetch-depth: 0
+
+      - name: verify released migrations were not edited
+        run: scripts/check-migrations-immutable.sh

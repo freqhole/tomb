@@ -342,12 +342,7 @@ pub async fn should_skip_feed_event(user_id: &str) -> bool {
         Err(_) => return true, // skip on connection error to avoid FK failures
     };
 
-    let result = sqlx::query_scalar!(
-        r#"SELECT username FROM user_accountz WHERE id = ?"#,
-        user_id
-    )
-    .fetch_optional(&pool)
-    .await;
+    let result = crate::users::directory::username_for(&pool, user_id).await;
 
     match result {
         Ok(Some(username)) => username == FREQROOT_USERNAME, // skip freqroot
@@ -640,7 +635,6 @@ pub async fn upsert_playlist_feed_event(
             p.title,
             p.description,
             p.created_by_id as original_creator_id,
-            (SELECT u.username FROM user_accountz u WHERE u.id = p.created_by_id) as "original_creator_username?: String",
             (SELECT COUNT(*) FROM playlist_itemz ps WHERE ps.playlist_id = p.id AND ps.entity_type = 'song') as "song_count!: i64",
             (SELECT COALESCE(SUM(s.duration), 0) FROM playlist_itemz ps JOIN songz s ON s.id = ps.entity_id WHERE ps.playlist_id = p.id AND ps.entity_type = 'song') as "total_duration_ms!: i64",
             COALESCE((SELECT json_group_array(json_object('blob_id', pi.media_blob_id, 'is_primary', pi.is_primary, 'blob_type', mb.blob_type))
@@ -680,9 +674,12 @@ pub async fn upsert_playlist_feed_event(
     let original_creator_id = playlist
         .original_creator_id
         .unwrap_or_else(|| user_id.to_string());
-    let original_creator_username = playlist
-        .original_creator_username
-        .unwrap_or_else(|| username.to_string());
+    let original_creator_username =
+        crate::users::directory::username_for(&pool, &original_creator_id)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| username.to_string());
 
     let result = sqlx::query_scalar!(
         r#"
@@ -865,7 +862,6 @@ pub async fn upsert_session_feed_event(session_id: &str) -> GrimoireResponse<Fee
         r#"
         SELECT 
             ls.user_id,
-            (SELECT u.username FROM user_accountz u WHERE u.id = ls.user_id) as "username?: String",
             ls.session_type,
             ls.entity_id,
             ls.label,
@@ -992,7 +988,11 @@ pub async fn upsert_session_feed_event(session_id: &str) -> GrimoireResponse<Fee
     }
 
     let feed_type = FeedEventType::Session.to_string();
-    let username = session.username.unwrap_or_else(|| "unknown".to_string());
+    let username = crate::users::directory::username_for(&pool, &user_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "unknown".to_string());
     let title = match session.session_type.as_str() {
         "video_series" | "video_season" => session.entity_title.clone().unwrap_or(session.label),
         _ => session.label,
@@ -1513,22 +1513,16 @@ pub async fn create_video_watch_feed_event(
     // isn't the freqroot service account) - only reachable here on a
     // genuine race (user deleted between the two queries) or a query
     // error, same as any other best-effort lookup in this file.
-    let username =
-        match sqlx::query_scalar!("SELECT username FROM user_accountz WHERE id = ?", user_id)
-            .fetch_optional(&pool)
-            .await
-        {
-            Ok(Some(u)) => u,
-            Ok(None) => {
-                return GrimoireResponse::success(
-                    "skipped feed event - user not found",
-                    FeedEventResult::Skipped,
-                )
-            }
-            Err(e) => {
-                return GrimoireResponse::failure("failed to resolve username", vec![e.into()])
-            }
-        };
+    let username = match crate::users::directory::username_for(&pool, user_id).await {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return GrimoireResponse::success(
+                "skipped feed event - user not found",
+                FeedEventResult::Skipped,
+            )
+        }
+        Err(e) => return GrimoireResponse::failure("failed to resolve username", vec![e.into()]),
+    };
 
     let row = sqlx::query!(
         r#"

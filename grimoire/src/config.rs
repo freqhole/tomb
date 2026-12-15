@@ -122,6 +122,10 @@ pub struct GrimoireConfig {
     #[serde(default)]
     pub updates: UpdatesConfig,
 
+    /// database/config backups: where they go and how many to keep.
+    #[serde(default)]
+    pub backup: BackupConfig,
+
     /// Path this config was loaded from. Set by `init_config`; not
     /// (de)serialized. Used by admin handlers that need to write changes
     /// back to disk without re-running cwd-based config discovery.
@@ -190,6 +194,32 @@ pub struct UpdatesConfig {
     /// enable new-version checks (default: false)
     #[serde(default)]
     pub enabled: bool,
+}
+
+/// where backups go and how many automatic ones to keep. see `grimoire::backup`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupConfig {
+    /// directory backups are written to. when unset, a `backups` directory
+    /// inside the data directory is used.
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
+    /// how many automatic pre-migration backups to keep, newest first. `-1`
+    /// keeps every one, `0` turns them off. manual backups are never pruned.
+    #[serde(default = "default_keep_pre_migration")]
+    pub keep_pre_migration: i64,
+}
+
+fn default_keep_pre_migration() -> i64 {
+    10
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            keep_pre_migration: default_keep_pre_migration(),
+        }
+    }
 }
 
 /// Database configuration
@@ -1106,6 +1136,15 @@ impl GrimoireConfig {
         self.data_dir.join(format!("{}-blobdata.{}", stem, ext))
     }
 
+    /// directory backups are written to: `[backup] dir`, else `backups` inside
+    /// the data dir.
+    pub fn backup_dir(&self) -> PathBuf {
+        self.backup
+            .dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("backups"))
+    }
+
     /// Get path to temp directory
     pub fn temp_dir(&self) -> PathBuf {
         self.data_dir.join("tmp")
@@ -1202,6 +1241,7 @@ pub fn init_config_for_tests() {
         player_pairing: PlayerPairingConfig::default(),
         control_socket: ControlSocketConfig::default(),
         updates: UpdatesConfig::default(),
+        backup: BackupConfig::default(),
         loaded_from: None,
     };
     resolve_media_paths(&mut config.media);
@@ -2906,6 +2946,7 @@ mod tests {
             player_pairing: PlayerPairingConfig::default(),
             control_socket: ControlSocketConfig::default(),
             updates: UpdatesConfig::default(),
+            backup: BackupConfig::default(),
             loaded_from: None,
         };
 
@@ -2961,6 +3002,7 @@ mod tests {
             player_pairing: PlayerPairingConfig::default(),
             control_socket: ControlSocketConfig::default(),
             updates: UpdatesConfig::default(),
+            backup: BackupConfig::default(),
             loaded_from: None,
         };
 
@@ -3014,6 +3056,7 @@ mod tests {
             player_pairing: PlayerPairingConfig::default(),
             control_socket: ControlSocketConfig::default(),
             updates: UpdatesConfig::default(),
+            backup: BackupConfig::default(),
             loaded_from: None,
         };
 

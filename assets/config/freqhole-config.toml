@@ -304,6 +304,22 @@ queue_size_limit = 150
 max_concurrency = 0
 
 # ============================================================================
+# OPTIONAL: backups
+# before applying database migrations to an existing library, freqhole copies
+# its databases, this config file and the node identity key into a backup
+# directory, so a failed or unwanted upgrade can be undone.
+# ============================================================================
+[backup]
+# OPTIONAL: where backups are written (default: a "backups" folder inside
+# data_dir). pick a folder outside data_dir if you want backups to survive the
+# data directory being removed. existing backups are never overwritten.
+# dir = "/path/to/backups"
+# how many automatic pre-migration backups to keep, newest first.
+# -1 keeps every backup, 0 turns automatic backups off. manual backups are
+# never deleted automatically.
+keep_pre_migration = 10
+
+# ============================================================================
 # OPTIONAL: new-version update checks
 # when enabled, freqhole periodically queries the github releases api to see
 # if a newer release exists, and surfaces a dismissible notice (spume toast /

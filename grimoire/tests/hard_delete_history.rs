@@ -1,5 +1,9 @@
 use grimoire::users::{CreateUserRequest, UserRole, UserService};
 
+fn grimoire_sql(table: &str) -> sqlx::AssertSqlSafe<String> {
+    sqlx::AssertSqlSafe(format!("SELECT user_id FROM {table}"))
+}
+
 #[tokio::test]
 async fn hard_delete_preserves_play_history_without_the_deleted_user() {
     let temp = tempfile::tempdir().unwrap();
@@ -50,8 +54,38 @@ level = "warn"
             .unwrap();
     }
 
+    for query in [
+        "INSERT INTO user_favoritez (user_id, target_type, target_id) VALUES (?1, 'song', 'a'), (?2, 'song', 'a')",
+        "INSERT INTO user_ratingz (user_id, target_type, target_id, rating) VALUES (?1, 'song', 'a', 4), (?2, 'song', 'a', 4)",
+        "INSERT INTO listen_sessionz (user_id, session_type, label) VALUES (?1, 'song', 'l'), (?2, 'song', 'l')",
+        "INSERT INTO playback_progressz (user_id, entity_type, entity_id) VALUES (?1, 'song', 'a'), (?2, 'song', 'a')",
+        "INSERT INTO playback_sessionz (user_id, session_type, label) VALUES (?1, 'song', 'l'), (?2, 'song', 'l')",
+    ] {
+        sqlx::query(query)
+            .bind(&user.id)
+            .bind(&root.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
     let result = service.hard_delete_user(&user.id, &root).await;
     assert!(result.success, "{:?}", result.errors);
+    // the account foreign keys are gone, so the delete itself must remove
+    // the user's rows and leave everyone else's alone
+    for table in [
+        "user_favoritez",
+        "user_ratingz",
+        "listen_sessionz",
+        "playback_progressz",
+        "playback_sessionz",
+    ] {
+        let owners: Vec<String> = sqlx::query_scalar(grimoire_sql(table))
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(owners, vec![root.id.clone()], "{table}");
+    }
     for query in [
         "SELECT id, user_id FROM music_play_eventz ORDER BY id",
         "SELECT id, user_id FROM play_eventz ORDER BY id",

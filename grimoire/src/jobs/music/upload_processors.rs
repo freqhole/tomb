@@ -232,10 +232,7 @@ async fn associate_image_with_entity(
 
     // look up username if user_id provided
     let user_info: Option<(String, String)> = if let Some(uid) = user_id {
-        let username =
-            sqlx::query_scalar!(r#"SELECT username FROM user_accountz WHERE id = ?"#, uid)
-                .fetch_optional(&pool)
-                .await?;
+        let username = crate::users::directory::username_for(&pool, uid).await?;
         username.map(|uname| (uid.to_string(), uname))
     } else {
         None
@@ -465,8 +462,7 @@ pub async fn process_import_music_job(job: &Job) -> Result<Option<Value>, JobErr
             // lookup username if we have a user_id
             let username = if !uid.is_empty() {
                 if let Ok(pool) = database::connect().await {
-                    sqlx::query_scalar!("SELECT username FROM user_accountz WHERE id = ?", uid)
-                        .fetch_optional(&pool)
+                    crate::users::directory::username_for(&pool, &uid)
                         .await
                         .ok()
                         .flatten()

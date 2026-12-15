@@ -124,6 +124,12 @@ pub enum Commands {
     /// are skipped. reruns can reimport other auth records removed earlier.
     MigrateToHaruspex,
 
+    /// back up and restore the databases, config and node identity key
+    Backup {
+        #[command(subcommand)]
+        action: plumbing::BackupAction,
+    },
+
     /// take coordinated offline SQLite backups for the account cutover.
     /// this does not migrate accounts or media.
     BackupAccountCutover,
@@ -299,6 +305,7 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
     let needs_init = !matches!(
         cli.command,
         Commands::Setup(_)
+            | Commands::Backup { .. }
             | Commands::BackupAccountCutover
             | Commands::RestoreAccountCutover { .. }
             | Commands::Config {
@@ -446,6 +453,11 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
         }
         Commands::MigrateToHaruspex => {
             plumbing::handle_migrate_to_haruspex(json_output).await?;
+        }
+        Commands::Backup { action } => {
+            // no config or database init: init takes a shared data lease that
+            // would block a restore, and a restore must precede any migration.
+            plumbing::handle_backup(action, cli.config.clone(), json_output).await?;
         }
         Commands::BackupAccountCutover => {
             let config = grimoire::config::find_config(cli.config.clone())?;

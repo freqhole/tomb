@@ -30,13 +30,12 @@ pub async fn list_pending_sessions(
         r#"
         SELECT DISTINCT ib.session_id,
                COALESCE(js.created_at, 0) AS "created_at!: i64",
-               CASE WHEN ? = 1 THEN ua.username ELSE NULL END AS "uploader_username?: String",
+               js.created_by         AS "uploader_id?: String",
                st.target_remote_id   AS "target_remote_id?: String",
                st.target_remote_name AS "target_remote_name?: String"
         FROM import_blobz ib
         LEFT JOIN job_sessionz js ON js.id = ib.session_id
         LEFT JOIN media_blobz mb ON mb.id = ib.media_blob_id
-        LEFT JOIN user_accountz ua ON ua.id = js.created_by
         LEFT JOIN import_session_send_targetz st ON st.session_id = ib.session_id
         -- only surface sessions that still have at least one live (non-deleted) video
         JOIN videoz v             ON v.media_blob_id = ib.media_blob_id AND v.deleted_at IS NULL
@@ -46,7 +45,6 @@ pub async fn list_pending_sessions(
         ORDER BY js.created_at DESC
         "#,
         is_admin_flag,
-        is_admin_flag,
         user_id,
         sid_filter,
         sid_filter
@@ -55,6 +53,20 @@ pub async fn list_pending_sessions(
     .await
     .map_err(GrimoireError::from)?;
 
+    // only admins see who uploaded a session
+    let uploaders = if is_admin {
+        crate::users::directory::usernames_for(
+            &pool,
+            sessions
+                .iter()
+                .filter_map(|s| s.uploader_id.clone())
+                .collect(),
+        )
+        .await?
+    } else {
+        Default::default()
+    };
+
     let mut result = Vec::with_capacity(sessions.len());
     for s in sessions {
         let groups =
@@ -62,7 +74,7 @@ pub async fn list_pending_sessions(
         result.push(PendingVideoReviewSession {
             session_id: s.session_id,
             created_at: s.created_at,
-            uploader_username: s.uploader_username,
+            uploader_username: s.uploader_id.and_then(|id| uploaders.get(&id).cloned()),
             groups,
             target_remote_id: s.target_remote_id,
             target_remote_name: s.target_remote_name,

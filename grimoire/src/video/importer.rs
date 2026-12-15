@@ -458,15 +458,11 @@ pub async fn import_video_file(
                 Ok(p) => p,
                 Err(_) => return,
             };
-            let username = sqlx::query_scalar!(
-                r#"SELECT username FROM user_accountz WHERE id = ?"#,
-                user_id
-            )
-            .fetch_optional(&pool)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "unknown".to_string());
+            let username = crate::users::directory::username_for(&pool, &user_id)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| "unknown".to_string());
             let _ = crate::music::analytics::feed_events::upsert_video_feed_event(
                 &video_id, &user_id, &username,
             )

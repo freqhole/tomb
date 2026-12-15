@@ -155,10 +155,7 @@ pub async fn get_user_listening_history(
              LIMIT 1) as "genre_name?",
             -- Get playlist name if applicable
             (SELECT p.title FROM playlistz p
-             WHERE p.id = mpe.playlist_id) as "playlist_name?",
-            -- Get username
-            (SELECT u.username FROM user_accountz u
-             WHERE u.id = mpe.user_id) as "username?"
+             WHERE p.id = mpe.playlist_id) as "playlist_name?"
         FROM play_eventz mpe
         JOIN songz s ON s.id = mpe.entity_id
         JOIN media_eventz me ON me.id = mpe.media_event_id
@@ -178,6 +175,12 @@ pub async fn get_user_listening_history(
             return GrimoireResponse::failure("Failed to get listening history", vec![e.into()])
         }
     };
+
+    // every row belongs to the requested user
+    let username = crate::users::directory::username_for(&pool, user_id)
+        .await
+        .ok()
+        .flatten();
 
     let items = rows
         .into_iter()
@@ -200,7 +203,7 @@ pub async fn get_user_listening_history(
                 playlist_id: row.playlist_id,
                 playlist_name: row.playlist_name,
                 user_id: Some(user_id.to_string()),
-                username: row.username,
+                username: username.clone(),
                 session_id: row.session_id,
                 created_at: row.created_at,
                 event_data,
@@ -361,8 +364,7 @@ pub async fn get_session_summary(session_id: &str) -> GrimoireResponse<SessionSu
             user_id,
             MIN(created_at) as "session_start?: i64",
             MAX(created_at) as "session_end?: i64",
-            COUNT(*) as "song_count?: i64",
-            (SELECT username FROM user_accountz WHERE id = mpe.user_id LIMIT 1) as "username?"
+            COUNT(*) as "song_count?: i64"
         FROM play_eventz mpe
         WHERE session_id = ?
         GROUP BY user_id
@@ -434,6 +436,14 @@ pub async fn get_session_summary(session_id: &str) -> GrimoireResponse<SessionSu
         })
         .collect();
 
+    let session_username = match &session_meta.user_id {
+        Some(user_id) => crate::users::directory::username_for(&pool, user_id)
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+
     let session_start = session_meta.session_start.unwrap_or(0);
     let session_end = session_meta.session_end.unwrap_or(0);
     let total_duration = if session_end > session_start {
@@ -447,7 +457,7 @@ pub async fn get_session_summary(session_id: &str) -> GrimoireResponse<SessionSu
         SessionSummary {
             session_id: session_id.to_string(),
             user_id: session_meta.user_id,
-            username: session_meta.username,
+            username: session_username,
             songs,
             total_duration,
             session_start,

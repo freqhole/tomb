@@ -936,7 +936,12 @@ impl UserRepository {
         .execute(&mut *tx)
         .await?;
 
-        // finally drop the user; ON DELETE CASCADE handles the rest
+        // these tables no longer have a foreign key to the account, so nothing
+        // cascades. boxed: a large future here would grow every admin dispatch
+        // caller's stack in debug builds.
+        Box::pin(delete_account_owned_rows(&mut tx, user_id)).await?;
+
+        // finally drop the account itself
         sqlx::query!("DELETE FROM user_accountz WHERE id = ?", user_id)
             .execute(&mut *tx)
             .await?;
@@ -1276,6 +1281,30 @@ impl Default for UserRepository {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// remove the rows that used to cascade from the account. playback sessions go
+/// last because feed events reference them (and cascade from them).
+async fn delete_account_owned_rows(
+    tx: &mut sqlx::SqliteConnection,
+    user_id: &str,
+) -> sqlx::Result<()> {
+    sqlx::query!("DELETE FROM user_favoritez WHERE user_id = ?", user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!("DELETE FROM user_ratingz WHERE user_id = ?", user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!("DELETE FROM listen_sessionz WHERE user_id = ?", user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!("DELETE FROM playback_progressz WHERE user_id = ?", user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query!("DELETE FROM playback_sessionz WHERE user_id = ?", user_id)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
 }
 
 #[cfg(all(test, feature = "webauthn"))]

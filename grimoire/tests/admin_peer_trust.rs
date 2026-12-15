@@ -6,8 +6,25 @@ use haruspex::identity::{DeviceManagementStore, IdentityStore};
 use haruspex::invite::InviteStore;
 use serde_json::json;
 
-#[tokio::test]
-async fn peer_trust_never_links_by_name_or_targets_root() {
+// debug-build futures in this scenario are large, and the default 2 MiB test
+// thread stack is marginal for them. run on a thread with room to spare.
+#[test]
+fn peer_trust_never_links_by_name_or_targets_root() {
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(peer_trust_scenario())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+async fn peer_trust_scenario() {
     let temp = tempfile::tempdir().expect("create isolated data directory");
     let config = format!(
         r#"data_dir = "{}"

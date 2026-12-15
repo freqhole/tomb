@@ -239,6 +239,24 @@ pub enum GrimoireError {
 
     #[error("blob {blob_id} is not a rendition (type: {blob_type})")]
     NotARendition { blob_id: String, blob_type: String },
+
+    #[error(
+        "migration {version} was changed after it was applied to this database; \
+         refusing to start. restore a backup from before the change or see \
+         cli/tests/README.md (fixing \"migration N was previously applied but has been modified\")"
+    )]
+    MigrationChecksumMismatch { version: i64 },
+
+    #[error(
+        "migration rolled back: it left {count} new foreign key violation(s), for example {sample}"
+    )]
+    MigrationForeignKeyViolations { count: usize, sample: String },
+
+    #[error("backup failed: {message}")]
+    BackupFailed { message: String },
+
+    #[error("restore refused: {message}")]
+    RestoreRefused { message: String },
 }
 
 /// result type alias for grimoire operations
@@ -328,6 +346,10 @@ impl GrimoireError {
             GrimoireError::BadRequest { .. } => false,
             GrimoireError::RouteNotFound { .. } => false,
             GrimoireError::NotARendition { .. } => false,
+            GrimoireError::MigrationChecksumMismatch { .. } => false,
+            GrimoireError::MigrationForeignKeyViolations { .. } => false,
+            GrimoireError::BackupFailed { .. } => false,
+            GrimoireError::RestoreRefused { .. } => false,
         }
     }
 

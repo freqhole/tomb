@@ -4,6 +4,7 @@
 //! user authentication, authorization, and account management, plus
 //! domain-agnostic favorites/ratings (see the `favoritez` submodule).
 
+pub mod directory;
 pub mod favoritez;
 pub mod models;
 pub mod repository;

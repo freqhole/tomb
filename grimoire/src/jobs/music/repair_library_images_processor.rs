@@ -331,8 +331,7 @@ async fn enqueue_next_batch(
 
 async fn resolve_username(user_id: &str) -> Option<String> {
     let pool = database::connect().await.ok()?;
-    sqlx::query_scalar!("SELECT username FROM user_accountz WHERE id = ?", user_id)
-        .fetch_optional(&pool)
+    crate::users::directory::username_for(&pool, user_id)
         .await
         .ok()
         .flatten()

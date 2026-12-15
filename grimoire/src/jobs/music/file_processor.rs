@@ -670,13 +670,11 @@ pub async fn process_file_job(job: &Job) -> Result<Option<Value>, JobError> {
                     Ok(p) => p,
                     Err(_) => return,
                 };
-                let username =
-                    sqlx::query_scalar!(r#"SELECT username FROM user_accountz WHERE id = ?"#, uid)
-                        .fetch_optional(&pool)
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or_else(|| "unknown".to_string());
+                let username = crate::users::directory::username_for(&pool, &uid)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "unknown".to_string());
 
                 let _ = upsert_album_feed_event(&aid, &uid, &username, 1).await;
             });

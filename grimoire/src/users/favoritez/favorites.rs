@@ -129,10 +129,7 @@ impl FavoritesService {
             }
 
             // create feed event
-            if let Ok(Some(username)) =
-                sqlx::query_scalar!("SELECT username FROM user_accountz WHERE id = ?", user_id)
-                    .fetch_optional(&pool)
-                    .await
+            if let Ok(Some(username)) = crate::users::directory::username_for(&pool, user_id).await
             {
                 let _ = create_favorite_feed_event(
                     &target_type,
