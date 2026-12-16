@@ -454,11 +454,7 @@ pub async fn import_video_file(
     if let Some(user_id) = created_by.clone() {
         let video_id = video.id.clone();
         tokio::spawn(async move {
-            let pool = match crate::database::connect().await {
-                Ok(p) => p,
-                Err(_) => return,
-            };
-            let username = crate::users::directory::username_for(&pool, &user_id)
+            let username = crate::users::directory::username_for(&user_id)
                 .await
                 .ok()
                 .flatten()

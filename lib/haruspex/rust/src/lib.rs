@@ -24,6 +24,7 @@
 // the macro itself, not a real issue in any of this crate's traits.
 #![allow(clippy::double_must_use)]
 
+pub mod account;
 pub mod acl;
 pub mod challenge;
 pub mod credential;

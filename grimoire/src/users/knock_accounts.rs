@@ -1,4 +1,4 @@
-//! temporary account adapter for shared knock acceptance.
+//! account adapter for shared knock acceptance.
 
 use async_trait::async_trait;
 use haruspex::acl::Role;
@@ -7,8 +7,8 @@ use haruspex::identity::Identity;
 use haruspex::identity::IdentityStore;
 use haruspex::knock::{AccountKnockAccounts, PolicyError};
 
-use super::haruspex_bridge;
 use crate::response::GrimoireResponse;
+use crate::users::accounts::identity_id_for_user;
 use crate::users::repository::UserRepository;
 use crate::users::{CreateUserRequest, User, UserRole, UserService};
 
@@ -78,9 +78,8 @@ impl AccountKnockAccounts for GrimoireKnockAccounts {
             .await
             .map_err(|error| PolicyError::new(format!("database error: {error}")))?;
         let identities = SqliteIdentityStore::new(pool);
-        let identity_id = haruspex_bridge::checked_identity_id_for_user(&identities, &user.id)
-            .await
-            .map_err(|error| PolicyError::new(format!("failed to check identity: {error}")))?;
+        let identity_id = identity_id_for_user(&user.id)
+            .ok_or_else(|| PolicyError::new("account id is not an identity id"))?;
         identities
             .get_identity(identity_id)
             .await

@@ -144,12 +144,6 @@ enabled = true
         )
         .await
         .unwrap();
-    sqlx::query("INSERT INTO user_peer_nodez (user_id, node_id, deleted_at) VALUES (?, ?, NULL)")
-        .bind(&admin.id)
-        .bind(&node_id)
-        .execute(&legacy_pool)
-        .await
-        .unwrap();
     sqlx::query(
         "INSERT INTO library_sourcez (id, volume_key, relative_path, last_known_path)
          VALUES ('source', 'volume', '', '/test')",
@@ -204,13 +198,6 @@ enabled = true
     .unwrap();
     pending_send.write_all(&pending).await.unwrap();
     assert!(service.delete_user(&admin.id, &root).await.success);
-    let legacy_deleted_at: Option<i64> =
-        sqlx::query_scalar("SELECT deleted_at FROM user_peer_nodez WHERE node_id = ?")
-            .bind(&node_id)
-            .fetch_one(&legacy_pool)
-            .await
-            .unwrap();
-    assert_eq!(legacy_deleted_at, None);
     pending_send.finish().unwrap();
     let bytes = tokio::time::timeout(
         Duration::from_secs(10),
@@ -238,21 +225,7 @@ enabled = true
         }
     ));
 
-    let deleted_at = service.get_user(&admin.id).await.data.unwrap().deleted_at;
-    sqlx::query("UPDATE user_peer_nodez SET deleted_at = ? WHERE node_id = ?")
-        .bind(deleted_at)
-        .bind(&node_id)
-        .execute(&legacy_pool)
-        .await
-        .unwrap();
     assert!(service.restore_user(&admin.id, &root).await.success);
-    let legacy_deleted_at: Option<i64> =
-        sqlx::query_scalar("SELECT deleted_at FROM user_peer_nodez WHERE node_id = ?")
-            .bind(&node_id)
-            .fetch_one(&legacy_pool)
-            .await
-            .unwrap();
-    assert_eq!(legacy_deleted_at, deleted_at);
     assert_response(request(&conn, 4).await, 4, true);
     let (_events_send, mut events, initial) = subscribe(&events_conn, 12).await;
     assert!(matches!(

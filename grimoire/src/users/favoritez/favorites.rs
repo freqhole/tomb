@@ -129,8 +129,7 @@ impl FavoritesService {
             }
 
             // create feed event
-            if let Ok(Some(username)) = crate::users::directory::username_for(&pool, user_id).await
-            {
+            if let Ok(Some(username)) = crate::users::directory::username_for(user_id).await {
                 let _ = create_favorite_feed_event(
                     &target_type,
                     &request.target_id,

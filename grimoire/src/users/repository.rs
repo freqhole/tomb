@@ -1,12 +1,18 @@
 //! User repository for database operations
 //!
-//! This module handles all database interactions for the user system,
-//! including users, invite codes, favorites, ratings, and sessions.
+//! accounts, roles, api keys, devices, credentials and invites all live in
+//! haruspex; this module adapts them to grimoire's user types. only the rows
+//! that other grimoire tables keep about a user (favorites, play history and
+//! so on) are cleaned up here.
 
-use crate::cutover::haruspex::haruspex_bridge;
 use crate::database;
+use crate::users::accounts::{
+    account_store, from_haruspex_role, identity_id_for_user, to_haruspex_role, user_from_account,
+    user_id_for_identity, ACCOUNT_GRANTED_BY,
+};
 use crate::users::models::*;
-use haruspex::acl::Role as HaruspexRole;
+use haruspex::account::{Account, AccountQuery, AccountStore};
+use haruspex::error::StoreError;
 use haruspex::identity::DeviceManagementStore;
 use haruspex::identity::IdentityStore;
 use haruspex::invite::InviteCode as HaruspexInviteCode;
@@ -15,36 +21,6 @@ use haruspex::invite::InviteManagementStore;
 use haruspex::invite::InviteStore;
 use time::OffsetDateTime;
 use uuid::Uuid;
-
-/// Database row struct for user_accountz table
-#[derive(Debug)]
-struct UserRow {
-    id: String,
-    username: String,
-    role: String,
-    api_key: Option<String>,
-    created_at: i64,
-    updated_at: i64,
-    deleted_at: Option<i64>,
-    haruspex_user_id: Option<String>,
-    metadata: Option<String>,
-}
-
-impl From<UserRow> for User {
-    fn from(row: UserRow) -> Self {
-        User {
-            id: row.id,
-            username: row.username,
-            role: UserRole::from(row.role),
-            api_key: row.api_key,
-            created_at: row.created_at,
-            updated_at: row.updated_at,
-            deleted_at: row.deleted_at,
-            haruspex_user_id: row.haruspex_user_id,
-            metadata: row.metadata,
-        }
-    }
-}
 
 /// open haruspex's identity store, the same way every other haruspex-
 /// backed store in this crate reports a connection failure.
@@ -76,24 +52,6 @@ async fn invite_store() -> AuthResult<haruspex::invite::sqlite::SqliteInviteStor
     Ok(haruspex::invite::sqlite::SqliteInviteStore::new(pool))
 }
 
-fn to_haruspex_role(role: UserRole) -> HaruspexRole {
-    match role {
-        UserRole::Root => HaruspexRole::Root,
-        UserRole::Admin => HaruspexRole::Admin,
-        UserRole::Member => HaruspexRole::Member,
-        UserRole::Viewer => HaruspexRole::Viewer,
-    }
-}
-
-fn from_haruspex_role(role: HaruspexRole) -> UserRole {
-    match role {
-        HaruspexRole::Root => UserRole::Root,
-        HaruspexRole::Admin => UserRole::Admin,
-        HaruspexRole::Member => UserRole::Member,
-        HaruspexRole::Viewer => UserRole::Viewer,
-    }
-}
-
 fn to_haruspex_invite_type(code_type: InviteCodeType) -> HaruspexInviteCodeType {
     match code_type {
         InviteCodeType::Invite => HaruspexInviteCodeType::Invite,
@@ -108,40 +66,41 @@ fn from_haruspex_invite_type(code_type: HaruspexInviteCodeType) -> InviteCodeTyp
     }
 }
 
-/// translate a haruspex invite code back to grimoire's wire shape,
-/// resolving `used_by`/`link_for_user_id` (haruspex identity ids) back to
-/// grimoire user ids via `haruspex_bridge`.
-async fn to_grimoire_invite_code(
-    identities: &dyn IdentityStore,
-    invite: HaruspexInviteCode,
-) -> AuthResult<InviteCode> {
-    let used_by_id = match invite.used_by {
-        Some(identity_id) => {
-            haruspex_bridge::grimoire_user_id_for_identity(identities, identity_id).await?
-        }
-        None => None,
-    };
-    let link_for_user_id = match invite.link_for_user_id {
-        Some(identity_id) => {
-            haruspex_bridge::grimoire_user_id_for_identity(identities, identity_id).await?
-        }
-        None => None,
-    };
-
-    Ok(InviteCode {
+/// translate a haruspex invite code back to grimoire's wire shape.
+/// `used_by` and `link_for_user_id` are identity ids, which are also user ids.
+fn to_grimoire_invite_code(invite: HaruspexInviteCode) -> InviteCode {
+    InviteCode {
         id: invite.id.to_string(),
         code: invite.code,
         created_at: invite.created_at,
         used_at: invite.used_at,
-        used_by_id,
+        used_by_id: invite.used_by.map(user_id_for_identity),
         is_active: invite.is_active,
         code_type: from_haruspex_invite_type(invite.code_type),
-        link_for_user_id,
+        link_for_user_id: invite.link_for_user_id.map(user_id_for_identity),
         link_expires_at: invite.link_expires_at,
         grants_role: from_haruspex_role(invite.grants_role),
         max_uses: invite.max_uses,
         use_count: invite.use_count,
-    })
+    }
+}
+
+/// the identity id for a user id; a value that is not an id can only be a
+/// user that does not exist.
+fn require_identity_id(user_id: &str) -> AuthResult<Uuid> {
+    identity_id_for_user(user_id).ok_or(AuthError::UserNotFound)
+}
+
+/// an account's own `NotFound` means the user does not exist; a conflict
+/// means the username is taken.
+fn account_error(error: StoreError, username: &str) -> AuthError {
+    match error {
+        StoreError::NotFound => AuthError::UserNotFound,
+        StoreError::Conflict(_) => AuthError::UserAlreadyExists {
+            username: username.to_string(),
+        },
+        error => error.into(),
+    }
 }
 
 /// Repository for user-related database operations
@@ -155,141 +114,54 @@ impl UserRepository {
 
     /// Create a new user account
     pub async fn create_user(&self, request: &CreateUserRequest) -> AuthResult<User> {
-        let pool = database::connect().await?;
-
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let role = request.role.unwrap_or_default().to_string();
-
-        let row = sqlx::query_as!(
-            UserRow,
-            r#"
-            INSERT INTO user_accountz (username, role, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4)
-            RETURNING id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            "#,
-            request.username,
-            role,
-            now,
-            now
-        )
-        .fetch_one(&pool)
-        .await?;
-
-        Ok(User::from(row))
-    }
-
-    /// retry-safe account creation for a server-reserved registration ID.
-    #[cfg(feature = "webauthn")]
-    pub async fn create_registration_user(
-        &self,
-        user_id: &str,
-        username: &str,
-        role: UserRole,
-        now: i64,
-    ) -> AuthResult<User> {
-        let pool = database::connect().await?;
-        Self::create_registration_user_in(&pool, user_id, username, role, now).await
+        let account = Account {
+            id: Uuid::new_v4(),
+            username: request.username.clone(),
+            role: to_haruspex_role(request.role.unwrap_or_default()),
+            created_at: OffsetDateTime::now_utc().unix_timestamp(),
+            deleted_at: None,
+            metadata: None,
+        };
+        let account = account_store()
+            .await?
+            .create(account, ACCOUNT_GRANTED_BY)
+            .await
+            .map_err(|error| account_error(error, &request.username))?;
+        Ok(user_from_account(account))
     }
 
     /// Find a user by ID
     pub async fn find_user_by_id(&self, user_id: &str) -> AuthResult<Option<User>> {
-        let pool = database::connect().await?;
-
-        let user = sqlx::query_as!(
-            UserRow,
-            r#"
-            SELECT id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            FROM user_accountz
-            WHERE id = ?1
-            "#,
-            user_id
-        )
-        .fetch_optional(&pool)
-        .await?;
-
-        Ok(user.map(User::from))
+        let Some(identity_id) = identity_id_for_user(user_id) else {
+            return Ok(None);
+        };
+        Ok(account_store()
+            .await?
+            .get(identity_id)
+            .await?
+            .map(user_from_account))
     }
 
     pub async fn find_active_user_by_id(&self, user_id: &str) -> AuthResult<Option<User>> {
-        let Some(user) = self
+        Ok(self
             .find_user_by_id(user_id)
             .await?
-            .filter(|user| user.deleted_at.is_none())
-        else {
-            return Ok(None);
-        };
-        let identities = identity_store().await?;
-        if haruspex_bridge::checked_identity_for_user(&identities, user_id)
-            .await?
-            .is_some_and(|identity| identity.deleted_at.is_some())
-        {
-            return Ok(None);
-        }
-        Ok(Some(user))
-    }
-
-    #[cfg(feature = "webauthn")]
-    async fn create_registration_user_in(
-        pool: &sqlx::SqlitePool,
-        user_id: &str,
-        username: &str,
-        role: UserRole,
-        now: i64,
-    ) -> AuthResult<User> {
-        let role = role.to_string();
-        let row = sqlx::query_as!(
-            UserRow,
-            r#"
-            INSERT INTO user_accountz (id, username, role, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?4)
-            ON CONFLICT(id) DO UPDATE SET id = user_accountz.id
-            RETURNING id as "id!", username as "username!", role as "role!", api_key,
-                      created_at as "created_at!", updated_at as "updated_at!",
-                      deleted_at, haruspex_user_id, metadata
-            "#,
-            user_id,
-            username,
-            role,
-            now,
-        )
-        .fetch_one(pool)
-        .await
-        .map_err(|error| match error {
-            sqlx::Error::Database(ref database) if database.is_unique_violation() => {
-                AuthError::UserAlreadyExists {
-                    username: username.to_string(),
-                }
-            }
-            error => AuthError::from(error),
-        })?;
-        Ok(row.into())
+            .filter(|user| user.deleted_at.is_none()))
     }
 
     /// Find a user by username
     pub async fn find_user_by_username(&self, username: &str) -> AuthResult<Option<User>> {
-        let pool = database::connect().await?;
-
-        let user = sqlx::query_as!(
-            UserRow,
-            r#"
-            SELECT id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            FROM user_accountz
-            WHERE username = ?1
-            "#,
-            username
-        )
-        .fetch_optional(&pool)
-        .await?;
-
-        Ok(user.map(User::from))
+        Ok(account_store()
+            .await?
+            .find_by_username(username)
+            .await?
+            .map(user_from_account))
     }
 
     /// Find a user by API key
     ///
     /// api keys live in haruspex's own `api_keyz` table
-    /// (`identity::api_key::validate_api_key`), keyed by identity id rather
-    /// than grimoire's user id - resolved back to a grimoire user through
-    /// `haruspex_bridge`, same as every other identity-keyed lookup here.
+    /// (`identity::api_key::validate_api_key`), keyed by identity id.
     pub async fn find_user_by_api_key(&self, api_key: &str) -> AuthResult<Option<User>> {
         let identities = identity_store().await?;
         let identity =
@@ -297,38 +169,23 @@ impl UserRepository {
                 Some(identity) => identity,
                 None => return Ok(None),
             };
-        let user_id = match haruspex_bridge::checked_grimoire_user_id_from_identity(&identity)? {
-            Some(id) => id,
-            None => return Ok(None),
-        };
 
-        match self.find_user_by_id(user_id).await? {
-            Some(user) if user.deleted_at.is_none() => Ok(Some(User {
+        Ok(self
+            .find_active_user_by_id(&user_id_for_identity(identity.id))
+            .await?
+            .map(|user| User {
                 api_key: Some(api_key.to_string()),
                 ..user
-            })),
-            _ => Ok(None),
-        }
+            }))
     }
 
     /// Find the first root user (oldest by created_at)
     pub async fn find_first_root_user(&self) -> AuthResult<Option<User>> {
-        let pool = database::connect().await?;
-
-        let user = sqlx::query_as!(
-            UserRow,
-            r#"
-            SELECT id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            FROM user_accountz
-            WHERE role = 'root' AND deleted_at IS NULL
-            ORDER BY created_at ASC
-            LIMIT 1
-            "#,
-        )
-        .fetch_optional(&pool)
-        .await?;
-
-        Ok(user.map(User::from))
+        Ok(account_store()
+            .await?
+            .first_root()
+            .await?
+            .map(user_from_account))
     }
 
     /// Update a user account
@@ -337,41 +194,24 @@ impl UserRepository {
         user_id: &str,
         request: &UpdateUserRequest,
     ) -> AuthResult<User> {
-        let pool = database::connect().await?;
-
+        let user = self
+            .find_user_by_id(user_id)
+            .await?
+            .ok_or(AuthError::UserNotFound)?;
+        let Some(role) = request.role else {
+            return Ok(user);
+        };
         let now = OffsetDateTime::now_utc().unix_timestamp();
-
-        // Update role if provided
-        if let Some(role) = &request.role {
-            let role_string = role.to_string();
-            sqlx::query!(
-                r#"
-                UPDATE user_accountz
-                SET role = ?1, updated_at = ?2
-                WHERE id = ?3
-                "#,
-                role_string,
+        account_store()
+            .await?
+            .set_role(
+                require_identity_id(user_id)?,
+                to_haruspex_role(role),
+                ACCOUNT_GRANTED_BY,
                 now,
-                user_id
             )
-            .execute(&pool)
-            .await?;
-        } else {
-            // Just update the timestamp
-            sqlx::query!(
-                r#"
-                UPDATE user_accountz
-                SET updated_at = ?1
-                WHERE id = ?2
-                "#,
-                now,
-                user_id
-            )
-            .execute(&pool)
-            .await?;
-        }
-
-        // Return the updated user
+            .await
+            .map_err(|error| account_error(error, &user.username))?;
         self.find_user_by_id(user_id)
             .await?
             .ok_or(AuthError::UserNotFound)
@@ -379,52 +219,29 @@ impl UserRepository {
 
     /// update a user's username
     pub async fn update_username(&self, user_id: &str, username: &str) -> AuthResult<User> {
-        let pool = database::connect().await?;
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        sqlx::query!(
-            r#"
-            UPDATE user_accountz
-            SET username = ?1, updated_at = ?2
-            WHERE id = ?3
-            "#,
-            username,
-            now,
-            user_id
-        )
-        .execute(&pool)
-        .await?;
-        self.find_user_by_id(user_id)
+        let account = account_store()
             .await?
-            .ok_or(AuthError::UserNotFound)
+            .rename(require_identity_id(user_id)?, username)
+            .await
+            .map_err(|error| account_error(error, username))?;
+        Ok(user_from_account(account))
     }
 
     async fn prepare_api_key_user(
         &self,
         user_id: &str,
-    ) -> AuthResult<(
-        User,
-        haruspex::identity::sqlite::SqliteIdentityStore,
-        Uuid,
-        i64,
-    )> {
+    ) -> AuthResult<(User, haruspex::identity::sqlite::SqliteIdentityStore, Uuid)> {
         let user = self
-            .find_user_by_id(user_id)
+            .find_active_user_by_id(user_id)
             .await?
             .ok_or(AuthError::UserNotFound)?;
-
-        let identities = identity_store().await?;
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let identity_id =
-            haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
-                .await?;
-        Ok((user, identities, identity_id, now))
+        Ok((user, identity_store().await?, require_identity_id(user_id)?))
     }
 
     /// issue a new key, replacing any existing key.
     pub async fn generate_api_key(&self, user_id: &str) -> AuthResult<User> {
-        let (user, identities, identity_id, now) = self.prepare_api_key_user(user_id).await?;
+        let (user, identities, identity_id) = self.prepare_api_key_user(user_id).await?;
         let key = haruspex::identity::api_key::issue_api_key(&identities, identity_id).await?;
-        self.update_api_key_timestamp(user_id, now).await?;
         Ok(User {
             api_key: Some(key),
             ..user
@@ -433,53 +250,27 @@ impl UserRepository {
 
     /// revoke a key without returning it.
     pub async fn revoke_api_key(&self, user_id: &str) -> AuthResult<User> {
-        let (user, identities, identity_id, now) = self.prepare_api_key_user(user_id).await?;
+        let (user, identities, identity_id) = self.prepare_api_key_user(user_id).await?;
         haruspex::identity::api_key::revoke_api_key(&identities, identity_id).await?;
-        self.update_api_key_timestamp(user_id, now).await?;
         Ok(User {
             api_key: None,
             ..user
         })
     }
 
-    /// check the current store without creating or changing an identity.
+    /// whether an active account currently has a key issued.
     pub async fn has_api_key(&self, user_id: &str) -> AuthResult<bool> {
-        let identities = identity_store().await?;
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(user_id);
-        let Some(identity) = identities.get_identity(identity_id).await? else {
+        let Some(user) = self.find_active_user_by_id(user_id).await? else {
             return Ok(false);
         };
-        if !haruspex_bridge::identity_maps_to_user(&identity, user_id) {
-            return Err(haruspex::error::StoreError::Conflict(
-                "identity does not have the expected account mapping".to_string(),
-            )
-            .into());
-        }
-        if identity.deleted_at.is_some() {
-            return Ok(false);
-        }
-        Ok(identities.has_api_key(identity_id).await?)
-    }
-
-    async fn update_api_key_timestamp(&self, user_id: &str, now: i64) -> AuthResult<()> {
-        let pool = database::connect().await?;
-        sqlx::query!(
-            "UPDATE user_accountz SET updated_at = ?1 WHERE id = ?2",
-            now,
-            user_id
-        )
-        .execute(&pool)
-        .await?;
-        Ok(())
+        let identity_id = require_identity_id(&user.id)?;
+        Ok(identity_store().await?.has_api_key(identity_id).await?)
     }
 
     /// issue an api key only when the identity does not already have one.
     pub async fn ensure_api_key(&self, user: User) -> AuthResult<(User, bool)> {
         let identities = identity_store().await?;
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let identity_id =
-            haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
-                .await?;
+        let identity_id = require_identity_id(&user.id)?;
         let Some(key) =
             haruspex::identity::api_key::ensure_api_key(&identities, identity_id).await?
         else {
@@ -491,7 +282,6 @@ impl UserRepository {
                 false,
             ));
         };
-        self.update_api_key_timestamp(&user.id, now).await?;
         Ok((
             User {
                 api_key: Some(key),
@@ -501,74 +291,31 @@ impl UserRepository {
         ))
     }
 
-    /// Soft delete a user account.
-    ///
-    /// the associated identity is disabled without changing its devices.
-    /// the two database writes are not atomic.
+    /// Soft delete a user account. its devices, credentials and api key stop
+    /// working while it is deleted and work again when it is restored.
     pub async fn delete_user(&self, user_id: &str) -> AuthResult<()> {
-        let identities = identity_store().await?;
-        let pool = database::connect().await?;
-
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let identity = haruspex_bridge::checked_identity_for_user(&identities, user_id).await?;
-
-        let deleted_at = sqlx::query_scalar!(
-            r#"
-            UPDATE user_accountz
-            SET deleted_at = COALESCE(deleted_at, ?1), updated_at = ?1
-            WHERE id = ?2
-            RETURNING deleted_at
-            "#,
-            now,
-            user_id
-        )
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(AuthError::UserNotFound)?;
-
-        if let Some(identity) = identity {
-            haruspex::identity::lifecycle::set_deleted_at(&identities, &identity, Some(deleted_at))
-                .await?;
-        }
-        tx.commit().await?;
-
+        account_store()
+            .await?
+            .set_deleted_at(require_identity_id(user_id)?, Some(now))
+            .await
+            .map_err(|error| account_error(error, ""))?;
         Ok(())
     }
 
     /// List users with pagination and filtering
     pub async fn list_users(&self, params: &UserQueryParams) -> AuthResult<Vec<User>> {
-        let pool = database::connect().await?;
-
-        // Use static query with SQL NULL handling for optional filters
-        let username_pattern = params.username.as_ref().map(|u| format!("%{}%", u));
-        let role_str = params.role.as_ref().map(|r| r.to_string());
-        let include_deleted = params.include_deleted.unwrap_or(false);
-
-        let rows = sqlx::query_as!(
-            UserRow,
-            r#"
-            SELECT id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            FROM user_accountz
-            WHERE (?1 IS NULL OR username LIKE ?1)
-              AND (?2 IS NULL OR role = ?2)
-              AND (?3 = 1 OR deleted_at IS NULL)
-            ORDER BY created_at DESC
-            LIMIT COALESCE(?4, -1)
-            OFFSET COALESCE(?5, 0)
-            "#,
-            username_pattern,
-            role_str,
-            include_deleted,
-            params.limit,
-            params.offset
-        )
-        .fetch_all(&pool)
-        .await?;
-
-        let users: Vec<User> = rows.into_iter().map(|row| row.into()).collect();
-
-        Ok(users)
+        let accounts = account_store()
+            .await?
+            .list(&AccountQuery {
+                username_contains: params.username.clone(),
+                role: params.role.map(to_haruspex_role),
+                include_deleted: params.include_deleted.unwrap_or(false),
+                limit: params.limit,
+                offset: params.offset,
+            })
+            .await?;
+        Ok(accounts.into_iter().map(user_from_account).collect())
     }
 
     /// Create an invite code
@@ -582,7 +329,6 @@ impl UserRepository {
         request: &CreateInviteCodeRequest,
     ) -> AuthResult<InviteCode> {
         let store = invite_store().await?;
-        let identities = identity_store().await?;
 
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let code_type = request.code_type.unwrap_or_default();
@@ -591,24 +337,12 @@ impl UserRepository {
             .map(|hours| now + (hours as i64 * 3600));
         let grants_role = request.grants_role.unwrap_or(UserRole::Member);
 
-        // account-link codes reference an existing identity via a real FK
-        // (`invite_codez.link_for_user_id REFERENCES identityz(id)`) - make
-        // sure that identity exists before the insert.
         let link_for_user_id = match &request.link_for_user_id {
             Some(user_id) => {
-                let user = self
-                    .find_user_by_id(user_id)
+                self.find_active_user_by_id(user_id)
                     .await?
                     .ok_or(AuthError::UserNotFound)?;
-                Some(
-                    haruspex_bridge::ensure_identity_for_user(
-                        &identities,
-                        &user.id,
-                        &user.username,
-                        now,
-                    )
-                    .await?,
-                )
+                Some(require_identity_id(user_id)?)
             }
             None => None,
         };
@@ -630,35 +364,28 @@ impl UserRepository {
             })
             .await?;
 
-        to_grimoire_invite_code(&identities, created).await
+        Ok(to_grimoire_invite_code(created))
     }
 
     /// Find an invite code by code string
     pub async fn find_invite_code(&self, code: &str) -> AuthResult<Option<InviteCode>> {
-        let store = invite_store().await?;
-        let identities = identity_store().await?;
-
-        match store.find_by_code(code).await? {
-            Some(invite) => Ok(Some(to_grimoire_invite_code(&identities, invite).await?)),
-            None => Ok(None),
-        }
+        Ok(invite_store()
+            .await?
+            .find_by_code(code)
+            .await?
+            .map(to_grimoire_invite_code))
     }
 
     /// Mark an invite code as used
     pub async fn use_invite_code(&self, code: &str, used_by_id: &str) -> AuthResult<()> {
-        let store = invite_store().await?;
-        let identities = identity_store().await?;
-
-        let user = self
-            .find_user_by_id(used_by_id)
+        self.find_active_user_by_id(used_by_id)
             .await?
             .ok_or(AuthError::UserNotFound)?;
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        let identity_id =
-            haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
-                .await?;
-
-        store.redeem(code, identity_id, now).await?;
+        invite_store()
+            .await?
+            .redeem(code, require_identity_id(used_by_id)?, now)
+            .await?;
         Ok(())
     }
 
@@ -669,7 +396,6 @@ impl UserRepository {
         node_id: Option<&str>,
     ) -> AuthResult<()> {
         let store = invite_store().await?;
-        let identities = identity_store().await?;
         let invite = store
             .find_by_code(code)
             .await?
@@ -678,11 +404,7 @@ impl UserRepository {
             .link_for_user_id
             .filter(|_| invite.is_account_link())
             .ok_or(AuthError::InvalidInviteCode)?;
-        if haruspex_bridge::grimoire_user_id_for_identity(&identities, identity_id)
-            .await?
-            .as_deref()
-            != Some(user_id)
-        {
+        if identity_id_for_user(user_id) != Some(identity_id) {
             return Err(AuthError::InvalidInviteCode);
         }
         let now = OffsetDateTime::now_utc().unix_timestamp();
@@ -712,20 +434,13 @@ impl UserRepository {
 
     /// List invite codes with filtering
     pub async fn list_invite_codes(&self, active_only: bool) -> AuthResult<Vec<InviteCode>> {
-        let identities = identity_store().await?;
-
-        let haruspex_invites = if active_only {
-            invite_store().await?.list_active().await?
+        let store = invite_store().await?;
+        let invites = if active_only {
+            store.list_active().await?
         } else {
-            invite_store().await?.list_all().await?
+            store.list_all().await?
         };
-
-        let mut invite_codes = Vec::with_capacity(haruspex_invites.len());
-        for invite in haruspex_invites {
-            invite_codes.push(to_grimoire_invite_code(&identities, invite).await?);
-        }
-
-        Ok(invite_codes)
+        Ok(invites.into_iter().map(to_grimoire_invite_code).collect())
     }
 
     /// Deactivate an invite code
@@ -738,7 +453,6 @@ impl UserRepository {
     /// used for self-service revocation - only deactivates if link_for_user_id matches.
     pub async fn deactivate_own_invite_code(&self, code: &str, user_id: &str) -> AuthResult<bool> {
         let store = invite_store().await?;
-        let identities = identity_store().await?;
 
         let invite = match store.find_by_code(code).await? {
             Some(invite) => invite,
@@ -748,33 +462,22 @@ impl UserRepository {
             return Ok(false);
         }
         let identity_id = match invite.link_for_user_id {
-            Some(identity_id) => {
-                if haruspex_bridge::grimoire_user_id_for_identity(&identities, identity_id)
-                    .await?
-                    .as_deref()
-                    != Some(user_id)
-                {
-                    return Ok(false);
-                }
-                identity_id
-            }
-            None => return Ok(false),
+            Some(identity_id) if identity_id_for_user(user_id) == Some(identity_id) => identity_id,
+            _ => return Ok(false),
         };
         Ok(store.deactivate_for_identity(code, identity_id).await?)
     }
 
     /// List active account-link codes belonging to a specific user.
     pub async fn list_own_invite_codes(&self, user_id: &str) -> AuthResult<Vec<InviteCode>> {
-        let store = invite_store().await?;
-        let identities = identity_store().await?;
-        let target_identity =
-            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
-
-        let mut own_codes = Vec::new();
-        for invite in store.list_account_links(target_identity).await? {
-            own_codes.push(to_grimoire_invite_code(&identities, invite).await?);
-        }
-        Ok(own_codes)
+        let target_identity = require_identity_id(user_id)?;
+        Ok(invite_store()
+            .await?
+            .list_account_links(target_identity)
+            .await?
+            .into_iter()
+            .map(to_grimoire_invite_code)
+            .collect())
     }
 
     /// Deactivate all active invite codes that haven't been used
@@ -800,21 +503,10 @@ impl UserRepository {
         &self,
         haruspex_user_id: &str,
     ) -> AuthResult<Option<User>> {
-        let pool = database::connect().await?;
-
-        let user = sqlx::query_as!(
-            UserRow,
-            r#"
-            SELECT id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            FROM user_accountz
-            WHERE haruspex_user_id = ?1 AND deleted_at IS NULL
-            "#,
-            haruspex_user_id
-        )
-        .fetch_optional(&pool)
-        .await?;
-
-        Ok(user.map(User::from))
+        Ok(self
+            .find_user_by_haruspex_id_include_deleted(haruspex_user_id)
+            .await?
+            .filter(|user| user.deleted_at.is_none()))
     }
 
     /// Find a user by haruspex_user_id, including soft-deleted users
@@ -822,63 +514,34 @@ impl UserRepository {
         &self,
         haruspex_user_id: &str,
     ) -> AuthResult<Option<User>> {
-        let pool = database::connect().await?;
-
-        let user = sqlx::query_as!(
-            UserRow,
-            r#"
-            SELECT id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            FROM user_accountz
-            WHERE haruspex_user_id = ?1
-            "#,
-            haruspex_user_id
-        )
-        .fetch_optional(&pool)
-        .await?;
-
-        Ok(user.map(User::from))
+        Ok(account_store()
+            .await?
+            .find_by_metadata_text("haruspex_user_id", haruspex_user_id)
+            .await?
+            .map(user_from_account))
     }
 
-    /// Restore a soft-deleted user (set deleted_at = NULL).
+    /// Restore a soft-deleted user (clear its deletion).
     ///
-    /// restoring the identity makes its active devices usable again.
+    /// restoring the account makes its active devices usable again.
     pub async fn restore_user(&self, user_id: &str) -> AuthResult<User> {
-        let identities = identity_store().await?;
-        let pool = database::connect().await?;
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        let identity = haruspex_bridge::checked_identity_for_user(&identities, user_id).await?;
-
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        sqlx::query_scalar!(
-            r#"UPDATE user_accountz SET deleted_at = NULL, updated_at = ?1
-               WHERE id = ?2 RETURNING id as "id!""#,
-            now,
-            user_id
-        )
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(AuthError::UserNotFound)?;
-
-        if let Some(identity) = &identity {
-            haruspex::identity::lifecycle::set_deleted_at(&identities, identity, None).await?;
-        }
-        tx.commit().await?;
-
-        self.find_user_by_id(user_id)
+        let account = account_store()
             .await?
-            .ok_or(AuthError::UserNotFound)
+            .set_deleted_at(require_identity_id(user_id)?, None)
+            .await
+            .map_err(|error| account_error(error, ""))?;
+        Ok(user_from_account(account))
     }
 
     /// permanently delete an account, preserving nullable play history.
-    /// the app and identity deletions use separate transactions; a failure
-    /// after the app transaction commits requires reconciliation.
+    /// the app rows and the identity are removed by separate transactions;
+    /// a failure after the first commits requires reconciliation.
     pub async fn hard_delete_user(&self, user_id: &str) -> AuthResult<()> {
-        let identities = identity_store().await?;
-        haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
+        let identity_id = require_identity_id(user_id)?;
         let pool = database::connect().await?;
         let mut tx = pool.begin().await?;
 
-        // null out nullable FKs to preserve history rows
+        // null out nullable references to preserve history rows
         sqlx::query!(
             "UPDATE media_eventz SET user_id = NULL WHERE user_id = ?",
             user_id
@@ -901,34 +564,13 @@ impl UserRepository {
         .await?;
 
         sqlx::query!(
-            "UPDATE knock_requestz SET processed_by = NULL WHERE processed_by = ?",
-            user_id
-        )
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query!(
-            "UPDATE invite_codez SET used_by_id = NULL WHERE used_by_id = ?",
-            user_id
-        )
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query!(
-            "UPDATE invite_codez SET link_for_user_id = NULL WHERE link_for_user_id = ?",
-            user_id
-        )
-        .execute(&mut *tx)
-        .await?;
-
-        sqlx::query!(
             "UPDATE feed_eventz SET updated_by_user_id = NULL WHERE updated_by_user_id = ?",
             user_id
         )
         .execute(&mut *tx)
         .await?;
 
-        // delete rows whose required FK points at this user
+        // delete rows whose required reference points at this user
         sqlx::query!(
             "DELETE FROM feed_eventz WHERE created_by_user_id = ?",
             user_id
@@ -936,31 +578,25 @@ impl UserRepository {
         .execute(&mut *tx)
         .await?;
 
-        // these tables no longer have a foreign key to the account, so nothing
-        // cascades. boxed: a large future here would grow every admin dispatch
-        // caller's stack in debug builds.
+        // nothing cascades from the account any more. boxed: a large future
+        // here would grow every admin dispatch caller's stack in debug builds.
         Box::pin(delete_account_owned_rows(&mut tx, user_id)).await?;
-
-        // finally drop the account itself
-        sqlx::query!("DELETE FROM user_accountz WHERE id = ?", user_id)
-            .execute(&mut *tx)
-            .await?;
 
         tx.commit().await?;
 
-        // the shared identity and its auth state live in a separate database.
-        let identity_id =
-            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
-        identities.hard_delete_identity(identity_id).await?;
+        // the identity, its devices, credentials, api key and grants.
+        identity_store()
+            .await?
+            .hard_delete_identity(identity_id)
+            .await?;
 
         Ok(())
     }
 
     /// Find a user by their iroh peer node_id.
     ///
-    /// resolves through haruspex's device/identity store rather than a
-    /// local join: the node id must map to an active (non-soft-deleted)
-    /// device, whose identity must be linked to an active grimoire user.
+    /// the node id must map to an active (non-soft-deleted) device whose
+    /// identity is an active account.
     pub async fn find_user_by_node_id(&self, node_id: &str) -> AuthResult<Option<User>> {
         let identities = identity_store().await?;
 
@@ -969,16 +605,8 @@ impl UserRepository {
         else {
             return Ok(None);
         };
-        let grimoire_user_id =
-            match haruspex_bridge::checked_grimoire_user_id_from_identity(&identity)? {
-                Some(id) => id,
-                None => return Ok(None),
-            };
-
-        match self.find_user_by_id(grimoire_user_id).await? {
-            Some(user) if user.deleted_at.is_none() => Ok(Some(user)),
-            _ => Ok(None),
-        }
+        self.find_active_user_by_id(&user_id_for_identity(identity.id))
+            .await
     }
 
     pub async fn peer_node_is_registered(&self, node_id: &str) -> AuthResult<bool> {
@@ -997,30 +625,24 @@ impl UserRepository {
         role: UserRole,
         avatar_url: Option<&str>,
     ) -> AuthResult<User> {
-        let pool = database::connect().await?;
-
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let role_str = role.to_string();
-        let metadata = avatar_url.map(|url| format!(r#"{{"avatar_url":"{}"}}"#, url));
-
-        let row = sqlx::query_as!(
-            UserRow,
-            r#"
-            INSERT INTO user_accountz (username, role, haruspex_user_id, metadata, created_at, updated_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            RETURNING id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            "#,
-            username,
-            role_str,
-            haruspex_user_id,
-            metadata,
-            now,
-            now
-        )
-        .fetch_one(&pool)
-        .await?;
-
-        Ok(User::from(row))
+        let mut metadata = serde_json::json!({ "haruspex_user_id": haruspex_user_id });
+        if let Some(url) = avatar_url {
+            metadata["avatar_url"] = serde_json::json!(url);
+        }
+        let account = Account {
+            id: Uuid::new_v4(),
+            username: username.to_string(),
+            role: to_haruspex_role(role),
+            created_at: OffsetDateTime::now_utc().unix_timestamp(),
+            deleted_at: None,
+            metadata: Some(metadata),
+        };
+        let account = account_store()
+            .await?
+            .create(account, ACCOUNT_GRANTED_BY)
+            .await
+            .map_err(|error| account_error(error, username))?;
+        Ok(user_from_account(account))
     }
 
     /// Update a federated user's profile (username and avatar)
@@ -1030,57 +652,38 @@ impl UserRepository {
         username: &str,
         avatar_url: Option<&str>,
     ) -> AuthResult<User> {
-        let pool = database::connect().await?;
-
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        // use json_patch to merge avatar_url into existing metadata
-        let metadata_patch = avatar_url
-            .map(|url| format!(r#"{{"avatar_url":"{}"}}"#, url))
-            .unwrap_or_else(|| "{}".to_string());
-
-        let row = sqlx::query_as!(
-            UserRow,
-            r#"
-            UPDATE user_accountz
-            SET username = ?1, metadata = json_patch(COALESCE(metadata, '{}'), ?2), updated_at = ?3
-            WHERE id = ?4
-            RETURNING id as "id!", username as "username!", role as "role!", api_key, created_at as "created_at!", updated_at as "updated_at!", deleted_at, haruspex_user_id, metadata
-            "#,
-            username,
-            metadata_patch,
-            now,
-            user_id
-        )
-        .fetch_one(&pool)
-        .await?;
-
-        Ok(User::from(row))
+        let identity_id = require_identity_id(user_id)?;
+        let accounts = account_store().await?;
+        let mut account = accounts
+            .rename(identity_id, username)
+            .await
+            .map_err(|error| account_error(error, username))?;
+        if let Some(url) = avatar_url {
+            account = accounts
+                .patch_metadata(identity_id, serde_json::json!({ "avatar_url": url }))
+                .await?;
+        }
+        Ok(user_from_account(account))
     }
 
     /// Add or update a peer node_id for a user.
     ///
-    /// device state lives in haruspex's own database, keyed by identity id
-    /// rather than grimoire's user id - `haruspex_bridge` translates
-    /// between the two, creating the haruspex identity on first use if one
-    /// doesn't exist yet.
+    /// device state lives in haruspex's own database, keyed by identity id,
+    /// which is also the user id.
     pub async fn upsert_peer_node(
         &self,
         user_id: &str,
         node_id: &str,
         instance_name: Option<&str>,
     ) -> AuthResult<UserPeerNode> {
-        let user = self
-            .find_user_by_id(user_id)
+        self.find_active_user_by_id(user_id)
             .await?
             .ok_or(AuthError::UserNotFound)?;
-
-        let identities = identity_store().await?;
+        let identity_id = require_identity_id(user_id)?;
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        let identity_id =
-            haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
-                .await?;
 
-        let device = identities
+        let device = identity_store()
+            .await?
             .add_device(haruspex::identity::DeviceNode {
                 identity_id,
                 node_id: node_id.to_string(),
@@ -1103,10 +706,13 @@ impl UserRepository {
         user_id: &str,
         include_deleted: bool,
     ) -> AuthResult<Vec<UserPeerNode>> {
-        let identities = identity_store().await?;
-        let identity_id =
-            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
-        let devices = identities.devices_for_identity(identity_id).await?;
+        let Some(identity_id) = identity_id_for_user(user_id) else {
+            return Ok(Vec::new());
+        };
+        let devices = identity_store()
+            .await?
+            .devices_for_identity(identity_id)
+            .await?;
 
         Ok(devices
             .into_iter()
@@ -1122,16 +728,14 @@ impl UserRepository {
     /// `restore_peer_node` to bring it back, or `hard_delete_peer_node`
     /// for permanent removal (currently only available via cli).
     ///
-    /// a no-op if `node_id` isn't currently registered to `user_id` -
-    /// matches the prior behavior of scoping the update to `(user_id,
-    /// node_id)` so a mismatched owner silently does nothing.
+    /// a no-op if `node_id` isn't currently registered to `user_id`.
     pub async fn remove_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
-        let identities = identity_store().await?;
-        let identity_id =
-            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
-
+        let Some(identity_id) = identity_id_for_user(user_id) else {
+            return Ok(());
+        };
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        identities
+        identity_store()
+            .await?
             .remove_owned_device(identity_id, node_id, now)
             .await?;
         Ok(())
@@ -1141,11 +745,11 @@ impl UserRepository {
     /// its existing `instance_name`/`last_seen_at`. a no-op if `node_id`
     /// isn't currently registered to `user_id`.
     pub async fn restore_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
-        let identities = identity_store().await?;
-        let identity_id =
-            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
-
-        identities
+        let Some(identity_id) = identity_id_for_user(user_id) else {
+            return Ok(());
+        };
+        identity_store()
+            .await?
             .restore_owned_device(identity_id, node_id)
             .await?;
         Ok(())
@@ -1157,11 +761,11 @@ impl UserRepository {
     /// `remove_peer_node` (soft) so the node_id stays reserved and the
     /// row remains visible behind the "show deleted" toggle.
     pub async fn hard_delete_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
-        let identities = identity_store().await?;
-        let identity_id =
-            haruspex_bridge::checked_identity_id_for_user(&identities, user_id).await?;
-
-        identities
+        let Some(identity_id) = identity_id_for_user(user_id) else {
+            return Ok(());
+        };
+        identity_store()
+            .await?
             .hard_delete_owned_device(identity_id, node_id)
             .await?;
         Ok(())
@@ -1179,18 +783,16 @@ impl UserRepository {
     /// Move a peer-node mapping to a different user and clear any
     /// soft-delete marker on that peer row.
     pub async fn reassign_peer_node_user(&self, node_id: &str, user_id: &str) -> AuthResult<()> {
-        let user = self
-            .find_user_by_id(user_id)
+        self.find_active_user_by_id(user_id)
             .await?
             .ok_or(AuthError::UserNotFound)?;
+        let identity_id = require_identity_id(user_id)?;
 
-        let identities = identity_store().await?;
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let identity_id =
-            haruspex_bridge::ensure_identity_for_user(&identities, &user.id, &user.username, now)
-                .await?;
-
-        match identities.force_reassign_device(node_id, identity_id).await {
+        match identity_store()
+            .await?
+            .force_reassign_device(node_id, identity_id)
+            .await
+        {
             Ok(()) => Ok(()),
             Err(haruspex::error::StoreError::NotFound) => Err(AuthError::UserNotFound),
             Err(e) => Err(e.into()),
@@ -1211,12 +813,12 @@ impl UserRepository {
     /// Get all peer nodes across all users with username info.
     ///
     /// `include_deleted = true` includes soft-deleted peer rows AND
-    /// peer rows whose owning user has been soft-deleted (cascade or
-    /// orphan). active peers under active users are always included.
+    /// peer rows whose owning user has been soft-deleted. active peers under
+    /// active users are always included.
     ///
     /// `IdentityStore` only exposes devices scoped to one identity at a
-    /// time, so this composes the listing by walking every grimoire user
-    /// and resolving their devices in turn, rather than a single join -
+    /// time, so this composes the listing by walking every user and
+    /// resolving their devices in turn, rather than a single join -
     /// fine for an admin listing, not a hot path.
     pub async fn get_all_peer_nodes(
         &self,
@@ -1226,14 +828,15 @@ impl UserRepository {
         let users = self
             .list_users(&UserQueryParams {
                 include_deleted: Some(true),
+                limit: None,
+                offset: None,
                 ..Default::default()
             })
             .await?;
 
         let mut result = Vec::new();
         for user in users {
-            let identity_id =
-                haruspex_bridge::checked_identity_id_for_user(&identities, &user.id).await?;
+            let identity_id = require_identity_id(&user.id)?;
             for device in identities.devices_for_identity(identity_id).await? {
                 let active = device.deleted_at.is_none() && user.deleted_at.is_none();
                 if !include_deleted && !active {
@@ -1262,11 +865,16 @@ impl UserRepository {
     /// count.
     pub async fn has_peer_nodes(&self) -> AuthResult<bool> {
         let identities = identity_store().await?;
-        let users = self.list_users(&UserQueryParams::default()).await?;
+        let users = self
+            .list_users(&UserQueryParams {
+                limit: None,
+                offset: None,
+                ..Default::default()
+            })
+            .await?;
 
         for user in users {
-            let identity_id =
-                haruspex_bridge::checked_identity_id_for_user(&identities, &user.id).await?;
+            let identity_id = require_identity_id(&user.id)?;
             let devices = identities.devices_for_identity(identity_id).await?;
             if devices.iter().any(|d| d.deleted_at.is_none()) {
                 return Ok(true);
@@ -1305,63 +913,4 @@ async fn delete_account_owned_rows(
         .execute(&mut *tx)
         .await?;
     Ok(())
-}
-
-#[cfg(all(test, feature = "webauthn"))]
-mod registration_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn registration_account_creation_reuses_only_its_reserved_id() {
-        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::query(
-            "CREATE TABLE user_accountz (id TEXT PRIMARY KEY, username TEXT UNIQUE NOT NULL, role TEXT NOT NULL, api_key TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER, haruspex_user_id TEXT, metadata TEXT)",
-        ).execute(&pool).await.unwrap();
-        let first = UserRepository::create_registration_user_in(
-            &pool,
-            "reserved",
-            "alice",
-            UserRole::Member,
-            100,
-        )
-        .await
-        .unwrap();
-        let retried = UserRepository::create_registration_user_in(
-            &pool,
-            "reserved",
-            "alice",
-            UserRole::Member,
-            101,
-        )
-        .await
-        .unwrap();
-        assert_eq!(first.id, retried.id);
-        assert_eq!(retried.created_at, 100);
-        assert_eq!(retried.updated_at, 100);
-        assert!(UserRepository::create_registration_user_in(
-            &pool,
-            "other",
-            "alice",
-            UserRole::Admin,
-            102,
-        )
-        .await
-        .is_err());
-        let unchanged = UserRepository::create_registration_user_in(
-            &pool,
-            "reserved",
-            "bob",
-            UserRole::Admin,
-            103,
-        )
-        .await
-        .unwrap();
-        assert_eq!(unchanged.username, "alice");
-        assert_eq!(unchanged.role, UserRole::Member);
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_accountz")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-        assert_eq!(count, 1);
-    }
 }

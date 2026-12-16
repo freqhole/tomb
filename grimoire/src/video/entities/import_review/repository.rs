@@ -56,7 +56,6 @@ pub async fn list_pending_sessions(
     // only admins see who uploaded a session
     let uploaders = if is_admin {
         crate::users::directory::usernames_for(
-            &pool,
             sessions
                 .iter()
                 .filter_map(|s| s.uploader_id.clone())

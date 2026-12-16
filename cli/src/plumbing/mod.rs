@@ -14,7 +14,6 @@
 use clap::{Parser, Subcommand};
 
 mod analytics;
-mod backfill_instance_grants;
 mod backup;
 mod blobz;
 mod config;
@@ -24,7 +23,6 @@ pub mod dispatch;
 mod federation;
 mod jobs;
 mod maintenance;
-mod migrate_to_haruspex;
 mod migrate_to_reliquary;
 mod music;
 #[cfg(feature = "libmpv-playback")]
@@ -254,12 +252,6 @@ pub async fn handle_migrate_to_reliquary(json_output: bool) -> anyhow::Result<()
     utils::print_and_exit(output, format);
 }
 
-pub async fn handle_migrate_to_haruspex(json_output: bool) -> anyhow::Result<()> {
-    let format = OutputFormat::from_json_flag(json_output);
-    let output = migrate_to_haruspex::handle_command().await;
-    utils::print_and_exit(output, format);
-}
-
 pub async fn handle_backup(
     action: BackupAction,
     config_path: Option<PathBuf>,
@@ -267,88 +259,6 @@ pub async fn handle_backup(
 ) -> anyhow::Result<()> {
     let format = OutputFormat::from_json_flag(json_output);
     let output = backup::handle_command(action, config_path).await;
-    utils::print_and_exit(output, format);
-}
-
-pub async fn handle_backup_account_cutover(
-    config: &std::path::Path,
-    json_output: bool,
-) -> anyhow::Result<()> {
-    let output = match grimoire::cutover::haruspex::backup_account_cutover(config).await {
-        Ok(report) => utils::CommandOutput::success(
-            "account cutover databases backed up; no data was migrated",
-            report,
-        ),
-        Err(error) => utils::CommandOutput::failure(
-            format!("account cutover backup failed: {error:#}"),
-            vec![],
-            (),
-        ),
-    };
-    utils::print_and_exit(output, OutputFormat::from_json_flag(json_output));
-}
-
-pub async fn handle_restore_account_cutover(
-    config: &std::path::Path,
-    action: grimoire::cutover::haruspex::AccountRestoreAction,
-    json_output: bool,
-) -> anyhow::Result<()> {
-    let output = match grimoire::cutover::haruspex::restore_account_cutover(config, action).await {
-        Ok(report) => {
-            let message = if report.rolled_back {
-                "account databases returned to the safety backup"
-            } else if report.source_has_checksums {
-                "account databases restored; the previous databases were saved in the safety backup"
-            } else {
-                "account databases restored; this older backup has no original checksums; the previous databases were saved in the safety backup"
-            };
-            utils::CommandOutput::success(message, report)
-        }
-        Err(error) => utils::CommandOutput::failure(
-            format!("account backup restore failed: {error:#}"),
-            vec![],
-            (),
-        ),
-    };
-    utils::print_and_exit(output, OutputFormat::from_json_flag(json_output));
-}
-
-pub async fn handle_audit_account_references(json_output: bool) -> anyhow::Result<()> {
-    let output = match grimoire::cutover::haruspex::audit_account_references().await {
-        Ok(report) => {
-            let unresolved: i64 = report
-                .references
-                .iter()
-                .filter(|reference| {
-                    reference.kind == grimoire::cutover::haruspex::ReferenceKind::AccountOnly
-                })
-                .map(|reference| reference.unmatched + reference.account_without_identity)
-                .sum();
-            let mixed: i64 = report
-                .references
-                .iter()
-                .filter(|reference| {
-                    reference.kind == grimoire::cutover::haruspex::ReferenceKind::Mixed
-                })
-                .map(|reference| reference.unmatched)
-                .sum();
-            let summary = format!(
-                "audited {} accounts; {} missing identities, {} non-derived mappings, {} unresolved account-only references, {} unmatched mixed-field references",
-                report.accounts, report.accounts_without_identity, report.non_derived_mappings, unresolved, mixed
-            );
-            utils::CommandOutput::success(summary, report)
-        }
-        Err(error) => {
-            let message = format!("account reference audit failed: {error}");
-            utils::CommandOutput::failure(message, vec![error.into()], ())
-        }
-    };
-    utils::print_and_exit(output, OutputFormat::from_json_flag(json_output));
-}
-
-pub async fn handle_backfill_instance_grants(json_output: bool) -> anyhow::Result<()> {
-    let format = OutputFormat::from_json_flag(json_output);
-    let output = backfill_instance_grants::handle_command().await;
     utils::print_and_exit(output, format);
 }
 

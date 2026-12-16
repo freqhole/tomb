@@ -232,7 +232,7 @@ async fn associate_image_with_entity(
 
     // look up username if user_id provided
     let user_info: Option<(String, String)> = if let Some(uid) = user_id {
-        let username = crate::users::directory::username_for(&pool, uid).await?;
+        let username = crate::users::directory::username_for(uid).await?;
         username.map(|uname| (uid.to_string(), uname))
     } else {
         None
@@ -461,15 +461,11 @@ pub async fn process_import_music_job(job: &Job) -> Result<Option<Value>, JobErr
         tokio::spawn(async move {
             // lookup username if we have a user_id
             let username = if !uid.is_empty() {
-                if let Ok(pool) = database::connect().await {
-                    crate::users::directory::username_for(&pool, &uid)
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or_default()
-                } else {
-                    String::new()
-                }
+                crate::users::directory::username_for(&uid)
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default()
             } else {
                 String::new()
             };

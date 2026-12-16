@@ -9,11 +9,11 @@
 //! adapts that shared store onto grimoire's wire types (`KnockRequest`,
 //! `KnockStatus`, ...) and uses the shared account acceptance policy.
 
-use crate::cutover::haruspex::knock_accounts::GrimoireKnockAccounts;
 use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
 use crate::events::{emit, GrimoireEvent};
 use crate::response::GrimoireResponse;
+use crate::users::knock_accounts::GrimoireKnockAccounts;
 use haruspex::acl::Role;
 use haruspex::identity::sqlite::SqliteIdentityStore;
 use haruspex::identity::IdentityStore;
@@ -330,19 +330,12 @@ pub async fn list_knocks(include_all: bool) -> GrimoireResponse<Vec<KnockRequest
 
         let user_state = match identities_by_node.get(&knock.node_id) {
             Some(identity) => {
-                match crate::cutover::haruspex::haruspex_bridge::grimoire_user_id_for_identity(
-                    &identities,
-                    identity.id,
-                )
-                .await
-                {
-                    Ok(Some(grimoire_user_id)) => user_service
-                        .get_user(&grimoire_user_id)
-                        .await
-                        .data
-                        .map(|u| (u.username, u.deleted_at.is_some())),
-                    _ => None,
-                }
+                let grimoire_user_id = crate::users::accounts::user_id_for_identity(identity.id);
+                user_service
+                    .get_user(&grimoire_user_id)
+                    .await
+                    .data
+                    .map(|u| (u.username, u.deleted_at.is_some()))
             }
             None => None,
         };
@@ -411,30 +404,20 @@ pub async fn accept_knock(
             message: e.to_string(),
         })?
     {
-        let grimoire_user_id =
-            crate::cutover::haruspex::haruspex_bridge::grimoire_user_id_for_identity(
-                &identities,
-                device.identity_id,
-            )
-            .await
-            .map_err(|e| GrimoireError::ProcessingFailed {
-                message: e.to_string(),
-            })?;
+        let grimoire_user_id = crate::users::accounts::user_id_for_identity(device.identity_id);
 
-        if let Some(grimoire_user_id) = grimoire_user_id {
-            if let Some(existing_user) = crate::users::UserService::new()
-                .get_user(&grimoire_user_id)
-                .await
-                .data
-            {
-                if device.deleted_at.is_some() || existing_user.deleted_at.is_some() {
-                    return Err(GrimoireError::ProcessingFailed {
-                        message: format!(
-                            "cannot accept knock: node_id is linked to a soft-deleted peer (user '{}'). restore the user/peer first.",
-                            existing_user.username
-                        ),
-                    });
-                }
+        if let Some(existing_user) = crate::users::UserService::new()
+            .get_user(&grimoire_user_id)
+            .await
+            .data
+        {
+            if device.deleted_at.is_some() || existing_user.deleted_at.is_some() {
+                return Err(GrimoireError::ProcessingFailed {
+                    message: format!(
+                        "cannot accept knock: node_id is linked to a soft-deleted peer (user '{}'). restore the user/peer first.",
+                        existing_user.username
+                    ),
+                });
             }
         }
     }
@@ -642,9 +625,8 @@ mod tests {
             .await
             .data
             .unwrap();
-        sqlx::query("UPDATE user_accountz SET deleted_at = 1 WHERE id = ?")
-            .bind(&deleted.id)
-            .execute(&database::connect().await.unwrap())
+        crate::users::repository::UserRepository::new()
+            .delete_user(&deleted.id)
             .await
             .unwrap();
         let deleted_link = ProcessKnockRequest {
@@ -667,13 +649,8 @@ mod tests {
             KnockStatus::Accepted
         );
         let device = identities.resolve_device(node).await.unwrap().unwrap();
-        let mapped_user = crate::cutover::haruspex::haruspex_bridge::grimoire_user_id_for_identity(
-            &identities,
-            device.identity_id,
-        )
-        .await
-        .unwrap();
-        assert_eq!(mapped_user.as_deref(), Some(existing.id.as_str()));
+        let mapped_user = crate::users::accounts::user_id_for_identity(device.identity_id);
+        assert_eq!(mapped_user, existing.id);
         assert_eq!(
             users.get_user(&existing.id).await.data.unwrap().role,
             UserRole::Member

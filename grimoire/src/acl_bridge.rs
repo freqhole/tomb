@@ -1,4 +1,4 @@
-// CUTOVER(0.2.0): this entire module exists to bridge grimoire's admin flag onto haruspex's acl evaluator without backfilling RoleGrant rows; can be deleted once instance-admin RoleGrants are backfilled and grimoire.user_accountz.role is dropped
+// the acl evaluator reads a caller's role, which comes from the account's instance grant; narrow per-route grants are looked up only when that role is not enough.
 
 //! bridges instance-wide routes onto grimoire's own per-user role, in the
 //! shape haruspex's resource-scoped acl model will eventually replace it
@@ -42,7 +42,6 @@ use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
 use crate::api_registry::RouteAuth;
-use crate::cutover::haruspex::haruspex_bridge;
 use crate::database;
 use crate::error::{ErrorDetail, GrimoireError, GrimoireResult};
 use crate::offal::Caller;
@@ -102,13 +101,11 @@ async fn scoped_grant_role(
     scope: &str,
     now: i64,
 ) -> GrimoireResult<Option<HaruspexRole>> {
+    let identity_id = match crate::users::accounts::identity_id_for_user(&caller.user_id) {
+        Some(id) => id,
+        None => return Ok(None),
+    };
     let pool = database::connect_haruspex().await?;
-    let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
-    let identity_id = haruspex_bridge::checked_identity_id_for_user(&identities, &caller.user_id)
-        .await
-        .map_err(|e| GrimoireError::ProcessingFailed {
-            message: format!("acl identity lookup failed: {e}"),
-        })?;
     let grants: Arc<dyn GrantStore> =
         Arc::new(haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone()));
     let groups: Arc<dyn GroupStore> =
@@ -327,15 +324,15 @@ mod tests {
     /// haruspex db, returning the identity's id.
     async fn seed_identity_and_grant(
         pool: &SqlitePool,
-        grimoire_user_id: &str,
+        username: &str,
         role: HaruspexRole,
     ) -> Uuid {
         let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
-        let identity_id = haruspex_bridge::identity_id_for_existing_user(grimoire_user_id);
+        let identity_id = Uuid::new_v4();
         identities
             .upsert_identity(Identity {
                 id: identity_id,
-                username: Some(grimoire_user_id.to_string()),
+                username: Some(username.to_string()),
                 created_at: 1000,
                 metadata: None,
                 deleted_at: None,

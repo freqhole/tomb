@@ -395,9 +395,6 @@ pub fn schedule_with_preferences(
         .iter()
         .map(|root| lock(&root.join(DATA_LOCK), false))
         .collect::<Result<Vec<_>>>()?;
-    for root in &roots {
-        crate::cutover::haruspex::restore::ensure_no_pending(root)?;
-    }
     if let Some(reason) = &report.blocked_reason {
         bail!("{reason}");
     }
@@ -472,21 +469,14 @@ pub fn cancel(config: &Path) -> Result<()> {
 }
 
 pub(crate) struct OfflineDataLease {
-    config: GrimoireConfig,
     _locks: Vec<File>,
-}
-
-impl OfflineDataLease {
-    pub(crate) fn config(&self) -> &GrimoireConfig {
-        &self.config
-    }
 }
 
 pub(crate) fn lock_offline_data(config_path: &Path) -> Result<OfflineDataLease> {
     let config_path = fs::canonicalize(config_path)?;
     let queue_lock = lock(&config_path.with_extension("toml.storage-queue.lock"), true)?;
     if pending(&config_path)? {
-        bail!("a storage move is pending; complete it before preparing the account cutover");
+        bail!("a storage move is pending; complete it before restoring a backup");
     }
     let config = read_config_from_file(&config_path)?;
     let data = fs::canonicalize(&config.data_dir)?;
@@ -498,7 +488,6 @@ pub(crate) fn lock_offline_data(config_path: &Path) -> Result<OfflineDataLease> 
         bail!("database configuration changed while acquiring the storage lock; retry");
     }
     Ok(OfflineDataLease {
-        config: current,
         _locks: vec![queue_lock, data_lock],
     })
 }
@@ -525,7 +514,6 @@ pub(crate) fn lock_config_upgrade(config_path: &Path) -> Result<Vec<File>> {
     match fs::canonicalize(&data_dir) {
         Ok(data) => {
             let held = lock(&data.join(DATA_LOCK), false)?;
-            crate::cutover::haruspex::restore::ensure_no_pending(&data)?;
             Ok(vec![queue, held])
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(vec![queue]),
@@ -545,7 +533,6 @@ pub fn prepare_startup(config_path: &Path) -> Result<()> {
         if fs::canonicalize(&config.data_dir)? != *data {
             bail!("data directory changed while the app was running; close and restart before using it");
         }
-        crate::cutover::haruspex::restore::ensure_no_pending(data)?;
         return Ok(());
     }
     if pending(&config_path)? {
@@ -563,9 +550,6 @@ pub fn prepare_startup(config_path: &Path) -> Result<()> {
             .iter()
             .map(|root| lock(&root.join(DATA_LOCK), true))
             .collect::<Result<Vec<_>>>()?;
-        for root in &roots {
-            crate::cutover::haruspex::restore::ensure_no_pending(root)?;
-        }
         let path = config_path.clone();
         // init_config is synchronous and is also called from inside tokio runtimes.
         std::thread::spawn(move || {
@@ -582,7 +566,6 @@ pub fn prepare_startup(config_path: &Path) -> Result<()> {
     fs::create_dir_all(&config.data_dir)?;
     let data = fs::canonicalize(&config.data_dir)?;
     let held = vec![lock(&data.join(DATA_LOCK), false)?];
-    crate::cutover::haruspex::restore::ensure_no_pending(&data)?;
     leases.insert(config_path, (data, held));
     Ok(())
 }

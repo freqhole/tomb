@@ -3237,8 +3237,6 @@ pub struct ConfigUpgradeResult {
     pub old_version: String,
     /// new version written to config
     pub new_version: String,
-    /// outcome of the haruspex auth data migration (tagged by "status")
-    pub haruspex_migration: serde_json::Value,
     /// outcome of the reliquary blob data migration (tagged by "status")
     pub reliquary_migration: serde_json::Value,
     /// outcome of the stale radio encode_args cleanup (tagged by "status")
@@ -3292,8 +3290,6 @@ pub async fn upgrade_config(app_handle: tauri::AppHandle) -> Result<ConfigUpgrad
         backup_path: outcome.config.backup_path.display().to_string(),
         old_version: outcome.config.old_version,
         new_version: outcome.config.new_version,
-        haruspex_migration: serde_json::to_value(&outcome.haruspex)
-            .unwrap_or(serde_json::Value::Null),
         reliquary_migration: serde_json::to_value(&outcome.reliquary)
             .unwrap_or(serde_json::Value::Null),
         radio_encode_args_migration: serde_json::to_value(&outcome.radio_encode_args)

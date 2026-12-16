@@ -118,47 +118,11 @@ pub enum Commands {
     /// blob has a blake3 hash (see `blobz backfill-blake3`).
     MigrateToReliquary,
 
-    /// one-shot migration of grimoire's pre-haruspex auth tables
-    /// (user_accountz, user_credentialz, user_peer_nodez, knock_requestz,
-    /// invite_codez) into haruspex's own database. legacy WebAuthn challenges
-    /// are skipped. reruns can reimport other auth records removed earlier.
-    MigrateToHaruspex,
-
     /// back up and restore the databases, config and node identity key
     Backup {
         #[command(subcommand)]
         action: plumbing::BackupAction,
     },
-
-    /// take coordinated offline SQLite backups for the account cutover.
-    /// this does not migrate accounts or media.
-    BackupAccountCutover,
-
-    /// restore both account databases from an offline backup. this overwrites
-    /// current data after saving a safety backup; stop all apps first.
-    RestoreAccountCutover {
-        /// backup directory to restore
-        #[arg(long, conflicts_with_all = ["resume", "rollback"], required_unless_present_any = ["resume", "rollback"])]
-        backup: Option<std::path::PathBuf>,
-        /// resume an interrupted restore
-        #[arg(long, conflicts_with = "rollback")]
-        resume: bool,
-        /// return both databases to the safety backup made before restoring
-        #[arg(long)]
-        rollback: bool,
-        /// acknowledge that current database contents will be replaced
-        #[arg(long, required = true)]
-        confirm_overwrite: bool,
-    },
-
-    /// inspect legacy media account references and identity mappings before
-    /// cutover. stop writers for a coordinated report; startup runs migrations.
-    AuditAccountReferences,
-
-    /// one-shot backfill of instance-scope haruspex RoleGrant rows from
-    /// grimoire's legacy user_accountz.role column; reruns overwrite shared
-    /// instance grants and must only be run while legacy roles are authoritative.
-    BackfillInstanceGrants,
 
     /// Sync operations (send-to-remote: album/song/playlist receive routes)
     Sync {
@@ -306,8 +270,6 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
         cli.command,
         Commands::Setup(_)
             | Commands::Backup { .. }
-            | Commands::BackupAccountCutover
-            | Commands::RestoreAccountCutover { .. }
             | Commands::Config {
                 action: plumbing::ConfigAction::Storage { .. },
                 ..
@@ -451,46 +413,10 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
         Commands::MigrateToReliquary => {
             plumbing::handle_migrate_to_reliquary(json_output).await?;
         }
-        Commands::MigrateToHaruspex => {
-            plumbing::handle_migrate_to_haruspex(json_output).await?;
-        }
         Commands::Backup { action } => {
             // no config or database init: init takes a shared data lease that
             // would block a restore, and a restore must precede any migration.
             plumbing::handle_backup(action, cli.config.clone(), json_output).await?;
-        }
-        Commands::BackupAccountCutover => {
-            let config = grimoire::config::find_config(cli.config.clone())?;
-            plumbing::handle_backup_account_cutover(&config, json_output).await?;
-        }
-        Commands::RestoreAccountCutover {
-            backup,
-            resume,
-            rollback,
-            confirm_overwrite,
-        } => {
-            let config = grimoire::config::find_config(cli.config.clone())?;
-            let action = match (backup, resume, rollback, confirm_overwrite) {
-                (Some(backup), false, false, true) => {
-                    grimoire::cutover::haruspex::AccountRestoreAction::Restore(backup)
-                }
-                (None, true, false, true) => {
-                    grimoire::cutover::haruspex::AccountRestoreAction::Resume
-                }
-                (None, false, true, true) => {
-                    grimoire::cutover::haruspex::AccountRestoreAction::Rollback
-                }
-                _ => anyhow::bail!(
-                    "choose one of --backup, --resume or --rollback and confirm with --confirm-overwrite"
-                ),
-            };
-            plumbing::handle_restore_account_cutover(&config, action, json_output).await?;
-        }
-        Commands::AuditAccountReferences => {
-            plumbing::handle_audit_account_references(json_output).await?;
-        }
-        Commands::BackfillInstanceGrants => {
-            plumbing::handle_backfill_instance_grants(json_output).await?;
         }
         Commands::Sync { action } => {
             plumbing::handle_sync(action, json_output).await?;

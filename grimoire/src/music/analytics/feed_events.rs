@@ -337,12 +337,7 @@ pub async fn should_skip_feed_event(user_id: &str) -> bool {
         return true;
     }
 
-    let pool = match database::connect().await {
-        Ok(p) => p,
-        Err(_) => return true, // skip on connection error to avoid FK failures
-    };
-
-    let result = crate::users::directory::username_for(&pool, user_id).await;
+    let result = crate::users::directory::username_for(user_id).await;
 
     match result {
         Ok(Some(username)) => username == FREQROOT_USERNAME, // skip freqroot
@@ -674,12 +669,11 @@ pub async fn upsert_playlist_feed_event(
     let original_creator_id = playlist
         .original_creator_id
         .unwrap_or_else(|| user_id.to_string());
-    let original_creator_username =
-        crate::users::directory::username_for(&pool, &original_creator_id)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| username.to_string());
+    let original_creator_username = crate::users::directory::username_for(&original_creator_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| username.to_string());
 
     let result = sqlx::query_scalar!(
         r#"
@@ -988,7 +982,7 @@ pub async fn upsert_session_feed_event(session_id: &str) -> GrimoireResponse<Fee
     }
 
     let feed_type = FeedEventType::Session.to_string();
-    let username = crate::users::directory::username_for(&pool, &user_id)
+    let username = crate::users::directory::username_for(&user_id)
         .await
         .ok()
         .flatten()
@@ -1513,7 +1507,7 @@ pub async fn create_video_watch_feed_event(
     // isn't the freqroot service account) - only reachable here on a
     // genuine race (user deleted between the two queries) or a query
     // error, same as any other best-effort lookup in this file.
-    let username = match crate::users::directory::username_for(&pool, user_id).await {
+    let username = match crate::users::directory::username_for(user_id).await {
         Ok(Some(u)) => u,
         Ok(None) => {
             return GrimoireResponse::success(

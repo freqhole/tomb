@@ -110,18 +110,71 @@ async fn run_migrations_internal(pool: &SqlitePool) -> GrimoireResult<()> {
 }
 
 pub(crate) async fn run_schema_migrations(pool: &SqlitePool) -> GrimoireResult<()> {
-    // boxed so this large future lives on the heap, not in the caller's stack
+    // accounts moved from grimoire to haruspex: migrations up to this one still
+    // have the legacy account tables, and the one after drops them. the cutover
+    // runs in between, so a database from any older release goes through it.
+    const LAST_MIGRATION_WITH_ACCOUNT_TABLES: i64 = 101;
+    // boxed so these large futures live on the heap, not in the caller's stack
     // frame (debug builds inline nested futures; tests run on small stacks).
-    Box::pin(run_migrator(pool, &MIGRATOR, views::ALL)).await
+    Box::pin(run_migrator_to(
+        pool,
+        &MIGRATOR,
+        views::ALL,
+        Some(LAST_MIGRATION_WITH_ACCOUNT_TABLES),
+    ))
+    .await?;
+    Box::pin(carry_accounts_to_haruspex(pool)).await?;
+    Box::pin(run_migrator_to(pool, &MIGRATOR, views::ALL, None)).await
+}
+
+/// move legacy accounts into haruspex before their tables are dropped.
+async fn carry_accounts_to_haruspex(pool: &SqlitePool) -> GrimoireResult<()> {
+    if !crate::cutover::haruspex::has_legacy_accounts(pool).await? {
+        return Ok(());
+    }
+    tracing::info!("moving accounts from grimoire to haruspex");
+    let haruspex = connect_haruspex().await?;
+    let report = crate::cutover::haruspex::run_account_cutover(pool, &haruspex)
+        .await
+        .map_err(|error| GrimoireError::ProcessingFailed {
+            message: format!(
+                "could not move accounts to haruspex; nothing was dropped and the next start \
+                 will retry. restore the backup in the backups directory if this keeps failing: {error}"
+            ),
+        })?;
+    if !report.is_clean() {
+        tracing::warn!(
+            unresolved = report.unresolved_user_refs.len(),
+            unexpected_knock_status = report.unexpected_knock_status.len(),
+            "account move skipped rows that referenced accounts that do not exist"
+        );
+    }
+    tracing::info!(
+        accounts = report.identities.examined,
+        rewritten_columns = report.rewritten_references.len(),
+        "moved accounts to haruspex"
+    );
+    Ok(())
 }
 
 /// apply `migrator` and recreate `view_scripts`, with foreign key checking
 /// handled as described below. split out from [`run_schema_migrations`] so
 /// tests can exercise the runner with their own migrations.
+#[cfg(test)]
 pub(crate) async fn run_migrator(
     pool: &SqlitePool,
     migrator: &Migrator,
     view_scripts: &[views::View],
+) -> GrimoireResult<()> {
+    run_migrator_to(pool, migrator, view_scripts, None).await
+}
+
+/// like [`run_migrator`], stopping after migration `target` when one is given.
+pub(crate) async fn run_migrator_to(
+    pool: &SqlitePool,
+    migrator: &Migrator,
+    view_scripts: &[views::View],
+    target: Option<i64>,
 ) -> GrimoireResult<()> {
     let mut connection = pool.acquire().await?;
     // sqlite ignores `PRAGMA foreign_keys` inside a transaction, and every
@@ -131,7 +184,7 @@ pub(crate) async fn run_migrator(
     // children and rewrites their foreign keys to point at the renamed table.
     // the check inside `migrate_in_transaction` replaces the enforcement.
     connection.execute("PRAGMA foreign_keys = OFF").await?;
-    let migrated = migrate_in_transaction(&mut connection, migrator, view_scripts).await;
+    let migrated = migrate_in_transaction(&mut connection, migrator, view_scripts, target).await;
     // the transaction (if any) is already finished or rolled back here, so
     // this pragma takes effect before the connection goes back to the pool.
     // migrations may opt into legacy_alter_table for a rename; it is a
@@ -151,6 +204,7 @@ async fn migrate_in_transaction(
     connection: &mut sqlx::SqliteConnection,
     migrator: &Migrator,
     view_scripts: &[views::View],
+    target: Option<i64>,
 ) -> GrimoireResult<()> {
     // temporary boot-timing instrumentation (see slow-tauri-boot investigation) —
     // logs elapsed ms per step so a slow boot can be narrowed down without guessing.
@@ -208,7 +262,7 @@ async fn migrate_in_transaction(
 
     // run migrations
     let step_start = std::time::Instant::now();
-    if let Err(error) = migrator.run_direct(None, &mut *transaction, false).await {
+    if let Err(error) = migrator.run_direct(target, &mut *transaction, false).await {
         return Err(match error {
             sqlx::migrate::MigrateError::VersionMismatch(version) => {
                 GrimoireError::MigrationChecksumMismatch { version }
@@ -730,7 +784,10 @@ mod tests {
         }
         let schema_before = normalized_schema(&pool).await;
 
-        run_schema_migrations(&pool).await.unwrap();
+        // stop at 101: the cutover and the drop of the account tables come after.
+        run_migrator_to(&pool, &MIGRATOR, views::ALL, Some(101))
+            .await
+            .unwrap();
 
         for table in USER_FK_TABLES {
             let rows = sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(

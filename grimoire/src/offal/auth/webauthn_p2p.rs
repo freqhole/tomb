@@ -213,7 +213,7 @@ async fn haruspex_webauthn_stores() -> Result<
 /// path: POST /api/auth/webauthn/register/start
 #[cfg(feature = "webauthn")]
 pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::accounts::{identity_id_for_user, GrimoireRegistrationAccounts};
     use crate::users::UserService;
     use haruspex::registration::prepare_registration;
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
@@ -244,7 +244,7 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
         let prepared = match prepare_registration(
             &identities,
             &invites,
-            &haruspex_bridge::GrimoireRegistrationAccounts {
+            &GrimoireRegistrationAccounts {
                 identities: &identities,
             },
             &req.username,
@@ -267,16 +267,9 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
                 if user.username != req.username {
                     return bad_request("username does not match node's linked account");
                 }
-                let id = match haruspex_bridge::ensure_identity_for_user(
-                    &identities,
-                    &user.id,
-                    &user.username,
-                    now,
-                )
-                .await
-                {
-                    Ok(id) => id,
-                    Err(e) => return internal_error(&format!("failed to prepare identity: {}", e)),
+                let id = match identity_id_for_user(&user.id) {
+                    Some(id) => id,
+                    None => return internal_error("account id is not an identity id"),
                 };
                 (id, false)
             } else {
@@ -331,7 +324,7 @@ pub async fn register_start(_caller: &Caller, body: JsonValue) -> GrimoireRespon
 /// path: POST /api/auth/webauthn/register/finish
 #[cfg(feature = "webauthn")]
 pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::accounts::{user_id_for_identity, GrimoireRegistrationAccounts};
     use crate::users::UserService;
     use haruspex::registration::completion::{finish_registration, FinishRegistrationArgs};
     use haruspex::webauthn::WebauthnCeremony;
@@ -370,7 +363,7 @@ pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireRespo
         &ceremony,
         &registrations,
         &invites,
-        &haruspex_bridge::GrimoireRegistrationAccounts {
+        &GrimoireRegistrationAccounts {
             identities: &identities,
         },
         FinishRegistrationArgs {
@@ -387,16 +380,7 @@ pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireRespo
         Ok(saved) => saved,
         Err(error) => return registration_error_response(error),
     };
-    let user_id = match haruspex_bridge::grimoire_user_id_for_identity(
-        &identities,
-        saved.identity_id,
-    )
-    .await
-    {
-        Ok(Some(user_id)) => user_id,
-        Ok(None) => return internal_error("identity is missing its linked grimoire user"),
-        Err(error) => return internal_error(&format!("failed to resolve user: {error}")),
-    };
+    let user_id = user_id_for_identity(saved.identity_id);
     let user = match UserService::new().get_user(&user_id).await.data {
         Some(user) => user,
         None => return internal_error("failed to load user"),
@@ -420,7 +404,7 @@ pub async fn register_finish(_caller: &Caller, body: JsonValue) -> GrimoireRespo
 /// the user is identified from the credential's embedded userHandle in login_finish.
 #[cfg(feature = "webauthn")]
 pub async fn login_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::accounts::active_login_identity;
     use haruspex::webauthn::WebauthnCeremony;
 
     let req: P2pLoginStartRequest = match serde_json::from_value(body) {
@@ -446,7 +430,7 @@ pub async fn login_start(_caller: &Caller, body: JsonValue) -> GrimoireResponse<
     let username = req.username.as_deref().filter(|s| !s.is_empty());
 
     let targeted_identity = if let Some(username) = username {
-        match haruspex_bridge::active_login_identity(&identities, username, now).await {
+        match active_login_identity(username).await {
             Ok(Some(identity)) => Some(identity),
             Ok(None) => return bad_request("passkey authentication failed"),
             Err(error) => return internal_error(&format!("failed to prepare identity: {error}")),

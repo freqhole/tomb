@@ -124,7 +124,6 @@ pub async fn list_pending_sessions(
     // only admins see who uploaded a session
     let uploaders = if is_admin {
         crate::users::directory::usernames_for(
-            &pool,
             sessions
                 .iter()
                 .filter_map(|s| s.uploader_id.clone())
@@ -382,15 +381,8 @@ level = "warn"
         init_test_env(tmp.path()).await;
         let pool = database::connect().await.expect("connect");
 
-        // seed: uploader, one album+song backed by one media blob, all part of
-        // one import session.
-        sqlx::query(
-            "INSERT INTO user_accountz (id, username, role) VALUES ('user1', 'uploader', 'member')",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert user");
-
+        // seed: one album+song backed by one media blob, all part of one
+        // import session started by user1.
         sqlx::query(
             "INSERT INTO job_sessionz (id, job_type, created_by) VALUES ('sess1', 'music_import', 'user1')",
         )

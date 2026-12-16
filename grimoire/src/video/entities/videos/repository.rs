@@ -481,7 +481,6 @@ pub async fn get_video_with_metadata(
     };
 
     let usernames = crate::users::directory::usernames_for(
-        &pool,
         [video.created_by.clone(), video.updated_by.clone()]
             .into_iter()
             .flatten()

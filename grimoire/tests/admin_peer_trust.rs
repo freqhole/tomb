@@ -1,9 +1,7 @@
 use grimoire::admin_dispatch;
 use grimoire::offal::Caller;
 use grimoire::users::{CreateUserRequest, UserRole, UserService};
-use haruspex::credential::CredentialStore;
 use haruspex::identity::{DeviceManagementStore, IdentityStore};
-use haruspex::invite::InviteStore;
 use serde_json::json;
 
 // debug-build futures in this scenario are large, and the default 2 MiB test
@@ -229,7 +227,6 @@ level = "warn"
         .is_empty());
 
     let pool = haruspex::sqlite::open(temp.path()).await.unwrap();
-    let alternate_id = uuid::Uuid::new_v4();
     let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
     let device = identities.resolve_device(&second).await.unwrap().unwrap();
     let mut existing = identities
@@ -294,77 +291,6 @@ level = "warn"
         Some(existing)
     );
     assert!(service.get_user_by_node_id(&second).await.data.is_some());
-
-    identities
-        .upsert_identity(haruspex::identity::Identity {
-            id: alternate_id,
-            username: None,
-            created_at: 1,
-            metadata: Some(json!({"grimoire_user_id": alice.id})),
-            deleted_at: None,
-        })
-        .await
-        .unwrap();
-    identities
-        .set_api_key(alternate_id, Some("alternate-identity-key".into()))
-        .await
-        .unwrap();
-    identities
-        .add_device(haruspex::identity::DeviceNode {
-            identity_id: alternate_id,
-            node_id: "d".repeat(64),
-            instance_name: None,
-            created_at: 1,
-            last_seen_at: 1,
-            deleted_at: None,
-        })
-        .await
-        .unwrap();
-    assert!(
-        !service
-            .get_user_by_api_key("alternate-identity-key")
-            .await
-            .success
-    );
-    assert!(!service.get_user_by_node_id(&"d".repeat(64)).await.success);
-    let invites = haruspex::invite::sqlite::SqliteInviteStore::new(pool.clone());
-    invites
-        .create_invite(haruspex::invite::InviteCode {
-            id: uuid::Uuid::new_v4(),
-            code: "alternate-link".into(),
-            code_type: haruspex::invite::InviteCodeType::AccountLink,
-            grants_role: haruspex::acl::Role::Member,
-            link_for_user_id: Some(alternate_id),
-            link_expires_at: None,
-            created_at: 1,
-            used_at: None,
-            used_by: None,
-            is_active: true,
-            max_uses: 1,
-            use_count: 0,
-        })
-        .await
-        .unwrap();
-    assert!(service
-        .list_own_invite_codes(&alice.id)
-        .await
-        .data
-        .unwrap()
-        .is_empty());
-    assert!(
-        service
-            .revoke_own_invite_code("alternate-link", &alice.id)
-            .await
-            .success
-    );
-    assert!(
-        !invites
-            .find_by_code("alternate-link")
-            .await
-            .unwrap()
-            .unwrap()
-            .is_active
-    );
 
     let previously_removed = "e".repeat(64);
     identities
@@ -476,98 +402,5 @@ level = "warn"
             .unwrap()
             .deleted_at,
         Some(1)
-    );
-
-    let owner = service
-        .register_user(&CreateUserRequest {
-            username: "mapping-owner".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
-    let node = "c".repeat(64);
-    assert!(service.add_peer_node(&owner.id, &node, None).await.success);
-    let device = identities.resolve_device(&node).await.unwrap().unwrap();
-    let credentials = haruspex::credential::sqlite::SqliteCredentialStore::new(pool);
-    let credential = credentials
-        .add_credential(haruspex::credential::Credential {
-            id: String::new(),
-            identity_id: device.identity_id,
-            credential_id: b"mapping-owner-passkey".to_vec(),
-            credential_data: json!({}),
-            name: Some("original".into()),
-            created_at: 1,
-            last_used_at: None,
-            deleted_at: None,
-        })
-        .await
-        .unwrap();
-    let mut conflicting = identities
-        .get_identity(device.identity_id)
-        .await
-        .unwrap()
-        .unwrap();
-    conflicting.metadata = Some(json!({"grimoire_user_id": "different-account"}));
-    identities
-        .upsert_identity(conflicting.clone())
-        .await
-        .unwrap();
-
-    let webauthn = grimoire::users::WebAuthnService::new();
-    assert!(!service.get_user_peer_nodes(&owner.id, true).await.success);
-    assert!(!service.list_own_invite_codes(&owner.id).await.success);
-    let restricted_caller = Caller::new(&owner.id, &owner.username, UserRole::Viewer);
-    let acl_response =
-        grimoire::offal::music::songs::bulk_delete(&restricted_caller, json!({})).await;
-    assert!(!acl_response.success);
-    assert!(acl_response
-        .errors
-        .iter()
-        .any(|error| error.detail.contains("expected account mapping")));
-    assert!(!service.remove_peer_node(&owner.id, &node).await.success);
-    assert!(!service.restore_peer_node(&owner.id, &node).await.success);
-    assert!(
-        !service
-            .hard_delete_peer_node(&owner.id, &node)
-            .await
-            .success
-    );
-    assert!(!webauthn.list_credentials_meta(&owner.id).await.success);
-    assert!(
-        !webauthn
-            .update_passkey_name(&credential.id, &owner.id, Some("wrong"))
-            .await
-            .success
-    );
-    assert!(
-        !webauthn
-            .delete_credential(&credential.id, &owner.id)
-            .await
-            .success
-    );
-    assert!(!service.delete_user(&owner.id, &root).await.success);
-    assert!(
-        !Box::pin(service.restore_user(&owner.id, &root))
-            .await
-            .success
-    );
-    assert!(!service.hard_delete_user(&owner.id, &root).await.success);
-    assert!(service.get_user(&owner.id).await.data.is_some());
-    assert_eq!(
-        identities.resolve_device(&node).await.unwrap(),
-        Some(device)
-    );
-    assert_eq!(
-        credentials
-            .get_credential(b"mapping-owner-passkey")
-            .await
-            .unwrap(),
-        Some(credential)
-    );
-    assert_eq!(
-        identities.get_identity(conflicting.id).await.unwrap(),
-        Some(conflicting)
     );
 }

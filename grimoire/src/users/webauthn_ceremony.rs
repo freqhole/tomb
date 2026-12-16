@@ -58,7 +58,7 @@ pub async fn register_start(
     username: &str,
     invite_code: Option<&str>,
 ) -> Result<RegisterStartResult, WebauthnCeremonyError> {
-    use crate::cutover::haruspex::haruspex_bridge::GrimoireRegistrationAccounts;
+    use crate::users::accounts::GrimoireRegistrationAccounts;
     use haruspex::registration::prepare_registration;
     use haruspex::webauthn::{RegisterStartArgs, WebauthnCeremony};
 
@@ -119,7 +119,7 @@ pub async fn register_finish(
     nonce: &str,
     credential: JsonValue,
 ) -> Result<User, WebauthnCeremonyError> {
-    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::accounts::{user_id_for_identity, GrimoireRegistrationAccounts};
     use crate::users::UserService;
     use haruspex::registration::completion::{finish_registration, FinishRegistrationArgs};
     use haruspex::webauthn::WebauthnCeremony;
@@ -147,7 +147,7 @@ pub async fn register_finish(
         &ceremony,
         &registrations,
         &invites,
-        &haruspex_bridge::GrimoireRegistrationAccounts {
+        &GrimoireRegistrationAccounts {
             identities: &identities,
         },
         FinishRegistrationArgs {
@@ -161,14 +161,7 @@ pub async fn register_finish(
     )
     .await
     .map_err(map_registration_error)?;
-    let user_id = haruspex_bridge::grimoire_user_id_for_identity(&identities, saved.identity_id)
-        .await
-        .map_err(|error| WebauthnCeremonyError::Internal(error.to_string()))?
-        .ok_or_else(|| {
-            WebauthnCeremonyError::Internal(
-                "identity is missing its linked grimoire user".to_string(),
-            )
-        })?;
+    let user_id = user_id_for_identity(saved.identity_id);
 
     UserService::new()
         .get_user(&user_id)
@@ -186,7 +179,7 @@ pub async fn login_start(
     origin: &str,
     username: Option<&str>,
 ) -> Result<LoginStartResult, WebauthnCeremonyError> {
-    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::accounts::active_login_identity;
     use haruspex::webauthn::WebauthnCeremony;
 
     let rp_id = crate::config::extract_rp_id(origin)
@@ -199,7 +192,7 @@ pub async fn login_start(
 
     let targeted_identity = if let Some(username) = username {
         Some(
-            haruspex_bridge::active_login_identity(&identities, username, now)
+            active_login_identity(username)
                 .await
                 .map_err(|e| {
                     WebauthnCeremonyError::Internal(format!("failed to prepare identity: {e}"))
@@ -277,17 +270,10 @@ pub(crate) async fn complete_verified_login(
     node_id: Option<&str>,
     now: i64,
 ) -> Result<User, WebauthnCeremonyError> {
-    use crate::cutover::haruspex::haruspex_bridge;
+    use crate::users::accounts::user_id_for_identity;
     use crate::users::UserService;
 
-    let user_id = haruspex_bridge::grimoire_user_id_for_identity(identities, identity_id)
-        .await
-        .map_err(|error| {
-            WebauthnCeremonyError::Internal(format!("failed to resolve user: {error}"))
-        })?
-        .ok_or_else(|| {
-            WebauthnCeremonyError::Internal("identity is missing its linked grimoire user".into())
-        })?;
+    let user_id = user_id_for_identity(identity_id);
     let response = UserService::new().get_user(&user_id).await;
     let user = response.data.ok_or_else(|| {
         WebauthnCeremonyError::Internal(format!("failed to load user: {}", response.message))
@@ -308,11 +294,9 @@ async fn admit_verified_login(
             "passkey authentication failed".into(),
         ));
     }
-    if crate::cutover::haruspex::haruspex_bridge::identity_id_for_existing_user(&user.id)
-        != identity_id
-    {
+    if crate::users::accounts::identity_id_for_user(&user.id) != Some(identity_id) {
         return Err(WebauthnCeremonyError::Internal(
-            "account identity does not match the current ID mapping".into(),
+            "account identity does not match the logged in identity".into(),
         ));
     }
     if let Some(node_id) = node_id {
@@ -466,8 +450,9 @@ mod tests {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
         haruspex::sqlite::migrate(&pool).await.unwrap();
         let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool);
+        let identity_id = uuid::Uuid::new_v4();
         let user = User {
-            id: "app-user".into(),
+            id: crate::users::accounts::user_id_for_identity(identity_id),
             username: "alice".into(),
             role: crate::users::UserRole::Member,
             api_key: None,
@@ -477,8 +462,6 @@ mod tests {
             haruspex_user_id: None,
             metadata: None,
         };
-        let identity_id =
-            crate::cutover::haruspex::haruspex_bridge::identity_id_for_existing_user(&user.id);
         let other_id = uuid::Uuid::new_v4();
         for id in [identity_id, other_id] {
             identities

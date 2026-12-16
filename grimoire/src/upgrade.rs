@@ -15,7 +15,7 @@
 //! outcome so callers can log or display it without the whole operation
 //! erroring out.
 
-// CUTOVER(0.2.0): the migrate-to-haruspex/migrate-to-reliquary hook here is deleted once the storage + auth seam cutovers finish and the one-shot migrations are no longer needed.
+// CUTOVER(0.2.0): the migrate-to-reliquary hook here is deleted once the storage seam cutover finishes and the one-shot migration is no longer needed.
 
 use std::path::Path;
 
@@ -28,7 +28,6 @@ use crate::config::{ConfigError, ConfigUpgradeResult};
 #[derive(Debug, Clone, Serialize)]
 pub struct UpgradeAndMigrateOutcome {
     pub config: ConfigUpgradeResult,
-    pub haruspex: MigrationOutcome,
     pub reliquary: MigrationOutcome,
     pub radio_encode_args: MigrationOutcome,
     pub blake3_backfill: MigrationOutcome,
@@ -80,42 +79,6 @@ impl MigrationOutcome {
             MigrationOutcome::Skipped { .. } => false,
         }
     }
-}
-
-/// one-line summary of a haruspex auth migration report.
-fn summarize_haruspex_report(report: &crate::cutover::haruspex::MigrationReport) -> String {
-    let tables = [
-        &report.identities,
-        &report.api_keys,
-        &report.credentials,
-        &report.devices,
-        &report.knocks,
-        &report.invites,
-        &report.challenges,
-    ];
-    let examined: i64 = tables.iter().map(|t| t.examined).sum();
-    let inserted: i64 = tables.iter().map(|t| t.inserted).sum();
-    let already_existed: i64 = tables.iter().map(|t| t.already_existed).sum();
-    let skipped: i64 = tables.iter().map(|t| t.skipped).sum();
-
-    let mut summary = format!(
-        "migrated {} of {} auth row(s) into haruspex ({} already existed, {} skipped, {} session(s) flushed)",
-        inserted, examined, already_existed, skipped, report.flushed_sessions
-    );
-    if report.challenges.skipped > 0 {
-        summary.push_str(&format!(
-            "; {} legacy WebAuthn challenge(s) skipped; restart any in-progress sign-ins or registrations",
-            report.challenges.skipped
-        ));
-    }
-    if !report.is_clean() {
-        summary.push_str(&format!(
-            ", problems: {} unresolved user ref(s), {} unexpected knock status value(s)",
-            report.unresolved_user_refs.len(),
-            report.unexpected_knock_status.len()
-        ));
-    }
-    summary
 }
 
 /// one-line summary of a reliquary blob migration report.
@@ -195,13 +158,12 @@ fn summarize_contentless_cleanup_report(
     }
 }
 
-/// last version whose grimoire db could still have rows that never made
-/// it into haruspex/reliquary - anyone upgrading from newer than this has
+/// last version whose grimoire db could still have blobs that never made
+/// it into reliquary - anyone upgrading from newer than this has
 /// already been through a run that migrated everything there was to
-/// migrate. the auth migration can reimport rows removed after an earlier
-/// run, so a rerun needs review. same
+/// migrate. same
 /// self-terminating gate shape as `LAST_VERSION_WITH_STALE_RADIO_DEFAULTS_RISK`.
-const LAST_VERSION_NEEDING_HARUSPEX_RELIQUARY_MIGRATION: &str = "0.3.1";
+const LAST_VERSION_NEEDING_RELIQUARY_MIGRATION: &str = "0.3.1";
 
 /// last version whose shipped `[radio]` encode_args/video_encode_args/
 /// video_codec defaults could end up frozen as a literal override -
@@ -296,9 +258,6 @@ pub async fn upgrade_config_and_migrate(
         let reason = format!("config reload after upgrade failed: {}", e);
         return Ok(UpgradeAndMigrateOutcome {
             config,
-            haruspex: MigrationOutcome::Skipped {
-                reason: reason.clone(),
-            },
             reliquary: MigrationOutcome::Skipped {
                 reason: reason.clone(),
             },
@@ -312,46 +271,20 @@ pub async fn upgrade_config_and_migrate(
         });
     }
 
-    let needs_haruspex_reliquary_pass = !crate::updates::is_newer(
+    let needs_reliquary_pass = !crate::updates::is_newer(
         &config.old_version,
-        LAST_VERSION_NEEDING_HARUSPEX_RELIQUARY_MIGRATION,
+        LAST_VERSION_NEEDING_RELIQUARY_MIGRATION,
     );
     let skip_reason = || MigrationOutcome::Skipped {
         reason: format!(
             "old config version {} is newer than {} - already fully migrated by an earlier upgrade",
-            config.old_version, LAST_VERSION_NEEDING_HARUSPEX_RELIQUARY_MIGRATION
+            config.old_version, LAST_VERSION_NEEDING_RELIQUARY_MIGRATION
         ),
     };
 
-    let haruspex = if !needs_haruspex_reliquary_pass {
-        skip_reason()
-    } else {
-        crate::progress::report("running haruspex auth migration...".to_string());
-        match crate::cutover::haruspex::migrate_to_haruspex().await {
-            Ok(report) => {
-                let summary = summarize_haruspex_report(&report);
-                let tables = [
-                    report.identities.inserted,
-                    report.api_keys.inserted,
-                    report.credentials.inserted,
-                    report.devices.inserted,
-                    report.knocks.inserted,
-                    report.invites.inserted,
-                    report.challenges.inserted,
-                ];
-                let changed = tables.iter().sum::<i64>() > 0
-                    || report.flushed_sessions > 0
-                    || report.challenges.skipped > 0
-                    || !report.is_clean();
-                ran_outcome(&report, summary, changed)
-            }
-            Err(e) => MigrationOutcome::Failed {
-                error: e.to_string(),
-            },
-        }
-    };
-
-    let reliquary = if !needs_haruspex_reliquary_pass {
+    // accounts are no longer migrated here: the database migration runner moves
+    // them to haruspex between migrations 101 and 102, whatever the old version.
+    let reliquary = if !needs_reliquary_pass {
         skip_reason()
     } else {
         crate::progress::report("running reliquary blob migration...".to_string());
@@ -452,7 +385,6 @@ pub async fn upgrade_config_and_migrate(
 
     Ok(UpgradeAndMigrateOutcome {
         config,
-        haruspex,
         reliquary,
         radio_encode_args,
         blake3_backfill,
@@ -473,7 +405,6 @@ pub fn describe_outcome(outcome: &UpgradeAndMigrateOutcome) -> String {
         outcome.config.backup_path.display()
     )];
     for (name, migration) in [
-        ("haruspex", &outcome.haruspex),
         ("reliquary", &outcome.reliquary),
         ("radio encode_args", &outcome.radio_encode_args),
         ("blake3 backfill", &outcome.blake3_backfill),
@@ -600,16 +531,6 @@ mod tests {
     }
 
     #[test]
-    fn skipped_legacy_challenges_are_explained_in_upgrade_summary() {
-        let mut report = crate::cutover::haruspex::MigrationReport::default();
-        report.challenges.examined = 2;
-        report.challenges.skipped = 2;
-        let summary = summarize_haruspex_report(&report);
-        assert!(summary.contains("2 legacy WebAuthn challenge(s) skipped"));
-        assert!(summary.contains("restart any in-progress sign-ins or registrations"));
-    }
-
-    #[test]
     fn test_migration_outcome_serializes_with_status_tags() {
         let ran = MigrationOutcome::Ran {
             summary: "ok".to_string(),
@@ -645,9 +566,6 @@ mod tests {
                 old_version: "0.1.0".to_string(),
                 new_version: "0.2.0".to_string(),
             },
-            haruspex: MigrationOutcome::Skipped {
-                reason: "reload failed".to_string(),
-            },
             reliquary: MigrationOutcome::Failed {
                 error: "gate error".to_string(),
             },
@@ -681,11 +599,6 @@ mod tests {
                 backup_path: PathBuf::from("/tmp/freqhole-config.toml.bak.x"),
                 old_version: "0.3.6".to_string(),
                 new_version: "0.3.7".to_string(),
-            },
-            haruspex: MigrationOutcome::Ran {
-                summary: "nothing new".to_string(),
-                report: serde_json::json!({}),
-                changed: false,
             },
             reliquary: MigrationOutcome::Ran {
                 summary: "nothing new".to_string(),

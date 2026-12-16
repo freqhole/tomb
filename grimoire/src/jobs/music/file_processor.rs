@@ -666,11 +666,7 @@ pub async fn process_file_job(job: &Job) -> Result<Option<Value>, JobError> {
             let aid = aid.clone();
             let uid = uid.clone();
             tokio::spawn(async move {
-                let pool = match database::connect().await {
-                    Ok(p) => p,
-                    Err(_) => return,
-                };
-                let username = crate::users::directory::username_for(&pool, &uid)
+                let username = crate::users::directory::username_for(&uid)
                     .await
                     .ok()
                     .flatten()

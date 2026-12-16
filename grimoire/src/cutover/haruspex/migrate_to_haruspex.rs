@@ -1,23 +1,27 @@
-//! CUTOVER(0.2.0): one-shot migration of grimoire's pre-haruspex auth data
-//! (`user_accountz`, `user_credentialz`, `user_peer_nodez`,
-//! `knock_requestz`, `invite_codez`) into haruspex's
-//! own tables (`identityz`, `api_keyz`, `credentialz`, `device_nodez`,
-//! `knockz`, `invite_codez`). legacy WebAuthn challenges are not copied:
-//! they may already have been consumed in haruspex. deleted once no
-//! deployment still carries pre-haruspex data in grimoire's original
-//! tables.
+//! CUTOVER: one-time import of grimoire's pre-haruspex account data
+//! (`user_accountz`, `user_credentialz`, `user_peer_nodez`, `knock_requestz`,
+//! `invite_codez`) into haruspex (`identityz` plus an instance role grant,
+//! `api_keyz`, `credentialz`, `device_nodez`, `knockz`, `invite_codez`), then
+//! rewrite every grimoire column that held a legacy account id to the
+//! account's identity id. legacy WebAuthn challenges are not copied: they may
+//! already have been consumed in haruspex.
 //!
-//! existing mapped identities are preserved on retry. other tables use
-//! `INSERT OR IGNORE`, so a retry can reimport rows removed after an earlier
-//! run. reads grimoire's own auth tables and writes into haruspex's database;
-//! it also clears grimoire's own
-//! `tower_sessions` table at the end of a run, signing out every
-//! currently-logged-in user (see `flush_sessions`), since a session
-//! established before this cutover shouldn't be trusted against the new
-//! auth backend after it.
+//! it runs from the migration runner between migration 101 and the migration
+//! that drops the legacy tables, so any database that still has
+//! `user_accountz` gets it no matter how many releases were skipped. every
+//! step can be repeated: existing identities are kept, other tables use
+//! `INSERT OR IGNORE` (a repeat can bring back rows deleted from haruspex
+//! after an earlier run), and ids already rewritten no longer match a legacy
+//! id. it clears `tower_sessions` when it changed anything, since a session
+//! holds a legacy user id.
+//!
+//! legacy tables are read with runtime queries, not the compile-time macros:
+//! the migration that follows drops them, and the macros check against the
+//! development database.
 
 use std::collections::HashSet;
 
+use haruspex::acl::Role;
 use haruspex::identity::sqlite::SqliteIdentityStore;
 use haruspex::identity::Identity;
 use haruspex::identity::IdentityStore;
@@ -28,7 +32,6 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::haruspex_bridge;
-use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
 
 /// namespace used to derive a stable haruspex knock id from a grimoire
@@ -95,6 +98,8 @@ pub struct TableCounts {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct MigrationReport {
     pub identities: TableCounts,
+    /// instance role grants written for the accounts.
+    pub roles: TableCounts,
     pub api_keys: TableCounts,
     pub credentials: TableCounts,
     pub devices: TableCounts,
@@ -109,12 +114,23 @@ pub struct MigrationReport {
     /// this, so it's verified rather than assumed. still migrated (see
     /// `map_knock_status`), just flagged.
     pub unexpected_knock_status: Vec<(String, String)>,
+    /// legacy account ids rewritten to identity ids, as rows changed per
+    /// table and column that held one.
+    pub rewritten_references: Vec<RewrittenReference>,
     /// existing tower_sessions rows cleared as part of this run. every
     /// already-logged-in user is signed out and must re-authenticate once
     /// the underlying auth backend changes out from under their session -
     /// continuing to serve a session against the pre-cutover assumptions
     /// it was created under is the actual risk, not just stale bytes.
     pub flushed_sessions: i64,
+}
+
+/// rows that had a legacy account id replaced by an identity id.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct RewrittenReference {
+    pub table: String,
+    pub column: String,
+    pub rows: u64,
 }
 
 impl MigrationReport {
@@ -126,35 +142,28 @@ impl MigrationReport {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct SourceUser {
     id: String,
     username: String,
+    role: String,
     api_key: Option<String>,
     created_at: i64,
     deleted_at: Option<i64>,
     metadata: Option<String>,
+    haruspex_user_id: Option<String>,
 }
 
 async fn fetch_source_users(pool: &SqlitePool) -> GrimoireResult<Vec<SourceUser>> {
-    let rows = sqlx::query_as!(
-        SourceUser,
-        r#"SELECT
-            id as "id!",
-            username as "username!",
-            api_key,
-            created_at as "created_at!",
-            deleted_at,
-            metadata
-         FROM user_accountz
-         ORDER BY created_at ASC"#
+    Ok(sqlx::query_as(
+        "SELECT id, username, COALESCE(role, 'member') AS role, api_key, created_at, \
+         deleted_at, metadata, haruspex_user_id FROM user_accountz ORDER BY created_at ASC",
     )
     .fetch_all(pool)
-    .await?;
-    Ok(rows)
+    .await?)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct SourceCredential {
     id: String,
     user_id: String,
@@ -167,26 +176,15 @@ struct SourceCredential {
 }
 
 async fn fetch_source_credentials(pool: &SqlitePool) -> GrimoireResult<Vec<SourceCredential>> {
-    let rows = sqlx::query_as!(
-        SourceCredential,
-        r#"SELECT
-            id as "id!",
-            user_id as "user_id!",
-            credential_id as "credential_id!",
-            credential_data as "credential_data!",
-            name,
-            created_at as "created_at!",
-            last_used_at,
-            deleted_at
-         FROM user_credentialz
-         ORDER BY created_at ASC"#
+    Ok(sqlx::query_as(
+        "SELECT id, user_id, credential_id, credential_data, name, created_at, last_used_at, \
+         deleted_at FROM user_credentialz ORDER BY created_at ASC",
     )
     .fetch_all(pool)
-    .await?;
-    Ok(rows)
+    .await?)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct SourceDevice {
     user_id: String,
     node_id: String,
@@ -197,24 +195,15 @@ struct SourceDevice {
 }
 
 async fn fetch_source_devices(pool: &SqlitePool) -> GrimoireResult<Vec<SourceDevice>> {
-    let rows = sqlx::query_as!(
-        SourceDevice,
-        r#"SELECT
-            user_id as "user_id!",
-            node_id as "node_id!",
-            instance_name,
-            created_at as "created_at!",
-            last_seen_at,
-            deleted_at
-         FROM user_peer_nodez
-         ORDER BY created_at ASC"#
+    Ok(sqlx::query_as(
+        "SELECT user_id, node_id, instance_name, created_at, last_seen_at, deleted_at \
+         FROM user_peer_nodez ORDER BY created_at ASC",
     )
     .fetch_all(pool)
-    .await?;
-    Ok(rows)
+    .await?)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct SourceKnock {
     id: String,
     node_id: String,
@@ -227,26 +216,15 @@ struct SourceKnock {
 }
 
 async fn fetch_source_knocks(pool: &SqlitePool) -> GrimoireResult<Vec<SourceKnock>> {
-    let rows = sqlx::query_as!(
-        SourceKnock,
-        r#"SELECT
-            id as "id!",
-            node_id as "node_id!",
-            username as "username!",
-            message as "message!",
-            status as "status!",
-            created_at as "created_at!",
-            processed_at,
-            processed_by
-         FROM knock_requestz
-         ORDER BY created_at ASC"#
+    Ok(sqlx::query_as(
+        "SELECT id, node_id, username, message, status, created_at, processed_at, processed_by \
+         FROM knock_requestz ORDER BY created_at ASC",
     )
     .fetch_all(pool)
-    .await?;
-    Ok(rows)
+    .await?)
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 struct SourceInvite {
     id: String,
     code: String,
@@ -264,25 +242,12 @@ struct SourceInvite {
 }
 
 async fn fetch_source_invites(pool: &SqlitePool) -> GrimoireResult<Vec<SourceInvite>> {
-    let rows = sqlx::query_as!(
-        SourceInvite,
-        r#"SELECT
-            id as "id!",
-            code as "code!",
-            code_type,
-            grants_role,
-            link_for_user_id,
-            link_expires_at,
-            created_at as "created_at!",
-            used_at,
-            used_by_id,
-            is_active
-         FROM invite_codez
-         ORDER BY created_at ASC"#
+    Ok(sqlx::query_as(
+        "SELECT id, code, code_type, grants_role, link_for_user_id, link_expires_at, \
+         created_at, used_at, used_by_id, is_active FROM invite_codez ORDER BY created_at ASC",
     )
     .fetch_all(pool)
-    .await?;
-    Ok(rows)
+    .await?)
 }
 
 /// merge valid grimoire user metadata with the bridge's account mapping.
@@ -517,12 +482,15 @@ async fn check_existing_ownership(
     Ok(())
 }
 
-/// copy missing identities from app accounts. keep existing identities only
-/// when their recorded account mapping matches, without overwriting them.
+/// copy missing identities from legacy accounts and bring existing mapped
+/// identities in line with them: until this cutover the legacy account is
+/// authoritative for username, creation time, deletion and metadata. an
+/// identity that does not record the expected account mapping is a conflict.
 /// returns the source rows too, since every later table's migration needs
 /// to know which grimoire user ids exist.
 async fn migrate_identities(
     grimoire_pool: &SqlitePool,
+    haruspex_pool: &SqlitePool,
     identities: &SqliteIdentityStore,
 ) -> GrimoireResult<(TableCounts, Vec<SourceUser>)> {
     let users = fetch_source_users(grimoire_pool).await?;
@@ -531,6 +499,11 @@ async fn migrate_identities(
     for user in &users {
         counts.examined += 1;
         let identity_id = haruspex_bridge::identity_id_for_existing_user(&user.id);
+        let mut legacy_metadata = merge_identity_metadata(user.metadata.as_deref(), &user.id)?;
+        if let Some(haruspex_user_id) = &user.haruspex_user_id {
+            legacy_metadata["haruspex_user_id"] =
+                serde_json::Value::String(haruspex_user_id.clone());
+        }
 
         let existing = identities
             .get_identity(identity_id)
@@ -545,19 +518,38 @@ async fn migrate_identities(
                         ),
                     });
                 }
+                let mut desired = existing.clone();
+                desired.username = Some(user.username.clone());
+                // never revive an identity that was deleted on its own.
+                if desired.deleted_at.is_none() {
+                    desired.deleted_at = user.deleted_at;
+                }
+                desired.metadata = Some(fill_missing_keys(
+                    existing.metadata.clone().unwrap_or(serde_json::json!({})),
+                    legacy_metadata,
+                ));
                 if !identities
                     .compare_and_set_with_unique_metadata(
                         Some(&existing),
-                        existing.clone(),
+                        desired,
                         "grimoire_user_id",
                     )
                     .await
-                    .map_err(store_error("failed to validate identity mapping"))?
+                    .map_err(store_error("failed to update identity"))?
                 {
                     return Err(GrimoireError::ProcessingFailed {
                         message: format!("identity {identity_id} changed during migration; retry"),
                     });
                 }
+                // identity creation time is write-once through the store; the
+                // account's own creation time is the right one to keep.
+                sqlx::query(
+                    "UPDATE identityz SET created_at = ?1 WHERE id = ?2 AND created_at != ?1",
+                )
+                .bind(user.created_at)
+                .bind(identity_id.to_string())
+                .execute(haruspex_pool)
+                .await?;
                 counts.already_existed += 1;
             }
             None => {
@@ -565,7 +557,7 @@ async fn migrate_identities(
                     id: identity_id,
                     username: Some(user.username.clone()),
                     created_at: user.created_at,
-                    metadata: Some(merge_identity_metadata(user.metadata.as_deref(), &user.id)?),
+                    metadata: Some(legacy_metadata),
                     deleted_at: user.deleted_at,
                 };
                 if !identities
@@ -583,6 +575,44 @@ async fn migrate_identities(
     }
 
     Ok((counts, users))
+}
+
+/// keys of `extra` that `base` does not have yet.
+fn fill_missing_keys(mut base: serde_json::Value, extra: serde_json::Value) -> serde_json::Value {
+    if let (Some(base), serde_json::Value::Object(extra)) = (base.as_object_mut(), extra) {
+        for (key, value) in extra {
+            base.entry(key).or_insert(value);
+        }
+    }
+    base
+}
+
+/// give every legacy account its role as an instance grant. the legacy role
+/// is authoritative until now, so an earlier backfill (which stored root as
+/// admin) is overwritten; root keeps the root role.
+async fn migrate_roles(
+    haruspex_pool: &SqlitePool,
+    users: &[SourceUser],
+    now: i64,
+) -> GrimoireResult<TableCounts> {
+    use haruspex::account::AccountStore;
+    let accounts = haruspex::account::sqlite::SqliteAccountStore::new(haruspex_pool.clone());
+    let mut counts = TableCounts::default();
+    for user in users {
+        counts.examined += 1;
+        let role = Role::parse(&user.role.to_lowercase()).ok_or_else(|| {
+            GrimoireError::ProcessingFailed {
+                message: format!("invalid role for legacy account {}", user.id),
+            }
+        })?;
+        let identity_id = haruspex_bridge::identity_id_for_existing_user(&user.id);
+        accounts
+            .set_role(identity_id, role, "root", now)
+            .await
+            .map_err(store_error("failed to write instance role"))?;
+        counts.inserted += 1;
+    }
+    Ok(counts)
 }
 
 /// migrate every `user_accountz` row with a non-null `api_key` into
@@ -932,7 +962,7 @@ async fn migrate_invites(
 }
 
 async fn count_skipped_challenges(grimoire_pool: &SqlitePool) -> GrimoireResult<TableCounts> {
-    let count = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "count!" FROM webauthn_challenges"#)
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM webauthn_challenges")
         .fetch_one(grimoire_pool)
         .await?;
     Ok(TableCounts {
@@ -951,32 +981,56 @@ async fn count_skipped_challenges(grimoire_pool: &SqlitePool) -> GrimoireResult<
 /// hoping an old session cookie still behaves correctly against the new
 /// backend. returns the number of rows cleared.
 async fn flush_sessions(pool: &SqlitePool) -> GrimoireResult<i64> {
+    // the session store creates its table when a server first starts.
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'tower_sessions')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !exists {
+        return Ok(0);
+    }
     let result = sqlx::query("DELETE FROM tower_sessions")
         .execute(pool)
         .await?;
     Ok(result.rows_affected() as i64)
 }
 
-/// migrate grimoire's pre-haruspex auth data into haruspex's own database,
-/// in dependency order: identities first (every other table's rows
-/// reference one via the bridge), then api keys, credentials, devices,
-/// knocks and invites. skips legacy webauthn challenges and finishes by flushing
-/// every existing session, since this run is the one-time cutover point
-/// where the auth backend itself changes.
-pub async fn migrate_to_haruspex() -> GrimoireResult<MigrationReport> {
-    let grimoire_pool = database::connect().await?;
-    let haruspex_pool = database::connect_haruspex().await?;
-    migrate_from_pools(&grimoire_pool, &haruspex_pool).await
+/// whether the grimoire database still has legacy accounts to carry over. a
+/// fresh install, or one that was already cut over, has none.
+pub async fn has_legacy_accounts(grimoire_pool: &SqlitePool) -> GrimoireResult<bool> {
+    let table_exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'user_accountz')",
+    )
+    .fetch_one(grimoire_pool)
+    .await?;
+    if !table_exists {
+        return Ok(false);
+    }
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_accountz)")
+            .fetch_one(grimoire_pool)
+            .await?,
+    )
 }
 
-async fn migrate_from_pools(
+/// carry grimoire's legacy accounts over to haruspex and rewrite every
+/// reference to them. the sequence is the cutover: identities and roles
+/// first, then each auth table, then ids rewritten across grimoire's own
+/// tables, then sessions cleared. each step can be repeated, so an
+/// interrupted run is finished by running it again.
+pub async fn run_account_cutover(
     grimoire_pool: &SqlitePool,
     haruspex_pool: &SqlitePool,
 ) -> GrimoireResult<MigrationReport> {
     let identities = SqliteIdentityStore::new(haruspex_pool.clone());
     check_existing_ownership(grimoire_pool, haruspex_pool, &identities).await?;
-    let (identities_counts, users) = migrate_identities(grimoire_pool, &identities).await?;
+    let (identities_counts, users) =
+        migrate_identities(grimoire_pool, haruspex_pool, &identities).await?;
     let known_user_ids: HashSet<String> = users.iter().map(|u| u.id.clone()).collect();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+
+    let roles_counts = migrate_roles(haruspex_pool, &users, now).await?;
 
     let api_keys_counts = migrate_api_keys(haruspex_pool, &users).await?;
 
@@ -997,10 +1051,13 @@ async fn migrate_from_pools(
 
     let challenges_counts = count_skipped_challenges(grimoire_pool).await?;
 
+    let rewritten_references = rewrite_references(grimoire_pool, &users).await?;
+
     let flushed_sessions = flush_sessions(grimoire_pool).await?;
 
     Ok(MigrationReport {
         identities: identities_counts,
+        roles: roles_counts,
         api_keys: api_keys_counts,
         credentials: credentials_counts,
         devices: devices_counts,
@@ -1009,19 +1066,168 @@ async fn migrate_from_pools(
         challenges: challenges_counts,
         unresolved_user_refs,
         unexpected_knock_status,
+        rewritten_references,
         flushed_sessions,
     })
 }
 
+/// every grimoire column that can hold an account id. columns marked mixed
+/// by the earlier audit (attribution fields) may also hold other values, so
+/// only values that are exactly a legacy account id are replaced.
+const REFERENCE_COLUMNS: &[(&str, &str)] = &[
+    ("user_favoritez", "user_id"),
+    ("user_ratingz", "user_id"),
+    ("listen_sessionz", "user_id"),
+    ("music_play_eventz", "user_id"),
+    ("play_eventz", "user_id"),
+    ("playback_sessionz", "user_id"),
+    ("playback_progressz", "user_id"),
+    ("feed_eventz", "created_by_user_id"),
+    ("feed_eventz", "updated_by_user_id"),
+    ("media_eventz", "user_id"),
+    ("import_blobz", "reviewed_by"),
+    ("playlistz", "created_by_id"),
+    ("albumz", "created_by"),
+    ("albumz", "updated_by"),
+    ("albumz", "deleted_by"),
+    ("albumz", "mb_lookup_by"),
+    ("artistz", "created_by"),
+    ("artistz", "updated_by"),
+    ("artistz", "deleted_by"),
+    ("songz", "created_by"),
+    ("songz", "updated_by"),
+    ("songz", "deleted_by"),
+    ("playlistz", "created_by"),
+    ("playlistz", "updated_by"),
+    ("playlistz", "deleted_by"),
+    ("playlist_itemz", "added_by"),
+    ("videoz", "created_by"),
+    ("videoz", "updated_by"),
+    ("videoz", "deleted_by"),
+    ("video_seriez", "created_by"),
+    ("video_seriez", "updated_by"),
+    ("video_seriez", "deleted_by"),
+    ("media_blobz", "created_by"),
+    ("media_blobz", "updated_by"),
+    ("media_blobz", "deleted_by"),
+    ("jobz", "created_by"),
+    ("job_sessionz", "created_by"),
+    ("directory_tag_rules", "created_by"),
+    ("scanned_directories", "created_by"),
+    ("entity_imagez", "created_by"),
+    ("entity_tagz", "created_by"),
+    ("entity_taxonz", "created_by"),
+    ("entity_urlz", "created_by"),
+    ("album_taxonz", "created_by"),
+    ("scalar_attributez", "created_by"),
+    ("taxonz", "created_by"),
+    ("taxonz", "deleted_by"),
+    ("taxon_kindz", "deleted_by"),
+    ("tagz", "deleted_by"),
+];
+
+/// replace each legacy account id with the account's identity id in one
+/// transaction. most of these tables keep an `updated_at` current with a
+/// trigger on any update; the triggers are dropped for the rewrite and put
+/// back unchanged, so an id change does not look like an edit.
+async fn rewrite_references(
+    grimoire_pool: &SqlitePool,
+    users: &[SourceUser],
+) -> GrimoireResult<Vec<RewrittenReference>> {
+    let mut tx = grimoire_pool.begin_with("BEGIN IMMEDIATE").await?;
+
+    let mut present = Vec::new();
+    for &(table, column) in REFERENCE_COLUMNS {
+        let has_column: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+        )
+        .bind(table)
+        .bind(column)
+        .fetch_one(&mut *tx)
+        .await?;
+        if has_column {
+            present.push((table, column));
+        }
+    }
+
+    let tables: HashSet<&str> = present.iter().map(|(table, _)| *table).collect();
+    let mut triggers: Vec<(String, String)> = Vec::new();
+    for table in &tables {
+        let found: Vec<(String, String)> = sqlx::query_as(
+            "SELECT name, sql FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1",
+        )
+        .bind(table)
+        .fetch_all(&mut *tx)
+        .await?;
+        triggers.extend(found);
+    }
+    for (name, _) in &triggers {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "DROP TRIGGER \"{}\"",
+            name.replace('"', "\"\"")
+        )))
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query("CREATE TEMP TABLE account_id_map (old TEXT PRIMARY KEY, new TEXT NOT NULL)")
+        .execute(&mut *tx)
+        .await?;
+    for user in users {
+        sqlx::query("INSERT INTO account_id_map (old, new) VALUES (?1, ?2)")
+            .bind(&user.id)
+            .bind(
+                haruspex_bridge::identity_id_for_existing_user(&user.id)
+                    .simple()
+                    .to_string(),
+            )
+            .execute(&mut *tx)
+            .await?;
+    }
+
+    let mut rewritten = Vec::new();
+    for (table, column) in present {
+        // table and column names come from the constant list above
+        let table_sql = table.replace('"', "\"\"");
+        let column_sql = column.replace('"', "\"\"");
+        let result = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE \"{table_sql}\" SET \"{column_sql}\" = \
+             (SELECT new FROM account_id_map WHERE old = \"{table_sql}\".\"{column_sql}\") \
+             WHERE \"{column_sql}\" IN (SELECT old FROM account_id_map)"
+        )))
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() > 0 {
+            rewritten.push(RewrittenReference {
+                table: table.to_string(),
+                column: column.to_string(),
+                rows: result.rows_affected(),
+            });
+        }
+    }
+
+    sqlx::query("DROP TABLE account_id_map")
+        .execute(&mut *tx)
+        .await?;
+    for (_, sql) in triggers {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    Ok(rewritten)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::run_account_cutover as migrate_from_pools;
     use super::*;
     use time::OffsetDateTime;
 
     async fn source_pool() -> SqlitePool {
         let source = SqlitePool::connect("sqlite::memory:").await.unwrap();
         for statement in [
-            "CREATE TABLE user_accountz (id TEXT PRIMARY KEY, username TEXT, api_key TEXT, created_at INTEGER, deleted_at INTEGER, metadata TEXT)",
+            "CREATE TABLE user_accountz (id TEXT PRIMARY KEY, username TEXT, api_key TEXT, created_at INTEGER, deleted_at INTEGER, metadata TEXT, role TEXT, haruspex_user_id TEXT)",
             "CREATE TABLE user_peer_nodez (user_id TEXT, node_id TEXT, instance_name TEXT, created_at INTEGER, last_seen_at INTEGER, deleted_at INTEGER)",
             "CREATE TABLE user_credentialz (id TEXT, user_id TEXT, credential_id BLOB, credential_data TEXT, name TEXT, created_at INTEGER, last_used_at INTEGER, deleted_at INTEGER)",
             "CREATE TABLE invite_codez (id TEXT, code TEXT, code_type TEXT, grants_role TEXT, link_for_user_id TEXT, link_expires_at INTEGER, created_at INTEGER, used_at INTEGER, used_by_id TEXT, is_active INTEGER)",
@@ -1029,7 +1235,7 @@ mod tests {
             "CREATE TABLE webauthn_challenges (nonce TEXT, kind TEXT, challenge_json TEXT, user_id TEXT, username TEXT, is_account_link INTEGER, invite_code TEXT, created_at INTEGER, expires_at INTEGER)",
             "CREATE TABLE tower_sessions (id TEXT)",
             "INSERT INTO tower_sessions VALUES ('session')",
-            "INSERT INTO user_accountz VALUES ('user-a', 'alice', NULL, 1, NULL, NULL)",
+            "INSERT INTO user_accountz VALUES ('user-a', 'alice', NULL, 1, NULL, NULL, NULL, NULL)",
         ] {
             sqlx::query(statement).execute(&source).await.unwrap();
         }
@@ -1142,11 +1348,13 @@ mod tests {
     async fn invalid_metadata_is_detected_before_any_identity_is_copied() {
         for metadata in ["not json", "[1,2,3]", r#"{"grimoire_user_id":"other"}"#] {
             let source = source_pool().await;
-            sqlx::query("INSERT INTO user_accountz VALUES ('user-b', 'bob', NULL, 2, NULL, ?)")
-                .bind(metadata)
-                .execute(&source)
-                .await
-                .unwrap();
+            sqlx::query(
+                "INSERT INTO user_accountz VALUES ('user-b', 'bob', NULL, 2, NULL, ?, NULL, NULL)",
+            )
+            .bind(metadata)
+            .execute(&source)
+            .await
+            .unwrap();
             let target = SqlitePool::connect("sqlite::memory:").await.unwrap();
             haruspex::sqlite::migrate(&target).await.unwrap();
 
@@ -1308,348 +1516,187 @@ mod tests {
         assert_ne!(a, invite_a, "distinct namespaces must not collide");
     }
 
-    // full end-to-end flow against a real, self-contained tempdir database
-    // (its own grimoire.db + haruspex.db, migrated fresh). marked
-    // #[ignore] per this crate's existing convention for grimoire lib
-    // tests that touch real db pools (the pools are process-wide
-    // singletons, so this can't safely share a process with unrelated
-    // tests) - run explicitly with:
-    // cargo test -p grimoire --lib -- --ignored --exact cutover::haruspex::migrate_to_haruspex::tests::test_migrate_to_haruspex_full_flow_is_idempotent
+    async fn grimoire_at_migration_101() -> (tempfile::TempDir, SqlitePool) {
+        let dir = tempfile::tempdir().unwrap();
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.path().join("grimoire.db"))
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let pool = SqlitePool::connect_with(options).await.unwrap();
+        crate::database::run_migrator_to(
+            &pool,
+            &crate::migration_state::MIGRATOR,
+            crate::database::views::ALL,
+            Some(101),
+        )
+        .await
+        .unwrap();
+        (dir, pool)
+    }
+
+    async fn run_remaining_migrations(pool: &SqlitePool) {
+        crate::database::run_migrator_to(
+            pool,
+            &crate::migration_state::MIGRATOR,
+            crate::database::views::ALL,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn haruspex_pool() -> SqlitePool {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        haruspex::sqlite::migrate(&pool).await.unwrap();
+        pool
+    }
+
     #[tokio::test]
-    #[ignore = "needs its own process: touches the real db pool singletons"]
-    async fn test_migrate_to_haruspex_full_flow_is_idempotent() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let data_dir = tmp.path();
+    async fn a_database_without_legacy_accounts_needs_no_cutover() {
+        let (_dir, grimoire) = grimoire_at_migration_101().await;
+        assert!(!has_legacy_accounts(&grimoire).await.unwrap());
+        run_remaining_migrations(&grimoire).await;
+        assert!(!has_legacy_accounts(&grimoire).await.unwrap());
+    }
 
-        let config_toml = format!(
-            r#"data_dir = "{data_dir}"
+    #[tokio::test]
+    async fn cutover_moves_accounts_rewrites_references_and_lets_the_tables_drop() {
+        use haruspex::account::{sqlite::SqliteAccountStore, AccountStore};
+        use haruspex::identity::api_key::validate_api_key;
 
-[database]
-filename = "grimoire.db"
-
-[media]
-max_fs_file_size = 104857600
-supported_audio_formats = ["mp3", "flac"]
-
-[musicbrainz]
-enabled = false
-
-[logging]
-level = "warn"
-"#,
-            data_dir = data_dir.display()
-        );
-        let config_path = data_dir.join("freqhole-config.toml");
-        std::fs::write(&config_path, config_toml).expect("write config");
-        std::fs::write(data_dir.join("grimoire.db"), b"").expect("touch grimoire.db");
-
-        crate::config::init_config(Some(config_path)).expect("init config");
-        database::run_migrations().await.expect("run migrations");
-
-        let pool = database::connect().await.expect("connect");
-
-        let far_future = OffsetDateTime::now_utc().unix_timestamp() + 100_000;
-
-        // user A: active, has an api key.
-        sqlx::query(
-            "INSERT INTO user_accountz (id, username, api_key, created_at, deleted_at, metadata)
-             VALUES ('usera01', 'alice', 'apikey-a', 1000, NULL, NULL)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert user a");
-
-        // user B: soft-deleted, carries its own pre-existing metadata.
-        sqlx::query(
-            "INSERT INTO user_accountz (id, username, api_key, created_at, deleted_at, metadata)
-             VALUES ('userb02', 'bob', NULL, 1100, 5000, '{\"foo\":\"bar\"}')",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert user b");
-
-        // one active credential, one soft-deleted credential.
-        sqlx::query(
-            "INSERT INTO user_credentialz (id, user_id, credential_id, credential_data, name, created_at, last_used_at, deleted_at)
-             VALUES ('cred0001', 'usera01', ?, '{}', 'laptop', 1200, 1300, NULL)",
-        )
-        .bind(b"cred-a".to_vec())
-        .execute(&pool)
-        .await
-        .expect("insert credential 1");
-
-        sqlx::query(
-            "INSERT INTO user_credentialz (id, user_id, credential_id, credential_data, name, created_at, last_used_at, deleted_at)
-             VALUES ('cred0002', 'usera01', ?, '{}', NULL, 1250, NULL, 1400)",
-        )
-        .bind(b"cred-b".to_vec())
-        .execute(&pool)
-        .await
-        .expect("insert credential 2");
-
-        // one active device, one soft-deleted device with a NULL
-        // last_seen_at (exercises the coalesce-to-created_at fallback).
-        sqlx::query(
-            "INSERT INTO user_peer_nodez (user_id, node_id, instance_name, created_at, last_seen_at, deleted_at)
-             VALUES ('usera01', 'nodeaaa1', 'macbook', 1500, 1600, NULL)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert device 1");
-
-        sqlx::query(
-            "INSERT INTO user_peer_nodez (user_id, node_id, instance_name, created_at, last_seen_at, deleted_at)
-             VALUES ('userb02', 'nodebbb2', NULL, 1700, NULL, 5000)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert device 2");
-
-        // one pending knock, one already-resolved (rejected) knock.
-        sqlx::query(
-            "INSERT INTO knock_requestz (id, node_id, username, message, status, created_at, processed_at, processed_by)
-             VALUES ('knock001', 'nodeknk1', 'carol', 'let me in', 'pending', 1800, NULL, NULL)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert knock 1");
-
-        sqlx::query(
-            "INSERT INTO knock_requestz (id, node_id, username, message, status, created_at, processed_at, processed_by)
-             VALUES ('knock002', 'nodeknk2', 'dave', 'please', 'rejected', 1900, 2000, 'usera01')",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert knock 2");
-
-        // one active invite, one already-deactivated account-link invite.
-        sqlx::query(
-            "INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, link_expires_at, created_at, used_at, used_by_id, is_active)
-             VALUES ('invt0001', 'AAAA-BBBB-CCCC-DDDD', 'invite', 'member', NULL, NULL, 2100, NULL, NULL, 1)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert invite 1");
-
-        sqlx::query(
-            "INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, link_expires_at, created_at, used_at, used_by_id, is_active)
-             VALUES ('invt0002', 'EEEE-FFFF-GGGG-HHHH', 'account-link', 'viewer', 'usera01', 9999999999, 2200, NULL, NULL, 0)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert invite 2");
-
-        // neither a live nor an expired legacy challenge is migrated.
-        sqlx::query(
-            "INSERT INTO webauthn_challenges (nonce, kind, challenge_json, user_id, username, is_account_link, invite_code, created_at, expires_at)
-             VALUES ('nonce-live', 'registration', '{}', NULL, 'erin', 0, NULL, 2300, ?)",
-        )
-        .bind(far_future)
-        .execute(&pool)
-        .await
-        .expect("insert challenge 1");
-
-        sqlx::query(
-            "INSERT INTO webauthn_challenges (nonce, kind, challenge_json, user_id, username, is_account_link, invite_code, created_at, expires_at)
-             VALUES ('nonce-dead', 'authentication', '{}', 'usera01', NULL, 0, NULL, 100, 200)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert challenge 2");
-
-        // a couple of pre-cutover sessions, standing in for already
-        // logged-in users - these must not survive the migration.
-        sqlx::query(
-            "INSERT INTO tower_sessions (id, data, expiry_date) VALUES ('sess-a', X'00', 9999999999)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert session 1");
-        sqlx::query(
-            "INSERT INTO tower_sessions (id, data, expiry_date) VALUES ('sess-b', X'00', 9999999999)",
-        )
-        .execute(&pool)
-        .await
-        .expect("insert session 2");
-
-        // --- first run ---
-        let report1 = migrate_to_haruspex().await.expect("first migration run");
-
-        assert_eq!(report1.identities.examined, 2);
-        assert_eq!(report1.identities.inserted, 2);
-        assert_eq!(report1.identities.already_existed, 0);
-
-        assert_eq!(report1.api_keys.examined, 1);
-        assert_eq!(report1.api_keys.inserted, 1);
-
-        assert_eq!(report1.credentials.examined, 2);
-        assert_eq!(report1.credentials.inserted, 2);
-
-        assert_eq!(report1.devices.examined, 2);
-        assert_eq!(report1.devices.inserted, 2);
-
-        assert_eq!(report1.knocks.examined, 2);
-        assert_eq!(report1.knocks.inserted, 2);
-
-        assert_eq!(report1.invites.examined, 2);
-        assert_eq!(report1.invites.inserted, 2);
-
-        assert_eq!(report1.challenges.examined, 2);
-        assert_eq!(report1.challenges.inserted, 0);
-        assert_eq!(report1.challenges.skipped, 2);
-
-        assert!(report1.unresolved_user_refs.is_empty());
-        assert!(report1.unexpected_knock_status.is_empty());
-        assert!(report1.is_clean());
-        assert_eq!(report1.flushed_sessions, 2);
-
-        let remaining_sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
-            .fetch_one(&pool)
-            .await
-            .expect("count remaining sessions");
-        assert_eq!(remaining_sessions, 0);
-
-        let haruspex_pool = database::connect_haruspex().await.expect("haruspex pool");
-
-        // bridge check + metadata merge spot check for user B.
-        let expected_identity_id = haruspex_bridge::identity_id_for_existing_user("userb02");
-        let (actual_id, metadata, deleted_at): (String, Option<String>, Option<i64>) =
-            sqlx::query_as("SELECT id, metadata, deleted_at FROM identityz WHERE username = 'bob'")
-                .fetch_one(&haruspex_pool)
-                .await
-                .expect("fetch identity b");
-        assert_eq!(actual_id, expected_identity_id.to_string());
-        assert_eq!(deleted_at, Some(5000));
-        let metadata: serde_json::Value =
-            serde_json::from_str(&metadata.expect("metadata present")).expect("valid json");
-        assert_eq!(metadata["grimoire_user_id"], "userb02");
-        assert_eq!(metadata["foo"], "bar");
-
-        // device_nodez coalesce spot check.
-        let last_seen_at: i64 =
-            sqlx::query_scalar("SELECT last_seen_at FROM device_nodez WHERE node_id = 'nodebbb2'")
-                .fetch_one(&haruspex_pool)
-                .await
-                .expect("fetch device 2");
-        assert_eq!(last_seen_at, 1700, "coalesced from created_at");
-
-        // knockz spot check: status mapping, scope, metadata, id format.
-        let (id, status, scope_key, scope_json, metadata_json): (
-            String,
-            String,
-            String,
-            String,
-            Option<String>,
-        ) = sqlx::query_as(
-            "SELECT id, status, scope_key, scope_json, metadata_json FROM knockz WHERE node_id = 'nodeknk2'",
-        )
-        .fetch_one(&haruspex_pool)
-        .await
-        .expect("fetch knock 2");
-        assert_eq!(status, "denied", "rejected maps to denied");
-        assert_eq!(scope_key, scope_json);
-        let scope: KnockScope = serde_json::from_str(&scope_json).expect("valid scope json");
-        assert_eq!(
-            scope,
-            KnockScope::Account {
-                requested_username: Some("dave".to_string())
-            }
-        );
-        assert!(
-            uuid::Uuid::parse_str(&id).is_ok(),
-            "knockz.id must be a valid uuid"
-        );
-        let metadata_json: serde_json::Value =
-            serde_json::from_str(&metadata_json.expect("metadata_json present"))
-                .expect("valid json");
-        assert_eq!(metadata_json["grimoire_knock_id"], "knock002");
-
-        // invite_codez spot check: id format + link_for_user_id bridge
-        // resolution.
-        let (invite_id, link_for_user_id): (String, Option<String>) = sqlx::query_as(
-            "SELECT id, link_for_user_id FROM invite_codez WHERE code = 'EEEE-FFFF-GGGG-HHHH'",
-        )
-        .fetch_one(&haruspex_pool)
-        .await
-        .expect("fetch invite 2");
-        assert!(
-            uuid::Uuid::parse_str(&invite_id).is_ok(),
-            "invite_codez.id must be a valid uuid"
-        );
-        assert_eq!(
-            link_for_user_id,
-            Some(haruspex_bridge::identity_id_for_existing_user("usera01").to_string())
-        );
-
-        let challenge_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM webauthn_challengez WHERE nonce IN ('nonce-live', 'nonce-dead')",
-        )
-        .fetch_one(&haruspex_pool)
-        .await
-        .expect("count legacy challenges");
-        assert_eq!(challenge_count, 0);
-
+        let (_dir, grimoire) = grimoire_at_migration_101().await;
+        let haruspex_pool = haruspex_pool().await;
+        for statement in [
+            "INSERT INTO user_accountz (id, username, role, api_key, created_at, updated_at, deleted_at, haruspex_user_id, metadata) VALUES \
+             ('root0001', 'freqroot', 'root', NULL, 100, 100, NULL, NULL, NULL), \
+             ('alice002', 'alice', 'admin', 'key-alice', 200, 200, NULL, 'fed-alice', '{\"avatar_url\":\"u\"}'), \
+             ('bob00003', 'bob', 'member', NULL, 300, 300, 350, NULL, NULL)",
+            "INSERT INTO user_credentialz (id, user_id, credential_id, credential_data, created_at) VALUES ('cred1', 'alice002', X'01', '{}', 210)",
+            "INSERT INTO user_peer_nodez (user_id, node_id, instance_name, created_at, last_seen_at) VALUES ('alice002', 'nodealice', 'laptop', 220, 230)",
+            "INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, created_at) VALUES ('inv1', 'AAAA-BBBB', 'account-link', 'member', 'alice002', 240)",
+            "INSERT INTO user_favoritez (id, user_id, target_type, target_id, created_at) VALUES ('f1', 'alice002', 'song', 's1', 250), ('f2', 'bob00003', 'song', 's1', 251)",
+            "INSERT INTO user_ratingz (id, user_id, target_type, target_id, rating, created_at, updated_at) VALUES ('r1', 'alice002', 'song', 's1', 5, 260, 1000)",
+        ] {
+            sqlx::query(statement).execute(&grimoire).await.unwrap();
+        }
+        // the account bridge made the root's identity earlier, with a stale
+        // name and creation time, and an admin grant standing in for root.
         let identities = SqliteIdentityStore::new(haruspex_pool.clone());
-        let user_a_id = haruspex_bridge::identity_id_for_existing_user("usera01");
-        let mut current = identities.get_identity(user_a_id).await.unwrap().unwrap();
-        current.username = Some("new-alice".to_string());
-        current.metadata = Some(serde_json::json!({
-            "grimoire_user_id": "usera01",
-            "extra": {"keep": true}
-        }));
-        current.deleted_at = Some(1800);
-        identities.upsert_identity(current.clone()).await.unwrap();
+        let root_identity = haruspex_bridge::identity_id_for_existing_user("root0001");
+        identities
+            .upsert_identity(Identity {
+                id: root_identity,
+                username: Some("stale".into()),
+                created_at: 999,
+                metadata: Some(serde_json::json!({"grimoire_user_id": "root0001"})),
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+        let accounts = SqliteAccountStore::new(haruspex_pool.clone());
+        accounts
+            .set_role(root_identity, Role::Admin, "root", 999)
+            .await
+            .unwrap();
 
-        // a retry must not replace more recent identity state.
-        let report2 = migrate_to_haruspex().await.expect("second migration run");
-        assert_eq!(
-            identities.get_identity(user_a_id).await.unwrap(),
-            Some(current.clone())
-        );
+        assert!(has_legacy_accounts(&grimoire).await.unwrap());
+        let report = run_account_cutover(&grimoire, &haruspex_pool)
+            .await
+            .unwrap();
+        assert!(report.is_clean());
+        assert_eq!(report.identities.examined, 3);
+        let favorites = report
+            .rewritten_references
+            .iter()
+            .find(|r| r.table == "user_favoritez" && r.column == "user_id")
+            .unwrap();
+        assert_eq!(favorites.rows, 2);
 
-        assert_eq!(report2.identities.inserted, 0);
-        assert_eq!(report2.identities.already_existed, 2);
-        assert_eq!(report2.api_keys.inserted, 0);
-        assert_eq!(report2.api_keys.already_existed, 1);
-        assert_eq!(report2.credentials.inserted, 0);
-        assert_eq!(report2.credentials.already_existed, 2);
-        assert_eq!(report2.devices.inserted, 0);
-        assert_eq!(report2.devices.already_existed, 2);
-        assert_eq!(report2.knocks.inserted, 0);
-        assert_eq!(report2.knocks.already_existed, 2);
-        assert_eq!(report2.invites.inserted, 0);
-        assert_eq!(report2.invites.already_existed, 2);
-        assert_eq!(report2.challenges.inserted, 0);
-        assert_eq!(report2.challenges.already_existed, 0);
-        assert_eq!(report2.challenges.skipped, 2);
-        assert!(report2.is_clean());
+        let id_of = |legacy: &str| haruspex_bridge::identity_id_for_existing_user(legacy);
+        let root = accounts.get(id_of("root0001")).await.unwrap().unwrap();
         assert_eq!(
-            report2.flushed_sessions, 0,
-            "nothing left to flush on a rerun with no new sessions created in between"
+            (root.username.as_str(), root.role, root.created_at),
+            ("freqroot", Role::Root, 100)
         );
+        assert_eq!(accounts.first_root().await.unwrap().unwrap().id, root.id);
+        let alice = accounts.get(id_of("alice002")).await.unwrap().unwrap();
+        assert_eq!(alice.role, Role::Admin);
+        assert_eq!(
+            accounts
+                .find_by_metadata_text("haruspex_user_id", "fed-alice")
+                .await
+                .unwrap()
+                .map(|a| a.id),
+            Some(alice.id)
+        );
+        assert_eq!(alice.metadata.as_ref().unwrap()["avatar_url"], "u");
+        let bob = accounts.get(id_of("bob00003")).await.unwrap().unwrap();
+        assert_eq!((bob.role, bob.deleted_at), (Role::Member, Some(350)));
 
-        current.metadata = Some(serde_json::json!({"grimoire_user_id": "another-user"}));
-        identities.upsert_identity(current.clone()).await.unwrap();
-        assert!(migrate_to_haruspex().await.is_err());
         assert_eq!(
-            identities.get_identity(user_a_id).await.unwrap(),
-            Some(current.clone())
+            validate_api_key(&identities, "key-alice")
+                .await
+                .unwrap()
+                .map(|identity| identity.id),
+            Some(alice.id)
         );
+        let device = identities.resolve_device("nodealice").await.unwrap();
+        assert_eq!(device.map(|d| d.identity_id), Some(alice.id));
+        let invite: Option<String> = sqlx::query_scalar(
+            "SELECT link_for_user_id FROM invite_codez WHERE code = 'AAAA-BBBB'",
+        )
+        .fetch_optional(&haruspex_pool)
+        .await
+        .unwrap();
+        assert_eq!(invite, Some(alice.id.to_string()));
 
-        current.metadata = Some(serde_json::json!({"grimoire_user_id": "usera01"}));
-        identities.upsert_identity(current).await.unwrap();
-        let duplicate = Identity {
-            id: Uuid::new_v4(),
-            username: None,
-            created_at: 3000,
-            metadata: Some(serde_json::json!({"grimoire_user_id": "userb02"})),
-            deleted_at: Some(3001),
-        };
-        identities.upsert_identity(duplicate.clone()).await.unwrap();
-        assert!(migrate_to_haruspex().await.is_err());
+        let favorite_owners: Vec<String> =
+            sqlx::query_scalar("SELECT user_id FROM user_favoritez ORDER BY id")
+                .fetch_all(&grimoire)
+                .await
+                .unwrap();
         assert_eq!(
-            identities.get_identity(duplicate.id).await.unwrap(),
-            Some(duplicate)
+            favorite_owners,
+            [alice.id.simple().to_string(), bob.id.simple().to_string()]
         );
+        // an id rewrite is not an edit: the rating keeps its updated_at, and
+        // the trigger that maintains it is still there.
+        let rating: (String, i64) =
+            sqlx::query_as("SELECT user_id, updated_at FROM user_ratingz WHERE id = 'r1'")
+                .fetch_one(&grimoire)
+                .await
+                .unwrap();
+        assert_eq!(rating, (alice.id.simple().to_string(), 1000));
+        let trigger_present: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'trg_user_ratingz_updated_at')",
+        )
+        .fetch_one(&grimoire)
+        .await
+        .unwrap();
+        assert!(trigger_present);
+
+        // running it again, as after an interrupted boot, changes nothing.
+        let repeat = run_account_cutover(&grimoire, &haruspex_pool)
+            .await
+            .unwrap();
+        assert!(repeat.rewritten_references.is_empty());
+        assert_eq!(accounts.list(&Default::default()).await.unwrap().len(), 2);
+
+        run_remaining_migrations(&grimoire).await;
+        let legacy_tables: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type = 'table' AND name IN \
+             ('user_accountz', 'user_credentialz', 'user_peer_nodez', 'invite_codez', \
+              'knock_requestz', 'webauthn_challenges')",
+        )
+        .fetch_one(&grimoire)
+        .await
+        .unwrap();
+        assert_eq!(legacy_tables, 0);
+        assert!(!has_legacy_accounts(&grimoire).await.unwrap());
+        let favorites_kept: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_favoritez")
+            .fetch_one(&grimoire)
+            .await
+            .unwrap();
+        assert_eq!(favorites_kept, 2);
     }
 }

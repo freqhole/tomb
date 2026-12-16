@@ -109,7 +109,7 @@ impl RatingsService {
         .await?;
 
         // create feed event
-        if let Ok(Some(username)) = crate::users::directory::username_for(&pool, user_id).await {
+        if let Ok(Some(username)) = crate::users::directory::username_for(user_id).await {
             let _ = upsert_rating_feed_event(
                 &target_type_str,
                 &request.target_id,

@@ -262,12 +262,6 @@ mod tests {
         crate::config::init_config(Some(config_path)).unwrap();
         crate::database::run_migrations().await.unwrap();
         let pool = crate::database::connect().await.unwrap();
-        sqlx::query(
-            "INSERT INTO user_accountz (id, username, role) VALUES ('sender', 'sender', 'root')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
         let caller = Caller::new("sender", "sender", crate::users::UserRole::Root);
         let body = json!({
             "remote_album_id": "source-album",

@@ -670,7 +670,7 @@ pub async fn get_playback_session(session_id: &str) -> GrimoireResponse<Playback
 
     match result {
         Ok(Some(row)) => {
-            let username = crate::users::directory::username_for(&pool, &row.user_id)
+            let username = crate::users::directory::username_for(&row.user_id)
                 .await
                 .ok()
                 .flatten();
@@ -781,7 +781,6 @@ pub async fn list_playback_sessions(
     };
 
     let usernames = crate::users::directory::usernames_for(
-        &pool,
         rows.iter().map(|row| row.user_id.clone()).collect(),
     )
     .await

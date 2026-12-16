@@ -137,7 +137,7 @@ pub async fn get_overview_stats() -> GrimoireResponse<OverviewStats> {
         Err(e) => return GrimoireResponse::failure("Failed to fetch overview statistics", vec![e.into()]),
     };
 
-    let total_users = match crate::users::directory::active_user_count(&pool).await {
+    let total_users = match crate::users::directory::active_user_count().await {
         Ok(count) => count,
         Err(e) => {
             return GrimoireResponse::failure("Failed to count users", vec![e.into()]);
@@ -357,7 +357,7 @@ pub async fn get_user_stats(user_id: &str) -> GrimoireResponse<UserStats> {
         }
     };
 
-    let username = match crate::users::directory::username_for(&pool, user_id).await {
+    let username = match crate::users::directory::username_for(user_id).await {
         Ok(Some(username)) => username,
         Ok(None) => return GrimoireResponse::failure("User not found", vec![]),
         Err(e) => {
@@ -409,7 +409,7 @@ pub async fn get_all_user_stats(limit: i64) -> GrimoireResponse<Vec<UserStats>> 
         }
     };
 
-    let accounts = match crate::users::directory::active_users(&pool).await {
+    let accounts = match crate::users::directory::active_users().await {
         Ok(accounts) => accounts,
         Err(e) => {
             return GrimoireResponse::failure("Failed to fetch user statistics", vec![e.into()])

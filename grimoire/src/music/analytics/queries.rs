@@ -177,7 +177,7 @@ pub async fn get_user_listening_history(
     };
 
     // every row belongs to the requested user
-    let username = crate::users::directory::username_for(&pool, user_id)
+    let username = crate::users::directory::username_for(user_id)
         .await
         .ok()
         .flatten();
@@ -437,7 +437,7 @@ pub async fn get_session_summary(session_id: &str) -> GrimoireResponse<SessionSu
         .collect();
 
     let session_username = match &session_meta.user_id {
-        Some(user_id) => crate::users::directory::username_for(&pool, user_id)
+        Some(user_id) => crate::users::directory::username_for(user_id)
             .await
             .ok()
             .flatten(),

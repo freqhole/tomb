@@ -732,34 +732,21 @@ async fn passkey_account_link_preserves_target_identity_and_metadata() {
 
 #[cfg(feature = "webauthn")]
 #[tokio::test]
-async fn passkey_account_link_rejects_unmapped_identity_without_consuming_invite() {
+async fn passkey_account_link_rejects_a_non_account_identity_without_consuming_invite() {
     let _app = app().await;
-    let service = UserService::new();
-    let user = service
-        .register_user(&CreateUserRequest {
-            username: "passkey-unmapped-target".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
     let pool = auth_test_pool(_app).await;
+    // an identity that holds no instance role is not an account, even with a name.
     let identity_id = uuid::Uuid::new_v4().to_string();
-    let metadata = serde_json::json!({"grimoire_user_id": user.id});
-    sqlx::query(
-        "INSERT INTO identityz (id, username, created_at, metadata) VALUES (?1, ?2, ?3, ?4)",
-    )
-    .bind(&identity_id)
-    .bind(&user.username)
-    .bind(100_i64)
-    .bind(metadata.to_string())
-    .execute(&pool)
-    .await
-    .unwrap();
+    sqlx::query("INSERT INTO identityz (id, username, created_at) VALUES (?1, ?2, ?3)")
+        .bind(&identity_id)
+        .bind("passkey-not-an-account")
+        .bind(100_i64)
+        .execute(&pool)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, created_at, is_active, max_uses, use_count) VALUES (?1, ?2, 'account-link', 'member', ?3, ?4, 1, 1, 0)")
         .bind(uuid::Uuid::new_v4().to_string())
-        .bind("non-derived-link")
+        .bind("non-account-link")
         .bind(&identity_id)
         .bind(100_i64)
         .execute(&pool)
@@ -768,22 +755,22 @@ async fn passkey_account_link_rejects_unmapped_identity_without_consuming_invite
 
     let result = grimoire::users::webauthn_ceremony::register_start(
         ALLOWED_ORIGIN,
-        &user.username,
-        Some("non-derived-link"),
+        "passkey-not-an-account",
+        Some("non-account-link"),
     )
     .await;
     assert!(matches!(
         result,
-        Err(grimoire::users::webauthn_ceremony::WebauthnCeremonyError::Internal(_))
+        Err(grimoire::users::webauthn_ceremony::WebauthnCeremonyError::BadRequest(_))
     ));
     let use_count: i64 = sqlx::query_scalar("SELECT use_count FROM invite_codez WHERE code = ?1")
-        .bind("non-derived-link")
+        .bind("non-account-link")
         .fetch_one(&pool)
         .await
         .unwrap();
     assert_eq!(use_count, 0);
     let identities: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identityz WHERE username = ?1")
-        .bind(&user.username)
+        .bind("passkey-not-an-account")
         .fetch_one(&pool)
         .await
         .unwrap();

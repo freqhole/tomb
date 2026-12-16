@@ -4,20 +4,16 @@
 //! user authentication, authorization, and account management, plus
 //! domain-agnostic favorites/ratings (see the `favoritez` submodule).
 
+pub(crate) mod accounts;
 pub mod directory;
 pub mod favoritez;
+pub(crate) mod knock_accounts;
 pub mod models;
 pub mod repository;
 pub mod service;
 pub mod webauthn;
 pub mod webauthn_ceremony;
 pub mod webauthn_models;
-
-// CUTOVER: preserve the old public entry points until the migration is removed.
-pub use crate::cutover::haruspex::{
-    backfill_instance_grants, migrate_to_haruspex, BackfillReport, MigrationReport, TableCounts,
-    UnresolvedUserRef,
-};
 
 // Re-export commonly used types
 pub use models::{

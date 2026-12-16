@@ -2,7 +2,6 @@
 //! the sqlite online backup api, integrity checks and content hashes.
 
 use std::fs::{self, File};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -30,34 +29,6 @@ pub(crate) async fn connect_backup(path: &Path) -> Result<SqliteConnection> {
     SqliteConnection::connect_with(&options)
         .await
         .with_context(|| format!("failed to open backup {}", path.display()))
-}
-
-pub(crate) fn hash_backup(path: &Path) -> Result<String> {
-    let metadata = fs::symlink_metadata(path)
-        .with_context(|| format!("backup file is unavailable: {}", path.display()))?;
-    if !metadata.file_type().is_file() {
-        bail!("backup is not a regular file: {}", path.display());
-    }
-    for suffix in ["-wal", "-shm", "-journal"] {
-        let mut sidecar = path.as_os_str().to_os_string();
-        sidecar.push(suffix);
-        match fs::symlink_metadata(PathBuf::from(sidecar)) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-            Ok(_) => bail!("backup has a SQLite sidecar: {}", path.display()),
-        }
-    }
-    let mut file = File::open(path)?;
-    let mut hash = blake3::Hasher::new();
-    let mut buffer = [0; 128 * 1024];
-    loop {
-        let read = file.read(&mut buffer)?;
-        if read == 0 {
-            break;
-        }
-        hash.update(&buffer[..read]);
-    }
-    Ok(hash.finalize().to_hex().to_string())
 }
 
 pub(crate) async fn copy_database(source: &Path, destination: &Path, create: bool) -> Result<()> {

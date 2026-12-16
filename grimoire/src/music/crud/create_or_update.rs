@@ -1005,8 +1005,7 @@ pub async fn find_or_create_album_for_artist(
 
         // create feed event for new album
         if let Some(ref user_id) = created_by {
-            if let Ok(Some(username)) = crate::users::directory::username_for(&pool, user_id).await
-            {
+            if let Ok(Some(username)) = crate::users::directory::username_for(user_id).await {
                 let _ = upsert_album_feed_event(&album.id, user_id, &username, 1).await;
             }
         }

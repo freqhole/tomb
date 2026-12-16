@@ -13,7 +13,6 @@
 //! always safe since every check in `maintenance::repair_library_images`
 //! is itself idempotent.
 
-use crate::database;
 use crate::jobs::job_events::{self, JobEvent};
 use crate::jobs::{create_job, CreateJobRequest, Job, JobError, JobType};
 use crate::maintenance::{
@@ -330,8 +329,7 @@ async fn enqueue_next_batch(
 }
 
 async fn resolve_username(user_id: &str) -> Option<String> {
-    let pool = database::connect().await.ok()?;
-    crate::users::directory::username_for(&pool, user_id)
+    crate::users::directory::username_for(user_id)
         .await
         .ok()
         .flatten()
