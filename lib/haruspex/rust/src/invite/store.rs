@@ -196,6 +196,12 @@ pub enum InviteManagementError {
     /// the code links a device to an existing account, so it cannot create one.
     #[error("this code links a device and cannot create an account")]
     NotRegistrationCode,
+    /// registering with a regular invite needs the name the account will have.
+    #[error("a username is required for invite codes")]
+    UsernameRequired,
+    /// the account-link code cannot link this account or device.
+    #[error("account-link conflict: {0}")]
+    LinkConflict(String),
     #[error(transparent)]
     Account(#[from] AccountManagementError),
     #[error(transparent)]
@@ -215,6 +221,8 @@ impl InviteManagementError {
             Self::Unavailable(InviteAvailability::Exhausted) => "invite_exhausted",
             Self::Unavailable(_) => "invite_inactive",
             Self::NotRegistrationCode => "invite_wrong_type",
+            Self::UsernameRequired => "username_required",
+            Self::LinkConflict(_) => "account_link_conflict",
             Self::Account(error) => error.error_type(),
             Self::Store(_) => "invite_store_failed",
         }
@@ -232,6 +240,8 @@ impl InviteManagementError {
             Self::Unavailable(InviteAvailability::Exhausted) => "error-invite-exhausted",
             Self::Unavailable(_) => "error-invite-inactive",
             Self::NotRegistrationCode => "error-invite-wrong-type",
+            Self::UsernameRequired => "error-invite-username-required",
+            Self::LinkConflict(_) => "error-invite-link-conflict",
             Self::Account(error) => error.message_key(),
             Self::Store(_) => "error-invite-store-failed",
         }
@@ -307,6 +317,37 @@ pub trait ManagedInviteStore: InviteStore {
         username: &str,
         now: i64,
     ) -> Result<Account, InviteManagementError>;
+    /// the code, if it can be redeemed now: `InviteNotFound` when unknown,
+    /// `Unavailable` when expired, used up or retired.
+    async fn check_code(&self, code: &str, now: i64) -> Result<InviteCode, InviteManagementError>;
+    /// redeem a public code. an account-link code signs in the account it
+    /// links, and links `node_id` as a device; any other code creates an
+    /// account named `username` with the code's role. a `node_id` that cannot
+    /// be linked to a newly created account does not fail the registration.
+    async fn redeem_code(
+        &self,
+        code: &str,
+        username: Option<&str>,
+        node_id: Option<&str>,
+        now: i64,
+    ) -> Result<RedeemedInvite, InviteManagementError>;
+    /// redeem an account-link code for `account`, optionally linking
+    /// `node_id`, in one transaction. the code must link exactly this account.
+    async fn redeem_link(
+        &self,
+        code: &str,
+        account: Uuid,
+        node_id: Option<&str>,
+        now: i64,
+    ) -> Result<Account, InviteManagementError>;
+}
+
+/// what redeeming a public code produced.
+#[derive(Debug, Clone)]
+pub struct RedeemedInvite {
+    pub account: Account,
+    /// the code linked a device to an existing account rather than creating one.
+    pub account_link: bool,
 }
 
 /// generate a random invite code: four groups of four uppercase
@@ -345,6 +386,8 @@ mod tests {
             InviteManagementError::Unavailable(InviteAvailability::Exhausted),
             InviteManagementError::Unavailable(InviteAvailability::Inactive),
             InviteManagementError::NotRegistrationCode,
+            InviteManagementError::UsernameRequired,
+            InviteManagementError::LinkConflict(String::new()),
             InviteManagementError::Account(AccountManagementError::UsernameTaken),
             InviteManagementError::Store(StoreError::NotFound),
         ] {

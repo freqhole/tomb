@@ -8,5 +8,5 @@ pub mod store;
 
 pub use store::{
     generate_invite_code, InviteCode, InviteCodeType, InviteManagementError, InviteManagementStore,
-    InviteStore, ManagedInviteStore, NewInvite, ACCOUNT_LINK_TTL_SECS,
+    InviteStore, ManagedInviteStore, NewInvite, RedeemedInvite, ACCOUNT_LINK_TTL_SECS,
 };

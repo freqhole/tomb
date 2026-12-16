@@ -71,7 +71,7 @@ level = "warn"
     assert!(duplicate
         .errors
         .iter()
-        .any(|error| error.error_type == "user_already_exists"));
+        .any(|error| error.error_type == "username_taken"));
     assert!(service.get_user_by_node_id(&first).await.data.is_none());
     assert!(service
         .get_user_peer_nodes(&alice.id, false)
@@ -99,7 +99,7 @@ level = "warn"
         assert!(response.errors.iter().any(|error| {
             error
                 .detail
-                .contains("cannot assign peers to the root user")
+                .contains("devices cannot be assigned to the root account")
         }));
     }
 
@@ -137,7 +137,7 @@ level = "warn"
     assert!(removed
         .errors
         .iter()
-        .any(|error| error.error_type == "peer_node_already_registered"));
+        .any(|error| error.error_type == "node_already_registered"));
     assert!(service
         .get_user_by_username("unusedname")
         .await
@@ -358,11 +358,14 @@ level = "warn"
             !response.success,
             "{command} allowed deleted user assignment"
         );
-        assert!(response.errors.iter().any(|error| {
-            error
-                .detail
-                .contains("cannot assign peers to a deleted user")
-        }));
+        assert!(
+            response
+                .errors
+                .iter()
+                .any(|error| error.title == "that account is deleted"),
+            "{command}: {:?}",
+            response.errors
+        );
     }
 
     let deleted_at = identities

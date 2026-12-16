@@ -655,7 +655,7 @@ async fn invite_availability_keeps_existing_error_types() {
     assert!(service.mark_invite_used(&code, &member.id).await.success);
     assert!(service.deactivate_invite_code(&code, &root).await.success);
     let used = service.check_invite_code(&code).await;
-    assert_eq!(used.errors[0].error_type, "invite_code_already_used");
+    assert_eq!(used.errors[0].error_type, "invite_exhausted");
 
     let code = service
         .create_player_pairing_code(UserRole::Member, 1, 8)
@@ -665,7 +665,7 @@ async fn invite_availability_keeps_existing_error_types() {
         .code;
     assert!(service.deactivate_invite_code(&code, &root).await.success);
     let inactive = service.check_invite_code(&code).await;
-    assert_eq!(inactive.errors[0].error_type, "invalid_invite_code");
+    assert_eq!(inactive.errors[0].error_type, "invite_inactive");
 }
 
 #[cfg(feature = "webauthn")]

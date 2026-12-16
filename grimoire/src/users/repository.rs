@@ -19,7 +19,6 @@ use haruspex::auth::sqlite::SqliteAuthStore;
 use haruspex::auth::{ApiKeyError, AuthFailure, AuthResolver, ManagedApiKeyStore};
 use haruspex::device::{AllowDevice, AllowTarget, DeviceManagementError, ManagedDeviceStore};
 use haruspex::error::StoreError;
-use haruspex::identity::DeviceManagementStore;
 use haruspex::identity::IdentityStore;
 use haruspex::invite::InviteCode as HaruspexInviteCode;
 use haruspex::invite::InviteCodeType as HaruspexInviteCodeType;
@@ -54,13 +53,6 @@ fn device_to_peer_node(device: haruspex::identity::DeviceNode, user_id: &str) ->
     }
 }
 
-/// open haruspex's invite store, the same way every other haruspex-backed
-/// store in this crate reports a connection failure.
-async fn invite_store() -> AuthResult<haruspex::invite::sqlite::SqliteInviteStore> {
-    let pool = database::connect_haruspex().await?;
-    Ok(haruspex::invite::sqlite::SqliteInviteStore::new(pool))
-}
-
 /// a credential that does not resolve is "no user", not an error; only a
 /// failing store is.
 fn resolved(result: Result<Account, AuthFailure>) -> AuthResult<Option<Account>> {
@@ -75,11 +67,19 @@ async fn auth_store() -> AuthResult<SqliteAuthStore> {
     Ok(SqliteAuthStore::new(database::connect_haruspex().await?))
 }
 
-fn api_key_error(error: ApiKeyError) -> AuthError {
-    match error {
-        ApiKeyError::AccountNotFound | ApiKeyError::AccountDeleted => AuthError::UserNotFound,
-        ApiKeyError::Store(error) => error.into(),
-    }
+/// the store behind api keys; a connection failure is a store failure.
+async fn key_store() -> Result<SqliteAuthStore, ApiKeyError> {
+    let pool = database::connect_haruspex().await.map_err(|error| {
+        ApiKeyError::Store(StoreError::Conflict(format!(
+            "failed to open the auth store: {error}"
+        )))
+    })?;
+    Ok(SqliteAuthStore::new(pool))
+}
+
+/// a user id that is not an account id names no account.
+fn key_account(user_id: &str) -> Result<Uuid, ApiKeyError> {
+    identity_id_for_user(user_id).ok_or(ApiKeyError::AccountNotFound)
 }
 
 async fn managed_devices(
@@ -223,20 +223,6 @@ impl UserRepository {
         Ok(user_from_account(account))
     }
 
-    /// create an account from an invite code and spend the code, together.
-    pub async fn register_with_invite(
-        &self,
-        code: &str,
-        username: &str,
-    ) -> Result<User, InviteManagementError> {
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let account = managed_invites()
-            .await?
-            .register_with_invite(code, username, now)
-            .await?;
-        Ok(user_from_account(account))
-    }
-
     /// Find a user by ID
     pub async fn find_user_by_id(&self, user_id: &str) -> AuthResult<Option<User>> {
         let Some(identity_id) = identity_id_for_user(user_id) else {
@@ -323,12 +309,8 @@ impl UserRepository {
     }
 
     /// issue a new key, replacing any existing key.
-    pub async fn generate_api_key(&self, user_id: &str) -> AuthResult<User> {
-        let (account, key) = auth_store()
-            .await?
-            .issue_key(require_identity_id(user_id)?)
-            .await
-            .map_err(api_key_error)?;
+    pub async fn generate_api_key(&self, user_id: &str) -> Result<User, ApiKeyError> {
+        let (account, key) = key_store().await?.issue_key(key_account(user_id)?).await?;
         Ok(User {
             api_key: Some(key),
             ..user_from_account(account)
@@ -336,34 +318,22 @@ impl UserRepository {
     }
 
     /// revoke a key without returning it.
-    pub async fn revoke_api_key(&self, user_id: &str) -> AuthResult<User> {
-        let account = auth_store()
-            .await?
-            .revoke_key(require_identity_id(user_id)?)
-            .await
-            .map_err(api_key_error)?;
+    pub async fn revoke_api_key(&self, user_id: &str) -> Result<User, ApiKeyError> {
+        let account = key_store().await?.revoke_key(key_account(user_id)?).await?;
         Ok(user_from_account(account))
     }
 
     /// whether an active account currently has a key issued.
-    pub async fn has_api_key(&self, user_id: &str) -> AuthResult<bool> {
-        let Some(identity_id) = identity_id_for_user(user_id) else {
-            return Ok(false);
-        };
-        match auth_store().await?.has_key(identity_id).await {
-            Ok(has_key) => Ok(has_key),
-            Err(ApiKeyError::AccountNotFound | ApiKeyError::AccountDeleted) => Ok(false),
-            Err(error) => Err(api_key_error(error)),
-        }
+    pub async fn api_key_status(&self, user_id: &str) -> Result<bool, ApiKeyError> {
+        key_store().await?.has_key(key_account(user_id)?).await
     }
 
     /// issue an api key only when the account does not already have one.
-    pub async fn ensure_api_key(&self, user: User) -> AuthResult<(User, bool)> {
-        let (_, key) = auth_store()
+    pub async fn ensure_api_key(&self, user: User) -> Result<(User, bool), ApiKeyError> {
+        let (_, key) = key_store()
             .await?
-            .ensure_key(require_identity_id(&user.id)?)
-            .await
-            .map_err(api_key_error)?;
+            .ensure_key(key_account(&user.id)?)
+            .await?;
         let issued = key.is_some();
         Ok((
             User {
@@ -475,69 +445,63 @@ impl UserRepository {
         Ok(to_grimoire_invite_code(created))
     }
 
-    /// Find an invite code by code string
-    pub async fn find_invite_code(&self, code: &str) -> AuthResult<Option<InviteCode>> {
-        Ok(invite_store()
-            .await?
-            .find_by_code(code)
-            .await?
-            .map(to_grimoire_invite_code))
+    /// the invite, if it can be redeemed now.
+    pub async fn check_invite(&self, code: &str) -> Result<InviteCode, InviteManagementError> {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        Ok(to_grimoire_invite_code(
+            managed_invites().await?.check_code(code, now).await?,
+        ))
     }
 
-    /// Mark an invite code as used
-    pub async fn use_invite_code(&self, code: &str, used_by_id: &str) -> AuthResult<()> {
-        self.find_active_user_by_id(used_by_id)
-            .await?
-            .ok_or(AuthError::UserNotFound)?;
+    /// redeem a public code: creates the account (or signs in the one an
+    /// account-link code links) and links `node_id`. the flag is whether it
+    /// was an account-link.
+    pub async fn redeem_code(
+        &self,
+        code: &str,
+        username: Option<&str>,
+        node_id: Option<&str>,
+    ) -> Result<(User, bool), InviteManagementError> {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        invite_store()
+        let redeemed = managed_invites()
             .await?
-            .redeem(code, require_identity_id(used_by_id)?, now)
+            .redeem_code(code, username, node_id, now)
+            .await?;
+        Ok((user_from_account(redeemed.account), redeemed.account_link))
+    }
+
+    /// redeem a public code as the given active user, without creating an
+    /// account: for flows that already have the user.
+    pub async fn use_invite_code(
+        &self,
+        code: &str,
+        user_id: &str,
+    ) -> Result<(), InviteManagementError> {
+        self.find_active_user_by_id(user_id)
+            .await
+            .map_err(|error| InviteManagementError::Store(StoreError::Conflict(error.to_string())))?
+            .ok_or(InviteManagementError::AccountNotFound)?;
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        managed_invites()
+            .await?
+            .redeem(code, invite_target_id(user_id)?, now)
             .await?;
         Ok(())
     }
 
-    pub async fn redeem_account_link(
+    /// redeem an account-link code for exactly `user_id`.
+    pub async fn redeem_link(
         &self,
         code: &str,
         user_id: &str,
         node_id: Option<&str>,
-    ) -> AuthResult<()> {
-        let store = invite_store().await?;
-        let invite = store
-            .find_by_code(code)
-            .await?
-            .ok_or(AuthError::InvalidInviteCode)?;
-        let identity_id = invite
-            .link_for_user_id
-            .filter(|_| invite.is_account_link())
-            .ok_or(AuthError::InvalidInviteCode)?;
-        if identity_id_for_user(user_id) != Some(identity_id) {
-            return Err(AuthError::InvalidInviteCode);
-        }
+    ) -> Result<User, InviteManagementError> {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        store
-            .redeem_account_link(
-                code,
-                identity_id,
-                node_id.map(|node_id| haruspex::identity::DeviceNode {
-                    identity_id,
-                    node_id: node_id.to_string(),
-                    instance_name: None,
-                    created_at: now,
-                    last_seen_at: now,
-                    deleted_at: None,
-                }),
-                now,
-            )
-            .await
-            .map_err(|error| match error {
-                haruspex::error::StoreError::Conflict(reason) => {
-                    AuthError::AccountLinkConflict { reason }
-                }
-                error => error.into(),
-            })?;
-        Ok(())
+        let account = managed_invites()
+            .await?
+            .redeem_link(code, invite_target_id(user_id)?, node_id, now)
+            .await?;
+        Ok(user_from_account(account))
     }
 
     /// List invite codes with filtering. admins only.
@@ -566,30 +530,30 @@ impl UserRepository {
     }
 
     /// Deactivate an account-link invite code that belongs to a specific user.
-    /// used for self-service revocation - only deactivates if link_for_user_id matches.
-    pub async fn deactivate_own_invite_code(&self, code: &str, user_id: &str) -> AuthResult<bool> {
-        let store = invite_store().await?;
-
-        let invite = match store.find_by_code(code).await? {
-            Some(invite) => invite,
-            None => return Ok(false),
-        };
-        if !invite.is_active {
-            return Ok(false);
-        }
-        let identity_id = match invite.link_for_user_id {
-            Some(identity_id) if identity_id_for_user(user_id) == Some(identity_id) => identity_id,
-            _ => return Ok(false),
-        };
-        Ok(store.deactivate_for_identity(code, identity_id).await?)
+    /// used for self-service revocation: nothing happens unless the code links
+    /// this user's account and is still active.
+    pub async fn deactivate_own_invite_code(
+        &self,
+        code: &str,
+        user_id: &str,
+    ) -> Result<(), InviteManagementError> {
+        let deactivated = managed_invites()
+            .await?
+            .deactivate_for_identity(code, invite_target_id(user_id)?)
+            .await?;
+        deactivated
+            .then_some(())
+            .ok_or(InviteManagementError::InviteNotFound)
     }
 
     /// List active account-link codes belonging to a specific user.
-    pub async fn list_own_invite_codes(&self, user_id: &str) -> AuthResult<Vec<InviteCode>> {
-        let target_identity = require_identity_id(user_id)?;
-        Ok(invite_store()
+    pub async fn list_own_invite_codes(
+        &self,
+        user_id: &str,
+    ) -> Result<Vec<InviteCode>, InviteManagementError> {
+        Ok(managed_invites()
             .await?
-            .list_account_links(target_identity)
+            .list_account_links(invite_target_id(user_id)?)
             .await?
             .into_iter()
             .map(to_grimoire_invite_code)
@@ -898,30 +862,30 @@ impl UserRepository {
     /// for permanent removal (currently only available via cli).
     ///
     /// a no-op if `node_id` isn't currently registered to `user_id`.
-    pub async fn remove_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
-        let Some(identity_id) = identity_id_for_user(user_id) else {
-            return Ok(());
-        };
+    pub async fn remove_peer_node(
+        &self,
+        user_id: &str,
+        node_id: &str,
+    ) -> Result<(), DeviceManagementError> {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        identity_store()
+        managed_devices()
             .await?
-            .remove_owned_device(identity_id, node_id, now)
-            .await?;
-        Ok(())
+            .remove_device(device_account_id(user_id)?, node_id, now)
+            .await
     }
 
     /// Restore a soft-deleted peer node (clears `deleted_at`), preserving
     /// its existing `instance_name`/`last_seen_at`. a no-op if `node_id`
     /// isn't currently registered to `user_id`.
-    pub async fn restore_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
-        let Some(identity_id) = identity_id_for_user(user_id) else {
-            return Ok(());
-        };
-        identity_store()
+    pub async fn restore_peer_node(
+        &self,
+        user_id: &str,
+        node_id: &str,
+    ) -> Result<(), DeviceManagementError> {
+        managed_devices()
             .await?
-            .restore_owned_device(identity_id, node_id)
-            .await?;
-        Ok(())
+            .restore_device(device_account_id(user_id)?, node_id)
+            .await
     }
 
     /// Permanently delete a peer node row (hard delete).
@@ -929,24 +893,24 @@ impl UserRepository {
     /// reserved for cleanup tooling — the normal admin ui uses
     /// `remove_peer_node` (soft) so the node_id stays reserved and the
     /// row remains visible behind the "show deleted" toggle.
-    pub async fn hard_delete_peer_node(&self, user_id: &str, node_id: &str) -> AuthResult<()> {
-        let Some(identity_id) = identity_id_for_user(user_id) else {
-            return Ok(());
-        };
-        identity_store()
+    pub async fn hard_delete_peer_node(
+        &self,
+        user_id: &str,
+        node_id: &str,
+    ) -> Result<(), DeviceManagementError> {
+        managed_devices()
             .await?
-            .hard_delete_owned_device(identity_id, node_id)
-            .await?;
-        Ok(())
+            .delete_device(device_account_id(user_id)?, node_id)
+            .await
     }
 
     /// Permanently delete every peer-node row for the given node id,
     /// regardless of user ownership. returns rows deleted.
-    pub async fn hard_delete_peer_node_by_node_id(&self, node_id: &str) -> AuthResult<u64> {
-        Ok(identity_store()
-            .await?
-            .hard_delete_device_by_node(node_id)
-            .await?)
+    pub async fn hard_delete_peer_node_by_node_id(
+        &self,
+        node_id: &str,
+    ) -> Result<u64, DeviceManagementError> {
+        managed_devices().await?.delete_node(node_id).await
     }
 
     /// Move a peer-node mapping to a different user and clear any
@@ -964,13 +928,9 @@ impl UserRepository {
 
     /// Update last_seen_at for a peer node (for tracking active connections).
     /// no-op for soft-deleted rows.
-    pub async fn touch_peer_node(&self, node_id: &str) -> AuthResult<()> {
+    pub async fn touch_peer_node(&self, node_id: &str) -> Result<(), DeviceManagementError> {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        identity_store()
-            .await?
-            .touch_active_device(node_id, now)
-            .await?;
-        Ok(())
+        managed_devices().await?.touch_device(node_id, now).await
     }
 
     /// Get all peer nodes across all users with username info.

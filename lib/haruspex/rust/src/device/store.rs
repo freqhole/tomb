@@ -154,4 +154,28 @@ pub trait ManagedDeviceStore: Send + Sync {
     ) -> Result<Vec<DeviceWithAccount>, DeviceManagementError>;
     /// whether any active device belongs to an active account.
     async fn has_active_devices(&self) -> Result<bool, DeviceManagementError>;
+    /// soft-delete an account's device. its node id stays reserved, and
+    /// nothing happens if the account does not hold it.
+    async fn remove_device(
+        &self,
+        account: Uuid,
+        node_id: &str,
+        now: i64,
+    ) -> Result<(), DeviceManagementError>;
+    /// bring back a soft-deleted device the account holds.
+    async fn restore_device(
+        &self,
+        account: Uuid,
+        node_id: &str,
+    ) -> Result<(), DeviceManagementError>;
+    /// permanently delete a device the account holds, freeing its node id.
+    async fn delete_device(
+        &self,
+        account: Uuid,
+        node_id: &str,
+    ) -> Result<(), DeviceManagementError>;
+    /// permanently delete a node whoever holds it; returns rows deleted.
+    async fn delete_node(&self, node_id: &str) -> Result<u64, DeviceManagementError>;
+    /// record that an active device was just seen.
+    async fn touch_device(&self, node_id: &str, now: i64) -> Result<(), DeviceManagementError>;
 }

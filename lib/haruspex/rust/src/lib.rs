@@ -34,6 +34,7 @@ pub mod error;
 pub mod friend;
 pub mod group;
 pub mod hub_admin;
+pub mod i18n;
 pub mod identity;
 pub mod invite;
 pub mod knock;

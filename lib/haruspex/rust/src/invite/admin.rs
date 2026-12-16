@@ -8,12 +8,16 @@ use super::policy::InviteAvailability;
 use super::sqlite::{create_on, find_on, redeem_on, SqliteInviteStore};
 use super::store::{
     InviteCode, InviteCodeType, InviteManagementError, InviteStore, ManagedInviteStore, NewInvite,
-    ACCOUNT_LINK_TTL_SECS,
+    RedeemedInvite, ACCOUNT_LINK_TTL_SECS,
 };
 use crate::account::admin::register_on;
 use crate::account::sqlite::get_on;
 use crate::account::Account;
 use crate::acl::Role;
+use crate::device::sqlite::SqliteDeviceStore;
+use crate::device::ManagedDeviceStore;
+use crate::error::StoreError;
+use crate::identity::DeviceNode;
 
 fn store(error: sqlx::Error) -> InviteManagementError {
     InviteManagementError::Store(error.into())
@@ -290,6 +294,80 @@ impl ManagedInviteStore for SqliteInviteStore {
         redeem_on(&mut tx, code, account.id, now).await?;
         tx.commit().await.map_err(store)?;
         Ok(account)
+    }
+
+    async fn check_code(&self, code: &str, now: i64) -> Result<InviteCode, InviteManagementError> {
+        let invite = self
+            .find_by_code(code)
+            .await?
+            .ok_or(InviteManagementError::InviteNotFound)?;
+        match invite.availability(now) {
+            InviteAvailability::Available => Ok(invite),
+            unavailable => Err(InviteManagementError::Unavailable(unavailable)),
+        }
+    }
+
+    async fn redeem_code(
+        &self,
+        code: &str,
+        username: Option<&str>,
+        node_id: Option<&str>,
+        now: i64,
+    ) -> Result<RedeemedInvite, InviteManagementError> {
+        let invite = self.check_code(code, now).await?;
+        if invite.is_account_link() {
+            let target = invite
+                .link_for_user_id
+                .ok_or(InviteManagementError::InvalidLinkTarget)?;
+            let account = self.redeem_link(code, target, node_id, now).await?;
+            return Ok(RedeemedInvite {
+                account,
+                account_link: true,
+            });
+        }
+        let username = username.ok_or(InviteManagementError::UsernameRequired)?;
+        let account = self.register_with_invite(code, username, now).await?;
+        if let Some(node_id) = node_id {
+            // the account exists either way; a node that cannot be linked
+            // (already held by someone else) just is not linked.
+            let _ = SqliteDeviceStore::new(self.pool.clone())
+                .link_device(account.id, node_id, None, now)
+                .await;
+        }
+        Ok(RedeemedInvite {
+            account,
+            account_link: false,
+        })
+    }
+
+    async fn redeem_link(
+        &self,
+        code: &str,
+        account: Uuid,
+        node_id: Option<&str>,
+        now: i64,
+    ) -> Result<Account, InviteManagementError> {
+        let found = {
+            let mut connection = self.pool.acquire().await.map_err(store)?;
+            active_account(&mut connection, account)
+                .await?
+                .ok_or(InviteManagementError::AccountNotFound)?
+        };
+        let device = node_id.map(|node_id| DeviceNode {
+            identity_id: account,
+            node_id: node_id.to_string(),
+            instance_name: None,
+            created_at: now,
+            last_seen_at: now,
+            deleted_at: None,
+        });
+        self.redeem_account_link(code, account, device, now)
+            .await
+            .map_err(|error| match error {
+                StoreError::Conflict(reason) => InviteManagementError::LinkConflict(reason),
+                other => other.into(),
+            })?;
+        Ok(found)
     }
 }
 
@@ -667,6 +745,124 @@ mod tests {
             Err(InviteManagementError::Unavailable(
                 InviteAvailability::Expired
             ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn redeeming_a_regular_code_creates_an_account_and_links_the_node() {
+        let w = world().await;
+        w.invites
+            .create_as(
+                w.admin.id,
+                &spec(Role::Viewer),
+                &codes(&["reg", "reg2"]),
+                10,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            w.invites.redeem_code("reg", None, None, 20).await,
+            Err(InviteManagementError::UsernameRequired)
+        ));
+        let node = "c".repeat(64);
+        let redeemed = w
+            .invites
+            .redeem_code("reg", Some("newbie"), Some(&node), 20)
+            .await
+            .unwrap();
+        assert!(!redeemed.account_link);
+        assert_eq!(redeemed.account.role, Role::Viewer);
+        let devices = SqliteDeviceStore::new(w.invites.pool.clone());
+        assert_eq!(
+            devices
+                .list_for_account(redeemed.account.id, false)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // a node somebody else holds does not fail the registration
+        let again = w
+            .invites
+            .redeem_code("reg2", Some("second"), Some(&node), 21)
+            .await
+            .unwrap();
+        assert!(devices
+            .list_for_account(again.account.id, false)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(matches!(
+            w.invites.redeem_code("reg", Some("third"), None, 22).await,
+            Err(InviteManagementError::Unavailable(
+                InviteAvailability::Exhausted
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn redeeming_an_account_link_signs_in_the_account_and_links_the_device() {
+        let w = world().await;
+        let link = w
+            .invites
+            .create_self_link(w.member.id, "link", 100)
+            .await
+            .unwrap();
+        let node = "d".repeat(64);
+        let redeemed = w
+            .invites
+            .redeem_code("link", None, Some(&node), 101)
+            .await
+            .unwrap();
+        assert!(redeemed.account_link);
+        assert_eq!(redeemed.account.id, w.member.id);
+        let devices = SqliteDeviceStore::new(w.invites.pool.clone());
+        assert_eq!(
+            devices
+                .list_for_account(w.member.id, false)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(matches!(
+            w.invites.redeem_code("link", None, None, 102).await,
+            Err(InviteManagementError::Unavailable(
+                InviteAvailability::Exhausted
+            ))
+        ));
+        assert!(link.link_expires_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn redeem_link_is_for_exactly_the_code_s_account() {
+        let w = world().await;
+        w.invites
+            .create_self_link(w.member.id, "mine", 100)
+            .await
+            .unwrap();
+        assert!(matches!(
+            w.invites.redeem_link("mine", w.admin.id, None, 101).await,
+            Err(InviteManagementError::LinkConflict(_))
+        ));
+        assert!(matches!(
+            w.invites
+                .redeem_link("mine", Uuid::new_v4(), None, 101)
+                .await,
+            Err(InviteManagementError::AccountNotFound)
+        ));
+        assert_eq!(
+            w.invites.check_code("mine", 101).await.unwrap().use_count,
+            0
+        );
+        w.invites
+            .redeem_link("mine", w.member.id, None, 101)
+            .await
+            .unwrap();
+        assert!(matches!(
+            w.invites.check_code("nope", 101).await,
+            Err(InviteManagementError::InviteNotFound)
         ));
     }
 

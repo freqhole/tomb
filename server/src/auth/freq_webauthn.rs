@@ -75,7 +75,9 @@ pub async fn register_finish(
     session
         .remove_value(REGISTER_NONCE_KEY)
         .await
-        .map_err(|error| ApiError::Internal(format!("failed to clear registration session: {error}")))?;
+        .map_err(|error| {
+            ApiError::Internal(format!("failed to clear registration session: {error}"))
+        })?;
 
     Ok(Json(serde_json::json!({
         "success": true,

@@ -103,93 +103,36 @@ pub async fn redeem_invite(
     session: Session,
     Json(request): Json<RedeemInviteRequest>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let service = grimoire::users::UserService::new();
-
     if headers.contains_key("X-Peer-Node-Id") || request.node_id.is_some() {
         return Err(ApiError::BadRequest(
             "HTTP invite redemption cannot verify a peer node; use the P2P connection".to_string(),
         ));
     }
 
-    // first, check what type of invite code this is
-    let code_response = service.check_invite_code(&request.invite_code).await;
-    if !code_response.is_success() {
-        return Err(ApiError::BadRequest("invalid invite code".to_string()));
-    }
-
-    let invite_code = code_response
-        .data
-        .ok_or_else(|| ApiError::BadRequest("invalid invite code".to_string()))?;
-
-    // handle account-link codes: create session for existing user
-    if invite_code.code_type == grimoire::users::InviteCodeType::AccountLink {
-        let linked_user_id = invite_code.link_for_user_id.ok_or_else(|| {
-            ApiError::Internal("account-link code missing linked user".to_string())
-        })?;
-
-        let redemption = service
-            .redeem_account_link(&request.invite_code, &linked_user_id, None)
-            .await;
-        if !redemption.is_success() {
-            if redemption
-                .errors
-                .iter()
-                .any(|error| error.error_type == "database_error")
-            {
-                tracing::error!(errors = ?redemption.errors, "account-link redemption failed");
-                return Err(ApiError::Internal(redemption.message));
-            }
-            return Err(ApiError::BadRequest(redemption.message));
+    let response = UserService::new()
+        .redeem_invite(&request.invite_code, request.username.as_deref(), None)
+        .await;
+    if !response.is_success() {
+        if response
+            .errors
+            .iter()
+            .any(|error| error.error_type == "database_error")
+        {
+            tracing::error!(errors = ?response.errors, "invite redemption failed");
+            return Err(ApiError::Internal(response.message));
         }
-        let user = redemption
-            .data
-            .ok_or_else(|| ApiError::Internal("failed to get linked user".to_string()))?;
-
-        // create session for existing user
-        session::save_session(&session, &user.id, &user.username, &user.role.to_string()).await?;
-
-        return Ok(Json(serde_json::json!({
-            "message": "logged in via account-link code",
-            "user": {
-                "id": user.id,
-                "username": user.username,
-                "role": user.role.to_string(),
-            }
-        })));
+        return Err(ApiError::BadRequest(response.message));
     }
+    let message = response.message;
+    let redeemed = response
+        .data
+        .ok_or_else(|| ApiError::Internal("redeemed invite missing".to_string()))?;
+    let user = redeemed.user;
 
-    // handle regular invite codes: create new user and session
-    let username = request
-        .username
-        .ok_or_else(|| ApiError::BadRequest("username is required for invite codes".to_string()))?;
-
-    let create_request = grimoire::users::CreateUserRequest {
-        username: username.clone(),
-        role: None, // let the invite code's grants_role be used
-        invite_code: Some(request.invite_code),
-    };
-
-    let user_response = service.register_user(&create_request).await;
-
-    if !user_response.is_success() {
-        return Err(ApiError::BadRequest(
-            user_response
-                .errors
-                .first()
-                .map(|e| e.detail.clone())
-                .unwrap_or_else(|| "failed to register user".to_string()),
-        ));
-    }
-
-    let user = user_response.data.ok_or_else(|| {
-        ApiError::Internal("failed to get user data after registration".to_string())
-    })?;
-
-    // create session
     session::save_session(&session, &user.id, &user.username, &user.role.to_string()).await?;
 
     Ok(Json(serde_json::json!({
-        "message": "user created and logged in",
+        "message": message,
         "user": {
             "id": user.id,
             "username": user.username,

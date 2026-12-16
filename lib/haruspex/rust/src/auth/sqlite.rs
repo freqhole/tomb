@@ -97,7 +97,11 @@ async fn active_account(
 #[async_trait]
 impl ManagedApiKeyStore for SqliteAuthStore {
     async fn issue_key(&self, account: Uuid) -> Result<(Account, String), ApiKeyError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(store)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
         let found = active_account(&mut tx, account).await?;
         let key = generate_api_key();
         sqlx::query(
@@ -116,7 +120,11 @@ impl ManagedApiKeyStore for SqliteAuthStore {
     }
 
     async fn ensure_key(&self, account: Uuid) -> Result<(Account, Option<String>), ApiKeyError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(store)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
         let found = active_account(&mut tx, account).await?;
         let key = generate_api_key();
         let inserted = sqlx::query(
@@ -136,7 +144,11 @@ impl ManagedApiKeyStore for SqliteAuthStore {
     }
 
     async fn revoke_key(&self, account: Uuid) -> Result<Account, ApiKeyError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(store)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
         let found = active_account(&mut tx, account).await?;
         sqlx::query("DELETE FROM api_keyz WHERE identity_id = ?1")
             .bind(account.to_string())
@@ -179,7 +191,10 @@ mod tests {
         let pool = crate::sqlite::test_pool().await;
         let accounts = SqliteAccountStore::new(pool.clone());
         let root = accounts.bootstrap_root("freqroot", 1).await.unwrap();
-        let alice = accounts.create_account("alice", Role::Member, 2).await.unwrap();
+        let alice = accounts
+            .create_account("alice", Role::Member, 2)
+            .await
+            .unwrap();
         World {
             auth: SqliteAuthStore::new(pool.clone()),
             devices: SqliteDeviceStore::new(pool),
@@ -234,7 +249,10 @@ mod tests {
             Err(ApiKeyError::AccountNotFound)
         ));
         let (_, key) = w.auth.issue_key(w.alice.id).await.unwrap();
-        w.accounts.delete_as(w.root.id, w.alice.id, 10).await.unwrap();
+        w.accounts
+            .delete_as(w.root.id, w.alice.id, 10)
+            .await
+            .unwrap();
         assert!(matches!(
             w.auth.issue_key(w.alice.id).await,
             Err(ApiKeyError::AccountDeleted)
@@ -257,7 +275,10 @@ mod tests {
             w.auth.by_node_id(&node).await,
             Err(AuthFailure::Unauthenticated)
         ));
-        w.devices.link_device(w.alice.id, &node, None, 5).await.unwrap();
+        w.devices
+            .link_device(w.alice.id, &node, None, 5)
+            .await
+            .unwrap();
         assert_eq!(w.auth.by_node_id(&node).await.unwrap().id, w.alice.id);
 
         sqlx::query("UPDATE device_nodez SET deleted_at = 6")
@@ -273,7 +294,10 @@ mod tests {
             .execute(&w.auth.pool)
             .await
             .unwrap();
-        w.accounts.delete_as(w.root.id, w.alice.id, 7).await.unwrap();
+        w.accounts
+            .delete_as(w.root.id, w.alice.id, 7)
+            .await
+            .unwrap();
         assert!(matches!(
             w.auth.by_node_id(&node).await,
             Err(AuthFailure::AccountDeleted)
@@ -283,17 +307,26 @@ mod tests {
     #[tokio::test]
     async fn a_session_account_is_read_fresh() {
         let w = world().await;
-        assert_eq!(w.auth.by_account(w.alice.id).await.unwrap().role, Role::Member);
+        assert_eq!(
+            w.auth.by_account(w.alice.id).await.unwrap().role,
+            Role::Member
+        );
         w.accounts
             .set_role_as(w.root.id, w.alice.id, Role::Admin)
             .await
             .unwrap();
-        assert_eq!(w.auth.by_account(w.alice.id).await.unwrap().role, Role::Admin);
+        assert_eq!(
+            w.auth.by_account(w.alice.id).await.unwrap().role,
+            Role::Admin
+        );
         assert!(matches!(
             w.auth.by_account(Uuid::new_v4()).await,
             Err(AuthFailure::Unauthenticated)
         ));
-        w.accounts.delete_as(w.root.id, w.alice.id, 9).await.unwrap();
+        w.accounts
+            .delete_as(w.root.id, w.alice.id, 9)
+            .await
+            .unwrap();
         assert!(matches!(
             w.auth.by_account(w.alice.id).await,
             Err(AuthFailure::AccountDeleted)
@@ -314,7 +347,9 @@ mod tests {
         ];
         for key in keys {
             assert!(
-                catalog.lines().any(|line| line.starts_with(&format!("{key} = "))),
+                catalog
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{key} = "))),
                 "missing fluent message {key}"
             );
         }

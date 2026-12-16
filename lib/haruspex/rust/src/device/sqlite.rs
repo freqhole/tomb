@@ -13,8 +13,8 @@ use crate::account::sqlite::get_on;
 use crate::account::Account;
 use crate::acl::Role;
 use crate::error::StoreError;
-use crate::identity::sqlite::add_device_on;
-use crate::identity::DeviceNode;
+use crate::identity::sqlite::{add_device_on, SqliteIdentityStore};
+use crate::identity::{DeviceManagementStore, DeviceNode};
 
 pub struct SqliteDeviceStore {
     pool: SqlitePool,
@@ -23,6 +23,10 @@ pub struct SqliteDeviceStore {
 impl SqliteDeviceStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
+    }
+
+    fn identities(&self) -> SqliteIdentityStore {
+        SqliteIdentityStore::new(self.pool.clone())
     }
 }
 
@@ -339,6 +343,51 @@ impl ManagedDeviceStore for SqliteDeviceStore {
         .fetch_one(&self.pool)
         .await
         .map_err(store)
+    }
+
+    async fn remove_device(
+        &self,
+        account: Uuid,
+        node_id: &str,
+        now: i64,
+    ) -> Result<(), DeviceManagementError> {
+        Ok(self
+            .identities()
+            .remove_owned_device(account, node_id, now)
+            .await?)
+    }
+
+    async fn restore_device(
+        &self,
+        account: Uuid,
+        node_id: &str,
+    ) -> Result<(), DeviceManagementError> {
+        Ok(self
+            .identities()
+            .restore_owned_device(account, node_id)
+            .await?)
+    }
+
+    async fn delete_device(
+        &self,
+        account: Uuid,
+        node_id: &str,
+    ) -> Result<(), DeviceManagementError> {
+        Ok(self
+            .identities()
+            .hard_delete_owned_device(account, node_id)
+            .await?)
+    }
+
+    async fn delete_node(&self, node_id: &str) -> Result<u64, DeviceManagementError> {
+        Ok(self
+            .identities()
+            .hard_delete_device_by_node(node_id)
+            .await?)
+    }
+
+    async fn touch_device(&self, node_id: &str, now: i64) -> Result<(), DeviceManagementError> {
+        Ok(self.identities().touch_active_device(node_id, now).await?)
     }
 }
 
@@ -681,6 +730,63 @@ mod tests {
             .await
             .unwrap();
         assert!(!w.devices.has_active_devices().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn removing_restoring_and_deleting_are_scoped_to_the_holder() {
+        let w = world().await;
+        let (a, b) = (node('a'), node('b'));
+        w.devices
+            .link_device(w.alice.id, &a, None, 10)
+            .await
+            .unwrap();
+        w.devices.link_device(w.bob.id, &b, None, 10).await.unwrap();
+
+        // another account's device is left alone
+        w.devices.remove_device(w.alice.id, &b, 20).await.unwrap();
+        assert_eq!(
+            w.devices
+                .list_for_account(w.bob.id, false)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        w.devices.remove_device(w.alice.id, &a, 20).await.unwrap();
+        assert!(w
+            .devices
+            .list_for_account(w.alice.id, false)
+            .await
+            .unwrap()
+            .is_empty());
+        w.devices.restore_device(w.alice.id, &a).await.unwrap();
+        assert_eq!(
+            w.devices
+                .list_for_account(w.alice.id, false)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        w.devices.touch_device(&a, 99).await.unwrap();
+        assert_eq!(
+            w.devices.list_for_account(w.alice.id, false).await.unwrap()[0].last_seen_at,
+            99
+        );
+
+        w.devices.delete_device(w.bob.id, &a).await.unwrap();
+        assert_eq!(
+            w.devices
+                .list_for_account(w.alice.id, false)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(w.devices.delete_node(&a).await.unwrap(), 1);
+        assert_eq!(w.devices.delete_node(&a).await.unwrap(), 0);
     }
 
     #[test]
