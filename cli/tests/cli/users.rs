@@ -337,7 +337,7 @@ fn test_users_invite_redemption_grants_role() {
     // `InviteCode::is_valid_for_use`, which checks `used_at.is_none()`
     // separately from `is_active`).
     assert_eq!(used_invite["is_active"], true);
-    assert_eq!(used_invite["used_by_id"], user_id);
+    assert_eq!(used_invite["used_by"], user_id);
 
     // clean up: this suite shares one db file across every test run
     let _ = ctx.run_json(&["users", "delete", "--user-id", &user_id]);

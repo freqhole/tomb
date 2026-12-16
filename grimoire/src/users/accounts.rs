@@ -59,7 +59,7 @@ pub(crate) async fn account_store() -> AuthResult<SqliteAccountStore> {
 
 /// haruspex accounts do not track a separate update time, so the closest
 /// available value is when the account was last deleted, else created.
-pub(crate) fn user_from_account(account: Account) -> User {
+pub fn user_from_account(account: Account) -> User {
     let mut metadata = account.metadata;
     let haruspex_user_id = metadata
         .as_ref()

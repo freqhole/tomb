@@ -9,6 +9,7 @@ mod caller;
 mod helpers;
 pub mod invites;
 pub mod knocks;
+pub mod passkeys;
 pub mod peers;
 pub mod profile;
 mod response;

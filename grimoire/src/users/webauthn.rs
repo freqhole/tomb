@@ -1,98 +1,76 @@
-//! passkey management for an account: grimoire's response mapping over
-//! haruspex's `PasskeyManagement`. every operation is scoped to the owning
-//! user; a row id that is not theirs changes nothing.
+//! the app's side of passkey management: the stores, and what happens when a
+//! device is linked. haruspex's `PasskeyApi` does the work.
 
 use crate::database;
+use crate::error::ErrorDetail;
 use crate::response::GrimoireResponse;
-use crate::users::accounts::identity_id_for_user;
-use crate::users::webauthn_models::PasskeyCredentialSummary;
+use haruspex::api::passkeys::{PasskeyApi, PasskeyEvents};
 use haruspex::credential::sqlite::SqliteCredentialStore;
-use haruspex::credential::PasskeyManagement;
+use haruspex::device::sqlite::SqliteDeviceStore;
+use serde_json::Value as JsonValue;
 
-pub struct WebAuthnService;
+struct Events;
 
-impl WebAuthnService {
-    pub fn new() -> Self {
-        Self
-    }
-
-    async fn passkeys(&self) -> Result<SqliteCredentialStore, crate::error::ErrorDetail> {
-        Ok(SqliteCredentialStore::new(
-            database::connect_haruspex().await?,
-        ))
-    }
-
-    /// the user's passkeys as summaries (id, created, last used, name).
-    pub async fn list_credentials_meta(
-        &self,
-        user_id: &str,
-    ) -> GrimoireResponse<Vec<PasskeyCredentialSummary>> {
-        let Some(account) = identity_id_for_user(user_id) else {
-            return GrimoireResponse::success("found 0 credential(s)", Vec::new());
-        };
-        let store = match self.passkeys().await {
-            Ok(store) => store,
-            Err(e) => return GrimoireResponse::failure("failed to list credentials", vec![e]),
-        };
-        match store.list_passkeys(account).await {
-            Ok(passkeys) => {
-                let out: Vec<_> = passkeys
-                    .into_iter()
-                    .map(|passkey| PasskeyCredentialSummary {
-                        id: passkey.id,
-                        created_at: passkey.created_at,
-                        last_used_at: passkey.last_used_at,
-                        name: passkey.name,
-                    })
-                    .collect();
-                GrimoireResponse::success(format!("found {} credential(s)", out.len()), out)
-            }
-            Err(e) => GrimoireResponse::failure("failed to list credentials", vec![e.into()]),
-        }
-    }
-
-    /// delete one of a user's passkeys by row id.
-    pub async fn delete_credential(
-        &self,
-        credential_row_id: &str,
-        user_id: &str,
-    ) -> GrimoireResponse<()> {
-        let Some(account) = identity_id_for_user(user_id) else {
-            return GrimoireResponse::success("credential deleted", ());
-        };
-        let store = match self.passkeys().await {
-            Ok(store) => store,
-            Err(e) => return GrimoireResponse::failure("failed to delete credential", vec![e]),
-        };
-        match store.delete_passkey(account, credential_row_id).await {
-            Ok(()) => GrimoireResponse::success("credential deleted", ()),
-            Err(e) => GrimoireResponse::failure("failed to delete credential", vec![e.into()]),
-        }
-    }
-
-    /// set or clear the name on one of a user's passkeys.
-    pub async fn update_passkey_name(
-        &self,
-        credential_row_id: &str,
-        user_id: &str,
-        name: Option<&str>,
-    ) -> GrimoireResponse<()> {
-        let Some(account) = identity_id_for_user(user_id) else {
-            return GrimoireResponse::success("passkey name updated", ());
-        };
-        let store = match self.passkeys().await {
-            Ok(store) => store,
-            Err(e) => return GrimoireResponse::failure("failed to update passkey name", vec![e]),
-        };
-        match store.rename_passkey(account, credential_row_id, name).await {
-            Ok(()) => GrimoireResponse::success("passkey name updated", ()),
-            Err(e) => GrimoireResponse::failure("failed to update passkey name", vec![e.into()]),
-        }
+impl PasskeyEvents for Events {
+    fn device_linked(&self, node_id: &str) {
+        notify_device_linked(node_id.to_string());
     }
 }
 
-impl Default for WebAuthnService {
-    fn default() -> Self {
-        Self::new()
+/// fire-and-forget P2P notification to charnel so it can show a
+/// "browse remote" toast
+fn notify_device_linked(linked_node_id: String) {
+    let server_name = crate::config::get_config()
+        .server
+        .as_ref()
+        .map(|s| s.name.clone())
+        .unwrap_or_else(|| "freqhole".to_string());
+    let peer_addr = crate::federation::get_node_id().unwrap_or_default();
+    tokio::spawn(async move {
+        let payload = serde_json::json!({ "peer_addr": peer_addr, "server_name": server_name });
+        let body_str = serde_json::to_string(&payload).unwrap_or_default();
+        if let Err(e) = crate::federation::p2p_client::api_request(
+            &linked_node_id,
+            "POST",
+            "/api/internal/device-linked",
+            Some(body_str),
+        )
+        .await
+        {
+            tracing::warn!(error = %e, "failed to notify charnel of device link");
+        }
+    });
+}
+
+/// the stores one passkey request works on.
+pub(crate) struct PasskeyStores {
+    passkeys: SqliteCredentialStore,
+    devices: SqliteDeviceStore,
+}
+
+impl PasskeyStores {
+    pub(crate) async fn open() -> Result<Self, GrimoireResponse<JsonValue>> {
+        let pool = database::connect_haruspex().await.map_err(|error| {
+            GrimoireResponse::failure(
+                "failed to open the passkey store",
+                vec![ErrorDetail::new(
+                    "database_error",
+                    "Database Error",
+                    error.to_string(),
+                )],
+            )
+        })?;
+        Ok(Self {
+            passkeys: SqliteCredentialStore::new(pool.clone()),
+            devices: SqliteDeviceStore::new(pool),
+        })
+    }
+
+    pub(crate) fn api(&self) -> PasskeyApi<'_, SqliteCredentialStore, SqliteDeviceStore> {
+        PasskeyApi {
+            passkeys: &self.passkeys,
+            devices: &self.devices,
+            events: &Events,
+        }
     }
 }

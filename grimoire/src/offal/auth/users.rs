@@ -6,7 +6,6 @@ use crate::database;
 use crate::error::ErrorDetail;
 use crate::offal::caller::Caller;
 use crate::response::GrimoireResponse;
-use crate::users::{UpdatePasskeyNameRequest, WebAuthnService};
 use crate::wordlist::generate_codes;
 use haruspex::account::sqlite::SqliteAccountStore;
 use haruspex::api::profile::ProfileApi;
@@ -268,19 +267,4 @@ pub async fn list_own_invites(caller: &Caller, _body: JsonValue) -> GrimoireResp
 /// path: POST /api/auth/profile/invites/revoke
 pub async fn revoke_own_invite(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
     profile!(api => api.revoke_own_invite_json(caller, body))
-}
-
-/// update the name on one of the caller's passkeys
-///
-/// path: POST /api/auth/profile/passkey-name
-pub async fn update_passkey_name(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let request: UpdatePasskeyNameRequest = match haruspex::api::decode(body) {
-        Ok(request) => request,
-        Err(refused) => return refused,
-    };
-    let name = request.name.as_deref().filter(|name| !name.is_empty());
-    WebAuthnService::new()
-        .update_passkey_name(&request.credential_id, &caller.user_id, name)
-        .await
-        .map(|_| JsonValue::Null)
 }

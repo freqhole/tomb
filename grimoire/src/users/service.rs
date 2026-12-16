@@ -278,18 +278,6 @@ impl UserService {
             .map(|(user, _)| user)
     }
 
-    /// List users with pagination and filtering
-    pub async fn list_users(
-        &self,
-        params: &UserQueryParams,
-        requesting_user: &User,
-    ) -> GrimoireResponse<Vec<User>> {
-        self.repository
-            .list_users_as(&requesting_user.id, params)
-            .await
-            .respond_with(|users| format!("Found {} user(s)", users.len()))
-    }
-
     /// Generate and create invite codes
     pub async fn generate_invite_codes(
         &self,
@@ -461,18 +449,6 @@ impl UserService {
             .create_link_for_setup(user_id, &code)
             .await
             .respond("account-link invite code created")
-    }
-
-    /// List invite codes
-    pub async fn list_invite_codes(
-        &self,
-        active_only: bool,
-        requesting_user: &User,
-    ) -> GrimoireResponse<Vec<InviteCode>> {
-        self.repository
-            .list_invite_codes_as(&requesting_user.id, active_only)
-            .await
-            .respond_with(|codes| format!("Found {} invite code(s)", codes.len()))
     }
 
     /// Deactivate an invite code

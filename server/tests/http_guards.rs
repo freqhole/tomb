@@ -703,16 +703,17 @@ async fn passkey_account_link_preserves_target_identity_and_metadata() {
         .await
         .unwrap();
 
-    let result = grimoire::users::webauthn_ceremony::register_start(
-        ALLOWED_ORIGIN,
-        &user.username,
-        Some(&code),
-    )
-    .await
-    .expect("start account-link registration");
+    let ceremonies = grimoire::users::webauthn_ceremony::open(false)
+        .await
+        .unwrap();
+    let (_, nonce) = ceremonies
+        .api()
+        .register_start(ALLOWED_ORIGIN, &user.username, Some(&code), None)
+        .await
+        .expect("start account-link registration");
     let challenge_identity: String =
         sqlx::query_scalar("SELECT identity_id FROM webauthn_challengez WHERE nonce = ?1")
-            .bind(&result.nonce)
+            .bind(&nonce)
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -753,15 +754,20 @@ async fn passkey_account_link_rejects_a_non_account_identity_without_consuming_i
         .await
         .unwrap();
 
-    let result = grimoire::users::webauthn_ceremony::register_start(
-        ALLOWED_ORIGIN,
-        "passkey-not-an-account",
-        Some("non-account-link"),
-    )
-    .await;
+    let result = grimoire::users::webauthn_ceremony::open(false)
+        .await
+        .unwrap()
+        .api()
+        .register_start(
+            ALLOWED_ORIGIN,
+            "passkey-not-an-account",
+            Some("non-account-link"),
+            None,
+        )
+        .await;
     assert!(matches!(
         result,
-        Err(grimoire::users::webauthn_ceremony::WebauthnCeremonyError::BadRequest(_))
+        Err(grimoire::users::webauthn_ceremony::CeremonyError::BadRequest(_))
     ));
     let use_count: i64 = sqlx::query_scalar("SELECT use_count FROM invite_codez WHERE code = ?1")
         .bind("non-account-link")
@@ -781,15 +787,15 @@ async fn passkey_account_link_rejects_a_non_account_identity_without_consuming_i
 #[tokio::test]
 async fn passkey_registration_is_closed_without_an_invite_code() {
     let _app = app().await;
-    let result = grimoire::users::webauthn_ceremony::register_start(
-        ALLOWED_ORIGIN,
-        "uninvited-newcomer",
-        None,
-    )
-    .await;
+    let result = grimoire::users::webauthn_ceremony::open(false)
+        .await
+        .unwrap()
+        .api()
+        .register_start(ALLOWED_ORIGIN, "uninvited-newcomer", None, None)
+        .await;
     assert!(matches!(
         result,
-        Err(grimoire::users::webauthn_ceremony::WebauthnCeremonyError::BadRequest(_))
+        Err(grimoire::users::webauthn_ceremony::CeremonyError::BadRequest(_))
     ));
     let pool = auth_test_pool(_app).await;
     let created: i64 =
@@ -847,57 +853,37 @@ async fn passkey_management_keeps_mutations_scoped_to_owner() {
         .await
         .unwrap();
 
-    let credentials = grimoire::users::WebAuthnService::new();
+    use grimoire::offal::auth::webauthn_p2p::{delete_passkey, list_passkeys, update_passkey_name};
+    let as_user = |user: &grimoire::users::User| {
+        grimoire::offal::Caller::new(user.id.clone(), user.username.clone(), user.role)
+    };
+    let (owner_caller, other_caller) = (as_user(&owner), as_user(&other));
+    let rename =
+        |name: &str| serde_json::json!({ "credential_id": credential_row_id, "name": name });
+    let delete = serde_json::json!({ "credential_id": credential_row_id });
+    let names = |caller: grimoire::offal::Caller| async move {
+        let listed = list_passkeys(&caller, serde_json::Value::Null).await;
+        listed.data.unwrap().as_array().unwrap().to_vec()
+    };
+
+    // another account's rename and delete succeed without touching the row
     assert!(
-        credentials
-            .update_passkey_name(&credential_row_id, &other.id, Some("wrong"))
+        update_passkey_name(&other_caller, rename("wrong"))
             .await
             .success
     );
+    assert!(delete_passkey(&other_caller, delete.clone()).await.success);
+    assert_eq!(names(owner_caller.clone()).await[0]["name"], "original");
+
     assert!(
-        credentials
-            .delete_credential(&credential_row_id, &other.id)
+        update_passkey_name(&owner_caller, rename("renamed"))
             .await
             .success
     );
-    assert_eq!(
-        credentials
-            .list_credentials_meta(&owner.id)
-            .await
-            .data
-            .unwrap()[0]
-            .name
-            .as_deref(),
-        Some("original")
-    );
-    assert!(
-        credentials
-            .update_passkey_name(&credential_row_id, &owner.id, Some("renamed"))
-            .await
-            .success
-    );
-    assert_eq!(
-        credentials
-            .list_credentials_meta(&owner.id)
-            .await
-            .data
-            .unwrap()[0]
-            .name
-            .as_deref(),
-        Some("renamed")
-    );
-    assert!(
-        credentials
-            .delete_credential(&credential_row_id, &owner.id)
-            .await
-            .success
-    );
-    assert!(credentials
-        .list_credentials_meta(&owner.id)
-        .await
-        .data
-        .unwrap()
-        .is_empty());
+    assert_eq!(names(owner_caller.clone()).await[0]["name"], "renamed");
+
+    assert!(delete_passkey(&owner_caller, delete).await.success);
+    assert!(names(owner_caller).await.is_empty());
 }
 
 #[cfg(feature = "webauthn")]

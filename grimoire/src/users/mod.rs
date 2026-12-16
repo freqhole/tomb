@@ -13,10 +13,14 @@ pub mod models;
 pub mod repository;
 pub mod service;
 pub mod webauthn;
+#[cfg(feature = "webauthn")]
 pub mod webauthn_ceremony;
-pub mod webauthn_models;
 
 // Re-export commonly used types
+pub use haruspex::api::passkeys::{
+    DeletePasskeyRequest, LinkNodeRequest, PasskeyCredentialSummary, RegisterStartRequest,
+    StartLoginRequest, UpdatePasskeyNameRequest,
+};
 pub use models::{
     // API response types
     ApiKeyRegenerateResponse,
@@ -47,11 +51,6 @@ pub use models::{
     WhoAmIResponse,
 };
 pub use service::UserService;
-pub use webauthn::WebAuthnService;
-pub use webauthn_models::{
-    DeletePasskeyRequest, LinkNodeRequest, PasskeyCredentialSummary, RegisterStartRequest,
-    StartLoginRequest, UpdatePasskeyNameRequest,
-};
 
 // re-export favorites/ratings types at the top level - domain-agnostic,
 // usable by any domain (music, video, and future ones)

@@ -66,7 +66,7 @@ pub async fn dispatch(
             Some(users::revoke_own_invite(caller, body.clone()).await)
         }
         "/api/auth/profile/passkey-name" => {
-            Some(users::update_passkey_name(caller, body.clone()).await)
+            Some(webauthn_p2p::update_passkey_name(caller, body.clone()).await)
         }
 
         _ => None,
