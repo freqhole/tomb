@@ -22,7 +22,6 @@ sqlx = { workspace = true, features = ["sqlite"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 time = { workspace = true }
@@ -53,6 +52,7 @@ openssl = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 
 [dev-dependencies]
+anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }
 tower = { workspace = true, features = ["util"] }

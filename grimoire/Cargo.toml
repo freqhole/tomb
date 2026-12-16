@@ -22,7 +22,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 async-trait = { workspace = true }
-tower-sessions = { workspace = true }
 tower-sessions-sqlx-store = { workspace = true, features = ["sqlite"] }
 uuid = { workspace = true }
 sha2 = { workspace = true }
@@ -33,7 +32,6 @@ walkdir = { workspace = true }
 image = { workspace = true }
 mime_guess = { workspace = true }
 tracing = { workspace = true }
-bigdecimal = { workspace = true }
 url = { workspace = true }
 regex = { workspace = true }
 rand = { workspace = true }
@@ -51,7 +49,6 @@ which = "8"
 tempfile = "3"
 same-file = "1"
 include_dir = "0.7"
-dialoguer = "0.12"
 iroh = { workspace = true }
 iroh-blobs = { workspace = true }
 blake3 = { workspace = true }
@@ -67,7 +64,6 @@ reliquary = { path = "../lib/reliquary/rust", default-features = false, features
 ] }
 
 clap = { version = "4.4", features = ["derive"] }
-humantime = "2.1"
 sea-query = { version = "1", features = ["backend-sqlite", "thread-safe"] }
 
 tracing-subscriber = "0.3"

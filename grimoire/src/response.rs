@@ -17,10 +17,12 @@ use serde::Serialize;
 /// use grimoire::response::GrimoireResponse;
 ///
 /// // Success case
-/// let response = GrimoireResponse::success("User created", user_data);
+/// let response = GrimoireResponse::success("User created", "alice");
+/// assert!(response.success);
 ///
 /// // Failure case
-/// let response = GrimoireResponse::failure("Failed to create user", vec![error.into()]);
+/// let response: GrimoireResponse<()> = GrimoireResponse::failure("Failed to create user", vec![]);
+/// assert!(!response.success);
 /// ```
 #[derive(Debug, Clone, Serialize)]
 pub struct GrimoireResponse<T> {
