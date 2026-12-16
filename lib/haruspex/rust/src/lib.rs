@@ -26,8 +26,10 @@
 
 pub mod account;
 pub mod acl;
+pub mod auth;
 pub mod challenge;
 pub mod credential;
+pub mod device;
 pub mod error;
 pub mod friend;
 pub mod group;

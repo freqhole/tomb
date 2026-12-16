@@ -15,6 +15,9 @@ use haruspex::account::sqlite::SqliteAccountStore;
 use haruspex::account::{
     Account, AccountManagementError, AccountQuery, AccountStore, ManagedAccountStore,
 };
+use haruspex::auth::sqlite::SqliteAuthStore;
+use haruspex::auth::{ApiKeyError, AuthFailure, AuthResolver, ManagedApiKeyStore};
+use haruspex::device::{AllowDevice, AllowTarget, DeviceManagementError, ManagedDeviceStore};
 use haruspex::error::StoreError;
 use haruspex::identity::DeviceManagementStore;
 use haruspex::identity::IdentityStore;
@@ -56,6 +59,42 @@ fn device_to_peer_node(device: haruspex::identity::DeviceNode, user_id: &str) ->
 async fn invite_store() -> AuthResult<haruspex::invite::sqlite::SqliteInviteStore> {
     let pool = database::connect_haruspex().await?;
     Ok(haruspex::invite::sqlite::SqliteInviteStore::new(pool))
+}
+
+/// a credential that does not resolve is "no user", not an error; only a
+/// failing store is.
+fn resolved(result: Result<Account, AuthFailure>) -> AuthResult<Option<Account>> {
+    match result {
+        Ok(account) => Ok(Some(account)),
+        Err(AuthFailure::Store(error)) => Err(error.into()),
+        Err(_) => Ok(None),
+    }
+}
+
+async fn auth_store() -> AuthResult<SqliteAuthStore> {
+    Ok(SqliteAuthStore::new(database::connect_haruspex().await?))
+}
+
+fn api_key_error(error: ApiKeyError) -> AuthError {
+    match error {
+        ApiKeyError::AccountNotFound | ApiKeyError::AccountDeleted => AuthError::UserNotFound,
+        ApiKeyError::Store(error) => error.into(),
+    }
+}
+
+async fn managed_devices(
+) -> Result<haruspex::device::sqlite::SqliteDeviceStore, DeviceManagementError> {
+    let pool = database::connect_haruspex().await.map_err(|error| {
+        DeviceManagementError::Store(StoreError::Conflict(format!(
+            "failed to open the device store: {error}"
+        )))
+    })?;
+    Ok(haruspex::device::sqlite::SqliteDeviceStore::new(pool))
+}
+
+/// a user id that is not an account id names no account.
+fn device_account_id(user_id: &str) -> Result<Uuid, DeviceManagementError> {
+    identity_id_for_user(user_id).ok_or(DeviceManagementError::AccountNotFound)
 }
 
 async fn managed_invites(
@@ -211,10 +250,10 @@ impl UserRepository {
     }
 
     pub async fn find_active_user_by_id(&self, user_id: &str) -> AuthResult<Option<User>> {
-        Ok(self
-            .find_user_by_id(user_id)
-            .await?
-            .filter(|user| user.deleted_at.is_none()))
+        let Some(identity_id) = identity_id_for_user(user_id) else {
+            return Ok(None);
+        };
+        Ok(resolved(auth_store().await?.by_account(identity_id).await)?.map(user_from_account))
     }
 
     /// Find a user by username
@@ -226,25 +265,12 @@ impl UserRepository {
             .map(user_from_account))
     }
 
-    /// Find a user by API key
-    ///
-    /// api keys live in haruspex's own `api_keyz` table
-    /// (`identity::api_key::validate_api_key`), keyed by identity id.
+    /// Find a user by API key: only an active account's key resolves.
     pub async fn find_user_by_api_key(&self, api_key: &str) -> AuthResult<Option<User>> {
-        let identities = identity_store().await?;
-        let identity =
-            match haruspex::identity::api_key::validate_api_key(&identities, api_key).await? {
-                Some(identity) => identity,
-                None => return Ok(None),
-            };
-
-        Ok(self
-            .find_active_user_by_id(&user_id_for_identity(identity.id))
-            .await?
-            .map(|user| User {
-                api_key: Some(api_key.to_string()),
-                ..user
-            }))
+        Ok(resolved(auth_store().await?.by_api_key(api_key).await)?.map(|account| User {
+            api_key: Some(api_key.to_string()),
+            ..user_from_account(account)
+        }))
     }
 
     /// Find the first root user (oldest by created_at)
@@ -294,68 +320,50 @@ impl UserRepository {
         Ok(user_from_account(account))
     }
 
-    async fn prepare_api_key_user(
-        &self,
-        user_id: &str,
-    ) -> AuthResult<(User, haruspex::identity::sqlite::SqliteIdentityStore, Uuid)> {
-        let user = self
-            .find_active_user_by_id(user_id)
-            .await?
-            .ok_or(AuthError::UserNotFound)?;
-        Ok((user, identity_store().await?, require_identity_id(user_id)?))
-    }
-
     /// issue a new key, replacing any existing key.
     pub async fn generate_api_key(&self, user_id: &str) -> AuthResult<User> {
-        let (user, identities, identity_id) = self.prepare_api_key_user(user_id).await?;
-        let key = haruspex::identity::api_key::issue_api_key(&identities, identity_id).await?;
+        let (account, key) = auth_store()
+            .await?
+            .issue_key(require_identity_id(user_id)?)
+            .await
+            .map_err(api_key_error)?;
         Ok(User {
             api_key: Some(key),
-            ..user
+            ..user_from_account(account)
         })
     }
 
     /// revoke a key without returning it.
     pub async fn revoke_api_key(&self, user_id: &str) -> AuthResult<User> {
-        let (user, identities, identity_id) = self.prepare_api_key_user(user_id).await?;
-        haruspex::identity::api_key::revoke_api_key(&identities, identity_id).await?;
-        Ok(User {
-            api_key: None,
-            ..user
-        })
+        let account = auth_store()
+            .await?
+            .revoke_key(require_identity_id(user_id)?)
+            .await
+            .map_err(api_key_error)?;
+        Ok(user_from_account(account))
     }
 
     /// whether an active account currently has a key issued.
     pub async fn has_api_key(&self, user_id: &str) -> AuthResult<bool> {
-        let Some(user) = self.find_active_user_by_id(user_id).await? else {
+        let Some(identity_id) = identity_id_for_user(user_id) else {
             return Ok(false);
         };
-        let identity_id = require_identity_id(&user.id)?;
-        Ok(identity_store().await?.has_api_key(identity_id).await?)
+        match auth_store().await?.has_key(identity_id).await {
+            Ok(has_key) => Ok(has_key),
+            Err(ApiKeyError::AccountNotFound | ApiKeyError::AccountDeleted) => Ok(false),
+            Err(error) => Err(api_key_error(error)),
+        }
     }
 
-    /// issue an api key only when the identity does not already have one.
+    /// issue an api key only when the account does not already have one.
     pub async fn ensure_api_key(&self, user: User) -> AuthResult<(User, bool)> {
-        let identities = identity_store().await?;
-        let identity_id = require_identity_id(&user.id)?;
-        let Some(key) =
-            haruspex::identity::api_key::ensure_api_key(&identities, identity_id).await?
-        else {
-            return Ok((
-                User {
-                    api_key: None,
-                    ..user
-                },
-                false,
-            ));
-        };
-        Ok((
-            User {
-                api_key: Some(key),
-                ..user
-            },
-            true,
-        ))
+        let (_, key) = auth_store()
+            .await?
+            .ensure_key(require_identity_id(&user.id)?)
+            .await
+            .map_err(api_key_error)?;
+        let issued = key.is_some();
+        Ok((User { api_key: key, ..user }, issued))
     }
 
     /// an account may soft-delete itself; admins may soft-delete any account.
@@ -384,13 +392,6 @@ impl UserRepository {
             .await?
             .list_as(actor_id(actor)?, &account_query(params))
             .await?;
-        Ok(accounts.into_iter().map(user_from_account).collect())
-    }
-
-    /// List users with pagination and filtering, for internal callers that
-    /// are not acting for a user.
-    pub async fn list_users(&self, params: &UserQueryParams) -> AuthResult<Vec<User>> {
-        let accounts = account_store().await?.list(&account_query(params)).await?;
         Ok(accounts.into_iter().map(user_from_account).collect())
     }
 
@@ -745,23 +746,7 @@ impl UserRepository {
     /// the node id must map to an active (non-soft-deleted) device whose
     /// identity is an active account.
     pub async fn find_user_by_node_id(&self, node_id: &str) -> AuthResult<Option<User>> {
-        let identities = identity_store().await?;
-
-        let Some(identity) =
-            haruspex::identity::lookup::active_identity_for_device(&identities, node_id).await?
-        else {
-            return Ok(None);
-        };
-        self.find_active_user_by_id(&user_id_for_identity(identity.id))
-            .await
-    }
-
-    pub async fn peer_node_is_registered(&self, node_id: &str) -> AuthResult<bool> {
-        Ok(identity_store()
-            .await?
-            .resolve_device(node_id)
-            .await?
-            .is_some())
+        Ok(resolved(auth_store().await?.by_node_id(node_id).await)?.map(user_from_account))
     }
 
     /// Create a user with haruspex identity (for federation sync)
@@ -813,7 +798,8 @@ impl UserRepository {
         Ok(user_from_account(account))
     }
 
-    /// Add or update a peer node_id for a user.
+    /// link a node to an active account (any role, root included), for
+    /// trusted flows: an authenticated invite, passkey, federation or pairing.
     ///
     /// device state lives in haruspex's own database, keyed by identity id,
     /// which is also the user id.
@@ -822,26 +808,57 @@ impl UserRepository {
         user_id: &str,
         node_id: &str,
         instance_name: Option<&str>,
-    ) -> AuthResult<UserPeerNode> {
-        self.find_active_user_by_id(user_id)
-            .await?
-            .ok_or(AuthError::UserNotFound)?;
-        let identity_id = require_identity_id(user_id)?;
+    ) -> Result<UserPeerNode, DeviceManagementError> {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-
-        let device = identity_store()
+        let device = managed_devices()
             .await?
-            .add_device(haruspex::identity::DeviceNode {
-                identity_id,
-                node_id: node_id.to_string(),
-                instance_name: instance_name.map(str::to_string),
-                created_at: now,
-                last_seen_at: now,
-                deleted_at: None,
-            })
+            .link_device(device_account_id(user_id)?, node_id, instance_name, now)
             .await?;
-
         Ok(device_to_peer_node(device, user_id))
+    }
+
+    /// admin assignment of a node to an account; the root account is refused.
+    pub async fn assign_peer_node(
+        &self,
+        user_id: &str,
+        node_id: &str,
+        instance_name: Option<&str>,
+    ) -> Result<UserPeerNode, DeviceManagementError> {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let device = managed_devices()
+            .await?
+            .assign_device(device_account_id(user_id)?, node_id, instance_name, now)
+            .await?;
+        Ok(device_to_peer_node(device, user_id))
+    }
+
+    /// admin "allow this node", linking or creating an account atomically.
+    pub async fn allow_peer_node(
+        &self,
+        node_id: &str,
+        user_id: Option<&str>,
+        username: Option<&str>,
+        role: UserRole,
+    ) -> Result<(User, bool), DeviceManagementError> {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        let target = match user_id {
+            Some(user_id) => AllowTarget::Account(device_account_id(user_id)?),
+            None => AllowTarget::OwnerOrNew {
+                username: username.map(str::to_string),
+            },
+        };
+        let allowed = managed_devices()
+            .await?
+            .allow_device(
+                &AllowDevice {
+                    node_id: node_id.to_string(),
+                    target,
+                    role: to_haruspex_role(role),
+                },
+                now,
+            )
+            .await?;
+        Ok((user_from_account(allowed.account), allowed.created_account))
     }
 
     /// Get peer nodes for a user.
@@ -852,19 +869,16 @@ impl UserRepository {
         &self,
         user_id: &str,
         include_deleted: bool,
-    ) -> AuthResult<Vec<UserPeerNode>> {
+    ) -> Result<Vec<UserPeerNode>, DeviceManagementError> {
         let Some(identity_id) = identity_id_for_user(user_id) else {
             return Ok(Vec::new());
         };
-        let devices = identity_store()
+        Ok(managed_devices()
             .await?
-            .devices_for_identity(identity_id)
-            .await?;
-
-        Ok(devices
+            .list_for_account(identity_id, include_deleted)
+            .await?
             .into_iter()
-            .filter(|d| include_deleted || d.deleted_at.is_none())
-            .map(|d| device_to_peer_node(d, user_id))
+            .map(|device| device_to_peer_node(device, user_id))
             .collect())
     }
 
@@ -928,22 +942,16 @@ impl UserRepository {
     }
 
     /// Move a peer-node mapping to a different user and clear any
-    /// soft-delete marker on that peer row.
-    pub async fn reassign_peer_node_user(&self, node_id: &str, user_id: &str) -> AuthResult<()> {
-        self.find_active_user_by_id(user_id)
+    /// soft-delete marker on that peer row. the root account is refused.
+    pub async fn reassign_peer_node_user(
+        &self,
+        node_id: &str,
+        user_id: &str,
+    ) -> Result<(), DeviceManagementError> {
+        managed_devices()
             .await?
-            .ok_or(AuthError::UserNotFound)?;
-        let identity_id = require_identity_id(user_id)?;
-
-        match identity_store()
-            .await?
-            .force_reassign_device(node_id, identity_id)
+            .reassign_device(node_id, device_account_id(user_id)?)
             .await
-        {
-            Ok(()) => Ok(()),
-            Err(haruspex::error::StoreError::NotFound) => Err(AuthError::UserNotFound),
-            Err(e) => Err(e.into()),
-        }
     }
 
     /// Update last_seen_at for a peer node (for tracking active connections).
@@ -962,73 +970,33 @@ impl UserRepository {
     /// `include_deleted = true` includes soft-deleted peer rows AND
     /// peer rows whose owning user has been soft-deleted. active peers under
     /// active users are always included.
-    ///
-    /// `IdentityStore` only exposes devices scoped to one identity at a
-    /// time, so this composes the listing by walking every user and
-    /// resolving their devices in turn, rather than a single join -
-    /// fine for an admin listing, not a hot path.
     pub async fn get_all_peer_nodes(
         &self,
         include_deleted: bool,
-    ) -> AuthResult<Vec<PeerNodeWithUser>> {
-        let identities = identity_store().await?;
-        let users = self
-            .list_users(&UserQueryParams {
-                include_deleted: Some(true),
-                limit: None,
-                offset: None,
-                ..Default::default()
+    ) -> Result<Vec<PeerNodeWithUser>, DeviceManagementError> {
+        Ok(managed_devices()
+            .await?
+            .list_all(include_deleted)
+            .await?
+            .into_iter()
+            .map(|row| PeerNodeWithUser {
+                user_id: user_id_for_identity(row.device.identity_id),
+                node_id: row.device.node_id,
+                instance_name: row.device.instance_name,
+                created_at: row.device.last_seen_at,
+                last_seen_at: Some(row.device.last_seen_at),
+                username: row.username,
+                role: from_haruspex_role(row.role).to_string(),
+                deleted_at: row.device.deleted_at,
+                user_deleted_at: row.account_deleted_at,
             })
-            .await?;
-
-        let mut result = Vec::new();
-        for user in users {
-            let identity_id = require_identity_id(&user.id)?;
-            for device in identities.devices_for_identity(identity_id).await? {
-                let active = device.deleted_at.is_none() && user.deleted_at.is_none();
-                if !include_deleted && !active {
-                    continue;
-                }
-                result.push(PeerNodeWithUser {
-                    user_id: user.id.clone(),
-                    node_id: device.node_id,
-                    instance_name: device.instance_name,
-                    created_at: device.last_seen_at,
-                    last_seen_at: Some(device.last_seen_at),
-                    username: user.username.clone(),
-                    role: user.role.to_string(),
-                    deleted_at: device.deleted_at,
-                    user_deleted_at: user.deleted_at,
-                });
-            }
-        }
-
-        result.sort_by_key(|p| std::cmp::Reverse(p.created_at));
-        Ok(result)
+            .collect())
     }
 
-    /// Check if any active peer nodes exist (efficient existence check).
-    /// soft-deleted peer rows and peers under soft-deleted users do not
-    /// count.
-    pub async fn has_peer_nodes(&self) -> AuthResult<bool> {
-        let identities = identity_store().await?;
-        let users = self
-            .list_users(&UserQueryParams {
-                limit: None,
-                offset: None,
-                ..Default::default()
-            })
-            .await?;
-
-        for user in users {
-            let identity_id = require_identity_id(&user.id)?;
-            let devices = identities.devices_for_identity(identity_id).await?;
-            if devices.iter().any(|d| d.deleted_at.is_none()) {
-                return Ok(true);
-            }
-        }
-
-        Ok(false)
+    /// Check if any active peer nodes exist. soft-deleted peer rows and
+    /// peers under soft-deleted users do not count.
+    pub async fn has_peer_nodes(&self) -> Result<bool, DeviceManagementError> {
+        managed_devices().await?.has_active_devices().await
     }
 }
 

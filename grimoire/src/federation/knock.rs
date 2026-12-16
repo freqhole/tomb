@@ -13,16 +13,12 @@ use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
 use crate::events::{emit, GrimoireEvent};
 use crate::response::GrimoireResponse;
-use crate::users::knock_accounts::GrimoireKnockAccounts;
+use crate::users::accounts::identity_id_for_user;
 use haruspex::acl::Role;
-use haruspex::identity::sqlite::SqliteIdentityStore;
-use haruspex::identity::IdentityStore;
-use haruspex::knock::decision::{self, KnockProcessingError};
 use haruspex::knock::sqlite::SqliteKnockStore;
 use haruspex::knock::{
-    AccountKnockChoice, AccountKnockPolicy, KnockDecision, KnockDirection,
-    KnockRecord as HaruspexKnockRecord, KnockScope, KnockStatus as HaruspexKnockStatus,
-    KnockStore as HaruspexKnockStore,
+    AcceptKnock, KnockManagementError, KnockRecord as HaruspexKnockRecord, KnockScope,
+    KnockStatus as HaruspexKnockStatus, KnockStore as HaruspexKnockStore, ManagedKnockStore,
 };
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
@@ -158,22 +154,40 @@ fn haruspex_record_to_knock_request(record: HaruspexKnockRecord) -> KnockRequest
     }
 }
 
-fn processing_error(id: &str, error: KnockProcessingError) -> GrimoireError {
+/// the failure a response carries for a refused knock operation.
+fn knock_failure<T>(error: KnockManagementError, fallback: &str) -> GrimoireResponse<T> {
+    let message = match &error {
+        KnockManagementError::MessageTooLong => "message must be 512 characters or less",
+        KnockManagementError::UsernameRequired => "username is required",
+        KnockManagementError::NotFound => "knock not found",
+        KnockManagementError::Store(_) => fallback,
+        other => return GrimoireResponse::failure(other.to_string(), vec![]),
+    };
+    GrimoireResponse::failure(message, vec![])
+}
+
+fn processing_error(id: &str, error: KnockManagementError) -> GrimoireError {
     match error {
-        KnockProcessingError::NotFound => GrimoireError::KnockNotFound { id: id.to_string() },
-        KnockProcessingError::AlreadyProcessed => {
+        KnockManagementError::NotFound => GrimoireError::KnockNotFound { id: id.to_string() },
+        KnockManagementError::AlreadyProcessed => {
             GrimoireError::KnockAlreadyProcessed { id: id.to_string() }
         }
-        KnockProcessingError::NotAccepted => GrimoireError::ProcessingFailed {
-            message: "failed to accept knock".to_string(),
+        KnockManagementError::DeletedPeer { username } => GrimoireError::ProcessingFailed {
+            message: format!(
+                "cannot accept knock: node_id is linked to a soft-deleted peer (user '{username}'). restore the user/peer first."
+            ),
         },
-        KnockProcessingError::Policy(error) => GrimoireError::ProcessingFailed {
-            message: error.message,
-        },
-        KnockProcessingError::Store(error) => GrimoireError::ProcessingFailed {
-            message: error.to_string(),
+        other => GrimoireError::ProcessingFailed {
+            message: other.to_string(),
         },
     }
+}
+
+async fn knock_store() -> Result<SqliteKnockStore, String> {
+    database::connect_haruspex()
+        .await
+        .map(SqliteKnockStore::new)
+        .map_err(|error| format!("database error: {error}"))
 }
 
 /// create a knock request from a peer
@@ -182,50 +196,20 @@ pub async fn create_knock(
     node_id: &str,
     request: CreateKnockRequest,
 ) -> GrimoireResponse<KnockRequest> {
-    // validate message length
-    if request.message.len() > 512 {
-        return GrimoireResponse::failure("message must be 512 characters or less", vec![]);
-    }
-
-    if request.username.is_empty() {
-        return GrimoireResponse::failure("username is required", vec![]);
-    }
-
-    let pool = match database::connect_haruspex().await {
-        Ok(p) => p,
-        Err(e) => return GrimoireResponse::failure(format!("database error: {}", e), vec![]),
+    let store = match knock_store().await {
+        Ok(store) => store,
+        Err(message) => return GrimoireResponse::failure(message, vec![]),
     };
-    let store = SqliteKnockStore::new(pool);
-
-    // a node_id that has ever knocked before keeps returning that same
-    // knock, whatever its status.
-    match store.find_by_node_id(node_id).await {
-        Ok(Some(record)) => {
-            return GrimoireResponse::success(
-                "existing knock request",
-                haruspex_record_to_knock_request(record),
-            );
-        }
-        Ok(None) => {}
-        Err(e) => return GrimoireResponse::failure(format!("database error: {}", e), vec![]),
-    }
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let scope = KnockScope::Account {
-        requested_username: Some(request.username.clone()),
-    };
-
     match store
-        .create_knock(
-            node_id,
-            KnockDirection::Inbound,
-            scope,
-            request.message.clone(),
-            now,
-            None,
-        )
+        .submit(node_id, &request.username, &request.message, now)
         .await
     {
-        Ok(record) => {
+        Ok((record, false)) => GrimoireResponse::success(
+            "existing knock request",
+            haruspex_record_to_knock_request(record),
+        ),
+        Ok((record, true)) => {
             let knock = haruspex_record_to_knock_request(record);
 
             // emit event for real-time notifications
@@ -238,28 +222,27 @@ pub async fn create_knock(
 
             GrimoireResponse::success("knock request created", knock)
         }
-        Err(e) => GrimoireResponse::failure(format!("failed to create knock: {}", e), vec![]),
+        Err(error) => knock_failure(error, "failed to create knock"),
     }
 }
 
 /// get knock status for a node_id (public endpoint for clients to check)
 pub async fn get_knock_status(node_id: &str) -> GrimoireResponse<KnockStatusResponse> {
-    let pool = match database::connect_haruspex().await {
-        Ok(p) => p,
-        Err(e) => return GrimoireResponse::failure(format!("database error: {}", e), vec![]),
+    let store = match knock_store().await {
+        Ok(store) => store,
+        Err(message) => return GrimoireResponse::failure(message, vec![]),
     };
-    let store = SqliteKnockStore::new(pool);
-
-    match store.find_by_node_id(node_id).await {
-        Ok(Some(record)) => {
-            let knock = haruspex_record_to_knock_request(record);
-            let processed = knock.status != KnockStatus::Pending;
+    match store.status_for_node(node_id).await {
+        Ok(Some(status)) => {
+            let status = match status {
+                HaruspexKnockStatus::Pending => KnockStatus::Pending,
+                HaruspexKnockStatus::Accepted => KnockStatus::Accepted,
+                HaruspexKnockStatus::Denied => KnockStatus::Rejected,
+            };
+            let processed = status != KnockStatus::Pending;
             GrimoireResponse::success(
                 "knock status found",
-                KnockStatusResponse {
-                    status: knock.status,
-                    processed,
-                },
+                KnockStatusResponse { status, processed },
             )
         }
         Ok(None) => GrimoireResponse::success(
@@ -269,90 +252,35 @@ pub async fn get_knock_status(node_id: &str) -> GrimoireResponse<KnockStatusResp
                 processed: false,
             },
         ),
-        Err(e) => GrimoireResponse::failure(format!("database error: {}", e), vec![]),
+        Err(error) => knock_failure(error, "database error"),
     }
 }
 
 /// list knock requests (admin only)
 /// by default only shows pending, use include_all to see all.
 ///
-/// also populates `from_deleted_peer` / `deleted_user_username` so the
-/// admin ui can flag knocks coming from a node_id that was previously
-/// linked to a now-soft-deleted user/peer: haruspex's `IdentityStore`
-/// batch-resolves node ids to identities in one call (`identities_for`),
-/// `resolve_device` reports the device-level `deleted_at` haruspex's
-/// identity model tracks, and the linked grimoire user's own soft-delete
-/// state (haruspex has no notion of it) comes from a lookup against
-/// grimoire's own user table via the existing `haruspex_bridge`/
-/// `UserService`.
+/// `from_deleted_peer` / `deleted_user_username` flag knocks from a node
+/// that belongs to a soft-deleted device or account, so the admin restores
+/// it rather than silently creating a new account for an old device.
 pub async fn list_knocks(include_all: bool) -> GrimoireResponse<Vec<KnockRequest>> {
-    let pool = match database::connect_haruspex().await {
-        Ok(p) => p,
-        Err(e) => return GrimoireResponse::failure(format!("database error: {}", e), vec![]),
+    let store = match knock_store().await {
+        Ok(store) => store,
+        Err(message) => return GrimoireResponse::failure(message, vec![]),
     };
-    let store = SqliteKnockStore::new(pool.clone());
-    let identities = SqliteIdentityStore::new(pool.clone());
-
-    let mut knocks: Vec<KnockRequest> = if include_all {
-        match store.list_all().await {
-            Ok(records) => records
+    match store.list(include_all).await {
+        Ok(listed) => GrimoireResponse::success(
+            "knock list retrieved",
+            listed
                 .into_iter()
-                .map(haruspex_record_to_knock_request)
+                .map(|knock| KnockRequest {
+                    from_deleted_peer: Some(knock.from_deleted_peer),
+                    deleted_user_username: knock.deleted_account_username,
+                    ..haruspex_record_to_knock_request(knock.record)
+                })
                 .collect(),
-            Err(e) => return GrimoireResponse::failure(format!("database error: {}", e), vec![]),
-        }
-    } else {
-        match store.list_pending().await {
-            Ok(records) => records
-                .into_iter()
-                .map(haruspex_record_to_knock_request)
-                .collect(),
-            Err(e) => return GrimoireResponse::failure(format!("database error: {}", e), vec![]),
-        }
-    };
-    knocks.sort_by_key(|k| std::cmp::Reverse(k.created_at));
-
-    let node_ids: Vec<String> = knocks.iter().map(|k| k.node_id.clone()).collect();
-    let identities_by_node = identities
-        .identities_for(&node_ids)
-        .await
-        .unwrap_or_default();
-    let user_service = crate::users::UserService::new();
-
-    for knock in &mut knocks {
-        let peer_deleted = identities
-            .resolve_device(&knock.node_id)
-            .await
-            .ok()
-            .flatten()
-            .map(|device| device.deleted_at.is_some())
-            .unwrap_or(false);
-
-        let user_state = match identities_by_node.get(&knock.node_id) {
-            Some(identity) => {
-                let grimoire_user_id = crate::users::accounts::user_id_for_identity(identity.id);
-                user_service
-                    .get_user(&grimoire_user_id)
-                    .await
-                    .data
-                    .map(|u| (u.username, u.deleted_at.is_some()))
-            }
-            None => None,
-        };
-        let user_deleted = user_state
-            .as_ref()
-            .map(|(_, deleted)| *deleted)
-            .unwrap_or(false);
-
-        knock.from_deleted_peer = Some(peer_deleted || user_deleted);
-        knock.deleted_user_username = if peer_deleted || user_deleted {
-            user_state.map(|(username, _)| username)
-        } else {
-            None
-        };
+        ),
+        Err(error) => knock_failure(error, "database error"),
     }
-
-    GrimoireResponse::success("knock list retrieved", knocks)
 }
 
 /// get a specific knock by id
@@ -360,13 +288,10 @@ pub async fn get_knock(id: &str) -> GrimoireResponse<KnockRequest> {
     let Ok(knock_uuid) = Uuid::parse_str(id) else {
         return GrimoireResponse::failure("knock not found", vec![]);
     };
-
-    let pool = match database::connect_haruspex().await {
-        Ok(p) => p,
-        Err(e) => return GrimoireResponse::failure(format!("database error: {}", e), vec![]),
+    let store = match knock_store().await {
+        Ok(store) => store,
+        Err(message) => return GrimoireResponse::failure(message, vec![]),
     };
-    let store = SqliteKnockStore::new(pool);
-
     match store.get_knock(knock_uuid).await {
         Ok(Some(record)) => {
             GrimoireResponse::success("knock found", haruspex_record_to_knock_request(record))
@@ -376,78 +301,60 @@ pub async fn get_knock(id: &str) -> GrimoireResponse<KnockRequest> {
     }
 }
 
-/// accept a knock request - creates user and peer mapping
+fn knock_uuid(knock_id: &str) -> GrimoireResult<Uuid> {
+    Uuid::parse_str(knock_id).map_err(|_| GrimoireError::KnockNotFound {
+        id: knock_id.to_string(),
+    })
+}
+
+async fn managed_knocks() -> GrimoireResult<SqliteKnockStore> {
+    Ok(SqliteKnockStore::new(database::connect_haruspex().await?))
+}
+
+/// accept a knock request - creates (or links) the user and the peer mapping
 pub async fn accept_knock(
     knock_id: &str,
     request: ProcessKnockRequest,
     admin_user_id: &str,
 ) -> GrimoireResult<KnockRequest> {
-    let knock_uuid = Uuid::parse_str(knock_id).map_err(|_| GrimoireError::KnockNotFound {
-        id: knock_id.to_string(),
-    })?;
-
-    let pool = database::connect_haruspex().await?;
-    let store = SqliteKnockStore::new(pool.clone());
-    let identities = SqliteIdentityStore::new(pool);
-
-    let record = decision::pending(&store, knock_uuid)
-        .await
-        .map_err(|error| processing_error(knock_id, error))?;
-
-    // refuse if this node_id already maps to a soft-deleted peer/user.
-    // the admin must explicitly restore the user/peer first so we don't
-    // silently re-link an old device under a new account.
-    if let Some(device) = identities
-        .resolve_device(&record.node_id)
-        .await
-        .map_err(|e| GrimoireError::ProcessingFailed {
-            message: e.to_string(),
-        })?
-    {
-        let grimoire_user_id = crate::users::accounts::user_id_for_identity(device.identity_id);
-
-        if let Some(existing_user) = crate::users::UserService::new()
-            .get_user(&grimoire_user_id)
-            .await
-            .data
-        {
-            if device.deleted_at.is_some() || existing_user.deleted_at.is_some() {
-                return Err(GrimoireError::ProcessingFailed {
-                    message: format!(
-                        "cannot accept knock: node_id is linked to a soft-deleted peer (user '{}'). restore the user/peer first.",
-                        existing_user.username
-                    ),
-                });
-            }
-        }
-    }
-
+    let uuid = knock_uuid(knock_id)?;
+    let link_account =
+        match request.user_id {
+            Some(user_id) => Some(identity_id_for_user(&user_id).ok_or_else(|| {
+                GrimoireError::ProcessingFailed {
+                    message: format!("user not found: {user_id}"),
+                }
+            })?),
+            None => None,
+        };
     let role = match request.role.as_str() {
         "admin" => Role::Admin,
         "viewer" => Role::Viewer,
         _ => Role::Member,
     };
-
-    let choice = match request.user_id {
-        Some(account_id) => AccountKnockChoice::LinkExisting { account_id },
-        None => AccountKnockChoice::Create {
-            username_override: request.username,
-            role,
-        },
-    };
-    let policy = AccountKnockPolicy {
-        accounts: &GrimoireKnockAccounts,
-        choice,
-    };
-
-    let updated = decision::accept(&store, knock_uuid, &policy, admin_user_id)
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let accepted = managed_knocks()
+        .await?
+        .accept(
+            uuid,
+            &AcceptKnock {
+                link_account,
+                username: request.username,
+                role,
+            },
+            admin_user_id,
+            now,
+        )
         .await
         .map_err(|error| processing_error(knock_id, error))?;
 
-    let knock = haruspex_record_to_knock_request(updated);
+    let knock = haruspex_record_to_knock_request(accepted.record);
+    notify_knock_accepted(knock.node_id.clone());
+    Ok(knock)
+}
 
-    // fire-and-forget P2P notification to the requester
-    let requester_node_id = knock.node_id.clone();
+/// fire-and-forget P2P notification to the requester
+fn notify_knock_accepted(requester_node_id: String) {
     let server_name = crate::config::get_config()
         .server
         .as_ref()
@@ -468,37 +375,24 @@ pub async fn accept_knock(
             tracing::debug!(error = %e, "could not notify requester of knock acceptance (peer may be offline)");
         }
     });
-
-    Ok(knock)
 }
 
 /// reject a knock request
 pub async fn reject_knock(knock_id: &str, admin_user_id: &str) -> GrimoireResult<KnockRequest> {
-    let knock_uuid = Uuid::parse_str(knock_id).map_err(|_| GrimoireError::KnockNotFound {
-        id: knock_id.to_string(),
-    })?;
-
-    let pool = database::connect_haruspex().await?;
-    let store = SqliteKnockStore::new(pool);
-
-    let updated = decision::reject(&store, knock_uuid, admin_user_id)
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let rejected = managed_knocks()
+        .await?
+        .reject(knock_uuid(knock_id)?, admin_user_id, now)
         .await
         .map_err(|error| processing_error(knock_id, error))?;
-
-    Ok(haruspex_record_to_knock_request(updated))
+    Ok(haruspex_record_to_knock_request(rejected))
 }
 
 /// delete a knock request (allows node to knock again)
 pub async fn delete_knock(knock_id: &str) -> GrimoireResult<()> {
-    let knock_uuid = Uuid::parse_str(knock_id).map_err(|_| GrimoireError::KnockNotFound {
-        id: knock_id.to_string(),
-    })?;
-
-    let pool = database::connect_haruspex().await?;
-    let store = SqliteKnockStore::new(pool);
-
-    store
-        .delete_knock(knock_uuid)
+    managed_knocks()
+        .await?
+        .delete(knock_uuid(knock_id)?)
         .await
         .map_err(|_| GrimoireError::KnockNotFound {
             id: knock_id.to_string(),
@@ -507,37 +401,22 @@ pub async fn delete_knock(knock_id: &str) -> GrimoireResult<()> {
 
 /// reject all pending knocks
 pub async fn reject_all_knocks(admin_user_id: &str) -> GrimoireResult<u64> {
-    let pool = database::connect_haruspex().await?;
-    let store = SqliteKnockStore::new(pool);
-
-    let pending = store
-        .list_pending()
-        .await
-        .map_err(|e| GrimoireError::ProcessingFailed {
-            message: e.to_string(),
-        })?;
-
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let mut rejected = 0u64;
-    for record in pending {
-        let decision = KnockDecision {
-            by_node_id: admin_user_id.to_string(),
-            outcome: HaruspexKnockStatus::Denied,
-            granted_role: None,
-            at: now,
-        };
-        if store.record_decision(record.id, decision).await.is_ok() {
-            rejected += 1;
-        }
-    }
-
-    Ok(rejected)
+    managed_knocks()
+        .await?
+        .reject_all(admin_user_id, now)
+        .await
+        .map_err(|error| GrimoireError::ProcessingFailed {
+            message: error.to_string(),
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::users::{CreateUserRequest, UserRole, UserService};
+    use haruspex::identity::sqlite::SqliteIdentityStore;
+    use haruspex::identity::IdentityStore;
 
     #[tokio::test]
     #[ignore = "needs its own process: touches the real db pool singletons"]

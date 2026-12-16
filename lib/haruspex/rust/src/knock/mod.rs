@@ -32,12 +32,16 @@
 //! app-side; this crate ships only the two calls the dispatcher chains
 //! together.
 
-pub mod account;
+mod admin;
 pub mod decision;
+pub mod managed;
 pub mod policy;
 pub mod sqlite;
 pub mod store;
 
-pub use account::{AccountKnockAccounts, AccountKnockChoice, AccountKnockPolicy};
+pub use managed::{
+    AcceptKnock, AcceptedKnock, KnockManagementError, KnockWithPeer, ManagedKnockStore,
+    MAX_KNOCK_MESSAGE_CHARS,
+};
 pub use policy::{GrantOnAcceptPolicy, KnockOutcome, KnockPolicy, PolicyError};
 pub use store::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};

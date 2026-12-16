@@ -8,10 +8,64 @@ use crate::users::models::*;
 use crate::users::repository::UserRepository;
 use crate::wordlist::generate_codes;
 use haruspex::account::AccountManagementError;
+use haruspex::device::DeviceManagementError;
 use haruspex::error::StoreError;
 use haruspex::invite::code::CodeStyle;
 use haruspex::invite::InviteManagementError;
 use time::OffsetDateTime;
+
+/// map a haruspex device refusal onto grimoire's response.
+fn device_failure<T>(error: DeviceManagementError, fallback: &str) -> GrimoireResponse<T> {
+    use crate::error::ErrorDetail;
+    let (message, detail): (&str, ErrorDetail) = match error {
+        DeviceManagementError::AccountNotFound => (fallback, AuthError::UserNotFound.into()),
+        DeviceManagementError::AccountDeleted => (
+            "cannot assign peers to a deleted user",
+            ErrorDetail::new(
+                "bad_request",
+                "deleted user",
+                "cannot assign peers to a deleted user",
+            ),
+        ),
+        DeviceManagementError::RootProtected => (
+            "cannot assign peers to the root user",
+            ErrorDetail::new(
+                "bad_request",
+                "root user",
+                "cannot assign peers to the root user",
+            ),
+        ),
+        DeviceManagementError::RootNotGrantable => (
+            "cannot allow peer with root role",
+            AuthError::InsufficientPermissions.into(),
+        ),
+        DeviceManagementError::InvalidNodeId => (
+            "invalid node_id: expected 64 hex characters",
+            ErrorDetail::new(
+                "bad_request",
+                "invalid node_id",
+                "a node id is 64 hexadecimal characters",
+            ),
+        ),
+        DeviceManagementError::DeviceNotFound => (
+            "peer node not found",
+            ErrorDetail::new("not_found", "not found", "no peer node with that node id"),
+        ),
+        DeviceManagementError::NodeAlreadyRegistered => (
+            "peer node already registered",
+            ErrorDetail::new(
+                "peer_node_already_registered",
+                "peer node already registered",
+                "restore or repair the existing peer association",
+            ),
+        ),
+        DeviceManagementError::Account(error) => {
+            return account_registration_failure(error, "");
+        }
+        DeviceManagementError::Store(error) => (fallback, error.into()),
+    };
+    GrimoireResponse::failure(message, vec![detail])
+}
 
 /// why registering an account failed, as the response clients already see.
 fn account_registration_failure<T>(
@@ -459,8 +513,8 @@ impl UserService {
 
     /// check whether an account has an active API key.
     pub async fn api_key_status(&self, user_id: &str) -> GrimoireResponse<ApiKeyStatusResponse> {
-        match self.repository.find_user_by_id(user_id).await {
-            Ok(Some(user)) if user.deleted_at.is_none() => {}
+        match self.repository.find_active_user_by_id(user_id).await {
+            Ok(Some(_)) => {}
             Ok(_) => {
                 return GrimoireResponse::failure(
                     "user not found",
@@ -721,8 +775,8 @@ impl UserService {
         user_id: &str,
         node_id: Option<&str>,
     ) -> GrimoireResponse<User> {
-        let user = match self.repository.find_user_by_id(user_id).await {
-            Ok(Some(user)) if user.deleted_at.is_none() => user,
+        let user = match self.repository.find_active_user_by_id(user_id).await {
+            Ok(Some(user)) => user,
             Ok(_) => {
                 return GrimoireResponse::failure(
                     "linked user not found",
@@ -1003,7 +1057,43 @@ impl UserService {
             .await
         {
             Ok(peer_node) => GrimoireResponse::success("Peer node upserted", peer_node),
-            Err(err) => GrimoireResponse::failure("Failed to upsert peer node", vec![err.into()]),
+            Err(error) => device_failure(error, "Failed to upsert peer node"),
+        }
+    }
+
+    /// admin assignment of a peer node to a user; never the root user
+    pub async fn assign_peer_node(
+        &self,
+        user_id: &str,
+        node_id: &str,
+        instance_name: Option<&str>,
+    ) -> GrimoireResponse<UserPeerNode> {
+        match self
+            .repository
+            .assign_peer_node(user_id, node_id, instance_name)
+            .await
+        {
+            Ok(peer_node) => GrimoireResponse::success("Peer node assigned", peer_node),
+            Err(error) => device_failure(error, "Failed to assign peer node"),
+        }
+    }
+
+    /// allow a peer node: link it to `user_id`, or to the user that already
+    /// holds it, or to a new user. returns the user and whether it was created.
+    pub async fn allow_peer_node(
+        &self,
+        node_id: &str,
+        user_id: Option<&str>,
+        username: Option<&str>,
+        role: UserRole,
+    ) -> GrimoireResponse<(User, bool)> {
+        match self
+            .repository
+            .allow_peer_node(node_id, user_id, username, role)
+            .await
+        {
+            Ok(allowed) => GrimoireResponse::success("peer node linked", allowed),
+            Err(error) => device_failure(error, "failed to link peer node"),
         }
     }
 
@@ -1020,7 +1110,7 @@ impl UserService {
             .await
         {
             Ok(nodes) => GrimoireResponse::success("Peer nodes retrieved", nodes),
-            Err(err) => GrimoireResponse::failure("Failed to get peer nodes", vec![err.into()]),
+            Err(error) => device_failure(error, "Failed to get peer nodes"),
         }
     }
 
@@ -1090,7 +1180,7 @@ impl UserService {
             .await
         {
             Ok(()) => GrimoireResponse::success("Peer node reassigned", ()),
-            Err(err) => GrimoireResponse::failure("Failed to reassign peer node", vec![err.into()]),
+            Err(error) => device_failure(error, "Failed to reassign peer node"),
         }
     }
 
@@ -1111,7 +1201,7 @@ impl UserService {
     ) -> GrimoireResponse<Vec<PeerNodeWithUser>> {
         match self.repository.get_all_peer_nodes(include_deleted).await {
             Ok(nodes) => GrimoireResponse::success("Peer nodes retrieved", nodes),
-            Err(err) => GrimoireResponse::failure("Failed to get peer nodes", vec![err.into()]),
+            Err(error) => device_failure(error, "Failed to get peer nodes"),
         }
     }
 
@@ -1160,7 +1250,7 @@ impl UserService {
             .await
         {
             Ok(peer_node) => GrimoireResponse::success("peer node linked", peer_node),
-            Err(err) => GrimoireResponse::failure("failed to link peer node", vec![err.into()]),
+            Err(error) => device_failure(error, "failed to link peer node"),
         }
     }
 }

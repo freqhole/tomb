@@ -182,28 +182,6 @@ pub(super) async fn fetch_caller_user(
         .ok_or_else(|| internal("caller user record not found"))
 }
 
-pub(super) async fn fetch_peer_target(
-    service: &UserService,
-    user_id: &str,
-) -> Result<User, GrimoireResponse<JsonValue>> {
-    let response = service.get_user(user_id).await;
-    let Some(user) = response.data else {
-        return Err(GrimoireResponse {
-            success: response.success,
-            message: response.message,
-            data: None,
-            errors: response.errors,
-        });
-    };
-    if user.role == UserRole::Root || user.username.eq_ignore_ascii_case("freqroot") {
-        return Err(bad_request("cannot assign peers to the root user"));
-    }
-    if user.deleted_at.is_some() {
-        return Err(bad_request("cannot assign peers to a deleted user"));
-    }
-    Ok(user)
-}
-
 /// parse a tag list from args. accepts either a json array of strings
 /// or a comma-separated string, matching how the cli's `--tags a,b,c`
 /// flag is shaped.

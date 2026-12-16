@@ -7,7 +7,7 @@
 pub(crate) mod accounts;
 pub mod directory;
 pub mod favoritez;
-pub(crate) mod knock_accounts;
+
 pub mod models;
 pub mod repository;
 pub mod service;

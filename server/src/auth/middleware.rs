@@ -27,64 +27,96 @@ pub struct AuthenticatedUser {
     pub role: grimoire::users::UserRole,
 }
 
+impl From<grimoire::users::User> for AuthenticatedUser {
+    fn from(user: grimoire::users::User) -> Self {
+        Self {
+            user_id: user.id,
+            username: user.username,
+            role: user.role,
+        }
+    }
+}
+
+/// the api keys a request presents, in the order they are tried: the
+/// Authorization header, then the query string.
+///
+/// the query form exists because <audio> / <img> elements can't set headers
+/// (charnel's loopback media server).
+fn request_api_keys(request: &Request) -> Vec<String> {
+    let bearer = request
+        .headers()
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(str::to_string);
+    bearer
+        .into_iter()
+        .chain(extract_api_key_from_query(request.uri().query()))
+        .collect()
+}
+
+/// the active user behind a request's credentials: the session (read fresh,
+/// so a role change or deletion applies at once), then its api keys. whether
+/// an account is active is haruspex's call; this only finds the credential.
+async fn request_user(
+    session: &Session,
+    api_keys: Vec<String>,
+) -> Result<Option<AuthenticatedUser>, ApiError> {
+    if let Some(session_data) = session::load_session(session).await? {
+        let response = grimoire::users::UserService::new()
+            .get_active_user(&session_data.user_id)
+            .await;
+        if let Some(user) = response.data {
+            return Ok(Some(user.into()));
+        }
+        // a failure other than "no such user" is the server's, not the caller's
+        if response.errors.is_empty()
+            || response
+                .errors
+                .iter()
+                .any(|error| error.error_type != "user_not_found")
+        {
+            return Err(ApiError::Internal(response.message));
+        }
+    }
+    for api_key in api_keys {
+        let response = grimoire::users::find_user_by_api_key(&api_key).await;
+        if let Some(user) = response.data {
+            return Ok(Some(user.into()));
+        }
+    }
+    Ok(None)
+}
+
 /// require authentication middleware
 ///
-/// validates session cookie or api key header
+/// validates session cookie or api key
 /// injects AuthenticatedUser into request extensions
 pub async fn require_auth(
     session: Session,
     mut request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    // Try session authentication first
-    if let Some(session_data) = session::load_session(&session).await? {
-        // fetch current user from DB to get fresh role (in case it changed since login)
-        let user_response = grimoire::users::UserService::new()
-            .get_active_user(&session_data.user_id)
-            .await;
-        if let Some(user) = user_response.data {
-            let auth_user = AuthenticatedUser {
-                user_id: user.id,
-                username: user.username,
-                role: user.role,
-            };
-            request.extensions_mut().insert(auth_user);
-            return Ok(next.run(request).await);
-        }
-        if user_response
-            .errors
-            .iter()
-            .any(|error| error.error_type != "user_not_found")
-            || user_response.errors.is_empty()
-        {
-            return Err(ApiError::Internal(user_response.message));
-        }
-        // user not found in DB (deleted?) - fall through to unauthorized
-    }
+    let user = request_user(&session, request_api_keys(&request))
+        .await?
+        .ok_or(ApiError::Unauthorized)?;
+    request.extensions_mut().insert(user);
+    Ok(next.run(request).await)
+}
 
-    // Try API key from Authorization header
-    if let Some(auth_header) = request.headers().get("authorization") {
-        if let Ok(auth_str) = auth_header.to_str() {
-            if let Some(api_key) = auth_str.strip_prefix("Bearer ") {
-                if let Some(auth_user) = validate_api_key(api_key).await {
-                    request.extensions_mut().insert(auth_user);
-                    return Ok(next.run(request).await);
-                }
-            }
+/// optional authentication middleware
+///
+/// similar to require_auth but allows requests to proceed without auth
+/// injects AuthenticatedUser only if valid auth provided
+pub async fn optional_auth(session: Session, mut request: Request, next: Next) -> Response {
+    match request_user(&session, request_api_keys(&request)).await {
+        Ok(Some(user)) => {
+            request.extensions_mut().insert(user);
         }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(%error, "failed to authenticate request"),
     }
-
-    // Try API key from query string (?api_key=...).
-    // needed because <audio> / <img> elements can't set headers — used by the
-    // embedded media http server in charnel (loopback only).
-    if let Some(api_key) = extract_api_key_from_query(request.uri().query()) {
-        if let Some(auth_user) = validate_api_key(&api_key).await {
-            request.extensions_mut().insert(auth_user);
-            return Ok(next.run(request).await);
-        }
-    }
-
-    Err(ApiError::Unauthorized)
+    next.run(request).await
 }
 
 /// extract `api_key` from a query string.
@@ -104,16 +136,6 @@ fn extract_api_key_from_query(query: Option<&str>) -> Option<String> {
         }
     }
     None
-}
-
-/// validate an API key and return AuthenticatedUser if valid
-async fn validate_api_key(api_key: &str) -> Option<AuthenticatedUser> {
-    let response = grimoire::users::find_user_by_api_key(api_key).await;
-    response.data.map(|user| AuthenticatedUser {
-        user_id: user.id,
-        username: user.username,
-        role: user.role,
-    })
 }
 
 /// validate origin middleware
@@ -158,78 +180,5 @@ pub async fn validate_origin(
             "origin '{}' not allowed for webauthn",
             origin
         )))
-    }
-}
-
-/// optional authentication middleware
-///
-/// similar to require_auth but allows requests to proceed without auth
-/// injects AuthenticatedUser only if valid auth provided
-pub async fn optional_auth(session: Session, mut request: Request, next: Next) -> Response {
-    // Try session authentication
-    if let Ok(Some(session_data)) = session::load_session(&session).await {
-        let response = grimoire::users::UserService::new()
-            .get_active_user(&session_data.user_id)
-            .await;
-        if let Some(user) = response.data {
-            request.extensions_mut().insert(AuthenticatedUser {
-                user_id: user.id,
-                username: user.username,
-                role: user.role,
-            });
-        } else if response
-            .errors
-            .iter()
-            .any(|error| error.error_type != "user_not_found")
-            || response.errors.is_empty()
-        {
-            tracing::warn!(message = %response.message, "failed to authenticate session");
-        }
-    }
-
-    // If no session, try API key (silently fail if neither)
-    if let Some(auth_header) = request.headers().get("authorization") {
-        if let Ok(auth_str) = auth_header.to_str() {
-            if let Some(api_key) = auth_str.strip_prefix("Bearer ") {
-                let response = grimoire::users::find_user_by_api_key(api_key).await;
-                if let Some(user) = response.data {
-                    let auth_user = AuthenticatedUser {
-                        user_id: user.id,
-                        username: user.username,
-                        role: user.role,
-                    };
-                    request.extensions_mut().insert(auth_user);
-                }
-            }
-        }
-    }
-
-    // also accept ?api_key=... query param (see require_auth for rationale)
-    if let Some(api_key) = extract_api_key_from_query(request.uri().query()) {
-        if let Some(auth_user) = validate_api_key(&api_key).await {
-            request.extensions_mut().insert(auth_user);
-        }
-    }
-
-    next.run(request).await
-}
-
-/// require specific role middleware
-///
-/// must be used after require_auth
-/// checks that user has required role (admin, user, viewer)
-pub async fn require_role(
-    _required_role: &'static str,
-) -> impl Fn(Request, Next) -> futures_util::future::BoxFuture<'static, Result<Response, ApiError>> + Clone
-{
-    move |_request: Request, _next: Next| {
-        Box::pin(async move {
-            // TODO: extract AuthenticatedUser from extensions
-            // TODO: check role matches required_role
-            // TODO: return Forbidden if insufficient permissions
-
-            // placeholder
-            Err(ApiError::Forbidden)
-        })
     }
 }

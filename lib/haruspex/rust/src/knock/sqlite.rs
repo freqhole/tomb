@@ -16,7 +16,64 @@ use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus,
 use crate::error::StoreError;
 
 pub struct SqliteKnockStore {
-    pool: SqlitePool,
+    pub(super) pool: SqlitePool,
+}
+
+/// append a decision to a knock's audit log and resolve its status, on an
+/// existing connection or transaction.
+pub(super) async fn record_decision_on(
+    connection: &mut sqlx::SqliteConnection,
+    knock_id: Uuid,
+    decision: &KnockDecision,
+) -> Result<(), StoreError> {
+    let id_str = knock_id.to_string();
+    let existing: Option<String> =
+        sqlx::query_scalar(r#"SELECT decisions_json FROM knockz WHERE id = ?1"#)
+            .bind(&id_str)
+            .fetch_optional(&mut *connection)
+            .await?;
+    let existing = existing.ok_or(StoreError::NotFound)?;
+
+    let mut decisions: Vec<KnockDecision> = serde_json::from_str(&existing)?;
+    decisions.push(decision.clone());
+    let decisions_json = serde_json::to_string(&decisions)?;
+    // single-responder assumption: whichever decision arrives becomes the
+    // record's resolved status - there is no concurrent-writer case to
+    // reconcile here (each knock typically has one admin deciding, not
+    // multiple simultaneous responders).
+    sqlx::query(
+        r#"
+        UPDATE knockz
+        SET status = ?1, processed_at = ?2, processed_by = ?3, decisions_json = ?4
+        WHERE id = ?5
+        "#,
+    )
+    .bind(decision.outcome.as_str())
+    .bind(decision.at)
+    .bind(&decision.by_node_id)
+    .bind(&decisions_json)
+    .bind(&id_str)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// one knock on an existing connection or transaction.
+pub(super) async fn get_knock_on(
+    connection: &mut sqlx::SqliteConnection,
+    knock_id: Uuid,
+) -> Result<Option<KnockRecord>, StoreError> {
+    let row: Option<KnockRow> = sqlx::query_as(
+        r#"
+        SELECT id, node_id, direction, scope_json, message, status, created_at,
+               processed_at, processed_by, decisions_json, metadata_json
+        FROM knockz WHERE id = ?1
+        "#,
+    )
+    .bind(knock_id.to_string())
+    .fetch_optional(connection)
+    .await?;
+    row.map(TryInto::try_into).transpose()
 }
 
 impl SqliteKnockStore {
@@ -159,40 +216,8 @@ impl KnockStore for SqliteKnockStore {
         knock_id: Uuid,
         decision: KnockDecision,
     ) -> Result<KnockRecord, StoreError> {
-        let id_str = knock_id.to_string();
         let mut tx = self.pool.begin().await?;
-
-        let existing: Option<String> =
-            sqlx::query_scalar(r#"SELECT decisions_json FROM knockz WHERE id = ?1"#)
-                .bind(&id_str)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let existing = existing.ok_or(StoreError::NotFound)?;
-
-        let mut decisions: Vec<KnockDecision> = serde_json::from_str(&existing)?;
-        decisions.push(decision.clone());
-        let decisions_json = serde_json::to_string(&decisions)?;
-        // single-responder assumption: whichever decision arrives becomes the
-        // record's resolved status - there is no concurrent-writer case to
-        // reconcile here (each knock typically has one admin deciding, not
-        // multiple simultaneous responders).
-        let status = decision.outcome.as_str();
-
-        sqlx::query(
-            r#"
-            UPDATE knockz
-            SET status = ?1, processed_at = ?2, processed_by = ?3, decisions_json = ?4
-            WHERE id = ?5
-            "#,
-        )
-        .bind(status)
-        .bind(decision.at)
-        .bind(&decision.by_node_id)
-        .bind(&decisions_json)
-        .bind(&id_str)
-        .execute(&mut *tx)
-        .await?;
-
+        record_decision_on(&mut tx, knock_id, &decision).await?;
         tx.commit().await?;
 
         self.get_knock(knock_id).await?.ok_or(StoreError::NotFound)
