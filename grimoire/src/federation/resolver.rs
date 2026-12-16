@@ -8,7 +8,7 @@ use crate::config::get_config;
 use crate::federation::client::NodeIdUserInfo;
 use crate::federation::setup::get_authenticated_client;
 use crate::response::GrimoireResponse;
-use crate::users::{User, UserRole, UserService};
+use crate::users::{User, UserService};
 use serde::{Deserialize, Serialize};
 
 /// result of resolving a peer's node_id
@@ -157,7 +157,7 @@ pub async fn resolve_peer(node_id: &str) -> ResolvedPeer {
         .display_name
         .clone()
         .unwrap_or_else(|| haruspex_info.user_id.clone());
-    let default_role = UserRole::from(federation_config.default_role.as_str());
+    let default_role = crate::users::role_from_setting(&federation_config.default_role);
 
     match user_service
         .sync_federated_user(

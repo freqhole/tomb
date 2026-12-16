@@ -634,7 +634,11 @@ haruspex_anon_key = ""
 # gets access. set to false for more control over who can access your server.
 auto_create_users = false
 
-# OPTIONAL: role to assign auto-created users (default: "viewer")
+# OPTIONAL: role for accounts created without an explicit role: auto-created
+# peers, and any invite code, knock or request that does not name one.
+# must be one of the options below. if it is missing or not one of them (a typo,
+# say), new accounts get the least privileged role, so a mistake never grants
+# extra access. new accounts are never root by default.
 # options:
 #   - "viewer": read-only (browse, play, but no edits)
 #   - "member": standard user (upload, edit, create playlists)

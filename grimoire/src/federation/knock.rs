@@ -14,7 +14,6 @@ use crate::error::{GrimoireError, GrimoireResult};
 use crate::events::{emit, GrimoireEvent};
 use crate::response::GrimoireResponse;
 use crate::users::accounts::identity_id_for_user;
-use haruspex::acl::Role;
 use haruspex::knock::sqlite::SqliteKnockStore;
 use haruspex::knock::{
     AcceptKnock, KnockManagementError, KnockRecord as HaruspexKnockRecord, KnockScope,
@@ -327,11 +326,10 @@ pub async fn accept_knock(
             })?),
             None => None,
         };
-    let role = match request.role.as_str() {
-        "admin" => Role::Admin,
-        "viewer" => Role::Viewer,
-        _ => Role::Member,
-    };
+    let role = request
+        .role
+        .parse()
+        .unwrap_or_else(|_| crate::users::default_role());
     let now = OffsetDateTime::now_utc().unix_timestamp();
     let accepted = managed_knocks()
         .await?

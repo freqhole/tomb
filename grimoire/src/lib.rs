@@ -92,7 +92,7 @@ pub use users::{
     AuthError, CreateInviteCodeRequest, CreateUserRequest, FavoriteTarget, FavoritesService,
     InviteCode, RatingTarget, RatingsService, SetFavoriteRequest, SetRatingRequest,
     UpdateUserRequest, User, UserFavorite, UserQueryParams, UserRating, UserRole, UserService,
-    UserSession, WebAuthnCredential,
+    UserSession,
 };
 pub use wordlist::{
     generate_word_code, initialize_wordlist, is_initialized, WordlistConfig,

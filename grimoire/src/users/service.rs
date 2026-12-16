@@ -281,7 +281,10 @@ impl UserService {
 
         match self
             .repository
-            .create_account(&request.username, request.role.unwrap_or_default())
+            .create_account(
+                &request.username,
+                request.role.unwrap_or_else(super::default_role),
+            )
             .await
         {
             Ok(user) => GrimoireResponse::success("User registered successfully", user),

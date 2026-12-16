@@ -48,17 +48,6 @@ use crate::offal::Caller;
 use crate::response::GrimoireResponse;
 use crate::users::UserRole;
 
-/// grimoire's role hierarchy maps onto haruspex's grantable roles one for
-/// one - both distinguish root/admin/member/viewer with the same ordering.
-fn to_haruspex_role(role: UserRole) -> HaruspexRole {
-    match role {
-        UserRole::Root => HaruspexRole::Root,
-        UserRole::Admin => HaruspexRole::Admin,
-        UserRole::Member => HaruspexRole::Member,
-        UserRole::Viewer => HaruspexRole::Viewer,
-    }
-}
-
 /// the minimum role `scope` requires, per its own declared `RouteAuth` in
 /// the route registry - the single source of truth for "which role grants
 /// this capability". `None` means `scope` isn't a registered route name at
@@ -73,7 +62,6 @@ fn declared_min_role(scope: &str) -> Option<HaruspexRole> {
             RouteAuth::Authenticated => Some(UserRole::Viewer),
             RouteAuth::Public | RouteAuth::Owner => None,
         })
-        .map(to_haruspex_role)
 }
 
 /// look up the effective role `identity_id` holds on `scope`'s route-class
@@ -147,7 +135,7 @@ pub(crate) async fn require_scope(
             )))
         }
     };
-    if to_haruspex_role(caller.role) >= min_role {
+    if caller.role >= min_role {
         return Ok(());
     }
     let now = time::OffsetDateTime::now_utc().unix_timestamp();

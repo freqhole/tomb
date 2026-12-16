@@ -152,7 +152,9 @@ pub async fn accept_by_id(
     };
     let process_req = ProcessKnockRequest {
         username: req.username,
-        role: req.role.unwrap_or_else(|| "member".to_string()),
+        role: req
+            .role
+            .unwrap_or_else(|| crate::users::default_role().to_string()),
         user_id: req.user_id,
     };
 
@@ -257,7 +259,9 @@ pub async fn accept(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonVa
 
     let process_req = ProcessKnockRequest {
         username: req.username,
-        role: req.role.unwrap_or_else(|| "member".to_string()),
+        role: req
+            .role
+            .unwrap_or_else(|| crate::users::default_role().to_string()),
         user_id: req.user_id,
     };
 

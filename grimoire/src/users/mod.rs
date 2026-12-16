@@ -5,6 +5,7 @@
 //! domain-agnostic favorites/ratings (see the `favoritez` submodule).
 
 pub(crate) mod accounts;
+pub use accounts::{default_role, role_from_setting};
 pub mod directory;
 pub mod favoritez;
 
@@ -43,7 +44,6 @@ pub use models::{
     UserQueryParams,
     UserRole,
     UserSession,
-    WebAuthnCredential,
     WhoAmIResponse,
 };
 pub use service::UserService;

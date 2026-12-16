@@ -172,6 +172,7 @@ pub async fn prepare_registration(
     })
 }
 
+pub mod accounts;
 pub mod completion;
 mod identity;
 pub mod sqlite;

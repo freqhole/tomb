@@ -125,7 +125,6 @@ pub struct GrimoireConfig {
     /// database/config backups: where they go and how many to keep.
     #[serde(default)]
     pub backup: BackupConfig,
-
     /// Path this config was loaded from. Set by `init_config`; not
     /// (de)serialized. Used by admin handlers that need to write changes
     /// back to disk without re-running cwd-based config discovery.
@@ -632,7 +631,11 @@ pub struct FederationConfig {
     /// when false: users must be synced manually via cli or admin ui
     #[serde(default)]
     pub auto_create_users: bool,
-    /// role to assign auto-created users: "visitor", "member", etc.
+    /// role for accounts created without an explicit role: auto-created
+    /// peers, and any invite, knock or request that does not name one. one of
+    /// the role names ("viewer", "member", "admin"). a missing or unrecognized
+    /// value means the least privileged role, and "root" is refused the same
+    /// way, so no setting can make new accounts root.
     #[serde(default = "default_federation_role")]
     pub default_role: String,
     /// maximum message size in mb for p2p requests (default: 10)
@@ -719,7 +722,7 @@ impl RemoteAdminConfig {
 }
 
 fn default_federation_role() -> String {
-    "visitor".to_string()
+    String::new()
 }
 
 fn default_max_message_size_mb() -> u32 {

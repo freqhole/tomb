@@ -2,6 +2,7 @@
 
 use crate::plumbing::utils::CommandOutput;
 use clap::Subcommand;
+use grimoire::users::role_from_setting as parse_role;
 use grimoire::users::{
     CreateInviteCodeRequest, CreateUserRequest, InviteCodeInfoResponse, InviteCodeType,
     InviteCodesGeneratedResponse, UpdateUserRequest, User, UserCreatedResponse, UserInfoResponse,
@@ -132,15 +133,6 @@ async fn get_root_user(service: &UserService) -> Result<User, CommandOutput<serd
             response.errors,
             (),
         )),
-    }
-}
-
-/// Parse role string to UserRole
-fn parse_role(role_str: &str) -> UserRole {
-    match role_str.to_lowercase().as_str() {
-        "admin" => UserRole::Admin,
-        "member" => UserRole::Member,
-        _ => UserRole::Viewer,
     }
 }
 
@@ -389,11 +381,11 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
                     Some("admin") => UserRole::Admin,
                     Some("member") => UserRole::Member,
                     Some("viewer") => UserRole::Viewer,
-                    Some(_) => UserRole::Member,
+                    Some(_) => grimoire::users::default_role(),
                     None => {
                         // interactive prompt for role
                         use dialoguer::Select;
-                        let roles = ["member", "admin", "viewer"];
+                        let roles = ["viewer", "member", "admin"];
                         let selection = Select::new()
                             .with_prompt("role to grant")
                             .items(roles)
@@ -402,8 +394,8 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
                             .unwrap_or(0);
                         match roles[selection] {
                             "admin" => UserRole::Admin,
-                            "viewer" => UserRole::Viewer,
-                            _ => UserRole::Member,
+                            "member" => UserRole::Member,
+                            _ => UserRole::Viewer,
                         }
                     }
                 }

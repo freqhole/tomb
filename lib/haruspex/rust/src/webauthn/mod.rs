@@ -8,12 +8,14 @@
 
 mod backend;
 pub mod ceremony;
+pub mod passkey;
 mod rp;
 
 pub use backend::{PasskeyBackend, RegisteredPasskey};
 pub use ceremony::{
     LoginFinishOutcome, RegisterFinishOutcome, RegisterStartArgs, WebauthnCeremony, WebauthnError,
 };
+pub use passkey::{PasskeyError, PasskeyOrigin, PasskeyService, RegisterStart, RegistrationPolicy};
 
 #[cfg(test)]
 mod tests;

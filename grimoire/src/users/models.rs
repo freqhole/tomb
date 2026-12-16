@@ -10,111 +10,9 @@ use thiserror::Error;
 use time::OffsetDateTime;
 use zod_gen_derive::ZodSchema;
 
-/// User roles in the system with hierarchical levels
-///
-/// Lower numbers = higher privilege
-/// Gaps between levels allow future role insertion
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum UserRole {
-    /// Root user - highest level access (level 0)
-    Root,
-    /// System administrator with full access (level 10)
-    Admin,
-    /// Regular authenticated user (level 20)
-    #[default]
-    Member,
-    /// Read-only viewer (can browse/play/favorite, cannot upload/edit/fetch) (level 30)
-    Viewer,
-}
-
-impl UserRole {
-    /// Get the privilege level for this role (lower = higher privilege)
-    pub const fn level(&self) -> u8 {
-        match self {
-            UserRole::Root => 0,
-            UserRole::Admin => 10,
-            UserRole::Member => 20,
-            UserRole::Viewer => 30,
-        }
-    }
-
-    /// Check if this role has at least the privilege level of another role
-    pub fn has_privilege(&self, required: UserRole) -> bool {
-        self.level() <= required.level()
-    }
-
-    /// Check if this role is root
-    pub fn is_root(&self) -> bool {
-        matches!(self, UserRole::Root)
-    }
-
-    /// Check if this role has admin privileges (root or admin)
-    pub fn is_admin(&self) -> bool {
-        self.level() <= UserRole::Admin.level()
-    }
-
-    /// Check if this role is viewer (read-only)
-    pub fn is_viewer(&self) -> bool {
-        matches!(self, UserRole::Viewer)
-    }
-
-    /// get role name as a static string (for codegen)
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            UserRole::Root => "root",
-            UserRole::Admin => "admin",
-            UserRole::Member => "member",
-            UserRole::Viewer => "viewer",
-        }
-    }
-}
-
-impl PartialOrd for UserRole {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for UserRole {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        // reverse ordering: lower level = higher privilege
-        self.level().cmp(&other.level())
-    }
-}
-
-impl fmt::Display for UserRole {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            UserRole::Root => write!(f, "root"),
-            UserRole::Admin => write!(f, "admin"),
-            UserRole::Member => write!(f, "member"),
-            UserRole::Viewer => write!(f, "viewer"),
-        }
-    }
-}
-
-impl From<String> for UserRole {
-    fn from(s: String) -> Self {
-        match s.to_lowercase().as_str() {
-            "root" => UserRole::Root,
-            "admin" => UserRole::Admin,
-            "viewer" => UserRole::Viewer,
-            _ => UserRole::Member,
-        }
-    }
-}
-
-impl From<&str> for UserRole {
-    fn from(s: &str) -> Self {
-        match s.to_lowercase().as_str() {
-            "root" => UserRole::Root,
-            "admin" => UserRole::Admin,
-            "viewer" => UserRole::Viewer,
-            _ => UserRole::Member,
-        }
-    }
-}
+/// the role a user holds. one type across haruspex and grimoire: ordered
+/// viewer < member < admin < root, so "at least admin" is `role >= Role::Admin`.
+pub use haruspex::acl::Role as UserRole;
 
 /// User account information
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,11 +67,6 @@ impl User {
     /// Check if this user has admin privileges
     pub fn is_admin(&self) -> bool {
         self.role.is_admin()
-    }
-
-    /// Check if this user is a viewer (read-only)
-    pub fn is_viewer(&self) -> bool {
-        self.role.is_viewer()
     }
 
     /// Check if this user account is soft-deleted
@@ -274,26 +167,6 @@ impl InviteCode {
         } else {
             None
         }
-    }
-}
-
-/// WebAuthn credential storage
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WebAuthnCredential {
-    pub id: String,
-    pub user_id: String,
-    pub credential_id: Vec<u8>,
-    pub credential_data: String,
-    pub created_at: i64,
-    pub last_used_at: Option<i64>,
-    pub deleted_at: Option<i64>,
-    pub name: Option<String>,
-}
-
-impl WebAuthnCredential {
-    /// Check if this credential is soft-deleted
-    pub fn is_deleted(&self) -> bool {
-        self.deleted_at.is_some()
     }
 }
 
@@ -543,42 +416,6 @@ mod tests {
         assert_eq!(invite.availability_at(100), InviteAvailability::Exhausted);
         invite.max_uses = 0;
         assert_eq!(invite.availability_at(100), InviteAvailability::Inactive);
-    }
-
-    #[test]
-    fn test_user_role_permissions() {
-        let admin = UserRole::Admin;
-        let member = UserRole::Member;
-        let viewer = UserRole::Viewer;
-
-        // admin permissions
-        assert!(admin.is_admin());
-        assert!(!admin.is_viewer());
-
-        // member permissions
-        assert!(!member.is_admin());
-        assert!(!member.is_viewer());
-
-        // viewer permissions (read-only)
-        assert!(!viewer.is_admin());
-        assert!(viewer.is_viewer());
-    }
-
-    #[test]
-    fn test_user_role_display() {
-        assert_eq!(UserRole::Admin.to_string(), "admin");
-        assert_eq!(UserRole::Member.to_string(), "member");
-        assert_eq!(UserRole::Viewer.to_string(), "viewer");
-    }
-
-    #[test]
-    fn test_user_role_from_string() {
-        assert_eq!(UserRole::from("admin".to_string()), UserRole::Admin);
-        assert_eq!(UserRole::from("ADMIN".to_string()), UserRole::Admin);
-        assert_eq!(UserRole::from("member".to_string()), UserRole::Member);
-        assert_eq!(UserRole::from("viewer".to_string()), UserRole::Viewer);
-        assert_eq!(UserRole::from("VIEWER".to_string()), UserRole::Viewer);
-        assert_eq!(UserRole::from("unknown".to_string()), UserRole::Member);
     }
 
     #[test]

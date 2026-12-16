@@ -7,8 +7,8 @@
 
 use crate::database;
 use crate::users::accounts::{
-    account_store, account_store_for, from_haruspex_role, identity_id_for_user, to_haruspex_role,
-    user_from_account, user_id_for_identity, ACCOUNT_GRANTED_BY,
+    account_store, account_store_for, identity_id_for_user, user_from_account,
+    user_id_for_identity, ACCOUNT_GRANTED_BY,
 };
 use crate::users::models::*;
 use haruspex::account::sqlite::SqliteAccountStore;
@@ -144,7 +144,7 @@ fn to_grimoire_invite_code(invite: HaruspexInviteCode) -> InviteCode {
         code_type: from_haruspex_invite_type(invite.code_type),
         link_for_user_id: invite.link_for_user_id.map(user_id_for_identity),
         link_expires_at: invite.link_expires_at,
-        grants_role: from_haruspex_role(invite.grants_role),
+        grants_role: invite.grants_role,
         max_uses: invite.max_uses,
         use_count: invite.use_count,
     }
@@ -192,7 +192,7 @@ async fn managed_accounts() -> Result<SqliteAccountStore, AccountManagementError
 fn account_query(params: &UserQueryParams) -> AccountQuery {
     AccountQuery {
         username_contains: params.username.clone(),
-        role: params.role.map(to_haruspex_role),
+        role: params.role,
         include_deleted: params.include_deleted.unwrap_or(false),
         limit: params.limit,
         offset: params.offset,
@@ -218,7 +218,7 @@ impl UserRepository {
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let account = managed_accounts()
             .await?
-            .create_account(username, to_haruspex_role(role), now)
+            .create_account(username, role, now)
             .await?;
         Ok(user_from_account(account))
     }
@@ -267,10 +267,12 @@ impl UserRepository {
 
     /// Find a user by API key: only an active account's key resolves.
     pub async fn find_user_by_api_key(&self, api_key: &str) -> AuthResult<Option<User>> {
-        Ok(resolved(auth_store().await?.by_api_key(api_key).await)?.map(|account| User {
-            api_key: Some(api_key.to_string()),
-            ..user_from_account(account)
-        }))
+        Ok(
+            resolved(auth_store().await?.by_api_key(api_key).await)?.map(|account| User {
+                api_key: Some(api_key.to_string()),
+                ..user_from_account(account)
+            }),
+        )
     }
 
     /// Find the first root user (oldest by created_at)
@@ -302,7 +304,7 @@ impl UserRepository {
     ) -> Result<User, AccountManagementError> {
         let account = managed_accounts()
             .await?
-            .set_role_as(actor_id(actor)?, target_id(target)?, to_haruspex_role(role))
+            .set_role_as(actor_id(actor)?, target_id(target)?, role)
             .await?;
         Ok(user_from_account(account))
     }
@@ -363,7 +365,13 @@ impl UserRepository {
             .await
             .map_err(api_key_error)?;
         let issued = key.is_some();
-        Ok((User { api_key: key, ..user }, issued))
+        Ok((
+            User {
+                api_key: key,
+                ..user
+            },
+            issued,
+        ))
     }
 
     /// an account may soft-delete itself; admins may soft-delete any account.
@@ -411,7 +419,7 @@ impl UserRepository {
             .transpose()?;
         let invite = NewInvite {
             code_type: to_haruspex_invite_type(request.code_type.unwrap_or_default()),
-            grants_role: to_haruspex_role(request.grants_role.unwrap_or(UserRole::Member)),
+            grants_role: request.grants_role.unwrap_or_else(super::default_role),
             link_for_user_id,
             expires_hours: request.expires_hours.map(i64::from),
             max_uses: request.max_uses.unwrap_or(1),
@@ -462,7 +470,7 @@ impl UserRepository {
         let now = OffsetDateTime::now_utc().unix_timestamp();
         let created = managed_invites()
             .await?
-            .create_pairing_code(to_haruspex_role(grants_role), max_uses, code, now)
+            .create_pairing_code(grants_role, max_uses, code, now)
             .await?;
         Ok(to_grimoire_invite_code(created))
     }
@@ -608,7 +616,7 @@ impl UserRepository {
     ) -> Result<(), InviteManagementError> {
         managed_invites()
             .await?
-            .update_role_as(invite_actor_id(actor)?, code, to_haruspex_role(role))
+            .update_role_as(invite_actor_id(actor)?, code, role)
             .await?;
         Ok(())
     }
@@ -764,7 +772,7 @@ impl UserRepository {
         let account = Account {
             id: Uuid::new_v4(),
             username: username.to_string(),
-            role: to_haruspex_role(role),
+            role,
             created_at: OffsetDateTime::now_utc().unix_timestamp(),
             deleted_at: None,
             metadata: Some(metadata),
@@ -853,7 +861,7 @@ impl UserRepository {
                 &AllowDevice {
                     node_id: node_id.to_string(),
                     target,
-                    role: to_haruspex_role(role),
+                    role,
                 },
                 now,
             )
@@ -986,7 +994,7 @@ impl UserRepository {
                 created_at: row.device.last_seen_at,
                 last_seen_at: Some(row.device.last_seen_at),
                 username: row.username,
-                role: from_haruspex_role(row.role).to_string(),
+                role: row.role.to_string(),
                 deleted_at: row.device.deleted_at,
                 user_deleted_at: row.account_deleted_at,
             })

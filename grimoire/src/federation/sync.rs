@@ -7,7 +7,7 @@ use crate::config::FederationConfig;
 use crate::error::GrimoireResult;
 use crate::federation::client::{GroupMember, HaruspexClient};
 use crate::response::GrimoireResponse;
-use crate::users::{User, UserPeerNode, UserRole, UserService};
+use crate::users::{User, UserPeerNode, UserService};
 use std::collections::HashSet;
 
 /// result of a sync operation
@@ -87,8 +87,8 @@ pub async fn sync_users_from_haruspex(
     all_members.retain(|m| seen_users.insert(m.user_id.clone()));
     stats.members_found = all_members.len();
 
-    // parse default role from config
-    let default_role = UserRole::from(config.default_role.as_str());
+    // parse default role from config; a bad value gets the least access
+    let default_role = crate::users::role_from_setting(&config.default_role);
 
     // sync each member to freqhole
     let user_service = UserService::new();
@@ -229,7 +229,7 @@ pub async fn sync_users_from_stored_credentials(
     stats.members_found = all_members.len();
 
     // parse default role from config
-    let default_role = UserRole::from(config.default_role.as_str());
+    let default_role = crate::users::role_from_setting(&config.default_role);
 
     // sync each member to freqhole
     let user_service = UserService::new();

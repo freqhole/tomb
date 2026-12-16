@@ -49,6 +49,85 @@ impl Role {
             _ => None,
         }
     }
+
+    /// every role, from least to most privileged. adding a variant means
+    /// adding it here; `every_role_is_listed` fails to compile until you do.
+    pub const ALL: [Role; 4] = [Role::Viewer, Role::Member, Role::Admin, Role::Root];
+
+    /// the role with the least access, whichever that is. what an account gets
+    /// when neither a request nor configuration names a role, so a missing or
+    /// mistyped role never grants more than this.
+    pub fn least_privileged() -> Role {
+        Role::ALL
+            .into_iter()
+            .min()
+            .expect("there is at least one role")
+    }
+
+    /// true for root and admin.
+    pub fn is_admin(&self) -> bool {
+        *self >= Role::Admin
+    }
+
+    /// true iff this role is at least `required`.
+    pub fn has_privilege(&self, required: Role) -> bool {
+        *self >= required
+    }
+}
+
+impl std::str::FromStr for Role {
+    type Err = String;
+
+    /// strict, case-insensitive: an unknown name is an error.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Role::parse(&s.to_lowercase()).ok_or_else(|| format!("unknown role '{s}'"))
+    }
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::Role;
+
+    #[test]
+    fn roles_order_from_viewer_up_to_root() {
+        assert!(
+            Role::Root > Role::Admin && Role::Admin > Role::Member && Role::Member > Role::Viewer
+        );
+        assert!(Role::Root.is_admin() && Role::Admin.is_admin());
+        assert!(!Role::Member.is_admin() && !Role::Viewer.is_admin());
+        assert!(Role::Member.has_privilege(Role::Viewer));
+        assert!(!Role::Viewer.has_privilege(Role::Member));
+    }
+
+    #[test]
+    fn display_and_case_insensitive_parsing() {
+        assert_eq!(Role::Admin.to_string(), "admin");
+        assert_eq!("ADMIN".parse::<Role>(), Ok(Role::Admin));
+        assert_eq!("Viewer".parse::<Role>(), Ok(Role::Viewer));
+        assert!("unknown".parse::<Role>().is_err());
+        assert!(Role::ALL
+            .iter()
+            .all(|role| *role >= Role::least_privileged()));
+    }
+
+    /// a new variant makes this match non-exhaustive, pointing at `Role::ALL`.
+    #[test]
+    fn every_role_is_listed() {
+        for role in Role::ALL {
+            match role {
+                Role::Viewer | Role::Member | Role::Admin | Role::Root => {}
+            }
+        }
+        let mut sorted = Role::ALL;
+        sorted.sort();
+        assert_eq!(sorted, Role::ALL, "ALL is ordered least to most privileged");
+    }
 }
 
 /// who a grant applies to: a single identity, every live member of a group,

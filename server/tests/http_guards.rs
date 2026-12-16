@@ -777,6 +777,29 @@ async fn passkey_account_link_rejects_a_non_account_identity_without_consuming_i
     assert_eq!(identities, 1);
 }
 
+#[cfg(feature = "webauthn")]
+#[tokio::test]
+async fn passkey_registration_is_closed_without_an_invite_code() {
+    let _app = app().await;
+    let result = grimoire::users::webauthn_ceremony::register_start(
+        ALLOWED_ORIGIN,
+        "uninvited-newcomer",
+        None,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(grimoire::users::webauthn_ceremony::WebauthnCeremonyError::BadRequest(_))
+    ));
+    let pool = auth_test_pool(_app).await;
+    let created: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM identityz WHERE username = 'uninvited-newcomer'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(created, 0);
+}
+
 #[tokio::test]
 async fn passkey_management_keeps_mutations_scoped_to_owner() {
     let _app = app().await;
