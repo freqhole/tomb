@@ -8,7 +8,9 @@
 mod caller;
 mod helpers;
 pub mod invites;
+pub mod knocks;
 pub mod peers;
+pub mod profile;
 mod response;
 mod route;
 pub mod users;

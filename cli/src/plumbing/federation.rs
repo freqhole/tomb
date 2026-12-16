@@ -514,8 +514,10 @@ async fn accept_knock(
         }
     };
 
-    match grimoire::federation::knock::accept_knock(&knock_id, request, &admin_user.id).await {
-        Ok(knock) => {
+    let accepted =
+        grimoire::federation::knock::accept_knock(&knock_id, request, &admin_user.id).await;
+    match accepted.data.filter(|_| accepted.success) {
+        Some(knock) => {
             let message = format!(
                 "accepted knock '{}' - linked node {}",
                 knock_id,
@@ -523,9 +525,9 @@ async fn accept_knock(
             );
             CommandOutput::success(message, knock)
         }
-        Err(e) => CommandOutput::failure(
-            format!("failed to accept knock: {}", e),
-            vec![ErrorDetail::from(e)],
+        None => CommandOutput::failure(
+            format!("failed to accept knock: {}", accepted.message),
+            accepted.errors,
             (),
         ),
     }
@@ -549,33 +551,34 @@ async fn reject_knock(knock_id: String) -> CommandOutput<serde_json::Value> {
         }
     };
 
-    match grimoire::federation::knock::reject_knock(&knock_id, &admin_user.id).await {
-        Ok(knock) => {
+    let rejected = grimoire::federation::knock::reject_knock(&knock_id, &admin_user.id).await;
+    match rejected.data.filter(|_| rejected.success) {
+        Some(knock) => {
             let message = format!("rejected knock '{}'", knock_id);
             CommandOutput::success(message, knock)
         }
-        Err(e) => CommandOutput::failure(
-            format!("failed to reject knock: {}", e),
-            vec![ErrorDetail::from(e)],
+        None => CommandOutput::failure(
+            format!("failed to reject knock: {}", rejected.message),
+            rejected.errors,
             (),
         ),
     }
 }
 
 async fn delete_knock(knock_id: String) -> CommandOutput<serde_json::Value> {
-    match grimoire::federation::knock::delete_knock(&knock_id).await {
-        Ok(()) => {
-            let message = format!("deleted knock '{}'", knock_id);
-            CommandOutput::success(
-                message,
-                serde_json::json!({ "deleted": true, "id": knock_id }),
-            )
-        }
-        Err(e) => CommandOutput::failure(
-            format!("failed to delete knock: {}", e),
-            vec![ErrorDetail::from(e)],
+    let deleted = grimoire::federation::knock::delete_knock(&knock_id).await;
+    if deleted.success {
+        let message = format!("deleted knock '{}'", knock_id);
+        CommandOutput::success(
+            message,
+            serde_json::json!({ "deleted": true, "id": knock_id }),
+        )
+    } else {
+        CommandOutput::failure(
+            format!("failed to delete knock: {}", deleted.message),
+            deleted.errors,
             (),
-        ),
+        )
     }
 }
 

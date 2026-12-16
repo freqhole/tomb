@@ -1,342 +1,125 @@
-//! knock admin handlers
-//!
-//! admin endpoints for managing knock requests
+//! knock admin handlers: route metadata and scope checks; haruspex does the work.
 
+use crate::acl_bridge::require_scope;
 use crate::api_registry::{Domain, Method, RouteAuth, RouteInfo};
-use crate::error::ErrorDetail;
-use crate::federation::knock::{
-    accept_knock, delete_knock, get_knock, list_knocks, reject_knock, ProcessKnockRequest,
-};
+use crate::federation::knock;
 use crate::offal::caller::Caller;
 use crate::response::GrimoireResponse;
 use crate::users::UserRole;
-use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use zod_gen_derive::ZodSchema;
+
+pub use haruspex::api::knocks::{
+    AcceptKnockRequest, DeleteKnockRequest, GetKnockRequest, RejectKnockRequest,
+};
+
+const fn admin_route(
+    name: &'static str,
+    path: &'static str,
+    method: Method,
+    request_type: &'static str,
+    response_type: &'static str,
+) -> RouteInfo {
+    RouteInfo {
+        name,
+        path,
+        method,
+        domain: Domain::Admin,
+        request_type,
+        response_type,
+        auth: RouteAuth::Role(UserRole::Admin),
+    }
+}
 
 /// route metadata for knock admin
 pub const ROUTES: &[RouteInfo] = &[
-    RouteInfo {
-        name: "list_knocks",
-        path: "/api/admin/knocks",
-        method: Method::GET,
-        domain: Domain::Admin,
-        request_type: "String",
-        response_type: "Vec<KnockRequest>",
-        auth: RouteAuth::Role(UserRole::Admin),
-    },
-    RouteInfo {
-        name: "list_all_knocks",
-        path: "/api/admin/knocks/all",
-        method: Method::GET,
-        domain: Domain::Admin,
-        request_type: "String",
-        response_type: "Vec<KnockRequest>",
-        auth: RouteAuth::Role(UserRole::Admin),
-    },
-    RouteInfo {
-        name: "get_knock",
-        path: "/api/admin/knocks/get",
-        method: Method::POST,
-        domain: Domain::Admin,
-        request_type: "GetKnockRequest",
-        response_type: "KnockRequest",
-        auth: RouteAuth::Role(UserRole::Admin),
-    },
-    RouteInfo {
-        name: "accept_knock",
-        path: "/api/admin/knocks/accept",
-        method: Method::POST,
-        domain: Domain::Admin,
-        request_type: "AcceptKnockRequest",
-        response_type: "KnockRequest",
-        auth: RouteAuth::Role(UserRole::Admin),
-    },
-    RouteInfo {
-        name: "reject_knock",
-        path: "/api/admin/knocks/reject",
-        method: Method::POST,
-        domain: Domain::Admin,
-        request_type: "RejectKnockRequest",
-        response_type: "KnockRequest",
-        auth: RouteAuth::Role(UserRole::Admin),
-    },
-    RouteInfo {
-        name: "delete_knock",
-        path: "/api/admin/knocks/delete",
-        method: Method::POST,
-        domain: Domain::Admin,
-        request_type: "DeleteKnockRequest",
-        response_type: "EmptyResponse",
-        auth: RouteAuth::Role(UserRole::Admin),
-    },
+    admin_route(
+        "list_knocks",
+        "/api/admin/knocks",
+        Method::GET,
+        "String",
+        "Vec<KnockRequest>",
+    ),
+    admin_route(
+        "list_all_knocks",
+        "/api/admin/knocks/all",
+        Method::GET,
+        "String",
+        "Vec<KnockRequest>",
+    ),
+    admin_route(
+        "get_knock",
+        "/api/admin/knocks/get",
+        Method::POST,
+        "GetKnockRequest",
+        "KnockRequest",
+    ),
+    admin_route(
+        "accept_knock",
+        "/api/admin/knocks/accept",
+        Method::POST,
+        "AcceptKnockRequest",
+        "KnockRequest",
+    ),
+    admin_route(
+        "reject_knock",
+        "/api/admin/knocks/reject",
+        Method::POST,
+        "RejectKnockRequest",
+        "KnockRequest",
+    ),
+    admin_route(
+        "delete_knock",
+        "/api/admin/knocks/delete",
+        Method::POST,
+        "DeleteKnockRequest",
+        "EmptyResponse",
+    ),
 ];
 
-/// list pending knocks (admin only)
-///
 /// path: GET /api/admin/knocks
-#[derive(Deserialize, Default)]
-struct ListKnocksRequest {
-    include_all: Option<bool>,
-}
-
 pub async fn list(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "list_knocks").await {
-        return resp;
+    match require_scope(caller, "list_knocks").await {
+        Ok(_) => knock::list_json(body, false).await,
+        Err(refused) => refused,
     }
-
-    let req: ListKnocksRequest = serde_json::from_value(body).unwrap_or_default();
-    let response = list_knocks(req.include_all.unwrap_or(false)).await;
-    response.map(|data| serde_json::to_value(data).unwrap())
 }
 
-/// list all knocks including processed (admin only)
-///
 /// path: GET /api/admin/knocks/all
-pub async fn list_all(caller: &Caller, _body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "list_all_knocks").await {
-        return resp;
-    }
-
-    let response = list_knocks(true).await;
-    response.map(|data| serde_json::to_value(data).unwrap())
-}
-
-/// get a specific knock by ID (admin only)
-///
-/// path: GET /api/admin/knocks/{id}
-pub async fn get_by_id(caller: &Caller, id: &str) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "get_knock").await {
-        return resp;
-    }
-
-    let response = get_knock(id).await;
-    response.map(|data| serde_json::to_value(data).unwrap())
-}
-
-/// accept a knock by ID (admin only)
-///
-/// path: POST /api/admin/knocks/{id}/accept
-#[derive(Deserialize, Default)]
-struct AcceptKnockBody {
-    username: Option<String>,
-    role: Option<String>,
-    user_id: Option<String>,
-}
-
-pub async fn accept_by_id(
-    caller: &Caller,
-    id: &str,
-    body: JsonValue,
-) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "accept_knock").await {
-        return resp;
-    }
-
-    let req: AcceptKnockBody = if body.is_null() {
-        AcceptKnockBody::default()
-    } else {
-        match serde_json::from_value(body) {
-            Ok(req) => req,
-            Err(error) => {
-                return GrimoireResponse::failure(
-                    "bad request",
-                    vec![ErrorDetail::new(
-                        "bad_request",
-                        "bad request",
-                        error.to_string(),
-                    )],
-                )
-            }
-        }
-    };
-    let process_req = ProcessKnockRequest {
-        username: req.username,
-        role: req
-            .role
-            .unwrap_or_else(|| crate::users::default_role().to_string()),
-        user_id: req.user_id,
-    };
-
-    match accept_knock(id, process_req, &caller.user_id).await {
-        Ok(knock) => {
-            GrimoireResponse::success("knock accepted", serde_json::to_value(knock).unwrap())
-        }
-        Err(e) => GrimoireResponse::failure("failed to accept knock", vec![ErrorDetail::from(e)]),
+pub async fn list_all(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
+    match require_scope(caller, "list_all_knocks").await {
+        Ok(_) => knock::list_json(body, true).await,
+        Err(refused) => refused,
     }
 }
 
-/// reject a knock by ID (admin only)
-///
-/// path: POST /api/admin/knocks/{id}/reject
-pub async fn reject_by_id(caller: &Caller, id: &str) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "reject_knock").await {
-        return resp;
-    }
-
-    match reject_knock(id, &caller.user_id).await {
-        Ok(knock) => {
-            GrimoireResponse::success("knock rejected", serde_json::to_value(knock).unwrap())
-        }
-        Err(e) => GrimoireResponse::failure("failed to reject knock", vec![ErrorDetail::from(e)]),
-    }
-}
-
-/// delete a knock by ID (admin only)
-///
-/// path: DELETE /api/admin/knocks/{id}
-pub async fn delete_by_id(caller: &Caller, id: &str) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "delete_knock").await {
-        return resp;
-    }
-
-    match delete_knock(id).await {
-        Ok(()) => GrimoireResponse::success("knock deleted", JsonValue::Null),
-        Err(e) => GrimoireResponse::failure("failed to delete knock", vec![ErrorDetail::from(e)]),
-    }
-}
-
-/// get a specific knock
-///
 /// path: POST /api/admin/knocks/get
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct GetKnockRequest {
-    pub id: String,
-}
-
 pub async fn get(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "get_knock").await {
-        return resp;
+    match require_scope(caller, "get_knock").await {
+        Ok(_) => knock::get_json(body).await,
+        Err(refused) => refused,
     }
-
-    let req: GetKnockRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    let response = get_knock(&req.id).await;
-    response.map(|data| serde_json::to_value(data).unwrap())
 }
 
-/// accept a knock
-///
 /// path: POST /api/admin/knocks/accept
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct AcceptKnockRequest {
-    pub id: String,
-    pub username: Option<String>,
-    pub role: Option<String>,
-    pub user_id: Option<String>,
-}
-
 pub async fn accept(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "accept_knock").await {
-        return resp;
-    }
-
-    let req: AcceptKnockRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    let process_req = ProcessKnockRequest {
-        username: req.username,
-        role: req
-            .role
-            .unwrap_or_else(|| crate::users::default_role().to_string()),
-        user_id: req.user_id,
-    };
-
-    match accept_knock(&req.id, process_req, &caller.user_id).await {
-        Ok(knock) => {
-            GrimoireResponse::success("knock accepted", serde_json::to_value(knock).unwrap())
-        }
-        Err(e) => GrimoireResponse::failure("failed to accept knock", vec![ErrorDetail::from(e)]),
+    match require_scope(caller, "accept_knock").await {
+        Ok(_) => knock::accept_json(caller, body).await,
+        Err(refused) => refused,
     }
 }
 
-/// reject a knock
-///
 /// path: POST /api/admin/knocks/reject
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct RejectKnockRequest {
-    pub id: String,
-}
-
 pub async fn reject(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "reject_knock").await {
-        return resp;
-    }
-
-    let req: RejectKnockRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    match reject_knock(&req.id, &caller.user_id).await {
-        Ok(knock) => {
-            GrimoireResponse::success("knock rejected", serde_json::to_value(knock).unwrap())
-        }
-        Err(e) => GrimoireResponse::failure("failed to reject knock", vec![ErrorDetail::from(e)]),
+    match require_scope(caller, "reject_knock").await {
+        Ok(_) => knock::reject_json(caller, body).await,
+        Err(refused) => refused,
     }
 }
 
-/// delete a knock
-///
 /// path: POST /api/admin/knocks/delete
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct DeleteKnockRequest {
-    pub id: String,
-}
-
 pub async fn delete(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "delete_knock").await {
-        return resp;
-    }
-
-    let req: DeleteKnockRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    match delete_knock(&req.id).await {
-        Ok(()) => GrimoireResponse::success("knock deleted", JsonValue::Null),
-        Err(e) => GrimoireResponse::failure("failed to delete knock", vec![ErrorDetail::from(e)]),
+    match require_scope(caller, "delete_knock").await {
+        Ok(_) => knock::delete_json(body).await,
+        Err(refused) => refused,
     }
 }

@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use thiserror::Error;
 use time::OffsetDateTime;
-use zod_gen_derive::ZodSchema;
 
 /// the role a user holds. one type across haruspex and grimoire: ordered
 /// viewer < member < admin < root, so "at least admin" is `role >= Role::Admin`.
@@ -472,61 +471,10 @@ pub struct InviteCodeInfoResponse {
 }
 
 // ============================================================================
-// API Response Types (for typescript codegen)
+// API Response Types (for typescript codegen): haruspex owns them
 // ============================================================================
 
-/// whoami response - returns current authenticated user info
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct WhoAmIResponse {
-    pub user_id: String,
-    pub username: String,
-    pub role: String,
-}
-
-/// api key status response - check if user has an api key
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct ApiKeyStatusResponse {
-    pub has_api_key: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_key_preview: Option<String>,
-}
-
-/// api key regenerate response - returns new api key
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct ApiKeyRegenerateResponse {
-    pub api_key: String,
-    pub message: String,
-}
-
-/// redeem invite code request
-///
-/// for regular invite codes: username is required to create a new user
-/// for account-link codes: username is ignored (existing user is used)
-/// for P2P connections: node_id links the peer to the user for future auth
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct RedeemInviteRequest {
-    pub invite_code: String,
-    /// required for regular invite codes, ignored for account-link codes
-    pub username: Option<String>,
-    /// set by the P2P transport from the authenticated connection; HTTP rejects it
-    pub node_id: Option<String>,
-}
-
-/// request to update the current user's own username
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct UpdateUsernameRequest {
-    pub username: String,
-}
-
-/// request to revoke one of the caller's own account-link invite codes
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct RevokeOwnInviteRequest {
-    pub code: String,
-}
-
-/// response for self-serve account-link code generation
-#[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
-pub struct SelfAccountLinkResponse {
-    pub code: String,
-    pub expires_at: i64,
-}
+pub use haruspex::api::profile::{
+    ApiKeyRegenerateResponse, ApiKeyStatusResponse, RedeemInviteRequest, RevokeOwnInviteRequest,
+    SelfAccountLinkResponse, UpdateUsernameRequest, WhoAmIResponse,
+};

@@ -1,621 +1,286 @@
-//! user management handlers
+//! the signed-in account's own handlers: route metadata, plus haruspex's
+//! `ProfileApi` over grimoire's stores.
 
 use crate::api_registry::{Domain, Method, RouteAuth, RouteInfo};
+use crate::database;
 use crate::error::ErrorDetail;
 use crate::offal::caller::Caller;
 use crate::response::GrimoireResponse;
-use crate::users::{
-    CreateUserRequest, RedeemInviteRequest, RevokeOwnInviteRequest, UpdateUserRequest,
-    UpdateUsernameRequest, UserQueryParams, UserService, WhoAmIResponse,
-};
 use crate::users::{UpdatePasskeyNameRequest, WebAuthnService};
-use serde::Deserialize;
+use crate::wordlist::generate_codes;
+use haruspex::account::sqlite::SqliteAccountStore;
+use haruspex::api::profile::ProfileApi;
+use haruspex::auth::sqlite::SqliteAuthStore;
+use haruspex::invite::code::CodeStyle;
+use haruspex::invite::sqlite::SqliteInviteStore;
 use serde_json::Value as JsonValue;
 
-/// route metadata for auth/user management
+const fn route(
+    name: &'static str,
+    path: &'static str,
+    method: Method,
+    request_type: &'static str,
+    response_type: &'static str,
+    auth: RouteAuth,
+) -> RouteInfo {
+    RouteInfo {
+        name,
+        path,
+        method,
+        domain: Domain::Auth,
+        request_type,
+        response_type,
+        auth,
+    }
+}
+
+const JSON: &str = "serde_json::Value";
+
+/// route metadata for the auth domain
 pub const ROUTES: &[RouteInfo] = &[
-    RouteInfo {
-        name: "whoami",
-        path: "/api/auth/whoami",
-        method: Method::GET,
-        domain: Domain::Auth,
-        request_type: "String",
-        response_type: "WhoAmIResponse",
-        auth: RouteAuth::Authenticated,
-    },
-    RouteInfo {
-        name: "logout",
-        path: "/api/auth/logout",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "String",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Authenticated,
-    },
-    RouteInfo {
-        name: "api_key_status",
-        path: "/api/auth/api-key/status",
-        method: Method::GET,
-        domain: Domain::Auth,
-        request_type: "String",
-        response_type: "ApiKeyStatusResponse",
-        auth: RouteAuth::Authenticated,
-    },
-    RouteInfo {
-        name: "regenerate_api_key",
-        path: "/api/auth/api-key/regenerate",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "String",
-        response_type: "ApiKeyRegenerateResponse",
-        auth: RouteAuth::Authenticated,
-    },
-    RouteInfo {
-        name: "redeem_invite",
-        path: "/api/auth/invite",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "RedeemInviteRequest",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Public,
-    },
+    route(
+        "whoami",
+        "/api/auth/whoami",
+        Method::GET,
+        "String",
+        "WhoAmIResponse",
+        RouteAuth::Authenticated,
+    ),
+    route(
+        "logout",
+        "/api/auth/logout",
+        Method::POST,
+        "String",
+        JSON,
+        RouteAuth::Authenticated,
+    ),
+    route(
+        "api_key_status",
+        "/api/auth/api-key/status",
+        Method::GET,
+        "String",
+        "ApiKeyStatusResponse",
+        RouteAuth::Authenticated,
+    ),
+    route(
+        "regenerate_api_key",
+        "/api/auth/api-key/regenerate",
+        Method::POST,
+        "String",
+        "ApiKeyRegenerateResponse",
+        RouteAuth::Authenticated,
+    ),
+    route(
+        "redeem_invite",
+        "/api/auth/invite",
+        Method::POST,
+        "RedeemInviteRequest",
+        JSON,
+        RouteAuth::Public,
+    ),
     // webauthn routes
-    RouteInfo {
-        name: "register_start",
-        path: "/api/auth/webauthn/register/start",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "RegisterStartRequest",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Public,
-    },
-    RouteInfo {
-        name: "register_finish",
-        path: "/api/auth/webauthn/register/finish",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "serde_json::Value",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Public,
-    },
-    RouteInfo {
-        name: "login_start",
-        path: "/api/auth/webauthn/login/start",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "StartLoginRequest",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Public,
-    },
-    RouteInfo {
-        name: "login_finish",
-        path: "/api/auth/webauthn/login/finish",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "serde_json::Value",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Public,
-    },
+    route(
+        "register_start",
+        "/api/auth/webauthn/register/start",
+        Method::POST,
+        "RegisterStartRequest",
+        JSON,
+        RouteAuth::Public,
+    ),
+    route(
+        "register_finish",
+        "/api/auth/webauthn/register/finish",
+        Method::POST,
+        JSON,
+        JSON,
+        RouteAuth::Public,
+    ),
+    route(
+        "login_start",
+        "/api/auth/webauthn/login/start",
+        Method::POST,
+        "StartLoginRequest",
+        JSON,
+        RouteAuth::Public,
+    ),
+    route(
+        "login_finish",
+        "/api/auth/webauthn/login/finish",
+        Method::POST,
+        JSON,
+        JSON,
+        RouteAuth::Public,
+    ),
     // passkey management - owner-only: users can only manage their own credentials
-    RouteInfo {
-        name: "list_passkeys",
-        path: "/api/auth/webauthn/passkeys",
-        method: Method::GET,
-        domain: Domain::Auth,
-        request_type: "String",
-        response_type: "Vec<PasskeyCredentialSummary>",
-        auth: RouteAuth::Owner,
-    },
-    RouteInfo {
-        name: "delete_passkey",
-        path: "/api/auth/webauthn/passkeys/delete",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "DeletePasskeyRequest",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Owner,
-    },
-    RouteInfo {
-        name: "link_node",
-        path: "/api/auth/webauthn/link-node",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "LinkNodeRequest",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Owner,
-    },
-    // user profile - authenticated users managing their own account
-    RouteInfo {
-        name: "update_username",
-        path: "/api/auth/profile/update-username",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "UpdateUsernameRequest",
-        response_type: "WhoAmIResponse",
-        auth: RouteAuth::Authenticated,
-    },
-    RouteInfo {
-        name: "generate_self_account_link",
-        path: "/api/auth/profile/generate-invite",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "String",
-        response_type: "SelfAccountLinkResponse",
-        auth: RouteAuth::Authenticated,
-    },
-    RouteInfo {
-        name: "list_own_invites",
-        path: "/api/auth/profile/invites",
-        method: Method::GET,
-        domain: Domain::Auth,
-        request_type: "String",
-        response_type: "Vec<SelfAccountLinkResponse>",
-        auth: RouteAuth::Authenticated,
-    },
-    RouteInfo {
-        name: "revoke_own_invite",
-        path: "/api/auth/profile/invites/revoke",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "RevokeOwnInviteRequest",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Authenticated,
-    },
-    RouteInfo {
-        name: "update_passkey_name",
-        path: "/api/auth/profile/passkey-name",
-        method: Method::POST,
-        domain: Domain::Auth,
-        request_type: "UpdatePasskeyNameRequest",
-        response_type: "serde_json::Value",
-        auth: RouteAuth::Authenticated,
-    },
+    route(
+        "list_passkeys",
+        "/api/auth/webauthn/passkeys",
+        Method::GET,
+        "String",
+        "Vec<PasskeyCredentialSummary>",
+        RouteAuth::Owner,
+    ),
+    route(
+        "delete_passkey",
+        "/api/auth/webauthn/passkeys/delete",
+        Method::POST,
+        "DeletePasskeyRequest",
+        JSON,
+        RouteAuth::Owner,
+    ),
+    route(
+        "link_node",
+        "/api/auth/webauthn/link-node",
+        Method::POST,
+        "LinkNodeRequest",
+        JSON,
+        RouteAuth::Owner,
+    ),
+    // profile - authenticated users managing their own account
+    route(
+        "update_username",
+        "/api/auth/profile/update-username",
+        Method::POST,
+        "UpdateUsernameRequest",
+        "WhoAmIResponse",
+        RouteAuth::Authenticated,
+    ),
+    route(
+        "generate_self_account_link",
+        "/api/auth/profile/generate-invite",
+        Method::POST,
+        "String",
+        "SelfAccountLinkResponse",
+        RouteAuth::Authenticated,
+    ),
+    route(
+        "list_own_invites",
+        "/api/auth/profile/invites",
+        Method::GET,
+        "String",
+        "Vec<SelfAccountLinkResponse>",
+        RouteAuth::Authenticated,
+    ),
+    route(
+        "revoke_own_invite",
+        "/api/auth/profile/invites/revoke",
+        Method::POST,
+        "RevokeOwnInviteRequest",
+        JSON,
+        RouteAuth::Authenticated,
+    ),
+    route(
+        "update_passkey_name",
+        "/api/auth/profile/passkey-name",
+        Method::POST,
+        "UpdatePasskeyNameRequest",
+        JSON,
+        RouteAuth::Authenticated,
+    ),
 ];
 
-/// get current user info
-///
+fn new_codes(word_count: usize, count: u32) -> GrimoireResponse<Vec<String>> {
+    generate_codes(CodeStyle::Words(word_count), count)
+}
+
+/// run one profile operation against freshly opened stores.
+macro_rules! profile {
+    ($api:ident => $call:expr) => {{
+        let pool = match database::connect_haruspex().await {
+            Ok(pool) => pool,
+            Err(error) => {
+                return GrimoireResponse::failure(
+                    "failed to open the account store",
+                    vec![ErrorDetail::new(
+                        "database_error",
+                        "Database Error",
+                        error.to_string(),
+                    )],
+                )
+            }
+        };
+        let accounts = SqliteAccountStore::new(pool.clone());
+        let keys = SqliteAuthStore::new(pool.clone());
+        let invites = SqliteInviteStore::new(pool);
+        let $api = ProfileApi {
+            accounts: &accounts,
+            keys: &keys,
+            invites: &invites,
+            new_codes: &new_codes,
+        };
+        $call.await
+    }};
+}
+
 /// path: GET /api/auth/whoami
 pub async fn me(caller: &Caller, _body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let service = UserService::new();
-    let response = service.get_user(&caller.user_id).await;
-    response.map(|user| {
-        serde_json::to_value(WhoAmIResponse {
-            user_id: user.id,
-            username: user.username,
-            role: user.role.to_string(),
-        })
-        .unwrap()
-    })
+    profile!(api => api.whoami_json(caller))
 }
 
-/// list all users (admin only)
-///
-/// path: POST /api/auth/users/list
-pub async fn list(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "list_users").await {
-        return resp;
-    }
-
-    let params: UserQueryParams = serde_json::from_value(body).unwrap_or_default();
-
-    let service = UserService::new();
-    // get caller user for the admin check in list_users
-    match service.get_user(&caller.user_id).await.data {
-        Some(user) => {
-            let response = service.list_users(&params, &user).await;
-            response.map(|data| serde_json::to_value(data).unwrap())
-        }
-        None => GrimoireResponse::failure(
-            "user not found",
-            vec![ErrorDetail::new(
-                "not_found",
-                "not found",
-                "caller not found",
-            )],
-        ),
-    }
-}
-
-/// create a new user (admin only)
-///
-/// path: POST /api/auth/users/create
-pub async fn create(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "create_user").await {
-        return resp;
-    }
-
-    let req: CreateUserRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    let service = UserService::new();
-    let response = service.register_user(&req).await;
-    response.map(|data| serde_json::to_value(data).unwrap())
-}
-
-/// update a user
-///
-/// path: POST /api/auth/users/update
-#[derive(Deserialize)]
-struct UpdateRequest {
-    user_id: String,
-    #[serde(flatten)]
-    updates: UpdateUserRequest,
-}
-
-pub async fn update(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let req: UpdateRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    // can only update self unless admin
-    if let Err(resp) =
-        crate::acl_bridge::require_owner_or_scope(Some(req.user_id.as_str()), caller, "update_user")
-            .await
-    {
-        return resp;
-    }
-
-    let service = UserService::new();
-    // get caller user for the admin check
-    match service.get_user(&caller.user_id).await.data {
-        Some(admin_user) => {
-            let response = service
-                .update_user(&req.user_id, &req.updates, &admin_user)
-                .await;
-            response.map(|data| serde_json::to_value(data).unwrap())
-        }
-        None => GrimoireResponse::failure(
-            "user not found",
-            vec![ErrorDetail::new(
-                "not_found",
-                "not found",
-                "caller not found",
-            )],
-        ),
-    }
-}
-
-/// delete a user (admin only)
-///
-/// path: POST /api/auth/users/delete
-#[derive(Deserialize)]
-struct DeleteRequest {
-    user_id: String,
-}
-
-pub async fn delete(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    if let Err(resp) = crate::acl_bridge::require_scope(caller, "delete_user").await {
-        return resp;
-    }
-
-    let req: DeleteRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    let service = UserService::new();
-    match service.get_user(&caller.user_id).await.data {
-        Some(admin_user) => {
-            let response = service.delete_user(&req.user_id, &admin_user).await;
-            response.map(|_| JsonValue::Null)
-        }
-        None => GrimoireResponse::failure(
-            "user not found",
-            vec![ErrorDetail::new(
-                "not_found",
-                "not found",
-                "caller not found",
-            )],
-        ),
-    }
-}
-
-/// generate API key for user
-///
-/// path: POST /api/auth/api-key/generate
-#[derive(Deserialize)]
-struct ApiKeyRequest {
-    user_id: Option<String>,
-}
-
-pub async fn generate_api_key(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let req: ApiKeyRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(_) => ApiKeyRequest { user_id: None },
-    };
-
-    let target_user = req.user_id.unwrap_or_else(|| caller.user_id.clone());
-
-    // can only generate for self unless admin
-    if let Err(resp) = crate::acl_bridge::require_owner_or_scope(
-        Some(target_user.as_str()),
-        caller,
-        "generate_api_key",
-    )
-    .await
-    {
-        return resp;
-    }
-
-    let service = UserService::new();
-    let response = service.generate_api_key(&target_user).await;
-    response.map(|data| serde_json::to_value(data).unwrap())
-}
-
-/// revoke API key for user
-///
-/// path: POST /api/auth/api-key/revoke
-pub async fn revoke_api_key(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let req: ApiKeyRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(_) => ApiKeyRequest { user_id: None },
-    };
-
-    let target_user = req.user_id.unwrap_or_else(|| caller.user_id.clone());
-
-    // can only revoke for self unless admin
-    if let Err(resp) = crate::acl_bridge::require_owner_or_scope(
-        Some(target_user.as_str()),
-        caller,
-        "revoke_api_key",
-    )
-    .await
-    {
-        return resp;
-    }
-
-    let service = UserService::new();
-    let response = service.revoke_api_key(&target_user).await;
-    response.map(|data| serde_json::to_value(data).unwrap())
-}
-
-/// logout - stub for offal (actual session handling is HTTP-specific)
+/// logout - stub for offal (actual session handling is transport-specific): in
+/// a Tauri/IPC context it is client-side state only
 ///
 /// path: POST /api/auth/logout
 pub async fn logout(_caller: &Caller, _body: JsonValue) -> GrimoireResponse<JsonValue> {
-    // in Tauri/IPC context, logout is primarily about clearing client-side state
-    // the session is managed by the transport layer
     GrimoireResponse::success(
         "logged out successfully",
-        serde_json::json!({
-            "message": "logged out successfully"
-        }),
+        serde_json::json!({ "message": "logged out successfully" }),
     )
 }
 
-/// regenerate API key for current user
-///
 /// path: POST /api/auth/api-key/regenerate
 pub async fn regenerate_api_key(caller: &Caller, _body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let service = UserService::new();
-    let response = service.generate_api_key(&caller.user_id).await;
-
-    match response.data {
-        Some(user) => match user.api_key {
-            Some(api_key) => GrimoireResponse::success(
-                "API key regenerated successfully. Save this key securely - it won't be shown again.",
-                serde_json::json!({
-                    "api_key": api_key,
-                    "message": "API key regenerated successfully. Save this key securely - it won't be shown again."
-                }),
-            ),
-            None => GrimoireResponse::failure(
-                "API key not generated",
-                vec![ErrorDetail::new(
-                    "api_key_error",
-                    "key generation failed",
-                    "API key not generated",
-                )],
-            ),
-        },
-        None => GrimoireResponse::failure(
-            &response.message,
-            response.errors,
-        ),
-    }
+    profile!(api => api.regenerate_api_key_json(caller))
 }
 
-/// get API key status for current user
-///
 /// path: GET /api/auth/api-key/status
 pub async fn api_key_status(caller: &Caller, _body: JsonValue) -> GrimoireResponse<JsonValue> {
-    UserService::new()
-        .api_key_status(&caller.user_id)
-        .await
-        .map(|status| {
-            serde_json::json!({
-                "has_api_key": status.has_api_key,
-                "api_key_preview": status.api_key_preview
-            })
-        })
+    profile!(api => api.api_key_status_json(caller))
 }
 
-/// redeem invite code (public endpoint)
-///
-/// for regular invite codes: creates a new user with the given username
-/// for account-link codes: returns the existing linked user
-/// for P2P: links the peer node_id to the user
+/// redeem an invite code (public endpoint): a regular code creates an
+/// account, an account-link code signs in the linked one, and a P2P node id
+/// becomes a device of the account.
 ///
 /// path: POST /api/auth/invite
 pub async fn redeem_invite(_caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let req: RedeemInviteRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    let response = UserService::new()
-        .redeem_invite(
-            &req.invite_code,
-            req.username.as_deref(),
-            req.node_id.as_deref(),
-        )
-        .await;
-    let Some(redeemed) = response.data.filter(|_| response.success) else {
-        return GrimoireResponse::failure(&response.message, response.errors);
-    };
-    let message = if redeemed.account_link {
-        "logged in via account-link code"
-    } else {
-        "user created and logged in"
-    };
-    GrimoireResponse::success(
-        response.message,
-        serde_json::json!({
-            "message": message,
-            "user": {
-                "id": redeemed.user.id,
-                "username": redeemed.user.username,
-                "role": redeemed.user.role.to_string(),
-            }
-        }),
-    )
+    profile!(api => api.redeem_invite_json(body))
 }
 
-/// update the caller's own username
-///
 /// path: POST /api/auth/profile/update-username
 pub async fn update_username(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let req: UpdateUsernameRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    let service = UserService::new();
-    let response = service
-        .update_username(&caller.user_id, &req.username)
-        .await;
-    response.map(|data| serde_json::to_value(data).unwrap())
+    profile!(api => api.update_username_json(caller, body))
 }
 
-/// generate a short-lived account-link invite code for the caller's own account
-///
 /// path: POST /api/auth/profile/generate-invite
 pub async fn generate_self_account_link(
     caller: &Caller,
     _body: JsonValue,
 ) -> GrimoireResponse<JsonValue> {
-    let service = UserService::new();
-    let response = service.generate_self_account_link(&caller.user_id).await;
-    response.map(|data| serde_json::to_value(data).unwrap())
+    profile!(api => api.generate_self_link_json(caller))
 }
 
-/// list the caller's own active account-link invite codes
-///
 /// path: GET /api/auth/profile/invites
 pub async fn list_own_invites(caller: &Caller, _body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let service = UserService::new();
-    let response = service.list_own_invite_codes(&caller.user_id).await;
-    response.map(|codes| {
-        serde_json::to_value(
-            codes
-                .into_iter()
-                .map(|c| {
-                    serde_json::json!({
-                        "code": c.code,
-                        "expires_at": c.link_expires_at.unwrap_or(0),
-                    })
-                })
-                .collect::<Vec<_>>(),
-        )
-        .unwrap()
-    })
+    profile!(api => api.list_own_invites_json(caller))
 }
 
-/// revoke one of the caller's own account-link invite codes
-///
 /// path: POST /api/auth/profile/invites/revoke
 pub async fn revoke_own_invite(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let req: RevokeOwnInviteRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
-    };
-
-    let service = UserService::new();
-    let response = service
-        .revoke_own_invite_code(&req.code, &caller.user_id)
-        .await;
-    response.map(|_| JsonValue::Null)
+    profile!(api => api.revoke_own_invite_json(caller, body))
 }
 
 /// update the name on one of the caller's passkeys
 ///
 /// path: POST /api/auth/profile/passkey-name
 pub async fn update_passkey_name(caller: &Caller, body: JsonValue) -> GrimoireResponse<JsonValue> {
-    let req: UpdatePasskeyNameRequest = match serde_json::from_value(body) {
-        Ok(r) => r,
-        Err(e) => {
-            return GrimoireResponse::failure(
-                "bad request",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "bad request",
-                    e.to_string(),
-                )],
-            )
-        }
+    let request: UpdatePasskeyNameRequest = match haruspex::api::decode(body) {
+        Ok(request) => request,
+        Err(refused) => return refused,
     };
-
-    let name_ref = req.name.as_deref().filter(|s| !s.is_empty());
-    let service = WebAuthnService::new();
-    let response = service
-        .update_passkey_name(&req.credential_id, &caller.user_id, name_ref)
-        .await;
-    response.map(|_| JsonValue::Null)
+    let name = request.name.as_deref().filter(|name| !name.is_empty());
+    WebAuthnService::new()
+        .update_passkey_name(&request.credential_id, &caller.user_id, name)
+        .await
+        .map(|_| JsonValue::Null)
 }
