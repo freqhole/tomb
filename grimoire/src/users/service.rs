@@ -4,9 +4,9 @@
 //! validation, and coordination between different components of the user system.
 
 use crate::response::GrimoireResponse;
+use crate::response::Respond;
 use crate::users::models::*;
 use crate::users::repository::UserRepository;
-use crate::users::respond::Respond;
 use crate::wordlist::generate_codes;
 use haruspex::account::AccountManagementError;
 use haruspex::error::StoreError;
@@ -479,30 +479,6 @@ impl UserService {
             .deactivate_invite_code_as(&requesting_user.id, code)
             .await
             .respond("Invite code deactivated successfully")
-    }
-
-    /// Deactivate all active invite codes that haven't been used
-    pub async fn deactivate_all_active_invites(
-        &self,
-        requesting_user: &User,
-    ) -> GrimoireResponse<u64> {
-        self.repository
-            .deactivate_all_unused_invites_as(&requesting_user.id)
-            .await
-            .respond_with(|count| format!("{count} invite code(s) deactivated"))
-    }
-
-    /// Update the role granted by an active invite code
-    pub async fn update_invite_role(
-        &self,
-        code: &str,
-        role: UserRole,
-        requesting_user: &User,
-    ) -> GrimoireResponse<()> {
-        self.repository
-            .update_invite_role_as(&requesting_user.id, code, role)
-            .await
-            .respond("Invite code role updated successfully")
     }
 
     // ========================================================================

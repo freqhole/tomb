@@ -3820,6 +3820,8 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-rs",
+ "zod_gen",
+ "zod_gen_derive",
 ]
 
 [[package]]

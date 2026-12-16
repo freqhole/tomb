@@ -11,7 +11,6 @@ pub mod favoritez;
 
 pub mod models;
 pub mod repository;
-pub(crate) mod respond;
 pub mod service;
 pub mod webauthn;
 pub mod webauthn_ceremony;

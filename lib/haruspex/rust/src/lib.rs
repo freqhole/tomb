@@ -26,6 +26,7 @@
 
 pub mod account;
 pub mod acl;
+pub mod api;
 pub mod auth;
 pub mod challenge;
 pub mod credential;

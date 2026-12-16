@@ -19,6 +19,12 @@ pub enum WordlistError {
     ValidationFailed(String),
 }
 
+impl From<WordlistError> for crate::api::ErrorDetail {
+    fn from(err: WordlistError) -> Self {
+        Self::new("wordlist_error", "Wordlist Error", err.to_string())
+    }
+}
+
 pub struct WordlistRules {
     pub min_words: usize,
     pub min_word_length: usize,

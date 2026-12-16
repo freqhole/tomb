@@ -1,8 +1,7 @@
 //! error handling for grimoire
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thiserror::Error;
-use zod_gen_derive::ZodSchema;
 
 /// setup wizard step identifiers
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -439,36 +438,9 @@ impl From<reqwest::Error> for GrimoireError {
 // Error Details (RFC 9457 style)
 // ============================================================================
 
-/// RFC 9457-style error object for structured error responses
-///
-/// this is the standard error structure used across all API responses and job failures.
-/// the `error_type` field is a snake_case identifier that clients can use for programmatic
-/// error handling (e.g., "duplicate_song", "file_not_found", "validation_error").
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ZodSchema)]
-pub struct ErrorDetail {
-    /// error type identifier (snake_case, e.g., "duplicate_song", "validation_error")
-    /// this is the primary field for programmatic error detection
-    pub error_type: String,
-    /// short, human-readable summary (title case)
-    pub title: String,
-    /// specific explanation of this error occurrence
-    pub detail: String,
-}
-
-impl ErrorDetail {
-    /// Create a new error detail
-    pub fn new(
-        error_type: impl Into<String>,
-        title: impl Into<String>,
-        detail: impl Into<String>,
-    ) -> Self {
-        Self {
-            error_type: error_type.into(),
-            title: title.into(),
-            detail: detail.into(),
-        }
-    }
-}
+/// RFC 9457-style error object for structured error responses: haruspex's
+/// `ErrorDetail`, shared by every freqhole api.
+pub use haruspex::api::ErrorDetail;
 
 impl From<&GrimoireError> for ErrorDetail {
     fn from(err: &GrimoireError) -> Self {
@@ -490,16 +462,6 @@ impl From<GrimoireError> for ErrorDetail {
     }
 }
 
-impl From<sqlx::Error> for ErrorDetail {
-    fn from(err: sqlx::Error) -> Self {
-        ErrorDetail {
-            error_type: "database_error".to_string(),
-            title: "Database Error".to_string(),
-            detail: err.to_string(),
-        }
-    }
-}
-
 impl From<crate::jobs::JobError> for ErrorDetail {
     fn from(err: crate::jobs::JobError) -> Self {
         let error_type = err.error_type();
@@ -512,47 +474,7 @@ impl From<crate::jobs::JobError> for ErrorDetail {
     }
 }
 
-impl From<serde_json::Error> for ErrorDetail {
-    fn from(err: serde_json::Error) -> Self {
-        ErrorDetail {
-            error_type: "serialization_error".to_string(),
-            title: "Serialization Error".to_string(),
-            detail: err.to_string(),
-        }
-    }
-}
-
-impl From<crate::wordlist::ManagementWordlistError> for ErrorDetail {
-    fn from(err: crate::wordlist::ManagementWordlistError) -> Self {
-        ErrorDetail {
-            error_type: "wordlist_error".to_string(),
-            title: "Wordlist Error".to_string(),
-            detail: err.to_string(),
-        }
-    }
-}
-
-impl From<image::ImageError> for ErrorDetail {
-    fn from(err: image::ImageError) -> Self {
-        ErrorDetail {
-            error_type: "image_error".to_string(),
-            title: "Image Error".to_string(),
-            detail: err.to_string(),
-        }
-    }
-}
-
-impl From<haruspex::error::StoreError> for ErrorDetail {
-    fn from(err: haruspex::error::StoreError) -> Self {
-        ErrorDetail {
-            error_type: "auth_store_error".to_string(),
-            title: "Auth Store Error".to_string(),
-            detail: err.to_string(),
-        }
-    }
-}
-
-/// Convert error_type (snake_case) to Title Case
+/// convert error_type (snake_case) to title case
 /// Example: "database_not_found" -> "Database Not Found"
 fn error_type_to_title(error_type: &str) -> String {
     error_type

@@ -560,31 +560,6 @@ impl UserRepository {
             .collect())
     }
 
-    /// Deactivate all active invite codes that haven't been used. admins only.
-    pub async fn deactivate_all_unused_invites_as(
-        &self,
-        actor: &str,
-    ) -> Result<u64, InviteManagementError> {
-        managed_invites()
-            .await?
-            .deactivate_all_unused_as(invite_actor_id(actor)?)
-            .await
-    }
-
-    /// Update the role granted by an invite code. admins only.
-    pub async fn update_invite_role_as(
-        &self,
-        actor: &str,
-        code: &str,
-        role: UserRole,
-    ) -> Result<(), InviteManagementError> {
-        managed_invites()
-            .await?
-            .update_role_as(invite_actor_id(actor)?, code, role)
-            .await?;
-        Ok(())
-    }
-
     // ========================================================================
     // Federation / P2P methods
     // ========================================================================
