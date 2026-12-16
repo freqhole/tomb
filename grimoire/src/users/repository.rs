@@ -17,7 +17,7 @@ use haruspex::account::{
 };
 use haruspex::auth::sqlite::SqliteAuthStore;
 use haruspex::auth::{ApiKeyError, AuthFailure, AuthResolver, ManagedApiKeyStore};
-use haruspex::device::{AllowDevice, AllowTarget, DeviceManagementError, ManagedDeviceStore};
+use haruspex::device::{DeviceManagementError, ManagedDeviceStore};
 use haruspex::error::StoreError;
 use haruspex::identity::IdentityStore;
 use haruspex::invite::InviteCode as HaruspexInviteCode;
@@ -764,50 +764,6 @@ impl UserRepository {
         Ok(device_to_peer_node(device, user_id))
     }
 
-    /// admin assignment of a node to an account; the root account is refused.
-    pub async fn assign_peer_node(
-        &self,
-        user_id: &str,
-        node_id: &str,
-        instance_name: Option<&str>,
-    ) -> Result<UserPeerNode, DeviceManagementError> {
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let device = managed_devices()
-            .await?
-            .assign_device(device_account_id(user_id)?, node_id, instance_name, now)
-            .await?;
-        Ok(device_to_peer_node(device, user_id))
-    }
-
-    /// admin "allow this node", linking or creating an account atomically.
-    pub async fn allow_peer_node(
-        &self,
-        node_id: &str,
-        user_id: Option<&str>,
-        username: Option<&str>,
-        role: UserRole,
-    ) -> Result<(User, bool), DeviceManagementError> {
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let target = match user_id {
-            Some(user_id) => AllowTarget::Account(device_account_id(user_id)?),
-            None => AllowTarget::OwnerOrNew {
-                username: username.map(str::to_string),
-            },
-        };
-        let allowed = managed_devices()
-            .await?
-            .allow_device(
-                &AllowDevice {
-                    node_id: node_id.to_string(),
-                    target,
-                    role,
-                },
-                now,
-            )
-            .await?;
-        Ok((user_from_account(allowed.account), allowed.created_account))
-    }
-
     /// Get peer nodes for a user.
     ///
     /// `include_deleted = true` returns soft-deleted rows alongside
@@ -879,61 +835,11 @@ impl UserRepository {
             .await
     }
 
-    /// Permanently delete every peer-node row for the given node id,
-    /// regardless of user ownership. returns rows deleted.
-    pub async fn hard_delete_peer_node_by_node_id(
-        &self,
-        node_id: &str,
-    ) -> Result<u64, DeviceManagementError> {
-        managed_devices().await?.delete_node(node_id).await
-    }
-
-    /// Move a peer-node mapping to a different user and clear any
-    /// soft-delete marker on that peer row. the root account is refused.
-    pub async fn reassign_peer_node_user(
-        &self,
-        node_id: &str,
-        user_id: &str,
-    ) -> Result<(), DeviceManagementError> {
-        managed_devices()
-            .await?
-            .reassign_device(node_id, device_account_id(user_id)?)
-            .await
-    }
-
     /// Update last_seen_at for a peer node (for tracking active connections).
     /// no-op for soft-deleted rows.
     pub async fn touch_peer_node(&self, node_id: &str) -> Result<(), DeviceManagementError> {
         let now = OffsetDateTime::now_utc().unix_timestamp();
         managed_devices().await?.touch_device(node_id, now).await
-    }
-
-    /// Get all peer nodes across all users with username info.
-    ///
-    /// `include_deleted = true` includes soft-deleted peer rows AND
-    /// peer rows whose owning user has been soft-deleted. active peers under
-    /// active users are always included.
-    pub async fn get_all_peer_nodes(
-        &self,
-        include_deleted: bool,
-    ) -> Result<Vec<PeerNodeWithUser>, DeviceManagementError> {
-        Ok(managed_devices()
-            .await?
-            .list_all(include_deleted)
-            .await?
-            .into_iter()
-            .map(|row| PeerNodeWithUser {
-                user_id: user_id_for_identity(row.device.identity_id),
-                node_id: row.device.node_id,
-                instance_name: row.device.instance_name,
-                created_at: row.device.last_seen_at,
-                last_seen_at: Some(row.device.last_seen_at),
-                username: row.username,
-                role: row.role.to_string(),
-                deleted_at: row.device.deleted_at,
-                user_deleted_at: row.account_deleted_at,
-            })
-            .collect())
     }
 
     /// Check if any active peer nodes exist. soft-deleted peer rows and

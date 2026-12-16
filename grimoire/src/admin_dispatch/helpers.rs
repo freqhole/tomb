@@ -6,10 +6,7 @@
 
 use crate::config::{find_config, get_config_path};
 use crate::error::ErrorDetail;
-use crate::offal::Caller;
 use crate::response::GrimoireResponse;
-use crate::users::{User, UserRole, UserService};
-use serde::{de::DeserializeOwned, Serialize};
 use serde_json::Value as JsonValue;
 use std::path::PathBuf;
 
@@ -35,27 +32,7 @@ pub(super) fn command_not_found(command: &str) -> GrimoireResponse<JsonValue> {
     )
 }
 
-pub(super) fn bad_request(detail: impl Into<String>) -> GrimoireResponse<JsonValue> {
-    GrimoireResponse::failure(
-        "bad request",
-        vec![ErrorDetail::new(
-            "bad_request",
-            "bad request",
-            detail.into(),
-        )],
-    )
-}
-
-pub(super) fn internal(detail: impl Into<String>) -> GrimoireResponse<JsonValue> {
-    GrimoireResponse::failure(
-        "internal error",
-        vec![ErrorDetail::new(
-            "internal_error",
-            "internal error",
-            detail.into(),
-        )],
-    )
-}
+pub(super) use haruspex::api::{bad_request, decode, internal, to_value};
 
 /// resolve the active config file path. prefers the path captured by
 /// `init_config()` (set by tauri/cli/server bootstrap) and falls back to
@@ -67,13 +44,6 @@ pub(super) fn resolve_config_path() -> Result<PathBuf, crate::config::ConfigErro
         }
     }
     find_config(None)
-}
-
-/// decode args into a typed struct or return a bad_request response
-pub(super) fn decode<T: DeserializeOwned>(
-    args: JsonValue,
-) -> Result<T, GrimoireResponse<JsonValue>> {
-    serde_json::from_value(args).map_err(|e| bad_request(e.to_string()))
 }
 
 /// require a string field on a JsonValue object
@@ -104,46 +74,6 @@ pub(super) fn opt_i64(args: &JsonValue, field: &str, default: i64) -> i64 {
     args.get(field).and_then(|v| v.as_i64()).unwrap_or(default)
 }
 
-/// convert a typed GrimoireResponse into a JsonValue-shaped one
-pub(super) fn to_value<T: Serialize>(resp: GrimoireResponse<T>) -> GrimoireResponse<JsonValue> {
-    let GrimoireResponse {
-        success,
-        message,
-        data,
-        errors,
-    } = resp;
-    let data_json = match data {
-        Some(d) => match serde_json::to_value(d) {
-            Ok(v) => Some(v),
-            Err(e) => {
-                return internal(format!("serialize failed: {}", e));
-            }
-        },
-        None => None,
-    };
-    GrimoireResponse {
-        success,
-        message,
-        data: data_json,
-        errors,
-    }
-}
-
-/// map the `data` of a `GrimoireResponse<T>` through `f`, preserving
-/// success/message/errors. used when adapting service-layer types to the
-/// admin wire shape (`AdminUserSummary`, etc.).
-pub(super) fn map_response<T, U>(
-    resp: GrimoireResponse<T>,
-    f: impl FnOnce(T) -> U,
-) -> GrimoireResponse<U> {
-    GrimoireResponse {
-        success: resp.success,
-        message: resp.message,
-        data: resp.data.map(f),
-        errors: resp.errors,
-    }
-}
-
 /// like `to_value` but lets the caller transform `data` into a json
 /// shape (useful for tuple-returning service fns).
 pub(super) fn map_response_to_json<T>(
@@ -156,30 +86,6 @@ pub(super) fn map_response_to_json<T>(
         data: resp.data.map(f),
         errors: resp.errors,
     }
-}
-
-/// parse a role string into `UserRole`, rejecting unknown values.
-/// accepts "root" | "admin" | "member" | "viewer" (case-insensitive).
-pub(super) fn parse_role(s: &str) -> Result<UserRole, String> {
-    match s.to_lowercase().as_str() {
-        "root" => Ok(UserRole::Root),
-        "admin" => Ok(UserRole::Admin),
-        "member" => Ok(UserRole::Member),
-        "viewer" => Ok(UserRole::Viewer),
-        other => Err(format!(
-            "invalid role '{}': expected root, admin, member, or viewer",
-            other
-        )),
-    }
-}
-
-/// fetch the User record for the caller. needed by services that demand `&User`.
-pub(super) async fn fetch_caller_user(
-    caller: &Caller,
-) -> Result<User, GrimoireResponse<JsonValue>> {
-    let resp = UserService::new().get_user(&caller.user_id).await;
-    resp.data
-        .ok_or_else(|| internal("caller user record not found"))
 }
 
 /// parse a tag list from args. accepts either a json array of strings

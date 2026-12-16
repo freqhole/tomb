@@ -5,7 +5,7 @@
 //! (haruspex has no wordlist of its own).
 
 use super::caller::{wire_id, Caller};
-use super::helpers::{bad_request, decode, decode_or_default, forbidden, to_value, JsonResponse};
+use super::helpers::{decode, decode_or_default, forbidden, parse_role, to_value, JsonResponse};
 use super::response::{ApiResponse, Respond};
 use crate::account::{AccountQuery, ManagedAccountStore};
 use crate::acl::Role;
@@ -103,14 +103,6 @@ pub struct InviteAdmin<'a, I, A> {
 
 fn now() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp()
-}
-
-fn parse_role(role: &str) -> Result<Role, JsonResponse> {
-    role.parse::<Role>().map_err(|_| {
-        bad_request(format!(
-            "invalid role '{role}': expected root, admin, member, or viewer"
-        ))
-    })
 }
 
 impl<I: ManagedInviteStore, A: ManagedAccountStore> InviteAdmin<'_, I, A> {

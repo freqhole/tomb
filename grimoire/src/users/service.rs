@@ -202,6 +202,12 @@ impl UserService {
             .respond("User restored")
     }
 
+    /// remove everything grimoire holds about an account, then the account:
+    /// the erase step of a hard delete whose checks already passed.
+    pub async fn erase_user(&self, user_id: &str) -> Result<(), AuthError> {
+        self.repository.hard_delete_user(user_id).await
+    }
+
     /// permanently delete a user account ("delete forever"). admin only,
     /// never oneself and never a root account.
     pub async fn hard_delete_user(
@@ -645,34 +651,6 @@ impl UserService {
             .respond("Peer node upserted")
     }
 
-    /// admin assignment of a peer node to a user; never the root user
-    pub async fn assign_peer_node(
-        &self,
-        user_id: &str,
-        node_id: &str,
-        instance_name: Option<&str>,
-    ) -> GrimoireResponse<UserPeerNode> {
-        self.repository
-            .assign_peer_node(user_id, node_id, instance_name)
-            .await
-            .respond("Peer node assigned")
-    }
-
-    /// allow a peer node: link it to `user_id`, or to the user that already
-    /// holds it, or to a new user. returns the user and whether it was created.
-    pub async fn allow_peer_node(
-        &self,
-        node_id: &str,
-        user_id: Option<&str>,
-        username: Option<&str>,
-        role: UserRole,
-    ) -> GrimoireResponse<(User, bool)> {
-        self.repository
-            .allow_peer_node(node_id, user_id, username, role)
-            .await
-            .respond("peer node linked")
-    }
-
     /// Get peer nodes for a user. when `include_deleted` is true, soft-
     /// deleted peer rows are included alongside active ones.
     pub async fn get_user_peer_nodes(
@@ -718,47 +696,12 @@ impl UserService {
             .respond("Peer node hard-deleted")
     }
 
-    /// Permanently delete peer rows by node id across all user
-    /// associations. returns rows deleted.
-    pub async fn hard_delete_peer_node_by_node_id(&self, node_id: &str) -> GrimoireResponse<u64> {
-        self.repository
-            .hard_delete_peer_node_by_node_id(node_id)
-            .await
-            .respond("Peer node hard-deleted")
-    }
-
-    /// Move a peer-node association to a different user and clear any
-    /// soft-delete state on the peer row.
-    pub async fn reassign_peer_node_user(
-        &self,
-        node_id: &str,
-        user_id: &str,
-    ) -> GrimoireResponse<()> {
-        self.repository
-            .reassign_peer_node_user(node_id, user_id)
-            .await
-            .respond("Peer node reassigned")
-    }
-
     /// Update last_seen_at for a peer node (called on P2P connection)
     pub async fn touch_peer_node(&self, node_id: &str) -> GrimoireResponse<()> {
         self.repository
             .touch_peer_node(node_id)
             .await
             .respond("Peer node touched")
-    }
-
-    /// Get all peer nodes across all users. when `include_deleted` is
-    /// true, soft-deleted peer rows and peers under soft-deleted users
-    /// are included.
-    pub async fn get_all_peer_nodes(
-        &self,
-        include_deleted: bool,
-    ) -> GrimoireResponse<Vec<PeerNodeWithUser>> {
-        self.repository
-            .get_all_peer_nodes(include_deleted)
-            .await
-            .respond("Peer nodes retrieved")
     }
 
     /// Check if any peer nodes exist

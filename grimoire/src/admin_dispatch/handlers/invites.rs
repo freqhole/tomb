@@ -12,11 +12,15 @@ use haruspex::invite::code::CodeStyle;
 use haruspex::invite::sqlite::SqliteInviteStore;
 use serde_json::Value as JsonValue;
 
-fn new_codes(word_count: usize, count: u32) -> GrimoireResponse<Vec<String>> {
+pub(in crate::admin_dispatch) fn new_codes(
+    word_count: usize,
+    count: u32,
+) -> GrimoireResponse<Vec<String>> {
     generate_codes(CodeStyle::Words(word_count), count)
 }
 
-async fn stores() -> Result<(SqliteInviteStore, SqliteAccountStore), GrimoireResponse<JsonValue>> {
+pub(in crate::admin_dispatch) async fn stores(
+) -> Result<(SqliteInviteStore, SqliteAccountStore), GrimoireResponse<JsonValue>> {
     let pool = database::connect_haruspex()
         .await
         .map_err(|error| internal(format!("failed to open the invite store: {error}")))?;

@@ -43,6 +43,15 @@ pub fn decode_or_default<T: DeserializeOwned + Default>(args: Value) -> Result<T
     }
 }
 
+/// a client's role name, or `bad_request` naming the roles it may use.
+pub fn parse_role(role: &str) -> Result<crate::acl::Role, JsonResponse> {
+    role.parse::<crate::acl::Role>().map_err(|_| {
+        bad_request(format!(
+            "invalid role '{role}': expected root, admin, member, or viewer"
+        ))
+    })
+}
+
 /// a typed response as a json one.
 pub fn to_value<T: Serialize>(response: ApiResponse<T>) -> JsonResponse {
     let ApiResponse {

@@ -8,12 +8,14 @@
 mod caller;
 mod helpers;
 pub mod invites;
+pub mod peers;
 mod response;
 mod route;
+pub mod users;
 
 pub use caller::{wire_id, Caller};
 pub use helpers::{
-    bad_request, decode, decode_or_default, forbidden, internal, to_value, JsonResponse,
+    bad_request, decode, decode_or_default, forbidden, internal, parse_role, to_value, JsonResponse,
 };
 pub use response::{ApiResponse, ErrorDetail, Respond};
 pub use route::{Method, RouteAuth, RouteDomain, RouteInfo};
