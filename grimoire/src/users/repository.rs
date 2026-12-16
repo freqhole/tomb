@@ -7,11 +7,14 @@
 
 use crate::database;
 use crate::users::accounts::{
-    account_store, from_haruspex_role, identity_id_for_user, to_haruspex_role, user_from_account,
-    user_id_for_identity, ACCOUNT_GRANTED_BY,
+    account_store, account_store_for, from_haruspex_role, identity_id_for_user, to_haruspex_role,
+    user_from_account, user_id_for_identity, ACCOUNT_GRANTED_BY,
 };
 use crate::users::models::*;
-use haruspex::account::{Account, AccountQuery, AccountStore};
+use haruspex::account::sqlite::SqliteAccountStore;
+use haruspex::account::{
+    Account, AccountManagementError, AccountQuery, AccountStore, ManagedAccountStore,
+};
 use haruspex::error::StoreError;
 use haruspex::identity::DeviceManagementStore;
 use haruspex::identity::IdentityStore;
@@ -103,6 +106,37 @@ fn account_error(error: StoreError, username: &str) -> AuthError {
     }
 }
 
+/// the actor of a checked operation, or "not authorized" when the user id is
+/// not an account id at all.
+fn actor_id(user_id: &str) -> Result<Uuid, AccountManagementError> {
+    identity_id_for_user(user_id).ok_or(AccountManagementError::NotAuthorized)
+}
+
+fn target_id(user_id: &str) -> Result<Uuid, AccountManagementError> {
+    identity_id_for_user(user_id).ok_or(AccountManagementError::NotFound)
+}
+
+async fn managed_accounts() -> Result<SqliteAccountStore, AccountManagementError> {
+    database::connect_haruspex()
+        .await
+        .map(account_store_for)
+        .map_err(|error| {
+            AccountManagementError::Store(StoreError::Conflict(format!(
+                "failed to open the account store: {error}"
+            )))
+        })
+}
+
+fn account_query(params: &UserQueryParams) -> AccountQuery {
+    AccountQuery {
+        username_contains: params.username.clone(),
+        role: params.role.map(to_haruspex_role),
+        include_deleted: params.include_deleted.unwrap_or(false),
+        limit: params.limit,
+        offset: params.offset,
+    }
+}
+
 /// Repository for user-related database operations
 pub(crate) struct UserRepository;
 
@@ -188,42 +222,41 @@ impl UserRepository {
             .map(user_from_account))
     }
 
-    /// Update a user account
-    pub async fn update_user(
-        &self,
-        user_id: &str,
-        request: &UpdateUserRequest,
-    ) -> AuthResult<User> {
-        let user = self
-            .find_user_by_id(user_id)
-            .await?
-            .ok_or(AuthError::UserNotFound)?;
-        let Some(role) = request.role else {
-            return Ok(user);
-        };
+    /// create the instance root during setup. repeating it with the same
+    /// username returns the existing root.
+    pub async fn bootstrap_root(&self, username: &str) -> Result<User, AccountManagementError> {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        account_store()
+        let account = managed_accounts()
             .await?
-            .set_role(
-                require_identity_id(user_id)?,
-                to_haruspex_role(role),
-                ACCOUNT_GRANTED_BY,
-                now,
-            )
-            .await
-            .map_err(|error| account_error(error, &user.username))?;
-        self.find_user_by_id(user_id)
-            .await?
-            .ok_or(AuthError::UserNotFound)
+            .bootstrap_root(username, now)
+            .await?;
+        Ok(user_from_account(account))
     }
 
-    /// update a user's username
-    pub async fn update_username(&self, user_id: &str, username: &str) -> AuthResult<User> {
-        let account = account_store()
+    /// admins only.
+    pub async fn set_role_as(
+        &self,
+        actor: &str,
+        target: &str,
+        role: UserRole,
+    ) -> Result<User, AccountManagementError> {
+        let account = managed_accounts()
             .await?
-            .rename(require_identity_id(user_id)?, username)
-            .await
-            .map_err(|error| account_error(error, username))?;
+            .set_role_as(actor_id(actor)?, target_id(target)?, to_haruspex_role(role))
+            .await?;
+        Ok(user_from_account(account))
+    }
+
+    /// an account renames itself.
+    pub async fn rename_self(
+        &self,
+        actor: &str,
+        username: &str,
+    ) -> Result<User, AccountManagementError> {
+        let account = managed_accounts()
+            .await?
+            .rename_self(actor_id(actor)?, username)
+            .await?;
         Ok(user_from_account(account))
     }
 
@@ -291,30 +324,39 @@ impl UserRepository {
         ))
     }
 
-    /// Soft delete a user account. its devices, credentials and api key stop
-    /// working while it is deleted and work again when it is restored.
-    pub async fn delete_user(&self, user_id: &str) -> AuthResult<()> {
+    /// an account may soft-delete itself; admins may soft-delete any account.
+    /// its devices, credentials and api key stop working while it is deleted
+    /// and work again when it is restored.
+    pub async fn delete_user_as(
+        &self,
+        actor: &str,
+        target: &str,
+    ) -> Result<(), AccountManagementError> {
         let now = OffsetDateTime::now_utc().unix_timestamp();
-        account_store()
+        managed_accounts()
             .await?
-            .set_deleted_at(require_identity_id(user_id)?, Some(now))
-            .await
-            .map_err(|error| account_error(error, ""))?;
+            .delete_as(actor_id(actor)?, target_id(target)?, now)
+            .await?;
         Ok(())
     }
 
-    /// List users with pagination and filtering
-    pub async fn list_users(&self, params: &UserQueryParams) -> AuthResult<Vec<User>> {
-        let accounts = account_store()
+    /// admins only.
+    pub async fn list_users_as(
+        &self,
+        actor: &str,
+        params: &UserQueryParams,
+    ) -> Result<Vec<User>, AccountManagementError> {
+        let accounts = managed_accounts()
             .await?
-            .list(&AccountQuery {
-                username_contains: params.username.clone(),
-                role: params.role.map(to_haruspex_role),
-                include_deleted: params.include_deleted.unwrap_or(false),
-                limit: params.limit,
-                offset: params.offset,
-            })
+            .list_as(actor_id(actor)?, &account_query(params))
             .await?;
+        Ok(accounts.into_iter().map(user_from_account).collect())
+    }
+
+    /// List users with pagination and filtering, for internal callers that
+    /// are not acting for a user.
+    pub async fn list_users(&self, params: &UserQueryParams) -> AuthResult<Vec<User>> {
+        let accounts = account_store().await?.list(&account_query(params)).await?;
         Ok(accounts.into_iter().map(user_from_account).collect())
     }
 
@@ -521,15 +563,44 @@ impl UserRepository {
             .map(user_from_account))
     }
 
-    /// Restore a soft-deleted user (clear its deletion).
-    ///
-    /// restoring the account makes its active devices usable again.
+    /// restore a soft-deleted account without an actor. only for internal
+    /// flows (a federated sync restoring its own user); requests go through
+    /// `restore_user_as`.
     pub async fn restore_user(&self, user_id: &str) -> AuthResult<User> {
         let account = account_store()
             .await?
             .set_deleted_at(require_identity_id(user_id)?, None)
             .await
             .map_err(|error| account_error(error, ""))?;
+        Ok(user_from_account(account))
+    }
+
+    /// Restore a soft-deleted user (clear its deletion). admins only.
+    ///
+    /// restoring the account makes its active devices usable again.
+    pub async fn restore_user_as(
+        &self,
+        actor: &str,
+        target: &str,
+    ) -> Result<User, AccountManagementError> {
+        let account = managed_accounts()
+            .await?
+            .restore_as(actor_id(actor)?, target_id(target)?)
+            .await?;
+        Ok(user_from_account(account))
+    }
+
+    /// the checks for permanently deleting `target` (admin, not oneself, not
+    /// root), without deleting anything.
+    pub async fn check_hard_delete_as(
+        &self,
+        actor: &str,
+        target: &str,
+    ) -> Result<User, AccountManagementError> {
+        let account = managed_accounts()
+            .await?
+            .check_hard_delete_as(actor_id(actor)?, target_id(target)?)
+            .await?;
         Ok(user_from_account(account))
     }
 

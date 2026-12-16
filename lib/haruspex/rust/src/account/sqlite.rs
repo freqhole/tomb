@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use super::{Account, AccountQuery, AccountStore};
@@ -7,7 +7,7 @@ use crate::acl::Role;
 use crate::error::StoreError;
 
 pub struct SqliteAccountStore {
-    pool: SqlitePool,
+    pub(super) pool: SqlitePool,
 }
 
 impl SqliteAccountStore {
@@ -47,12 +47,12 @@ impl TryFrom<AccountRow> for Account {
 
 // an account is an identity with an instance grant. the grant resource id is
 // empty, matching `Resource::instance()`.
-const SELECT: &str = "SELECT i.id, i.username, i.created_at, i.metadata, i.deleted_at, g.role \
+pub(super) const SELECT: &str = "SELECT i.id, i.username, i.created_at, i.metadata, i.deleted_at, g.role \
     FROM identityz i \
     JOIN role_grantz g ON g.subject_kind = 'identity' AND g.subject_id = i.id \
         AND g.resource_kind = 'instance' AND g.resource_id = ''";
 
-const UPSERT_GRANT: &str = "INSERT INTO role_grantz \
+pub(super) const UPSERT_GRANT: &str = "INSERT INTO role_grantz \
     (id, subject_kind, subject_id, resource_kind, resource_id, role, granted_by, granted_at, expires_at) \
     VALUES (?1, 'identity', ?2, 'instance', '', ?3, ?4, ?5, NULL) \
     ON CONFLICT(subject_kind, subject_id, resource_kind, resource_id) DO UPDATE SET \
@@ -72,6 +72,32 @@ impl SqliteAccountStore {
     async fn account(&self, id: Uuid) -> Result<Account, StoreError> {
         self.get(id).await?.ok_or(StoreError::NotFound)
     }
+}
+
+/// read one account on an existing connection or transaction.
+pub(super) async fn get_on(
+    connection: &mut SqliteConnection,
+    id: Uuid,
+) -> Result<Option<Account>, StoreError> {
+    let row: Option<AccountRow> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE i.id = ?1")))
+            .bind(id.to_string())
+            .fetch_optional(connection)
+            .await?;
+    row.map(TryInto::try_into).transpose()
+}
+
+/// the oldest active root account on an existing connection or transaction.
+pub(super) async fn first_root_on(
+    connection: &mut SqliteConnection,
+) -> Result<Option<Account>, StoreError> {
+    let row: Option<AccountRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{SELECT} WHERE g.role = 'root' AND i.deleted_at IS NULL \
+         ORDER BY i.created_at ASC, i.id LIMIT 1"
+    )))
+    .fetch_optional(connection)
+    .await?;
+    row.map(TryInto::try_into).transpose()
 }
 
 #[async_trait]
@@ -107,12 +133,8 @@ impl AccountStore for SqliteAccountStore {
     }
 
     async fn get(&self, id: Uuid) -> Result<Option<Account>, StoreError> {
-        let row: Option<AccountRow> =
-            sqlx::query_as(sqlx::AssertSqlSafe(format!("{SELECT} WHERE i.id = ?1")))
-                .bind(id.to_string())
-                .fetch_optional(&self.pool)
-                .await?;
-        row.map(TryInto::try_into).transpose()
+        let mut connection = self.pool.acquire().await?;
+        get_on(&mut connection, id).await
     }
 
     async fn find_by_username(&self, username: &str) -> Result<Option<Account>, StoreError> {
@@ -160,13 +182,8 @@ impl AccountStore for SqliteAccountStore {
     }
 
     async fn first_root(&self) -> Result<Option<Account>, StoreError> {
-        let row: Option<AccountRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "{SELECT} WHERE g.role = 'root' AND i.deleted_at IS NULL \
-             ORDER BY i.created_at ASC, i.id LIMIT 1"
-        )))
-        .fetch_optional(&self.pool)
-        .await?;
-        row.map(TryInto::try_into).transpose()
+        let mut connection = self.pool.acquire().await?;
+        first_root_on(&mut connection).await
     }
 
     async fn set_role(

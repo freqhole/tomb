@@ -10,7 +10,58 @@ use crate::wordlist::{
     generate_numeric_code, generate_word_code, initialize_wordlist, is_initialized,
     ManagementWordlistConfig,
 };
+use haruspex::account::AccountManagementError;
+use haruspex::error::StoreError;
 use time::OffsetDateTime;
+
+/// map a haruspex account refusal onto grimoire's response, keeping the
+/// messages and `AuthError` details that clients already see. `username` is
+/// the name involved, for conflict details.
+fn account_failure<T>(
+    error: AccountManagementError,
+    fallback: &str,
+    username: &str,
+) -> GrimoireResponse<T> {
+    let (message, detail): (&str, AuthError) = match error {
+        AccountManagementError::NotAuthorized => (
+            "Insufficient permissions",
+            AuthError::InsufficientPermissions,
+        ),
+        AccountManagementError::NotFound => ("User not found", AuthError::UserNotFound),
+        AccountManagementError::UsernameTaken => (
+            "username taken",
+            AuthError::UserAlreadyExists {
+                username: username.to_string(),
+            },
+        ),
+        AccountManagementError::InvalidUsername(invalid) => (
+            "invalid username",
+            AuthError::InvalidUsername {
+                reason: invalid.reason.to_string(),
+            },
+        ),
+        AccountManagementError::RootNotGrantable => (
+            "cannot assign root role",
+            AuthError::InsufficientPermissions,
+        ),
+        AccountManagementError::RootProtected => (
+            "cannot modify root user",
+            AuthError::InsufficientPermissions,
+        ),
+        AccountManagementError::CannotTargetSelf => (
+            "cannot hard-delete your own account",
+            AuthError::InsufficientPermissions,
+        ),
+        AccountManagementError::RootExists => (
+            "Root user already exists with different username",
+            AuthError::UserAlreadyExists {
+                username: username.to_string(),
+            },
+        ),
+        AccountManagementError::Store(error) => (fallback, error.into()),
+    };
+    GrimoireResponse::failure(message, vec![detail.into()])
+}
 
 /// Service for user-related business operations
 pub struct UserService {
@@ -31,66 +82,9 @@ impl UserService {
     /// through registration. Only use this during initial setup when no root user exists.
     /// If the root user already exists with the expected username, returns that user.
     pub async fn bootstrap_root_user(&self, username: &str) -> GrimoireResponse<User> {
-        // Check if a root user already exists
-        match self.repository.find_first_root_user().await {
-            Ok(Some(existing)) => {
-                // if it's the same username we want, just return it (idempotent)
-                if existing.username == username {
-                    return GrimoireResponse::success("Root user already exists", existing);
-                }
-                return GrimoireResponse::failure(
-                    "Root user already exists with different username",
-                    vec![AuthError::UserAlreadyExists {
-                        username: existing.username,
-                    }
-                    .into()],
-                );
-            }
-            Err(err) => {
-                return GrimoireResponse::failure(
-                    "Failed to check for existing root user",
-                    vec![err.into()],
-                );
-            }
-            Ok(None) => {}
-        }
-
-        // Validate username
-        if let Err(err) = self.validate_username(username) {
-            return GrimoireResponse::failure("Invalid username", vec![err.into()]);
-        }
-
-        // Check if username already exists (but not as root - that was checked above)
-        match self.repository.find_user_by_username(username).await {
-            Ok(Some(_)) => {
-                // username exists but not as root - this is a conflict
-                return GrimoireResponse::failure(
-                    "Username already exists",
-                    vec![AuthError::UserAlreadyExists {
-                        username: username.to_string(),
-                    }
-                    .into()],
-                );
-            }
-            Err(err) => {
-                return GrimoireResponse::failure(
-                    "Failed to check username availability",
-                    vec![err.into()],
-                );
-            }
-            Ok(None) => {}
-        }
-
-        // Create root user directly
-        let request = CreateUserRequest {
-            username: username.to_string(),
-            role: Some(UserRole::Root),
-            invite_code: None,
-        };
-
-        match self.repository.create_user(&request).await {
-            Ok(user) => GrimoireResponse::success("Root user created successfully", user),
-            Err(err) => GrimoireResponse::failure("Failed to create root user", vec![err.into()]),
+        match self.repository.bootstrap_root(username).await {
+            Ok(user) => GrimoireResponse::success("Root user ready", user),
+            Err(error) => account_failure(error, "Failed to create root user", username),
         }
     }
 
@@ -271,56 +265,35 @@ impl UserService {
         request: &UpdateUserRequest,
         requesting_user: &User,
     ) -> GrimoireResponse<User> {
-        // Check permissions - only admins can change roles, users can update themselves
-        if request.role.is_some() && !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        // Prevent assigning root role
-        if request.role == Some(UserRole::Root) {
-            return GrimoireResponse::failure(
-                "cannot assign root role",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        // Ensure user exists and check if they're root
-        let get_response = self.get_user(user_id).await;
-        match &get_response.data {
-            Some(user) if user.role == UserRole::Root => {
-                return GrimoireResponse::failure(
-                    "cannot modify root user",
-                    vec![AuthError::InsufficientPermissions.into()],
-                );
+        let result = match request.role {
+            Some(role) => {
+                self.repository
+                    .set_role_as(&requesting_user.id, user_id, role)
+                    .await
             }
-            None => {
-                return GrimoireResponse::failure("User not found", get_response.errors);
-            }
-            _ => {}
-        }
-
-        match self.repository.update_user(user_id, request).await {
+            None => match self.repository.find_user_by_id(user_id).await {
+                Ok(Some(user)) => Ok(user),
+                Ok(None) => Err(AccountManagementError::NotFound),
+                Err(error) => Err(AccountManagementError::Store(StoreError::Conflict(
+                    error.to_string(),
+                ))),
+            },
+        };
+        match result {
             Ok(user) => GrimoireResponse::success("User updated successfully", user),
-            Err(err) => GrimoireResponse::failure("Failed to update user", vec![err.into()]),
+            Err(error) => account_failure(error, "Failed to update user", ""),
         }
     }
 
     /// Delete user account (soft delete)
     pub async fn delete_user(&self, user_id: &str, requesting_user: &User) -> GrimoireResponse<()> {
-        // Only admins can delete users, or users can delete themselves
-        if user_id != requesting_user.id && !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        match self.repository.delete_user(user_id).await {
-            Ok(_) => GrimoireResponse::success("User deleted successfully", ()),
-            Err(err) => GrimoireResponse::failure("Failed to delete user", vec![err.into()]),
+        match self
+            .repository
+            .delete_user_as(&requesting_user.id, user_id)
+            .await
+        {
+            Ok(()) => GrimoireResponse::success("User deleted successfully", ()),
+            Err(error) => account_failure(error, "Failed to delete user", ""),
         }
     }
 
@@ -331,52 +304,29 @@ impl UserService {
         user_id: &str,
         requesting_user: &User,
     ) -> GrimoireResponse<User> {
-        if !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        match self.repository.restore_user(user_id).await {
+        match self
+            .repository
+            .restore_user_as(&requesting_user.id, user_id)
+            .await
+        {
             Ok(user) => GrimoireResponse::success("User restored", user),
-            Err(err) => GrimoireResponse::failure("Failed to restore user", vec![err.into()]),
+            Err(error) => account_failure(error, "Failed to restore user", ""),
         }
     }
 
-    /// permanently delete a user account ("delete forever"). admin only.
-    /// removes the row and cleans up FKs that don't cascade. cannot be
-    /// used on the requesting user (admins must not nuke themselves) and
-    /// cannot be used on root accounts.
+    /// permanently delete a user account ("delete forever"). admin only,
+    /// never oneself and never a root account.
     pub async fn hard_delete_user(
         &self,
         user_id: &str,
         requesting_user: &User,
     ) -> GrimoireResponse<()> {
-        if !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-        if user_id == requesting_user.id {
-            return GrimoireResponse::failure("cannot hard-delete your own account", vec![]);
-        }
-        match self.repository.find_user_by_id(user_id).await {
-            Ok(Some(target)) => {
-                if matches!(target.role, UserRole::Root) {
-                    return GrimoireResponse::failure("cannot hard-delete a root account", vec![]);
-                }
-            }
-            Ok(None) => {
-                return GrimoireResponse::failure(
-                    "user not found",
-                    vec![AuthError::UserNotFound.into()],
-                );
-            }
-            Err(err) => {
-                return GrimoireResponse::failure("failed to look up user", vec![err.into()]);
-            }
+        if let Err(error) = self
+            .repository
+            .check_hard_delete_as(&requesting_user.id, user_id)
+            .await
+        {
+            return account_failure(error, "failed to look up user", "");
         }
         match self.repository.hard_delete_user(user_id).await {
             Ok(_) => GrimoireResponse::success("user permanently deleted", ()),
@@ -454,17 +404,13 @@ impl UserService {
         params: &UserQueryParams,
         requesting_user: &User,
     ) -> GrimoireResponse<Vec<User>> {
-        // Only admins can list all users
-        if !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        match self.repository.list_users(params).await {
+        match self
+            .repository
+            .list_users_as(&requesting_user.id, params)
+            .await
+        {
             Ok(users) => GrimoireResponse::success(format!("Found {} user(s)", users.len()), users),
-            Err(err) => GrimoireResponse::failure("Failed to list users", vec![err.into()]),
+            Err(error) => account_failure(error, "Failed to list users", ""),
         }
     }
 
@@ -607,32 +553,7 @@ impl UserService {
         user_id: &str,
         new_username: &str,
     ) -> GrimoireResponse<WhoAmIResponse> {
-        // validate format
-        if let Err(err) = self.validate_username(new_username) {
-            return GrimoireResponse::failure("invalid username", vec![err.into()]);
-        }
-
-        // check if taken by another user
-        match self.repository.find_user_by_username(new_username).await {
-            Ok(Some(existing)) if existing.id != user_id => {
-                return GrimoireResponse::failure(
-                    "username taken",
-                    vec![AuthError::UserAlreadyExists {
-                        username: new_username.to_string(),
-                    }
-                    .into()],
-                );
-            }
-            Err(err) => {
-                return GrimoireResponse::failure(
-                    "failed to check username availability",
-                    vec![err.into()],
-                );
-            }
-            _ => {}
-        }
-
-        match self.repository.update_username(user_id, new_username).await {
+        match self.repository.rename_self(user_id, new_username).await {
             Ok(user) => GrimoireResponse::success(
                 "username updated",
                 WhoAmIResponse {
@@ -641,7 +562,7 @@ impl UserService {
                     role: user.role.to_string(),
                 },
             ),
-            Err(err) => GrimoireResponse::failure("failed to update username", vec![err.into()]),
+            Err(error) => account_failure(error, "failed to update username", new_username),
         }
     }
 

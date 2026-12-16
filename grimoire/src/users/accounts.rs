@@ -13,7 +13,7 @@ use crate::database;
 use crate::users::models::{AuthResult, User, UserRole};
 
 /// instance roles are always recorded as granted by the instance root.
-pub(crate) const ACCOUNT_GRANTED_BY: &str = "root";
+pub(crate) const ACCOUNT_GRANTED_BY: &str = haruspex::account::ROOT_GRANTOR;
 
 /// metadata keys that only exist for bookkeeping and are not part of a user's
 /// own metadata.

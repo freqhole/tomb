@@ -626,7 +626,7 @@ mod tests {
             .data
             .unwrap();
         crate::users::repository::UserRepository::new()
-            .delete_user(&deleted.id)
+            .delete_user_as(&deleted.id, &deleted.id)
             .await
             .unwrap();
         let deleted_link = ProcessKnockRequest {
