@@ -37,6 +37,26 @@ pub fn generate_word_code(
     Ok(parts.join("-"))
 }
 
+/// the shape of a generated code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodeStyle {
+    /// this many words plus a four digit segment, for codes people type or say.
+    Words(usize),
+    /// this many digits, for codes entered on a keypad.
+    Numeric(usize),
+}
+
+/// generate a code in `style`. `words` is only read for `CodeStyle::Words`.
+pub fn generate_code(
+    style: CodeStyle,
+    words: &[String],
+) -> Result<String, InviteCodeGenerationError> {
+    match style {
+        CodeStyle::Words(count) => generate_word_code(words, count),
+        CodeStyle::Numeric(digits) => Ok(generate_numeric_code(digits)),
+    }
+}
+
 /// generate a numeric code without requiring a wordlist. callers choose the
 /// length, including whether a short code is acceptable for their use case.
 pub fn generate_numeric_code(digits: usize) -> String {

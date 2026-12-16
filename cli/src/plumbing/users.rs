@@ -7,7 +7,6 @@ use grimoire::users::{
     InviteCodesGeneratedResponse, UpdateUserRequest, User, UserCreatedResponse, UserInfoResponse,
     UserListResponse, UserQueryParams, UserRole, UserService,
 };
-use grimoire::wordlist::{initialize_wordlist, is_initialized, ManagementWordlistConfig};
 
 #[derive(Subcommand)]
 pub enum UserAction {
@@ -309,15 +308,6 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
             expires_hours,
             role,
         } => {
-            // If wordlist not initialized, initialize with default config (uses grimoire config path)
-            if !is_initialized() {
-                let config = ManagementWordlistConfig::default();
-                let response = initialize_wordlist(&config);
-                if !response.success {
-                    return CommandOutput::failure(response.message, response.errors, ());
-                }
-            }
-
             // determine code type - prompt if not specified
             let invite_type = if let Some(ct) = code_type {
                 match ct.to_lowercase().as_str() {

@@ -5,8 +5,8 @@ use crate::error::ErrorDetail;
 use crate::offal::caller::Caller;
 use crate::response::GrimoireResponse;
 use crate::users::{
-    CreateUserRequest, InviteCodeType, RedeemInviteRequest, RevokeOwnInviteRequest,
-    UpdateUserRequest, UpdateUsernameRequest, UserQueryParams, UserService, WhoAmIResponse,
+    CreateUserRequest, RedeemInviteRequest, RevokeOwnInviteRequest, UpdateUserRequest,
+    UpdateUsernameRequest, UserQueryParams, UserService, WhoAmIResponse,
 };
 use crate::users::{UpdatePasskeyNameRequest, WebAuthnService};
 use serde::Deserialize;
@@ -482,135 +482,29 @@ pub async fn redeem_invite(_caller: &Caller, body: JsonValue) -> GrimoireRespons
         }
     };
 
-    let service = UserService::new();
-
-    // check what type of invite code this is
-    let code_response = service.check_invite_code(&req.invite_code).await;
-    if !code_response.is_success() {
-        return GrimoireResponse::failure(
-            "invalid invite code",
-            vec![ErrorDetail::new(
-                "bad_request",
-                "invalid invite code",
-                "the invite code is invalid or has already been used",
-            )],
-        );
-    }
-
-    let invite_code = match code_response.data {
-        Some(c) => c,
-        None => {
-            return GrimoireResponse::failure(
-                "invalid invite code",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "invalid invite code",
-                    "the invite code is invalid",
-                )],
-            )
-        }
+    let response = UserService::new()
+        .redeem_invite(
+            &req.invite_code,
+            req.username.as_deref(),
+            req.node_id.as_deref(),
+        )
+        .await;
+    let Some(redeemed) = response.data.filter(|_| response.success) else {
+        return GrimoireResponse::failure(&response.message, response.errors);
     };
-
-    // handle account-link codes: return linked user
-    if invite_code.code_type == InviteCodeType::AccountLink {
-        let linked_user_id = match invite_code.link_for_user_id {
-            Some(id) => id,
-            None => {
-                return GrimoireResponse::failure(
-                    "invalid account-link code",
-                    vec![ErrorDetail::new(
-                        "bad_request",
-                        "invalid code",
-                        "account-link code missing linked user",
-                    )],
-                )
-            }
-        };
-
-        let redemption = service
-            .redeem_account_link(&req.invite_code, &linked_user_id, req.node_id.as_deref())
-            .await;
-        if !redemption.success {
-            return GrimoireResponse::failure(&redemption.message, redemption.errors);
-        }
-        let Some(user) = redemption.data else {
-            return GrimoireResponse::failure(
-                "failed to redeem account link",
-                vec![ErrorDetail::new(
-                    "internal_error",
-                    "internal error",
-                    "linked user is missing",
-                )],
-            );
-        };
-
-        return GrimoireResponse::success(
-            "logged in via account-link code",
-            serde_json::json!({
-                "message": "logged in via account-link code",
-                "user": {
-                    "id": user.id,
-                    "username": user.username,
-                    "role": user.role.to_string(),
-                }
-            }),
-        );
-    }
-
-    // handle regular invite codes: create new user
-    let username = match req.username {
-        Some(u) => u,
-        None => {
-            return GrimoireResponse::failure(
-                "username required",
-                vec![ErrorDetail::new(
-                    "bad_request",
-                    "username required",
-                    "username is required for invite codes",
-                )],
-            )
-        }
+    let message = if redeemed.account_link {
+        "logged in via account-link code"
+    } else {
+        "user created and logged in"
     };
-
-    let create_request = CreateUserRequest {
-        username: username.clone(),
-        role: None, // let the invite code's grants_role be used
-        invite_code: Some(req.invite_code),
-    };
-
-    let user_response = service.register_user(&create_request).await;
-
-    if !user_response.is_success() {
-        return GrimoireResponse::failure(&user_response.message, user_response.errors);
-    }
-
-    let user = match user_response.data {
-        Some(u) => u,
-        None => {
-            return GrimoireResponse::failure(
-                "registration failed",
-                vec![ErrorDetail::new(
-                    "internal_error",
-                    "registration failed",
-                    "failed to get user data after registration",
-                )],
-            )
-        }
-    };
-
-    // link peer node_id if provided (for P2P auth)
-    if let Some(ref node_id) = req.node_id {
-        let _ = service.add_peer_node(&user.id, node_id, None).await;
-    }
-
     GrimoireResponse::success(
-        "user created successfully",
+        response.message,
         serde_json::json!({
-            "message": "user created and logged in",
+            "message": message,
             "user": {
-                "id": user.id,
-                "username": user.username,
-                "role": user.role.to_string(),
+                "id": redeemed.user.id,
+                "username": redeemed.user.username,
+                "role": redeemed.user.role.to_string(),
             }
         }),
     )

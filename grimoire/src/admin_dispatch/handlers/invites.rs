@@ -10,7 +10,7 @@ use crate::admin_dispatch::types::invites::{
 };
 use crate::offal::Caller;
 use crate::response::GrimoireResponse;
-use crate::users::{CreateInviteCodeRequest, UserQueryParams, UserRole, UserService};
+use crate::users::{CreateInviteCodeRequest, UserQueryParams, UserService};
 use serde_json::Value as JsonValue;
 
 pub(in crate::admin_dispatch) async fn list(
@@ -122,9 +122,6 @@ pub(in crate::admin_dispatch) async fn update_role(
         Ok(r) => r,
         Err(e) => return bad_request(e),
     };
-    if role == UserRole::Root {
-        return bad_request("cannot set invite to grant root role".to_string());
-    }
     let admin = match fetch_caller_user(caller).await {
         Ok(u) => u,
         Err(r) => return r,
@@ -161,9 +158,6 @@ pub(in crate::admin_dispatch) async fn generate(
             Err(e) => return bad_request(e),
         },
     };
-    if grants_role == Some(UserRole::Root) {
-        return bad_request("cannot create invites that grant root role".to_string());
-    }
     let create_req = CreateInviteCodeRequest {
         code_type: None,
         link_for_user_id: None,

@@ -35,6 +35,40 @@ pub fn load_wordlist(path: &Path, rules: &WordlistRules) -> Result<Vec<String>, 
     Ok(words)
 }
 
+/// a wordlist loaded on first use and kept for the life of the process, so a
+/// caller needs no separate "initialize" step before generating codes. a
+/// failed load is not remembered; the next call tries again.
+#[derive(Default)]
+pub struct LazyWordlist {
+    words: std::sync::OnceLock<Vec<String>>,
+}
+
+impl LazyWordlist {
+    pub const fn new() -> Self {
+        Self {
+            words: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// the loaded words, loading them from `path` the first time. later calls
+    /// return the words already loaded, whatever `path` they pass.
+    pub fn get_or_load(
+        &self,
+        path: &Path,
+        rules: &WordlistRules,
+    ) -> Result<&[String], WordlistError> {
+        if let Some(words) = self.words.get() {
+            return Ok(words);
+        }
+        let loaded = load_wordlist(path, rules)?;
+        Ok(self.words.get_or_init(|| loaded))
+    }
+
+    pub fn loaded(&self) -> Option<&[String]> {
+        self.words.get().map(Vec::as_slice)
+    }
+}
+
 pub fn parse_wordlist(content: &str) -> Result<Vec<String>, WordlistError> {
     let words: Vec<_> = WordlistService::new()
         .parse_wordlist_content(content)
@@ -106,6 +140,28 @@ pub fn wordlist_stats(words: &[String]) -> Option<WordlistStats> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lazy_wordlist_loads_once_and_retries_after_a_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("words.txt");
+        let rules = WordlistRules {
+            min_words: 2,
+            min_word_length: 3,
+            max_word_length: 8,
+        };
+        let lazy = LazyWordlist::new();
+        assert!(lazy.loaded().is_none());
+        assert!(lazy.get_or_load(&path, &rules).is_err());
+        assert!(lazy.loaded().is_none());
+
+        std::fs::write(&path, "apple\npear\n").unwrap();
+        assert_eq!(lazy.get_or_load(&path, &rules).unwrap(), ["apple", "pear"]);
+
+        std::fs::write(&path, "other\nwords\n").unwrap();
+        assert_eq!(lazy.get_or_load(&path, &rules).unwrap(), ["apple", "pear"]);
+        assert_eq!(lazy.loaded().unwrap().len(), 2);
+    }
 
     #[test]
     fn load_filters_and_validates_with_caller_rules() {

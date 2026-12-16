@@ -47,7 +47,8 @@ impl TryFrom<AccountRow> for Account {
 
 // an account is an identity with an instance grant. the grant resource id is
 // empty, matching `Resource::instance()`.
-pub(super) const SELECT: &str = "SELECT i.id, i.username, i.created_at, i.metadata, i.deleted_at, g.role \
+pub(super) const SELECT: &str =
+    "SELECT i.id, i.username, i.created_at, i.metadata, i.deleted_at, g.role \
     FROM identityz i \
     JOIN role_grantz g ON g.subject_kind = 'identity' AND g.subject_id = i.id \
         AND g.resource_kind = 'instance' AND g.resource_id = ''";
@@ -75,7 +76,7 @@ impl SqliteAccountStore {
 }
 
 /// read one account on an existing connection or transaction.
-pub(super) async fn get_on(
+pub(crate) async fn get_on(
     connection: &mut SqliteConnection,
     id: Uuid,
 ) -> Result<Option<Account>, StoreError> {

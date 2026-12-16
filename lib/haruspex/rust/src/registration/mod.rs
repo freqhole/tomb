@@ -187,6 +187,25 @@ mod tests {
     use crate::invite::InviteCodeType;
     use crate::sqlite::test_pool;
 
+    #[test]
+    fn username_rules() {
+        for valid in ["user123", "test_user", "user-name", "ab"] {
+            assert!(validate_username(valid).is_ok(), "{valid}");
+        }
+        for invalid in [
+            "",
+            "a",
+            "_user",
+            "user_",
+            "-user",
+            "user-",
+            "user@name",
+            &"a".repeat(51),
+        ] {
+            assert!(validate_username(invalid).is_err(), "{invalid}");
+        }
+    }
+
     #[derive(Default)]
     struct Accounts {
         existing: Vec<Identity>,

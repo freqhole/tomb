@@ -6,13 +6,112 @@
 use crate::response::GrimoireResponse;
 use crate::users::models::*;
 use crate::users::repository::UserRepository;
-use crate::wordlist::{
-    generate_numeric_code, generate_word_code, initialize_wordlist, is_initialized,
-    ManagementWordlistConfig,
-};
+use crate::wordlist::generate_codes;
 use haruspex::account::AccountManagementError;
 use haruspex::error::StoreError;
+use haruspex::invite::code::CodeStyle;
+use haruspex::invite::InviteManagementError;
 use time::OffsetDateTime;
+
+/// why registering an account failed, as the response clients already see.
+fn account_registration_failure<T>(
+    error: AccountManagementError,
+    username: &str,
+) -> GrimoireResponse<T> {
+    match error {
+        AccountManagementError::UsernameTaken => GrimoireResponse::failure(
+            "Username already exists",
+            vec![AuthError::UserAlreadyExists {
+                username: username.to_string(),
+            }
+            .into()],
+        ),
+        AccountManagementError::InvalidUsername(invalid) => GrimoireResponse::failure(
+            "Failed to register user",
+            vec![AuthError::InvalidUsername {
+                reason: invalid.reason.to_string(),
+            }
+            .into()],
+        ),
+        AccountManagementError::RootNotGrantable => GrimoireResponse::failure(
+            "cannot register users with root role",
+            vec![AuthError::InsufficientPermissions.into()],
+        ),
+        other => account_failure(other, "Failed to create user", username),
+    }
+}
+
+/// why registering with an invite code failed.
+fn registration_failure<T>(
+    error: InviteManagementError,
+    code: &str,
+    username: &str,
+) -> GrimoireResponse<T> {
+    let detail: AuthError = match error {
+        InviteManagementError::Account(error) => {
+            return account_registration_failure(error, username)
+        }
+        InviteManagementError::RootNotGrantable => {
+            return account_registration_failure(AccountManagementError::RootNotGrantable, username)
+        }
+        InviteManagementError::InviteNotFound => AuthError::InviteCodeNotFound {
+            code: code.to_string(),
+        },
+        InviteManagementError::Unavailable(
+            haruspex::invite::policy::InviteAvailability::Expired,
+        ) => AuthError::InviteCodeExpired,
+        InviteManagementError::Unavailable(
+            haruspex::invite::policy::InviteAvailability::Exhausted,
+        ) => AuthError::InviteCodeAlreadyUsed,
+        InviteManagementError::Store(error) => {
+            return GrimoireResponse::failure("Failed to create user", vec![error.into()])
+        }
+        _ => AuthError::InvalidInviteCode,
+    };
+    GrimoireResponse::failure("Invalid invite code", vec![detail.into()])
+}
+
+/// the account a public invite code produced or linked
+pub struct RedeemedInvite {
+    pub user: User,
+    /// `true` when the code linked a device to an existing account
+    pub account_link: bool,
+}
+
+/// map a haruspex invite refusal onto grimoire's response, keeping the
+/// messages clients already see.
+fn invite_failure<T>(error: InviteManagementError, fallback: &str) -> GrimoireResponse<T> {
+    let (message, detail): (&str, AuthError) = match error {
+        InviteManagementError::NotAuthorized => (
+            "Insufficient permissions",
+            AuthError::InsufficientPermissions,
+        ),
+        InviteManagementError::AccountNotFound => {
+            ("target user not found", AuthError::UserNotFound)
+        }
+        InviteManagementError::InviteNotFound => {
+            ("invite code not found", AuthError::InvalidInviteCode)
+        }
+        InviteManagementError::RootNotGrantable => (
+            "cannot create invite codes that grant root role",
+            AuthError::InsufficientPermissions,
+        ),
+        InviteManagementError::LinkForRoot => (
+            "cannot create account-link codes for root user",
+            AuthError::InsufficientPermissions,
+        ),
+        InviteManagementError::InvalidLinkTarget => (
+            "an account-link code needs a target account, and only it may have one",
+            AuthError::InvalidInviteCode,
+        ),
+        InviteManagementError::Account(error) => return account_failure(error, fallback, ""),
+        InviteManagementError::Unavailable(_) | InviteManagementError::NotRegistrationCode => {
+            ("Invalid invite code", AuthError::InvalidInviteCode)
+        }
+        InviteManagementError::Store(error) => (fallback, error.into()),
+    };
+    GrimoireResponse::failure(message, vec![detail.into()])
+}
 
 /// map a haruspex account refusal onto grimoire's response, keeping the
 /// messages and `AuthError` details that clients already see. `username` is
@@ -94,106 +193,111 @@ impl UserService {
     /// instead of creating a new one. This allows adding new auth methods
     /// (like passkeys) to existing accounts.
     pub async fn register_user(&self, request: &CreateUserRequest) -> GrimoireResponse<User> {
-        // Validate invite code first if provided
-        let invite_code_data = if let Some(invite_code) = &request.invite_code {
+        if let Some(invite_code) = &request.invite_code {
+            // an account-link code returns its existing user instead of
+            // creating one
             match self.validate_invite_code(invite_code).await {
-                Ok(code) => Some(code),
                 Err(err) => {
                     return GrimoireResponse::failure("Invalid invite code", vec![err.into()]);
                 }
-            }
-        } else {
-            None
-        };
-
-        // Check if this is an account-link code
-        if let Some(ref code) = invite_code_data {
-            if code.is_account_link_code() {
-                // Account-link code: return existing user instead of creating new one
-                let target_user_id = match code.get_target_user_id() {
-                    Some(id) => id,
-                    None => {
+                Ok(code) if code.is_account_link_code() => {
+                    let Some(target_user_id) = code.get_target_user_id() else {
                         return GrimoireResponse::failure(
                             "Account-link code has no target user",
                             vec![AuthError::InvalidInviteCode.into()],
                         );
-                    }
-                };
-
-                return self
-                    .redeem_account_link(&code.code, target_user_id, None)
-                    .await;
+                    };
+                    return self
+                        .redeem_account_link(&code.code, target_user_id, None)
+                        .await;
+                }
+                Ok(_) => {}
             }
+            // the code's role applies, and creating the account and spending
+            // the code happen in one transaction
+            return match self
+                .repository
+                .register_with_invite(invite_code, &request.username)
+                .await
+            {
+                Ok(user) => GrimoireResponse::success("User registered successfully", user),
+                Err(error) => registration_failure(error, invite_code, &request.username),
+            };
         }
 
-        // Regular invite code or no invite code: create new user
-
-        // Validate username
-        if let Err(err) = self.validate_username(&request.username) {
-            return GrimoireResponse::failure("Failed to register user", vec![err.into()]);
-        }
-
-        // Check if username already exists
         match self
             .repository
-            .find_user_by_username(&request.username)
+            .create_account(&request.username, request.role.unwrap_or_default())
             .await
         {
-            Ok(Some(_existing)) => {
-                return GrimoireResponse::failure(
-                    "Username already exists",
-                    vec![AuthError::UserAlreadyExists {
-                        username: request.username.clone(),
-                    }
-                    .into()],
-                );
-            }
-            Err(err) => {
-                return GrimoireResponse::failure(
-                    "Failed to check username availability",
-                    vec![err.into()],
-                );
-            }
-            Ok(None) => {}
+            Ok(user) => GrimoireResponse::success("User registered successfully", user),
+            Err(error) => account_registration_failure(error, &request.username),
         }
+    }
 
-        // Determine role from invite code
-        let role_from_invite = invite_code_data.map(|c| c.grants_role);
-
-        // Create the user - use explicit role if provided, otherwise use invite code's role
-        let effective_role = request.role.or(role_from_invite);
-
-        // Prevent creating root users through registration
-        if effective_role == Some(UserRole::Root) {
+    /// redeem a public invite code. an account-link code returns the account
+    /// it links (and links `node_id` as a device); any other code creates an
+    /// account named `username` with the code's role. a `node_id` that cannot
+    /// be linked to a new account does not fail the registration.
+    pub async fn redeem_invite(
+        &self,
+        code: &str,
+        username: Option<&str>,
+        node_id: Option<&str>,
+    ) -> GrimoireResponse<RedeemedInvite> {
+        let invite = match self.validate_invite_code(code).await {
+            Ok(invite) => invite,
+            Err(err) => return GrimoireResponse::failure("invalid invite code", vec![err.into()]),
+        };
+        if invite.is_account_link_code() {
+            let Some(target) = invite.get_target_user_id() else {
+                return GrimoireResponse::failure(
+                    "invalid account-link code",
+                    vec![AuthError::InvalidInviteCode.into()],
+                );
+            };
+            let linked = self.redeem_account_link(code, target, node_id).await;
+            return match linked.data {
+                Some(user) if linked.success => GrimoireResponse::success(
+                    "logged in via account-link code",
+                    RedeemedInvite {
+                        user,
+                        account_link: true,
+                    },
+                ),
+                _ => GrimoireResponse::failure(&linked.message, linked.errors),
+            };
+        }
+        let Some(username) = username else {
             return GrimoireResponse::failure(
-                "cannot register users with root role",
-                vec![AuthError::InsufficientPermissions.into()],
+                "username required",
+                vec![crate::error::ErrorDetail::new(
+                    "bad_request",
+                    "username required",
+                    "username is required for invite codes",
+                )],
             );
-        }
-
-        let create_request = CreateUserRequest {
-            username: request.username.clone(),
-            role: effective_role,
-            invite_code: request.invite_code.clone(),
         };
-        let user = match self.repository.create_user(&create_request).await {
-            Ok(user) => user,
-            Err(err) => {
-                return GrimoireResponse::failure("Failed to create user", vec![err.into()]);
-            }
+        let registered = self
+            .register_user(&CreateUserRequest {
+                username: username.to_string(),
+                role: None,
+                invite_code: Some(code.to_string()),
+            })
+            .await;
+        let Some(user) = registered.data.filter(|_| registered.success) else {
+            return GrimoireResponse::failure(&registered.message, registered.errors);
         };
-
-        // Mark invite code as used if provided
-        if let Some(invite_code) = &request.invite_code {
-            if let Err(err) = self.repository.use_invite_code(invite_code, &user.id).await {
-                return GrimoireResponse::failure(
-                    "User created but failed to mark invite code as used",
-                    vec![err.into()],
-                );
-            }
+        if let Some(node_id) = node_id {
+            let _ = self.add_peer_node(&user.id, node_id, None).await;
         }
-
-        GrimoireResponse::success("User registered successfully", user)
+        GrimoireResponse::success(
+            "user created successfully",
+            RedeemedInvite {
+                user,
+                account_link: false,
+            },
+        )
     }
 
     /// Get user by ID
@@ -422,96 +526,33 @@ impl UserService {
         word_count: usize,
         requesting_user: &User,
     ) -> GrimoireResponse<Vec<InviteCode>> {
-        // Only admins can create invite codes
-        if !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        // Prevent creating invite codes that grant root role
-        if request.grants_role == Some(UserRole::Root) {
-            return GrimoireResponse::failure(
-                "cannot create invite codes that grant root role",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        // For account-link codes, verify target user exists and is not root
-        if let Some(ref target_user_id) = request.link_for_user_id {
-            let user_response = self.get_user(target_user_id).await;
-            match &user_response.data {
-                Some(user) if user.role == UserRole::Root => {
-                    return GrimoireResponse::failure(
-                        "cannot create account-link codes for root user",
-                        vec![AuthError::InsufficientPermissions.into()],
-                    );
-                }
-                None => {
-                    return GrimoireResponse::failure(
-                        "target user not found",
-                        user_response.errors,
-                    );
-                }
-                _ => {}
+        let codes = match generate_codes(CodeStyle::Words(word_count), count) {
+            GrimoireResponse {
+                data: Some(codes), ..
+            } => codes,
+            failed => {
+                return GrimoireResponse::failure("Failed to generate invite code", failed.errors);
             }
+        };
+        match self
+            .repository
+            .create_invites_as(&requesting_user.id, request, &codes)
+            .await
+        {
+            Ok(invites) => GrimoireResponse::success(
+                format!("Generated {} invite code(s)", invites.len()),
+                invites,
+            ),
+            Err(error) => invite_failure(error, "Failed to create invite code"),
         }
-
-        // some web/server flows can hit invite generation before setup
-        // has initialized the wordlist in this process; lazily init it.
-        if !is_initialized() {
-            let config = ManagementWordlistConfig::default();
-            let init = initialize_wordlist(&config);
-            if !init.success {
-                return GrimoireResponse::failure("Failed to generate invite code", init.errors);
-            }
-        }
-
-        let mut invite_codes = Vec::new();
-
-        for _ in 0..count {
-            // Generate word-based code
-            let code_response = generate_word_code(word_count);
-            let code = match code_response.data {
-                Some(c) => c,
-                None => {
-                    return GrimoireResponse::failure(
-                        "Failed to generate invite code",
-                        code_response.errors,
-                    );
-                }
-            };
-
-            // Create invite code record in database
-            let created_invite = match self.repository.create_invite_code(&code, request).await {
-                Ok(invite) => invite,
-                Err(err) => {
-                    return GrimoireResponse::failure(
-                        "Failed to create invite code",
-                        vec![err.into()],
-                    );
-                }
-            };
-            invite_codes.push(created_invite);
-        }
-
-        GrimoireResponse::success(
-            format!("Generated {} invite code(s)", invite_codes.len()),
-            invite_codes,
-        )
     }
 
     /// generate a real grimoire invite code for player pairing (rathole's
-    /// tty player, and eventually cenotaph's browser player), deliberately
-    /// bypassing the `is_admin()` gate `generate_invite_codes` enforces -
-    /// the pairing flow itself (physical/network access to the player's
-    /// displayed pin/QR) is the authorization boundary here, the same local
-    /// trust model CLI's `allow_peer` already relies on (a native process
-    /// acting on its own behalf, not a remote `Caller` needing an
-    /// admin_dispatch permission check). uses a short numeric code (phone
-    /// keypad friendly) instead of the word-based generator, and does not
-    /// require the global wordlist to be initialized.
+    /// tty player, and eventually cenotaph's browser player). pairing has no
+    /// requesting user: the pairing flow itself (physical/network access to
+    /// the player's displayed pin/QR) is the authorization boundary, the same
+    /// local trust model CLI's `allow_peer` already relies on. uses a short
+    /// numeric code (phone keypad friendly) and needs no wordlist.
     ///
     /// `max_uses`: `<= 0` means unlimited redemptions while the code stays
     /// active; `1` (or any positive n) caps total redemptions at that count.
@@ -521,27 +562,14 @@ impl UserService {
         max_uses: i64,
         digits: usize,
     ) -> GrimoireResponse<InviteCode> {
-        if grants_role == UserRole::Root {
-            return GrimoireResponse::failure(
-                "cannot create player-pairing codes that grant root role",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        let code = generate_numeric_code(digits);
-        let request = CreateInviteCodeRequest {
-            code_type: Some(InviteCodeType::Invite),
-            link_for_user_id: None,
-            expires_hours: None,
-            grants_role: Some(grants_role),
-            max_uses: Some(max_uses),
-        };
-
-        match self.repository.create_invite_code(&code, &request).await {
+        let code = haruspex::invite::code::generate_numeric_code(digits);
+        match self
+            .repository
+            .create_pairing_code(grants_role, max_uses, &code)
+            .await
+        {
             Ok(invite) => GrimoireResponse::success("player pairing code generated", invite),
-            Err(err) => {
-                GrimoireResponse::failure("failed to create player pairing code", vec![err.into()])
-            }
+            Err(error) => invite_failure(error, "failed to create player pairing code"),
         }
     }
 
@@ -574,54 +602,22 @@ impl UserService {
         &self,
         user_id: &str,
     ) -> GrimoireResponse<SelfAccountLinkResponse> {
-        // verify user exists and is not root
-        let user_response = self.get_user(user_id).await;
-        let user = match user_response.data {
-            Some(u) => u,
-            None => {
-                return GrimoireResponse::failure("user not found", user_response.errors);
-            }
+        let code = match generate_codes(CodeStyle::Words(4), 1) {
+            GrimoireResponse {
+                data: Some(mut codes),
+                ..
+            } if !codes.is_empty() => codes.remove(0),
+            failed => return GrimoireResponse::failure("failed to generate code", failed.errors),
         };
-        if matches!(user.role, UserRole::Root) {
-            return GrimoireResponse::failure(
-                "not available for root account",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        if !is_initialized() {
-            let config = ManagementWordlistConfig::default();
-            let init = initialize_wordlist(&config);
-            if !init.success {
-                return GrimoireResponse::failure("failed to generate code", init.errors);
-            }
-        }
-
-        let code_response = generate_word_code(4);
-        let code = match code_response.data {
-            Some(c) => c,
-            None => {
-                return GrimoireResponse::failure("failed to generate code", code_response.errors);
-            }
-        };
-
-        let create_req = CreateInviteCodeRequest {
-            code_type: Some(InviteCodeType::AccountLink),
-            link_for_user_id: Some(user_id.to_string()),
-            expires_hours: Some(1),
-            grants_role: None,
-            max_uses: None,
-        };
-
-        match self.repository.create_invite_code(&code, &create_req).await {
-            Ok(invite) => {
-                let expires_at = invite.link_expires_at.unwrap_or(0);
-                GrimoireResponse::success(
-                    "account-link code generated",
-                    SelfAccountLinkResponse { code, expires_at },
-                )
-            }
-            Err(err) => GrimoireResponse::failure("failed to create invite code", vec![err.into()]),
+        match self.repository.create_self_link(user_id, &code).await {
+            Ok(invite) => GrimoireResponse::success(
+                "account-link code generated",
+                SelfAccountLinkResponse {
+                    code,
+                    expires_at: invite.link_expires_at.unwrap_or(0),
+                },
+            ),
+            Err(error) => invite_failure(error, "failed to create invite code"),
         }
     }
 
@@ -760,36 +756,18 @@ impl UserService {
         &self,
         user_id: &str,
     ) -> GrimoireResponse<InviteCode> {
-        // verify user exists
-        let user_response = self.get_user(user_id).await;
-        if user_response.data.is_none() {
-            return GrimoireResponse::failure("user not found", user_response.errors);
-        }
-
-        // generate word-based code
-        let code_response = generate_word_code(3);
-        let code = match code_response.data {
-            Some(c) => c,
-            None => {
-                return GrimoireResponse::failure(
-                    "failed to generate invite code",
-                    code_response.errors,
-                );
+        let code = match generate_codes(CodeStyle::Words(3), 1) {
+            GrimoireResponse {
+                data: Some(mut codes),
+                ..
+            } if !codes.is_empty() => codes.remove(0),
+            failed => {
+                return GrimoireResponse::failure("failed to generate invite code", failed.errors)
             }
         };
-
-        // create account-link invite code
-        let request = CreateInviteCodeRequest {
-            code_type: Some(InviteCodeType::AccountLink),
-            link_for_user_id: Some(user_id.to_string()),
-            expires_hours: Some(1), // 1 hour expiry (should be used immediately)
-            grants_role: None,
-            max_uses: None,
-        };
-
-        match self.repository.create_invite_code(&code, &request).await {
+        match self.repository.create_link_for_setup(user_id, &code).await {
             Ok(invite) => GrimoireResponse::success("account-link invite code created", invite),
-            Err(err) => GrimoireResponse::failure("failed to create invite code", vec![err.into()]),
+            Err(error) => invite_failure(error, "failed to create invite code"),
         }
     }
 
@@ -799,19 +777,15 @@ impl UserService {
         active_only: bool,
         requesting_user: &User,
     ) -> GrimoireResponse<Vec<InviteCode>> {
-        // Only admins can list invite codes
-        if !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        match self.repository.list_invite_codes(active_only).await {
+        match self
+            .repository
+            .list_invite_codes_as(&requesting_user.id, active_only)
+            .await
+        {
             Ok(codes) => {
                 GrimoireResponse::success(format!("Found {} invite code(s)", codes.len()), codes)
             }
-            Err(err) => GrimoireResponse::failure("Failed to list invite codes", vec![err.into()]),
+            Err(error) => invite_failure(error, "Failed to list invite codes"),
         }
     }
 
@@ -821,19 +795,13 @@ impl UserService {
         code: &str,
         requesting_user: &User,
     ) -> GrimoireResponse<()> {
-        // Only admins can deactivate invite codes
-        if !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        match self.repository.deactivate_invite_code(code).await {
-            Ok(_) => GrimoireResponse::success("Invite code deactivated successfully", ()),
-            Err(err) => {
-                GrimoireResponse::failure("Failed to deactivate invite code", vec![err.into()])
-            }
+        match self
+            .repository
+            .deactivate_invite_code_as(&requesting_user.id, code)
+            .await
+        {
+            Ok(()) => GrimoireResponse::success("Invite code deactivated successfully", ()),
+            Err(error) => invite_failure(error, "Failed to deactivate invite code"),
         }
     }
 
@@ -842,21 +810,15 @@ impl UserService {
         &self,
         requesting_user: &User,
     ) -> GrimoireResponse<u64> {
-        // Only admins can deactivate invite codes
-        if !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
-        }
-
-        match self.repository.deactivate_all_active_invites().await {
+        match self
+            .repository
+            .deactivate_all_unused_invites_as(&requesting_user.id)
+            .await
+        {
             Ok(count) => {
                 GrimoireResponse::success(format!("{} invite code(s) deactivated", count), count)
             }
-            Err(err) => {
-                GrimoireResponse::failure("Failed to deactivate invite codes", vec![err.into()])
-            }
+            Err(error) => invite_failure(error, "Failed to deactivate invite codes"),
         }
     }
 
@@ -867,37 +829,14 @@ impl UserService {
         role: UserRole,
         requesting_user: &User,
     ) -> GrimoireResponse<()> {
-        // Only admins can update invite codes
-        if !requesting_user.is_admin() {
-            return GrimoireResponse::failure(
-                "Insufficient permissions",
-                vec![AuthError::InsufficientPermissions.into()],
-            );
+        match self
+            .repository
+            .update_invite_role_as(&requesting_user.id, code, role)
+            .await
+        {
+            Ok(()) => GrimoireResponse::success("Invite code role updated successfully", ()),
+            Err(error) => invite_failure(error, "Failed to update invite code role"),
         }
-
-        // Cannot grant root role via invites
-        if role == UserRole::Root {
-            return GrimoireResponse::failure(
-                "Cannot create invite codes that grant root role",
-                vec![],
-            );
-        }
-
-        match self.repository.update_invite_role(code, &role).await {
-            Ok(_) => GrimoireResponse::success("Invite code role updated successfully", ()),
-            Err(err) => {
-                GrimoireResponse::failure("Failed to update invite code role", vec![err.into()])
-            }
-        }
-    }
-
-    /// validate username format and constraints
-    fn validate_username(&self, username: &str) -> AuthResult<()> {
-        haruspex::registration::validate_username(username).map_err(|error| {
-            AuthError::InvalidUsername {
-                reason: error.reason.to_string(),
-            }
-        })
     }
 
     // ========================================================================
@@ -1240,25 +1179,5 @@ mod tests {
     fn test_service_creation() {
         let _ = UserService::new();
         // Basic smoke test that service can be created
-    }
-
-    #[test]
-    fn test_username_validation() {
-        let service = UserService::new();
-
-        // Valid usernames
-        assert!(service.validate_username("user123").is_ok());
-        assert!(service.validate_username("test_user").is_ok());
-        assert!(service.validate_username("user-name").is_ok());
-
-        // Invalid usernames
-        assert!(service.validate_username("").is_err());
-        assert!(service.validate_username("a").is_err());
-        assert!(service.validate_username("_user").is_err());
-        assert!(service.validate_username("user_").is_err());
-        assert!(service.validate_username("-user").is_err());
-        assert!(service.validate_username("user-").is_err());
-        assert!(service.validate_username("user@name").is_err());
-        assert!(service.validate_username(&"a".repeat(51)).is_err());
     }
 }

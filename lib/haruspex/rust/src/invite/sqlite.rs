@@ -10,7 +10,7 @@ use crate::error::StoreError;
 use crate::identity::DeviceNode;
 
 pub struct SqliteInviteStore {
-    pool: SqlitePool,
+    pub(super) pool: SqlitePool,
 }
 
 impl SqliteInviteStore {
@@ -130,39 +130,8 @@ impl TryFrom<InviteRow> for InviteCode {
 #[async_trait]
 impl InviteStore for SqliteInviteStore {
     async fn create_invite(&self, invite: InviteCode) -> Result<InviteCode, StoreError> {
-        let id = invite.id.to_string();
-        let code_type = invite.code_type.as_str();
-        let grants_role = invite.grants_role.as_str();
-        let link_for_user_id = invite.link_for_user_id.map(|id| id.to_string());
-        let is_active = invite.is_active as i64;
-
-        let row: InviteRow = sqlx::query_as(
-            r#"
-            INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, link_expires_at, created_at, is_active, max_uses, use_count)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)
-            RETURNING id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-                      created_at, used_at, used_by, is_active, max_uses, use_count
-            "#,
-        )
-        .bind(&id)
-        .bind(&invite.code)
-        .bind(code_type)
-        .bind(grants_role)
-        .bind(&link_for_user_id)
-        .bind(invite.link_expires_at)
-        .bind(invite.created_at)
-        .bind(is_active)
-        .bind(invite.max_uses)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| match e {
-            sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
-                StoreError::Conflict(format!("invite code {} already exists", invite.code))
-            }
-            e => e.into(),
-        })?;
-
-        row.try_into()
+        let mut connection = self.pool.acquire().await?;
+        create_on(&mut connection, &invite).await
     }
 
     async fn find_by_code(&self, code: &str) -> Result<Option<InviteCode>, StoreError> {
@@ -279,6 +248,58 @@ impl InviteManagementStore for SqliteInviteStore {
         .await?;
         Ok(result.rows_affected() != 0)
     }
+}
+
+/// insert one invite on an existing connection or transaction.
+pub(crate) async fn create_on(
+    connection: &mut sqlx::SqliteConnection,
+    invite: &InviteCode,
+) -> Result<InviteCode, StoreError> {
+    let row: InviteRow = sqlx::query_as(
+        r#"
+        INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, link_expires_at, created_at, is_active, max_uses, use_count)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)
+        RETURNING id, code, code_type, grants_role, link_for_user_id, link_expires_at,
+                  created_at, used_at, used_by, is_active, max_uses, use_count
+        "#,
+    )
+    .bind(invite.id.to_string())
+    .bind(&invite.code)
+    .bind(invite.code_type.as_str())
+    .bind(invite.grants_role.as_str())
+    .bind(invite.link_for_user_id.map(|id| id.to_string()))
+    .bind(invite.link_expires_at)
+    .bind(invite.created_at)
+    .bind(invite.is_active as i64)
+    .bind(invite.max_uses)
+    .fetch_one(connection)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::Database(db_err) if db_err.is_unique_violation() => {
+            StoreError::Conflict(format!("invite code {} already exists", invite.code))
+        }
+        e => e.into(),
+    })?;
+
+    row.try_into()
+}
+
+/// find an invite by its code on an existing connection or transaction.
+pub(crate) async fn find_on(
+    connection: &mut sqlx::SqliteConnection,
+    code: &str,
+) -> Result<Option<InviteCode>, StoreError> {
+    let row: Option<InviteRow> = sqlx::query_as(
+        r#"
+        SELECT id, code, code_type, grants_role, link_for_user_id, link_expires_at,
+               created_at, used_at, used_by, is_active, max_uses, use_count
+        FROM invite_codez WHERE code = ?1
+        "#,
+    )
+    .bind(code)
+    .fetch_optional(connection)
+    .await?;
+    row.map(TryInto::try_into).transpose()
 }
 
 pub(crate) async fn redeem_on(

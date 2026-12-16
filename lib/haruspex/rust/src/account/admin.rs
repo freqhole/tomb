@@ -71,14 +71,70 @@ async fn username_in_use(
     .map_err(store)
 }
 
+/// create a regular account on an existing connection or transaction: the
+/// username rules and the no-root rule in one place, shared by trusted account
+/// creation and invite registration.
+pub(crate) async fn register_on(
+    connection: &mut SqliteConnection,
+    username: &str,
+    role: Role,
+    now: i64,
+) -> Result<Account, AccountManagementError> {
+    if role == Role::Root {
+        return Err(AccountManagementError::RootNotGrantable);
+    }
+    validate_username(username)?;
+    if username_in_use(connection, username, None).await? {
+        return Err(AccountManagementError::UsernameTaken);
+    }
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO identityz (id, username, created_at) VALUES (?1, ?2, ?3)")
+        .bind(id.to_string())
+        .bind(username)
+        .bind(now)
+        .execute(&mut *connection)
+        .await
+        .map_err(username_conflict)?;
+    sqlx::query(UPSERT_GRANT)
+        .bind(Uuid::new_v4().to_string())
+        .bind(id.to_string())
+        .bind(role.as_str())
+        .bind(ROOT_GRANTOR)
+        .bind(now)
+        .execute(&mut *connection)
+        .await
+        .map_err(store)?;
+    target_account(connection, id).await
+}
+
 #[async_trait]
 impl ManagedAccountStore for SqliteAccountStore {
+    async fn create_account(
+        &self,
+        username: &str,
+        role: Role,
+        now: i64,
+    ) -> Result<Account, AccountManagementError> {
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
+        let account = register_on(&mut tx, username, role, now).await?;
+        tx.commit().await.map_err(store)?;
+        Ok(account)
+    }
+
     async fn bootstrap_root(
         &self,
         username: &str,
         now: i64,
     ) -> Result<Account, AccountManagementError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(store)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
         if let Some(root) = first_root_on(&mut tx).await? {
             return if root.username == username {
                 Ok(root)
@@ -130,7 +186,11 @@ impl ManagedAccountStore for SqliteAccountStore {
         target: Uuid,
         role: Role,
     ) -> Result<Account, AccountManagementError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(store)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
         if role == Role::Root {
             return Err(AccountManagementError::RootNotGrantable);
@@ -159,7 +219,11 @@ impl ManagedAccountStore for SqliteAccountStore {
         username: &str,
     ) -> Result<Account, AccountManagementError> {
         validate_username(username)?;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(store)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
         active_actor(&mut tx, actor).await?;
         if username_in_use(&mut tx, username, Some(actor)).await? {
             return Err(AccountManagementError::UsernameTaken);
@@ -181,7 +245,11 @@ impl ManagedAccountStore for SqliteAccountStore {
         target: Uuid,
         now: i64,
     ) -> Result<Account, AccountManagementError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(store)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
         let acting = active_actor(&mut tx, actor).await?;
         if actor != target && acting.role < Role::Admin {
             return Err(AccountManagementError::NotAuthorized);
@@ -203,7 +271,11 @@ impl ManagedAccountStore for SqliteAccountStore {
         actor: Uuid,
         target: Uuid,
     ) -> Result<Account, AccountManagementError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(store)?;
+        let mut tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
         target_account(&mut tx, target).await?;
         sqlx::query("UPDATE identityz SET deleted_at = NULL WHERE id = ?1")
@@ -279,11 +351,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn trusted_account_creation_checks_the_username_and_never_makes_root() {
+        let (store, [_, _, member, _]) = setup().await;
+        let created = store
+            .create_account("dave", Role::Viewer, 10)
+            .await
+            .unwrap();
+        assert_eq!(
+            (created.username.as_str(), created.role),
+            ("dave", Role::Viewer)
+        );
+        assert!(matches!(
+            store.create_account("dave", Role::Member, 11).await,
+            Err(AccountManagementError::UsernameTaken)
+        ));
+        assert!(matches!(
+            store
+                .create_account(&member.username, Role::Member, 11)
+                .await,
+            Err(AccountManagementError::UsernameTaken)
+        ));
+        assert!(matches!(
+            store.create_account("x", Role::Member, 11).await,
+            Err(AccountManagementError::InvalidUsername(_))
+        ));
+        assert!(matches!(
+            store.create_account("rooty", Role::Root, 11).await,
+            Err(AccountManagementError::RootNotGrantable)
+        ));
+        assert!(store.find_by_username("rooty").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
     async fn bootstrap_root_is_idempotent_and_refuses_a_second_root() {
         let store = SqliteAccountStore::new(crate::sqlite::test_pool().await);
         let root = store.bootstrap_root("freqroot", 1).await.unwrap();
         assert_eq!(root.role, Role::Root);
-        assert_eq!(store.bootstrap_root("freqroot", 2).await.unwrap().id, root.id);
+        assert_eq!(
+            store.bootstrap_root("freqroot", 2).await.unwrap().id,
+            root.id
+        );
         assert!(matches!(
             store.bootstrap_root("someone-else", 3).await,
             Err(AccountManagementError::RootExists)
@@ -331,7 +438,9 @@ mod tests {
             .unwrap();
         assert_eq!(promoted.role, Role::Admin);
         assert!(matches!(
-            store.set_role_as(admin.id, Uuid::new_v4(), Role::Member).await,
+            store
+                .set_role_as(admin.id, Uuid::new_v4(), Role::Member)
+                .await,
             Err(AccountManagementError::NotFound)
         ));
         // the root role is never granted and a root account is never changed.
@@ -376,7 +485,11 @@ mod tests {
             Some(11)
         );
         assert_eq!(
-            store.restore_as(admin.id, viewer.id).await.unwrap().deleted_at,
+            store
+                .restore_as(admin.id, viewer.id)
+                .await
+                .unwrap()
+                .deleted_at,
             None
         );
         assert!(matches!(

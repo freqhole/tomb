@@ -127,9 +127,6 @@ pub(in crate::admin_dispatch) async fn update_role(
         Ok(r) => r,
         Err(e) => return bad_request(e),
     };
-    if role == UserRole::Root {
-        return bad_request("cannot assign root role".to_string());
-    }
     let admin = match fetch_caller_user(caller).await {
         Ok(u) => u,
         Err(r) => return r,
@@ -209,16 +206,6 @@ pub(in crate::admin_dispatch) async fn generate_account_link(
         Err(r) => return r,
     };
     let service = UserService::new();
-
-    // refuse for root accounts
-    let user_resp = service.get_user(&user_id).await;
-    match &user_resp.data {
-        Some(u) if u.role == UserRole::Root => {
-            return bad_request("cannot create account-link codes for root user".to_string());
-        }
-        None => return bad_request("user not found".to_string()),
-        _ => {}
-    }
 
     let create_req = CreateInviteCodeRequest {
         code_type: Some(InviteCodeType::AccountLink),

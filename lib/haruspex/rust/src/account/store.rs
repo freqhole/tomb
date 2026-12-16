@@ -142,6 +142,15 @@ pub trait ManagedAccountStore: AccountStore {
         username: &str,
         now: i64,
     ) -> Result<Account, AccountManagementError>;
+    /// create a regular account with no actor, for trusted flows (setup, an
+    /// approved knock, the cli). the username must be valid and unused and the
+    /// root role cannot be given.
+    async fn create_account(
+        &self,
+        username: &str,
+        role: Role,
+        now: i64,
+    ) -> Result<Account, AccountManagementError>;
     /// admins only.
     async fn list_as(
         &self,
