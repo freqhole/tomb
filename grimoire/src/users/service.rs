@@ -8,10 +8,7 @@ use crate::response::Respond;
 use crate::users::models::*;
 use crate::users::repository::UserRepository;
 use crate::wordlist::generate_codes;
-use haruspex::account::AccountManagementError;
-use haruspex::error::StoreError;
 use haruspex::invite::code::CodeStyle;
-use haruspex::invite::InviteManagementError;
 
 /// the account a public invite code produced or linked
 pub struct RedeemedInvite {
@@ -156,76 +153,10 @@ impl UserService {
         }
     }
 
-    /// Update user account
-    pub async fn update_user(
-        &self,
-        user_id: &str,
-        request: &UpdateUserRequest,
-        requesting_user: &User,
-    ) -> GrimoireResponse<User> {
-        match request.role {
-            Some(role) => {
-                self.repository
-                    .set_role_as(&requesting_user.id, user_id, role)
-                    .await
-            }
-            None => self.repository.find_user_by_id(user_id).await.map_or_else(
-                |error| {
-                    Err(AccountManagementError::Store(StoreError::Conflict(
-                        error.to_string(),
-                    )))
-                },
-                |user| user.ok_or(AccountManagementError::NotFound),
-            ),
-        }
-        .respond("User updated successfully")
-    }
-
-    /// Delete user account (soft delete)
-    pub async fn delete_user(&self, user_id: &str, requesting_user: &User) -> GrimoireResponse<()> {
-        self.repository
-            .delete_user_as(&requesting_user.id, user_id)
-            .await
-            .respond("User deleted successfully")
-    }
-
-    /// Restore a soft-deleted user. only admins may call this.
-    /// restoring the identity makes its active devices usable again.
-    pub async fn restore_user(
-        &self,
-        user_id: &str,
-        requesting_user: &User,
-    ) -> GrimoireResponse<User> {
-        self.repository
-            .restore_user_as(&requesting_user.id, user_id)
-            .await
-            .respond("User restored")
-    }
-
     /// remove everything grimoire holds about an account, then the account:
     /// the erase step of a hard delete whose checks already passed.
     pub async fn erase_user(&self, user_id: &str) -> Result<(), AuthError> {
         self.repository.hard_delete_user(user_id).await
-    }
-
-    /// permanently delete a user account ("delete forever"). admin only,
-    /// never oneself and never a root account.
-    pub async fn hard_delete_user(
-        &self,
-        user_id: &str,
-        requesting_user: &User,
-    ) -> GrimoireResponse<()> {
-        if let Err(error) = self
-            .repository
-            .check_hard_delete_as(&requesting_user.id, user_id)
-            .await
-        {
-            return Err::<(), _>(error).respond("");
-        }
-        match self.repository.hard_delete_user(user_id).await {
-            Ok(_) => GrimoireResponse::success("user permanently deleted", ()),
-            Err(err) => GrimoireResponse::failure("failed to hard-delete user", vec![err.into()]),
-        }
     }
 
     /// Generate and set a secure API key for a user
@@ -367,21 +298,6 @@ impl UserService {
     }
 
     /// list the caller's own active account-link invite codes
-    pub async fn list_own_invite_codes(&self, user_id: &str) -> GrimoireResponse<Vec<InviteCode>> {
-        self.repository
-            .list_own_invite_codes(user_id)
-            .await
-            .respond("ok")
-    }
-
-    /// revoke one of the caller's own account-link invite codes
-    pub async fn revoke_own_invite_code(&self, code: &str, user_id: &str) -> GrimoireResponse<()> {
-        self.repository
-            .deactivate_own_invite_code(code, user_id)
-            .await
-            .respond("invite code revoked")
-    }
-
     /// Check an invite code and return its data if valid (public version)
     ///
     /// This allows callers to inspect the invite code type before registration.
@@ -393,94 +309,9 @@ impl UserService {
             .respond("Invite code is valid")
     }
 
-    /// Mark an invite code as used by a specific user
-    ///
-    /// used when redeeming codes outside the normal user registration flow;
-    /// an account-link code is redeemed for the user it links.
-    pub async fn mark_invite_used(&self, code: &str, used_by_id: &str) -> GrimoireResponse<()> {
-        let redeemed = match self.repository.check_invite(code).await {
-            Ok(invite) if invite.is_account_link_code() => self
-                .repository
-                .redeem_link(code, used_by_id, None)
-                .await
-                .map(|_| ()),
-            Ok(_) | Err(InviteManagementError::Unavailable(_)) => {
-                self.repository.use_invite_code(code, used_by_id).await
-            }
-            Err(error) => Err(error),
-        };
-        redeemed.respond("invite code marked as used")
-    }
-
-    /// redeem an account-link code. callers must authenticate any supplied peer.
-    pub async fn redeem_account_link(
-        &self,
-        code: &str,
-        user_id: &str,
-        node_id: Option<&str>,
-    ) -> GrimoireResponse<User> {
-        self.repository
-            .redeem_link(code, user_id, node_id)
-            .await
-            .respond("account linked successfully")
-    }
-
-    /// Create an account-link invite code for a user (internal use only)
-    ///
-    /// This bypasses the normal admin authorization check and is meant for
-    /// tauri setup flow where we need to create an invite code for the first
-    /// admin user to authenticate the main window.
-    ///
-    /// WARNING: Only use this for trusted internal flows like tauri setup.
-    pub async fn create_account_link_code_internal(
-        &self,
-        user_id: &str,
-    ) -> GrimoireResponse<InviteCode> {
-        let code = match generate_codes(CodeStyle::Words(3), 1) {
-            GrimoireResponse {
-                data: Some(mut codes),
-                ..
-            } if !codes.is_empty() => codes.remove(0),
-            failed => {
-                return GrimoireResponse::failure("failed to generate invite code", failed.errors)
-            }
-        };
-        self.repository
-            .create_link_for_setup(user_id, &code)
-            .await
-            .respond("account-link invite code created")
-    }
-
-    /// Deactivate an invite code
-    pub async fn deactivate_invite_code(
-        &self,
-        code: &str,
-        requesting_user: &User,
-    ) -> GrimoireResponse<()> {
-        self.repository
-            .deactivate_invite_code_as(&requesting_user.id, code)
-            .await
-            .respond("Invite code deactivated successfully")
-    }
-
     // ========================================================================
     // Federation / P2P methods
     // ========================================================================
-
-    /// Find a user by their haruspex (Supabase) user ID
-    pub async fn get_user_by_haruspex_id(&self, haruspex_user_id: &str) -> GrimoireResponse<User> {
-        match self
-            .repository
-            .find_user_by_haruspex_id(haruspex_user_id)
-            .await
-        {
-            Ok(Some(user)) => GrimoireResponse::success("User found", user),
-            Ok(None) => {
-                GrimoireResponse::failure("User not found", vec![AuthError::UserNotFound.into()])
-            }
-            Err(err) => GrimoireResponse::failure("Failed to find user", vec![err.into()]),
-        }
-    }
 
     /// Find a user by their iroh peer node_id
     pub async fn get_user_by_node_id(&self, node_id: &str) -> GrimoireResponse<User> {
@@ -627,19 +458,6 @@ impl UserService {
             .respond("Peer node upserted")
     }
 
-    /// Get peer nodes for a user. when `include_deleted` is true, soft-
-    /// deleted peer rows are included alongside active ones.
-    pub async fn get_user_peer_nodes(
-        &self,
-        user_id: &str,
-        include_deleted: bool,
-    ) -> GrimoireResponse<Vec<UserPeerNode>> {
-        self.repository
-            .get_user_peer_nodes(user_id, include_deleted)
-            .await
-            .respond("Peer nodes retrieved")
-    }
-
     /// Soft-delete a peer node (sets `deleted_at`). the row stays in the
     /// table so its node_id is reserved; future handshakes from this
     /// node_id will land in the knock queue and surface as "from deleted
@@ -649,35 +467,6 @@ impl UserService {
             .remove_peer_node(user_id, node_id)
             .await
             .respond("Peer node removed")
-    }
-
-    /// Restore a soft-deleted peer node.
-    pub async fn restore_peer_node(&self, user_id: &str, node_id: &str) -> GrimoireResponse<()> {
-        self.repository
-            .restore_peer_node(user_id, node_id)
-            .await
-            .respond("Peer node restored")
-    }
-
-    /// Permanently delete a peer node row (hard DELETE). reserved for
-    /// cli cleanup tooling.
-    pub async fn hard_delete_peer_node(
-        &self,
-        user_id: &str,
-        node_id: &str,
-    ) -> GrimoireResponse<()> {
-        self.repository
-            .hard_delete_peer_node(user_id, node_id)
-            .await
-            .respond("Peer node hard-deleted")
-    }
-
-    /// Update last_seen_at for a peer node (called on P2P connection)
-    pub async fn touch_peer_node(&self, node_id: &str) -> GrimoireResponse<()> {
-        self.repository
-            .touch_peer_node(node_id)
-            .await
-            .respond("Peer node touched")
     }
 
     /// Check if any peer nodes exist

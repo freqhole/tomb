@@ -1,8 +1,15 @@
 use grimoire::admin_dispatch;
+use grimoire::offal::auth::users as profile;
 use grimoire::offal::Caller;
+use grimoire::response::GrimoireResponse;
 use grimoire::users::{CreateUserRequest, UserRole, UserService};
 use haruspex::identity::{DeviceManagementStore, IdentityStore};
-use serde_json::json;
+use serde_json::{json, Value};
+
+/// run one admin command as `caller`.
+async fn run(caller: &Caller, command: &str, args: Value) -> GrimoireResponse<Value> {
+    admin_dispatch::handle(command, args, caller).await
+}
 
 // debug-build futures in this scenario are large, and the default 2 MiB test
 // thread stack is marginal for them. run on a thread with room to spare.
@@ -73,12 +80,17 @@ level = "warn"
         .iter()
         .any(|error| error.error_type == "username_taken"));
     assert!(service.get_user_by_node_id(&first).await.data.is_none());
-    assert!(service
-        .get_user_peer_nodes(&alice.id, false)
-        .await
-        .data
-        .unwrap()
-        .is_empty());
+    assert!(run(
+        &caller,
+        "peers_list_for_user",
+        json!({ "user_id": alice.id })
+    )
+    .await
+    .data
+    .unwrap()
+    .as_array()
+    .unwrap()
+    .is_empty());
 
     for (command, args) in [
         (
@@ -126,7 +138,15 @@ level = "warn"
         service.get_user_by_node_id(&first).await.data.unwrap().role,
         UserRole::Viewer
     );
-    assert!(service.remove_peer_node(&id, &first).await.success);
+    assert!(
+        run(
+            &caller,
+            "peers_remove",
+            json!({ "user_id": id, "node_id": first })
+        )
+        .await
+        .success
+    );
     let removed = admin_dispatch::handle(
         "peers_allow",
         json!({ "node_id": first, "username": "unusedname" }),
@@ -156,21 +176,23 @@ level = "warn"
         alice.id
     );
 
-    assert!(service.remove_peer_node(&root.id, &second).await.success);
-    assert!(
-        service
-            .hard_delete_peer_node(&root.id, &second)
-            .await
-            .success
-    );
+    let peer = |command: &'static str, user: &str| {
+        run(
+            &caller,
+            command,
+            json!({ "user_id": user, "node_id": second }),
+        )
+    };
+    assert!(peer("peers_remove", &root.id).await.success);
+    assert!(peer("users_hard_delete_peer_node", &root.id).await.success);
     assert_eq!(
         service.get_user_by_node_id(&second).await.data.unwrap().id,
         alice.id
     );
-    assert!(service.remove_peer_node(&alice.id, &second).await.success);
-    assert!(service.restore_peer_node(&root.id, &second).await.success);
+    assert!(peer("peers_remove", &alice.id).await.success);
+    assert!(peer("peers_restore", &root.id).await.success);
     assert!(service.get_user_by_node_id(&second).await.data.is_none());
-    assert!(service.restore_peer_node(&alice.id, &second).await.success);
+    assert!(peer("peers_restore", &alice.id).await.success);
     assert_eq!(
         service.get_user_by_node_id(&second).await.data.unwrap().id,
         alice.id
@@ -187,44 +209,36 @@ level = "warn"
         },
     );
     assert!(initialized.success, "{:?}", initialized.errors);
-    let invite = service
-        .create_account_link_code_internal(&alice.id)
-        .await
-        .data
-        .unwrap();
-    assert_eq!(
-        service
-            .list_own_invite_codes(&alice.id)
-            .await
-            .data
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(
-        !service
-            .revoke_own_invite_code(&invite.code, &root.id)
-            .await
-            .success
-    );
-    assert!(
-        service
-            .revoke_own_invite_code(&invite.code, &alice.id)
-            .await
-            .success
-    );
-    assert!(
-        !service
-            .revoke_own_invite_code(&invite.code, &alice.id)
-            .await
-            .success
-    );
-    assert!(service
-        .list_own_invite_codes(&alice.id)
-        .await
-        .data
-        .unwrap()
-        .is_empty());
+    let alice_caller = Caller::new(&alice.id, &alice.username, alice.role);
+    let root_caller = Caller::new(&root.id, &root.username, root.role);
+    let link = run(
+        &caller,
+        "users_generate_account_link",
+        json!({ "user_id": alice.id }),
+    )
+    .await;
+    let code = link.data.unwrap()["code"].as_str().unwrap().to_string();
+    let own_invites = |who: &Caller| {
+        let who = who.clone();
+        async move {
+            let listed = profile::list_own_invites(&who, json!(null)).await;
+            listed.data.unwrap().as_array().unwrap().len()
+        }
+    };
+    assert_eq!(own_invites(&alice_caller).await, 1);
+    let revoke = |who: &Caller| {
+        let who = who.clone();
+        let code = code.clone();
+        async move {
+            profile::revoke_own_invite(&who, json!({ "code": code }))
+                .await
+                .success
+        }
+    };
+    assert!(!revoke(&root_caller).await);
+    assert!(revoke(&alice_caller).await);
+    assert!(!revoke(&alice_caller).await);
+    assert_eq!(own_invites(&alice_caller).await, 0);
 
     let pool = haruspex::sqlite::open(temp.path()).await.unwrap();
     let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
@@ -282,9 +296,13 @@ level = "warn"
     );
     // box account lifecycle futures to keep this large test within the default thread stack.
     assert!(
-        Box::pin(service.restore_user(&alice.id, &root))
-            .await
-            .success
+        Box::pin(run(
+            &caller,
+            "users_restore",
+            json!({ "user_id": alice.id })
+        ))
+        .await
+        .success
     );
     assert_eq!(
         identities.get_identity(device.identity_id).await.unwrap(),
@@ -309,16 +327,19 @@ level = "warn"
         .await
         .unwrap();
     assert!(
-        Box::pin(service.delete_user(&alice.id, &root))
+        Box::pin(run(&caller, "users_delete", json!({ "user_id": alice.id })))
             .await
             .success
     );
-    let deleted_nodes = service
-        .get_user_peer_nodes(&alice.id, true)
-        .await
-        .data
-        .unwrap();
-    assert_eq!(deleted_nodes.len(), 2);
+    let deleted_nodes = run(
+        &caller,
+        "peers_list_for_user",
+        json!({ "user_id": alice.id, "include_deleted": true }),
+    )
+    .await
+    .data
+    .unwrap();
+    assert_eq!(deleted_nodes.as_array().unwrap().len(), 2);
     assert_eq!(
         identities
             .get_identity(device.identity_id)
@@ -375,7 +396,7 @@ level = "warn"
         .unwrap()
         .deleted_at;
     assert!(
-        Box::pin(service.delete_user(&alice.id, &root))
+        Box::pin(run(&caller, "users_delete", json!({ "user_id": alice.id })))
             .await
             .success
     );
@@ -389,9 +410,13 @@ level = "warn"
         deleted_at
     );
     assert!(
-        Box::pin(service.restore_user(&alice.id, &root))
-            .await
-            .success
+        Box::pin(run(
+            &caller,
+            "users_restore",
+            json!({ "user_id": alice.id })
+        ))
+        .await
+        .success
     );
     assert_eq!(
         service.get_user_by_node_id(&second).await.data.unwrap().id,

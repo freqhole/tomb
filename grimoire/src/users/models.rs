@@ -273,53 +273,20 @@ pub enum AuthError {
     #[error("User already exists: {username}")]
     UserAlreadyExists { username: String },
 
-    #[error("Invalid invite code")]
-    InvalidInviteCode,
-
-    #[error("account-link conflict: {reason}")]
-    AccountLinkConflict { reason: String },
-
-    #[error("Invalid invite code format: {0}")]
-    InvalidInviteCodeFormat(String),
-
-    #[error("Invite code not found: {code}")]
-    InviteCodeNotFound { code: String },
-
-    #[error("Invite code already used")]
-    InviteCodeAlreadyUsed,
-
-    #[error("Invite code has expired")]
-    InviteCodeExpired,
-
     #[error("Invalid rating: {rating} (must be between {min} and {max})")]
     InvalidRating { rating: i32, min: i32, max: i32 },
 
     #[error("Authentication required")]
     AuthenticationRequired,
 
-    #[error("Insufficient permissions")]
-    InsufficientPermissions,
-
-    #[error("Admin access required")]
-    AdminRequired,
-
     #[error("Invalid API key")]
     InvalidApiKey,
-
-    #[error("Invalid username: {reason}")]
-    InvalidUsername { reason: String },
-
-    #[error("WebAuthn error: {0}")]
-    WebAuthn(String),
 
     #[error("Database error: {0}")]
     Database(String),
 
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
-
-    #[error("Configuration error: {0}")]
-    Config(String),
 }
 
 impl From<sqlx::Error> for AuthError {
@@ -346,22 +313,11 @@ impl From<AuthError> for ErrorDetail {
             AuthError::UserNotFound => "user_not_found",
             AuthError::UserNotFoundByUsername { .. } => "user_not_found",
             AuthError::UserAlreadyExists { .. } => "user_already_exists",
-            AuthError::InvalidInviteCode => "invalid_invite_code",
-            AuthError::AccountLinkConflict { .. } => "account_link_conflict",
-            AuthError::InvalidInviteCodeFormat(_) => "invalid_invite_code_format",
-            AuthError::InviteCodeNotFound { .. } => "invite_code_not_found",
-            AuthError::InviteCodeAlreadyUsed => "invite_code_already_used",
-            AuthError::InviteCodeExpired => "invite_code_expired",
             AuthError::InvalidRating { .. } => "invalid_rating",
             AuthError::AuthenticationRequired => "authentication_required",
-            AuthError::InsufficientPermissions => "insufficient_permissions",
-            AuthError::AdminRequired => "admin_required",
             AuthError::InvalidApiKey => "invalid_api_key",
-            AuthError::InvalidUsername { .. } => "invalid_username",
-            AuthError::WebAuthn(_) => "webauthn_error",
             AuthError::Database(_) => "database_error",
             AuthError::Serialization(_) => "serialization_error",
-            AuthError::Config(_) => "config_error",
         };
 
         let title = error_type

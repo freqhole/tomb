@@ -5,11 +5,20 @@ use grimoire::federation::transport::{
     EVENTS_ALPN,
 };
 use grimoire::jobs::job_events::CloseReason;
-use grimoire::users::{CreateUserRequest, UpdateUserRequest, UserRole, UserService};
+use grimoire::offal::Caller;
+use grimoire::response::GrimoireResponse;
+use grimoire::users::{CreateUserRequest, User, UserRole, UserService};
 use iroh::endpoint::{presets, Connection, RecvStream, SendStream};
 use iroh::protocol::Router;
 use iroh::{Endpoint, RelayMode};
+use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
+
+/// run one admin command as `user`.
+async fn run(user: &User, command: &str, args: Value) -> GrimoireResponse<Value> {
+    let caller = Caller::new(&user.id, &user.username, user.role);
+    grimoire::admin_dispatch::handle(command, args, &caller).await
+}
 
 async fn request(conn: &Connection, id: u64) -> AdminMessage {
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
@@ -197,7 +206,11 @@ enabled = true
     })
     .unwrap();
     pending_send.write_all(&pending).await.unwrap();
-    assert!(service.delete_user(&admin.id, &root).await.success);
+    assert!(
+        run(&root, "users_delete", json!({ "user_id": admin.id }))
+            .await
+            .success
+    );
     pending_send.finish().unwrap();
     let bytes = tokio::time::timeout(
         Duration::from_secs(10),
@@ -225,7 +238,11 @@ enabled = true
         }
     ));
 
-    assert!(service.restore_user(&admin.id, &root).await.success);
+    assert!(
+        run(&root, "users_restore", json!({ "user_id": admin.id }))
+            .await
+            .success
+    );
     assert_response(request(&conn, 4).await, 4, true);
     let (_events_send, mut events, initial) = subscribe(&events_conn, 12).await;
     assert!(matches!(
@@ -233,16 +250,13 @@ enabled = true
         EventsServerMsg::LibraryAvailability { id: 12, .. }
     ));
     assert!(
-        service
-            .update_user(
-                &admin.id,
-                &UpdateUserRequest {
-                    role: Some(UserRole::Viewer),
-                },
-                &root,
-            )
-            .await
-            .success
+        run(
+            &root,
+            "users_update_role",
+            json!({ "user_id": admin.id, "role": "viewer" })
+        )
+        .await
+        .success
     );
     assert_response(request(&conn, 5).await, 5, false);
     change_availability(&legacy_pool, "offline").await;
@@ -254,16 +268,13 @@ enabled = true
         }
     ));
     assert!(
-        service
-            .update_user(
-                &admin.id,
-                &UpdateUserRequest {
-                    role: Some(UserRole::Admin),
-                },
-                &root,
-            )
-            .await
-            .success
+        run(
+            &root,
+            "users_update_role",
+            json!({ "user_id": admin.id, "role": "admin" })
+        )
+        .await
+        .success
     );
     assert_response(request(&conn, 6).await, 6, true);
     let (_events_send, mut events, initial) = subscribe(&events_conn, 13).await;
@@ -271,7 +282,15 @@ enabled = true
         initial,
         EventsServerMsg::LibraryAvailability { id: 13, .. }
     ));
-    assert!(service.remove_peer_node(&admin.id, &node_id).await.success);
+    assert!(
+        run(
+            &root,
+            "peers_remove",
+            json!({ "user_id": admin.id, "node_id": node_id })
+        )
+        .await
+        .success
+    );
     assert_response(request(&conn, 7).await, 7, false);
     change_availability(&legacy_pool, "online").await;
     assert!(matches!(

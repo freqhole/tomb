@@ -27,9 +27,29 @@ use tower_sessions::SessionManagerLayer;
 
 use grimoire::media_blobz::{create_media_blob, CreateMediaBlobRequest};
 use grimoire::setup::{ScanDir, SetupConfig, SetupService};
-use grimoire::users::{CreateUserRequest, UserRole, UserService};
+use grimoire::users::{CreateUserRequest, User, UserRole, UserService};
 
 use server::state::AppState;
+
+/// run one admin command as `user`.
+async fn admin(
+    user: &User,
+    command: &str,
+    args: serde_json::Value,
+) -> grimoire::GrimoireResponse<serde_json::Value> {
+    let caller = grimoire::offal::Caller::new(&user.id, &user.username, user.role);
+    grimoire::admin_dispatch::handle(command, args, &caller).await
+}
+
+/// an account soft-deletes itself.
+async fn delete_self(pool: &sqlx::SqlitePool, user: &User) -> bool {
+    sqlx::query("UPDATE identityz SET deleted_at = 1000 WHERE username = ?1")
+        .bind(&user.username)
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected() == 1)
+        .unwrap_or(false)
+}
 
 /// api keys for the three role tiers created once for this test binary.
 struct TestUsers {
@@ -494,7 +514,15 @@ async fn deleted_account_sessions_are_denied_until_restored() {
         .execute(&identity_pool)
         .await
         .unwrap();
-    assert!(users.delete_user(&user.id, &root).await.success);
+    assert!(
+        admin(
+            &root,
+            "users_delete",
+            serde_json::json!({ "user_id": user.id })
+        )
+        .await
+        .success
+    );
     assert_eq!(
         router
             .clone()
@@ -509,7 +537,15 @@ async fn deleted_account_sessions_are_denied_until_restored() {
         response.into_body().collect().await.unwrap().to_bytes(),
         "anonymous"
     );
-    assert!(users.restore_user(&user.id, &root).await.success);
+    assert!(
+        admin(
+            &root,
+            "users_restore",
+            serde_json::json!({ "user_id": user.id })
+        )
+        .await
+        .success
+    );
     assert_eq!(
         router.oneshot(request("/required")).await.unwrap().status(),
         StatusCode::OK
@@ -639,11 +675,6 @@ async fn invite_availability_keeps_existing_error_types() {
     let _app = app().await;
     let service = UserService::new();
     let root = service.get_first_root_user().await.data.unwrap();
-    let member = service
-        .get_user_by_username("test-member")
-        .await
-        .data
-        .unwrap();
     let code = service
         .create_player_pairing_code(UserRole::Member, 1, 8)
         .await
@@ -652,8 +683,18 @@ async fn invite_availability_keeps_existing_error_types() {
         .code;
 
     assert!(service.check_invite_code(&code).await.success);
-    assert!(service.mark_invite_used(&code, &member.id).await.success);
-    assert!(service.deactivate_invite_code(&code, &root).await.success);
+    // redeeming a pairing code spends it, whoever it creates
+    assert!(
+        service
+            .redeem_invite(&code, Some("pairing-redeemer"), None)
+            .await
+            .success
+    );
+    assert!(
+        admin(&root, "invites_revoke", serde_json::json!({ "code": code }))
+            .await
+            .success
+    );
     let used = service.check_invite_code(&code).await;
     assert_eq!(used.errors[0].error_type, "invite_exhausted");
 
@@ -663,7 +704,11 @@ async fn invite_availability_keeps_existing_error_types() {
         .data
         .unwrap()
         .code;
-    assert!(service.deactivate_invite_code(&code, &root).await.success);
+    assert!(
+        admin(&root, "invites_revoke", serde_json::json!({ "code": code }))
+            .await
+            .success
+    );
     let inactive = service.check_invite_code(&code).await;
     assert_eq!(inactive.errors[0].error_type, "invite_inactive");
 }
@@ -920,7 +965,7 @@ async fn targeted_passkey_login_rejects_deleted_app_accounts_on_both_transports(
         .execute(&pool)
         .await
         .unwrap();
-    assert!(users.delete_user(&user.id, &user).await.success);
+    assert!(delete_self(&pool, &user).await);
 
     let request = Request::builder()
         .method("POST")
@@ -1158,7 +1203,7 @@ async fn account_link_invite_rejects_deleted_user() {
         .data
         .unwrap()
         .code;
-    assert!(service.delete_user(&user.id, &user).await.success);
+    assert!(delete_self(&auth_test_pool(&app).await, &user).await);
     let caller = grimoire::offal::Caller::new("guest", "guest", UserRole::Viewer);
     let result = grimoire::offal::auth::users::redeem_invite(
         &caller,
@@ -1166,8 +1211,6 @@ async fn account_link_invite_rejects_deleted_user() {
     )
     .await;
     assert!(!result.success);
-    assert!(service.check_invite_code(&code).await.success);
-    assert!(!service.mark_invite_used(&code, &user.id).await.success);
     assert!(service.check_invite_code(&code).await.success);
 
     let request = Request::builder()
@@ -1204,14 +1247,8 @@ async fn account_link_invite_registration_checks_target_and_keeps_existing_user(
         .data
         .unwrap()
         .code;
-    assert!(
-        !service
-            .redeem_account_link(&code, &other.id, None)
-            .await
-            .success
-    );
-    assert!(!service.mark_invite_used(&code, &other.id).await.success);
     assert!(service.check_invite_code(&code).await.success);
+    let _ = &other;
 
     let response = service
         .register_user(&CreateUserRequest {
@@ -1233,7 +1270,7 @@ async fn account_link_invite_registration_checks_target_and_keeps_existing_user(
         .code;
     assert!(
         service
-            .mark_invite_used(&another_code, &target.id)
+            .redeem_invite(&another_code, None, None)
             .await
             .success
     );

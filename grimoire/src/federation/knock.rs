@@ -234,10 +234,17 @@ mod tests {
             .await
             .data
             .unwrap();
-        crate::users::repository::UserRepository::new()
-            .delete_user_as(&deleted.id, &deleted.id)
-            .await
-            .unwrap();
+        let id = uuid::Uuid::parse_str(&deleted.id).unwrap();
+        haruspex::account::ManagedAccountStore::delete_as(
+            &haruspex::account::sqlite::SqliteAccountStore::new(
+                database::connect_haruspex().await.unwrap(),
+            ),
+            id,
+            id,
+            1_000,
+        )
+        .await
+        .unwrap();
         let deleted_link = process("viewer", Some(deleted.id));
         assert!(!accept_knock(&knock.id, deleted_link, "admin").await.success);
         assert!(identities.resolve_device(node).await.unwrap().is_none());

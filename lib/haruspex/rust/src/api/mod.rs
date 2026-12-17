@@ -6,6 +6,7 @@
 //! [`ApiResponse`] back.
 
 mod caller;
+pub mod guard;
 mod helpers;
 pub mod invites;
 pub mod knocks;

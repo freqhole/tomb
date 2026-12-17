@@ -69,7 +69,13 @@ level = "warn"
             .unwrap();
     }
 
-    let result = service.hard_delete_user(&user.id, &root).await;
+    let caller = grimoire::offal::Caller::new(&root.id, &root.username, root.role);
+    let result = grimoire::admin_dispatch::handle(
+        "users_hard_delete",
+        serde_json::json!({ "user_id": user.id }),
+        &caller,
+    )
+    .await;
     assert!(result.success, "{:?}", result.errors);
     // the account foreign keys are gone, so the delete itself must remove
     // the user's rows and leave everyone else's alone
