@@ -55,9 +55,14 @@ jobs:
           # draft release that release.yml already built during the PR.
           # version also syncs the public Pi installer and git-derived page dates;
           # the action commits these alongside the version bumps on the PR branch.
-          version: npm run version
-          publish: npm run release:publish
-          commit: "chore: version packages"
-          title: "chore: version packages"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          version-script: npm run version
+          publish-script: npm run release:publish
+          commit-message: "chore: version packages"
+          pr-title: "chore: version packages"
+          push-with-git-cli: true
+          # the publish script manages the release and tag itself.
+          create-github-releases: false
+          push-git-tags: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
