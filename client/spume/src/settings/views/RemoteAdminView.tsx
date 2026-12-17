@@ -18,13 +18,14 @@ import { whoamiForRemote } from "../../app/services/remotes/authService";
 import { adminClientFor } from "../../app/api/adminClient";
 import { isCharnelMode } from "../../app/services/charnel";
 import { isP2PRemote, type Remote } from "../../app/services/storage/schemas/remote";
+import { AdminClient, AdminCommandError } from "@freqhole/api-client";
+import { createBusyActions } from "@freqhole/haruspex/solid";
 import {
-  AdminClient,
-  AdminCommandError,
+  adminUserOps,
   type AdminUserSummary,
   type AdminInviteInfo,
   type AdminPeerSummary,
-} from "@freqhole/api-client";
+} from "@freqhole/haruspex/admin";
 import { toast } from "../../components/feedback/Toast";
 import { CopyButton } from "../../components/buttons/CopyButton";
 import { DEFAULT_SHARE_WEB_HOST } from "../../utils/permalink";
@@ -229,22 +230,15 @@ function adminErrMessage(e: unknown): string {
 function UsersSection(props: { client: AdminClient; remote: Remote }) {
   const [includeDeleted, setIncludeDeleted] = createSignal(false);
   const [refreshTick, setRefreshTick] = createSignal(0);
+  const ops = adminUserOps(props.client);
 
   const [data, { refetch }] = createResource(
     () => ({ deleted: includeDeleted(), tick: refreshTick() }),
     async ({ deleted }) => {
       try {
         const [users, peers] = await Promise.all([
-          props.client.dispatchOrThrow("users_list", {
-            include_deleted: deleted,
-            limit: null,
-            offset: null,
-            username: null,
-            role: null,
-          }),
-          props.client.dispatchOrThrow("peers_list_all", {
-            include_deleted: deleted,
-          }),
+          ops.listUsers({ includeDeleted: deleted }),
+          ops.listPeers({ includeDeleted: deleted }),
         ]);
         const peersByUser = new Map<string, AdminPeerSummary[]>();
         for (const p of peers) {
@@ -265,116 +259,103 @@ function UsersSection(props: { client: AdminClient; remote: Remote }) {
 
   const refresh = () => setRefreshTick((n) => n + 1);
 
-  const [updating, setUpdating] = createSignal<string | null>(null);
-  const [deleting, setDeleting] = createSignal<string | null>(null);
-  const [hardDeleting, setHardDeleting] = createSignal<string | null>(null);
-  const [restoring, setRestoring] = createSignal<string | null>(null);
-  const [removingPeer, setRemovingPeer] = createSignal<string | null>(null);
-  const [restoringPeer, setRestoringPeer] = createSignal<string | null>(null);
+  const actions = createBusyActions<
+    "update" | "delete" | "hardDelete" | "restore" | "removePeer" | "restorePeer"
+  >({ onError: (label, e) => toast.error(`${label} failed: ${adminErrMessage(e)}`) });
+  const updating = () => actions.busy("update");
+  const deleting = () => actions.busy("delete");
+  const hardDeleting = () => actions.busy("hardDelete");
+  const restoring = () => actions.busy("restore");
+  const removingPeer = () => actions.busy("removePeer");
+  const restoringPeer = () => actions.busy("restorePeer");
   const [showAllowForm, setShowAllowForm] = createSignal(false);
 
   const handleRoleChange = async (user: AdminUserSummary, role: string) => {
     if (role === user.role) return;
-    setUpdating(user.id);
-    try {
-      await props.client.dispatchOrThrow("users_update_role", { user_id: user.id, role });
-      toast.success(`${user.username} is now ${role}`);
-      refresh();
-    } catch (e) {
-      toast.error(`update role failed: ${adminErrMessage(e)}`);
-    } finally {
-      setUpdating(null);
-    }
+    await actions.run(
+      "update",
+      user.id,
+      "update role",
+      () => ops.updateRole(user.id, role),
+      () => {
+        toast.success(`${user.username} is now ${role}`);
+        refresh();
+      }
+    );
   };
 
   const handleDelete = async (user: AdminUserSummary) => {
     if (!confirm(`delete user ${user.username}? this cannot be undone.`)) return;
-    setDeleting(user.id);
-    try {
-      await props.client.dispatchOrThrow("users_delete", { user_id: user.id });
-      toast.success(`${user.username} deleted`);
-      refresh();
-    } catch (e) {
-      toast.error(`delete failed: ${adminErrMessage(e)}`);
-    } finally {
-      setDeleting(null);
-    }
+    await actions.run(
+      "delete",
+      user.id,
+      "delete",
+      () => ops.deleteUser(user.id),
+      () => {
+        toast.success(`${user.username} deleted`);
+        refresh();
+      }
+    );
   };
 
   const handleRestore = async (user: AdminUserSummary) => {
-    setRestoring(user.id);
-    try {
-      await props.client.dispatchOrThrow("users_restore", { user_id: user.id });
-      toast.success(`${user.username} restored`);
-      refresh();
-    } catch (e) {
-      toast.error(`restore failed: ${adminErrMessage(e)}`);
-    } finally {
-      setRestoring(null);
-    }
+    await actions.run(
+      "restore",
+      user.id,
+      "restore",
+      () => ops.restoreUser(user.id),
+      () => {
+        toast.success(`${user.username} restored`);
+        refresh();
+      }
+    );
   };
 
   const handleHardDelete = async (user: AdminUserSummary) => {
-    if (
-      !confirm(
-        `permanently delete ${user.username} forever?\n\nthis removes the account and all FK references that don't cascade. this cannot be undone.`
-      )
-    )
-      return;
-    setHardDeleting(user.id);
-    try {
-      await props.client.dispatchOrThrow("users_hard_delete", {
-        user_id: user.id,
-      });
-      toast.success(`${user.username} permanently deleted`);
-      refresh();
-    } catch (e) {
-      toast.error(`hard delete failed: ${adminErrMessage(e)}`);
-    } finally {
-      setHardDeleting(null);
-    }
+    const warning = `permanently delete ${user.username} forever?\n\nthis removes the account and all FK references that don't cascade. this cannot be undone.`;
+    if (!confirm(warning)) return;
+    await actions.run(
+      "hardDelete",
+      user.id,
+      "hard delete",
+      () => ops.hardDeleteUser(user.id),
+      () => {
+        toast.success(`${user.username} permanently deleted`);
+        refresh();
+      }
+    );
   };
 
-  const generateLink = async (user: AdminUserSummary): Promise<string> => {
-    const resp = await props.client.dispatchOrThrow("users_generate_account_link", {
-      user_id: user.id,
-    });
-    return resp.code;
-  };
+  const generateLink = (user: AdminUserSummary): Promise<string> =>
+    ops.generateAccountLink(user.id);
+
+  const peerKey = (peer: AdminPeerSummary) => `${peer.user_id}:${peer.node_id}`;
 
   const handleRemovePeer = async (peer: AdminPeerSummary) => {
-    const key = `${peer.user_id}:${peer.node_id}`;
     if (!confirm(`remove peer ${truncateMiddle(peer.node_id, 16)} from ${peer.username}?`)) return;
-    setRemovingPeer(key);
-    try {
-      await props.client.dispatchOrThrow("peers_remove", {
-        user_id: peer.user_id,
-        node_id: peer.node_id,
-      });
-      toast.success("peer removed");
-      refresh();
-    } catch (e) {
-      toast.error(`remove failed: ${adminErrMessage(e)}`);
-    } finally {
-      setRemovingPeer(null);
-    }
+    await actions.run(
+      "removePeer",
+      peerKey(peer),
+      "remove",
+      () => ops.removePeer(peer.user_id, peer.node_id),
+      () => {
+        toast.success("peer removed");
+        refresh();
+      }
+    );
   };
 
   const handleRestorePeer = async (peer: AdminPeerSummary) => {
-    const key = `${peer.user_id}:${peer.node_id}`;
-    setRestoringPeer(key);
-    try {
-      await props.client.dispatchOrThrow("peers_restore", {
-        user_id: peer.user_id,
-        node_id: peer.node_id,
-      });
-      toast.success("peer restored");
-      refresh();
-    } catch (e) {
-      toast.error(`restore failed: ${adminErrMessage(e)}`);
-    } finally {
-      setRestoringPeer(null);
-    }
+    await actions.run(
+      "restorePeer",
+      peerKey(peer),
+      "restore",
+      () => ops.restorePeer(peer.user_id, peer.node_id),
+      () => {
+        toast.success("peer restored");
+        refresh();
+      }
+    );
   };
 
   return (
@@ -623,14 +604,14 @@ function AllowPeerForm(props: { client: AdminClient; remote: Remote; onAllowed: 
     const userId = sel?.isExisting ? (sel.id ?? null) : null;
     setAllowing(true);
     try {
-      const resp = await props.client.dispatchOrThrow("peers_allow", {
-        node_id: nid,
+      const resp = await adminUserOps(props.client).allowPeer({
+        nodeId: nid,
         role: chosenRole,
         username,
-        user_id: userId,
+        userId,
       });
       toast.success(
-        resp.created_user
+        resp.createdUser
           ? `created ${resp.username} and allowed peer`
           : `allowed peer for ${resp.username}`
       );
@@ -692,12 +673,13 @@ function AllowPeerForm(props: { client: AdminClient; remote: Remote; onAllowed: 
 // ------------------------------------------------------------------
 
 function InvitesSection(props: { client: AdminClient }) {
+  const ops = adminUserOps(props.client);
   const [activeOnly, setActiveOnly] = createSignal(true);
   const [invites, { refetch }] = createResource(
     () => ({ active: activeOnly() }),
     async ({ active }) => {
       try {
-        return await props.client.dispatchOrThrow("invites_list", { active_only: active });
+        return await ops.listInvites(active);
       } catch (e) {
         toast.error(`invites list failed: ${adminErrMessage(e)}`);
         return [] as AdminInviteInfo[];
@@ -709,50 +691,51 @@ function InvitesSection(props: { client: AdminClient }) {
   const [genWordCount, setGenWordCount] = createSignal(3);
   const [genRole, setGenRole] = createSignal<RoleOption>("viewer");
   const [genExpiresHours, setGenExpiresHours] = createSignal<number | null>(null);
-  const [generating, setGenerating] = createSignal(false);
   const [lastGenerated, setLastGenerated] = createSignal<string[]>([]);
 
-  const [revoking, setRevoking] = createSignal<string | null>(null);
-  const [updatingRole, setUpdatingRole] = createSignal<string | null>(null);
+  const actions = createBusyActions<"generate" | "revoke" | "updateRole">({
+    onError: (label, e) => toast.error(`${label} failed: ${adminErrMessage(e)}`),
+  });
+  const generating = () => actions.busy("generate") !== null;
+  const revoking = () => actions.busy("revoke");
+  const updatingRole = () => actions.busy("updateRole");
 
-  const handleGenerate = async () => {
-    setGenerating(true);
-    try {
-      const resp = await props.client.dispatchOrThrow("invites_generate", {
-        count: genCount(),
-        word_count: genWordCount(),
-        role: genRole(),
-        expires_hours: genExpiresHours(),
-      });
-      const codes = resp.codes.map((c) => c.code);
-      setLastGenerated(codes);
-      toast.success(`generated ${codes.length} invite${codes.length === 1 ? "" : "s"}`);
-      await refetch();
-    } catch (e) {
-      toast.error(`generate failed: ${adminErrMessage(e)}`);
-    } finally {
-      setGenerating(false);
-    }
-  };
+  const handleGenerate = () =>
+    actions.run(
+      "generate",
+      "all",
+      "generate",
+      () =>
+        ops.generateInvites({
+          count: genCount(),
+          wordCount: genWordCount(),
+          role: genRole(),
+          expiresHours: genExpiresHours(),
+        }),
+      async (codes) => {
+        setLastGenerated(codes);
+        toast.success(`generated ${codes.length} invite${codes.length === 1 ? "" : "s"}`);
+        await refetch();
+      }
+    );
 
-  const handleRevoke = async (invite: AdminInviteInfo) => {
-    setRevoking(invite.code);
-    try {
-      await props.client.dispatchOrThrow("invites_revoke", { code: invite.code });
-      toast.success(`revoked ${invite.code}`);
-      await refetch();
-    } catch (e) {
-      toast.error(`revoke failed: ${adminErrMessage(e)}`);
-    } finally {
-      setRevoking(null);
-    }
-  };
+  const handleRevoke = (invite: AdminInviteInfo) =>
+    actions.run(
+      "revoke",
+      invite.code,
+      "revoke",
+      () => ops.revokeInvite(invite.code),
+      async () => {
+        toast.success(`revoked ${invite.code}`);
+        await refetch();
+      }
+    );
 
   const handleRevokeAll = async () => {
     if (!confirm("revoke ALL active invites? this cannot be undone.")) return;
     try {
-      const resp = await props.client.dispatchOrThrow("invites_revoke_all", undefined);
-      toast.success(`revoked ${resp.revoked} invite${resp.revoked === 1 ? "" : "s"}`);
+      const revoked = await ops.revokeAllInvites();
+      toast.success(`revoked ${revoked} invite${revoked === 1 ? "" : "s"}`);
       await refetch();
     } catch (e) {
       toast.error(`revoke all failed: ${adminErrMessage(e)}`);
@@ -761,16 +744,16 @@ function InvitesSection(props: { client: AdminClient }) {
 
   const handleUpdateRole = async (invite: AdminInviteInfo, role: string) => {
     if (role === invite.grants_role) return;
-    setUpdatingRole(invite.code);
-    try {
-      await props.client.dispatchOrThrow("invites_update_role", { code: invite.code, role });
-      toast.success(`invite now grants ${role}`);
-      await refetch();
-    } catch (e) {
-      toast.error(`update role failed: ${adminErrMessage(e)}`);
-    } finally {
-      setUpdatingRole(null);
-    }
+    await actions.run(
+      "updateRole",
+      invite.code,
+      "update role",
+      () => ops.updateInviteRole(invite.code, role),
+      async () => {
+        toast.success(`invite now grants ${role}`);
+        await refetch();
+      }
+    );
   };
 
   return (
