@@ -36,3 +36,12 @@ export type {
   PendingRemoteStage,
   SavedRemote,
 } from "./add-peer/types.js";
+export {
+  createLinkDeviceFlow,
+  type LinkDeviceFlow,
+  type LinkDeviceFlowDeps,
+  type LinkDeviceFlowOptions,
+  type LinkDeviceMode,
+  type LinkDeviceStage,
+  type LinkDeviceState,
+} from "./link-device/runner.js";

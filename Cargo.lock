@@ -8939,6 +8939,7 @@ dependencies = [
  "clap",
  "futures-util",
  "grimoire",
+ "haruspex",
  "http 1.6.0",
  "http-body-util",
  "httpdate",

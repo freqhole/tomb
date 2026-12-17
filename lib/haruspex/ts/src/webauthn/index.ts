@@ -54,3 +54,10 @@ export {
   registerWithPasskey,
   whoami,
 } from "./ceremony.js";
+export {
+  createAuthFacade,
+  type AuthFacade,
+  type AuthFacadeDeps,
+  type AuthFacadeResult,
+  type AuthFacadeWhoami,
+} from "./auth-facade.js";

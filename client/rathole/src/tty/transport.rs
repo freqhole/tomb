@@ -2,12 +2,11 @@
 //!
 //! caller construction follows the same pattern
 //! [cli/src/plumbing/dispatch.rs](../../../../cli/src/plumbing/dispatch.rs)
-//! uses: `UserService::get_first_root_user()` for the bootstrap
-//! caller. m1 adds an admin-picker on top so the user can switch.
+//! uses the first root user for the bootstrap caller. m1 adds an
+//! admin-picker on top so the user can switch.
 
 use async_trait::async_trait;
 use grimoire::offal::Caller;
-use grimoire::users::UserService;
 use serde_json::Value as JsonValue;
 
 use crate::ratcore::app::{
@@ -24,8 +23,7 @@ impl LocalTransport {
     /// fails if no root user exists (the setup wizard will
     /// handle that case before we get here).
     pub async fn from_first_root() -> color_eyre::Result<Self> {
-        let service = UserService::new();
-        let resp = service.get_first_root_user().await;
+        let resp = grimoire::users::lookup::get_first_root_user().await;
         match resp.data {
             Some(user) => Ok(Self {
                 caller: Caller::new(&user.id, &user.username, user.role),

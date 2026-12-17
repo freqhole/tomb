@@ -590,8 +590,6 @@ pub struct CreateAdminResult {
 /// create admin user (call after run_setup_core)
 #[tauri::command]
 pub async fn create_admin_user(app: tauri::AppHandle, username: String) -> CreateAdminResult {
-    let service = grimoire::users::UserService::new();
-
     // create admin user
     let request = grimoire::users::CreateUserRequest {
         username: username.clone(),
@@ -599,7 +597,7 @@ pub async fn create_admin_user(app: tauri::AppHandle, username: String) -> Creat
         invite_code: None,
     };
 
-    let response = service.register_user(&request).await;
+    let response = grimoire::users::provision::register_user(&request).await;
 
     match response.data {
         Some(user) => {
@@ -693,8 +691,7 @@ async fn check_has_root_user() -> Result<bool, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    let service = grimoire::users::UserService::new();
-    let result = service.get_first_root_user().await;
+    let result = grimoire::users::lookup::get_first_root_user().await;
     Ok(result.is_success())
 }
 

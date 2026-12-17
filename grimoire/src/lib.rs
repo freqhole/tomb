@@ -90,9 +90,8 @@ pub use updates::{
 pub use users::models::AuthResult;
 pub use users::{
     AuthError, CreateInviteCodeRequest, CreateUserRequest, FavoriteTarget, FavoritesService,
-    InviteCode, RatingTarget, RatingsService, SetFavoriteRequest, SetRatingRequest,
-    UpdateUserRequest, User, UserFavorite, UserQueryParams, UserRating, UserRole, UserService,
-    UserSession,
+    InviteCode, RatingTarget, RatingsService, SetFavoriteRequest, SetRatingRequest, User,
+    UserFavorite, UserRating, UserRole,
 };
 pub use wordlist::{
     generate_word_code, initialize_wordlist, is_initialized, WordlistConfig,

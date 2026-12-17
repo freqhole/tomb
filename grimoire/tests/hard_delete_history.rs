@@ -1,4 +1,4 @@
-use grimoire::users::{CreateUserRequest, UserRole, UserService};
+use grimoire::users::{CreateUserRequest, UserRole};
 
 fn grimoire_sql(table: &str) -> sqlx::AssertSqlSafe<String> {
     sqlx::AssertSqlSafe(format!("SELECT user_id FROM {table}"))
@@ -27,17 +27,18 @@ level = "warn"
     grimoire::config::init_config(Some(config_path)).unwrap();
     grimoire::database::run_migrations().await.unwrap();
 
-    let service = UserService::new();
-    let root = service.bootstrap_root_user("freqroot").await.data.unwrap();
-    let user = service
-        .register_user(&CreateUserRequest {
-            username: "alice".into(),
-            role: Some(UserRole::Viewer),
-            invite_code: None,
-        })
+    let root = grimoire::users::provision::bootstrap_root_user("freqroot")
         .await
         .data
         .unwrap();
+    let user = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "alice".into(),
+        role: Some(UserRole::Viewer),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
     let options = sqlx::sqlite::SqliteConnectOptions::new()
         .filename(temp.path().join("grimoire.db"))
         .foreign_keys(true);

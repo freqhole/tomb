@@ -18,8 +18,12 @@ pub(crate) const ACCOUNT_GRANTED_BY: &str = haruspex::account::ROOT_GRANTOR;
 /// the least privileged role: a typo or a bad config never grants more access,
 /// and no setting can make new accounts root.
 pub fn role_from_setting(setting: &str) -> UserRole {
+    let highest_role = UserRole::ALL
+        .into_iter()
+        .max()
+        .expect("there is at least one role");
     match setting.trim().parse::<UserRole>() {
-        Ok(role) if role != UserRole::Root => role,
+        Ok(role) if !role.has_privilege(highest_role) => role,
         _ => UserRole::least_privileged(),
     }
 }

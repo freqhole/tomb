@@ -5,7 +5,7 @@
 //!
 //! deliberately consumer-agnostic: this module never touches an actual
 //! playback backend (libmpv, mpv, tauri events, ...) - it only knows how
-//! to authenticate/authorize a peer (via `crate::users::UserService`)
+//! to authenticate/authorize a peer (via `crate::users`)
 //! and frame the wire protocol. an authorized `PlayerCommand` is handed
 //! to whichever consumer owns the other end of `PairingDispatchTx`
 //! (rathole's own libmpv/mpv dispatch, or charnel's tauri-event dispatch),
@@ -313,9 +313,7 @@ async fn handle_stream(
     // anything else requires already being trusted - a live grimoire
     // query every time (matches `federation::resolver::is_known_peer`'s
     // own "fresh query every connection, no cache" precedent).
-    let user_resp = crate::users::UserService::new()
-        .get_user_by_peer_node_id(&peer_id)
-        .await;
+    let user_resp = crate::users::lookup::get_user_by_peer_node_id(&peer_id).await;
     debug!(
         target: "cenotaph",
         peer = %peer_id,
@@ -432,11 +430,10 @@ async fn handle_stream(
 /// pairing code rotated, etc.) got rejected as `username_taken` against
 /// its own prior registration.
 async fn resolve_pairing_user(
-    service: &crate::users::UserService,
     peer_id: &str,
     create_request: &crate::users::CreateUserRequest,
 ) -> Result<crate::users::User, PairResponseReason> {
-    let existing = service.get_user_by_peer_node_id(peer_id).await;
+    let existing = crate::users::lookup::get_user_by_peer_node_id(peer_id).await;
     if let Some(user) = existing.data.filter(|_| existing.success) {
         debug!(
             target: "cenotaph",
@@ -447,7 +444,7 @@ async fn resolve_pairing_user(
         );
         return Ok(user);
     }
-    let user_resp = service.register_user(create_request).await;
+    let user_resp = crate::users::provision::register_user(create_request).await;
     user_resp
         .data
         .filter(|_| user_resp.success)
@@ -478,10 +475,9 @@ async fn handle_pair_request(
         }
     };
 
-    let service = crate::users::UserService::new();
-    let code_resp = service.check_invite_code(&req.code).await;
+    let code_resp = crate::users::provision::check_invite_code(&req.code).await;
     let invite = match code_resp.data.filter(|_| code_resp.success) {
-        Some(invite) if invite.code_type == crate::users::InviteCodeType::Invite => invite,
+        Some(invite) if invite.code_type.as_str() == "invite" => invite,
         _ => {
             warn!(
                 target: "cenotaph",
@@ -503,7 +499,7 @@ async fn handle_pair_request(
         role: None, // let the invite code's grants_role apply
         invite_code: Some(req.code.clone()),
     };
-    let user = match resolve_pairing_user(&service, peer_id, &create_request).await {
+    let user = match resolve_pairing_user(peer_id, &create_request).await {
         Ok(user) => user,
         Err(reason) => {
             warn!(
@@ -517,7 +513,7 @@ async fn handle_pair_request(
         }
     };
 
-    let _ = service.add_peer_node(&user.id, peer_id, None).await;
+    let _ = crate::users::devices::add_peer_node(&user.id, peer_id, None).await;
 
     {
         let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -685,7 +681,7 @@ mod tests {
     }
 
     // resolve_pairing_user touches the real db pool singleton (via
-    // UserService) - same convention as offal/dispatch.rs's role-check
+    // user lookup and provisioning functions) - same convention as offal/dispatch.rs's role-check
     // tests: #[ignore]'d so normal `cargo test` runs stay fast/isolated,
     // run explicitly with `cargo test -- --ignored` when touching this
     // path.
@@ -708,7 +704,6 @@ mod tests {
         crate::database::run_migrations()
             .await
             .expect("run migrations against test db");
-        let service = crate::users::UserService::new();
 
         // unique per run - the test db above is persistent across runs of
         // this ignored test, so a fixed peer_id/username would collide.
@@ -722,25 +717,27 @@ mod tests {
 
         // unlimited-use member-granting code, mirrors create_player_pairing_code's
         // own shape (see its doc comment for why max_uses <= 0 means unlimited).
-        let invite = service
-            .create_player_pairing_code(crate::users::UserRole::Member, 0, 6)
-            .await
-            .data
-            .expect("create invite code");
+        let invite = crate::users::provision::create_player_pairing_code(
+            crate::users::UserRole::Member,
+            0,
+            6,
+        )
+        .await
+        .data
+        .expect("create invite code");
 
         let first_request = crate::users::CreateUserRequest {
             username: username.clone(),
             role: None,
             invite_code: Some(invite.code.clone()),
         };
-        let first = resolve_pairing_user(&service, &peer_id, &first_request)
+        let first = resolve_pairing_user(&peer_id, &first_request)
             .await
             .expect("first redemption registers a new user");
         assert_eq!(first.username, username);
         // mirrors handle_pair_request's own follow-up call - the peer-node
         // link is what a SECOND redemption's short-circuit depends on.
-        service
-            .add_peer_node(&first.id, &peer_id, None)
+        crate::users::devices::add_peer_node(&first.id, &peer_id, None)
             .await
             .data
             .expect("link peer node to first user");
@@ -753,7 +750,7 @@ mod tests {
             role: None,
             invite_code: Some(invite.code.clone()),
         };
-        let second = resolve_pairing_user(&service, &peer_id, &second_request)
+        let second = resolve_pairing_user(&peer_id, &second_request)
             .await
             .expect("re-redemption by the same peer_id must succeed, not username_taken");
         assert_eq!(
@@ -769,8 +766,7 @@ mod tests {
             role: None,
             invite_code: Some(invite.code.clone()),
         };
-        let other_peer_result =
-            resolve_pairing_user(&service, &other_peer_id, &other_peer_request).await;
+        let other_peer_result = resolve_pairing_user(&other_peer_id, &other_peer_request).await;
         assert!(matches!(
             other_peer_result,
             Err(PairResponseReason::UsernameTaken)

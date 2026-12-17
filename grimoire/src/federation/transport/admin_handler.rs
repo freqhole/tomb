@@ -30,8 +30,6 @@ use crate::config::get_config;
 use crate::error::ErrorDetail;
 use crate::federation::transport::admin_protocol::AdminMessage;
 use crate::offal::Caller;
-use crate::users::UserService;
-
 use iroh::PublicKey;
 use serde_json::Value as JsonValue;
 use tracing::{info, warn};
@@ -88,8 +86,7 @@ pub async fn handle_incoming(peer_node_id: PublicKey, conn: iroh::endpoint::Conn
 
 /// resolve a peer node id to an admin caller, or return None
 async fn resolve_admin_caller(node_id: &str) -> Option<Caller> {
-    let service = UserService::new();
-    match service.get_user_by_peer_node_id(node_id).await {
+    match crate::users::lookup::get_user_by_peer_node_id(node_id).await {
         crate::response::GrimoireResponse {
             success: true,
             data: Some(user),

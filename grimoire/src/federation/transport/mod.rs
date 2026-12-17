@@ -40,7 +40,6 @@ pub use iroh::PublicKey as IrohPublicKey;
 use crate::config::get_config;
 use crate::error::GrimoireResult;
 use crate::radio::{self, RadioProtocol, RADIO_ALPN};
-use crate::users::UserService;
 use tracing::info;
 
 /// check to allow incoming P2P connections
@@ -66,8 +65,7 @@ async fn should_accept_incoming() -> bool {
     }
 
     // check if any peer nodes exist
-    let service = UserService::new();
-    service.has_peer_nodes().await
+    crate::users::lookup::has_peer_nodes().await
 }
 
 /// start the federation endpoint and begin accepting P2P connections

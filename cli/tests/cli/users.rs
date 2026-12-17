@@ -333,9 +333,7 @@ fn test_users_invite_redemption_grants_role() {
         .find(|i| i["code"] == invite_code)
         .expect("used invite code should still be listed");
     // `is_active` tracks admin enable/disable, not usage - a redeemed code
-    // stays active; `used_by_id` is what flips to record redemption (see
-    // `InviteCode::is_valid_for_use`, which checks `used_at.is_none()`
-    // separately from `is_active`).
+    // stays active; `used_by` and `used_at` record redemption separately.
     assert_eq!(used_invite["is_active"], true);
     assert_eq!(used_invite["used_by"], user_id);
 

@@ -2,6 +2,7 @@ export {
   extractNodeId,
   extractNodeIdStrict,
   isValidNodeId,
+  buildNodeShareUrl,
   parsePeerAddress,
 } from "./peer-addr.js";
 export type { PeerTarget } from "./peer-addr.js";

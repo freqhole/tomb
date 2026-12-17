@@ -46,7 +46,7 @@ use crate::media_blobz::get_media_blob_with_data;
 use crate::offal::dispatch as offal_dispatch;
 use crate::offal::Caller;
 use crate::pending_remotez::is_pending_remote_peer;
-use crate::users::{UserRole, UserService};
+use crate::users::UserRole;
 
 use iroh::PublicKey;
 use serde_json::{json, Value as JsonValue};
@@ -672,9 +672,7 @@ fn path_matches(template: &str, actual: &str) -> bool {
 /// enough to satisfy blob-serving requests (which don't check the caller's
 /// role) without granting them a real account's privileges.
 pub(crate) async fn get_caller_for_peer(node_id: &str) -> Option<Caller> {
-    let service = UserService::new();
-    // use repository directly via service's internal access
-    match service.get_user_by_peer_node_id(node_id).await {
+    match crate::users::lookup::get_user_by_peer_node_id(node_id).await {
         crate::response::GrimoireResponse {
             success: true,
             data: Some(user),

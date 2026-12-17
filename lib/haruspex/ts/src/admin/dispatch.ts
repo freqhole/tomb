@@ -29,5 +29,7 @@ export function adminErrorDetails(error: unknown): AdminErrorDetail[] {
 
 /** a thrown error's readable message. */
 export function adminErrorMessage(error: unknown): string {
+  const detail = adminErrorDetails(error)[0]?.detail;
+  if (detail) return detail;
   return error instanceof Error ? error.message : String(error);
 }

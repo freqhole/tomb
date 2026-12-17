@@ -37,7 +37,24 @@ export {
 } from "./auth-form-view.jsx";
 export { createAuthStatus, type AuthStatusStore } from "./auth-status.js";
 export {
+  createProfile,
+  type InviteCodeSummary,
+  type PasskeySummary,
+  type ProfileClient,
+  type ProfileData,
+  type ProfileHooks,
+  type ProfileResult,
+  type WhoAmI,
+} from "./profile.js";
+export {
+  createUserAutocomplete,
+  type UserAutocompleteOptions,
+  type UserAutocompleteUser,
+  type UserSelection,
+} from "./user-autocomplete.js";
+export {
   createKnockInbox,
+  adminRemotesOf,
   type KnockAcceptDecision,
   type KnockRowError,
   type KnockInboxDeps,

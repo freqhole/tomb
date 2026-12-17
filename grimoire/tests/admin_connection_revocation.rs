@@ -7,7 +7,7 @@ use grimoire::federation::transport::{
 use grimoire::jobs::job_events::CloseReason;
 use grimoire::offal::Caller;
 use grimoire::response::GrimoireResponse;
-use grimoire::users::{CreateUserRequest, User, UserRole, UserService};
+use grimoire::users::{CreateUserRequest, User, UserRole};
 use iroh::endpoint::{presets, Connection, RecvStream, SendStream};
 use iroh::protocol::Router;
 use iroh::{Endpoint, RelayMode};
@@ -115,17 +115,18 @@ enabled = true
     grimoire::config::init_config(Some(config_path)).unwrap();
     grimoire::database::run_migrations().await.unwrap();
 
-    let service = UserService::new();
-    let root = service.bootstrap_root_user("freqroot").await.data.unwrap();
-    let admin = service
-        .register_user(&CreateUserRequest {
-            username: "remote-admin".to_string(),
-            role: Some(UserRole::Admin),
-            invite_code: None,
-        })
+    let root = grimoire::users::provision::bootstrap_root_user("freqroot")
         .await
         .data
         .unwrap();
+    let admin = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "remote-admin".to_string(),
+        role: Some(UserRole::Admin),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
 
     let server = Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::Disabled)
@@ -139,8 +140,7 @@ enabled = true
         .unwrap();
     let node_id = client.id().to_string();
     assert!(
-        service
-            .add_peer_node(&admin.id, &node_id, None)
+        grimoire::users::devices::add_peer_node(&admin.id, &node_id, None)
             .await
             .success
     );

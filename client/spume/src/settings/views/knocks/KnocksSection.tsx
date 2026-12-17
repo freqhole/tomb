@@ -3,14 +3,14 @@
 
 import { createSignal, Show, For } from "solid-js";
 import { AdminClient } from "@freqhole/api-client";
-import { createKnockInbox } from "@freqhole/haruspex/solid";
+import { createKnockInbox, type UserSelection } from "@freqhole/haruspex/solid";
 import { adminKnockInboxDeps, type KnockRow } from "@freqhole/haruspex/admin";
 import type { Remote } from "../../../app/services/storage/schemas/remote";
 import { toast } from "../../../components/feedback/Toast";
 import { CopyButton } from "../../../components/buttons/CopyButton";
 import { formatDate } from "../../../utils/dateTime";
 import { truncateMiddle } from "../../../utils/truncate";
-import { UserAutocomplete, type UserSelection } from "../UserAutocomplete";
+import { UserAutocomplete } from "../UserAutocomplete";
 
 export type { KnockRow };
 

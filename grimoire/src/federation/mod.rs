@@ -6,6 +6,7 @@
 //!
 //! the optional `transport` submodule provides the actual iroh P2P networking.
 
+pub mod accounts;
 mod client;
 mod credentials;
 mod identity;

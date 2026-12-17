@@ -27,7 +27,7 @@ use tower_sessions::SessionManagerLayer;
 
 use grimoire::media_blobz::{create_media_blob, CreateMediaBlobRequest};
 use grimoire::setup::{ScanDir, SetupConfig, SetupService};
-use grimoire::users::{CreateUserRequest, User, UserRole, UserService};
+use grimoire::users::{CreateUserRequest, User, UserRole};
 
 use server::state::AppState;
 
@@ -99,23 +99,29 @@ async fn auth_test_pool(app: &TestApp) -> sqlx::SqlitePool {
 #[tokio::test]
 async fn concurrent_api_key_ensure_preserves_the_issued_key() {
     let _ = app().await;
-    let service = UserService::new();
-    let mut user = service
-        .register_user(&CreateUserRequest {
-            username: "api-key-ensure".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
-    assert!(service.generate_api_key(&user.id).await.success);
-    assert!(service.revoke_api_key(&user.id).await.success);
+    let mut user = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "api-key-ensure".to_string(),
+        role: Some(UserRole::Member),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
+    assert!(
+        grimoire::users::api_keys::generate_api_key(&user.id)
+            .await
+            .success
+    );
+    assert!(
+        grimoire::users::api_keys::revoke_api_key(&user.id)
+            .await
+            .success
+    );
     user.api_key = Some("stale-legacy-key".to_string());
 
     let (first, second) = tokio::join!(
-        service.ensure_api_key(user.clone()),
-        service.ensure_api_key(user.clone()),
+        grimoire::users::api_keys::ensure_api_key(user.clone()),
+        grimoire::users::api_keys::ensure_api_key(user.clone()),
     );
     assert!(first.success, "{:?}", first.errors);
     assert!(second.success, "{:?}", second.errors);
@@ -127,25 +133,34 @@ async fn concurrent_api_key_ensure_preserves_the_issued_key() {
         "expected one newly issued key"
     );
     let key = first.or(second).unwrap();
-    let resolved = service.get_user_by_api_key(&key).await.data.unwrap();
+    let resolved = grimoire::users::lookup::get_user_by_api_key(&key)
+        .await
+        .data
+        .unwrap();
     assert_eq!(resolved.id, user.id);
-    assert!(service.ensure_api_key(user).await.success);
-    assert!(service.get_user_by_api_key(&key).await.success);
+    assert!(
+        grimoire::users::api_keys::ensure_api_key(user)
+            .await
+            .success
+    );
+    assert!(
+        grimoire::users::lookup::get_user_by_api_key(&key)
+            .await
+            .success
+    );
 }
 
 #[tokio::test]
 async fn api_key_lifecycle_reports_shared_store_state_on_both_handlers() {
     let _ = app().await;
-    let service = UserService::new();
-    let user = service
-        .register_user(&CreateUserRequest {
-            username: "api-key-lifecycle".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
+    let user = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "api-key-lifecycle".to_string(),
+        role: Some(UserRole::Member),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
     let caller = grimoire::offal::Caller::new(&user.id, &user.username, user.role);
     let auth_user = server::auth::middleware::AuthenticatedUser {
         user_id: user.id.clone(),
@@ -154,15 +169,13 @@ async fn api_key_lifecycle_reports_shared_store_state_on_both_handlers() {
     };
 
     assert!(
-        !service
-            .api_key_status(&user.id)
+        !grimoire::users::api_keys::api_key_status(&user.id)
             .await
             .data
             .unwrap()
             .has_api_key
     );
-    let first = service
-        .generate_api_key(&user.id)
+    let first = grimoire::users::api_keys::generate_api_key(&user.id)
         .await
         .data
         .unwrap()
@@ -183,25 +196,39 @@ async fn api_key_lifecycle_reports_shared_store_state_on_both_handlers() {
     assert_eq!(status["has_api_key"], true);
     assert!(status.get("api_key_preview").is_none());
 
-    let second = service
-        .generate_api_key(&user.id)
+    let second = grimoire::users::api_keys::generate_api_key(&user.id)
         .await
         .data
         .unwrap()
         .api_key
         .unwrap();
-    assert!(!service.get_user_by_api_key(&first).await.success);
-    assert!(service.get_user_by_api_key(&second).await.success);
-    assert!(service.revoke_api_key(&user.id).await.success);
     assert!(
-        !service
-            .api_key_status(&user.id)
+        !grimoire::users::lookup::get_user_by_api_key(&first)
+            .await
+            .success
+    );
+    assert!(
+        grimoire::users::lookup::get_user_by_api_key(&second)
+            .await
+            .success
+    );
+    assert!(
+        grimoire::users::api_keys::revoke_api_key(&user.id)
+            .await
+            .success
+    );
+    assert!(
+        !grimoire::users::api_keys::api_key_status(&user.id)
             .await
             .data
             .unwrap()
             .has_api_key
     );
-    assert!(!service.get_user_by_api_key(&second).await.success);
+    assert!(
+        !grimoire::users::lookup::get_user_by_api_key(&second)
+            .await
+            .success
+    );
     let offal =
         grimoire::offal::auth::users::api_key_status(&caller, serde_json::Value::Null).await;
     assert_eq!(offal.data.unwrap()["has_api_key"], false);
@@ -260,34 +287,29 @@ async fn build_test_app() -> TestApp {
 
     // member + viewer users - `register_user` allows `invite_code: None`,
     // the same path setup's own admin-user bootstrap above takes.
-    let user_service = UserService::new();
-    let member = user_service
-        .register_user(&CreateUserRequest {
-            username: "test-member".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .expect("create member user");
-    let member_api_key = user_service
-        .generate_api_key(&member.id)
+    let member = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "test-member".to_string(),
+        role: Some(UserRole::Member),
+        invite_code: None,
+    })
+    .await
+    .data
+    .expect("create member user");
+    let member_api_key = grimoire::users::api_keys::generate_api_key(&member.id)
         .await
         .data
         .and_then(|u| u.api_key)
         .expect("generate member api key");
 
-    let viewer = user_service
-        .register_user(&CreateUserRequest {
-            username: "test-viewer".to_string(),
-            role: Some(UserRole::Viewer),
-            invite_code: None,
-        })
-        .await
-        .data
-        .expect("create viewer user");
-    let viewer_api_key = user_service
-        .generate_api_key(&viewer.id)
+    let viewer = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "test-viewer".to_string(),
+        role: Some(UserRole::Viewer),
+        invite_code: None,
+    })
+    .await
+    .data
+    .expect("create viewer user");
+    let viewer_api_key = grimoire::users::api_keys::generate_api_key(&viewer.id)
         .await
         .data
         .and_then(|u| u.api_key)
@@ -407,18 +429,23 @@ async fn deleted_account_sessions_are_denied_until_restored() {
     use tower_sessions::Session;
 
     let app = app().await;
-    let users = UserService::new();
-    let root = users.get_first_root_user().await.data.unwrap();
-    let user = users
-        .register_user(&CreateUserRequest {
-            username: "session-soft-delete".into(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
+    let root = grimoire::users::lookup::get_first_root_user()
         .await
         .data
         .unwrap();
-    assert!(users.generate_api_key(&user.id).await.success);
+    let user = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "session-soft-delete".into(),
+        role: Some(UserRole::Member),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
+    assert!(
+        grimoire::users::api_keys::generate_api_key(&user.id)
+            .await
+            .success
+    );
     let login_user = user.clone();
     let session_store = grimoire::sessions::init_session_store().await.unwrap();
     let router = Router::new()
@@ -673,20 +700,24 @@ const ALLOWED_ORIGIN: &str = "http://localhost:1420";
 #[tokio::test]
 async fn invite_availability_keeps_existing_error_types() {
     let _app = app().await;
-    let service = UserService::new();
-    let root = service.get_first_root_user().await.data.unwrap();
-    let code = service
-        .create_player_pairing_code(UserRole::Member, 1, 8)
+    let root = grimoire::users::lookup::get_first_root_user()
+        .await
+        .data
+        .unwrap();
+    let code = grimoire::users::provision::create_player_pairing_code(UserRole::Member, 1, 8)
         .await
         .data
         .unwrap()
         .code;
 
-    assert!(service.check_invite_code(&code).await.success);
+    assert!(
+        grimoire::users::provision::check_invite_code(&code)
+            .await
+            .success
+    );
     // redeeming a pairing code spends it, whoever it creates
     assert!(
-        service
-            .redeem_invite(&code, Some("pairing-redeemer"), None)
+        grimoire::users::provision::redeem_invite(&code, Some("pairing-redeemer"), None)
             .await
             .success
     );
@@ -695,11 +726,10 @@ async fn invite_availability_keeps_existing_error_types() {
             .await
             .success
     );
-    let used = service.check_invite_code(&code).await;
+    let used = grimoire::users::provision::check_invite_code(&code).await;
     assert_eq!(used.errors[0].error_type, "invite_exhausted");
 
-    let code = service
-        .create_player_pairing_code(UserRole::Member, 1, 8)
+    let code = grimoire::users::provision::create_player_pairing_code(UserRole::Member, 1, 8)
         .await
         .data
         .unwrap()
@@ -709,7 +739,7 @@ async fn invite_availability_keeps_existing_error_types() {
             .await
             .success
     );
-    let inactive = service.check_invite_code(&code).await;
+    let inactive = grimoire::users::provision::check_invite_code(&code).await;
     assert_eq!(inactive.errors[0].error_type, "invite_inactive");
 }
 
@@ -717,18 +747,15 @@ async fn invite_availability_keeps_existing_error_types() {
 #[tokio::test]
 async fn passkey_account_link_preserves_target_identity_and_metadata() {
     let _app = app().await;
-    let service = UserService::new();
-    let user = service
-        .register_user(&CreateUserRequest {
-            username: "passkey-link-target".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
-    let code = service
-        .generate_self_account_link(&user.id)
+    let user = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "passkey-link-target".to_string(),
+        role: Some(UserRole::Member),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
+    let code = grimoire::users::provision::generate_self_account_link(&user.id)
         .await
         .data
         .unwrap()
@@ -773,7 +800,11 @@ async fn passkey_account_link_preserves_target_identity_and_metadata() {
         serde_json::from_str::<serde_json::Value>(&stored_metadata).unwrap(),
         metadata
     );
-    assert!(service.check_invite_code(&code).await.success);
+    assert!(
+        grimoire::users::provision::check_invite_code(&code)
+            .await
+            .success
+    );
 }
 
 #[cfg(feature = "webauthn")]
@@ -854,27 +885,23 @@ async fn passkey_registration_is_closed_without_an_invite_code() {
 #[tokio::test]
 async fn passkey_management_keeps_mutations_scoped_to_owner() {
     let _app = app().await;
-    let users = UserService::new();
-    let owner = users
-        .register_user(&CreateUserRequest {
-            username: "passkey-owner".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
-    let other = users
-        .register_user(&CreateUserRequest {
-            username: "passkey-other".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
-    let code = users
-        .generate_self_account_link(&owner.id)
+    let owner = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "passkey-owner".to_string(),
+        role: Some(UserRole::Member),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
+    let other = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "passkey-other".to_string(),
+        role: Some(UserRole::Member),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
+    let code = grimoire::users::provision::generate_self_account_link(&owner.id)
         .await
         .data
         .unwrap()
@@ -935,18 +962,15 @@ async fn passkey_management_keeps_mutations_scoped_to_owner() {
 #[tokio::test]
 async fn targeted_passkey_login_rejects_deleted_app_accounts_on_both_transports() {
     let app = app().await;
-    let users = UserService::new();
-    let user = users
-        .register_user(&CreateUserRequest {
-            username: "passkey-deleted-account".to_string(),
-            role: Some(UserRole::Member),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
-    let code = users
-        .generate_self_account_link(&user.id)
+    let user = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "passkey-deleted-account".to_string(),
+        role: Some(UserRole::Member),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
+    let code = grimoire::users::provision::generate_self_account_link(&user.id)
         .await
         .data
         .unwrap()
@@ -1001,43 +1025,49 @@ async fn targeted_passkey_login_rejects_deleted_app_accounts_on_both_transports(
 #[tokio::test]
 async fn federation_sync_does_not_link_accounts_by_name() {
     let _app = app().await;
-    let service = UserService::new();
-    let root = service.get_first_root_user().await.data.unwrap();
-    let admin = service
-        .get_user_by_username("test-admin")
+    let root = grimoire::users::lookup::get_first_root_user()
+        .await
+        .data
+        .unwrap();
+    let admin = grimoire::users::lookup::get_user_by_username("test-admin")
         .await
         .data
         .unwrap();
     for (user, external_id) in [(&root, "external-root"), (&admin, "external-admin")] {
-        let result = service
-            .sync_federated_user(&user.username, external_id, UserRole::Viewer, None)
-            .await;
+        let result = grimoire::federation::accounts::sync_federated_user(
+            &user.username,
+            external_id,
+            UserRole::Viewer,
+            None,
+        )
+        .await;
         assert!(!result.success, "linked an account by username");
-        let unchanged = service.get_user(&user.id).await.data.unwrap();
+        let unchanged = grimoire::users::lookup::get_user(&user.id)
+            .await
+            .data
+            .unwrap();
         assert_eq!(unchanged.haruspex_user_id, user.haruspex_user_id);
         assert_eq!(unchanged.role, user.role);
     }
 
-    let created = service
-        .sync_federated_user(
-            "federation-test-user",
-            "external-user",
-            UserRole::Viewer,
-            None,
-        )
-        .await
-        .data
-        .expect("create a separate federated user");
-    let updated = service
-        .sync_federated_user(
-            "federation-test-user",
-            "external-user",
-            UserRole::Member,
-            None,
-        )
-        .await
-        .data
-        .expect("update the existing federated user");
+    let created = grimoire::federation::accounts::sync_federated_user(
+        "federation-test-user",
+        "external-user",
+        UserRole::Viewer,
+        None,
+    )
+    .await
+    .data
+    .expect("create a separate federated user");
+    let updated = grimoire::federation::accounts::sync_federated_user(
+        "federation-test-user",
+        "external-user",
+        UserRole::Member,
+        None,
+    )
+    .await
+    .data
+    .expect("update the existing federated user");
     assert_eq!(updated.id, created.id);
     assert_eq!(updated.role, UserRole::Viewer);
 }
@@ -1045,14 +1075,11 @@ async fn federation_sync_does_not_link_accounts_by_name() {
 #[tokio::test]
 async fn http_invite_rejects_claimed_peer_without_consuming_the_code() {
     let app = app().await;
-    let service = UserService::new();
-    let user = service
-        .get_user_by_username("test-member")
+    let user = grimoire::users::lookup::get_user_by_username("test-member")
         .await
         .data
         .expect("member exists");
-    let code = service
-        .generate_self_account_link(&user.id)
+    let code = grimoire::users::provision::generate_self_account_link(&user.id)
         .await
         .data
         .expect("create account-link code")
@@ -1079,8 +1106,15 @@ async fn http_invite_rejects_claimed_peer_without_consuming_the_code() {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert!(service.check_invite_code(&code).await.success);
-        assert!(service.get_user_by_node_id(&node_id).await.data.is_none());
+        assert!(
+            grimoire::users::provision::check_invite_code(&code)
+                .await
+                .success
+        );
+        assert!(grimoire::users::lookup::get_user_by_node_id(&node_id)
+            .await
+            .data
+            .is_none());
     }
 
     let request = Request::builder()
@@ -1098,7 +1132,11 @@ async fn http_invite_rejects_claimed_peer_without_consuming_the_code() {
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(json["error"].as_str().unwrap().contains("not allowed"));
-    assert!(service.check_invite_code(&code).await.success);
+    assert!(
+        grimoire::users::provision::check_invite_code(&code)
+            .await
+            .success
+    );
 
     let request = Request::builder()
         .method("POST")
@@ -1117,29 +1155,29 @@ async fn http_invite_rejects_claimed_peer_without_consuming_the_code() {
     assert_eq!(json["user"]["id"], user.id);
     assert_eq!(json["user"]["username"], user.username);
     assert_eq!(json["user"]["role"], user.role.to_string());
-    assert!(!service.check_invite_code(&code).await.success);
+    assert!(
+        !grimoire::users::provision::check_invite_code(&code)
+            .await
+            .success
+    );
 }
 
 #[tokio::test]
 async fn p2p_account_link_invite_keeps_code_on_device_conflict() {
     let _app = app().await;
-    let service = UserService::new();
-    let target = service
-        .get_user_by_username("test-viewer")
+    let target = grimoire::users::lookup::get_user_by_username("test-viewer")
         .await
         .data
         .unwrap();
-    let other = service
-        .get_user_by_username("test-member")
+    let other = grimoire::users::lookup::get_user_by_username("test-member")
         .await
         .data
         .unwrap();
     let occupied = "b".repeat(64);
     let available = "c".repeat(64);
-    let occupied_result = service.add_peer_node(&other.id, &occupied, None).await;
+    let occupied_result = grimoire::users::devices::add_peer_node(&other.id, &occupied, None).await;
     assert!(occupied_result.success, "{:?}", occupied_result.errors);
-    let code = service
-        .generate_self_account_link(&target.id)
+    let code = grimoire::users::provision::generate_self_account_link(&target.id)
         .await
         .data
         .expect("create account-link code")
@@ -1153,10 +1191,13 @@ async fn p2p_account_link_invite_keeps_code_on_device_conflict() {
         .errors
         .iter()
         .any(|error| error.error_type == "account_link_conflict"));
-    assert!(service.check_invite_code(&code).await.success);
+    assert!(
+        grimoire::users::provision::check_invite_code(&code)
+            .await
+            .success
+    );
     assert_eq!(
-        service
-            .get_user_by_node_id(&occupied)
+        grimoire::users::lookup::get_user_by_node_id(&occupied)
             .await
             .data
             .unwrap()
@@ -1172,8 +1213,7 @@ async fn p2p_account_link_invite_keeps_code_on_device_conflict() {
     assert_eq!(data["user"]["username"], target.username);
     assert_eq!(data["user"]["role"], target.role.to_string());
     assert_eq!(
-        service
-            .get_user_by_node_id(&available)
+        grimoire::users::lookup::get_user_by_node_id(&available)
             .await
             .data
             .unwrap()
@@ -1187,18 +1227,15 @@ async fn p2p_account_link_invite_keeps_code_on_device_conflict() {
 #[tokio::test]
 async fn account_link_invite_rejects_deleted_user() {
     let app = app().await;
-    let service = UserService::new();
-    let user = service
-        .register_user(&CreateUserRequest {
-            username: "deleted-invite-user".to_string(),
-            role: Some(UserRole::Viewer),
-            invite_code: None,
-        })
-        .await
-        .data
-        .unwrap();
-    let code = service
-        .generate_self_account_link(&user.id)
+    let user = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "deleted-invite-user".to_string(),
+        role: Some(UserRole::Viewer),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
+    let code = grimoire::users::provision::generate_self_account_link(&user.id)
         .await
         .data
         .unwrap()
@@ -1211,7 +1248,11 @@ async fn account_link_invite_rejects_deleted_user() {
     )
     .await;
     assert!(!result.success);
-    assert!(service.check_invite_code(&code).await.success);
+    assert!(
+        grimoire::users::provision::check_invite_code(&code)
+            .await
+            .success
+    );
 
     let request = Request::builder()
         .method("POST")
@@ -1224,57 +1265,66 @@ async fn account_link_invite_rejects_deleted_user() {
         .unwrap();
     let response = app.router.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(service.check_invite_code(&code).await.success);
+    assert!(
+        grimoire::users::provision::check_invite_code(&code)
+            .await
+            .success
+    );
 }
 
 #[tokio::test]
 async fn account_link_invite_registration_checks_target_and_keeps_existing_user() {
     let _app = app().await;
-    let service = UserService::new();
-    let target = service
-        .get_user_by_username("test-viewer")
+    let target = grimoire::users::lookup::get_user_by_username("test-viewer")
         .await
         .data
         .unwrap();
-    let other = service
-        .get_user_by_username("test-member")
+    let other = grimoire::users::lookup::get_user_by_username("test-member")
         .await
         .data
         .unwrap();
-    let code = service
-        .generate_self_account_link(&target.id)
-        .await
-        .data
-        .unwrap()
-        .code;
-    assert!(service.check_invite_code(&code).await.success);
-    let _ = &other;
-
-    let response = service
-        .register_user(&CreateUserRequest {
-            username: "ignored-for-account-link".to_string(),
-            role: Some(UserRole::Admin),
-            invite_code: Some(code.clone()),
-        })
-        .await;
-    let linked = response.data.expect("account link should succeed");
-    assert_eq!(linked.id, target.id);
-    assert_eq!(linked.role, target.role);
-    assert!(!service.check_invite_code(&code).await.success);
-
-    let another_code = service
-        .generate_self_account_link(&target.id)
+    let code = grimoire::users::provision::generate_self_account_link(&target.id)
         .await
         .data
         .unwrap()
         .code;
     assert!(
-        service
-            .redeem_invite(&another_code, None, None)
+        grimoire::users::provision::check_invite_code(&code)
             .await
             .success
     );
-    assert!(!service.check_invite_code(&another_code).await.success);
+    let _ = &other;
+
+    let response = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "ignored-for-account-link".to_string(),
+        role: Some(UserRole::Admin),
+        invite_code: Some(code.clone()),
+    })
+    .await;
+    let linked = response.data.expect("account link should succeed");
+    assert_eq!(linked.id, target.id);
+    assert_eq!(linked.role, target.role);
+    assert!(
+        !grimoire::users::provision::check_invite_code(&code)
+            .await
+            .success
+    );
+
+    let another_code = grimoire::users::provision::generate_self_account_link(&target.id)
+        .await
+        .data
+        .unwrap()
+        .code;
+    assert!(
+        grimoire::users::provision::redeem_invite(&another_code, None, None)
+            .await
+            .success
+    );
+    assert!(
+        !grimoire::users::provision::check_invite_code(&another_code)
+            .await
+            .success
+    );
 }
 
 #[tokio::test]

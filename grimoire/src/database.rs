@@ -413,7 +413,7 @@ async fn create_blob_pool() -> GrimoireResult<SqlitePool> {
 /// database's schema and migrations entirely - `haruspex::sqlite::open` runs
 /// them on first connect, so this pool is ready to use as soon as it's
 /// returned. returns a clone of the singleton pool (cheap - just Arc clone).
-pub(crate) async fn connect_haruspex() -> GrimoireResult<SqlitePool> {
+pub async fn connect_haruspex() -> GrimoireResult<SqlitePool> {
     let pool = HARUSPEX_POOL
         .get_or_try_init(|| async { create_haruspex_pool().await })
         .await?;

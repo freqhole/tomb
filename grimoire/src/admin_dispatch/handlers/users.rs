@@ -6,7 +6,7 @@ use crate::admin_dispatch::helpers::{decode, to_value};
 use crate::error::ErrorDetail;
 use crate::offal::Caller;
 use crate::response::GrimoireResponse;
-use crate::users::{accounts::user_id_for_identity, UserService};
+use crate::users::accounts::user_id_for_identity;
 use async_trait::async_trait;
 use haruspex::api::users::{AccountErasure, AdminUserSummary, UserAdmin};
 use serde::Deserialize;
@@ -19,8 +19,7 @@ struct Erasure;
 #[async_trait]
 impl AccountErasure for Erasure {
     async fn erase(&self, account: Uuid) -> Result<(), ErrorDetail> {
-        UserService::new()
-            .erase_user(&user_id_for_identity(account))
+        crate::users::erase::erase_user(&user_id_for_identity(account))
             .await
             .map_err(ErrorDetail::from)
     }
@@ -111,7 +110,7 @@ pub(in crate::admin_dispatch) async fn generate_api_key(
         Ok(request) => request,
         Err(refused) => return refused,
     };
-    let response = UserService::new().generate_api_key(&request.user_id).await;
+    let response = crate::users::api_keys::generate_api_key(&request.user_id).await;
     to_value(response.map(AdminUserSummary::from))
 }
 
@@ -124,6 +123,6 @@ pub(in crate::admin_dispatch) async fn revoke_api_key(
         Ok(request) => request,
         Err(refused) => return refused,
     };
-    let response = UserService::new().revoke_api_key(&request.user_id).await;
+    let response = crate::users::api_keys::revoke_api_key(&request.user_id).await;
     to_value(response.map(AdminUserSummary::from))
 }

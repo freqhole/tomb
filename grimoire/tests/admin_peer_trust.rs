@@ -2,7 +2,7 @@ use grimoire::admin_dispatch;
 use grimoire::offal::auth::users as profile;
 use grimoire::offal::Caller;
 use grimoire::response::GrimoireResponse;
-use grimoire::users::{CreateUserRequest, UserRole, UserService};
+use grimoire::users::{CreateUserRequest, UserRole};
 use haruspex::identity::{DeviceManagementStore, IdentityStore};
 use serde_json::{json, Value};
 
@@ -53,17 +53,18 @@ level = "warn"
         .await
         .expect("run migrations");
 
-    let service = UserService::new();
-    let root = service.bootstrap_root_user("freqroot").await.data.unwrap();
-    let alice = service
-        .register_user(&CreateUserRequest {
-            username: "alice".to_string(),
-            role: Some(UserRole::Admin),
-            invite_code: None,
-        })
+    let root = grimoire::users::provision::bootstrap_root_user("freqroot")
         .await
         .data
         .unwrap();
+    let alice = grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "alice".to_string(),
+        role: Some(UserRole::Admin),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
     let caller = Caller::new(&root.id, &root.username, UserRole::Root);
     let first = "a".repeat(64);
     let second = "b".repeat(64);
@@ -79,7 +80,10 @@ level = "warn"
         .errors
         .iter()
         .any(|error| error.error_type == "username_taken"));
-    assert!(service.get_user_by_node_id(&first).await.data.is_none());
+    assert!(grimoire::users::lookup::get_user_by_node_id(&first)
+        .await
+        .data
+        .is_none());
     assert!(run(
         &caller,
         "peers_list_for_user",
@@ -135,7 +139,11 @@ level = "warn"
     assert!(retried.success, "{:?}", retried.errors);
     assert_eq!(retried.data.unwrap()["user_id"], id);
     assert_eq!(
-        service.get_user_by_node_id(&first).await.data.unwrap().role,
+        grimoire::users::lookup::get_user_by_node_id(&first)
+            .await
+            .data
+            .unwrap()
+            .role,
         UserRole::Viewer
     );
     assert!(
@@ -158,8 +166,7 @@ level = "warn"
         .errors
         .iter()
         .any(|error| error.error_type == "node_already_registered"));
-    assert!(service
-        .get_user_by_username("unusedname")
+    assert!(grimoire::users::lookup::get_user_by_username("unusedname")
         .await
         .data
         .is_none());
@@ -172,7 +179,11 @@ level = "warn"
     .await;
     assert!(explicit.success, "{:?}", explicit.errors);
     assert_eq!(
-        service.get_user_by_node_id(&second).await.data.unwrap().id,
+        grimoire::users::lookup::get_user_by_node_id(&second)
+            .await
+            .data
+            .unwrap()
+            .id,
         alice.id
     );
 
@@ -186,15 +197,26 @@ level = "warn"
     assert!(peer("peers_remove", &root.id).await.success);
     assert!(peer("users_hard_delete_peer_node", &root.id).await.success);
     assert_eq!(
-        service.get_user_by_node_id(&second).await.data.unwrap().id,
+        grimoire::users::lookup::get_user_by_node_id(&second)
+            .await
+            .data
+            .unwrap()
+            .id,
         alice.id
     );
     assert!(peer("peers_remove", &alice.id).await.success);
     assert!(peer("peers_restore", &root.id).await.success);
-    assert!(service.get_user_by_node_id(&second).await.data.is_none());
+    assert!(grimoire::users::lookup::get_user_by_node_id(&second)
+        .await
+        .data
+        .is_none());
     assert!(peer("peers_restore", &alice.id).await.success);
     assert_eq!(
-        service.get_user_by_node_id(&second).await.data.unwrap().id,
+        grimoire::users::lookup::get_user_by_node_id(&second)
+            .await
+            .data
+            .unwrap()
+            .id,
         alice.id
     );
 
@@ -251,8 +273,7 @@ level = "warn"
     existing.metadata = Some(json!({"grimoire_user_id": alice.id, "extra": {"keep": true}}));
     identities.upsert_identity(existing.clone()).await.unwrap();
     assert!(
-        service
-            .add_peer_node(&alice.id, &second, None)
+        grimoire::users::devices::add_peer_node(&alice.id, &second, None)
             .await
             .success
     );
@@ -270,8 +291,7 @@ level = "warn"
         .await
         .unwrap();
     assert!(
-        service
-            .get_user_by_api_key("identity-test-key")
+        grimoire::users::lookup::get_user_by_api_key("identity-test-key")
             .await
             .success
     );
@@ -279,17 +299,20 @@ level = "warn"
     deleted.deleted_at = Some(42);
     identities.upsert_identity(deleted.clone()).await.unwrap();
     assert!(
-        !service
-            .add_peer_node(&alice.id, &second, None)
+        !grimoire::users::devices::add_peer_node(&alice.id, &second, None)
             .await
             .success
     );
-    assert!(service.get_user_by_node_id(&second).await.data.is_none());
-    assert!(service
-        .get_user_by_api_key("identity-test-key")
+    assert!(grimoire::users::lookup::get_user_by_node_id(&second)
         .await
         .data
         .is_none());
+    assert!(
+        grimoire::users::lookup::get_user_by_api_key("identity-test-key")
+            .await
+            .data
+            .is_none()
+    );
     assert_eq!(
         identities.get_identity(device.identity_id).await.unwrap(),
         Some(deleted)
@@ -308,7 +331,10 @@ level = "warn"
         identities.get_identity(device.identity_id).await.unwrap(),
         Some(existing)
     );
-    assert!(service.get_user_by_node_id(&second).await.data.is_some());
+    assert!(grimoire::users::lookup::get_user_by_node_id(&second)
+        .await
+        .data
+        .is_some());
 
     let previously_removed = "e".repeat(64);
     identities
@@ -359,7 +385,10 @@ level = "warn"
             .deleted_at,
         None
     );
-    assert!(service.get_user_by_node_id(&second).await.data.is_none());
+    assert!(grimoire::users::lookup::get_user_by_node_id(&second)
+        .await
+        .data
+        .is_none());
     for (command, args) in [
         (
             "peers_allow",
@@ -419,7 +448,11 @@ level = "warn"
         .success
     );
     assert_eq!(
-        service.get_user_by_node_id(&second).await.data.unwrap().id,
+        grimoire::users::lookup::get_user_by_node_id(&second)
+            .await
+            .data
+            .unwrap()
+            .id,
         alice.id
     );
     assert_eq!(

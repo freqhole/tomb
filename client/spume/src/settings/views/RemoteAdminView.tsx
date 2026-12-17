@@ -18,20 +18,22 @@ import { whoamiForRemote } from "../../app/services/remotes/authService";
 import { adminClientFor } from "../../app/api/adminClient";
 import { isCharnelMode } from "../../app/services/charnel";
 import { isP2PRemote, type Remote } from "../../app/services/storage/schemas/remote";
-import { AdminClient, AdminCommandError } from "@freqhole/api-client";
-import { createBusyActions } from "@freqhole/haruspex/solid";
+import type { AdminClient } from "@freqhole/api-client";
+import { createBusyActions, type UserSelection } from "@freqhole/haruspex/solid";
 import {
+  adminErrorMessage,
   adminUserOps,
   type AdminUserSummary,
   type AdminInviteInfo,
   type AdminPeerSummary,
 } from "@freqhole/haruspex/admin";
+import { buildNodeShareUrl, extractNodeId } from "@freqhole/haruspex/share";
 import { toast } from "../../components/feedback/Toast";
 import { CopyButton } from "../../components/buttons/CopyButton";
 import { DEFAULT_SHARE_WEB_HOST } from "../../utils/permalink";
 import { formatDate } from "../../utils/dateTime";
 import { truncateMiddle } from "../../utils/truncate";
-import { UserAutocomplete, type UserSelection } from "./UserAutocomplete";
+import { UserAutocomplete } from "./UserAutocomplete";
 import { KnocksSection } from "./knocks/KnocksSection";
 import { LibraryStorageSection } from "./LibraryStorageSection";
 
@@ -135,20 +137,8 @@ export function RemoteAdminView() {
 
 function NodeIdSection(props: { remote: Remote }) {
   const peerAddr = () => (isP2PRemote(props.remote) ? props.remote.peer_addr : "");
-  const nodeId = () => {
-    // peer_addr may be a 64-hex node id or a json blob; for QR we want the id
-    const v = peerAddr();
-    if (/^[0-9a-f]{64}$/i.test(v)) return v;
-    try {
-      const parsed = JSON.parse(v);
-      if (typeof parsed?.node_id === "string") return parsed.node_id;
-    } catch {
-      // ignore
-    }
-    return v;
-  };
-
-  const shareUrl = () => `${DEFAULT_SHARE_WEB_HOST}/?r=${nodeId()}`;
+  const nodeId = () => extractNodeId(peerAddr());
+  const shareUrl = () => buildNodeShareUrl(peerAddr(), DEFAULT_SHARE_WEB_HOST);
 
   const [showQr, setShowQr] = createSignal(false);
   const [qrUrl, setQrUrl] = createSignal<string | null>(null);
@@ -214,15 +204,6 @@ function NodeIdSection(props: { remote: Remote }) {
 
 type RoleOption = "admin" | "member" | "viewer";
 
-function adminErrMessage(e: unknown): string {
-  if (e instanceof AdminCommandError) {
-    const first = e.response.errors?.[0];
-    if (first?.detail) return first.detail;
-    return e.message;
-  }
-  return e instanceof Error ? e.message : String(e);
-}
-
 // ------------------------------------------------------------------
 // users (with peer nodes grouped under each user)
 // ------------------------------------------------------------------
@@ -248,7 +229,7 @@ function UsersSection(props: { client: AdminClient; remote: Remote }) {
         }
         return { users, peersByUser };
       } catch (e) {
-        toast.error(`users load failed: ${adminErrMessage(e)}`);
+        toast.error(`users load failed: ${adminErrorMessage(e)}`);
         return {
           users: [] as AdminUserSummary[],
           peersByUser: new Map<string, AdminPeerSummary[]>(),
@@ -261,7 +242,7 @@ function UsersSection(props: { client: AdminClient; remote: Remote }) {
 
   const actions = createBusyActions<
     "update" | "delete" | "hardDelete" | "restore" | "removePeer" | "restorePeer"
-  >({ onError: (label, e) => toast.error(`${label} failed: ${adminErrMessage(e)}`) });
+  >({ onError: (label, e) => toast.error(`${label} failed: ${adminErrorMessage(e)}`) });
   const updating = () => actions.busy("update");
   const deleting = () => actions.busy("delete");
   const hardDeleting = () => actions.busy("hardDelete");
@@ -619,7 +600,7 @@ function AllowPeerForm(props: { client: AdminClient; remote: Remote; onAllowed: 
       setSelection(null);
       props.onAllowed();
     } catch (e) {
-      toast.error(`allow failed: ${adminErrMessage(e)}`);
+      toast.error(`allow failed: ${adminErrorMessage(e)}`);
     } finally {
       setAllowing(false);
     }
@@ -681,7 +662,7 @@ function InvitesSection(props: { client: AdminClient }) {
       try {
         return await ops.listInvites(active);
       } catch (e) {
-        toast.error(`invites list failed: ${adminErrMessage(e)}`);
+        toast.error(`invites list failed: ${adminErrorMessage(e)}`);
         return [] as AdminInviteInfo[];
       }
     }
@@ -694,7 +675,7 @@ function InvitesSection(props: { client: AdminClient }) {
   const [lastGenerated, setLastGenerated] = createSignal<string[]>([]);
 
   const actions = createBusyActions<"generate" | "revoke" | "updateRole">({
-    onError: (label, e) => toast.error(`${label} failed: ${adminErrMessage(e)}`),
+    onError: (label, e) => toast.error(`${label} failed: ${adminErrorMessage(e)}`),
   });
   const generating = () => actions.busy("generate") !== null;
   const revoking = () => actions.busy("revoke");
@@ -738,7 +719,7 @@ function InvitesSection(props: { client: AdminClient }) {
       toast.success(`revoked ${revoked} invite${revoked === 1 ? "" : "s"}`);
       await refetch();
     } catch (e) {
-      toast.error(`revoke all failed: ${adminErrMessage(e)}`);
+      toast.error(`revoke all failed: ${adminErrorMessage(e)}`);
     }
   };
 

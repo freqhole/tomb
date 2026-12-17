@@ -29,6 +29,7 @@ clap = { workspace = true }
 
 # Internal dependencies
 grimoire = { path = "../grimoire", default-features = false }
+haruspex = { path = "../lib/haruspex/rust", default-features = false }
 
 # Additional dependencies
 mime_guess = { workspace = true }

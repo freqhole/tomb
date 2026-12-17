@@ -7,7 +7,7 @@ use crate::config::FederationConfig;
 use crate::error::GrimoireResult;
 use crate::federation::client::{GroupMember, HaruspexClient};
 use crate::response::GrimoireResponse;
-use crate::users::{User, UserPeerNode, UserService};
+use crate::users::{User, UserPeerNode};
 use std::collections::HashSet;
 
 /// result of a sync operation
@@ -91,7 +91,6 @@ pub async fn sync_users_from_haruspex(
     let default_role = crate::users::role_from_setting(&config.default_role);
 
     // sync each member to freqhole
-    let user_service = UserService::new();
     for member in &all_members {
         // use display_name as username, falling back to user_id
         let username = member
@@ -99,14 +98,13 @@ pub async fn sync_users_from_haruspex(
             .clone()
             .unwrap_or_else(|| member.user_id.clone());
 
-        match user_service
-            .sync_federated_user(
-                &username,
-                &member.user_id,
-                default_role,
-                member.avatar_url.as_deref(),
-            )
-            .await
+        match super::accounts::sync_federated_user(
+            &username,
+            &member.user_id,
+            default_role,
+            member.avatar_url.as_deref(),
+        )
+        .await
         {
             GrimoireResponse {
                 success: true,
@@ -147,9 +145,12 @@ pub async fn sync_users_from_haruspex(
             .iter()
             .find(|u| u.haruspex_user_id.as_ref() == Some(&peer.user_id))
         {
-            match user_service
-                .upsert_peer_node(&user.id, &peer.node_id, peer.instance_name.as_deref())
-                .await
+            match crate::users::devices::upsert_peer_node(
+                &user.id,
+                &peer.node_id,
+                peer.instance_name.as_deref(),
+            )
+            .await
             {
                 GrimoireResponse {
                     success: true,
@@ -232,7 +233,6 @@ pub async fn sync_users_from_stored_credentials(
     let default_role = crate::users::role_from_setting(&config.default_role);
 
     // sync each member to freqhole
-    let user_service = UserService::new();
     for member in &all_members {
         // use display_name as username, falling back to user_id
         let username = member
@@ -240,14 +240,13 @@ pub async fn sync_users_from_stored_credentials(
             .clone()
             .unwrap_or_else(|| member.user_id.clone());
 
-        match user_service
-            .sync_federated_user(
-                &username,
-                &member.user_id,
-                default_role,
-                member.avatar_url.as_deref(),
-            )
-            .await
+        match super::accounts::sync_federated_user(
+            &username,
+            &member.user_id,
+            default_role,
+            member.avatar_url.as_deref(),
+        )
+        .await
         {
             GrimoireResponse {
                 data: Some(user), ..
@@ -280,9 +279,12 @@ pub async fn sync_users_from_stored_credentials(
             .iter()
             .find(|u| u.haruspex_user_id.as_ref() == Some(&peer.user_id))
         {
-            match user_service
-                .upsert_peer_node(&user.id, &peer.node_id, peer.instance_name.as_deref())
-                .await
+            match crate::users::devices::upsert_peer_node(
+                &user.id,
+                &peer.node_id,
+                peer.instance_name.as_deref(),
+            )
+            .await
             {
                 GrimoireResponse {
                     success: true,

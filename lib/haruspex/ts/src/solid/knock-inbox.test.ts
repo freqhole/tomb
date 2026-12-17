@@ -1,6 +1,6 @@
 import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { createKnockInbox, type KnockInboxDeps } from "./knock-inbox.js";
+import { adminRemotesOf, createKnockInbox, type KnockInboxDeps } from "./knock-inbox.js";
 
 interface Row {
   id: string;
@@ -180,5 +180,30 @@ describe("createKnockInbox", () => {
       expect(onActionError).toHaveBeenCalledWith("list", null, expect.any(Error));
       dispose();
     });
+  });
+});
+
+describe("adminRemotesOf", () => {
+  it("filters with the supplied admin check and sorts by remote name", async () => {
+    const remotes = [
+      { id: "z", name: "zeta" },
+      { id: "b", name: "beta" },
+      { id: "a", name: "alpha" },
+    ];
+
+    const admins = await adminRemotesOf(remotes, (remote) => remote.id !== "b");
+
+    expect(admins).toEqual([remotes[2], remotes[0]]);
+  });
+
+  it("awaits asynchronous admin checks", async () => {
+    const remotes = [
+      { id: "admin", name: "admin remote" },
+      { id: "member", name: "member remote" },
+    ];
+    const isAdmin = vi.fn(async (remote: (typeof remotes)[number]) => remote.id === "admin");
+
+    await expect(adminRemotesOf(remotes, isAdmin)).resolves.toEqual([remotes[0]]);
+    expect(isAdmin).toHaveBeenCalledTimes(2);
   });
 });

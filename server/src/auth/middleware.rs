@@ -7,6 +7,10 @@ use axum::{
     response::Response,
 };
 use tower_sessions::Session;
+use uuid::Uuid;
+
+use haruspex::auth::sqlite::SqliteAuthStore;
+use haruspex::auth::{AuthFailure, AuthResolver};
 
 use crate::{auth::session, error::ApiError, state::AppState};
 
@@ -63,20 +67,23 @@ async fn request_user(
     api_keys: Vec<String>,
 ) -> Result<Option<AuthenticatedUser>, ApiError> {
     if let Some(session_data) = session::load_session(session).await? {
-        let response = grimoire::users::UserService::new()
-            .get_active_user(&session_data.user_id)
-            .await;
-        if let Some(user) = response.data {
-            return Ok(Some(user.into()));
-        }
-        // a failure other than "no such user" is the server's, not the caller's
-        if response.errors.is_empty()
-            || response
-                .errors
-                .iter()
-                .any(|error| error.error_type != "user_not_found")
-        {
-            return Err(ApiError::Internal(response.message));
+        if let Ok(account_id) = Uuid::parse_str(&session_data.user_id) {
+            let pool = grimoire::database::connect_haruspex()
+                .await
+                .map_err(|error| ApiError::Internal(error.to_string()))?;
+            match SqliteAuthStore::new(pool).by_account(account_id).await {
+                Ok(account) => {
+                    return Ok(Some(AuthenticatedUser {
+                        user_id: account.id.simple().to_string(),
+                        username: account.username,
+                        role: account.role,
+                    }))
+                }
+                Err(AuthFailure::Store(error)) => {
+                    return Err(ApiError::Internal(error.to_string()))
+                }
+                Err(_) => {}
+            }
         }
     }
     for api_key in api_keys {

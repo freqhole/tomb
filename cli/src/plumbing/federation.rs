@@ -382,7 +382,7 @@ async fn allow_peer(
     username: Option<String>,
     role: Option<String>,
 ) -> CommandOutput<serde_json::Value> {
-    use grimoire::users::{CreateUserRequest, UserRole, UserService};
+    use grimoire::users::{CreateUserRequest, UserRole};
 
     // validate node_id looks reasonable (64 hex chars)
     if node_id.len() != 64 || !node_id.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -409,11 +409,9 @@ async fn allow_peer(
     // determine username - use provided or generate from node_id prefix
     let username = username.unwrap_or_else(|| format!("peer_{}", &node_id[..8]));
 
-    let service = UserService::new();
-
     // try to find existing user by username
     let (user, created_user) = {
-        let find_result = service.get_user_by_username(&username).await;
+        let find_result = grimoire::users::lookup::get_user_by_username(&username).await;
         if let Some(existing) = find_result.data {
             (existing, false)
         } else {
@@ -423,7 +421,7 @@ async fn allow_peer(
                 role: Some(user_role),
                 invite_code: None,
             };
-            let create_result = service.register_user(&request).await;
+            let create_result = grimoire::users::provision::register_user(&request).await;
             match create_result.data {
                 Some(user) => (user, true),
                 None => {
@@ -439,7 +437,7 @@ async fn allow_peer(
     };
 
     // link node_id to user
-    let peer_result = service.upsert_peer_node(&user.id, &node_id, None).await;
+    let peer_result = grimoire::users::devices::upsert_peer_node(&user.id, &node_id, None).await;
 
     if peer_result.data.is_none() {
         let err = peer_result
@@ -491,8 +489,6 @@ async fn accept_knock(
     user_id: Option<String>,
 ) -> CommandOutput<serde_json::Value> {
     use grimoire::federation::knock::ProcessKnockRequest;
-    use grimoire::users::UserService;
-
     let request = ProcessKnockRequest {
         username,
         role,
@@ -500,8 +496,7 @@ async fn accept_knock(
     };
 
     // get root user for admin_user_id
-    let service = UserService::new();
-    let admin_user = match service.get_first_root_user().await {
+    let admin_user = match grimoire::users::lookup::get_first_root_user().await {
         grimoire::response::GrimoireResponse {
             data: Some(user), ..
         } => user,
@@ -534,11 +529,8 @@ async fn accept_knock(
 }
 
 async fn reject_knock(knock_id: String) -> CommandOutput<serde_json::Value> {
-    use grimoire::users::UserService;
-
     // get root user for admin_user_id
-    let service = UserService::new();
-    let admin_user = match service.get_first_root_user().await {
+    let admin_user = match grimoire::users::lookup::get_first_root_user().await {
         grimoire::response::GrimoireResponse {
             data: Some(user), ..
         } => user,

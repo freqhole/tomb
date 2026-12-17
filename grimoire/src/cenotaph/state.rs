@@ -20,7 +20,7 @@ use super::wire::{
     user_role_to_peer_role, ConnectedControllerInfo, PairingCode, PairingSnapshot, PeerRole,
     PlayerSession, SessionMode,
 };
-use crate::users::{UserRole, UserService};
+use crate::users::UserRole;
 
 #[derive(Debug, Clone, Default)]
 pub struct PairingRuntimeState {
@@ -79,10 +79,8 @@ pub fn mark_disconnected(state: &SharedPairingState, node_id: &str) {
 /// that grants `Member` (unlimited-while-active - the common
 /// household-pairing case).
 pub async fn ensure_current_pairing_code(state: &SharedPairingState, hint: Option<String>) {
-    let service = UserService::new();
-
     if let Some(code) = &hint {
-        let resp = service.check_invite_code(code).await;
+        let resp = crate::users::provision::check_invite_code(code).await;
         if let Some(invite) = resp.data.filter(|_| resp.success) {
             let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
             guard.current_code = Some(PairingCode {
@@ -93,13 +91,13 @@ pub async fn ensure_current_pairing_code(state: &SharedPairingState, hint: Optio
         }
     }
 
-    let has_peers = service.has_peer_nodes().await;
+    let has_peers = crate::users::lookup::has_peer_nodes().await;
     let (role, max_uses) = if has_peers {
         (UserRole::Member, 0) // 0 = unlimited while active
     } else {
         (UserRole::Admin, 1) // bootstrap: exactly one admin redemption
     };
-    let resp = service.create_player_pairing_code(role, max_uses, 6).await;
+    let resp = crate::users::provision::create_player_pairing_code(role, max_uses, 6).await;
     if let Some(invite) = resp.data.filter(|_| resp.success) {
         let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
         guard.current_code = Some(PairingCode {
@@ -129,10 +127,7 @@ pub fn set_session_mode(state: &SharedPairingState, mode: SessionMode) {
 /// the stale one - see the `warn!` below for the server-side log, which
 /// alone isn't enough for a UI to explain itself to the user.
 pub async fn regenerate_admin_pin(state: &SharedPairingState) -> Result<(), String> {
-    let service = UserService::new();
-    let resp = service
-        .create_player_pairing_code(UserRole::Admin, 1, 6)
-        .await;
+    let resp = crate::users::provision::create_player_pairing_code(UserRole::Admin, 1, 6).await;
     match resp.data.filter(|_| resp.success) {
         Some(invite) => {
             let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -154,10 +149,7 @@ pub async fn regenerate_admin_pin(state: &SharedPairingState) -> Result<(), Stri
 /// admin-bootstrap one above. see `regenerate_admin_pin`'s doc comment
 /// for why this returns `Result` instead of swallowing failures.
 pub async fn regenerate_session_pin(state: &SharedPairingState) -> Result<(), String> {
-    let service = UserService::new();
-    let resp = service
-        .create_player_pairing_code(UserRole::Member, 0, 6)
-        .await;
+    let resp = crate::users::provision::create_player_pairing_code(UserRole::Member, 0, 6).await;
     match resp.data.filter(|_| resp.success) {
         Some(invite) => {
             let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -185,8 +177,10 @@ pub async fn remove_controller(state: &SharedPairingState, node_id: &str) {
             guard.session = Some(session);
         }
     }
-    let service = UserService::new();
-    if let Some(user) = service.get_user_by_peer_node_id(node_id).await.data {
-        let _ = service.remove_peer_node(&user.id, node_id).await;
+    if let Some(user) = crate::users::lookup::get_user_by_peer_node_id(node_id)
+        .await
+        .data
+    {
+        let _ = crate::users::devices::remove_peer_node(&user.id, node_id).await;
     }
 }

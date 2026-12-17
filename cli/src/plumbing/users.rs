@@ -4,7 +4,7 @@
 use crate::plumbing::utils::CommandOutput;
 use clap::Subcommand;
 use grimoire::offal::Caller;
-use grimoire::users::{CreateUserRequest, UserCreatedResponse, UserRole, UserService};
+use grimoire::users::{CreateUserRequest, UserCreatedResponse, UserRole};
 use serde_json::{json, Value};
 
 #[derive(Subcommand)]
@@ -123,8 +123,8 @@ pub enum ApiKeyAction {
 type Output = CommandOutput<Value>;
 
 /// the first root user, who runs every admin command from the cli.
-async fn root_caller(service: &UserService) -> Result<Caller, Output> {
-    let response = service.get_first_root_user().await;
+async fn root_caller() -> Result<Caller, Output> {
+    let response = grimoire::users::lookup::get_first_root_user().await;
     match response.data {
         Some(user) => Ok(Caller::new(user.id, user.username, user.role)),
         None => Err(CommandOutput::failure(
@@ -137,12 +137,8 @@ async fn root_caller(service: &UserService) -> Result<Caller, Output> {
 
 /// run one admin command as the first root user: its data, or the failure
 /// to print.
-async fn admin(
-    service: &UserService,
-    command: &str,
-    args: Value,
-) -> Result<(String, Value), Output> {
-    let caller = root_caller(service).await?;
+async fn admin(command: &str, args: Value) -> Result<(String, Value), Output> {
+    let caller = root_caller().await?;
     let response = grimoire::admin_dispatch::handle(command, args, &caller).await;
     if response.success {
         Ok((response.message, response.data.unwrap_or(Value::Null)))
@@ -176,8 +172,8 @@ fn prompt_account_link() -> bool {
 }
 
 /// ask which account a link code is for.
-async fn prompt_link_target(service: &UserService) -> Result<String, Output> {
-    let (_, users) = admin(service, "users_list", Value::Null).await?;
+async fn prompt_link_target() -> Result<String, Output> {
+    let (_, users) = admin("users_list", Value::Null).await?;
     let users = users.as_array().cloned().unwrap_or_default();
     if users.is_empty() {
         return Err(CommandOutput::failure(
@@ -224,13 +220,12 @@ fn prompt_role() -> String {
 
 /// Handle user commands
 pub async fn handle_command(action: UserAction) -> Output {
-    let service = UserService::new();
-    match run(&service, action).await {
+    match run(action).await {
         Ok(output) | Err(output) => output,
     }
 }
 
-async fn run(service: &UserService, action: UserAction) -> Result<Output, Output> {
+async fn run(action: UserAction) -> Result<Output, Output> {
     Ok(match action {
         UserAction::Create {
             mut request,
@@ -247,7 +242,7 @@ async fn run(service: &UserService, action: UserAction) -> Result<Output, Output
                 }
                 request.invite_code = None;
             }
-            let response = service.register_user(&request).await;
+            let response = grimoire::users::provision::register_user(&request).await;
             let Some(user) = response.data.filter(|_| response.success) else {
                 return Err(CommandOutput::failure(
                     response.message,
@@ -278,7 +273,7 @@ async fn run(service: &UserService, action: UserAction) -> Result<Output, Output
                 "limit": limit,
                 "offset": offset,
             });
-            let (_, users) = admin(service, "users_list", args).await?;
+            let (_, users) = admin("users_list", args).await?;
             let users: Vec<Value> = users
                 .as_array()
                 .cloned()
@@ -302,23 +297,23 @@ async fn run(service: &UserService, action: UserAction) -> Result<Output, Output
         UserAction::Update { user_id, role } => {
             if let Some(role) = role {
                 let args = json!({ "user_id": user_id, "role": role });
-                admin(service, "users_update_role", args).await?;
+                admin("users_update_role", args).await?;
             }
-            let (_, user) = admin(service, "users_get", json!({ "user_id": user_id })).await?;
+            let (_, user) = admin("users_get", json!({ "user_id": user_id })).await?;
             let message = format!("User updated: {}", user["username"].as_str().unwrap_or(""));
             CommandOutput::success(message, user)
         }
         UserAction::Delete { user_id } => {
-            admin(service, "users_delete", json!({ "user_id": user_id })).await?;
+            admin("users_delete", json!({ "user_id": user_id })).await?;
             CommandOutput::success(format!("User deleted: {user_id}"), Value::Null)
         }
         UserAction::HardDelete { user_id } => {
-            admin(service, "users_hard_delete", json!({ "user_id": user_id })).await?;
+            admin("users_hard_delete", json!({ "user_id": user_id })).await?;
             CommandOutput::success(format!("user permanently deleted: {user_id}"), Value::Null)
         }
         UserAction::HardDeletePeerNode { user_id, node_id } => {
             let args = json!({ "user_id": user_id, "node_id": node_id });
-            admin(service, "users_hard_delete_peer_node", args).await?;
+            admin("users_hard_delete_peer_node", args).await?;
             CommandOutput::success(
                 format!("peer node hard-deleted: user={user_id} node={node_id}"),
                 Value::Null,
@@ -336,9 +331,9 @@ async fn run(service: &UserService, action: UserAction) -> Result<Output, Output
                 None => prompt_account_link(),
             };
             let codes: Vec<Value> = if account_link {
-                let user_id = prompt_link_target(service).await?;
+                let user_id = prompt_link_target().await?;
                 let args = json!({ "user_id": user_id });
-                let (_, link) = admin(service, "users_generate_account_link", args).await?;
+                let (_, link) = admin("users_generate_account_link", args).await?;
                 vec![link]
             } else {
                 let role = role.unwrap_or_else(prompt_role);
@@ -348,7 +343,7 @@ async fn run(service: &UserService, action: UserAction) -> Result<Output, Output
                     "role": role,
                     "expires_hours": expires_hours,
                 });
-                let (_, generated) = admin(service, "invites_generate", args).await?;
+                let (_, generated) = admin("invites_generate", args).await?;
                 generated["codes"].as_array().cloned().unwrap_or_default()
             };
             let codes: Vec<Value> = codes
@@ -363,31 +358,31 @@ async fn run(service: &UserService, action: UserAction) -> Result<Output, Output
         }
         UserAction::ListInvites { active_only } => {
             let args = json!({ "active_only": active_only });
-            let (_, codes) = admin(service, "invites_list", args).await?;
+            let (_, codes) = admin("invites_list", args).await?;
             let count = codes.as_array().map(Vec::len).unwrap_or(0);
             CommandOutput::success(format!("Found {}", plural(count, "invite code")), codes)
         }
         UserAction::DeactivateInvite { code } => {
-            admin(service, "invites_revoke", json!({ "code": code })).await?;
+            admin("invites_revoke", json!({ "code": code })).await?;
             CommandOutput::success(format!("Invite code deactivated: {code}"), Value::Null)
         }
-        UserAction::ApiKey { action } => api_key(service, action).await?,
+        UserAction::ApiKey { action } => api_key(action).await?,
     })
 }
 
-async fn api_key(service: &UserService, action: ApiKeyAction) -> Result<Output, Output> {
+async fn api_key(action: ApiKeyAction) -> Result<Output, Output> {
     let username = match &action {
         ApiKeyAction::Generate { username }
         | ApiKeyAction::Revoke { username }
         | ApiKeyAction::ShowStatus { username } => username.clone(),
     };
-    let found = service.get_user_by_username(&username).await;
+    let found = grimoire::users::lookup::get_user_by_username(&username).await;
     let Some(user) = found.data.filter(|_| found.success) else {
         return Err(CommandOutput::failure(found.message, found.errors, ()));
     };
     match action {
         ApiKeyAction::Generate { .. } => {
-            let issued = service.generate_api_key(&user.id).await;
+            let issued = grimoire::users::api_keys::generate_api_key(&user.id).await;
             let Some(api_key) = issued
                 .data
                 .and_then(|user| user.api_key)
@@ -404,7 +399,7 @@ async fn api_key(service: &UserService, action: ApiKeyAction) -> Result<Output, 
             ))
         }
         ApiKeyAction::Revoke { .. } => {
-            let status = service.api_key_status(&user.id).await;
+            let status = grimoire::users::api_keys::api_key_status(&user.id).await;
             match status.data.filter(|_| status.success) {
                 Some(status) if status.has_api_key => {}
                 Some(_) => {
@@ -416,7 +411,7 @@ async fn api_key(service: &UserService, action: ApiKeyAction) -> Result<Output, 
                 }
                 None => return Err(CommandOutput::failure(status.message, status.errors, ())),
             }
-            let revoked = service.revoke_api_key(&user.id).await;
+            let revoked = grimoire::users::api_keys::revoke_api_key(&user.id).await;
             if !revoked.success {
                 return Err(CommandOutput::failure(revoked.message, revoked.errors, ()));
             }
@@ -426,7 +421,7 @@ async fn api_key(service: &UserService, action: ApiKeyAction) -> Result<Output, 
             ))
         }
         ApiKeyAction::ShowStatus { .. } => {
-            let status = service.api_key_status(&user.id).await;
+            let status = grimoire::users::api_keys::api_key_status(&user.id).await;
             let Some(status) = status.data.filter(|_| status.success) else {
                 return Err(CommandOutput::failure(status.message, status.errors, ()));
             };

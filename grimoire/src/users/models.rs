@@ -5,13 +5,12 @@
 
 use crate::error::ErrorDetail;
 use serde::{Deserialize, Serialize};
-use std::fmt;
 use thiserror::Error;
-use time::OffsetDateTime;
 
 /// the role a user holds. one type across haruspex and grimoire: ordered
 /// viewer < member < admin < root, so "at least admin" is `role >= Role::Admin`.
 pub use haruspex::acl::Role as UserRole;
+pub use haruspex::invite::InviteCode;
 
 /// User account information
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,157 +45,6 @@ pub struct UserPeerNode {
     pub deleted_at: Option<i64>,
 }
 
-/// Peer node with associated user information for listing
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PeerNodeWithUser {
-    pub user_id: String,
-    pub node_id: String,
-    pub instance_name: Option<String>,
-    pub created_at: i64,
-    pub last_seen_at: Option<i64>,
-    pub username: String,
-    pub role: String,
-    /// soft-delete timestamp on the peer row (independent of user delete).
-    pub deleted_at: Option<i64>,
-    /// soft-delete timestamp on the joined user row.
-    pub user_deleted_at: Option<i64>,
-}
-
-impl User {
-    /// Check if this user has admin privileges
-    pub fn is_admin(&self) -> bool {
-        self.role.is_admin()
-    }
-
-    /// Check if this user account is soft-deleted
-    pub fn is_deleted(&self) -> bool {
-        self.deleted_at.is_some()
-    }
-}
-
-/// Invite code types
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "kebab-case")]
-pub enum InviteCodeType {
-    /// Regular invite code for new user registration
-    #[default]
-    Invite,
-    /// Account linking code for existing users
-    AccountLink,
-}
-
-impl fmt::Display for InviteCodeType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            InviteCodeType::Invite => write!(f, "invite"),
-            InviteCodeType::AccountLink => write!(f, "account-link"),
-        }
-    }
-}
-
-impl From<String> for InviteCodeType {
-    fn from(s: String) -> Self {
-        match s.to_lowercase().as_str() {
-            "account-link" => InviteCodeType::AccountLink,
-            _ => InviteCodeType::Invite,
-        }
-    }
-}
-
-/// Invite code for user registration and account linking
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InviteCode {
-    pub id: String,
-    pub code: String,
-    pub created_at: i64,
-    pub used_at: Option<i64>,
-    pub used_by_id: Option<String>,
-    pub is_active: bool,
-    pub code_type: InviteCodeType,
-    pub link_for_user_id: Option<String>,
-    pub link_expires_at: Option<i64>,
-    /// role granted to users who register with this code
-    pub grants_role: UserRole,
-    /// `<= 0` means unlimited redemptions while otherwise valid; `>= 1`
-    /// caps total redemptions at that count. codes created before this
-    /// field existed default to `1` (single-use, matching the original
-    /// behavior exactly).
-    pub max_uses: i64,
-    /// how many times this code has actually been redeemed so far.
-    pub use_count: i64,
-}
-
-impl InviteCode {
-    pub fn availability_at(&self, now: i64) -> haruspex::invite::policy::InviteAvailability {
-        haruspex::invite::policy::InviteUsage {
-            is_active: self.is_active,
-            expires_at: self.link_expires_at,
-            max_uses: self.max_uses,
-            use_count: self.use_count,
-        }
-        .availability(now)
-    }
-
-    /// Check if this is an account link code (vs regular invite code)
-    pub fn is_account_link_code(&self) -> bool {
-        self.code_type == InviteCodeType::AccountLink
-    }
-
-    /// Check if this is a regular invite code
-    pub fn is_invite_code(&self) -> bool {
-        self.code_type == InviteCodeType::Invite
-    }
-
-    /// Check if the account link code has expired
-    pub fn is_expired(&self) -> bool {
-        self.availability_at(OffsetDateTime::now_utc().unix_timestamp())
-            == haruspex::invite::policy::InviteAvailability::Expired
-    }
-
-    /// Check if the code is valid for use (active, not expired, under its redemption quota)
-    pub fn is_valid_for_use(&self) -> bool {
-        self.availability_at(OffsetDateTime::now_utc().unix_timestamp())
-            == haruspex::invite::policy::InviteAvailability::Available
-    }
-
-    /// Get the target user ID for account link codes
-    pub fn get_target_user_id(&self) -> Option<&String> {
-        if self.is_account_link_code() {
-            self.link_for_user_id.as_ref()
-        } else {
-            None
-        }
-    }
-}
-
-/// User session information
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserSession {
-    pub id: String,
-    pub user_id: String,
-    pub created_at: i64,
-    pub last_accessed_at: i64,
-    pub expires_at: Option<i64>,
-    pub user_agent: Option<String>,
-    pub ip_address: Option<String>,
-}
-
-impl UserSession {
-    /// Check if the session has expired
-    pub fn is_expired(&self) -> bool {
-        if let Some(expires_at) = self.expires_at {
-            OffsetDateTime::now_utc().unix_timestamp() > expires_at
-        } else {
-            false
-        }
-    }
-
-    /// Check if the session is valid (not expired)
-    pub fn is_valid(&self) -> bool {
-        !self.is_expired()
-    }
-}
-
 // favorites/ratings types (FavoriteTarget, RatingTarget, UserFavorite,
 // UserRating) live in the `favoritez` submodule and are re-exported from
 // users::mod for convenience
@@ -215,16 +63,9 @@ pub struct CreateUserRequest {
     pub invite_code: Option<String>,
 }
 
-/// Request to update an existing user
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UpdateUserRequest {
-    pub role: Option<UserRole>,
-}
-
 /// Request to create an invite code
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateInviteCodeRequest {
-    pub code_type: Option<InviteCodeType>,
     pub link_for_user_id: Option<String>,
     pub expires_hours: Option<u32>,
     /// role granted to users who register with this code (default: Member)
@@ -238,28 +79,6 @@ pub struct CreateInviteCodeRequest {
 
 // favorites/ratings request types (SetFavoriteRequest, SetRatingRequest) live
 // in the `favoritez` submodule and are re-exported from users::mod
-
-/// Query parameters for user searches
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserQueryParams {
-    pub username: Option<String>,
-    pub role: Option<UserRole>,
-    pub include_deleted: Option<bool>,
-    pub limit: Option<u32>,
-    pub offset: Option<u32>,
-}
-
-impl Default for UserQueryParams {
-    fn default() -> Self {
-        Self {
-            username: None,
-            role: None,
-            include_deleted: Some(false),
-            limit: Some(50),
-            offset: Some(0),
-        }
-    }
-}
 
 /// Authentication and user system errors
 #[derive(Debug, Error)]
@@ -343,46 +162,6 @@ impl From<AuthError> for ErrorDetail {
 /// Result type for auth operations
 pub type AuthResult<T> = Result<T, AuthError>;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use haruspex::invite::policy::InviteAvailability;
-
-    #[test]
-    fn invite_availability_uses_shared_policy() {
-        let mut invite = InviteCode {
-            id: "id".into(),
-            code: "code".into(),
-            created_at: 0,
-            used_at: None,
-            used_by_id: None,
-            is_active: true,
-            code_type: InviteCodeType::AccountLink,
-            link_for_user_id: Some("user".into()),
-            link_expires_at: Some(100),
-            grants_role: UserRole::Member,
-            max_uses: 2,
-            use_count: 1,
-        };
-        assert_eq!(invite.availability_at(100), InviteAvailability::Available);
-        assert_eq!(invite.availability_at(101), InviteAvailability::Expired);
-        invite.use_count = 2;
-        invite.is_active = false;
-        assert_eq!(invite.availability_at(100), InviteAvailability::Exhausted);
-        invite.max_uses = 0;
-        assert_eq!(invite.availability_at(100), InviteAvailability::Inactive);
-    }
-
-    #[test]
-    fn test_invite_code_type_display() {
-        assert_eq!(InviteCodeType::Invite.to_string(), "invite");
-        assert_eq!(InviteCodeType::AccountLink.to_string(), "account-link");
-    }
-
-    // Tests for music-specific types (FavoriteTarget, RatingTarget, UserRating, SetRatingRequest)
-    // have been moved to music/users/models.rs
-}
-
 // ============================================================================
 // CLI Response Types
 // ============================================================================
@@ -394,36 +173,6 @@ pub struct UserCreatedResponse {
     pub username: String,
     pub role: String,
     pub created_at: i64,
-}
-
-/// Response for listing users (CLI output)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserListResponse {
-    pub users: Vec<UserInfoResponse>,
-    pub total: usize,
-}
-
-/// Response for individual user info (CLI output)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UserInfoResponse {
-    pub id: String,
-    pub username: String,
-    pub role: String,
-    pub deleted: bool,
-}
-
-/// Response for invite code generation (CLI output)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InviteCodesGeneratedResponse {
-    pub codes: Vec<InviteCodeInfoResponse>,
-    pub count: usize,
-}
-
-/// Response for individual invite code info (CLI output)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InviteCodeInfoResponse {
-    pub code: String,
-    pub expires_at: Option<i64>,
 }
 
 // ============================================================================

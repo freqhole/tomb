@@ -152,7 +152,7 @@ pub async fn delete_json(body: JsonValue) -> GrimoireResponse<JsonValue> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::users::{CreateUserRequest, UserRole, UserService};
+    use crate::users::{CreateUserRequest, UserRole};
     use haruspex::identity::sqlite::SqliteIdentityStore;
     use haruspex::identity::IdentityStore;
 
@@ -187,13 +187,15 @@ mod tests {
         crate::config::init_config(Some(config_path)).unwrap();
         database::run_migrations().await.unwrap();
 
-        let users = UserService::new();
         let register = |name: &str| CreateUserRequest {
             username: name.into(),
             role: Some(UserRole::Member),
             invite_code: None,
         };
-        let existing = users.register_user(&register("alice")).await.data.unwrap();
+        let existing = crate::users::provision::register_user(&register("alice"))
+            .await
+            .data
+            .unwrap();
         let node = "test-knocking-peer";
         let knock = create_knock(
             node,
@@ -229,8 +231,7 @@ mod tests {
         assert!(!accept_knock(&knock.id, missing, "admin").await.success);
         assert_eq!(status(&knock.id).await, KnockStatus::Pending);
 
-        let deleted = users
-            .register_user(&register("deleted"))
+        let deleted = crate::users::provision::register_user(&register("deleted"))
             .await
             .data
             .unwrap();
@@ -256,7 +257,11 @@ mod tests {
         let mapped_user = crate::users::accounts::user_id_for_identity(device.identity_id);
         assert_eq!(mapped_user, existing.id);
         assert_eq!(
-            users.get_user(&existing.id).await.data.unwrap().role,
+            crate::users::lookup::get_user(&existing.id)
+                .await
+                .data
+                .unwrap()
+                .role,
             UserRole::Member
         );
 
@@ -273,7 +278,11 @@ mod tests {
         let created = accept_knock(&new_knock.id, process("viewer", None), "admin").await;
         assert_eq!(created.data.unwrap().status, KnockStatus::Accepted);
         assert_eq!(
-            users.get_user_by_username("bob").await.data.unwrap().role,
+            crate::users::lookup::get_user_by_username("bob")
+                .await
+                .data
+                .unwrap()
+                .role,
             UserRole::Viewer
         );
     }

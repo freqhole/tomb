@@ -22,6 +22,10 @@ export { checkKnockStatus, sendKnock } from "./requester.js";
 
 export { acceptKnock, denyKnock } from "./responder.js";
 
-export type { PendingKnockCheckerDeps } from "./pending-checker.js";
-export { checkPendingKnocks } from "./pending-checker.js";
+export type {
+  PendingApproval,
+  PendingApprovalCheckerDeps,
+  PendingKnockCheckerDeps,
+} from "./pending-checker.js";
+export { checkPendingApprovals, checkPendingKnocks } from "./pending-checker.js";
 
