@@ -434,6 +434,9 @@ jobs:
         with:
           node-version: 24
 
+      - name: test version bump
+        run: node --test scripts/bump-version.test.mjs
+
       - name: install changesets
         run: npm install --no-save @changesets/cli
 
