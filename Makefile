@@ -560,22 +560,26 @@ bump-version:
 		fi && \
 		$(MAKE) bump-version NEW_VERSION=$$ver; \
 	else \
+		set -e; \
 		echo "bumping version to $(NEW_VERSION)..."; \
 		echo "  updating Cargo.toml..."; \
 		sed -i.bak 's/^version = "[^"]*"/version = "$(NEW_VERSION)"/' Cargo.toml && rm -f Cargo.toml.bak; \
-		echo "  updating Cargo.lock (workspace member versions)..."; \
-		awk -v ver="$(NEW_VERSION)" '/^name = "(grimoire|cli|server|charnel|rathole|client-codegen|haruspex|reliquary)"$$/ { print; getline; sub(/version = "[^"]*"/, "version = \"" ver "\""); print; next } { print }' Cargo.lock > Cargo.lock.tmp && mv Cargo.lock.tmp Cargo.lock; \
+		echo "  updating Cargo lockfiles..."; \
+		for lock in Cargo.lock lib/midden/Cargo.lock; do \
+			awk -v ver="$(NEW_VERSION)" '/^name = "(grimoire|cli|server|charnel|rathole|client-codegen|haruspex|reliquary|midden|tauri-plugin-android-media-session)"$$/ { print; getline; sub(/version = "[^"]*"/, "version = \"" ver "\""); print; next } { print }' "$$lock" > "$$lock.tmp"; \
+			mv "$$lock.tmp" "$$lock"; \
+		done; \
 		echo "  updating lib/midden/Cargo.toml (excluded from the workspace, own version field)..."; \
 		sed -i.bak 's/^version = "[^"]*"/version = "$(NEW_VERSION)"/' lib/midden/Cargo.toml && rm -f lib/midden/Cargo.toml.bak; \
+		echo "  updating android media session plugin Cargo.toml..."; \
+		sed -i.bak 's/^version = "[^"]*"/version = "$(NEW_VERSION)"/' $(TAURI_DIR)/src-tauri/plugins/tauri-plugin-android-media-session/Cargo.toml && rm -f $(TAURI_DIR)/src-tauri/plugins/tauri-plugin-android-media-session/Cargo.toml.bak; \
 		echo "  updating tauri.conf.json..."; \
 		sed -i.bak 's/"version": "[^"]*"/"version": "$(NEW_VERSION)"/' $(TAURI_DIR)/src-tauri/tauri.conf.json && rm -f $(TAURI_DIR)/src-tauri/tauri.conf.json.bak; \
-		echo "  updating package.json files..."; \
-		node -e "const fs=require('fs'); const j=JSON.parse(fs.readFileSync('package.json','utf8')); j.version='$(NEW_VERSION)'; fs.writeFileSync('package.json', JSON.stringify(j,null,4)+'\n');"; \
-		(cd $(TAURI_DIR) && npm version $(NEW_VERSION) --no-git-tag-version --allow-same-version >/dev/null); \
-		(cd client/spume && npm version $(NEW_VERSION) --no-git-tag-version --allow-same-version >/dev/null); \
-		(cd client-codegen/freqhole-api-client && npm version $(NEW_VERSION) --no-git-tag-version --allow-same-version >/dev/null); \
-		(cd lib/haruspex/ts && npm version $(NEW_VERSION) --no-git-tag-version --allow-same-version >/dev/null); \
-		(cd lib/reliquary/ts && npm version $(NEW_VERSION) --no-git-tag-version --allow-same-version >/dev/null); \
+		echo "  updating npm package versions and lockfiles..."; \
+		for dir in . $(TAURI_DIR) $(TAURI_DIR)/src-tauri/plugins/tauri-plugin-android-media-session client/rathole/pkg client/share-preview client/spume client-codegen/freqhole-api-client freqhole.net lib/haruspex/ts lib/midden/pkg lib/reliquary/ts; do \
+			(cd "$$dir" && npm version $(NEW_VERSION) --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null); \
+		done; \
+		node scripts/sync-local-package-locks.mjs client/spume/package-lock.json client-codegen/freqhole-api-client/package-lock.json; \
 		echo "  updating version.ts files..."; \
 		sed -i.bak 's/VERSION = "[^"]*"/VERSION = "$(NEW_VERSION)"/' client/spume/src/version.ts && rm -f client/spume/src/version.ts.bak; \
 		sed -i.bak 's/VERSION = "[^"]*"/VERSION = "$(NEW_VERSION)"/' $(TAURI_DIR)/src/version.ts && rm -f $(TAURI_DIR)/src/version.ts.bak; \
