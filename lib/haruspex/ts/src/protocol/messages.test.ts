@@ -12,9 +12,10 @@ describe("CoreMessageSchema", () => {
     expect(parsed).toEqual({ type: "profile-request", v: 1 });
   });
 
-  it("accepts an explicit v", () => {
-    const parsed = CoreMessageSchema.parse({ type: "profile-request", v: 3 });
-    expect(parsed.v).toBe(3);
+  it("accepts the maximum supported v and rejects a future one", () => {
+    const parsed = CoreMessageSchema.parse({ type: "profile-request", v: 1 });
+    expect(parsed.v).toBe(1);
+    expect(() => CoreMessageSchema.parse({ type: "profile-request", v: 2 })).toThrow();
   });
 
   it("rejects a type with no matching variant", () => {
@@ -41,12 +42,28 @@ describe("CoreMessageSchema", () => {
     });
   });
 
-  it("rejects hello with an invalid browse capability", () => {
+  it("normalizes an unknown browse capability to knock", () => {
+    const parsed = CoreMessageSchema.parse({
+      type: "hello",
+      nodeId: "node-abc123",
+      capabilities: { browse: "sometimes" },
+    });
+    expect(parsed).toMatchObject({ capabilities: { browse: "knock" } });
+  });
+
+  it("rejects hello with a missing or non-string browse capability", () => {
     expect(() =>
       CoreMessageSchema.parse({
         type: "hello",
         nodeId: "node-abc123",
-        capabilities: { browse: "sometimes" },
+        capabilities: {},
+      }),
+    ).toThrow();
+    expect(() =>
+      CoreMessageSchema.parse({
+        type: "hello",
+        nodeId: "node-abc123",
+        capabilities: { browse: 1 },
       }),
     ).toThrow();
   });

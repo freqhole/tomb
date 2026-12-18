@@ -1,0 +1,44 @@
+{
+    "description": "unknown outcome strings are dropped without losing valid entries",
+    "input": {
+        "v": 1,
+        "type": "gossip-digest",
+        "pendingKnocks": [],
+        "profiles": [],
+        "friendRequestOutcomes": [
+            {
+                "fromNodeId": "node-alice",
+                "resolverNodeId": "node-bob",
+                "outcome": "expired",
+                "resolvedAt": "2026-07-02T00:00:00Z",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            },
+            {
+                "fromNodeId": "node-carol",
+                "resolverNodeId": "node-dave",
+                "outcome": "rejected",
+                "resolvedAt": "2026-07-02T00:00:00Z",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            }
+        ]
+    },
+    "expect": {
+        "kind": "core",
+        "message": {
+            "v": 1,
+            "type": "gossip-digest",
+            "pendingKnocks": [],
+            "profiles": [],
+            "friendRequestOutcomes": [
+                {
+                    "fromNodeId": "node-carol",
+                    "resolverNodeId": "node-dave",
+                    "outcome": "rejected",
+                    "resolvedAt": "2026-07-02T00:00:00Z",
+                    "expiresAt": "2026-07-31T00:00:00Z"
+                }
+            ]
+        },
+        "droppedEntries": 1
+    }
+}

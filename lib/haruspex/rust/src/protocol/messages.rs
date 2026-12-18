@@ -286,6 +286,105 @@ pub struct GossipDigestProfileEntry {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct GossipDigestPendingFriendRequest {
+    pub from_node_id: String,
+    pub from_username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_avatar_data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_accent_color: Option<i64>,
+    pub to_node_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_avatar_data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_accent_color: Option<i64>,
+    pub requested_at: String,
+    pub expires_at: String,
+}
+
+impl GossipDigestPendingFriendRequest {
+    pub fn new(
+        from_node_id: impl Into<String>,
+        from_username: impl Into<String>,
+        to_node_id: impl Into<String>,
+        requested_at: impl Into<String>,
+        expires_at: impl Into<String>,
+    ) -> Self {
+        Self {
+            from_node_id: from_node_id.into(),
+            from_username: from_username.into(),
+            from_bio: None,
+            from_avatar_data_url: None,
+            from_accent_color: None,
+            to_node_id: to_node_id.into(),
+            to_username: None,
+            to_bio: None,
+            to_avatar_data_url: None,
+            to_accent_color: None,
+            requested_at: requested_at.into(),
+            expires_at: expires_at.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum FriendRequestOutcomeKind {
+    Accepted,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct GossipDigestFriendRequestOutcome {
+    pub from_node_id: String,
+    pub resolver_node_id: String,
+    pub outcome: FriendRequestOutcomeKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolver_username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolver_bio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolver_avatar_data_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolver_accent_color: Option<i64>,
+    pub resolved_at: String,
+    pub expires_at: String,
+}
+
+impl GossipDigestFriendRequestOutcome {
+    pub fn new(
+        from_node_id: impl Into<String>,
+        resolver_node_id: impl Into<String>,
+        outcome: FriendRequestOutcomeKind,
+        resolved_at: impl Into<String>,
+        expires_at: impl Into<String>,
+    ) -> Self {
+        Self {
+            from_node_id: from_node_id.into(),
+            resolver_node_id: resolver_node_id.into(),
+            outcome,
+            resolver_username: None,
+            resolver_bio: None,
+            resolver_avatar_data_url: None,
+            resolver_accent_color: None,
+            resolved_at: resolved_at.into(),
+            expires_at: expires_at.into(),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // the core message set
 // ---------------------------------------------------------------------------
@@ -511,10 +610,10 @@ pub enum CoreMessage {
         changed_by_username: String,
     },
 
-    /// gossip digest sent when a peer comes online. the core shape keeps
-    /// `pendingKnocks` + `profiles`; app-specific sections (skein's
-    /// `canvasUpdates`/`pendingInvites`/`sharedCanvasIds`) live in
-    /// `app_payload`, namespaced by the app.
+    /// gossip digest sent when a peer comes online. relay fields are sent
+    /// only when the relay feature is negotiated; app-specific sections
+    /// (skein's `canvasUpdates`/`pendingInvites`/`sharedCanvasIds`) remain
+    /// opaque in `app_payload`.
     #[serde(rename_all = "camelCase")]
     GossipDigest {
         #[serde(default = "default_version")]
@@ -523,6 +622,10 @@ pub enum CoreMessage {
         pending_knocks: Vec<GossipDigestPendingKnock>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         profiles: Vec<GossipDigestProfileEntry>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pending_friend_requests: Vec<GossipDigestPendingFriendRequest>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        friend_request_outcomes: Vec<GossipDigestFriendRequestOutcome>,
         #[serde(skip_serializing_if = "Option::is_none")]
         app_payload: Option<serde_json::Value>,
     },
@@ -692,7 +795,7 @@ impl<'de> Deserialize<'de> for FriendzMessage {
                 if dropped > 0 {
                     tracing::warn!(
                         count = dropped,
-                        "dropped pending knocks with unsupported authorizing values"
+                        "dropped gossip digest entries with unsupported authorizing values"
                     );
                 }
             }
@@ -748,29 +851,43 @@ fn find_unknown_authorizing_value(value: &Value, message_type: &str) -> Option<S
 }
 
 pub fn drop_unsupported_digest_entries(object: &mut Map<String, Value>) -> usize {
-    let Some(entries) = object
+    let mut dropped = 0;
+    if let Some(entries) = object
         .get_mut("pendingKnocks")
         .and_then(Value::as_array_mut)
-    else {
-        return 0;
-    };
-    let before = entries.len();
-    entries.retain(|entry| {
-        let Some(scope) = entry.get("scope").and_then(Value::as_object) else {
-            return true;
-        };
-        let bad_kind = scope
-            .get("kind")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !matches!(s, "account" | "browse" | "resource"));
-        let bad_role = scope.get("kind").and_then(Value::as_str) == Some("resource")
-            && scope
-                .get("requestedRole")
+    {
+        let before = entries.len();
+        entries.retain(|entry| {
+            let Some(scope) = entry.get("scope").and_then(Value::as_object) else {
+                return true;
+            };
+            let bad_kind = scope
+                .get("kind")
                 .and_then(Value::as_str)
-                .is_some_and(|s| !matches!(s, "viewer" | "member" | "admin" | "root"));
-        !(bad_kind || bad_role)
-    });
-    before - entries.len()
+                .is_some_and(|s| !matches!(s, "account" | "browse" | "resource"));
+            let bad_role = scope.get("kind").and_then(Value::as_str) == Some("resource")
+                && scope
+                    .get("requestedRole")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !matches!(s, "viewer" | "member" | "admin" | "root"));
+            !(bad_kind || bad_role)
+        });
+        dropped += before - entries.len();
+    }
+    if let Some(entries) = object
+        .get_mut("friendRequestOutcomes")
+        .and_then(Value::as_array_mut)
+    {
+        let before = entries.len();
+        entries.retain(|entry| {
+            !entry
+                .get("outcome")
+                .and_then(Value::as_str)
+                .is_some_and(|outcome| !matches!(outcome, "accepted" | "rejected"))
+        });
+        dropped += before - entries.len();
+    }
+    dropped
 }
 
 // ---------------------------------------------------------------------------
@@ -860,12 +977,16 @@ mod tests {
             v: 1,
             pending_knocks: vec![],
             profiles: vec![],
+            pending_friend_requests: vec![],
+            friend_request_outcomes: vec![],
             app_payload: None,
         });
         let json = serde_json::to_string(&digest).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(parsed.get("pendingKnocks").is_none());
         assert!(parsed.get("profiles").is_none());
+        assert!(parsed.get("pendingFriendRequests").is_none());
+        assert!(parsed.get("friendRequestOutcomes").is_none());
 
         let seek = FriendzMessage::Core(CoreMessage::BlobSeek {
             v: 1,
@@ -1076,6 +1197,171 @@ mod tests {
         .clone();
         assert_eq!(drop_unsupported_digest_entries(&mut object), 2);
         assert_eq!(object["pendingKnocks"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn gossip_digest_friend_request_lists_round_trip() {
+        let value = serde_json::json!({
+            "type": "gossip-digest",
+            "v": 1,
+            "pendingFriendRequests": [{
+                "fromNodeId": "alice",
+                "fromUsername": "alice",
+                "toNodeId": "bob",
+                "requestedAt": "2026-07-01T00:00:00Z",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            }],
+            "friendRequestOutcomes": [{
+                "fromNodeId": "carol",
+                "resolverNodeId": "dave",
+                "outcome": "accepted",
+                "resolvedAt": "2026-07-02T00:00:00Z",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            }]
+        });
+        let message: FriendzMessage = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(message).unwrap(), value);
+    }
+
+    #[test]
+    fn old_gossip_digest_shape_defaults_and_omits_relay_lists() {
+        let value = serde_json::json!({
+            "type": "gossip-digest",
+            "v": 1,
+            "pendingKnocks": [],
+            "profiles": []
+        });
+        let message: FriendzMessage = serde_json::from_value(value).unwrap();
+        let FriendzMessage::Core(CoreMessage::GossipDigest {
+            pending_friend_requests,
+            friend_request_outcomes,
+            ..
+        }) = &message
+        else {
+            panic!("expected GossipDigest");
+        };
+        assert!(pending_friend_requests.is_empty());
+        assert!(friend_request_outcomes.is_empty());
+        let serialized = serde_json::to_value(message).unwrap();
+        assert!(serialized.get("pendingFriendRequests").is_none());
+        assert!(serialized.get("friendRequestOutcomes").is_none());
+    }
+
+    #[test]
+    fn empty_friend_request_requested_at_round_trips() {
+        let value = serde_json::json!({
+            "type": "gossip-digest",
+            "v": 1,
+            "pendingFriendRequests": [{
+                "fromNodeId": "alice",
+                "fromUsername": "alice",
+                "toNodeId": "bob",
+                "requestedAt": "",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            }]
+        });
+        let message: FriendzMessage = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(serde_json::to_value(message).unwrap(), value);
+    }
+
+    #[test]
+    fn unknown_friend_request_outcome_is_dropped_without_losing_valid_entries() {
+        let value = serde_json::json!({
+            "type": "gossip-digest",
+            "v": 1,
+            "friendRequestOutcomes": [
+                {
+                    "fromNodeId": "alice",
+                    "resolverNodeId": "bob",
+                    "outcome": "expired",
+                    "resolvedAt": "2026-07-02T00:00:00Z",
+                    "expiresAt": "2026-07-31T00:00:00Z"
+                },
+                {
+                    "fromNodeId": "carol",
+                    "resolverNodeId": "dave",
+                    "outcome": "rejected",
+                    "resolvedAt": "2026-07-02T00:00:00Z",
+                    "expiresAt": "2026-07-31T00:00:00Z"
+                }
+            ]
+        });
+        let message: FriendzMessage = serde_json::from_value(value).unwrap();
+        let FriendzMessage::Core(CoreMessage::GossipDigest {
+            friend_request_outcomes,
+            ..
+        }) = message
+        else {
+            panic!("expected GossipDigest");
+        };
+        assert_eq!(friend_request_outcomes.len(), 1);
+        assert_eq!(
+            friend_request_outcomes[0].outcome,
+            FriendRequestOutcomeKind::Rejected
+        );
+        assert_eq!(friend_request_outcomes[0].from_node_id, "carol");
+    }
+
+    #[test]
+    fn digest_drops_unknown_outcomes_individually_and_keeps_order() {
+        let mut object = serde_json::json!({
+            "friendRequestOutcomes": [
+                {"outcome": "expired"},
+                {"outcome": "accepted"},
+                {"outcome": "rejected"}
+            ]
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        assert_eq!(drop_unsupported_digest_entries(&mut object), 1);
+        let outcomes = object["friendRequestOutcomes"].as_array().unwrap();
+        assert_eq!(
+            outcomes
+                .iter()
+                .map(|entry| entry["outcome"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["accepted", "rejected"]
+        );
+    }
+
+    #[test]
+    fn digest_keeps_non_string_outcomes_for_strict_deserialization() {
+        let input = serde_json::json!({
+            "type": "gossip-digest",
+            "v": 1,
+            "friendRequestOutcomes": [{
+                "fromNodeId": "alice",
+                "resolverNodeId": "bob",
+                "outcome": 5,
+                "resolvedAt": "2026-07-02T00:00:00Z",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            }]
+        });
+        let mut object = input.as_object().unwrap().clone();
+        assert_eq!(drop_unsupported_digest_entries(&mut object), 0);
+        assert_eq!(object["friendRequestOutcomes"][0]["outcome"], 5);
+        assert!(serde_json::from_value::<FriendzMessage>(input).is_err());
+    }
+
+    #[test]
+    fn digest_counts_unknown_scopes_and_outcomes_together() {
+        let mut object = serde_json::json!({
+            "pendingKnocks": [
+                {"scope": {"kind": "teleport"}},
+                {"scope": {"kind": "browse"}}
+            ],
+            "friendRequestOutcomes": [
+                {"outcome": "expired"},
+                {"outcome": "rejected"}
+            ]
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        assert_eq!(drop_unsupported_digest_entries(&mut object), 2);
+        assert_eq!(object["pendingKnocks"].as_array().unwrap().len(), 1);
+        assert_eq!(object["friendRequestOutcomes"].as_array().unwrap().len(), 1);
     }
 
     #[test]

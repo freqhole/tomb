@@ -4,8 +4,9 @@
 //!
 //! sqlite conventions: `rev INTEGER NOT NULL DEFAULT 0`,
 //! `deleted_at INTEGER`, `v INTEGER NOT NULL DEFAULT 1`,
-//! `ext/extra TEXT NOT NULL DEFAULT '{}'`, an index on `updated_at`, and a
-//! peer reference primary key. this module is a contract-only port: it has
+//! `ext/extra TEXT NOT NULL DEFAULT '{}'`, an index on `updated_at`, and
+//! `record_id` as the primary key with peer references indexed (unique
+//! where present). this module is a contract-only port: it has
 //! no dependency on another module, adapter, clock, or app. time is supplied
 //! by callers, and this module owns no persistence implementation.
 //!

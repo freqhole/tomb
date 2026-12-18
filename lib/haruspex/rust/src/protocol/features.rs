@@ -5,6 +5,13 @@ use serde_json::Value;
 
 pub type Features = BTreeMap<String, u32>;
 
+pub const RELAY_FEATURE: &str = "relay";
+pub const RELAY_VERSION: u32 = 1;
+
+pub fn haruspex_features() -> Features {
+    Features::from([(RELAY_FEATURE.to_string(), RELAY_VERSION)])
+}
+
 pub fn deserialize_features<'de, D>(deserializer: D) -> Result<Features, D::Error>
 where
     D: Deserializer<'de>,
@@ -51,6 +58,10 @@ impl Agreed {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
+}
+
+pub fn peer_relays(agreed: &Agreed) -> bool {
+    agreed.supports(RELAY_FEATURE).is_some()
 }
 
 pub fn negotiate(local: Option<&Features>, remote: Option<&Features>) -> Agreed {
@@ -108,5 +119,23 @@ mod tests {
         let non_object: CapabilityFeatureBag =
             serde_json::from_value(json!({"features": true})).unwrap();
         assert!(non_object.features.is_empty());
+    }
+
+    #[test]
+    fn relay_is_enabled_only_when_negotiated() {
+        let relay1 = Features::from([(RELAY_FEATURE.to_string(), RELAY_VERSION)]);
+        let relay3 = Features::from([(RELAY_FEATURE.to_string(), 3)]);
+
+        assert!(!peer_relays(&Agreed::none()));
+        assert!(peer_relays(&negotiate(Some(&relay1), Some(&relay1))));
+        let agreed = negotiate(Some(&relay1), Some(&relay3));
+        assert_eq!(agreed.supports(RELAY_FEATURE), Some(1));
+        assert!(peer_relays(&agreed));
+        assert!(!peer_relays(&negotiate(
+            Some(&Features::new()),
+            Some(&relay3)
+        )));
+        assert!(!peer_relays(&negotiate(None, Some(&relay3))));
+        assert_eq!(haruspex_features(), relay1);
     }
 }

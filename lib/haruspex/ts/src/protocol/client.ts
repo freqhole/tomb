@@ -4,8 +4,16 @@
 // matching the shape of midden's own wasm-exported bidirectional stream
 // api - this subpath never imports midden itself.
 
-import { encodeMessage, decodeMessage, type FriendzMessage } from "./codec.js";
+import {
+  encodeMessage,
+  decodeMessageTolerant,
+  type FriendzMessage,
+} from "./codec.js";
 import type { CoreMessage } from "./messages.js";
+import {
+  buildUnsupportedReply,
+  type UnsupportedMessage,
+} from "./tolerant.js";
 
 /** how often to send heartbeat pings to known peers (ms). */
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
@@ -53,6 +61,28 @@ export interface FriendzClientOptions {
   onPeerWentOffline?: (nodeId: string) => void;
   /** called when a received message's bytes fail to decode. never throws. */
   onDecodeError?: (error: unknown, fromNodeId: string) => void;
+  /** called for every unsupported message; firstOccurrence marks a new peer/type pair. */
+  onUnsupported?: (event: UnsupportedEvent) => void;
+  /** called once for each decoded digest that dropped unsupported entries. */
+  onDroppedEntries?: (event: DroppedEntriesEvent) => void;
+}
+
+export interface UnsupportedEvent {
+  peerNodeId: string;
+  unsupported: UnsupportedMessage;
+  firstOccurrence: boolean;
+}
+
+export interface UnsupportedCount {
+  peerNodeId: string;
+  messageType: string;
+  count: number;
+}
+
+export interface DroppedEntriesEvent {
+  peerNodeId: string;
+  messageType: "gossip-digest";
+  droppedEntries: number;
 }
 
 export interface FriendzClient {
@@ -70,6 +100,12 @@ export interface FriendzClient {
   isOnline(nodeId: string): boolean;
   /** every peer node id currently considered online. */
   getOnlinePeers(): string[];
+  /** counts for tracked unsupported peer/type pairs. */
+  unsupportedCounts(): UnsupportedCount[];
+  /** all unsupported messages received, including untracked pairs. */
+  unsupportedTotal(): number;
+  /** counts of dropped digest entries for tracked peer/type pairs. */
+  droppedEntryCounts(): UnsupportedCount[];
   /** subscribe to online/offline transitions. returns an unsubscribe function. */
   onOnlineChange(handler: () => void): () => void;
   /** close every open stream, stop timers, release listeners. */
@@ -97,10 +133,34 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
   const streams = new Map<string, BiStreamLike>();
   const pendingConnections = new Map<string, Promise<BiStreamLike>>();
   const lastSeen = new Map<string, number>();
+  const unsupportedByPair = new Map<string, UnsupportedCount>();
+  const droppedByPair = new Map<string, UnsupportedCount>();
   const onlineChangeListeners = new Set<() => void>();
 
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let destroyed = false;
+  let unsupportedTotal = 0;
+
+  function pairKey(peerId: string, messageType: string): string {
+    return `${peerId}\u0000${messageType}`;
+  }
+
+  function recordCount(
+    counts: Map<string, UnsupportedCount>,
+    peerId: string,
+    messageType: string,
+    increment: number,
+  ): boolean {
+    const key = pairKey(peerId, messageType);
+    const existing = counts.get(key);
+    if (existing) {
+      existing.count += increment;
+      return false;
+    }
+    if (counts.size >= 1024) return false;
+    counts.set(key, { peerNodeId: peerId, messageType, count: increment });
+    return true;
+  }
 
   function emitOnlineChange(): void {
     for (const handler of onlineChangeListeners) handler();
@@ -141,7 +201,39 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
         const data = await stream.read_message();
         if (!data) break;
         try {
-          const message = decodeMessage(data);
+          const outcome = decodeMessageTolerant(data);
+          if (outcome.kind === "unsupported") {
+            unsupportedTotal += 1;
+            const firstOccurrence = recordCount(
+              unsupportedByPair,
+              peerId,
+              outcome.unsupported.messageType,
+              1,
+            );
+            options.onUnsupported?.({
+              peerNodeId: peerId,
+              unsupported: outcome.unsupported,
+              firstOccurrence,
+            });
+            const reply = buildUnsupportedReply(outcome.unsupported);
+            if (reply) {
+              try {
+                await stream.write_message(encodeMessage({ kind: "core", message: reply }));
+              } catch {
+                // unsupported replies are best-effort.
+              }
+            }
+            continue;
+          }
+          const message = outcome.message;
+          if (outcome.droppedEntries && outcome.droppedEntries > 0) {
+            recordCount(droppedByPair, peerId, "gossip-digest", outcome.droppedEntries);
+            options.onDroppedEntries?.({
+              peerNodeId: peerId,
+              messageType: "gossip-digest",
+              droppedEntries: outcome.droppedEntries,
+            });
+          }
           if (message.kind === "core" && message.message.type === "heartbeat") {
             markOnline(peerId);
           }
@@ -262,6 +354,9 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
     streams.clear();
     pendingConnections.clear();
     lastSeen.clear();
+    unsupportedByPair.clear();
+    droppedByPair.clear();
+    unsupportedTotal = 0;
     onlineChangeListeners.clear();
   }
 
@@ -273,6 +368,9 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
     announceOffline,
     isOnline,
     getOnlinePeers,
+    unsupportedCounts: () => Array.from(unsupportedByPair.values(), (value) => ({ ...value })),
+    unsupportedTotal: () => unsupportedTotal,
+    droppedEntryCounts: () => Array.from(droppedByPair.values(), (value) => ({ ...value })),
     onOnlineChange,
     destroy,
   };

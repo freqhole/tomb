@@ -2,12 +2,17 @@ use std::fs;
 use std::path::PathBuf;
 
 use haruspex::protocol::{
-    drop_unsupported_digest_entries, CoreMessage, FriendzMessage, CORE_MESSAGE_TYPES, MAX_V,
+    drop_unsupported_digest_entries, haruspex_features, negotiate, peer_relays, CoreMessage,
+    FriendzMessage, CORE_MESSAGE_TYPES, MAX_V, RELAY_FEATURE,
 };
 use serde_json::{Map, Value};
 
 fn drift_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/protocol/drift")
+}
+
+fn relay_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/protocol/relay")
 }
 
 fn normalize(value: Value) -> Value {
@@ -140,4 +145,77 @@ fn max_v_fixture_covers_every_core_kind() {
         names
     });
     assert!(values.values().all(|version| *version == MAX_V));
+}
+
+#[test]
+fn relay_fixtures_match_their_expectations() {
+    const CASES: [&str; 6] = [
+        "gossip-digest-relay.json",
+        "gossip-digest-old-shape.json",
+        "hello-relay.json",
+        "hello-relay-higher-version.json",
+        "hello-ok-no-relay.json",
+        "unknown-outcome-digest-entry.json",
+    ];
+    assert_eq!(
+        fs::read_dir(relay_dir()).unwrap().count(),
+        CASES.len(),
+        "relay fixture count"
+    );
+
+    for name in CASES {
+        let fixture: Value =
+            serde_json::from_str(&fs::read_to_string(relay_dir().join(name)).unwrap()).unwrap();
+        let input = fixture["input"].clone();
+        let expect = &fixture["expect"];
+        let mut cleaned = input.as_object().unwrap().clone();
+        let dropped = drop_unsupported_digest_entries(&mut cleaned);
+        assert_eq!(
+            dropped,
+            expect
+                .get("droppedEntries")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize,
+            "{name}"
+        );
+
+        let message: FriendzMessage = serde_json::from_value(Value::Object(cleaned))
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(matches!(message, FriendzMessage::Core(_)), "{name}");
+        assert_eq!(
+            normalize(serde_json::to_value(&message).unwrap()),
+            normalize(expect["message"].clone()),
+            "{name}"
+        );
+
+        if name.starts_with("hello") {
+            let capabilities: haruspex::protocol::Capabilities =
+                serde_json::from_value(input["capabilities"].clone()).unwrap();
+            let local = haruspex_features();
+            let agreed = negotiate(Some(&local), Some(&capabilities.features));
+            let agreed_relay = if peer_relays(&agreed) {
+                agreed.supports(RELAY_FEATURE)
+            } else {
+                None
+            };
+            assert_eq!(
+                agreed_relay,
+                expect["agreedRelay"].as_u64().map(|version| version as u32),
+                "{name}"
+            );
+        }
+
+        if name == "gossip-digest-old-shape.json" {
+            let FriendzMessage::Core(CoreMessage::GossipDigest {
+                pending_friend_requests,
+                friend_request_outcomes,
+                ..
+            }) = message
+            else {
+                panic!("{name}: expected GossipDigest");
+            };
+            assert!(pending_friend_requests.is_empty(), "{name}");
+            assert!(friend_request_outcomes.is_empty(), "{name}");
+        }
+    }
 }
