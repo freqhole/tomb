@@ -38,7 +38,7 @@ impl FriendStore for MemoryFriendStore {
             .filter(|edge| status.is_none_or(|status| edge.status == status))
             .cloned()
             .collect();
-        edges.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
+        edges.sort_by_key(|edge| std::cmp::Reverse(edge.updated_at));
         Ok(edges)
     }
 

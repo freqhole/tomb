@@ -292,7 +292,6 @@ async fn handle_stream(
                 EventsServerMsg::event,
                 node_id,
                 &caller,
-                node_id_short,
             )
             .await?;
         }
@@ -327,7 +326,6 @@ async fn handle_stream(
                 EventsServerMsg::radio_queue_event,
                 node_id,
                 &caller,
-                node_id_short,
             )
             .await?;
         }
@@ -343,7 +341,6 @@ async fn handle_stream(
                 EventsServerMsg::library_availability,
                 node_id,
                 &caller,
-                node_id_short,
             )
             .await?;
         }
@@ -383,8 +380,8 @@ async fn forward_events<T>(
     wrap_event: fn(u64, T) -> EventsServerMsg,
     node_id: &str,
     caller: &Caller,
-    node_id_short: &str,
 ) -> Result<(), String> {
+    let node_id_short = node_id.chars().take(16).collect::<String>();
     // persistent buffer for inbound client frames. select! may cancel an
     // in-flight read_line; reset the buffer at the top of each iteration
     // so a partial read on a cancelled future doesn't contaminate the

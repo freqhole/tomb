@@ -69,6 +69,105 @@ where
     }
 }
 
+impl<I: ManagedInviteStore, D: ManagedDeviceStore, A: AuthResolver> PairingDesk<'_, I, D, A> {
+    pub async fn pair(
+        &self,
+        node_id: &str,
+        code: &str,
+        display_name: &str,
+        now: i64,
+    ) -> Result<Paired, PairRefusal> {
+        let checked =
+            self.invites
+                .check_code(code, now)
+                .await
+                .map_err(|error| match error {
+                    InviteManagementError::InviteNotFound
+                    | InviteManagementError::Unavailable(_) => PairRefusal::InvalidCode,
+                    other => PairRefusal::Store(invite_store_error(other)),
+                })?;
+        if checked.code_type != InviteCodeType::Invite
+            || checked.availability(now) != InviteAvailability::Available
+        {
+            return Err(PairRefusal::InvalidCode);
+        }
+
+        let account = match self.auth.by_node_id(node_id).await {
+            Ok(account) => account,
+            Err(AuthFailure::Store(error)) => return Err(PairRefusal::Store(error)),
+            Err(_) => match self
+                .invites
+                .redeem_code(code, Some(display_name), None, now)
+                .await
+            {
+                Ok(redeemed) => redeemed.account,
+                Err(InviteManagementError::Account(AccountManagementError::UsernameTaken)) => {
+                    return Err(PairRefusal::UsernameTaken);
+                }
+                Err(
+                    InviteManagementError::InviteNotFound | InviteManagementError::Unavailable(_),
+                ) => {
+                    return Err(PairRefusal::InvalidCode);
+                }
+                Err(error) => return Err(PairRefusal::Store(invite_store_error(error))),
+            },
+        };
+
+        self.devices
+            .link_device(account.id, node_id, None, now)
+            .await
+            .map_err(device_store_error)
+            .map_err(PairRefusal::Store)?;
+
+        Ok(Paired {
+            account,
+            grants_role: checked.grants_role,
+            spent_admin_bootstrap: checked.grants_role == Role::Admin && checked.max_uses == 1,
+        })
+    }
+
+    pub async fn current_code(
+        &self,
+        hint: Option<&str>,
+        now: i64,
+    ) -> Result<InviteCode, StoreError> {
+        if let Some(hint) = hint {
+            match self.invites.check_code(hint, now).await {
+                Ok(invite) => return Ok(invite),
+                Err(
+                    InviteManagementError::InviteNotFound | InviteManagementError::Unavailable(_),
+                ) => {}
+                Err(error) => return Err(invite_store_error(error)),
+            }
+        }
+
+        let has_devices = self
+            .devices
+            .has_active_devices()
+            .await
+            .map_err(device_store_error)?;
+        let (role, max_uses) = if has_devices {
+            (Role::Member, 0)
+        } else {
+            (Role::Admin, 1)
+        };
+        self.new_code(role, max_uses, now).await
+    }
+
+    pub async fn new_code(
+        &self,
+        role: Role,
+        max_uses: i64,
+        now: i64,
+    ) -> Result<InviteCode, StoreError> {
+        let code = super::code::generate_numeric_code(6);
+        self.invites
+            .create_pairing_code(role, max_uses, &code, now)
+            .await
+            .map_err(invite_store_error)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,104 +388,5 @@ mod tests {
             desk.current_code(Some("unknown"), 20).await,
             Err(StoreError::Database(_))
         ));
-    }
-}
-
-impl<I: ManagedInviteStore, D: ManagedDeviceStore, A: AuthResolver> PairingDesk<'_, I, D, A> {
-    pub async fn pair(
-        &self,
-        node_id: &str,
-        code: &str,
-        display_name: &str,
-        now: i64,
-    ) -> Result<Paired, PairRefusal> {
-        let checked =
-            self.invites
-                .check_code(code, now)
-                .await
-                .map_err(|error| match error {
-                    InviteManagementError::InviteNotFound
-                    | InviteManagementError::Unavailable(_) => PairRefusal::InvalidCode,
-                    other => PairRefusal::Store(invite_store_error(other)),
-                })?;
-        if checked.code_type != InviteCodeType::Invite
-            || checked.availability(now) != InviteAvailability::Available
-        {
-            return Err(PairRefusal::InvalidCode);
-        }
-
-        let account = match self.auth.by_node_id(node_id).await {
-            Ok(account) => account,
-            Err(AuthFailure::Store(error)) => return Err(PairRefusal::Store(error)),
-            Err(_) => match self
-                .invites
-                .redeem_code(code, Some(display_name), None, now)
-                .await
-            {
-                Ok(redeemed) => redeemed.account,
-                Err(InviteManagementError::Account(AccountManagementError::UsernameTaken)) => {
-                    return Err(PairRefusal::UsernameTaken);
-                }
-                Err(
-                    InviteManagementError::InviteNotFound | InviteManagementError::Unavailable(_),
-                ) => {
-                    return Err(PairRefusal::InvalidCode);
-                }
-                Err(error) => return Err(PairRefusal::Store(invite_store_error(error))),
-            },
-        };
-
-        self.devices
-            .link_device(account.id, node_id, None, now)
-            .await
-            .map_err(device_store_error)
-            .map_err(PairRefusal::Store)?;
-
-        Ok(Paired {
-            account,
-            grants_role: checked.grants_role,
-            spent_admin_bootstrap: checked.grants_role == Role::Admin && checked.max_uses == 1,
-        })
-    }
-
-    pub async fn current_code(
-        &self,
-        hint: Option<&str>,
-        now: i64,
-    ) -> Result<InviteCode, StoreError> {
-        if let Some(hint) = hint {
-            match self.invites.check_code(hint, now).await {
-                Ok(invite) => return Ok(invite),
-                Err(
-                    InviteManagementError::InviteNotFound | InviteManagementError::Unavailable(_),
-                ) => {}
-                Err(error) => return Err(invite_store_error(error)),
-            }
-        }
-
-        let has_devices = self
-            .devices
-            .has_active_devices()
-            .await
-            .map_err(device_store_error)?;
-        let (role, max_uses) = if has_devices {
-            (Role::Member, 0)
-        } else {
-            (Role::Admin, 1)
-        };
-        self.new_code(role, max_uses, now).await
-    }
-
-    pub async fn new_code(
-        &self,
-        role: Role,
-        max_uses: i64,
-        now: i64,
-    ) -> Result<InviteCode, StoreError> {
-        let code = super::code::generate_numeric_code(6);
-        self.invites
-            .create_pairing_code(role, max_uses, &code, now)
-            .await
-            .map_err(invite_store_error)
     }
 }

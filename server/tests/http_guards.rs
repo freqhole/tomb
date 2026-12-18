@@ -1240,7 +1240,7 @@ async fn account_link_invite_rejects_deleted_user() {
         .data
         .unwrap()
         .code;
-    assert!(delete_self(&auth_test_pool(&app).await, &user).await);
+    assert!(delete_self(&auth_test_pool(app).await, &user).await);
     let caller = grimoire::offal::Caller::new("guest", "guest", UserRole::Viewer);
     let result = grimoire::offal::auth::users::redeem_invite(
         &caller,

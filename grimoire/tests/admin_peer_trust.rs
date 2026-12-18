@@ -379,16 +379,13 @@ level = "warn"
     .data
     .unwrap();
     assert_eq!(deleted_nodes.as_array().unwrap().len(), 2);
-    assert_eq!(
-        identities
-            .get_identity(device.identity_id)
-            .await
-            .unwrap()
-            .unwrap()
-            .deleted_at
-            .is_some(),
-        true
-    );
+    assert!(identities
+        .get_identity(device.identity_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .deleted_at
+        .is_some());
     assert_eq!(
         identities
             .resolve_device(&second)

@@ -10,7 +10,7 @@ import {
   HubSelector,
   type HubAccountPanelProps,
   type HubSelectorProps,
-} from "../src/solid/index.js";
+} from "../src/solid/views.js";
 import {
   createUiTranslator,
   DEFAULT_LOCALE,
