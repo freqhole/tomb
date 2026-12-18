@@ -294,6 +294,7 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets
 # ts
 cd ts && npm i
 npm run typecheck && npm test && npm run build
+npm run lint && npm run lint:circular
 ```
 
 the crate owns its own sqlite db (`haruspex.db`); compiling needs no database (see

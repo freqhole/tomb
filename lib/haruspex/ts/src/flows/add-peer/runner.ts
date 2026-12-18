@@ -189,7 +189,7 @@ export function createAddPeerFlow(deps: AddPeerFlowDeps): AddPeerFlow {
       };
     }
 
-    let authed = false;
+    let authed: boolean;
     try {
       authed = await deps.whoami(target);
     } catch {

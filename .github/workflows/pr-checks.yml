@@ -294,9 +294,13 @@ jobs:
         working-directory: lib/haruspex/ts
         run: npm run typecheck
 
-      - name: architecture lint
+      - name: lint
         working-directory: lib/haruspex/ts
-        run: npm run lint:architecture
+        run: npm run lint
+
+      - name: circular dependency check
+        working-directory: lib/haruspex/ts
+        run: npm run lint:circular
 
       - name: unit tests with coverage
         working-directory: lib/haruspex/ts

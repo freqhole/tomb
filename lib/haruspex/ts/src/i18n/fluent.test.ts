@@ -48,7 +48,7 @@ it("extracts nested variables and fails rather than generating incomplete refere
   expect(() => messageParameters(reference.value!)).toThrow("message references");
 });
 
-if (false) {
+function _typecheckInvalidCalls(): void {
   // @ts-expect-error unknown keys are rejected.
   defaultUiTranslator("unknown-message");
   // @ts-expect-error interpolated messages require their generated arguments.
