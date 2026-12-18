@@ -16,6 +16,11 @@ mod evaluator_fixture;
 mod fake_challenge_store;
 mod knock_pair;
 
+#[cfg(test)]
+pub(crate) mod conformance;
+#[cfg(test)]
+mod memory_friend_store;
+
 pub use evaluator_fixture::{evaluator_fixture, EvaluatorFixture};
 pub use fake_challenge_store::{fake_challenge_store, FakeChallengeStore};
 pub use knock_pair::{knock_pair, KnockExchangeError, KnockPair, KnockPeer};

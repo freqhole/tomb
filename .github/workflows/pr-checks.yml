@@ -294,6 +294,10 @@ jobs:
         working-directory: lib/haruspex/ts
         run: npm run typecheck
 
+      - name: architecture lint
+        working-directory: lib/haruspex/ts
+        run: npm run lint:architecture
+
       - name: unit tests with coverage
         working-directory: lib/haruspex/ts
         run: npm run test:coverage

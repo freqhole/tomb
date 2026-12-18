@@ -265,7 +265,6 @@ describe("registerWithPasskey", () => {
   it("falls back to a generic message and no name for a non-error thrown value", async () => {
     const transport = fakeTransport();
     const createCredential = vi.fn(async () => {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error
       throw "nope";
     });
 

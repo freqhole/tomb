@@ -145,83 +145,37 @@ mod tests {
         SqliteFriendStore::new(test_pool().await)
     }
 
-    fn edge(node_id: &str, status: FriendStatus) -> FriendEdge {
-        FriendEdge {
-            node_id: node_id.to_string(),
-            status,
-            direction: FriendDirection::Outbound,
-            alias: Some("bestie".to_string()),
-            group_name: None,
-            created_at: 1,
-            updated_at: 1,
-        }
+    #[tokio::test]
+    async fn sqlite_store_conforms() {
+        let store = store().await;
+        crate::testing::conformance::friend::run_friend_store_suite(&store).await;
     }
 
     #[tokio::test]
     async fn upsert_then_get_round_trips() {
-        let store = store().await;
-        let e = edge("node-a", FriendStatus::Pending);
-        store.upsert_edge(e.clone()).await.unwrap();
-
-        let fetched = store.get_edge("node-a").await.unwrap().unwrap();
-        assert_eq!(fetched, e);
+        crate::testing::conformance::friend::upsert_then_get_round_trips(&store().await).await;
     }
 
     #[tokio::test]
     async fn upsert_edge_updates_status_but_keeps_created_at() {
-        let store = store().await;
-        store
-            .upsert_edge(edge("node-a", FriendStatus::Pending))
-            .await
-            .unwrap();
-        store
-            .upsert_edge(FriendEdge {
-                updated_at: 5,
-                ..edge("node-a", FriendStatus::Accepted)
-            })
-            .await
-            .unwrap();
-
-        let fetched = store.get_edge("node-a").await.unwrap().unwrap();
-        assert_eq!(fetched.status, FriendStatus::Accepted);
-        assert_eq!(fetched.created_at, 1);
-        assert_eq!(fetched.updated_at, 5);
+        crate::testing::conformance::friend::upsert_edge_updates_status_but_keeps_created_at(
+            &store().await,
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn get_edge_missing_returns_none() {
-        let store = store().await;
-        assert!(store.get_edge("nope").await.unwrap().is_none());
+        crate::testing::conformance::friend::get_edge_missing_returns_none(&store().await).await;
     }
 
     #[tokio::test]
     async fn list_edges_filters_by_status() {
-        let store = store().await;
-        store
-            .upsert_edge(edge("node-a", FriendStatus::Pending))
-            .await
-            .unwrap();
-        store
-            .upsert_edge(edge("node-b", FriendStatus::Accepted))
-            .await
-            .unwrap();
-
-        let pending = store.list_edges(Some(FriendStatus::Pending)).await.unwrap();
-        assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].node_id, "node-a");
-
-        let all = store.list_edges(None).await.unwrap();
-        assert_eq!(all.len(), 2);
+        crate::testing::conformance::friend::list_edges_filters_by_status(&store().await).await;
     }
 
     #[tokio::test]
     async fn remove_edge_deletes_it() {
-        let store = store().await;
-        store
-            .upsert_edge(edge("node-a", FriendStatus::Pending))
-            .await
-            .unwrap();
-        store.remove_edge("node-a").await.unwrap();
-        assert!(store.get_edge("node-a").await.unwrap().is_none());
+        crate::testing::conformance::friend::remove_edge_deletes_it(&store().await).await;
     }
 }

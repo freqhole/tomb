@@ -51,6 +51,7 @@ use crate::friend::FriendStore;
 use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
 use crate::identity::IdentityStore;
 use crate::identity::{DeviceNode, Identity};
+use crate::profile::accent_color_serde;
 use crate::profile::PeerDirectory;
 use crate::profile::PeerProfile;
 
@@ -101,7 +102,8 @@ pub enum HubAdminRequest {
     SetProfile {
         display_name: Option<String>,
         bio: Option<String>,
-        accent_color: Option<String>,
+        #[serde(default, with = "accent_color_serde")]
+        accent_color: Option<i64>,
     },
 }
 
@@ -132,7 +134,8 @@ pub enum HubAdminResponse {
     Profile {
         display_name: Option<String>,
         bio: Option<String>,
-        accent_color: Option<String>,
+        #[serde(default, with = "accent_color_serde")]
+        accent_color: Option<i64>,
     },
     /// request-level failure (bad node_id, store error, validation, etc).
     Error {
@@ -418,7 +421,7 @@ impl<'a> HubAdmin<'a> {
         &self,
         display_name: Option<String>,
         bio: Option<String>,
-        accent_color: Option<String>,
+        accent_color: Option<i64>,
         now: i64,
     ) -> HubAdminResponse {
         if let Some(name) = &display_name {
@@ -539,6 +542,90 @@ mod tests {
     use crate::sqlite::test_pool;
     use sqlx::SqlitePool;
     use std::sync::Arc;
+
+    #[test]
+    fn profile_accents_keep_the_legacy_serialized_string_shape() {
+        for (color, expected) in [
+            (Some(0x12abef), Some("#12abef")),
+            (Some(0), Some("#000000")),
+            (Some(0x1234567), Some("#1234567")),
+            (Some(-1), Some("#-000001")),
+            (None, None),
+        ] {
+            let request = HubAdminRequest::SetProfile {
+                display_name: None,
+                bio: None,
+                accent_color: color,
+            };
+            let response = HubAdminResponse::Profile {
+                display_name: None,
+                bio: None,
+                accent_color: color,
+            };
+            let request_json = serde_json::to_value(&request).unwrap();
+            let response_json = serde_json::to_value(&response).unwrap();
+            assert_eq!(
+                request_json["SetProfile"]["accent_color"],
+                serde_json::json!(expected)
+            );
+            assert_eq!(
+                response_json["Profile"]["accent_color"],
+                serde_json::json!(expected)
+            );
+            assert_eq!(
+                serde_json::from_value::<HubAdminRequest>(request_json).unwrap(),
+                request
+            );
+            assert_eq!(
+                serde_json::from_value::<HubAdminResponse>(response_json).unwrap(),
+                response
+            );
+        }
+    }
+
+    #[test]
+    fn profile_accents_accept_legacy_strings_and_reject_malformed_values() {
+        for (hex, expected) in [
+            ("#abc", Some(0xabc)),
+            ("###1234567", Some(0x1234567)),
+            ("#-000001", Some(-1)),
+        ] {
+            let request: HubAdminRequest = serde_json::from_value(serde_json::json!({
+                "SetProfile": { "accent_color": hex }
+            }))
+            .unwrap();
+            let response: HubAdminResponse = serde_json::from_value(serde_json::json!({
+                "Profile": { "accent_color": hex }
+            }))
+            .unwrap();
+            assert!(
+                matches!(request, HubAdminRequest::SetProfile { accent_color, .. } if accent_color == expected)
+            );
+            assert!(
+                matches!(response, HubAdminResponse::Profile { accent_color, .. } if accent_color == expected)
+            );
+        }
+
+        for value in [serde_json::json!("#xyz"), serde_json::json!(123)] {
+            let request = serde_json::json!({ "SetProfile": { "accent_color": value } });
+            let response = serde_json::json!({ "Profile": { "accent_color": value } });
+            assert!(serde_json::from_value::<HubAdminRequest>(request).is_err());
+            assert!(serde_json::from_value::<HubAdminResponse>(response).is_err());
+        }
+
+        assert!(
+            serde_json::from_value::<HubAdminRequest>(serde_json::json!({
+                "SetProfile": {}
+            }))
+            .is_ok()
+        );
+        assert!(
+            serde_json::from_value::<HubAdminResponse>(serde_json::json!({
+                "Profile": {}
+            }))
+            .is_ok()
+        );
+    }
 
     struct Harness {
         identities: SqliteIdentityStore,
@@ -918,7 +1005,7 @@ mod tests {
                 HubAdminRequest::SetProfile {
                     display_name: Some("hub".to_string()),
                     bio: Some("a friendly hub".to_string()),
-                    accent_color: Some("#00ff00".to_string()),
+                    accent_color: Some(0x00ff00),
                 },
                 100,
             )
@@ -928,7 +1015,7 @@ mod tests {
             HubAdminResponse::Profile {
                 display_name: Some("hub".to_string()),
                 bio: Some("a friendly hub".to_string()),
-                accent_color: Some("#00ff00".to_string()),
+                accent_color: Some(0x00ff00),
             }
         );
 

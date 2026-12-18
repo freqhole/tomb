@@ -57,5 +57,5 @@ pub mod webauthn;
 #[cfg(feature = "augur")]
 pub mod augur;
 
-#[cfg(feature = "test-utils")]
+#[cfg(any(test, feature = "test-utils"))]
 pub mod testing;

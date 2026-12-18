@@ -7,7 +7,7 @@
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
-use super::{PeerDirectory, PeerProfile};
+use super::{accent_from_hex, accent_to_hex, PeerDirectory, PeerProfile};
 use crate::error::StoreError;
 
 pub struct SqlitePeerDirectory {
@@ -18,6 +18,10 @@ impl SqlitePeerDirectory {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
+}
+
+fn accent_to_storage(color: i64) -> String {
+    accent_to_hex(color & 0xff_ffff)
 }
 
 #[derive(sqlx::FromRow)]
@@ -34,20 +38,31 @@ struct PeerRow {
     last_seen: i64,
 }
 
-impl From<PeerRow> for PeerProfile {
-    fn from(row: PeerRow) -> Self {
-        PeerProfile {
+impl TryFrom<PeerRow> for PeerProfile {
+    type Error = StoreError;
+
+    fn try_from(row: PeerRow) -> Result<Self, Self::Error> {
+        let accent_color = row
+            .accent_color
+            .map(|hex| {
+                accent_from_hex(&hex).ok_or_else(|| {
+                    StoreError::Conflict(format!("invalid persisted accent color: {hex}"))
+                })
+            })
+            .transpose()?;
+
+        Ok(PeerProfile {
             node_id: row.node_id,
             display_name: row.display_name,
             alias: row.alias,
             bio: row.bio,
             avatar_blake3: row.avatar_blake3,
-            accent_color: row.accent_color,
+            accent_color,
             is_self: row.is_self != 0,
             is_hub: row.is_hub != 0,
             first_seen: row.first_seen,
             last_seen: row.last_seen,
-        }
+        })
     }
 }
 
@@ -57,6 +72,7 @@ impl PeerDirectory for SqlitePeerDirectory {
         let is_self = profile.is_self as i64;
         let is_hub = profile.is_hub as i64;
 
+        let mut transaction = self.pool.begin().await?;
         let row: PeerRow = sqlx::query_as(
             r#"
             INSERT INTO peerz (node_id, display_name, alias, bio, avatar_blake3, accent_color, is_self, is_hub, first_seen, last_seen)
@@ -79,15 +95,23 @@ impl PeerDirectory for SqlitePeerDirectory {
         .bind(&profile.alias)
         .bind(&profile.bio)
         .bind(&profile.avatar_blake3)
-        .bind(&profile.accent_color)
+        .bind(profile.accent_color.map(accent_to_storage))
         .bind(is_self)
         .bind(is_hub)
         .bind(profile.first_seen)
         .bind(profile.last_seen)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *transaction)
         .await?;
 
-        Ok(row.into())
+        let profile = match row.try_into() {
+            Ok(profile) => profile,
+            Err(error) => {
+                transaction.rollback().await?;
+                return Err(error);
+            }
+        };
+        transaction.commit().await?;
+        Ok(profile)
     }
 
     async fn touch(&self, node_id: &str, last_seen: i64) -> Result<(), StoreError> {
@@ -132,7 +156,7 @@ impl PeerDirectory for SqlitePeerDirectory {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(Into::into))
+        row.map(TryInto::try_into).transpose()
     }
 
     async fn get_self(&self) -> Result<Option<PeerProfile>, StoreError> {
@@ -146,7 +170,7 @@ impl PeerDirectory for SqlitePeerDirectory {
         .fetch_optional(&self.pool)
         .await?;
 
-        Ok(row.map(Into::into))
+        row.map(TryInto::try_into).transpose()
     }
 
     async fn list_profiles(&self) -> Result<Vec<PeerProfile>, StoreError> {
@@ -160,7 +184,7 @@ impl PeerDirectory for SqlitePeerDirectory {
         .fetch_all(&self.pool)
         .await?;
 
-        Ok(rows.into_iter().map(Into::into).collect())
+        rows.into_iter().map(TryInto::try_into).collect()
     }
 
     async fn clear_alias(&self, node_id: &str) -> Result<(), StoreError> {
@@ -220,7 +244,7 @@ mod tests {
             alias: None,
             bio: Some("hi".to_string()),
             avatar_blake3: None,
-            accent_color: Some("#ff00ff".to_string()),
+            accent_color: Some(0xff00ff),
             is_self: false,
             is_hub: false,
             first_seen: 1,
@@ -264,7 +288,7 @@ mod tests {
         let fetched = store.get_profile("node-a").await.unwrap().unwrap();
         assert_eq!(fetched.display_name.as_deref(), Some("alice2"));
         assert_eq!(fetched.bio.as_deref(), Some("hi"));
-        assert_eq!(fetched.accent_color.as_deref(), Some("#ff00ff"));
+        assert_eq!(fetched.accent_color, Some(0xff00ff));
         assert_eq!(fetched.last_seen, 2);
     }
 
@@ -306,6 +330,7 @@ mod tests {
         store.touch("node-a", 1).await.unwrap();
         let fetched = store.get_profile("node-a").await.unwrap().unwrap();
         assert_eq!(fetched.last_seen, 1);
+        assert_eq!(fetched.accent_color, None);
         assert!(!fetched.is_self);
         assert!(!fetched.is_hub);
 
@@ -338,5 +363,142 @@ mod tests {
 
         let profiles = store.list_profiles().await.unwrap();
         assert_eq!(profiles.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stored_legacy_hex_values_are_read_as_i64() {
+        let store = store().await;
+        for (node_id, hex, expected) in [
+            ("short", "#abc", 0xabc),
+            ("long", "#1234567", 0x1234567),
+            ("multiple-prefixes", "###abc", 0xabc),
+        ] {
+            store.touch(node_id, 1).await.unwrap();
+            sqlx::query("UPDATE peerz SET accent_color = ?1 WHERE node_id = ?2")
+                .bind(hex)
+                .bind(node_id)
+                .execute(&store.pool)
+                .await
+                .unwrap();
+
+            let fetched = store.get_profile(node_id).await.unwrap().unwrap();
+            assert_eq!(fetched.accent_color, Some(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn zero_round_trips_as_the_no_accent_sentinel() {
+        let store = store().await;
+        store
+            .upsert_profile(PeerProfile {
+                accent_color: Some(0),
+                ..profile("node-a")
+            })
+            .await
+            .unwrap();
+
+        let fetched = store.get_profile("node-a").await.unwrap().unwrap();
+        assert_eq!(fetched.accent_color, Some(0));
+    }
+
+    #[tokio::test]
+    async fn stored_accent_keeps_the_rgb_portion() {
+        let store = store().await;
+        let fetched = store
+            .upsert_profile(PeerProfile {
+                accent_color: Some(0x12345678),
+                ..profile("node-a")
+            })
+            .await
+            .unwrap();
+        assert_eq!(fetched.accent_color, Some(0x345678));
+
+        let stored: Option<String> =
+            sqlx::query_scalar("SELECT accent_color FROM peerz WHERE node_id = ?1")
+                .bind("node-a")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(stored.as_deref(), Some("#345678"));
+    }
+
+    #[tokio::test]
+    async fn clear_accent_color_restores_the_absent_value() {
+        let store = store().await;
+        store.upsert_profile(profile("node-a")).await.unwrap();
+
+        store.clear_accent_color("node-a").await.unwrap();
+
+        let fetched = store.get_profile("node-a").await.unwrap().unwrap();
+        assert_eq!(fetched.accent_color, None);
+    }
+
+    #[tokio::test]
+    async fn malformed_persisted_accent_is_reported() {
+        let store = store().await;
+        store.touch("node-a", 1).await.unwrap();
+        sqlx::query("UPDATE peerz SET accent_color = '#12xzef' WHERE node_id = ?1")
+            .bind("node-a")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+
+        let error = store.get_profile("node-a").await.unwrap_err();
+        assert!(
+            matches!(error, StoreError::Conflict(message) if message.contains("invalid persisted accent color"))
+        );
+    }
+
+    #[tokio::test]
+    async fn malformed_accent_rolls_back_partial_upsert() {
+        let store = store().await;
+        store.touch("node-a", 1).await.unwrap();
+        sqlx::query(
+            "UPDATE peerz SET display_name = 'before', accent_color = '#12xzef' WHERE node_id = ?1",
+        )
+        .bind("node-a")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+
+        let result = store
+            .upsert_profile(PeerProfile {
+                display_name: Some("after".to_string()),
+                accent_color: None,
+                last_seen: 2,
+                ..profile("node-a")
+            })
+            .await;
+        assert!(matches!(
+            result,
+            Err(StoreError::Conflict(message)) if message.contains("invalid persisted accent color")
+        ));
+
+        let persisted: (Option<String>, Option<String>, i64) = sqlx::query_as(
+            "SELECT display_name, accent_color, last_seen FROM peerz WHERE node_id = ?1",
+        )
+        .bind("node-a")
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            persisted,
+            (Some("before".to_string()), Some("#12xzef".to_string()), 1)
+        );
+    }
+
+    #[test]
+    fn accent_conversion_round_trips_and_rejects_malformed_hex() {
+        assert_eq!(accent_to_hex(0x12abef), "#12abef");
+        assert_eq!(accent_from_hex("#12abef"), Some(0x12abef));
+        assert_eq!(accent_from_hex("#abc"), Some(0xabc));
+        assert_eq!(accent_from_hex("#1234567"), Some(0x1234567));
+        assert_eq!(accent_from_hex("###abc"), Some(0xabc));
+        assert_eq!(accent_to_hex(0), "#000000");
+        assert_eq!(accent_from_hex("#000000"), Some(0));
+        assert_eq!(accent_from_hex("#12xzef"), None);
+        assert_eq!(accent_from_hex(""), None);
+        assert_eq!(accent_to_hex(0x12345678), "#12345678");
+        assert_eq!(accent_from_hex(&accent_to_hex(i64::MIN)), Some(i64::MIN));
     }
 }
