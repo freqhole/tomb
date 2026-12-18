@@ -18,13 +18,16 @@ import {
   Switch,
 } from "solid-js";
 import type { PeerServerInfo, PendingRemote, SavedRemote } from "@freqhole/haruspex/flows";
+import { encodeLinkPayload } from "@freqhole/haruspex/share";
 import {
   createAddPeer,
+} from "@freqhole/haruspex/solid";
+import {
   KnockRequestFields,
   PendingConnections,
   PeerServerSummary,
   type PendingConnectionsClasses,
-} from "@freqhole/haruspex/solid";
+} from "@freqhole/haruspex/solid/views";
 import { getLocalNodeId, getLocalNodeIdAsync, isCharnelAvailable } from "../../app/api/client";
 import { addPeerFlowDeps } from "../../app/services/remotes/addPeerFlowAdapter";
 import { getServerInfo } from "../../app/services/remotes/authService";
@@ -595,13 +598,13 @@ export function AddRemoteModal(props: AddRemoteModalProps) {
     if (!peer) return null;
     const info = s.step === "url" || s.step === "auth" ? s.serverInfo : null;
     const clientNodeId = localNodeId() ?? getLocalNodeId();
-    const payload: Record<string, unknown> = {
+    const payload = {
       peer_addr: peer,
       name: info?.name ?? "freqhole",
       description: info?.description ?? null,
+      ...(clientNodeId ? { link_node_id: clientNodeId } : {}),
     };
-    if (clientNodeId) payload.link_node_id = clientNodeId;
-    return `https://spume.freqhole.net/?link=${btoa(JSON.stringify(payload))}`;
+    return `https://spume.freqhole.net/?link=${encodeLinkPayload(payload)}`;
   };
   const handleCharnelLinkCopy = () => {
     const link = charnelSpumeLink();

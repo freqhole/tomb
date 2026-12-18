@@ -44,6 +44,101 @@ export interface ProfileHooks {
   onError(message: string): void;
 }
 
+export type AddPasskeyMode = "register" | "login" | null;
+
+export interface AddPasskeyDeps {
+  register(username: string, inviteCode: string): Promise<{ success: boolean; error?: string }>;
+  generateInvite?(): Promise<ProfileResult<InviteCodeSummary>>;
+  onRegistered(): void | Promise<void>;
+  onSuccess?(message: string): void;
+}
+
+export function createAddPasskey(deps: AddPasskeyDeps) {
+  const [mode, setMode] = createSignal<AddPasskeyMode>(null);
+  const [username, setUsername] = createSignal("");
+  const [inviteCode, setInviteCode] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal<string | null>(null);
+
+  async function prepare(currentUsername: string): Promise<void> {
+    if (!deps.generateInvite) {
+      setError("invite generation is not available");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await deps.generateInvite();
+      if (!result.success || !result.data) {
+        setError("failed to generate invite code");
+        return;
+      }
+      setUsername(currentUsername);
+      setInviteCode(result.data.code);
+      setMode("register");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "failed to generate invite code");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(): Promise<void> {
+    const trimmedUsername = username().trim();
+    const trimmedInviteCode = inviteCode().trim();
+    if (!trimmedUsername) {
+      setError("username is required");
+      return;
+    }
+    if (!trimmedInviteCode) {
+      setError("invite code is required");
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await deps.register(trimmedUsername, trimmedInviteCode);
+      if (!result.success) {
+        setError(result.error ?? "passkey registration failed");
+        return;
+      }
+      deps.onSuccess?.("passkey registered");
+      setMode(null);
+      setUsername("");
+      setInviteCode("");
+      await deps.onRegistered();
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "passkey registration failed",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function cancel(): void {
+    setMode(null);
+    setUsername("");
+    setInviteCode("");
+    setError(null);
+  }
+
+  return {
+    mode,
+    setMode,
+    username,
+    setUsername,
+    inviteCode,
+    setInviteCode,
+    busy,
+    error,
+    prepare,
+    submit,
+    cancel,
+  };
+}
+
 export interface ProfileData {
   currentUser: WhoAmI | null;
   passkeys: PasskeySummary[];

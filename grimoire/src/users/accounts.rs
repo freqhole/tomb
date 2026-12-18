@@ -6,7 +6,7 @@
 
 use haruspex::account::sqlite::SqliteAccountStore;
 use haruspex::account::Account;
-use uuid::Uuid;
+use haruspex::api::AccountView;
 
 use crate::database;
 use crate::users::models::{AuthResult, User, UserRole};
@@ -45,25 +45,14 @@ pub fn default_role() -> UserRole {
 /// own metadata.
 const BOOKKEEPING_KEYS: [&str; 2] = ["grimoire_user_id", "haruspex_user_id"];
 
-pub(crate) fn identity_id_for_user(user_id: &str) -> Option<Uuid> {
-    Uuid::parse_str(user_id).ok()
-}
-
-pub(crate) fn user_id_for_identity(identity_id: Uuid) -> String {
-    identity_id.simple().to_string()
-}
-
-pub(crate) fn account_store_for(pool: sqlx::SqlitePool) -> SqliteAccountStore {
-    SqliteAccountStore::new(pool)
-}
-
 pub(crate) async fn account_store() -> AuthResult<SqliteAccountStore> {
-    Ok(account_store_for(database::connect_haruspex().await?))
+    Ok(SqliteAccountStore::new(database::haruspex_pool().await?))
 }
 
 /// haruspex accounts do not track a separate update time, so the closest
 /// available value is when the account was last deleted, else created.
 pub fn user_from_account(account: Account) -> User {
+    let account = AccountView::from(account);
     let mut metadata = account.metadata;
     let haruspex_user_id = metadata
         .as_ref()
@@ -79,7 +68,7 @@ pub fn user_from_account(account: Account) -> User {
         .filter(|metadata| metadata.as_object().is_none_or(|object| !object.is_empty()))
         .map(|metadata| metadata.to_string());
     User {
-        id: user_id_for_identity(account.id),
+        id: account.id,
         username: account.username,
         role: account.role,
         api_key: None,

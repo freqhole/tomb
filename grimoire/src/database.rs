@@ -420,6 +420,14 @@ pub async fn connect_haruspex() -> GrimoireResult<SqlitePool> {
     Ok(pool.clone())
 }
 
+pub async fn haruspex_pool() -> Result<SqlitePool, haruspex::error::StoreError> {
+    connect_haruspex().await.map_err(|error| {
+        haruspex::error::StoreError::Conflict(format!(
+            "failed to open the haruspex database: {error}"
+        ))
+    })
+}
+
 /// internal: open (and migrate) haruspex's database under grimoire's data dir
 async fn create_haruspex_pool() -> GrimoireResult<SqlitePool> {
     let config = get_config();

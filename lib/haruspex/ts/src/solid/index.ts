@@ -1,20 +1,9 @@
 // optional SolidJS state and presentation; transports stay in consuming apps.
 export { createAddPeer } from "./add-peer.js";
-export {
-  PendingConnections,
-  type PendingConnectionsProps,
-  type PendingConnectionImageProps,
-  type PendingConnectionsClasses,
-} from "./pending-connections.jsx";
 export { createHubSelection, type HubSelection } from "./hub-selection.js";
-export { HubSelector, type HubSelectorProps } from "./hub-selector.jsx";
 export { createHubAccount, type HubAccountState } from "./hub-account.js";
 export { createUserAdmin, type UserAdminClient } from "./user-admin.js";
 export { createBusyActions, type BusyActions, type BusyActionsOptions } from "./busy-actions.js";
-export { KnockRequestFields, type KnockRequestFieldsProps } from "./knock-request-fields.jsx";
-export { PeerServerSummary, type PeerServerSummaryProps } from "./peer-server-summary.jsx";
-export { GroupPanel, type GroupPanelProps } from "./group-panel.jsx";
-export { HubAccountPanel, type HubAccountPanelProps } from "./hub-account-view.jsx";
 
 export {
   createAuthForm,
@@ -29,15 +18,12 @@ export {
   type ReauthFlowDeps,
   type ReauthFlowState,
 } from "./reauth-flow.js";
-export {
-  AuthFormView,
-  type AuthFormViewProps,
-  type AuthFieldProps,
-  type AuthButtonProps,
-} from "./auth-form-view.jsx";
 export { createAuthStatus, type AuthStatusStore } from "./auth-status.js";
 export {
   createProfile,
+  createAddPasskey,
+  type AddPasskeyMode,
+  type AddPasskeyDeps,
   type InviteCodeSummary,
   type PasskeySummary,
   type ProfileClient,

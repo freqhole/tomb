@@ -6,9 +6,9 @@ use crate::admin_dispatch::helpers::{decode, to_value};
 use crate::error::ErrorDetail;
 use crate::offal::Caller;
 use crate::response::GrimoireResponse;
-use crate::users::accounts::user_id_for_identity;
 use async_trait::async_trait;
 use haruspex::api::users::{AccountErasure, AdminUserSummary, UserAdmin};
+use haruspex::api::wire_id;
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
@@ -19,7 +19,7 @@ struct Erasure;
 #[async_trait]
 impl AccountErasure for Erasure {
     async fn erase(&self, account: Uuid) -> Result<(), ErrorDetail> {
-        crate::users::erase::erase_user(&user_id_for_identity(account))
+        crate::users::erase::erase_user(&wire_id(account))
             .await
             .map_err(ErrorDetail::from)
     }

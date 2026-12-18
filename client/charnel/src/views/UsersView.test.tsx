@@ -27,10 +27,25 @@ function button(text: string): HTMLButtonElement {
   return found;
 }
 
-async function mount() {
+async function mount(withCompletedKnock = false) {
   transport.dispatch.mockImplementation(async (command: string) => {
     if (command === "users_list")
-      return [{ id: "alice", username: "alice", role: "member", created_at: 1 }];
+      return [{ id: "alice", username: "alice", role: "member", created_at: 1, updated_at: 1 }];
+    if (withCompletedKnock && command === "peers_list_all")
+      return [
+        { user_id: "alice", node_id: "peer", username: "alice", role: "member", created_at: 1 },
+      ];
+    if (withCompletedKnock && command === "knocks_list_all")
+      return [
+        {
+          id: "knock",
+          node_id: "peer",
+          username: "alice",
+          message: "joined earlier",
+          status: "accepted",
+          created_at: 1,
+        },
+      ];
     if (command === "peers_list_all" || command === "knocks_list_all" || command === "invites_list")
       return [];
     return {};
@@ -49,6 +64,15 @@ afterEach(() => {
 });
 
 describe("users view", () => {
+  it("shows a completed knock's message for a user's peer", async () => {
+    await mount(true);
+    host.querySelector<HTMLElement>(".user-item")!.click();
+    expect(host.textContent).toContain("joined earlier");
+    expect(transport.dispatch).toHaveBeenCalledWith("knocks_list_all", undefined, {
+      kind: "local",
+    });
+  });
+
   it("loads users and delegates confirmed deletion to the selected target", async () => {
     await mount();
     expect(host.textContent).toContain("alice");

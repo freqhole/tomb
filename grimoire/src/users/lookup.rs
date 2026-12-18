@@ -1,8 +1,10 @@
+use crate::database;
 use crate::response::GrimoireResponse;
-use crate::users::accounts::{account_store, identity_id_for_user, user_from_account};
+use crate::users::accounts::{account_store, user_from_account};
 use crate::users::devices::managed_devices;
 use crate::users::models::{AuthError, AuthResult, User};
 use haruspex::account::{Account, AccountStore};
+use haruspex::api::parse_wire_id;
 use haruspex::auth::sqlite::SqliteAuthStore;
 use haruspex::auth::{AuthFailure, AuthResolver};
 use haruspex::device::ManagedDeviceStore;
@@ -18,14 +20,12 @@ fn resolved(result: Result<Account, AuthFailure>) -> AuthResult<Option<Account>>
 }
 
 async fn auth_store() -> AuthResult<SqliteAuthStore> {
-    Ok(SqliteAuthStore::new(
-        crate::database::connect_haruspex().await?,
-    ))
+    Ok(SqliteAuthStore::new(database::haruspex_pool().await?))
 }
 
 /// find a user by id, including soft-deleted accounts.
 pub async fn find_user_by_id(user_id: &str) -> AuthResult<Option<User>> {
-    let Some(identity_id) = identity_id_for_user(user_id) else {
+    let Some(identity_id) = parse_wire_id(user_id) else {
         return Ok(None);
     };
     Ok(account_store()
@@ -60,7 +60,7 @@ async fn find_first_root_user() -> AuthResult<Option<User>> {
         .map(user_from_account))
 }
 
-async fn find_user_by_node_id(node_id: &str) -> AuthResult<Option<User>> {
+pub async fn peer_user(node_id: &str) -> AuthResult<Option<User>> {
     Ok(resolved(auth_store().await?.by_node_id(node_id).await)?.map(user_from_account))
 }
 
@@ -114,19 +114,7 @@ pub async fn get_user_by_api_key(api_key: &str) -> GrimoireResponse<User> {
 
 /// find a user by node id.
 pub async fn get_user_by_node_id(node_id: &str) -> GrimoireResponse<User> {
-    match find_user_by_node_id(node_id).await {
-        Ok(Some(user)) => GrimoireResponse::success("User found", user),
-        Ok(None) => GrimoireResponse::failure(
-            "User not found for node_id",
-            vec![AuthError::UserNotFound.into()],
-        ),
-        Err(err) => GrimoireResponse::failure("Failed to find user", vec![err.into()]),
-    }
-}
-
-/// find a user by peer node id.
-pub async fn get_user_by_peer_node_id(node_id: &str) -> GrimoireResponse<User> {
-    match find_user_by_node_id(node_id).await {
+    match peer_user(node_id).await {
         Ok(Some(user)) => GrimoireResponse::success("User found", user),
         Ok(None) => GrimoireResponse::failure(
             "User not found for node_id",

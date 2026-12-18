@@ -19,6 +19,7 @@
 
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { createLinkDeviceFlow } from "@freqhole/haruspex/flows";
+import { decodeLinkPayload } from "@freqhole/haruspex/share";
 import {
   registerWithWebauthnP2P,
   loginWithWebauthnP2P,
@@ -27,25 +28,6 @@ import { getClientForRemote, getLocalNodeId } from "../../app/api/client";
 import { debug } from "../../utils/logger";
 import { truncateMiddle } from "../../utils/truncate";
 import { MediaImage } from "../../components/media/MediaImage";
-
-interface LinkPayload {
-  peer_addr: string;
-  name: string;
-  description: string | null;
-  // optional: the node_id of the device to link (the charnel/tauri app's node_id)
-  link_node_id?: string;
-}
-
-function decodeLinkPayload(raw: string): LinkPayload | null {
-  try {
-    const json = atob(decodeURIComponent(raw));
-    const obj = JSON.parse(json);
-    if (typeof obj.peer_addr !== "string" || typeof obj.name !== "string") return null;
-    return obj as LinkPayload;
-  } catch {
-    return null;
-  }
-}
 
 export function LinkDeviceView() {
   const raw = new URLSearchParams(window.location.search).get("link") ?? "";

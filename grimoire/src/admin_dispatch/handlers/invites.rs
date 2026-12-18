@@ -4,7 +4,7 @@ use crate::admin_dispatch::helpers::internal;
 use crate::database;
 use crate::offal::Caller;
 use crate::response::GrimoireResponse;
-use crate::users::{accounts::account_store_for, default_role};
+use crate::users::default_role;
 use crate::wordlist::generate_codes;
 use haruspex::account::sqlite::SqliteAccountStore;
 use haruspex::api::invites::InviteAdmin;
@@ -21,12 +21,12 @@ pub(in crate::admin_dispatch) fn new_codes(
 
 pub(in crate::admin_dispatch) async fn stores(
 ) -> Result<(SqliteInviteStore, SqliteAccountStore), GrimoireResponse<JsonValue>> {
-    let pool = database::connect_haruspex()
+    let pool = database::haruspex_pool()
         .await
-        .map_err(|error| internal(format!("failed to open the invite store: {error}")))?;
+        .map_err(|error| internal(error.to_string()))?;
     Ok((
         SqliteInviteStore::new(pool.clone()),
-        account_store_for(pool),
+        SqliteAccountStore::new(pool),
     ))
 }
 

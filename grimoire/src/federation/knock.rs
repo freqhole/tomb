@@ -254,7 +254,7 @@ mod tests {
         let accepted = accept_knock(&knock.id, link, "admin").await;
         assert_eq!(accepted.data.unwrap().status, KnockStatus::Accepted);
         let device = identities.resolve_device(node).await.unwrap().unwrap();
-        let mapped_user = crate::users::accounts::user_id_for_identity(device.identity_id);
+        let mapped_user = haruspex::api::wire_id(device.identity_id);
         assert_eq!(mapped_user, existing.id);
         assert_eq!(
             crate::users::lookup::get_user(&existing.id)

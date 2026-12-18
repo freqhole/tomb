@@ -2,48 +2,22 @@
 // `invites_*`) as typed operations over any admin dispatch.
 
 import { z } from "zod";
+import {
+  AdminInviteInfoSchema,
+  AdminPeerSummarySchema,
+  AdminUserSummarySchema,
+  KnockRequestSchema,
+  type AdminInviteInfo as ApiAdminInviteInfo,
+  type AdminPeerSummary as ApiAdminPeerSummary,
+  type AdminUserSummary as ApiAdminUserSummary,
+} from "../api/index.js";
 import type { UserAdminClient } from "../solid/user-admin.js";
 import type { AdminDispatch } from "./dispatch.js";
-import { knockRowSchema, type KnockRow } from "./knocks.js";
+import type { KnockRow } from "./knocks.js";
 
-export const adminUserSummarySchema = z.object({
-  id: z.string(),
-  username: z.string(),
-  role: z.string(),
-  created_at: z.number(),
-  updated_at: z.number(),
-  deleted_at: z.number().nullable(),
-  haruspex_user_id: z.string().nullable(),
-});
-export type AdminUserSummary = z.infer<typeof adminUserSummarySchema>;
-
-export const adminPeerSummarySchema = z.object({
-  user_id: z.string(),
-  node_id: z.string(),
-  instance_name: z.string().nullable(),
-  created_at: z.number(),
-  last_seen_at: z.number().nullable(),
-  username: z.string(),
-  role: z.string(),
-  deleted_at: z.number().nullable(),
-  user_deleted_at: z.number().nullable(),
-});
-export type AdminPeerSummary = z.infer<typeof adminPeerSummarySchema>;
-
-export const adminInviteInfoSchema = z.object({
-  code: z.string(),
-  code_type: z.string(),
-  grants_role: z.string(),
-  created_at: z.number(),
-  expires_at: z.number().nullish(),
-  used_at: z.number().nullish(),
-  used_by: z.string().nullish(),
-  used_by_username: z.string().nullish(),
-  link_for_user_id: z.string().nullish(),
-  link_for_username: z.string().nullish(),
-  is_active: z.boolean(),
-});
-export type AdminInviteInfo = z.infer<typeof adminInviteInfoSchema>;
+export type AdminUserSummary = ApiAdminUserSummary;
+export type AdminPeerSummary = ApiAdminPeerSummary;
+export type AdminInviteInfo = ApiAdminInviteInfo;
 
 export interface AdminListOptions {
   includeDeleted?: boolean;
@@ -64,21 +38,21 @@ export function adminUserOps(dispatch: AdminDispatch) {
   return {
     async listUsers(options: AdminListOptions = {}): Promise<AdminUserSummary[]> {
       const data = await call("users_list", { include_deleted: options.includeDeleted ?? false });
-      return parse(z.array(adminUserSummarySchema), data ?? []);
+      return parse(z.array(AdminUserSummarySchema), data ?? []);
     },
     async listPeers(options: AdminListOptions = {}): Promise<AdminPeerSummary[]> {
       const data = await call("peers_list_all", {
         include_deleted: options.includeDeleted ?? false,
       });
-      return parse(z.array(adminPeerSummarySchema), data ?? []);
+      return parse(z.array(AdminPeerSummarySchema), data ?? []);
     },
     async listInvites(activeOnly = false): Promise<AdminInviteInfo[]> {
       const data = await call("invites_list", { active_only: activeOnly });
-      return parse(z.array(adminInviteInfoSchema), data ?? []);
+      return parse(z.array(AdminInviteInfoSchema), data ?? []);
     },
     async listKnocks(includeAll = false): Promise<KnockRow[]> {
       const data = await call(includeAll ? "knocks_list_all" : "knocks_list");
-      return parse(z.array(knockRowSchema), data ?? []);
+      return parse(z.array(KnockRequestSchema), data ?? []);
     },
     async updateRole(userId: string, role: string): Promise<void> {
       await call("users_update_role", { user_id: userId, role });
@@ -160,13 +134,13 @@ export type AdminUserOps = ReturnType<typeof adminUserOps>;
 /** the operations `createUserAdmin` drives, over any admin dispatch. */
 export function adminUserAdminClient(
   dispatch: AdminDispatch,
-  options: AdminListOptions & { inviteRole?: string } = {},
+  options: AdminListOptions & { inviteRole?: string; includeAllKnocks?: boolean } = {},
 ): UserAdminClient<AdminUserSummary, AdminPeerSummary, KnockRow, AdminInviteInfo> {
   const ops = adminUserOps(dispatch);
   return {
     listUsers: () => ops.listUsers(options),
     listPeers: () => ops.listPeers(options),
-    listKnocks: () => ops.listKnocks(),
+    listKnocks: () => ops.listKnocks(options.includeAllKnocks),
     listInvites: () => ops.listInvites(),
     updateRole: ops.updateRole,
     deleteUser: ops.deleteUser,

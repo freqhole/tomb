@@ -208,7 +208,7 @@ pub async fn resolve_peer(node_id: &str) -> ResolvedPeer {
 /// peer_node record for this node_id.
 pub async fn is_known_peer(node_id: &str) -> bool {
     matches!(
-        crate::users::lookup::get_user_by_peer_node_id(node_id).await,
+        crate::users::lookup::get_user_by_node_id(node_id).await,
         GrimoireResponse {
             success: true,
             data: Some(_),
@@ -221,7 +221,7 @@ pub async fn is_known_peer(node_id: &str) -> bool {
 ///
 /// returns the local user if we have a peer_node record for this node_id.
 pub async fn get_local_user_by_node_id(node_id: &str) -> Option<User> {
-    match crate::users::lookup::get_user_by_peer_node_id(node_id).await {
+    match crate::users::lookup::get_user_by_node_id(node_id).await {
         GrimoireResponse {
             success: true,
             data: Some(user),

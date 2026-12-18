@@ -1,23 +1,18 @@
 use crate::database;
 use crate::response::{GrimoireResponse, Respond};
-use crate::users::accounts::{identity_id_for_user, user_from_account};
+use crate::users::accounts::user_from_account;
 use crate::users::models::{ApiKeyStatusResponse, User};
+use haruspex::api::parse_wire_id;
 use haruspex::auth::sqlite::SqliteAuthStore;
 use haruspex::auth::{ApiKeyError, ManagedApiKeyStore};
-use haruspex::error::StoreError;
 use uuid::Uuid;
 
 async fn key_store() -> Result<SqliteAuthStore, ApiKeyError> {
-    let pool = database::connect_haruspex().await.map_err(|error| {
-        ApiKeyError::Store(StoreError::Conflict(format!(
-            "failed to open the auth store: {error}"
-        )))
-    })?;
-    Ok(SqliteAuthStore::new(pool))
+    Ok(SqliteAuthStore::new(database::haruspex_pool().await?))
 }
 
 fn key_account(user_id: &str) -> Result<Uuid, ApiKeyError> {
-    identity_id_for_user(user_id).ok_or(ApiKeyError::AccountNotFound)
+    parse_wire_id(user_id).ok_or(ApiKeyError::AccountNotFound)
 }
 
 /// generate and set an api key for a user.

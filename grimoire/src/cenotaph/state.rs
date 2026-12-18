@@ -79,37 +79,23 @@ pub fn mark_disconnected(state: &SharedPairingState, node_id: &str) {
 /// that grants `Member` (unlimited-while-active - the common
 /// household-pairing case).
 pub async fn ensure_current_pairing_code(state: &SharedPairingState, hint: Option<String>) {
-    if let Some(code) = &hint {
-        let resp = crate::users::provision::check_invite_code(code).await;
-        if let Some(invite) = resp.data.filter(|_| resp.success) {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    match crate::users::pairing::current_code(hint.as_deref(), now).await {
+        Ok(invite) => {
+            let role = invite.grants_role;
             let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
             guard.current_code = Some(PairingCode {
                 code: invite.code,
-                grants_role: user_role_to_peer_role(invite.grants_role),
+                grants_role: user_role_to_peer_role(role),
             });
-            return;
         }
-    }
-
-    let has_peers = crate::users::lookup::has_peer_nodes().await;
-    let (role, max_uses) = if has_peers {
-        (UserRole::Member, 0) // 0 = unlimited while active
-    } else {
-        (UserRole::Admin, 1) // bootstrap: exactly one admin redemption
-    };
-    let resp = crate::users::provision::create_player_pairing_code(role, max_uses, 6).await;
-    if let Some(invite) = resp.data.filter(|_| resp.success) {
-        let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
-        guard.current_code = Some(PairingCode {
-            code: invite.code,
-            grants_role: user_role_to_peer_role(role),
-        });
-    } else {
-        warn!(
-            target: "cenotaph",
-            message = %resp.message,
-            "failed to generate a player-pairing invite code"
-        );
+        Err(error) => {
+            warn!(
+                target: "cenotaph",
+                error = %error,
+                "failed to generate a player-pairing invite code"
+            );
+        }
     }
 }
 
@@ -127,9 +113,9 @@ pub fn set_session_mode(state: &SharedPairingState, mode: SessionMode) {
 /// the stale one - see the `warn!` below for the server-side log, which
 /// alone isn't enough for a UI to explain itself to the user.
 pub async fn regenerate_admin_pin(state: &SharedPairingState) -> Result<(), String> {
-    let resp = crate::users::provision::create_player_pairing_code(UserRole::Admin, 1, 6).await;
-    match resp.data.filter(|_| resp.success) {
-        Some(invite) => {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    match crate::users::pairing::new_code(UserRole::Admin, 1, now).await {
+        Ok(invite) => {
             let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
             guard.current_code = Some(PairingCode {
                 code: invite.code,
@@ -137,9 +123,9 @@ pub async fn regenerate_admin_pin(state: &SharedPairingState) -> Result<(), Stri
             });
             Ok(())
         }
-        None => {
-            warn!(target: "cenotaph", message = %resp.message, "failed to generate admin pairing code");
-            Err(resp.message)
+        Err(error) => {
+            warn!(target: "cenotaph", error = %error, "failed to generate admin pairing code");
+            Err(error.to_string())
         }
     }
 }
@@ -149,9 +135,9 @@ pub async fn regenerate_admin_pin(state: &SharedPairingState) -> Result<(), Stri
 /// admin-bootstrap one above. see `regenerate_admin_pin`'s doc comment
 /// for why this returns `Result` instead of swallowing failures.
 pub async fn regenerate_session_pin(state: &SharedPairingState) -> Result<(), String> {
-    let resp = crate::users::provision::create_player_pairing_code(UserRole::Member, 0, 6).await;
-    match resp.data.filter(|_| resp.success) {
-        Some(invite) => {
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    match crate::users::pairing::new_code(UserRole::Member, 0, now).await {
+        Ok(invite) => {
             let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
             guard.current_code = Some(PairingCode {
                 code: invite.code,
@@ -159,9 +145,9 @@ pub async fn regenerate_session_pin(state: &SharedPairingState) -> Result<(), St
             });
             Ok(())
         }
-        None => {
-            warn!(target: "cenotaph", message = %resp.message, "failed to generate session pairing code");
-            Err(resp.message)
+        Err(error) => {
+            warn!(target: "cenotaph", error = %error, "failed to generate session pairing code");
+            Err(error.to_string())
         }
     }
 }
@@ -177,7 +163,7 @@ pub async fn remove_controller(state: &SharedPairingState, node_id: &str) {
             guard.session = Some(session);
         }
     }
-    if let Some(user) = crate::users::lookup::get_user_by_peer_node_id(node_id)
+    if let Some(user) = crate::users::lookup::get_user_by_node_id(node_id)
         .await
         .data
     {

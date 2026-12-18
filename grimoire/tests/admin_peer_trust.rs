@@ -69,6 +69,11 @@ level = "warn"
     let first = "a".repeat(64);
     let second = "b".repeat(64);
 
+    assert!(grimoire::users::lookup::peer_user(&first)
+        .await
+        .unwrap()
+        .is_none());
+
     let duplicate = admin_dispatch::handle(
         "peers_allow",
         json!({ "node_id": first, "username": "alice", "role": "viewer" }),
@@ -130,6 +135,14 @@ level = "warn"
         .as_str()
         .unwrap()
         .to_string();
+    assert_eq!(
+        grimoire::users::lookup::peer_user(&first)
+            .await
+            .unwrap()
+            .unwrap()
+            .id,
+        id
+    );
     let retried = admin_dispatch::handle(
         "peers_allow",
         json!({ "node_id": first, "username": "alice", "role": "admin" }),

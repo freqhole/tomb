@@ -86,21 +86,13 @@ pub async fn handle_incoming(peer_node_id: PublicKey, conn: iroh::endpoint::Conn
 
 /// resolve a peer node id to an admin caller, or return None
 async fn resolve_admin_caller(node_id: &str) -> Option<Caller> {
-    match crate::users::lookup::get_user_by_peer_node_id(node_id).await {
-        crate::response::GrimoireResponse {
-            success: true,
-            data: Some(user),
-            ..
-        } if user.role.is_admin() => Some(Caller::new(&user.id, &user.username, user.role)),
-        response => {
-            if response
-                .errors
-                .iter()
-                .any(|error| error.error_type != "user_not_found")
-                || (!response.success && response.errors.is_empty())
-            {
-                warn!(message = %response.message, "failed to resolve admin peer");
-            }
+    match crate::users::lookup::peer_user(node_id).await {
+        Ok(Some(user)) if user.role.is_admin() => {
+            Some(Caller::new(&user.id, &user.username, user.role))
+        }
+        Ok(_) => None,
+        Err(error) => {
+            warn!(error = %error, "failed to resolve admin peer");
             None
         }
     }

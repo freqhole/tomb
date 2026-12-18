@@ -1,15 +1,15 @@
+use crate::database;
 use crate::response::{GrimoireResponse, Respond};
-use crate::users::accounts::{account_store_for, identity_id_for_user, user_from_account};
+use crate::users::accounts::user_from_account;
 use crate::users::models::*;
 use crate::wordlist::generate_codes;
 use haruspex::account::sqlite::SqliteAccountStore;
 use haruspex::account::{AccountManagementError, ManagedAccountStore};
-use haruspex::error::StoreError;
+use haruspex::api::parse_wire_id;
 use haruspex::invite::code::CodeStyle;
 use haruspex::invite::sqlite::SqliteInviteStore;
 use haruspex::invite::{InviteManagementError, ManagedInviteStore, NewInvite};
 use time::OffsetDateTime;
-use uuid::Uuid;
 
 /// the account a public invite code produced or linked.
 pub struct RedeemedInvite {
@@ -19,61 +19,40 @@ pub struct RedeemedInvite {
 }
 
 async fn managed_accounts() -> Result<SqliteAccountStore, AccountManagementError> {
-    crate::database::connect_haruspex()
-        .await
-        .map(account_store_for)
-        .map_err(|error| {
-            AccountManagementError::Store(StoreError::Conflict(format!(
-                "failed to open the account store: {error}"
-            )))
-        })
-}
-
-fn actor_id(user_id: &str) -> Result<Uuid, AccountManagementError> {
-    identity_id_for_user(user_id).ok_or(AccountManagementError::NotAuthorized)
+    Ok(SqliteAccountStore::new(database::haruspex_pool().await?))
 }
 
 async fn managed_invites() -> Result<SqliteInviteStore, InviteManagementError> {
-    let pool = crate::database::connect_haruspex().await.map_err(|error| {
-        InviteManagementError::Store(StoreError::Conflict(format!(
-            "failed to open the invite store: {error}"
-        )))
-    })?;
-    Ok(SqliteInviteStore::new(pool))
-}
-
-fn invite_actor_id(user_id: &str) -> Result<Uuid, InviteManagementError> {
-    identity_id_for_user(user_id).ok_or(InviteManagementError::NotAuthorized)
-}
-
-fn invite_target_id(user_id: &str) -> Result<Uuid, InviteManagementError> {
-    identity_id_for_user(user_id).ok_or(InviteManagementError::AccountNotFound)
+    Ok(SqliteInviteStore::new(database::haruspex_pool().await?))
 }
 
 async fn create_account(username: &str, role: UserRole) -> Result<User, AccountManagementError> {
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let account = managed_accounts()
+    managed_accounts()
         .await?
         .create_account(username, role, now)
-        .await?;
-    Ok(user_from_account(account))
+        .await
+        .map(user_from_account)
 }
 
 async fn bootstrap_root(username: &str) -> Result<User, AccountManagementError> {
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let account = managed_accounts()
+    managed_accounts()
         .await?
         .bootstrap_root(username, now)
-        .await?;
-    Ok(user_from_account(account))
+        .await
+        .map(user_from_account)
 }
 
 async fn rename_self(actor: &str, username: &str) -> Result<User, AccountManagementError> {
-    let account = managed_accounts()
+    managed_accounts()
         .await?
-        .rename_self(actor_id(actor)?, username)
-        .await?;
-    Ok(user_from_account(account))
+        .rename_self(
+            parse_wire_id(actor).ok_or(AccountManagementError::NotAuthorized)?,
+            username,
+        )
+        .await
+        .map(user_from_account)
 }
 
 async fn create_invites_as(
@@ -85,7 +64,7 @@ async fn create_invites_as(
     let link_for_user_id = request
         .link_for_user_id
         .as_deref()
-        .map(invite_target_id)
+        .map(|id| parse_wire_id(id).ok_or(InviteManagementError::AccountNotFound))
         .transpose()?;
     let invite = NewInvite {
         code_type: Default::default(),
@@ -94,20 +73,27 @@ async fn create_invites_as(
         expires_hours: request.expires_hours.map(i64::from),
         max_uses: request.max_uses.unwrap_or(1),
     };
-    let created = managed_invites()
+    managed_invites()
         .await?
-        .create_as(invite_actor_id(actor)?, &invite, codes, now)
-        .await?;
-    Ok(created)
+        .create_as(
+            parse_wire_id(actor).ok_or(InviteManagementError::NotAuthorized)?,
+            &invite,
+            codes,
+            now,
+        )
+        .await
 }
 
 async fn create_self_link(actor: &str, code: &str) -> Result<InviteCode, InviteManagementError> {
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let created = managed_invites()
+    managed_invites()
         .await?
-        .create_self_link(invite_actor_id(actor)?, code, now)
-        .await?;
-    Ok(created)
+        .create_self_link(
+            parse_wire_id(actor).ok_or(InviteManagementError::NotAuthorized)?,
+            code,
+            now,
+        )
+        .await
 }
 
 async fn create_pairing_code(
@@ -116,11 +102,10 @@ async fn create_pairing_code(
     code: &str,
 ) -> Result<InviteCode, InviteManagementError> {
     let now = OffsetDateTime::now_utc().unix_timestamp();
-    let created = managed_invites()
+    managed_invites()
         .await?
         .create_pairing_code(grants_role, max_uses, code, now)
-        .await?;
-    Ok(created)
+        .await
 }
 
 async fn check_invite(code: &str) -> Result<InviteCode, InviteManagementError> {

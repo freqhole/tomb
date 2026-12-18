@@ -5,6 +5,7 @@
 //! iroh all hand a [`Caller`] and a json body to a handler and get an
 //! [`ApiResponse`] back.
 
+mod account_view;
 mod admin_commands;
 mod caller;
 pub mod guard;
@@ -17,9 +18,11 @@ pub mod profile;
 mod response;
 mod route;
 pub mod users;
+pub mod wire;
 
+pub use account_view::AccountView;
 pub use admin_commands::{admin_commands, AdminAuth, AdminCommandInfo};
-pub use caller::{wire_id, Caller};
+pub use caller::{parse_wire_id, wire_id, Caller};
 pub use helpers::{
     bad_request, decode, decode_or_default, forbidden, internal, parse_role, to_value, JsonResponse,
 };

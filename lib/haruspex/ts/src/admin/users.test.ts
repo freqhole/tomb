@@ -27,6 +27,40 @@ describe("adminUserOps", () => {
     ).rejects.toThrow();
   });
 
+  it("accepts omitted optional fields from generated admin row schemas", async () => {
+    const userWithOmittedDeletedAt = {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      created_at: user.created_at,
+      updated_at: user.updated_at,
+      haruspex_user_id: user.haruspex_user_id,
+    };
+    const peerWithOmittedOptionalFields = {
+      user_id: "u1",
+      node_id: "n1",
+      created_at: 1,
+      username: "alice",
+      role: "member",
+    };
+    const inviteWithOmittedOptionalFields = {
+      code: "invite",
+      code_type: "invite",
+      grants_role: "member",
+      created_at: 1,
+      is_active: true,
+    };
+    const dispatch = dispatchWith({
+      users_list: [userWithOmittedDeletedAt],
+      peers_list_all: [peerWithOmittedOptionalFields],
+      invites_list: [inviteWithOmittedOptionalFields],
+    }).dispatch;
+    const ops = adminUserOps(dispatch);
+    expect(await ops.listUsers()).toEqual([userWithOmittedDeletedAt]);
+    expect(await ops.listPeers()).toEqual([peerWithOmittedOptionalFields]);
+    expect(await ops.listInvites()).toEqual([inviteWithOmittedOptionalFields]);
+  });
+
   it("returns the generated codes and the account-link code", async () => {
     const { dispatch, dispatchOrThrow } = dispatchWith({
       invites_generate: { codes: [{ code: "a-1" }, { code: "b-2" }] },
@@ -71,6 +105,14 @@ describe("adminUserOps", () => {
 });
 
 describe("adminUserAdminClient", () => {
+  it("lists pending knocks by default and all knocks when requested", async () => {
+    const { dispatch, dispatchOrThrow } = dispatchWith({});
+    await adminUserAdminClient(dispatch).listKnocks();
+    expect(dispatchOrThrow).toHaveBeenLastCalledWith("knocks_list", undefined);
+    await adminUserAdminClient(dispatch, { includeAllKnocks: true }).listKnocks();
+    expect(dispatchOrThrow).toHaveBeenLastCalledWith("knocks_list_all", undefined);
+  });
+
   it("fits the user-admin hook: lists and invite generation use the options", async () => {
     const { dispatch, dispatchOrThrow } = dispatchWith({
       users_list: [user],
@@ -82,7 +124,7 @@ describe("adminUserAdminClient", () => {
     expect(dispatchOrThrow).toHaveBeenCalledWith("users_list", { include_deleted: true });
     expect(dispatchOrThrow).toHaveBeenCalledWith(
       "invites_generate",
-      expect.objectContaining({ role: "viewer" }),
+      { count: undefined, word_count: undefined, role: "viewer", expires_hours: undefined },
     );
   });
 });

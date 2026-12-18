@@ -189,7 +189,7 @@ macro_rules! profile {
             Ok(pool) => pool,
             Err(error) => {
                 return GrimoireResponse::failure(
-                    "failed to open the account store",
+                    "failed to open the haruspex database",
                     vec![ErrorDetail::new(
                         "database_error",
                         "Database Error",

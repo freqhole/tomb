@@ -29,6 +29,11 @@ describe("adminKnockInboxDeps", () => {
     await expect(
       adminKnockInboxDeps(dispatchReturning([{ id: 1 }]).dispatch).listKnocks(false),
     ).rejects.toThrow();
+    await expect(
+      adminKnockInboxDeps(
+        dispatchReturning([{ ...knock, status: "unknown" }]).dispatch,
+      ).listKnocks(false),
+    ).rejects.toThrow();
   });
 
   it("sends the accept decision in the wire shape", async () => {

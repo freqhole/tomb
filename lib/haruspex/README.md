@@ -69,7 +69,7 @@ rust/               crate: haruspex
   examples/         runnable walkthroughs (see below)
   fixtures/         committed protocol wire fixtures (shared with ts)
 ts/                 npm: @freqhole/haruspex
-  src/{identity,webauthn,knock,share,flows,hub,protocol,permissions,state,solid,testing}
+  src/{api,admin,identity,webauthn,knock,share,flows,hub,protocol,permissions,state,solid,testing}
   www/              thin PWA composition; no spume imports or separate package
 docs/               current protocol and API notes
 ```
@@ -90,6 +90,11 @@ identities.add_device(/* DeviceNode { node_id, .. } */).await?;
 features: `webauthn` (passkey ceremonies), `iroh` (friendz ProtocolHandler), `augur`
 (lan discovery over mdns/dns-sd), `test-utils` (in-memory fixtures). default = none of
 them - the core is dependency-light.
+
+`haruspex::api` provides `Caller`, `AccountView`, response envelopes, guards,
+admin handlers and `wire::register_types` for shared API schemas. the
+`invite::PairingDesk` validates player pairing codes, resolves or creates
+accounts and links devices through injected stores.
 
 `registration::prepare_registration` validates an optional invite, resolves
 account-link targets and prepares an identity. it does not admit a user,
@@ -205,10 +210,13 @@ do not translate errors by matching prose.
 
 ## ts: getting started
 
-framework-free core subpaths; `solid-js` is an optional peer dep used only by `./solid`.
+framework-free core subpaths; `solid-js` is an optional peer dep used by
+`./solid` and `./solid/views`.
 
 | subpath         | what                                                                         |
 | --------------- | ---------------------------------------------------------------------------- |
+| `./api`         | generated API types and zod schemas                                          |
+| `./admin`       | transport-injected account, device, invite and knock operations              |
 | `./identity`    | P2PIdentity, idb store, cross-app resolution, web-locks leadership           |
 | `./webauthn`    | credential codecs + transport-injected ceremony runners                      |
 | `./knock`       | knock requester/responder state machines over idb stores                     |
@@ -219,11 +227,16 @@ framework-free core subpaths; `solid-js` is an optional peer dep used only by `.
 | `./protocol`    | friendz zod schemas + codec + FriendzClient (fixture-validated against rust) |
 | `./permissions` | role-hierarchy logic over an injected role table                             |
 | `./state`       | peer-names, endpoint-control (framework-free singletons)                     |
-| `./solid`       | solid-js components/signals (optional)                                       |
+| `./solid`       | headless solid-js state and hooks (optional)                                  |
+| `./solid/views` | solid-js JSX components (optional)                                           |
 | `./testing`     | fixtures + fakes for consumer test suites                                    |
 
+API schemas are generated from Rust into `ts/src/api/codegen/`; regenerate them
+from the repository root with `cd client-codegen && cargo run -q -- generate`.
+do not edit generated schemas by hand.
+
 spume's auth form, reauthentication modal, and per-remote auth-status cache
-use shared `./solid` state and auth-form presentation; spume supplies its
+use shared `./solid` state and `./solid/views` presentation; spume supplies its
 styled fields/buttons, transport bindings and remote-specific refresh policy.
 its add-remote modal uses `createAddPeer` for reactive lifecycle/cleanup and
 `PendingConnections` for pending-list presentation. the framework-free

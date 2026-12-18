@@ -672,28 +672,17 @@ fn path_matches(template: &str, actual: &str) -> bool {
 /// enough to satisfy blob-serving requests (which don't check the caller's
 /// role) without granting them a real account's privileges.
 pub(crate) async fn get_caller_for_peer(node_id: &str) -> Option<Caller> {
-    match crate::users::lookup::get_user_by_peer_node_id(node_id).await {
-        crate::response::GrimoireResponse {
-            success: true,
-            data: Some(user),
-            ..
-        } => Some(Caller::new(&user.id, &user.username, user.role)),
-        response
-            if !response.success
-                && !response.errors.is_empty()
-                && response
-                    .errors
-                    .iter()
-                    .all(|error| error.error_type == "user_not_found") =>
-        {
+    match crate::users::lookup::peer_user(node_id).await {
+        Ok(Some(user)) => Some(Caller::new(&user.id, &user.username, user.role)),
+        Ok(None) => {
             if crate::remotez::is_known_remote_peer(node_id).await {
                 Some(Caller::new("guest", "remote-peer", UserRole::Viewer))
             } else {
                 None
             }
         }
-        response => {
-            warn!(message = %response.message, "failed to resolve peer account");
+        Err(error) => {
+            warn!(error = %error, "failed to resolve peer account");
             None
         }
     }

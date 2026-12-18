@@ -1,5 +1,13 @@
-import { createSignal, Show, For, createEffect, on } from "solid-js";
+import { createSignal, Show, For, createEffect, createMemo, on } from "solid-js";
 import { invoke } from "@tauri-apps/api/core";
+import {
+  adminKnockInboxDeps,
+  adminUserOps,
+  latestKnocksByNodeId,
+  type AdminPeerSummary,
+  type KnockRow,
+} from "@freqhole/haruspex/admin";
+import { createKnockInbox } from "@freqhole/haruspex/solid";
 import { useAdminTransport } from "../admin/context";
 import { UserAutocomplete, type UserSelection } from "../components/UserAutocomplete";
 import { QrCodeDisplay } from "../components/QrCodeDisplay";
@@ -51,40 +59,9 @@ interface FederationSyncResult {
   errors: string[];
 }
 
-interface AllowPeerResult {
-  user_id: string;
-  username: string;
-  node_id: string;
-  created_user: boolean;
-}
-
-interface PeerNodeInfo {
-  user_id: string;
-  node_id: string;
-  instance_name: string | null;
-  created_at: number;
-  last_seen_at: number | null;
-  username: string;
-  role: string;
-  deleted_at?: number | null;
-  user_deleted_at?: number | null;
-}
-
-interface KnockInfo {
-  id: string;
-  node_id: string;
-  username: string;
-  message: string;
-  status: string;
-  created_at: number;
-  processed_at: number | null;
-  processed_by: string | null;
-  from_deleted_peer?: boolean;
-  deleted_user_username?: string | null;
-}
-
 export default function FederationView() {
   const admin = useAdminTransport();
+  const userOps = adminUserOps(admin);
   const [status, setStatus] = createSignal<FederationStatus | null>(null);
   const [loading, setLoading] = createSignal(true);
   const [error, setError] = createSignal("");
@@ -114,7 +91,7 @@ export default function FederationView() {
   const [allowPeerLoading, setAllowPeerLoading] = createSignal(false);
 
   // peer list
-  const [peerNodes, setPeerNodes] = createSignal<PeerNodeInfo[]>([]);
+  const [peerNodes, setPeerNodes] = createSignal<AdminPeerSummary[]>([]);
   const [peersLoading, setPeersLoading] = createSignal(false);
   // when true, the peer list shows ONLY soft-deleted peers; when false,
   // only live ones. backend always returns both — we filter client-side
@@ -122,14 +99,11 @@ export default function FederationView() {
   const [showDeletedPeersOnly, setShowDeletedPeersOnly] = createSignal(false);
   // all knocks (including processed) keyed by node_id so we can surface
   // the original join message on each peer row.
-  const [allKnocks, setAllKnocks] = createSignal<KnockInfo[]>([]);
+  const [allKnocks, setAllKnocks] = createSignal<KnockRow[]>([]);
   const [removingPeerId, setRemovingPeerId] = createSignal<string | null>(null);
   const [restoringPeerId, setRestoringPeerId] = createSignal<string | null>(null);
 
   // knock requests
-  const [knocks, setKnocks] = createSignal<KnockInfo[]>([]);
-  const [knocksLoading, setKnocksLoading] = createSignal(false);
-  const [processingKnockId, setProcessingKnockId] = createSignal<string | null>(null);
   const [acceptKnockUsername, setAcceptKnockUsername] = createSignal("");
   const [acceptKnockRole, setAcceptKnockRole] = createSignal("viewer");
   const [acceptKnockUserSelection, setAcceptKnockUserSelection] =
@@ -142,6 +116,38 @@ export default function FederationView() {
   const [copiedPeerNodeId, setCopiedPeerNodeId] = createSignal<string | null>(null);
   const [copiedKnockNodeId, setCopiedKnockNodeId] = createSignal<string | null>(null);
 
+  const inbox = createKnockInbox(
+    adminKnockInboxDeps(admin, {
+      onChanged: () => {
+        void loadPeers();
+        void loadAllKnocks();
+      },
+      onActionSuccess: (action, knock, result) => {
+        if (action === "accept" && knock) {
+          const selection = acceptKnockUserSelection();
+          const username = selection?.username || acceptKnockUsername() || knock.username;
+          const role = selection?.isExisting ? selection.role : acceptKnockRole();
+          setSuccess(`accepted knock from "${username}" as ${role}`);
+          setExpandedKnockId(null);
+          setAcceptKnockUsername("");
+          setAcceptKnockRole("viewer");
+          setAcceptKnockUserSelection(null);
+        } else if (action === "reject") setSuccess("knock request rejected");
+        else if (action === "rejectAll") {
+          setSuccess(
+            `rejected ${(result as { rejected: number }).rejected} pending knock request(s)`,
+          );
+        }
+      },
+      onActionError: (action, _knock, error) => {
+        if (action === "list") console.error("failed to load knocks:", error);
+        else setError(String(error));
+      },
+    }),
+  );
+  const knocks = inbox.knocks;
+  let firstAdminLoad = true;
+
   // reload whenever the active admin target changes (incl. initial mount)
   createEffect(() => {
     admin.current();
@@ -149,10 +155,12 @@ export default function FederationView() {
     setAcceptKnockUsername("");
     setAcceptKnockRole("viewer");
     setAcceptKnockUserSelection(null);
+    if (firstAdminLoad) firstAdminLoad = false;
+    else void inbox.refetch();
     void (async () => {
       await loadStatus();
       await loadPeers();
-      await loadKnocks();
+      await loadAllKnocks();
     })();
   });
 
@@ -163,7 +171,8 @@ export default function FederationView() {
       (enabled) => {
         if (!enabled) return;
         const interval = setInterval(() => {
-          loadKnocks();
+          void inbox.refetch();
+          void loadAllKnocks();
         }, 30000); // refresh every 30 seconds
         return () => clearInterval(interval);
       },
@@ -280,7 +289,7 @@ export default function FederationView() {
     }
   }
 
-  async function handleAllowPeer(e: Event) {
+  async function allowPeer(e: Event) {
     e.preventDefault();
     setAllowPeerLoading(true);
     setError("");
@@ -288,18 +297,17 @@ export default function FederationView() {
 
     try {
       const selection = peerUserSelection();
-      const result = await admin.dispatchOrThrow<AllowPeerResult>("peers_allow", {
-        node_id: peerNodeId(),
+      const result = await userOps.allowPeer({
+        nodeId: peerNodeId(),
         username: selection?.username || peerUsername() || undefined,
         role: selection?.isExisting ? selection.role : peerRole(),
-        user_id: selection?.isExisting ? selection.id : undefined,
+        userId: selection?.isExisting ? selection.id : undefined,
       });
       setSuccess(
-        result.created_user
+        result.createdUser
           ? `peer allowed: created user "${result.username}"`
           : `peer allowed: linked to existing user "${result.username}"`,
       );
-      // clear form and refresh peer list
       setPeerNodeId("");
       setPeerUsername("");
       setPeerUserSelection(null);
@@ -314,12 +322,7 @@ export default function FederationView() {
   async function loadPeers() {
     setPeersLoading(true);
     try {
-      // always fetch the full set; the show-deleted toggle filters
-      // client-side so it can flip without a round-trip.
-      const peers = await admin.dispatchOrThrow<PeerNodeInfo[]>("peers_list_all", {
-        include_deleted: true,
-      });
-      setPeerNodes(peers);
+      setPeerNodes(await userOps.listPeers({ includeDeleted: true }));
     } catch (e) {
       console.error("failed to load peers:", e);
     } finally {
@@ -327,92 +330,36 @@ export default function FederationView() {
     }
   }
 
-  async function restorePeer(userId: string, nodeId: string) {
-    setRestoringPeerId(nodeId);
-    setError("");
+  async function loadAllKnocks() {
     try {
-      await admin.dispatchOrThrow("peers_restore", {
-        user_id: userId,
-        node_id: nodeId,
-      });
-      await loadPeers();
-      setSuccess("peer restored");
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setRestoringPeerId(null);
-    }
-  }
-
-  async function removePeer(userId: string, nodeId: string) {
-    setRemovingPeerId(nodeId);
-    setError("");
-
-    try {
-      await admin.dispatchOrThrow("peers_remove", {
-        user_id: userId,
-        node_id: nodeId,
-      });
-      await loadPeers();
-      setSuccess("peer removed");
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setRemovingPeerId(null);
-    }
-  }
-
-  async function hardDeletePeer(nodeId: string) {
-    if (
-      !confirm(
-        `permanently delete peer node ${formatNodeId(nodeId)}?\n\nthis cannot be undone. all knock history for this peer will be gone.`,
-      )
-    )
-      return;
-    setRemovingPeerId(nodeId);
-    setError("");
-    try {
-      await admin.dispatchOrThrow("peers_hard_delete", { node_id: nodeId });
-      await loadPeers();
-      setSuccess("peer permanently deleted");
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setRemovingPeerId(null);
-    }
-  }
-
-  // knock request functions
-  async function loadKnocks() {
-    setKnocksLoading(true);
-    try {
-      const [pending, all] = await Promise.all([
-        admin.dispatchOrThrow<KnockInfo[]>("knocks_list", {}),
-        admin.dispatchOrThrow<KnockInfo[]>("knocks_list_all", {}),
-      ]);
-      setKnocks(pending);
-      setAllKnocks(all);
+      setAllKnocks(await userOps.listKnocks(true));
     } catch (e) {
       console.error("failed to load knocks:", e);
-    } finally {
-      setKnocksLoading(false);
     }
   }
 
-  // most-recent knock per node_id (for surfacing the original join
-  // message on peer rows).
-  const knockByNodeId = (): Map<string, KnockInfo> => {
-    const map = new Map<string, KnockInfo>();
-    for (const k of allKnocks()) {
-      const existing = map.get(k.node_id);
-      if (!existing || k.created_at > existing.created_at) {
-        map.set(k.node_id, k);
-      }
+  async function runPeerAction(
+    nodeId: string,
+    action: () => Promise<void>,
+    message: string,
+    setActionLoading: (id: string | null) => void,
+  ) {
+    setActionLoading(nodeId);
+    setError("");
+    try {
+      await action();
+      await loadPeers();
+      setSuccess(message);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setActionLoading(null);
     }
-    return map;
-  };
+  }
 
-  const visiblePeers = (): PeerNodeInfo[] => {
+  const knocksByNodeId = createMemo(() => latestKnocksByNodeId(allKnocks()));
+
+  const visiblePeers = (): AdminPeerSummary[] => {
     const wantDeleted = showDeletedPeersOnly();
     return peerNodes().filter((p) => {
       const isDeleted = !!p.deleted_at || !!p.user_deleted_at;
@@ -423,81 +370,32 @@ export default function FederationView() {
   const deletedPeerCount = (): number =>
     peerNodes().filter((p) => !!p.deleted_at || !!p.user_deleted_at).length;
 
-  async function handleAcceptKnock(knock: KnockInfo) {
-    setProcessingKnockId(knock.id);
+  const isProcessingKnock = (id: string) =>
+    inbox.accepting() === id || inbox.rejecting() === id || inbox.deleting() === id;
+  const acceptKnock = (knock: KnockRow) => {
     setError("");
     setSuccess("");
-
-    try {
-      const selection = acceptKnockUserSelection();
-      const username = selection?.username || acceptKnockUsername() || knock.username || undefined;
-      const role = selection?.isExisting ? selection.role : acceptKnockRole();
-      const userId = selection?.isExisting ? selection.id : undefined;
-
-      await admin.dispatchOrThrow("knocks_accept", {
-        knock_id: knock.id,
-        username,
-        role,
-        user_id: userId,
-      });
-      setSuccess(`accepted knock from "${username || knock.username}" as ${role}`);
-      // clear form state
-      setExpandedKnockId(null);
-      setAcceptKnockUsername("");
-      setAcceptKnockRole("viewer");
-      setAcceptKnockUserSelection(null);
-      // refresh lists
-      await loadKnocks();
-      await loadPeers();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setProcessingKnockId(null);
-    }
-  }
-
-  async function handleRejectKnock(knockId: string) {
-    setProcessingKnockId(knockId);
+    const selection = acceptKnockUserSelection();
+    void inbox.accept(knock, {
+      username: selection?.username || acceptKnockUsername() || knock.username || undefined,
+      role: selection?.isExisting ? selection.role : acceptKnockRole(),
+      userId: selection?.isExisting ? selection.id : undefined,
+    });
+  };
+  const rejectKnock = (knock: KnockRow) => {
     setError("");
-
-    try {
-      await admin.dispatchOrThrow("knocks_reject", { knock_id: knockId });
-      setSuccess("knock request rejected");
-      await loadKnocks();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setProcessingKnockId(null);
-    }
-  }
-
-  async function handleDeleteKnock(knockId: string) {
-    setProcessingKnockId(knockId);
+    void inbox.reject(knock);
+  };
+  const deleteKnock = (knock: KnockRow) => {
     setError("");
-
-    try {
-      await admin.dispatchOrThrow("knocks_delete", { knock_id: knockId });
-      await loadKnocks();
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setProcessingKnockId(null);
-    }
-  }
-
-  async function handleRejectAllKnocks() {
+    void inbox.remove(knock);
+  };
+  const rejectAllKnocks = () => {
     setError("");
     setSuccess("");
     setConfirmRejectAll(false);
-
-    try {
-      const result = await admin.dispatchOrThrow<{ rejected: number }>("knocks_reject_all", {});
-      setSuccess(`rejected ${result.rejected} pending knock request(s)`);
-      await loadKnocks();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+    void inbox.rejectAll();
+  };
 
   function formatNodeId(nodeId: string): string {
     if (nodeId.length <= 16) return nodeId;
@@ -639,17 +537,17 @@ export default function FederationView() {
               and allow P2P connections.
             </p>
 
-            <Show when={knocksLoading()}>
+            <Show when={inbox.loading()}>
               <div class="status-message">loading requests...</div>
             </Show>
 
-            <Show when={!knocksLoading() && knocks().length === 0}>
+            <Show when={!inbox.loading() && (knocks() ?? []).length === 0}>
               <div class="status-message">no pending access requests</div>
             </Show>
 
-            <Show when={knocks().length > 0}>
+            <Show when={(knocks() ?? []).length > 0}>
               <div class="knock-list">
-                <For each={knocks()}>
+                <For each={knocks() ?? []}>
                   {(knock) => (
                     <div class="knock-item">
                       <div class="knock-header">
@@ -738,10 +636,10 @@ export default function FederationView() {
                         <Show when={expandedKnockId() === knock.id}>
                           <button
                             class="small"
-                            onClick={() => handleAcceptKnock(knock)}
-                            disabled={processingKnockId() === knock.id}
+                            onClick={() => acceptKnock(knock)}
+                            disabled={isProcessingKnock(knock.id)}
                           >
-                            {processingKnockId() === knock.id ? "..." : "confirm"}
+                            {isProcessingKnock(knock.id) ? "..." : "confirm"}
                           </button>
                           <button
                             class="secondary small"
@@ -764,7 +662,7 @@ export default function FederationView() {
                               setAcceptKnockUserSelection(null);
                               setExpandedKnockId(knock.id);
                             }}
-                            disabled={processingKnockId() === knock.id || knock.from_deleted_peer}
+                            disabled={isProcessingKnock(knock.id) || !!knock.from_deleted_peer}
                             title={
                               knock.from_deleted_peer
                                 ? "restore the deleted user/peer first"
@@ -775,15 +673,15 @@ export default function FederationView() {
                           </button>
                           <button
                             class="secondary small"
-                            onClick={() => handleRejectKnock(knock.id)}
-                            disabled={processingKnockId() === knock.id}
+                            onClick={() => rejectKnock(knock)}
+                            disabled={isProcessingKnock(knock.id)}
                           >
-                            {processingKnockId() === knock.id ? "..." : "reject"}
+                            {isProcessingKnock(knock.id) ? "..." : "reject"}
                           </button>
                           <button
                             class="secondary small"
-                            onClick={() => handleDeleteKnock(knock.id)}
-                            disabled={processingKnockId() === knock.id}
+                            onClick={() => deleteKnock(knock)}
+                            disabled={isProcessingKnock(knock.id)}
                             title="delete request"
                           >
                             delete
@@ -794,7 +692,7 @@ export default function FederationView() {
                   )}
                 </For>
               </div>
-              <Show when={knocks().length > 1}>
+              <Show when={(knocks() ?? []).length > 1}>
                 <div class="section-actions" style="margin-top: 1rem">
                   <Show when={!confirmRejectAll()}>
                     <button class="secondary small" onClick={() => setConfirmRejectAll(true)}>
@@ -802,7 +700,7 @@ export default function FederationView() {
                     </button>
                   </Show>
                   <Show when={confirmRejectAll()}>
-                    <button class="danger small" onClick={handleRejectAllKnocks}>
+                    <button class="danger small" onClick={rejectAllKnocks}>
                       confirm reject all
                     </button>
                     <button class="secondary small" onClick={() => setConfirmRejectAll(false)}>
@@ -826,7 +724,7 @@ export default function FederationView() {
             {/* add peer form - at top for easy access */}
             <details class="flyout">
               <summary>add peer manually</summary>
-              <form onSubmit={handleAllowPeer}>
+              <form onSubmit={allowPeer}>
                 <div class="form-row">
                   <div class="form-group flex-1">
                     <label for="peer-node-id">node_id</label>
@@ -949,7 +847,7 @@ export default function FederationView() {
                             <span class="instance-name">{peer.instance_name}</span>
                           </Show>
                         </div>
-                        <Show when={knockByNodeId().get(peer.node_id)?.message}>
+                        <Show when={knocksByNodeId().get(peer.node_id)?.message}>
                           <div
                             class="peer-knock-message"
                             title="original knock request message"
@@ -963,7 +861,7 @@ export default function FederationView() {
                               "margin-top": "0.25rem",
                             }}
                           >
-                            “{knockByNodeId().get(peer.node_id)!.message}”
+                            “{knocksByNodeId().get(peer.node_id)!.message}”
                           </div>
                         </Show>
                         <Show
@@ -980,7 +878,14 @@ export default function FederationView() {
                             >
                               <button
                                 class="primary small"
-                                onClick={() => restorePeer(peer.user_id, peer.node_id)}
+                                onClick={() =>
+                                  runPeerAction(
+                                    peer.node_id,
+                                    () => userOps.restorePeer(peer.user_id, peer.node_id),
+                                    "peer restored",
+                                    setRestoringPeerId,
+                                  )
+                                }
                                 disabled={restoringPeerId() === peer.node_id}
                                 title="restore peer"
                                 style={{ color: "#ffffff" }}
@@ -989,7 +894,19 @@ export default function FederationView() {
                               </button>
                               <button
                                 class="danger small"
-                                onClick={() => hardDeletePeer(peer.node_id)}
+                                onClick={() => {
+                                  if (
+                                    confirm(
+                                      `permanently delete peer node ${formatNodeId(peer.node_id)}?\n\nthis cannot be undone. all knock history for this peer will be gone.`,
+                                    )
+                                  )
+                                    void runPeerAction(
+                                      peer.node_id,
+                                      () => userOps.hardDeletePeer(peer.node_id),
+                                      "peer permanently deleted",
+                                      setRemovingPeerId,
+                                    );
+                                }}
                                 disabled={removingPeerId() === peer.node_id}
                                 title="permanently delete peer forever"
                               >
@@ -1000,7 +917,14 @@ export default function FederationView() {
                         >
                           <button
                             class="peer-remove"
-                            onClick={() => removePeer(peer.user_id, peer.node_id)}
+                            onClick={() =>
+                              runPeerAction(
+                                peer.node_id,
+                                () => userOps.removePeer(peer.user_id, peer.node_id),
+                                "peer removed",
+                                setRemovingPeerId,
+                              )
+                            }
                             disabled={removingPeerId() === peer.node_id}
                             title="remove peer"
                           >

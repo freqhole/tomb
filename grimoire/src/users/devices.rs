@@ -1,25 +1,19 @@
 use crate::database;
 use crate::response::{GrimoireResponse, Respond};
-use crate::users::accounts::identity_id_for_user;
 use crate::users::models::UserPeerNode;
+use haruspex::api::parse_wire_id;
+use haruspex::device::sqlite::SqliteDeviceStore;
 use haruspex::device::{DeviceManagementError, ManagedDeviceStore};
-use haruspex::error::StoreError;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// open the haruspex device store.
-pub(crate) async fn managed_devices(
-) -> Result<haruspex::device::sqlite::SqliteDeviceStore, DeviceManagementError> {
-    let pool = database::connect_haruspex().await.map_err(|error| {
-        DeviceManagementError::Store(StoreError::Conflict(format!(
-            "failed to open the device store: {error}"
-        )))
-    })?;
-    Ok(haruspex::device::sqlite::SqliteDeviceStore::new(pool))
+pub(crate) async fn managed_devices() -> Result<SqliteDeviceStore, DeviceManagementError> {
+    Ok(SqliteDeviceStore::new(database::haruspex_pool().await?))
 }
 
 fn device_account_id(user_id: &str) -> Result<Uuid, DeviceManagementError> {
-    identity_id_for_user(user_id).ok_or(DeviceManagementError::AccountNotFound)
+    parse_wire_id(user_id).ok_or(DeviceManagementError::AccountNotFound)
 }
 
 /// haruspex has no separate device creation timestamp; `last_seen_at` is exact

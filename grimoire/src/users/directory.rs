@@ -9,14 +9,15 @@
 
 use std::collections::HashMap;
 
+use haruspex::account::sqlite::SqliteAccountStore;
 use haruspex::account::{AccountQuery, AccountStore};
+use haruspex::api::{parse_wire_id, wire_id};
 use haruspex::identity::sqlite::SqliteIdentityStore;
 use haruspex::identity::IdentityStore;
 use uuid::Uuid;
 
 use crate::database;
 use crate::error::{GrimoireError, GrimoireResult};
-use crate::users::accounts::{account_store_for, identity_id_for_user, user_id_for_identity};
 
 fn store_error(error: haruspex::error::StoreError) -> GrimoireError {
     GrimoireError::ProcessingFailed {
@@ -26,10 +27,10 @@ fn store_error(error: haruspex::error::StoreError) -> GrimoireError {
 
 /// the username for one user id, or `None` when there is no such account.
 pub async fn username_for(user_id: &str) -> GrimoireResult<Option<String>> {
-    let Some(identity_id) = identity_id_for_user(user_id) else {
+    let Some(identity_id) = parse_wire_id(user_id) else {
         return Ok(None);
     };
-    let accounts = account_store_for(database::connect_haruspex().await?);
+    let accounts = SqliteAccountStore::new(database::connect_haruspex().await?);
     Ok(accounts
         .get(identity_id)
         .await
@@ -39,13 +40,13 @@ pub async fn username_for(user_id: &str) -> GrimoireResult<Option<String>> {
 
 /// `(id, username)` for every active (not soft-deleted) account, by username.
 pub async fn active_users() -> GrimoireResult<Vec<(String, String)>> {
-    let accounts = account_store_for(database::connect_haruspex().await?);
+    let accounts = SqliteAccountStore::new(database::connect_haruspex().await?);
     let mut users: Vec<(String, String)> = accounts
         .list(&AccountQuery::default())
         .await
         .map_err(store_error)?
         .into_iter()
-        .map(|account| (user_id_for_identity(account.id), account.username))
+        .map(|account| (wire_id(account.id), account.username))
         .collect();
     users.sort_by(|a, b| a.1.cmp(&b.1));
     Ok(users)
@@ -68,10 +69,7 @@ pub async fn active_user_count() -> GrimoireResult<i64> {
 /// elsewhere in the crate (e.g. spawned tasks in the job runner);
 /// collecting at the call site avoids that entirely.
 pub async fn usernames_for(ids: Vec<String>) -> GrimoireResult<HashMap<String, String>> {
-    let identity_ids: Vec<Uuid> = ids
-        .iter()
-        .filter_map(|id| identity_id_for_user(id))
-        .collect();
+    let identity_ids: Vec<Uuid> = ids.iter().filter_map(|id| parse_wire_id(id)).collect();
     if identity_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -82,6 +80,6 @@ pub async fn usernames_for(ids: Vec<String>) -> GrimoireResult<HashMap<String, S
         .map_err(store_error)?;
     Ok(names
         .into_iter()
-        .filter_map(|(id, name)| name.map(|name| (user_id_for_identity(id), name)))
+        .filter_map(|(id, name)| name.map(|name| (wire_id(id), name)))
         .collect())
 }

@@ -30,6 +30,13 @@ pub enum Role {
     Root,
 }
 
+impl zod_gen::ZodSchema for Role {
+    fn zod_schema() -> String {
+        let roles: Vec<&str> = Self::ALL.iter().map(Self::as_str).collect();
+        zod_gen::zod_enum(&roles)
+    }
+}
+
 impl Role {
     pub fn as_str(&self) -> &'static str {
         match self {

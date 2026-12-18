@@ -1,6 +1,7 @@
 import {
-  AuthFormView, createAuthForm, type AuthMode, type AuthFormViewProps,
+  createAuthForm, type AuthMode,
 } from "@freqhole/haruspex/solid";
+import { AuthFormView, type AuthFormViewProps } from "@freqhole/haruspex/solid/views";
 import { Button } from "../buttons/Button";
 import { Alert } from "../feedback/Alert";
 import { TextInput } from "../forms/TextInput";

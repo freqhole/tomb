@@ -1,23 +1,20 @@
 // the knock admin commands (`knocks_*`) bound to the headless knock inbox.
 
 import { z } from "zod";
+import { KnockRequestSchema, type KnockRequest } from "../api/index.js";
 import type { KnockAcceptDecision, KnockInboxDeps, KnockRowError } from "../solid/knock-inbox.js";
 import { adminErrorDetails, adminErrorMessage, type AdminDispatch } from "./dispatch.js";
 
-/** a knock as the admin api lists it. */
-export const knockRowSchema = z.object({
-  id: z.string(),
-  node_id: z.string(),
-  username: z.string(),
-  message: z.string(),
-  status: z.string(),
-  created_at: z.number(),
-  processed_at: z.number().nullish(),
-  processed_by: z.string().nullish(),
-  from_deleted_peer: z.boolean().nullish(),
-  deleted_user_username: z.string().nullish(),
-});
-export type KnockRow = z.infer<typeof knockRowSchema>;
+export type KnockRow = KnockRequest;
+
+export function latestKnocksByNodeId(knocks: readonly KnockRow[]): Map<string, KnockRow> {
+  const latest = new Map<string, KnockRow>();
+  for (const knock of knocks) {
+    const current = latest.get(knock.node_id);
+    if (!current || knock.created_at > current.created_at) latest.set(knock.node_id, knock);
+  }
+  return latest;
+}
 
 const rejectedSchema = z.object({ rejected: z.number() });
 
@@ -51,7 +48,7 @@ export function adminKnockInboxDeps(
   return {
     async listKnocks(includeAll: boolean) {
       const command = includeAll ? "knocks_list_all" : "knocks_list";
-      return z.array(knockRowSchema).parse((await dispatch.dispatchOrThrow(command)) ?? []);
+      return z.array(KnockRequestSchema).parse((await dispatch.dispatchOrThrow(command)) ?? []);
     },
     async acceptKnock(knock: KnockRow, decision: KnockAcceptDecision) {
       await dispatch.dispatchOrThrow("knocks_accept", {

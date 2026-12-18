@@ -13,6 +13,10 @@
         "dist"
     ],
     "exports": {
+        "./api": {
+            "types": "./dist/api/index.d.ts",
+            "import": "./dist/api/index.js"
+        },
         "./admin": {
             "types": "./dist/admin/index.d.ts",
             "import": "./dist/admin/index.js"
@@ -64,6 +68,10 @@
         "./solid": {
             "types": "./dist/solid/index.d.ts",
             "import": "./dist/solid/index.js"
+        },
+        "./solid/views": {
+            "types": "./dist/solid/views.d.ts",
+            "import": "./dist/solid/views.js"
         },
         "./testing": {
             "types": "./dist/testing/index.d.ts",

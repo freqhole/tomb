@@ -1,13 +1,14 @@
-import { createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
 import { createUserAdmin } from "@freqhole/haruspex/solid";
+import type {
+  AdminInviteInfo,
+  AdminPeerSummary,
+  AdminUserSummary,
+  KnockRow,
+} from "@freqhole/haruspex/admin";
+import { latestKnocksByNodeId } from "@freqhole/haruspex/admin";
 import { useAdminTransport } from "../admin/context";
-import {
-  userAdminClient,
-  type User,
-  type PeerNodeInfo,
-  type KnockInfo,
-  type InviteCode,
-} from "../admin/userAdmin";
+import { userAdminClient } from "../admin/userAdmin";
 import OptionSelect, { ROLE_OPTIONS } from "../components/OptionSelect";
 
 interface ConfirmDialogState {
@@ -39,7 +40,12 @@ function formatDateTime(timestamp: number): string {
 
 export default function UsersView() {
   const admin = useAdminTransport();
-  const management = createUserAdmin<User, PeerNodeInfo, KnockInfo, InviteCode>();
+  const management = createUserAdmin<
+    AdminUserSummary,
+    AdminPeerSummary,
+    KnockRow,
+    AdminInviteInfo
+  >();
   const { users, peers, knocks, invites, loading, invitesLoading, error } = management;
   const [generating, setGenerating] = createSignal(false);
   const [showInactive, setShowInactive] = createSignal(false);
@@ -164,21 +170,11 @@ export default function UsersView() {
 
   const inactiveInviteCount = () => invites().filter((i) => !i.is_active || i.used_by).length;
 
-  // most-recent knock per node_id (for surfacing original join message).
-  const knockByNodeId = (): Map<string, KnockInfo> => {
-    const map = new Map<string, KnockInfo>();
-    for (const k of knocks()) {
-      const existing = map.get(k.node_id);
-      if (!existing || k.created_at > existing.created_at) {
-        map.set(k.node_id, k);
-      }
-    }
-    return map;
-  };
+  const knocksByNodeId = createMemo(() => latestKnocksByNodeId(knocks()));
 
   // peers grouped by user_id (live + deleted peers all included).
-  const peersByUserId = (): Map<string, PeerNodeInfo[]> => {
-    const map = new Map<string, PeerNodeInfo[]>();
+  const peersByUserId = (): Map<string, AdminPeerSummary[]> => {
+    const map = new Map<string, AdminPeerSummary[]>();
     for (const p of peers()) {
       const arr = map.get(p.user_id);
       if (arr) arr.push(p);
@@ -189,7 +185,7 @@ export default function UsersView() {
 
   // filter the user list based on the deleted-only toggle. when on,
   // shows ONLY deleted users; when off, only live ones.
-  const visibleUsers = (): User[] => {
+  const visibleUsers = (): AdminUserSummary[] => {
     const wantDeleted = includeDeleted();
     return users().filter((u) => (wantDeleted ? !!u.deleted_at : !u.deleted_at));
   };
@@ -521,7 +517,7 @@ export default function UsersView() {
                           <For each={userPeers()}>
                             {(peer) => {
                               const peerDeleted = () => !!peer.deleted_at || !!peer.user_deleted_at;
-                              const knock = () => knockByNodeId().get(peer.node_id);
+                              const knock = () => knocksByNodeId().get(peer.node_id);
                               return (
                                 <div
                                   class="peer-node-row"

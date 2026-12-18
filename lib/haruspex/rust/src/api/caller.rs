@@ -33,8 +33,12 @@ impl Caller {
     /// the account this caller acts as: a caller's `user_id` is its account's
     /// identity id (32 hex characters). anything else names no account.
     pub fn account_id(&self) -> Option<Uuid> {
-        Uuid::parse_str(&self.user_id).ok()
+        parse_wire_id(&self.user_id)
     }
+}
+
+pub fn parse_wire_id(id: &str) -> Option<Uuid> {
+    Uuid::parse_str(id).ok()
 }
 
 /// an account id as clients see it: 32 hex characters, no dashes.
@@ -54,5 +58,20 @@ mod tests {
         assert!(!caller(Role::Member).is_admin());
         assert!(caller(Role::Member).is_member());
         assert!(!caller(Role::Viewer).is_member());
+    }
+
+    #[test]
+    fn wire_ids_parse_simple_and_hyphenated_uuids() {
+        let id = Uuid::parse_str("01234567-89ab-cdef-0123-456789abcdef").unwrap();
+        assert_eq!(parse_wire_id(&wire_id(id)), Some(id));
+        assert_eq!(
+            parse_wire_id("01234567-89ab-cdef-0123-456789abcdef"),
+            Some(id)
+        );
+        assert_eq!(parse_wire_id("not-an-id"), None);
+        assert_eq!(
+            Caller::new(wire_id(id), "test", Role::Member).account_id(),
+            Some(id)
+        );
     }
 }

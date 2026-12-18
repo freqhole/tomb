@@ -8,10 +8,10 @@ use haruspex::device::sqlite::SqliteDeviceStore;
 use serde_json::Value as JsonValue;
 
 async fn devices() -> Result<SqliteDeviceStore, GrimoireResponse<JsonValue>> {
-    database::connect_haruspex()
+    database::haruspex_pool()
         .await
         .map(SqliteDeviceStore::new)
-        .map_err(|error| internal(format!("failed to open the device store: {error}")))
+        .map_err(|error| internal(error.to_string()))
 }
 
 /// run one admin device command against a freshly opened store.

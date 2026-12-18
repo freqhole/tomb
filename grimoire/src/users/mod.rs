@@ -14,6 +14,7 @@ pub mod favoritez;
 
 pub mod lookup;
 pub mod models;
+pub mod pairing;
 pub mod provision;
 pub mod webauthn;
 #[cfg(feature = "webauthn")]

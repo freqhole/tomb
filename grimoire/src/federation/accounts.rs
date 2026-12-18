@@ -1,11 +1,10 @@
 use crate::response::GrimoireResponse;
-use crate::users::accounts::{
-    account_store, identity_id_for_user, user_from_account, ACCOUNT_GRANTED_BY,
-};
+use crate::users::accounts::{account_store, user_from_account, ACCOUNT_GRANTED_BY};
 use crate::users::api_keys;
 use crate::users::lookup;
 use crate::users::models::{AuthError, AuthResult, User, UserRole};
 use haruspex::account::{Account, AccountStore};
+use haruspex::api::parse_wire_id;
 use haruspex::error::StoreError;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -31,7 +30,7 @@ pub async fn find_user_by_haruspex_id_include_deleted(
 /// the identity id for a user id; a value that is not an id can only be a
 /// user that does not exist.
 pub(crate) fn require_identity_id(user_id: &str) -> AuthResult<Uuid> {
-    identity_id_for_user(user_id).ok_or(AuthError::UserNotFound)
+    parse_wire_id(user_id).ok_or(AuthError::UserNotFound)
 }
 
 /// map account-store errors to grimoire's user errors.
