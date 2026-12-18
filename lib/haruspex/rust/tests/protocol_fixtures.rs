@@ -85,6 +85,11 @@ fn hello_fixture_round_trips() {
 }
 
 #[test]
+fn hello_features_fixture_round_trips() {
+    assert_round_trips("hello-features.json");
+}
+
+#[test]
 fn hello_ok_fixture_round_trips() {
     assert_round_trips("hello-ok.json");
 }
@@ -165,6 +170,7 @@ fn every_fixture_file_is_covered_by_a_named_test() {
         "heartbeat.json",
         "offline-announcement.json",
         "hello.json",
+        "hello-features.json",
         "hello-ok.json",
         "knock-request.json",
         "knock-ack.json",

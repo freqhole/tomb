@@ -4,10 +4,15 @@ import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 import { ResolveShareModal } from "./ResolveShareModal";
 import { getRemoteByPeerAddr } from "../../app/services/remotes/remoteManager";
+import { tryOpenApp } from "../../utils/tryOpenApp";
 import type { Remote } from "../../app/services/storage/schemas/remote";
 
 vi.mock("./Modal", () => ({ Modal: (props: { children: JSX.Element }) => props.children }));
 vi.mock("../icons/registry", () => ({ Icon: () => null }));
+vi.mock("../../utils/tryOpenApp", () => ({
+  isIosUserAgent: () => false,
+  tryOpenApp: vi.fn(() => vi.fn()),
+}));
 vi.mock("../../utils/permalink", () => ({
   DEFAULT_SHARE_WEB_HOST: "https://share.freqhole.net",
   decodeShareToken: () => ({ v: 1, k: "album", i: "album", t: "shared album", s: { n: "peer" } }),
@@ -45,9 +50,37 @@ it.each([false, true])("reopens received shares without auto-navigation (connect
     onAddRemote={vi.fn()}
   />, host);
   try {
-    await vi.waitFor(() => expect(host.querySelector('a[href="freqhole://o/saved-token"]')).not.toBeNull());
+    await vi.waitFor(() => expect(
+      Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.includes("open in freqhole app"))
+    ).toBe(true));
     expect(host.textContent).toContain("shared album");
     expect(close).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("tries the app on click and shows fallback status", async () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const dispose = render(() => <ResolveShareModal
+    token="saved-token"
+    autoNavigate={false}
+    onClose={vi.fn()}
+    onAddRemote={vi.fn()}
+  />, host);
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("open in freqhole app"));
+    expect(tryOpenApp).not.toHaveBeenCalled();
+    const button = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("open in freqhole app")
+    );
+    button?.click();
+    expect(tryOpenApp).toHaveBeenCalledWith("freqhole://o/saved-token", expect.any(Object));
+    const options = vi.mocked(tryOpenApp).mock.calls[0][1];
+    options?.onFallback?.();
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("couldn't open the app");
   } finally {
     dispose();
     host.remove();

@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "type": "hello",
+  "nodeId": "node-abc123",
+  "username": "alice",
+  "capabilities": {
+    "browse": "knock",
+    "features": {
+      "test:alpha": 2,
+      "test:beta": 1
+    }
+  }
+}

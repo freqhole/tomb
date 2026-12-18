@@ -42,6 +42,7 @@ pub mod knock;
 pub mod pending_remote;
 pub mod profile;
 pub mod protocol;
+pub mod record;
 pub mod registration;
 pub mod sqlite;
 pub mod wordlist;

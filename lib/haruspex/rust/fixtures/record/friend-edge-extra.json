@@ -1,0 +1,75 @@
+{
+    "input": {
+        "id": "edge-1",
+        "rev": 3,
+        "updated_at": 1700000000000,
+        "deleted_at": null,
+        "v": 1,
+        "node_id": "node-abc",
+        "status": "accepted",
+        "direction": "outbound",
+        "alias": "bestie",
+        "group_name": null,
+        "created_at": 1690000000000,
+        "ext": {
+            "skein": {
+                "v": 1,
+                "color": 255
+            },
+            "other": {
+                "v": 2,
+                "x": [
+                    1,
+                    2
+                ]
+            }
+        },
+        "future_field": "kept",
+        "nested_future": {
+            "a": [
+                1,
+                {
+                    "b": 2
+                }
+            ]
+        }
+    },
+    "edit": {
+        "alias": "renamed"
+    },
+    "expected": {
+        "id": "edge-1",
+        "rev": 3,
+        "updated_at": 1700000000000,
+        "deleted_at": null,
+        "v": 1,
+        "node_id": "node-abc",
+        "status": "accepted",
+        "direction": "outbound",
+        "alias": "renamed",
+        "group_name": null,
+        "created_at": 1690000000000,
+        "ext": {
+            "skein": {
+                "v": 1,
+                "color": 255
+            },
+            "other": {
+                "v": 2,
+                "x": [
+                    1,
+                    2
+                ]
+            }
+        },
+        "future_field": "kept",
+        "nested_future": {
+            "a": [
+                1,
+                {
+                    "b": 2
+                }
+            ]
+        }
+    }
+}

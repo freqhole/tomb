@@ -226,18 +226,18 @@ impl<'a> HubAdmin<'a> {
             };
         }
 
-        let edge = FriendEdge {
-            node_id: node_id.to_string(),
-            status: FriendStatus::Allowed,
-            direction: existing
+        let mut edge = FriendEdge::new(
+            node_id,
+            FriendStatus::Allowed,
+            existing
                 .as_ref()
                 .map(|e| e.direction)
                 .unwrap_or(FriendDirection::Inbound),
-            alias: existing.as_ref().and_then(|e| e.alias.clone()),
-            group_name: existing.as_ref().and_then(|e| e.group_name.clone()),
-            created_at: existing.as_ref().map(|e| e.created_at).unwrap_or(now),
-            updated_at: now,
-        };
+            now,
+        )
+        .carry_from(existing.as_ref());
+        edge.alias = existing.as_ref().and_then(|e| e.alias.clone());
+        edge.group_name = existing.as_ref().and_then(|e| e.group_name.clone());
         match self.friends.upsert_edge(edge).await {
             Ok(e) => HubAdminResponse::FriendAllowed {
                 node_id: e.node_id,
@@ -305,18 +305,18 @@ impl<'a> HubAdmin<'a> {
         }
 
         let existing = self.friends.get_edge(node_id).await.ok().flatten();
-        let edge = FriendEdge {
-            node_id: node_id.to_string(),
-            status: FriendStatus::Blocked,
-            direction: existing
+        let mut edge = FriendEdge::new(
+            node_id,
+            FriendStatus::Blocked,
+            existing
                 .as_ref()
                 .map(|e| e.direction)
                 .unwrap_or(FriendDirection::Inbound),
-            alias: existing.as_ref().and_then(|e| e.alias.clone()),
-            group_name: existing.as_ref().and_then(|e| e.group_name.clone()),
-            created_at: existing.as_ref().map(|e| e.created_at).unwrap_or(now),
-            updated_at: now,
-        };
+            now,
+        )
+        .carry_from(existing.as_ref());
+        edge.alias = existing.as_ref().and_then(|e| e.alias.clone());
+        edge.group_name = existing.as_ref().and_then(|e| e.group_name.clone());
         match self.friends.upsert_edge(edge).await {
             Ok(_) => HubAdminResponse::FriendBlocked {
                 node_id: node_id.to_string(),
@@ -706,15 +706,12 @@ mod tests {
     async fn friend_allow_does_not_demote_an_accepted_friend() {
         let h = harness().await;
         h.friends
-            .upsert_edge(FriendEdge {
-                node_id: "peer-a".to_string(),
-                status: FriendStatus::Accepted,
-                direction: FriendDirection::Inbound,
-                alias: None,
-                group_name: None,
-                created_at: 1,
-                updated_at: 1,
-            })
+            .upsert_edge(FriendEdge::new(
+                "peer-a".to_string(),
+                FriendStatus::Accepted,
+                FriendDirection::Inbound,
+                1,
+            ))
             .await
             .unwrap();
         let handler = admin(&h);

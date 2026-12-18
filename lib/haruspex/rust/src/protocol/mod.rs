@@ -9,6 +9,7 @@
 //! appear - a thin `ProtocolHandler` shell around `dispatch`.
 
 pub mod codec;
+pub mod features;
 pub mod gossip;
 pub mod messages;
 pub mod service;
@@ -17,11 +18,13 @@ pub mod service;
 pub mod iroh_transport;
 
 pub use codec::{encode_message, read_message, read_raw_payload, write_message, CodecError};
+pub use features::{negotiate, Agreed, Features};
 pub use gossip::{build_gossip_digest, merge_gossip_digest, GossipMergeResult};
 pub use messages::{
-    BrowseCapability, Capabilities, CoreMessage, FriendzMessage, GossipDigestPendingKnock,
-    GossipDigestProfileEntry, WireKnockScope, DISCOVERY_SWEEP_MS, FRIENDZ_ALPN,
-    HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS,
+    drop_unsupported_digest_entries, is_request_type, BrowseCapability, Capabilities, CoreMessage,
+    FriendzMessage, GossipDigestPendingKnock, GossipDigestProfileEntry, UnsupportedMessage,
+    UnsupportedReason, WireKnockScope, CORE_MESSAGE_TYPES, DISCOVERY_SWEEP_MS, FRIENDZ_ALPN,
+    HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, MAX_V,
 };
 pub use service::{dispatch, FriendzEvent, FriendzResponse, FriendzService, LocalProfile};
 

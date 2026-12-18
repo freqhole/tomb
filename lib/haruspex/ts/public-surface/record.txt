@@ -1,0 +1,16 @@
+CanonicalJsonError
+ENVELOPE_INDEX_PEER
+ENVELOPE_INDEX_UPDATED_AT
+EXTRA_MAX_BYTES
+EXTRA_MAX_DEPTH
+Envelope
+EnvelopeSchema
+EnvelopeShape
+ExtraCounter
+ExtraDropReport
+WithExtraOptions
+bumpRev
+canonicalJson
+createExtraCounter
+ext
+withExtra

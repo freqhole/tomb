@@ -1,116 +1,125 @@
-use haruspex::friend::FriendStatus;
-use haruspex::protocol::{BrowseCapability, FriendzMessage, WireKnockScope};
+use haruspex::protocol::{BrowseCapability, FriendzMessage, UnsupportedReason};
 use serde_json::{json, Value};
 
 fn heartbeat(v: Value) -> Value {
-    json!({
-        "type": "heartbeat",
-        "v": v,
-        "nodeId": "node-a",
-        "username": "alice"
-    })
+    json!({"type":"heartbeat","v":v,"nodeId":"node-a","username":"alice"})
 }
 
 #[test]
-fn unknown_field_on_known_core_message_is_ignored() {
+fn unknown_fields_are_ignored() {
     let mut input = heartbeat(json!(1));
-    input
-        .as_object_mut()
-        .expect("heartbeat JSON is an object")
-        .insert("future".to_string(), json!(1));
-    let message: FriendzMessage =
-        serde_json::from_value(input).expect("heartbeat with an unknown field should deserialize");
-
+    input["future"] = json!(1);
+    let message: FriendzMessage = serde_json::from_value(input).unwrap();
     assert!(matches!(message, FriendzMessage::Core(_)));
 }
 
 #[test]
-fn unknown_non_namespaced_core_type_is_an_error() {
-    let result = serde_json::from_value::<FriendzMessage>(json!({
-        "type": "teleport"
-    }));
-
-    assert!(result.is_err());
-}
-
-#[test]
-fn unknown_enum_values_are_errors() {
-    assert!(serde_json::from_value::<FriendStatus>(json!("future-status")).is_err());
-    assert!(serde_json::from_value::<WireKnockScope>(json!({
-        "kind": "future-scope"
-    }))
-    .is_err());
-    assert!(serde_json::from_value::<BrowseCapability>(json!("future-browse")).is_err());
-}
-
-#[test]
-fn message_version_defaults_to_one_and_accepts_u8_maximum_only() {
-    let mut missing_version = heartbeat(json!(1));
-    missing_version
-        .as_object_mut()
-        .expect("heartbeat JSON is an object")
-        .remove("v");
-    let parsed: FriendzMessage =
-        serde_json::from_value(missing_version).expect("a missing version should use the default");
-    let serialized = serde_json::to_value(parsed).expect("message should serialize");
-    assert_eq!(serialized["v"], json!(1));
-
-    let parsed: FriendzMessage = serde_json::from_value(heartbeat(json!(u8::MAX)))
-        .expect("the largest u8 version should deserialize");
-    let serialized = serde_json::to_value(parsed).expect("message should serialize");
-    assert_eq!(serialized["v"], json!(u8::MAX));
-
+fn unknown_type_is_unsupported() {
+    let message: FriendzMessage = serde_json::from_value(json!({"type":"teleport"})).unwrap();
     assert!(
-        serde_json::from_value::<FriendzMessage>(heartbeat(json!(u16::from(u8::MAX) + 1))).is_err()
+        matches!(message, FriendzMessage::Unsupported(ref u) if u.reason == UnsupportedReason::UnknownType)
     );
 }
 
 #[test]
-fn namespaced_extension_requires_an_object_and_preserves_a_valid_payload() {
-    let payload = json!({
-        "type": "other:thing",
-        "payload": {"value": 1}
-    });
-    let message: FriendzMessage =
-        serde_json::from_value(payload.clone()).expect("a namespaced object should deserialize");
-    assert_eq!(message.message_type(), "other:thing");
-    assert_eq!(serde_json::to_value(message).unwrap(), payload);
+fn unknown_authorizing_values_fail_closed_except_digest_entries() {
+    for (message, field) in [
+        (
+            json!({"type":"knock-outcome","status":"future-status"}),
+            "status",
+        ),
+        (
+            json!({"type":"knock-outcome","status":"accepted","grantedRole":"owner"}),
+            "grantedRole",
+        ),
+        (
+            json!({"type":"acl-change","newRole":"superuser"}),
+            "newRole",
+        ),
+        (
+            json!({"type":"knock-request","scope":{"kind":"teleport"}}),
+            "scope.kind",
+        ),
+        (
+            json!({"type":"knock-request","scope":{"kind":"resource","requestedRole":"owner"}}),
+            "scope.requestedRole",
+        ),
+    ] {
+        let parsed: FriendzMessage = serde_json::from_value(message).unwrap();
+        assert!(
+            matches!(parsed, FriendzMessage::Unsupported(ref u) if matches!(&u.reason, UnsupportedReason::AuthorizingValue { field: f } if f == field))
+        );
+    }
 
-    assert!(serde_json::from_value::<FriendzMessage>(json!(["other:thing"])).is_err());
+    let parsed: FriendzMessage = serde_json::from_value(json!({
+        "type":"gossip-digest","pendingKnocks":[
+            {"knockId":"bad","nodeId":"n1","message":"hi","scope":{"kind":"teleport"},"knockedAt":"2026-01-01T00:00:00Z"},
+            {"knockId":"good","nodeId":"n2","message":"hi","scope":{"kind":"browse"},"knockedAt":"2026-01-01T00:00:00Z"}
+        ]
+    })).unwrap();
+    assert!(
+        matches!(parsed, FriendzMessage::Core(haruspex::protocol::CoreMessage::GossipDigest { pending_knocks, .. }) if pending_knocks.len() == 1)
+    );
 }
 
 #[test]
-fn unknown_core_field_does_not_survive_a_round_trip() {
+fn unknown_browse_capability_fails_closed_to_knock() {
+    let parsed: FriendzMessage = serde_json::from_value(json!({
+        "type":"hello","nodeId":"node-a","capabilities":{"browse":"future"}
+    }))
+    .unwrap();
+    assert!(
+        matches!(parsed, FriendzMessage::Core(haruspex::protocol::CoreMessage::Hello { capabilities, .. }) if capabilities.browse == BrowseCapability::Knock)
+    );
+    assert!(serde_json::from_value::<BrowseCapability>(json!(1)).is_err());
+}
+
+#[test]
+fn missing_maximum_above_maximum_and_invalid_versions_are_distinguished() {
+    let mut missing = heartbeat(json!(1));
+    missing.as_object_mut().unwrap().remove("v");
+    let parsed: FriendzMessage = serde_json::from_value(missing).unwrap();
+    assert!(matches!(parsed, FriendzMessage::Core(_)));
+    assert!(matches!(
+        serde_json::from_value::<FriendzMessage>(heartbeat(json!(1))).unwrap(),
+        FriendzMessage::Core(_)
+    ));
+    assert!(
+        matches!(serde_json::from_value::<FriendzMessage>(heartbeat(json!(2))).unwrap(), FriendzMessage::Unsupported(ref u) if u.reason == (UnsupportedReason::Version { v: 2 }))
+    );
+    for invalid in [json!(-1), json!(1.5), json!("1"), Value::Null] {
+        assert!(serde_json::from_value::<FriendzMessage>(heartbeat(invalid)).is_err());
+    }
+}
+
+#[test]
+fn namespaced_extensions_are_preserved_and_non_objects_error() {
+    let payload = json!({"type":"other:thing","payload":{"value":1}});
+    let parsed: FriendzMessage = serde_json::from_value(payload.clone()).unwrap();
+    assert_eq!(parsed.message_type(), "other:thing");
+    assert_eq!(serde_json::to_value(parsed).unwrap(), payload);
+    assert!(serde_json::from_value::<FriendzMessage>(json!("not an object")).is_err());
+}
+
+#[test]
+fn unknown_core_fields_do_not_survive_round_trip() {
     let mut input = heartbeat(json!(1));
-    input
-        .as_object_mut()
-        .expect("heartbeat JSON is an object")
-        .insert("future".to_string(), json!(1));
-
-    let message: FriendzMessage =
-        serde_json::from_value(input).expect("heartbeat should deserialize");
-    let output = serde_json::to_value(message).expect("heartbeat should serialize");
-
-    assert!(output.get("future").is_none());
+    input["future"] = json!(1);
+    let parsed: FriendzMessage = serde_json::from_value(input).unwrap();
+    assert!(serde_json::to_value(parsed)
+        .unwrap()
+        .get("future")
+        .is_none());
 }
 
 #[test]
-fn unknown_digest_entry_field_does_not_survive_a_round_trip() {
-    let input = json!({
-        "type": "gossip-digest",
-        "pendingKnocks": [{
-            "knockId": "knock-1",
-            "nodeId": "node-a",
-            "message": "hello",
-            "scope": {"kind": "browse"},
-            "knockedAt": "2026-12-18T00:00:00Z",
-            "future": 1
-        }]
-    });
-
-    let message: FriendzMessage =
-        serde_json::from_value(input).expect("digest with an extra field should deserialize");
-    let output = serde_json::to_value(message).expect("digest should serialize");
-
-    assert!(output["pendingKnocks"][0].get("future").is_none());
+fn unknown_digest_entry_fields_do_not_survive_round_trip() {
+    let input = json!({"type":"gossip-digest","pendingKnocks":[{
+        "knockId":"knock-1","nodeId":"node-a","message":"hello","scope":{"kind":"browse"},
+        "knockedAt":"2026-12-18T00:00:00Z","future":1
+    }]});
+    let parsed: FriendzMessage = serde_json::from_value(input).unwrap();
+    assert!(serde_json::to_value(parsed).unwrap()["pendingKnocks"][0]
+        .get("future")
+        .is_none());
 }

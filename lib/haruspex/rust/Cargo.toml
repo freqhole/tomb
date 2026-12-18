@@ -56,6 +56,7 @@ openssl = { workspace = true, optional = true }
 iroh = { workspace = true, optional = true }
 
 [dev-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
 anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }

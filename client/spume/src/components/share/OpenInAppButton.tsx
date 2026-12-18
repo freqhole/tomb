@@ -1,14 +1,6 @@
-// "open in app" button — fires the freqhole:// deep link.
-//
-// no detection heuristic: there's no reliable cross-browser way to tell
-// whether a custom scheme handler is registered, so we just provide the
-// button. if the os has the freqhole desktop app installed and registered,
-// it takes over; otherwise nothing visible happens (or the os shows its
-// own dialog). the matching web mirror url is always offered as a copy
-// button alongside.
-
-import { type Component } from "solid-js";
+import { createSignal, onCleanup, Show, type Component } from "solid-js";
 import { encodeShareToken } from "../../utils/permalink";
+import { tryOpenApp } from "../../utils/tryOpenApp";
 import type { Remote } from "../../app/services/storage/schemas/remote";
 import { buildSharePayload } from "./buildSharePayload";
 import type { ShareTarget } from "./types";
@@ -19,6 +11,10 @@ export interface OpenInAppButtonProps {
 }
 
 export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
+  const [fallback, setFallback] = createSignal(false);
+  let cancel: (() => void) | undefined;
+  onCleanup(() => cancel?.());
+
   const handleClick = () => {
     let appUrl: string;
     try {
@@ -29,16 +25,23 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
       // surfaces the same error.
       return;
     }
-    window.location.href = appUrl;
+    cancel?.();
+    setFallback(false);
+    cancel = tryOpenApp(appUrl, { onFallback: () => setFallback(true) });
   };
 
   return (
-    <button
-      type="button"
-      onClick={handleClick}
-      class="px-3 py-2 text-sm rounded-md bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-hover)] text-[var(--color-text-primary)] border border-[var(--color-border-default)] transition-colors"
-    >
-      open in app
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={handleClick}
+        class="px-3 py-2 text-sm rounded-md bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-hover)] text-[var(--color-text-primary)] border border-[var(--color-border-default)] transition-colors"
+      >
+        open in app
+      </button>
+      <Show when={fallback()}>
+        <p role="status">couldn't open the app; you can use the web link instead.</p>
+      </Show>
+    </>
   );
 };

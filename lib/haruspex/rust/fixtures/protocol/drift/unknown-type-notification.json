@@ -1,0 +1,13 @@
+{
+  "description": "unknown notifications are visible as unsupported",
+  "input": {
+    "type": "teleport",
+    "v": 1
+  },
+  "expect": {
+    "kind": "unsupported",
+    "messageType": "teleport",
+    "reason": "unknown-type",
+    "reply": "none"
+  }
+}

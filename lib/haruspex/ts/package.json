@@ -61,6 +61,10 @@
             "types": "./dist/protocol/index.d.ts",
             "import": "./dist/protocol/index.js"
         },
+        "./record": {
+            "types": "./dist/record/index.d.ts",
+            "import": "./dist/record/index.js"
+        },
         "./state": {
             "types": "./dist/state/index.d.ts",
             "import": "./dist/state/index.js"

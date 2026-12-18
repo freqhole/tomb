@@ -23,7 +23,8 @@
 //! hold a handle to by design (per the acl module's own separation of
 //! evaluation from storage). those messages are surfaced as
 //! [`FriendzEvent::MessageReceived`] for app-level code (holding the
-//! relevant stores) to act on.
+//! relevant stores) to act on. unsupported inputs are instead surfaced as
+//! [`FriendzEvent::Unsupported`].
 //!
 //! # presence tracks the caller, not the message body
 //!
@@ -33,14 +34,19 @@
 //! anything. a heartbeat claiming to be from a different node than the one
 //! actually holding the connection is not trusted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tokio::sync::{mpsc, Mutex, RwLock};
 use tokio::time::Instant;
 
 use crate::acl::caller::Caller;
 
-use super::messages::{Capabilities, CoreMessage, FriendzMessage, HEARTBEAT_TIMEOUT_MS};
+use super::features::{negotiate, Agreed};
+use super::messages::{
+    Capabilities, CoreMessage, FriendzMessage, UnsupportedMessage, UnsupportedReason,
+    HEARTBEAT_TIMEOUT_MS,
+};
 
 // ---------------------------------------------------------------------------
 // local profile
@@ -82,6 +88,11 @@ pub enum FriendzEvent {
         from_node_id: String,
         message: Box<FriendzMessage>,
     },
+    Unsupported {
+        from_node_id: String,
+        message_type: String,
+        reason: UnsupportedReason,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -116,6 +127,9 @@ pub struct FriendzService {
     local_profile: RwLock<Option<LocalProfile>>,
     local_capabilities: RwLock<Option<Capabilities>>,
     presence: Mutex<PresenceState>,
+    unsupported_total: AtomicUsize,
+    unsupported_seen: Mutex<HashSet<(String, String)>>,
+    peer_features: Mutex<HashMap<String, Agreed>>,
     events: mpsc::UnboundedSender<FriendzEvent>,
 }
 
@@ -143,6 +157,9 @@ impl FriendzService {
             presence: Mutex::new(PresenceState {
                 last_seen: HashMap::new(),
             }),
+            unsupported_total: AtomicUsize::new(0),
+            unsupported_seen: Mutex::new(HashSet::new()),
+            peer_features: Mutex::new(HashMap::new()),
             events,
         };
         (service, event_rx)
@@ -150,6 +167,14 @@ impl FriendzService {
 
     pub fn local_node_id(&self) -> &str {
         &self.local_node_id
+    }
+
+    pub fn unsupported_count(&self) -> usize {
+        self.unsupported_total.load(Ordering::Relaxed)
+    }
+
+    pub async fn agreed_features(&self, node_id: &str) -> Option<Agreed> {
+        self.peer_features.lock().await.get(node_id).cloned()
     }
 
     pub async fn set_local_username(&self, username: impl Into<String>) {
@@ -207,6 +232,7 @@ impl FriendzService {
             .collect();
         for id in &timed_out {
             state.last_seen.remove(id);
+            self.peer_features.lock().await.remove(id);
             let _ = self.events.send(FriendzEvent::PeerOffline {
                 node_id: id.clone(),
             });
@@ -250,10 +276,30 @@ pub async fn dispatch(
     caller: &Caller,
     msg: FriendzMessage,
 ) -> FriendzResponse {
+    if let FriendzMessage::Unsupported(unsupported) = &msg {
+        return handle_unsupported(service, caller, unsupported).await;
+    }
+    match &msg {
+        FriendzMessage::Core(CoreMessage::Hello { capabilities, .. })
+        | FriendzMessage::Core(CoreMessage::HelloOk { capabilities, .. }) => {
+            let local = service.local_capabilities.read().await;
+            let agreed = negotiate(
+                local.as_ref().map(|caps| &caps.features),
+                Some(&capabilities.features),
+            );
+            service
+                .peer_features
+                .lock()
+                .await
+                .insert(caller.node_id.clone(), agreed);
+        }
+        _ => {}
+    }
     let response = match &msg {
         FriendzMessage::Core(CoreMessage::ProfileRequest { .. }) => {
             handle_profile_request(service).await
         }
+
         FriendzMessage::Core(CoreMessage::Hello { .. }) => handle_hello(service, caller).await,
         FriendzMessage::Core(CoreMessage::Heartbeat { .. }) => {
             handle_heartbeat(service, caller).await
@@ -278,6 +324,40 @@ pub async fn dispatch(
     response
 }
 
+async fn handle_unsupported(
+    service: &FriendzService,
+    caller: &Caller,
+    unsupported: &UnsupportedMessage,
+) -> FriendzResponse {
+    service.unsupported_total.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut seen = service.unsupported_seen.lock().await;
+        let key = (caller.node_id.clone(), unsupported.message_type.clone());
+        if seen.len() < 1024 && seen.insert(key) {
+            tracing::warn!(
+                peer = %caller.node_id,
+                message_type = %unsupported.message_type,
+                reason = unsupported.reason.as_str(),
+                "unsupported friendz message"
+            );
+        }
+    }
+    let _ = service.events.send(FriendzEvent::Unsupported {
+        from_node_id: caller.node_id.clone(),
+        message_type: unsupported.message_type.clone(),
+        reason: unsupported.reason.clone(),
+    });
+    if unsupported.is_request() {
+        FriendzResponse::Message(FriendzMessage::Core(CoreMessage::Error {
+            v: 1,
+            code: "unsupported".to_string(),
+            message: unsupported.reply_text(),
+        }))
+    } else {
+        FriendzResponse::None
+    }
+}
+
 async fn handle_profile_request(service: &FriendzService) -> FriendzResponse {
     let profile = service.local_profile.read().await;
     match profile.as_ref() {
@@ -299,14 +379,14 @@ async fn handle_hello(service: &FriendzService, caller: &Caller) -> FriendzRespo
     mark_online_if_new(service, &caller.node_id, "").await;
 
     let capabilities = service.local_capabilities.read().await;
-    match *capabilities {
+    match capabilities.as_ref() {
         Some(capabilities) => {
             FriendzResponse::Message(FriendzMessage::Core(CoreMessage::HelloOk {
                 v: 1,
                 node_id: service.local_node_id.clone(),
                 username: Some(service.local_username.read().await.clone()),
                 avatar_blob_id: None,
-                capabilities,
+                capabilities: capabilities.clone(),
             }))
         }
         None => FriendzResponse::None,
@@ -323,6 +403,7 @@ async fn handle_heartbeat(service: &FriendzService, caller: &Caller) -> FriendzR
 
 async fn handle_offline_announcement(service: &FriendzService, caller: &Caller) -> FriendzResponse {
     let mut state = service.presence.lock().await;
+    service.peer_features.lock().await.remove(&caller.node_id);
     if state.last_seen.remove(&caller.node_id).is_some() {
         drop(state);
         let _ = service.events.send(FriendzEvent::PeerOffline {
@@ -562,9 +643,7 @@ mod tests {
                     node_id: "node-a".to_string(),
                     username: None,
                     avatar_blob_id: None,
-                    capabilities: Capabilities {
-                        browse: BrowseCapability::Public,
-                    },
+                    capabilities: Capabilities::new(BrowseCapability::Public),
                 }),
             )
             .await;
@@ -575,9 +654,7 @@ mod tests {
     async fn hello_with_capabilities_configured_gets_hello_ok() {
         let (service, _events) = FriendzService::new("local-node", "me");
         service
-            .set_local_capabilities(Capabilities {
-                browse: BrowseCapability::Knock,
-            })
+            .set_local_capabilities(Capabilities::new(BrowseCapability::Knock))
             .await;
 
         let response = service
@@ -588,9 +665,7 @@ mod tests {
                     node_id: "node-a".to_string(),
                     username: Some("alice".to_string()),
                     avatar_blob_id: None,
-                    capabilities: Capabilities {
-                        browse: BrowseCapability::Public,
-                    },
+                    capabilities: Capabilities::new(BrowseCapability::Public),
                 }),
             )
             .await;
@@ -626,5 +701,94 @@ mod tests {
         let timed_out = service.sweep_timeouts().await;
         assert!(timed_out.is_empty());
         assert!(service.is_online("node-a").await);
+    }
+
+    #[tokio::test]
+    async fn unsupported_requests_reply_and_notifications_do_not() {
+        let (service, mut events) = FriendzService::new("local-node", "me");
+        let request = UnsupportedMessage::new(
+            "future-request",
+            UnsupportedReason::UnknownType,
+            serde_json::json!({"type":"future-request"}),
+        );
+        let response = service
+            .dispatch(&caller("node-a"), FriendzMessage::Unsupported(request))
+            .await;
+        assert!(
+            matches!(response, FriendzResponse::Message(FriendzMessage::Core(CoreMessage::Error { code, message, .. }))
+            if code == "unsupported" && message == "unknown friendz message type \"future-request\"")
+        );
+
+        let notification = UnsupportedMessage::new(
+            "future",
+            UnsupportedReason::Version { v: 2 },
+            serde_json::json!({"type":"future","v":2}),
+        );
+        assert_eq!(
+            service
+                .dispatch(&caller("node-a"), FriendzMessage::Unsupported(notification))
+                .await,
+            FriendzResponse::None
+        );
+        assert_eq!(service.unsupported_count(), 2);
+        assert_eq!(service.unsupported_seen.lock().await.len(), 2);
+        let received: Vec<_> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert_eq!(received.len(), 2);
+        assert!(received
+            .iter()
+            .all(|event| matches!(event, FriendzEvent::Unsupported { .. })));
+    }
+
+    #[tokio::test]
+    async fn hello_negotiates_features_and_offline_clears_them() {
+        let (service, _events) = FriendzService::new("local-node", "me");
+        service
+            .set_local_capabilities(
+                Capabilities::new(BrowseCapability::Knock)
+                    .with_feature("relay", 3)
+                    .with_feature("local-only", 1),
+            )
+            .await;
+        let message = FriendzMessage::Core(CoreMessage::Hello {
+            v: 1,
+            node_id: "node-a".into(),
+            username: None,
+            avatar_blob_id: None,
+            capabilities: Capabilities::new(BrowseCapability::Public)
+                .with_feature("relay", 2)
+                .with_feature("remote-only", 1),
+        });
+        service.dispatch(&caller("node-a"), message).await;
+        let agreed = service.agreed_features("node-a").await.unwrap();
+        assert_eq!(agreed.supports("relay"), Some(2));
+        assert_eq!(agreed.supports("local-only"), None);
+        assert_eq!(agreed.supports("remote-only"), None);
+
+        service
+            .dispatch(
+                &caller("node-a"),
+                FriendzMessage::Core(CoreMessage::OfflineAnnouncement {
+                    v: 1,
+                    node_id: "node-a".into(),
+                }),
+            )
+            .await;
+        assert!(service.agreed_features("node-a").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn timeout_sweep_clears_agreed_features() {
+        let (service, _events) = FriendzService::new("local-node", "me");
+        service
+            .peer_features
+            .lock()
+            .await
+            .insert("node-a".into(), Agreed::none());
+        service.presence.lock().await.last_seen.insert(
+            "node-a".into(),
+            Instant::now() - std::time::Duration::from_millis(HEARTBEAT_TIMEOUT_MS + 1),
+        );
+        assert_eq!(service.sweep_timeouts().await, vec!["node-a"]);
+        assert!(service.agreed_features("node-a").await.is_none());
     }
 }

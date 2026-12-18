@@ -3,4 +3,4 @@
 pub mod sqlite;
 pub mod store;
 
-pub use store::{FriendDirection, FriendEdge, FriendStatus, FriendStore};
+pub use store::{FriendDirection, FriendEdge, FriendStatus, FriendStore, FRIEND_EDGE_V};

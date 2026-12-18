@@ -1,0 +1,28 @@
+{
+  "description": "unknown digest scopes are dropped individually",
+  "input": {
+    "type": "gossip-digest",
+    "v": 1,
+    "pendingKnocks": [
+      {
+        "knockId": "k1",
+        "nodeId": "n1",
+        "message": "hi",
+        "scope": {
+          "kind": "teleport"
+        },
+        "knockedAt": "2026-01-01T00:00:00Z"
+      }
+    ]
+  },
+  "expect": {
+    "kind": "core",
+    "message": {
+      "type": "gossip-digest",
+      "v": 1,
+      "pendingKnocks": [],
+      "profiles": []
+    },
+    "droppedEntries": 1
+  }
+}
