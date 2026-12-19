@@ -1,4 +1,6 @@
 use crate::friend::{FriendDirection, FriendEdge, FriendStatus, FriendStore};
+use crate::identity::foundation::IrohTransport;
+use crate::identity::{peer_key_friend_record_id, IrohNodeId, PeerKey, PeerKeyStatus};
 
 pub(crate) async fn run_friend_store_suite(store: &dyn FriendStore) {
     upsert_then_get_round_trips(store).await;
@@ -8,6 +10,110 @@ pub(crate) async fn run_friend_store_suite(store: &dyn FriendStore) {
     remove_edge_deletes_it(store).await;
     unknown_and_ext_data_survive_a_rewrite(store).await;
     tombstone_keeps_the_id_and_bumps_rev(store).await;
+    record_id_and_iroh_lookup(store).await;
+    resolved_key_round_trips(store).await;
+    record_id_precedes_iroh_lookup(store).await;
+    fixture_records_survive_rewrite_and_tombstone(store).await;
+}
+
+pub(crate) async fn fixture_records_survive_rewrite_and_tombstone(store: &dyn FriendStore) {
+    let extra: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/record/friend-edge-extra.json"
+    ))
+    .unwrap();
+    let mut edge: FriendEdge = serde_json::from_value(extra["input"].clone()).unwrap();
+    let record_id = edge.record_id.clone();
+    store.upsert_edge(edge.clone()).await.unwrap();
+    edge = store.get_edge(&record_id).await.unwrap().unwrap();
+    edge.alias = extra["edit"]["alias"].as_str().map(str::to_string);
+    store.upsert_edge(edge).await.unwrap();
+    let rewritten = store.get_edge(&record_id).await.unwrap().unwrap();
+    assert_eq!(serde_json::to_value(rewritten).unwrap(), extra["expected"]);
+    store.remove_edge(&record_id).await.unwrap();
+
+    let tombstone: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/record/friend-edge-tombstone.json"
+    ))
+    .unwrap();
+    let edge: FriendEdge = serde_json::from_value(tombstone["input"].clone()).unwrap();
+    let record_id = edge.record_id.clone();
+    store.upsert_edge(edge).await.unwrap();
+    let mut edge = store.get_edge(&record_id).await.unwrap().unwrap();
+    edge.tombstone(tombstone["now"].as_i64().unwrap());
+    store.upsert_edge(edge).await.unwrap();
+    let deleted = store.get_edge(&record_id).await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::to_value(deleted).unwrap(),
+        tombstone["expected"]
+    );
+    store.remove_edge(&record_id).await.unwrap();
+}
+
+pub(crate) async fn resolved_key_round_trips(store: &dyn FriendStore) {
+    let key = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
+    let record_id = peer_key_friend_record_id(&key).unwrap();
+    let edge = FriendEdge::new(
+        &record_id,
+        Some(key),
+        None,
+        FriendStatus::Accepted,
+        FriendDirection::Outbound,
+        1,
+    );
+    store.upsert_edge(edge.clone()).await.unwrap();
+    let fetched = store.get_edge(&record_id).await.unwrap().unwrap();
+    assert_eq!(fetched, edge);
+    assert_eq!(fetched.peer_key_status, PeerKeyStatus::Resolved);
+    store.remove_edge(&record_id).await.unwrap();
+}
+
+pub(crate) async fn record_id_precedes_iroh_lookup(store: &dyn FriendStore) {
+    let mut transport_match = edge("transport-owner", FriendStatus::Pending);
+    transport_match.iroh_node_id.as_mut().unwrap().node_id = "matching-record".to_string();
+    let record_match = edge("matching-record", FriendStatus::Accepted);
+    store.upsert_edge(transport_match.clone()).await.unwrap();
+    store.upsert_edge(record_match.clone()).await.unwrap();
+
+    assert_eq!(
+        store.get_edge("matching-record").await.unwrap(),
+        Some(record_match)
+    );
+    store.remove_edge("matching-record").await.unwrap();
+    assert_eq!(
+        store.get_edge("matching-record").await.unwrap(),
+        Some(transport_match)
+    );
+    store.remove_edge("matching-record").await.unwrap();
+    assert!(store.get_edge("transport-owner").await.unwrap().is_none());
+}
+
+pub(crate) async fn record_id_and_iroh_lookup(store: &dyn FriendStore) {
+    let edge = edge("stable-record-id", FriendStatus::Pending);
+    store.upsert_edge(edge.clone()).await.unwrap();
+
+    assert_eq!(
+        store
+            .get_edge("stable-record-id")
+            .await
+            .unwrap()
+            .unwrap()
+            .record_id,
+        "stable-record-id"
+    );
+    assert_eq!(
+        store
+            .get_edge("stable-record-id-transport")
+            .await
+            .unwrap()
+            .unwrap()
+            .record_id,
+        "stable-record-id"
+    );
+    store
+        .remove_edge("stable-record-id-transport")
+        .await
+        .unwrap();
+    assert!(store.get_edge("stable-record-id").await.unwrap().is_none());
 }
 
 pub(crate) async fn upsert_then_get_round_trips(store: &dyn FriendStore) {
@@ -56,7 +162,7 @@ pub(crate) async fn list_edges_filters_by_status(store: &dyn FriendStore) {
 
     let pending = store.list_edges(Some(FriendStatus::Pending)).await.unwrap();
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].node_id, "node-list-pending");
+    assert_eq!(pending[0].record_id, "node-list-pending");
 
     let all = store.list_edges(None).await.unwrap();
     assert_eq!(all.len(), 2);
@@ -76,7 +182,10 @@ pub(crate) async fn remove_edge_deletes_it(store: &dyn FriendStore) {
 
 pub(crate) async fn unknown_and_ext_data_survive_a_rewrite(store: &dyn FriendStore) {
     let mut edge: FriendEdge = serde_json::from_value(serde_json::json!({
-        "node_id": "node-unknown",
+        "id": "node-unknown",
+        "peer_key": null,
+        "peer_key_status": "unresolved",
+        "iroh_node_id": {"transport":"iroh","node_id":"node-unknown-transport"},
         "status": "accepted",
         "direction": "outbound",
         "alias": "bestie",
@@ -124,10 +233,18 @@ pub(crate) async fn tombstone_keeps_the_id_and_bumps_rev(store: &dyn FriendStore
     store.upsert_edge(deleted.clone()).await.unwrap();
 
     let fetched = store.get_edge("node-tombstone").await.unwrap().unwrap();
-    assert_eq!(fetched.node_id, "node-tombstone");
+    assert_eq!(fetched.record_id, "node-tombstone");
     assert_eq!(fetched.deleted_at, Some(9));
     assert_eq!(fetched.rev, original_rev + 1);
     assert!(fetched.is_deleted());
+    assert_eq!(store.list_edges(None).await.unwrap(), vec![fetched.clone()]);
+    assert_eq!(
+        store
+            .list_edges(Some(FriendStatus::Accepted))
+            .await
+            .unwrap(),
+        vec![fetched.clone()]
+    );
 
     let mut repeated = fetched.clone();
     repeated.tombstone(12);
@@ -138,7 +255,17 @@ pub(crate) async fn tombstone_keeps_the_id_and_bumps_rev(store: &dyn FriendStore
 }
 
 fn edge(node_id: &str, status: FriendStatus) -> FriendEdge {
-    let mut edge = FriendEdge::new(node_id, status, FriendDirection::Outbound, 1);
+    let mut edge = FriendEdge::new(
+        node_id,
+        None,
+        Some(IrohNodeId {
+            transport: IrohTransport::Iroh,
+            node_id: format!("{node_id}-transport"),
+        }),
+        status,
+        FriendDirection::Outbound,
+        1,
+    );
     edge.alias = Some("bestie".to_string());
     edge
 }

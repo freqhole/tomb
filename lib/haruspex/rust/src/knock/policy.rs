@@ -210,11 +210,27 @@ impl<'a> KnockPolicy for GrantOnAcceptPolicy<'a> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
     use super::*;
     use crate::acl::sqlite::SqliteGrantStore;
     use crate::identity::sqlite::SqliteIdentityStore;
-    use crate::knock::KnockDirection;
+    use crate::knock::sqlite::SqliteKnockStore;
+    use crate::knock::{KnockDirection, KnockStore};
     use crate::sqlite::test_pool;
+
+    struct CountingPolicy<'a> {
+        policy: GrantOnAcceptPolicy<'a>,
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl KnockPolicy for CountingPolicy<'_> {
+        async fn on_accept(&self, knock: &KnockRecord) -> Result<KnockOutcome, PolicyError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.policy.on_accept(knock).await
+        }
+    }
 
     async fn policy_stores() -> (SqliteIdentityStore, SqliteGrantStore) {
         let pool = test_pool().await;
@@ -312,6 +328,164 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn resource_scope_matches_canvas_grant_fixture_and_audits_selected_role() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/knock/k3-resource-grant.json"))
+                .unwrap();
+        let scope: KnockScope = serde_json::from_value(fixture["scope"].clone()).unwrap();
+        let expected_resource_id = fixture["expected_resource_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let expected_role: Role = serde_json::from_value(fixture["expected_role"].clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(expected_role).unwrap(),
+            fixture["expected_role"]
+        );
+        assert_eq!(
+            scope,
+            KnockScope::Resource {
+                resource_id: expected_resource_id.clone(),
+                requested_role: Some(expected_role),
+            }
+        );
+
+        let pool = test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let grants = SqliteGrantStore::new(pool.clone());
+        let knock_store = SqliteKnockStore::new(pool);
+        let record = knock_store
+            .create_knock(
+                "canvas-requester",
+                KnockDirection::Inbound,
+                scope,
+                "request canvas access".to_string(),
+                100,
+                None,
+            )
+            .await
+            .unwrap();
+        let policy = GrantOnAcceptPolicy {
+            identities: &identities,
+            grants: &grants,
+            default_role: Role::Viewer,
+            granted_by: "approver-node".to_string(),
+        };
+
+        let accepted =
+            crate::knock::decision::accept(&knock_store, record.id, &policy, "approver-node")
+                .await
+                .unwrap();
+
+        assert_eq!(accepted.status, KnockStatus::Accepted);
+        assert_eq!(
+            accepted.decisions.last().unwrap().granted_role.as_deref(),
+            Some(expected_role.as_str())
+        );
+        let doc_grants = grants
+            .grants_on(Resource::doc(expected_resource_id))
+            .await
+            .unwrap();
+        assert_eq!(doc_grants.len(), 1);
+        assert_eq!(doc_grants[0].role, expected_role);
+    }
+
+    #[tokio::test]
+    async fn declining_resource_scope_does_not_invoke_accept_policy_or_grant() {
+        let fixture: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/knock/k3-resource-grant.json"))
+                .unwrap();
+        let scope: KnockScope = serde_json::from_value(fixture["scope"].clone()).unwrap();
+        let resource_id = fixture["expected_resource_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let pool = test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let grants = SqliteGrantStore::new(pool.clone());
+        let knock_store = SqliteKnockStore::new(pool);
+        let record = knock_store
+            .create_knock(
+                "canvas-declined-requester",
+                KnockDirection::Inbound,
+                scope,
+                "request canvas access".to_string(),
+                100,
+                None,
+            )
+            .await
+            .unwrap();
+        let policy = CountingPolicy {
+            policy: GrantOnAcceptPolicy {
+                identities: &identities,
+                grants: &grants,
+                default_role: Role::Viewer,
+                granted_by: "approver-node".to_string(),
+            },
+            calls: AtomicUsize::new(0),
+        };
+
+        let denied = crate::knock::decision::reject(&knock_store, record.id, "approver-node")
+            .await
+            .unwrap();
+
+        assert_eq!(denied.status, KnockStatus::Denied);
+        assert_eq!(denied.decisions.last().unwrap().granted_role, None);
+        assert_eq!(policy.calls.load(Ordering::SeqCst), 0);
+        assert!(grants
+            .grants_on(Resource::doc(resource_id.clone()))
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(identities
+            .resolve_device("canvas-declined-requester")
+            .await
+            .unwrap()
+            .is_none());
+
+        assert!(matches!(
+            crate::knock::decision::accept(&knock_store, record.id, &policy, "other-approver")
+                .await,
+            Err(crate::knock::decision::KnockProcessingError::AlreadyProcessed)
+        ));
+        assert_eq!(policy.calls.load(Ordering::SeqCst), 0);
+        assert!(grants
+            .grants_on(Resource::doc(resource_id))
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn resource_scope_viewer_request_is_not_elevated_by_default() {
+        let (identities, grants) = policy_stores().await;
+        let policy = GrantOnAcceptPolicy {
+            identities: &identities,
+            grants: &grants,
+            default_role: Role::Member,
+            granted_by: "admin-node".to_string(),
+        };
+        let record = knock(
+            "node-viewer",
+            KnockScope::Resource {
+                resource_id: "canvas-viewer".to_string(),
+                requested_role: Some(Role::Viewer),
+            },
+        );
+
+        let outcome = policy.on_accept(&record).await.unwrap();
+
+        assert_eq!(outcome.granted_role, Some(Role::Viewer));
+        let doc_grants = grants
+            .grants_on(Resource::doc("canvas-viewer"))
+            .await
+            .unwrap();
+        assert_eq!(doc_grants.len(), 1);
+        assert_eq!(doc_grants[0].role, Role::Viewer);
+    }
+
+    #[tokio::test]
     async fn resource_scope_falls_back_to_the_default_role_when_none_requested() {
         let (identities, grants) = policy_stores().await;
         let policy = GrantOnAcceptPolicy {
@@ -372,10 +546,12 @@ mod tests {
             },
         );
 
-        policy.on_accept(&record).await.unwrap();
+        let outcome = policy.on_accept(&record).await.unwrap();
 
         let doc_grants = grants.grants_on(Resource::doc("canvas-1")).await.unwrap();
         assert_eq!(doc_grants.len(), 1);
+        assert_eq!(outcome.granted_role, Some(Role::Admin));
+        assert_eq!(doc_grants[0].role, Role::Admin);
         assert_eq!(
             doc_grants[0].subject,
             Subject::Identity {

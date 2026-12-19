@@ -49,7 +49,9 @@ use crate::acl::{AccessChangeHub, AccessChangeSubject, AclEvaluator, Caller};
 use crate::acl::{Resource, Role, RoleGrant, Subject};
 use crate::friend::FriendStore;
 use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
+use crate::identity::foundation::IrohTransport;
 use crate::identity::IdentityStore;
+use crate::identity::{legacy_friend_record_id, IrohNodeId};
 use crate::identity::{DeviceNode, Identity};
 use crate::profile::accent_color_serde;
 use crate::profile::PeerDirectory;
@@ -211,7 +213,7 @@ impl<'a> HubAdmin<'a> {
             Err(e) => {
                 return HubAdminResponse::Error {
                     message: format!("friend lookup failed: {e}"),
-                }
+                };
             }
         };
         // mirror skein's promote-or-leave semantics: never demote an
@@ -226,8 +228,15 @@ impl<'a> HubAdmin<'a> {
             };
         }
 
+        let iroh_node_id = IrohNodeId {
+            transport: IrohTransport::Iroh,
+            node_id: node_id.to_string(),
+        };
+        let record_id = legacy_friend_record_id(&iroh_node_id);
         let mut edge = FriendEdge::new(
-            node_id,
+            record_id,
+            existing.as_ref().and_then(|edge| edge.peer_key.clone()),
+            Some(iroh_node_id),
             FriendStatus::Allowed,
             existing
                 .as_ref()
@@ -239,9 +248,14 @@ impl<'a> HubAdmin<'a> {
         edge.alias = existing.as_ref().and_then(|e| e.alias.clone());
         edge.group_name = existing.as_ref().and_then(|e| e.group_name.clone());
         match self.friends.upsert_edge(edge).await {
-            Ok(e) => HubAdminResponse::FriendAllowed {
-                node_id: e.node_id,
-                status: e.status,
+            Ok(e) => match e.iroh_node_id {
+                Some(iroh_node_id) => HubAdminResponse::FriendAllowed {
+                    node_id: iroh_node_id.node_id,
+                    status: e.status,
+                },
+                None => HubAdminResponse::Error {
+                    message: "friend edge has no Iroh node id".to_string(),
+                },
             },
             Err(e) => HubAdminResponse::Error {
                 message: format!("friend upsert failed: {e}"),
@@ -255,16 +269,20 @@ impl<'a> HubAdmin<'a> {
             Err(e) => {
                 return HubAdminResponse::Error {
                     message: format!("friend list failed: {e}"),
-                }
+                };
             }
         };
 
         let mut summaries = Vec::with_capacity(edges.len());
         for edge in edges {
-            let profile = self.peers.get_profile(&edge.node_id).await.ok().flatten();
-            let is_admin = self.is_admin_node(&edge.node_id, now).await;
+            let Some(iroh_node_id) = edge.iroh_node_id else {
+                continue;
+            };
+            let node_id = iroh_node_id.node_id;
+            let profile = self.peers.get_profile(&node_id).await.ok().flatten();
+            let is_admin = self.is_admin_node(&node_id, now).await;
             summaries.push(FriendSummary {
-                node_id: edge.node_id,
+                node_id,
                 status: edge.status,
                 updated_at: edge.updated_at,
                 display_name: profile.as_ref().and_then(|p| p.display_name.clone()),
@@ -305,8 +323,15 @@ impl<'a> HubAdmin<'a> {
         }
 
         let existing = self.friends.get_edge(node_id).await.ok().flatten();
+        let iroh_node_id = IrohNodeId {
+            transport: IrohTransport::Iroh,
+            node_id: node_id.to_string(),
+        };
+        let record_id = legacy_friend_record_id(&iroh_node_id);
         let mut edge = FriendEdge::new(
-            node_id,
+            record_id,
+            existing.as_ref().and_then(|edge| edge.peer_key.clone()),
+            Some(iroh_node_id),
             FriendStatus::Blocked,
             existing
                 .as_ref()
@@ -341,7 +366,7 @@ impl<'a> HubAdmin<'a> {
                 None => {
                     return HubAdminResponse::Error {
                         message: "failed to resolve identity for node id".to_string(),
-                    }
+                    };
                 }
             }
         } else {
@@ -352,12 +377,12 @@ impl<'a> HubAdmin<'a> {
                     return HubAdminResponse::AdminChanged {
                         node_id: node_id.to_string(),
                         is_admin: false,
-                    }
+                    };
                 }
                 Err(e) => {
                     return HubAdminResponse::Error {
                         message: format!("identity lookup failed: {e}"),
-                    }
+                    };
                 }
             }
         };
@@ -708,6 +733,11 @@ mod tests {
         h.friends
             .upsert_edge(FriendEdge::new(
                 "peer-a".to_string(),
+                None,
+                Some(IrohNodeId {
+                    transport: IrohTransport::Iroh,
+                    node_id: "peer-a".to_string(),
+                }),
                 FriendStatus::Accepted,
                 FriendDirection::Inbound,
                 1,

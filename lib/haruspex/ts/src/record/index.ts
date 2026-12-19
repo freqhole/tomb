@@ -16,3 +16,5 @@ export {
   withExtra,
 } from "./extra.js";
 export type { ExtraCounter, ExtraDropReport, WithExtraOptions } from "./extra.js";
+export { createEnvelopeIdbStore } from "./idb.js";
+export type { EnvelopeIdbOptions, EnvelopeStore } from "./idb.js";

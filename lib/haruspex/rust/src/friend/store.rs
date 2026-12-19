@@ -1,9 +1,10 @@
-//! friend edges: node-id-scoped relationship state.
+//! friend edges: stable-record relationship state.
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::error::StoreError;
+use crate::identity::{self, PeerKeyStatus};
 use crate::record::{bump_rev, tombstone as tombstone_record, Envelope, Ext, Extra};
 
 pub const FRIEND_EDGE_V: u32 = 1;
@@ -73,7 +74,11 @@ impl FriendDirection {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[non_exhaustive]
 pub struct FriendEdge {
-    pub node_id: String,
+    #[serde(rename = "id")]
+    pub record_id: String,
+    pub peer_key: Option<identity::PeerKey>,
+    pub peer_key_status: PeerKeyStatus,
+    pub iroh_node_id: Option<identity::IrohNodeId>,
     pub status: FriendStatus,
     pub direction: FriendDirection,
     pub alias: Option<String>,
@@ -94,13 +99,22 @@ pub struct FriendEdge {
 
 impl FriendEdge {
     pub fn new(
-        node_id: impl Into<String>,
+        record_id: impl Into<String>,
+        peer_key: Option<identity::PeerKey>,
+        iroh_node_id: Option<identity::IrohNodeId>,
         status: FriendStatus,
         direction: FriendDirection,
         now: i64,
     ) -> Self {
         Self {
-            node_id: node_id.into(),
+            record_id: record_id.into(),
+            peer_key_status: if peer_key.is_some() {
+                PeerKeyStatus::Resolved
+            } else {
+                PeerKeyStatus::Unresolved
+            },
+            peer_key,
+            iroh_node_id,
             status,
             direction,
             alias: None,
@@ -117,6 +131,10 @@ impl FriendEdge {
 
     pub fn carry_from(mut self, existing: Option<&FriendEdge>) -> Self {
         if let Some(existing) = existing {
+            self.record_id = existing.record_id.clone();
+            self.peer_key = existing.peer_key.clone();
+            self.peer_key_status = existing.peer_key_status;
+            self.iroh_node_id = existing.iroh_node_id.clone();
             self.created_at = existing.created_at;
             self.rev = existing.rev.saturating_add(1);
             self.v = self.v.max(existing.v);
@@ -128,8 +146,8 @@ impl FriendEdge {
     }
 
     pub fn envelope(&self) -> Envelope {
-        let mut envelope = Envelope::new(&self.node_id, self.updated_at)
-            .expect("friend edge node id must not be empty");
+        let mut envelope = Envelope::new(&self.record_id, self.updated_at)
+            .expect("friend edge record id must not be empty");
         envelope.rev = self.rev;
         envelope.deleted_at = self.deleted_at;
         envelope.v = self.v;
@@ -167,4 +185,102 @@ pub trait FriendStore: Send + Sync {
     async fn list_edges(&self, status: Option<FriendStatus>)
         -> Result<Vec<FriendEdge>, StoreError>;
     async fn remove_edge(&self, node_id: &str) -> Result<(), StoreError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::foundation::IrohTransport;
+
+    fn legacy_edge() -> FriendEdge {
+        let iroh = identity::IrohNodeId {
+            transport: IrohTransport::Iroh,
+            node_id: "node-abc".to_string(),
+        };
+        FriendEdge::new(
+            "legacy:6e6f64652d616263",
+            None,
+            Some(iroh),
+            FriendStatus::Accepted,
+            FriendDirection::Outbound,
+            1690000000000,
+        )
+    }
+
+    #[test]
+    fn complete_record_serializes_with_envelope_id_only() {
+        let mut edge = legacy_edge();
+        edge.rev = 3;
+        edge.updated_at = 1700000000000;
+        edge.alias = Some("bestie".to_string());
+        edge.ext
+            .set("skein", serde_json::json!({"v": 1, "color": 255}));
+        edge.extra.insert("future_field", serde_json::json!("kept"));
+
+        let value = serde_json::to_value(&edge).unwrap();
+        assert_eq!(value["id"], "legacy:6e6f64652d616263");
+        assert_eq!(value["peer_key_status"], "unresolved");
+        assert_eq!(value["iroh_node_id"]["node_id"], "node-abc");
+        assert_eq!(value["peer_key"], serde_json::Value::Null);
+        assert_eq!(value["future_field"], "kept");
+        assert!(value.get("record_id").is_none());
+        assert!(value.get("node_id").is_none());
+    }
+
+    #[test]
+    fn unresolved_legacy_record_keeps_iroh_id_without_peer_key() {
+        let edge = legacy_edge();
+        assert_eq!(edge.peer_key, None);
+        assert_eq!(edge.peer_key_status, PeerKeyStatus::Unresolved);
+        assert_eq!(
+            edge.iroh_node_id.as_ref().map(|id| id.node_id.as_str()),
+            Some("node-abc")
+        );
+    }
+
+    #[test]
+    fn carry_from_preserves_stable_identity_and_unknown_data() {
+        let mut old = legacy_edge();
+        old.alias = Some("old".to_string());
+        old.rev = 3;
+        old.deleted_at = Some(1700000004000);
+        old.v = 5;
+        old.ext.set("existing", serde_json::json!({"keep": true}));
+        old.extra
+            .insert("nested_future", serde_json::json!({"a": 1}));
+
+        let mut replacement = legacy_edge();
+        replacement.record_id = "legacy:replacement".to_string();
+        replacement.iroh_node_id = None;
+        replacement.alias = Some("renamed".to_string());
+        replacement.rev = 0;
+        replacement.deleted_at = None;
+        replacement.v = FRIEND_EDGE_V;
+
+        let carried = replacement.carry_from(Some(&old));
+        assert_eq!(carried.record_id, "legacy:6e6f64652d616263");
+        assert_eq!(carried.peer_key, old.peer_key);
+        assert_eq!(carried.peer_key_status, old.peer_key_status);
+        assert_eq!(carried.iroh_node_id, old.iroh_node_id);
+        assert_eq!(carried.created_at, old.created_at);
+        assert_eq!(
+            carried.ext.get_raw("existing"),
+            Some(&serde_json::json!({"keep": true}))
+        );
+        assert_eq!(
+            carried.extra.get("nested_future"),
+            Some(&serde_json::json!({"a": 1}))
+        );
+        assert_eq!(carried.rev, 4);
+        assert_eq!(carried.v, 5);
+        assert_eq!(carried.deleted_at, None);
+    }
+
+    #[test]
+    fn envelope_uses_record_id() {
+        let edge = legacy_edge();
+        let envelope = edge.envelope();
+        assert_eq!(envelope.id, edge.record_id);
+        assert_ne!(envelope.id, "node-abc");
+    }
 }

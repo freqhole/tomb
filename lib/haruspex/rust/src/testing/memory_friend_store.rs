@@ -15,15 +15,26 @@ struct MemoryFriendStore {
 impl FriendStore for MemoryFriendStore {
     async fn upsert_edge(&self, mut edge: FriendEdge) -> Result<FriendEdge, StoreError> {
         let mut edges = self.edges.lock().unwrap();
-        if let Some(existing) = edges.get(&edge.node_id) {
+        if let Some(existing) = edges.get(&edge.record_id) {
             edge.created_at = existing.created_at;
         }
-        edges.insert(edge.node_id.clone(), edge.clone());
+        edges.insert(edge.record_id.clone(), edge.clone());
         Ok(edge)
     }
 
-    async fn get_edge(&self, node_id: &str) -> Result<Option<FriendEdge>, StoreError> {
-        Ok(self.edges.lock().unwrap().get(node_id).cloned())
+    async fn get_edge(&self, query: &str) -> Result<Option<FriendEdge>, StoreError> {
+        let edges = self.edges.lock().unwrap();
+        if let Some(edge) = edges.get(query) {
+            return Ok(Some(edge.clone()));
+        }
+        Ok(edges
+            .values()
+            .find(|edge| {
+                edge.iroh_node_id
+                    .as_ref()
+                    .is_some_and(|node_id| node_id.node_id == query)
+            })
+            .cloned())
     }
 
     async fn list_edges(
@@ -42,8 +53,21 @@ impl FriendStore for MemoryFriendStore {
         Ok(edges)
     }
 
-    async fn remove_edge(&self, node_id: &str) -> Result<(), StoreError> {
-        self.edges.lock().unwrap().remove(node_id);
+    async fn remove_edge(&self, query: &str) -> Result<(), StoreError> {
+        let mut edges = self.edges.lock().unwrap();
+        if edges.remove(query).is_none() {
+            let record_id = edges
+                .values()
+                .find(|edge| {
+                    edge.iroh_node_id
+                        .as_ref()
+                        .is_some_and(|node_id| node_id.node_id == query)
+                })
+                .map(|edge| edge.record_id.clone());
+            if let Some(record_id) = record_id {
+                edges.remove(&record_id);
+            }
+        }
         Ok(())
     }
 }

@@ -1,11 +1,13 @@
 {
     "input": {
-        "id": "edge-1",
+        "id": "legacy:6e6f64652d616263",
         "rev": 3,
         "updated_at": 1700000000000,
         "deleted_at": null,
         "v": 1,
-        "node_id": "node-abc",
+        "peer_key": null,
+        "peer_key_status": "unresolved",
+        "iroh_node_id": {"transport":"iroh","node_id":"node-abc"},
         "status": "accepted",
         "direction": "outbound",
         "alias": "bestie",
@@ -38,12 +40,14 @@
         "alias": "renamed"
     },
     "expected": {
-        "id": "edge-1",
+        "id": "legacy:6e6f64652d616263",
         "rev": 3,
         "updated_at": 1700000000000,
         "deleted_at": null,
         "v": 1,
-        "node_id": "node-abc",
+        "peer_key": null,
+        "peer_key_status": "unresolved",
+        "iroh_node_id": {"transport":"iroh","node_id":"node-abc"},
         "status": "accepted",
         "direction": "outbound",
         "alias": "renamed",
