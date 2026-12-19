@@ -223,6 +223,9 @@ pub enum GrimoireError {
     #[error("knock already processed: {id}")]
     KnockAlreadyProcessed { id: String },
 
+    #[error("knock cutover blocked: {message}")]
+    KnockCutoverBlocked { message: String },
+
     // dispatch/auth errors (used by offal layer)
     #[error("unauthorized: authentication required")]
     Unauthorized,
@@ -339,6 +342,7 @@ impl GrimoireError {
             // knock errors
             GrimoireError::KnockNotFound { .. } => false,
             GrimoireError::KnockAlreadyProcessed { .. } => false,
+            GrimoireError::KnockCutoverBlocked { .. } => false,
             // dispatch/auth errors
             GrimoireError::Unauthorized => false,
             GrimoireError::Forbidden { .. } => false,

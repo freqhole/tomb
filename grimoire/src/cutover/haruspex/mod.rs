@@ -10,6 +10,6 @@ pub(crate) mod haruspex_bridge;
 mod migrate_to_haruspex;
 
 pub use migrate_to_haruspex::{
-    has_legacy_accounts, run_account_cutover, MigrationReport, RewrittenReference, TableCounts,
-    UnresolvedUserRef,
+    has_legacy_accounts, has_legacy_knocks, run_account_cutover, MigrationReport,
+    RewrittenReference, TableCounts, UnresolvedUserRef,
 };

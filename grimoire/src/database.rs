@@ -110,6 +110,21 @@ async fn run_migrations_internal(pool: &SqlitePool) -> GrimoireResult<()> {
 }
 
 pub(crate) async fn run_schema_migrations(pool: &SqlitePool) -> GrimoireResult<()> {
+    run_schema_migrations_with_haruspex(pool, None).await
+}
+
+#[cfg(test)]
+pub(crate) async fn run_schema_migrations_with_test_target(
+    pool: &SqlitePool,
+    haruspex_pool: &SqlitePool,
+) -> GrimoireResult<()> {
+    run_schema_migrations_with_haruspex(pool, Some(haruspex_pool)).await
+}
+
+async fn run_schema_migrations_with_haruspex(
+    pool: &SqlitePool,
+    test_target: Option<&SqlitePool>,
+) -> GrimoireResult<()> {
     // accounts moved from grimoire to haruspex: migrations up to this one still
     // have the legacy account tables, and the one after drops them. the cutover
     // runs in between, so a database from any older release goes through it.
@@ -123,24 +138,35 @@ pub(crate) async fn run_schema_migrations(pool: &SqlitePool) -> GrimoireResult<(
         Some(LAST_MIGRATION_WITH_ACCOUNT_TABLES),
     ))
     .await?;
-    Box::pin(carry_accounts_to_haruspex(pool)).await?;
+    Box::pin(carry_accounts_to_haruspex(pool, test_target)).await?;
     Box::pin(run_migrator_to(pool, &MIGRATOR, views::ALL, None)).await
 }
 
 /// move legacy accounts into haruspex before their tables are dropped.
-async fn carry_accounts_to_haruspex(pool: &SqlitePool) -> GrimoireResult<()> {
-    if !crate::cutover::haruspex::has_legacy_accounts(pool).await? {
+async fn carry_accounts_to_haruspex(
+    pool: &SqlitePool,
+    test_target: Option<&SqlitePool>,
+) -> GrimoireResult<()> {
+    let has_accounts = crate::cutover::haruspex::has_legacy_accounts(pool).await?;
+    let has_knocks = crate::cutover::haruspex::has_legacy_knocks(pool).await?;
+    if !has_accounts && !has_knocks {
         return Ok(());
     }
     tracing::info!("moving accounts from grimoire to haruspex");
-    let haruspex = connect_haruspex().await?;
+    let haruspex = match test_target {
+        Some(pool) => pool.clone(),
+        None => connect_haruspex().await?,
+    };
     let report = crate::cutover::haruspex::run_account_cutover(pool, &haruspex)
         .await
-        .map_err(|error| GrimoireError::ProcessingFailed {
-            message: format!(
-                "could not move accounts to haruspex; nothing was dropped and the next start \
-                 will retry. restore the backup in the backups directory if this keeps failing: {error}"
-            ),
+        .map_err(|error| match error {
+            error @ GrimoireError::KnockCutoverBlocked { .. } => error,
+            error => GrimoireError::ProcessingFailed {
+                message: format!(
+                    "could not move accounts to haruspex; nothing was dropped and the next start \
+                     will retry. restore the backup in the backups directory if this keeps failing: {error}"
+                ),
+            },
         })?;
     if !report.is_clean() {
         tracing::warn!(

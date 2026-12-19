@@ -1,7 +1,7 @@
 //! the unified knock (access-request) record.
 //!
-//! this module owns the record shape, dedup rule, and last-decision-wins
-//! resolution semantics alongside the knock acceptance policy.
+//! this module owns the record shape, dedup rule, and guarded first-wins
+//! decision contract alongside the knock acceptance policy.
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -140,39 +140,36 @@ pub trait KnockStore: Send + Sync {
     ) -> Result<KnockRecord, StoreError>;
     async fn claim_decision(
         &self,
-        knock_id: Uuid,
+        id: Uuid,
         decision: KnockDecision,
-    ) -> Result<bool, StoreError>;
+    ) -> Result<Option<Uuid>, StoreError>;
+    async fn start_accept_effect(&self, id: Uuid, claim_id: Uuid) -> Result<bool, StoreError>;
     async fn complete_decision(
         &self,
-        knock_id: Uuid,
-        claim: &KnockDecision,
+        id: Uuid,
+        claim_id: Uuid,
         granted_role: Option<String>,
     ) -> Result<KnockRecord, StoreError>;
-    async fn release_decision(
+    async fn reject_decision(
         &self,
-        knock_id: Uuid,
-        claim: &KnockDecision,
-    ) -> Result<(), StoreError>;
+        id: Uuid,
+        decision: KnockDecision,
+    ) -> Result<Option<KnockRecord>, StoreError>;
     async fn get_knock(&self, knock_id: Uuid) -> Result<Option<KnockRecord>, StoreError>;
     async fn list_pending(&self) -> Result<Vec<KnockRecord>, StoreError>;
     /// all knock records regardless of status, ordered by `created_at` desc.
     async fn list_all(&self) -> Result<Vec<KnockRecord>, StoreError>;
-    /// the most recent knock record for `node_id`, regardless of status, or
-    /// `None` if this node id has never knocked. supports the one-knock-ever
-    /// lookup rule: once a node id has a knock record (in any status), callers
-    /// can find and return that record rather than creating a duplicate.
+    /// the most recent non-deleted knock record for `node_id`, regardless of
+    /// status, or `None` if no live record exists for this node.
     async fn find_by_node_id(&self, node_id: &str) -> Result<Option<KnockRecord>, StoreError>;
-    /// appends a decision to the record's audit log and resolves the
-    /// record's status per the store's resolution policy (last-decision-
-    /// wins for haruspex's production sqlite store - see `KnockDecision`).
+    /// appends a decision to the record's audit log when the store's guard
+    /// permits it. inbound records require a ready journal entry.
     async fn record_decision(
         &self,
         knock_id: Uuid,
         decision: KnockDecision,
     ) -> Result<KnockRecord, StoreError>;
-    /// permanently delete a knock record. frees the node id to knock again
-    /// (since the dedup index only covers pending rows, any future knock from
-    /// this node id will create a fresh record once the old one is gone).
+    /// soft-delete a knock record. the id remains reserved, while a fresh id
+    /// can create a new request for the same node and scope.
     async fn delete_knock(&self, knock_id: Uuid) -> Result<(), StoreError>;
 }

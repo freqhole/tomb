@@ -12,16 +12,18 @@ pub enum KnockProcessingError {
     NotFound,
     #[error("knock already processed")]
     AlreadyProcessed,
-    #[error("knock policy did not accept the request")]
+    #[error("knock policy did not accept; effects may have occurred and the claim remains held")]
     NotAccepted,
-    #[error(transparent)]
+    #[error("accept policy failed; effects may have occurred and the claim remains held: {0}")]
     Policy(#[from] PolicyError),
     #[error(transparent)]
     Store(#[from] StoreError),
-    #[error(
-        "accept policy failed and the decision claim could not be released: policy: {policy}; release: {release}"
-    )]
-    ReleaseFailed { policy: String, release: String },
+    #[error("decision claim may have committed; the knock may be held: {0}")]
+    ClaimUncertain(#[source] StoreError),
+    #[error("effect start may have committed; the callback was not invoked: {0}")]
+    StartUncertain(#[source] StoreError),
+    #[error("decision finalization may have committed; the claim remains held: {0}")]
+    FinalizationUncertain(#[source] StoreError),
 }
 
 /// load a pending knock before applying host-specific admission checks.
@@ -39,9 +41,9 @@ pub async fn pending(
     Ok(record)
 }
 
-/// apply the policy before recording acceptance, leaving failures retryable.
+/// claim an inbound knock, start its one-shot effect, then record acceptance.
 ///
-/// policy effects and the decision are not atomic across independent stores.
+/// an effect failure leaves the claim held because its effects may have begun.
 pub async fn accept(
     store: &dyn KnockStore,
     id: Uuid,
@@ -55,35 +57,48 @@ pub async fn accept(
         granted_role: None,
         at: OffsetDateTime::now_utc().unix_timestamp(),
     };
-    if !store.claim_decision(id, claim.clone()).await? {
+    let claim_id = store
+        .claim_decision(id, claim.clone())
+        .await
+        .map_err(|error| {
+            if matches!(&error, StoreError::Database(_)) {
+                KnockProcessingError::ClaimUncertain(error)
+            } else {
+                KnockProcessingError::Store(error)
+            }
+        })?;
+    let Some(claim_id) = claim_id else {
         return Err(KnockProcessingError::AlreadyProcessed);
+    };
+    match store.start_accept_effect(id, claim_id).await {
+        Ok(true) => {}
+        Ok(false) => return Err(KnockProcessingError::AlreadyProcessed),
+        Err(error) => {
+            return Err(if matches!(&error, StoreError::Database(_)) {
+                KnockProcessingError::StartUncertain(error)
+            } else {
+                KnockProcessingError::Store(error)
+            });
+        }
     }
     let outcome = match policy.on_accept(&record).await {
         Ok(outcome) => outcome,
-        Err(error) => {
-            if let Err(release_error) = store.release_decision(id, &claim).await {
-                return Err(KnockProcessingError::ReleaseFailed {
-                    policy: error.to_string(),
-                    release: release_error.to_string(),
-                });
-            }
-            return Err(KnockProcessingError::Policy(error));
-        }
+        Err(error) => return Err(KnockProcessingError::Policy(error)),
     };
     if outcome.status != KnockStatus::Accepted {
-        if let Err(release_error) = store.release_decision(id, &claim).await {
-            return Err(KnockProcessingError::ReleaseFailed {
-                policy: "knock policy did not accept the request".to_string(),
-                release: release_error.to_string(),
-            });
-        }
         return Err(KnockProcessingError::NotAccepted);
     }
     let granted_role = outcome.granted_role.map(|role| role.as_str().to_string());
     store
-        .complete_decision(id, &claim, granted_role)
+        .complete_decision(id, claim_id, granted_role)
         .await
-        .map_err(Into::into)
+        .map_err(|error| {
+            if matches!(&error, StoreError::Database(_)) {
+                KnockProcessingError::FinalizationUncertain(error)
+            } else {
+                KnockProcessingError::Store(error)
+            }
+        })
 }
 
 /// reject a pending knock without applying an acceptance policy.
@@ -99,13 +114,17 @@ pub async fn reject(
         granted_role: None,
         at: OffsetDateTime::now_utc().unix_timestamp(),
     };
-    if !store.claim_decision(id, claim.clone()).await? {
-        return Err(KnockProcessingError::AlreadyProcessed);
-    }
     store
-        .complete_decision(id, &claim, None)
+        .reject_decision(id, claim)
         .await
-        .map_err(Into::into)
+        .map_err(|error| {
+            if matches!(&error, StoreError::Database(_)) {
+                KnockProcessingError::FinalizationUncertain(error)
+            } else {
+                KnockProcessingError::Store(error)
+            }
+        })?
+        .ok_or(KnockProcessingError::AlreadyProcessed)
 }
 
 #[cfg(test)]
@@ -159,7 +178,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn policy_failure_leaves_knock_pending_for_retry() {
+    async fn policy_failure_keeps_the_claim_held_without_replaying_the_callback() {
         let (store, record) = store_and_knock().await;
         let failing = TestPolicy {
             calls: AtomicUsize::new(0),
@@ -169,6 +188,7 @@ mod tests {
             accept(&store, record.id, &failing, "admin").await,
             Err(KnockProcessingError::Policy(_))
         ));
+        assert_eq!(failing.calls.load(Ordering::SeqCst), 1);
         let still_pending = pending(&store, record.id).await.unwrap();
         assert!(still_pending.decisions.is_empty());
 
@@ -176,13 +196,50 @@ mod tests {
             calls: AtomicUsize::new(0),
             fail: false,
         };
-        let accepted = accept(&store, record.id, &policy, "admin").await.unwrap();
-        assert_eq!(accepted.status, KnockStatus::Accepted);
-        assert_eq!(accepted.decisions.len(), 1);
-        assert_eq!(accepted.decisions[0].by_node_id, "admin");
+        let restarted = SqliteKnockStore::new(store.pool.clone());
+        assert!(matches!(
+            accept(&restarted, record.id, &policy, "admin").await,
+            Err(KnockProcessingError::Store(
+                StoreError::KnockDecisionUnavailable
+            ))
+        ));
+        assert_eq!(policy.calls.load(Ordering::SeqCst), 0);
+    }
+
+    struct DecliningPolicy {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl KnockPolicy for DecliningPolicy {
+        async fn on_accept(&self, _: &KnockRecord) -> Result<KnockOutcome, PolicyError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(KnockOutcome {
+                status: KnockStatus::Denied,
+                granted_role: None,
+                granted_resource_ids: None,
+                account: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn nonaccepted_policy_outcome_keeps_the_claim_held() {
+        let (store, record) = store_and_knock().await;
+        let policy = DecliningPolicy {
+            calls: AtomicUsize::new(0),
+        };
+        let error = accept(&store, record.id, &policy, "admin")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, KnockProcessingError::NotAccepted));
+        assert!(error.to_string().contains("effects may have occurred"));
+        assert_eq!(policy.calls.load(Ordering::SeqCst), 1);
         assert!(matches!(
             accept(&store, record.id, &policy, "admin").await,
-            Err(KnockProcessingError::AlreadyProcessed)
+            Err(KnockProcessingError::Store(
+                StoreError::KnockDecisionUnavailable
+            ))
         ));
         assert_eq!(policy.calls.load(Ordering::SeqCst), 1);
     }

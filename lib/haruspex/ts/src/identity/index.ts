@@ -18,3 +18,5 @@ export { acquireNodeLeadership, LOCK_NAME } from "./webLocks.js";
 
 export type { PeerTrustSummary, StoredPeerNode, StoredPeerUser } from "./peer-trust-store.js";
 export { createIdbPeerTrustStore, createPeerTrustSchema } from "./peer-trust-store.js";
+
+export * from "./foundation/index.js";

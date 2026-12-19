@@ -8,7 +8,9 @@ use super::managed::{
     AcceptKnock, AcceptedKnock, KnockManagementError, KnockWithPeer, ManagedKnockStore,
     MAX_KNOCK_MESSAGE_CHARS,
 };
-use super::sqlite::{get_knock_on, record_decision_on, SqliteKnockStore};
+use super::sqlite::{
+    ensure_inbound_decision_ready_on, get_knock_on, record_decision_on, SqliteKnockStore,
+};
 use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};
 use crate::account::admin::register_on;
 use crate::account::sqlite::get_on;
@@ -146,6 +148,7 @@ impl ManagedKnockStore for SqliteKnockStore {
     ) -> Result<AcceptedKnock, KnockManagementError> {
         let mut tx = begin(&self.pool).await?;
         let record = pending_on(&mut tx, knock_id).await?;
+        ensure_inbound_decision_ready_on(&mut tx, knock_id).await?;
 
         let held = find_device(&mut tx, &record.node_id).await?;
         let owner = match &held {
@@ -209,6 +212,7 @@ impl ManagedKnockStore for SqliteKnockStore {
     ) -> Result<KnockRecord, KnockManagementError> {
         let mut tx = begin(&self.pool).await?;
         pending_on(&mut tx, knock_id).await?;
+        ensure_inbound_decision_ready_on(&mut tx, knock_id).await?;
         record_decision_on(
             &mut tx,
             knock_id,
@@ -224,16 +228,18 @@ impl ManagedKnockStore for SqliteKnockStore {
 
     async fn reject_all(&self, admin: &str, now: i64) -> Result<u64, KnockManagementError> {
         let mut tx = begin(&self.pool).await?;
-        let pending: Vec<String> =
-            sqlx::query_scalar("SELECT id FROM knockz WHERE status = 'pending'")
-                .fetch_all(&mut *tx)
-                .await
-                .map_err(store)?;
+        let pending: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM knockz WHERE status = 'pending' AND deleted_at IS NULL ORDER BY created_at ASC",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(store)?;
         let mut rejected = 0;
         for id in pending {
             let Ok(id) = Uuid::parse_str(&id) else {
                 continue;
             };
+            ensure_inbound_decision_ready_on(&mut tx, id).await?;
             record_decision_on(
                 &mut tx,
                 id,
@@ -260,8 +266,10 @@ mod tests {
     use crate::account::sqlite::SqliteAccountStore;
     use crate::account::ManagedAccountStore;
     use crate::acl::Role;
+    use crate::api::knocks::{KnockApi, KnockEvents, KnockRequest, ProcessKnockRequest};
     use crate::device::sqlite::SqliteDeviceStore;
     use crate::device::{DeviceManagementError, ManagedDeviceStore};
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn node(c: char) -> String {
         c.to_string().repeat(64)
@@ -297,6 +305,19 @@ mod tests {
             link_account: None,
             username: None,
             role,
+        }
+    }
+
+    #[derive(Default)]
+    struct Events {
+        accepted: AtomicUsize,
+    }
+
+    impl KnockEvents for Events {
+        fn created(&self, _: &KnockRequest) {}
+
+        fn accepted(&self, _: &KnockRequest) {
+            self.accepted.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -427,6 +448,185 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn guarded_acceptance_rolls_back_account_and_device_writes() {
+        let w = world().await;
+        let (knock, _) = w
+            .knocks
+            .submit(&node('a'), "rollback-user", "hi", 10)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM knock_decision_journalz WHERE knock_id = ?1")
+            .bind(knock.id.to_string())
+            .execute(&w.knocks.pool)
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            w.knocks
+                .accept(knock.id, &accept(Role::Member), "admin", 20)
+                .await,
+            Err(KnockManagementError::Store(
+                StoreError::KnockDecisionUnavailable
+            ))
+        ));
+        let accounts: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM identityz WHERE username = 'rollback-user'")
+                .fetch_one(&w.knocks.pool)
+                .await
+                .unwrap();
+        let devices: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM device_nodez WHERE node_id = ?1")
+                .bind(&node('a'))
+                .fetch_one(&w.knocks.pool)
+                .await
+                .unwrap();
+        assert_eq!(accounts, 0);
+        assert_eq!(devices, 0);
+        assert_eq!(
+            w.knocks.get_knock(knock.id).await.unwrap().unwrap().status,
+            KnockStatus::Pending
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_acceptance_returns_the_api_error_without_side_effects() {
+        let w = world().await;
+        let (knock, _) = w
+            .knocks
+            .submit(&node('a'), "unavailable-user", "hi", 10)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM knock_decision_journalz WHERE knock_id = ?1")
+            .bind(knock.id.to_string())
+            .execute(&w.knocks.pool)
+            .await
+            .unwrap();
+        let events = Events::default();
+        let api = KnockApi {
+            knocks: &w.knocks,
+            default_role: Role::Member,
+            events: &events,
+        };
+
+        let response = api
+            .accept(
+                &knock.id.to_string(),
+                ProcessKnockRequest {
+                    username: None,
+                    role: "member".to_string(),
+                    user_id: None,
+                },
+                "admin",
+            )
+            .await;
+        let envelope = serde_json::to_value(response).unwrap();
+        assert_eq!(
+            envelope["errors"][0]["error_type"],
+            "knock_decision_unavailable"
+        );
+        assert_eq!(
+            envelope["errors"][0]["title"],
+            "this access request may still be in progress or require review"
+        );
+        assert_eq!(
+            envelope["errors"][0]["detail"],
+            "knock decision is held or unavailable"
+        );
+        assert_eq!(events.accepted.load(Ordering::SeqCst), 0);
+
+        let accounts: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM identityz WHERE username = 'unavailable-user'",
+        )
+        .fetch_one(&w.knocks.pool)
+        .await
+        .unwrap();
+        let devices: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM device_nodez WHERE node_id = ?1")
+                .bind(&node('a'))
+                .fetch_one(&w.knocks.pool)
+                .await
+                .unwrap();
+        assert_eq!(accounts, 0);
+        assert_eq!(devices, 0);
+    }
+
+    #[tokio::test]
+    async fn managed_rejection_refuses_an_unavailable_decision() {
+        let w = world().await;
+        let (knock, _) = w
+            .knocks
+            .submit(&node('a'), "reject-user", "", 10)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM knock_decision_journalz WHERE knock_id = ?1")
+            .bind(knock.id.to_string())
+            .execute(&w.knocks.pool)
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            w.knocks.reject(knock.id, "admin", 20).await,
+            Err(KnockManagementError::Store(
+                StoreError::KnockDecisionUnavailable
+            ))
+        ));
+        let record = w.knocks.get_knock(knock.id).await.unwrap().unwrap();
+        assert_eq!(record.status, KnockStatus::Pending);
+        assert!(record.decisions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_concurrent_claim_and_managed_acceptance_have_one_winner() {
+        let w = world().await;
+        let (knock, _) = w
+            .knocks
+            .submit(&node('a'), "racing-user", "", 10)
+            .await
+            .unwrap();
+        let request = accept(Role::Member);
+        let accept = w.knocks.accept(knock.id, &request, "admin", 20);
+        let claim = w.knocks.claim_decision(
+            knock.id,
+            KnockDecision {
+                by_node_id: "claimant".to_string(),
+                outcome: KnockStatus::Accepted,
+                granted_role: None,
+                at: 20,
+            },
+        );
+        let (accepted, claimed) = tokio::join!(accept, claim);
+
+        match (accepted, claimed) {
+            (Ok(accepted), Ok(None)) => {
+                assert_eq!(accepted.record.status, KnockStatus::Accepted);
+                assert_eq!(accepted.account.username, "racing-user");
+            }
+            (
+                Err(KnockManagementError::Store(StoreError::KnockDecisionUnavailable)),
+                Ok(Some(_)),
+            ) => {
+                let accounts: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM identityz WHERE username = 'racing-user'",
+                )
+                .fetch_one(&w.knocks.pool)
+                .await
+                .unwrap();
+                let devices: i64 =
+                    sqlx::query_scalar("SELECT COUNT(*) FROM device_nodez WHERE node_id = ?1")
+                        .bind(&node('a'))
+                        .fetch_one(&w.knocks.pool)
+                        .await
+                        .unwrap();
+                assert_eq!(accounts, 0);
+                assert_eq!(devices, 0);
+            }
+            (accepted, claimed) => {
+                panic!("unexpected concurrent outcomes: {accepted:?}, {claimed:?}")
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn nodes_tied_to_deleted_peers_or_active_accounts_are_refused() {
         let w = world().await;
         w.devices
@@ -476,7 +676,7 @@ mod tests {
         let w = world().await;
         let (a, _) = w.knocks.submit(&node('a'), "aa", "", 10).await.unwrap();
         w.knocks.submit(&node('b'), "bb", "", 11).await.unwrap();
-        w.knocks.submit(&node('c'), "cc", "", 12).await.unwrap();
+        let (c, _) = w.knocks.submit(&node('c'), "cc", "", 12).await.unwrap();
 
         let rejected = w.knocks.reject(a.id, "admin", 20).await.unwrap();
         assert_eq!(rejected.status, KnockStatus::Denied);
@@ -485,13 +685,15 @@ mod tests {
             Err(KnockManagementError::AlreadyProcessed)
         ));
 
-        assert_eq!(w.knocks.reject_all("admin", 30).await.unwrap(), 2);
+        w.knocks.delete(c.id).await.unwrap();
+        assert_eq!(w.knocks.reject_all("admin", 30).await.unwrap(), 1);
         assert!(w.knocks.list(false).await.unwrap().is_empty());
         let all = w.knocks.list(true).await.unwrap();
-        assert_eq!(all.len(), 3);
-        assert!(all[0].record.created_at >= all[2].record.created_at);
+        assert_eq!(all.len(), 2);
+        assert!(all[0].record.created_at >= all[1].record.created_at);
 
         w.knocks.delete(a.id).await.unwrap();
+        assert_eq!(w.knocks.list(true).await.unwrap().len(), 1);
         assert!(matches!(
             w.knocks.delete(a.id).await,
             Err(KnockManagementError::NotFound)
@@ -499,6 +701,46 @@ mod tests {
         let (again, created) = w.knocks.submit(&node('a'), "aa", "", 40).await.unwrap();
         assert!(created);
         assert_ne!(again.id, a.id);
+    }
+
+    #[tokio::test]
+    async fn reject_all_is_atomic_when_a_batch_contains_quarantined_knocks() {
+        let w = world().await;
+        let (ready, _) = w
+            .knocks
+            .submit(&node('a'), "ready-user", "", 10)
+            .await
+            .unwrap();
+        let (quarantined, _) = w
+            .knocks
+            .submit(&node('b'), "quarantined-user", "", 20)
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM knock_decision_journalz WHERE knock_id = ?1")
+            .bind(quarantined.id.to_string())
+            .execute(&w.knocks.pool)
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            w.knocks.reject_all("admin", 30).await,
+            Err(KnockManagementError::Store(
+                StoreError::KnockDecisionUnavailable
+            ))
+        ));
+        let still_ready = w.knocks.get_knock(ready.id).await.unwrap().unwrap();
+        assert_eq!(still_ready.status, KnockStatus::Pending);
+        assert!(still_ready.decisions.is_empty());
+        let state: String =
+            sqlx::query_scalar("SELECT state FROM knock_decision_journalz WHERE knock_id = ?1")
+                .bind(ready.id.to_string())
+                .fetch_one(&w.knocks.pool)
+                .await
+                .unwrap();
+        assert_eq!(state, "ready");
+        let still_quarantined = w.knocks.get_knock(quarantined.id).await.unwrap().unwrap();
+        assert_eq!(still_quarantined.status, KnockStatus::Pending);
+        assert!(still_quarantined.decisions.is_empty());
     }
 
     #[test]
@@ -513,6 +755,7 @@ mod tests {
                 username: String::new(),
             },
             KnockManagementError::Store(StoreError::NotFound),
+            KnockManagementError::Store(StoreError::KnockDecisionUnavailable),
         ] {
             let key = error.message_key();
             assert!(

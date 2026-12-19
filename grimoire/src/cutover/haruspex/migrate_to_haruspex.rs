@@ -9,11 +9,11 @@
 //! it runs from the migration runner between migration 101 and the migration
 //! that drops the legacy tables, so any database that still has
 //! `user_accountz` gets it no matter how many releases were skipped. every
-//! step can be repeated: existing identities are kept, other tables use
-//! `INSERT OR IGNORE` (a repeat can bring back rows deleted from haruspex
-//! after an earlier run), and ids already rewritten no longer match a legacy
-//! id. it clears `tower_sessions` when it changed anything, since a session
-//! holds a legacy user id.
+//! step can be repeated: account writes may commit before the knock batch
+//! fails because the databases are separate. knock retries accept only exact,
+//! live, unjournaled target rows; other rows are conflicts. ids already
+//! rewritten no longer match a legacy id. it clears `tower_sessions` when it
+//! changed anything, since a session holds a legacy user id.
 //!
 //! legacy tables are read with runtime queries, not the compile-time macros:
 //! the migration that follows drops them, and the macros check against the
@@ -109,10 +109,8 @@ pub struct MigrationReport {
     /// migrated source rows referencing a user id with no corresponding
     /// `user_accountz` row. skipped challenges are not checked.
     pub unresolved_user_refs: Vec<UnresolvedUserRef>,
-    /// knock rows whose status was none of "pending"/"accepted"/
-    /// "rejected" - grimoire's schema has no CHECK constraint pinning
-    /// this, so it's verified rather than assumed. still migrated (see
-    /// `map_knock_status`), just flagged.
+    /// reserved for reporting legacy status anomalies; unknown statuses now
+    /// block the cutover instead of being imported.
     pub unexpected_knock_status: Vec<(String, String)>,
     /// legacy account ids rewritten to identity ids, as rows changed per
     /// table and column that held one.
@@ -280,16 +278,20 @@ fn merge_identity_metadata(
     Ok(metadata)
 }
 
-/// grimoire's own knock wire type (`federation::knock::KnockStatus`) uses
-/// "rejected" where haruspex's `KnockStatus` enum uses "denied" - the two
-/// vocabularies differ by exactly that one label. mirrors the same
-/// fallback `federation::knock::KnockStatus`'s own `From<String>` impl
-/// uses: anything other than "accepted"/"rejected" becomes "pending".
-fn map_knock_status(status: &str) -> &'static str {
+/// grimoire's knock status uses "rejected" where haruspex uses "denied".
+/// unknown values must fail rather than being made actionable as pending.
+fn map_knock_status(status: &str) -> Option<&'static str> {
     match status {
-        "accepted" => HaruspexKnockStatus::Accepted.as_str(),
-        "rejected" => HaruspexKnockStatus::Denied.as_str(),
-        _ => HaruspexKnockStatus::Pending.as_str(),
+        "pending" => Some(HaruspexKnockStatus::Pending.as_str()),
+        "accepted" => Some(HaruspexKnockStatus::Accepted.as_str()),
+        "rejected" => Some(HaruspexKnockStatus::Denied.as_str()),
+        _ => None,
+    }
+}
+
+fn knock_cutover_blocked(message: impl Into<String>) -> GrimoireError {
+    GrimoireError::KnockCutoverBlocked {
+        message: message.into(),
     }
 }
 
@@ -802,9 +804,8 @@ async fn migrate_knocks(
 ) -> GrimoireResult<(TableCounts, Vec<UnresolvedUserRef>, Vec<(String, String)>)> {
     let rows = fetch_source_knocks(grimoire_pool).await?;
     let mut counts = TableCounts::default();
-    let mut unresolved = Vec::new();
-    let mut unexpected_status = Vec::new();
     let direction = KnockDirection::Inbound.as_str();
+    let mut tx = haruspex_pool.begin_with("BEGIN IMMEDIATE").await?;
 
     for row in &rows {
         counts.examined += 1;
@@ -814,21 +815,20 @@ async fn migrate_knocks(
                 Some(haruspex_bridge::identity_id_for_existing_user(user_id).to_string())
             }
             Some(user_id) => {
-                unresolved.push(UnresolvedUserRef {
-                    table: "knock_requestz".to_string(),
-                    row_id: row.id.clone(),
-                    field: "processed_by".to_string(),
-                    user_id: user_id.clone(),
-                });
-                continue;
+                return Err(knock_cutover_blocked(format!(
+                    "legacy knock {} references missing actor {}",
+                    row.id, user_id
+                )))
             }
             None => None,
         };
 
-        if !matches!(row.status.as_str(), "pending" | "accepted" | "rejected") {
-            unexpected_status.push((row.id.clone(), row.status.clone()));
-        }
-        let status = map_knock_status(&row.status);
+        let status = map_knock_status(&row.status).ok_or_else(|| {
+            knock_cutover_blocked(format!(
+                "legacy knock {} has unknown status {:?}",
+                row.id, row.status
+            ))
+        })?;
 
         let scope = KnockScope::Account {
             requested_username: Some(row.username.clone()),
@@ -838,37 +838,104 @@ async fn migrate_knocks(
             serde_json::to_string(&serde_json::json!({ "grimoire_knock_id": row.id }))?;
         let knock_id = knock_id_for_existing_knock(&row.id);
 
-        let result = sqlx::query(
-            r#"
-            INSERT OR IGNORE INTO knockz
-                (id, node_id, direction, scope_key, scope_json, message, status,
-                 created_at, processed_at, processed_by, decisions_json, metadata_json)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-            "#,
+        let existing: Option<(
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            i64,
+            Option<i64>,
+            Option<String>,
+            String,
+            Option<String>,
+            Option<i64>,
+        )> = sqlx::query_as(
+            "SELECT node_id, direction, scope_key, scope_json, message, status, created_at, \
+             processed_at, processed_by, decisions_json, metadata_json, deleted_at \
+             FROM knockz WHERE id = ?1",
         )
         .bind(knock_id.to_string())
-        .bind(&row.node_id)
-        .bind(direction)
-        .bind(&scope_json)
-        .bind(&scope_json)
-        .bind(&row.message)
-        .bind(status)
-        .bind(row.created_at)
-        .bind(row.processed_at)
-        .bind(&processed_by)
-        .bind("[]")
-        .bind(&metadata_json)
-        .execute(haruspex_pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        let journal_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM knock_decision_journalz WHERE knock_id = ?1)",
+        )
+        .bind(knock_id.to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+        if journal_exists {
+            return Err(knock_cutover_blocked(format!(
+                "legacy knock {} conflicts with an existing decision journal",
+                row.id
+            )));
+        }
+        let conflicting_id: Option<String> = sqlx::query_scalar(
+            "SELECT id FROM knockz WHERE node_id = ?1 AND scope_key = ?2 \
+             AND deleted_at IS NULL AND id != ?3 LIMIT 1",
+        )
+        .bind(&row.node_id)
+        .bind(&scope_json)
+        .bind(knock_id.to_string())
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(conflicting_id) = conflicting_id {
+            return Err(knock_cutover_blocked(format!(
+                "legacy knock {} conflicts with active node/scope request {}",
+                row.id, conflicting_id
+            )));
+        }
 
-        if result.rows_affected() > 0 {
-            counts.inserted += 1;
-        } else {
+        if let Some(existing) = existing {
+            let matches_import = existing.0 == row.node_id
+                && existing.1 == direction
+                && existing.2 == scope_json
+                && existing.3 == scope_json
+                && existing.4 == row.message
+                && existing.5 == status
+                && existing.6 == row.created_at
+                && existing.7 == row.processed_at
+                && existing.8 == processed_by
+                && existing.9 == "[]"
+                && existing.10.as_deref() == Some(metadata_json.as_str())
+                && existing.11.is_none();
+            if !matches_import {
+                return Err(knock_cutover_blocked(format!(
+                    "legacy knock {} collides with a non-matching target id",
+                    row.id
+                )));
+            }
             counts.already_existed += 1;
+        } else {
+            sqlx::query(
+                r#"
+                INSERT INTO knockz
+                    (id, node_id, direction, scope_key, scope_json, message, status,
+                     created_at, processed_at, processed_by, decisions_json, metadata_json)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                "#,
+            )
+            .bind(knock_id.to_string())
+            .bind(&row.node_id)
+            .bind(direction)
+            .bind(&scope_json)
+            .bind(&scope_json)
+            .bind(&row.message)
+            .bind(status)
+            .bind(row.created_at)
+            .bind(row.processed_at)
+            .bind(&processed_by)
+            .bind("[]")
+            .bind(&metadata_json)
+            .execute(&mut *tx)
+            .await?;
+            counts.inserted += 1;
         }
     }
 
-    Ok((counts, unresolved, unexpected_status))
+    tx.commit().await?;
+    Ok((counts, Vec::new(), Vec::new()))
 }
 
 /// migrate every `invite_codez` row into haruspex's own `invite_codez`
@@ -1014,15 +1081,45 @@ pub async fn has_legacy_accounts(grimoire_pool: &SqlitePool) -> GrimoireResult<b
     )
 }
 
+/// whether legacy knock requests remain to be carried over.
+pub async fn has_legacy_knocks(grimoire_pool: &SqlitePool) -> GrimoireResult<bool> {
+    let table_exists: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'knock_requestz')",
+            )
+            .fetch_one(grimoire_pool)
+            .await?;
+    if !table_exists {
+        return Ok(false);
+    }
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM knock_requestz)")
+            .fetch_one(grimoire_pool)
+            .await?,
+    )
+}
+
 /// carry grimoire's legacy accounts over to haruspex and rewrite every
 /// reference to them. the sequence is the cutover: identities and roles
 /// first, then each auth table, then ids rewritten across grimoire's own
-/// tables, then sessions cleared. each step can be repeated, so an
-/// interrupted run is finished by running it again.
+/// tables, then sessions cleared. account writes can commit before the
+/// separate haruspex database rejects a knock batch; source data remains
+/// intact and account writes are safe to repeat on the next startup.
 pub async fn run_account_cutover(
     grimoire_pool: &SqlitePool,
     haruspex_pool: &SqlitePool,
 ) -> GrimoireResult<MigrationReport> {
+    if has_legacy_knocks(grimoire_pool).await? {
+        let account_table_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'user_accountz')",
+        )
+        .fetch_one(grimoire_pool)
+        .await?;
+        if !account_table_exists {
+            return Err(knock_cutover_blocked(
+                "legacy knock requests exist but their account source table is missing",
+            ));
+        }
+    }
     let identities = SqliteIdentityStore::new(haruspex_pool.clone());
     check_existing_ownership(grimoire_pool, haruspex_pool, &identities).await?;
     let (identities_counts, users) =
@@ -1500,10 +1597,331 @@ mod tests {
 
     #[test]
     fn test_map_knock_status() {
-        assert_eq!(map_knock_status("pending"), "pending");
-        assert_eq!(map_knock_status("accepted"), "accepted");
-        assert_eq!(map_knock_status("rejected"), "denied");
-        assert_eq!(map_knock_status("garbage"), "pending");
+        assert_eq!(map_knock_status("pending"), Some("pending"));
+        assert_eq!(map_knock_status("accepted"), Some("accepted"));
+        assert_eq!(map_knock_status("rejected"), Some("denied"));
+        assert_eq!(map_knock_status("garbage"), None);
+    }
+
+    async fn insert_source_knock(
+        source: &SqlitePool,
+        id: &str,
+        node_id: &str,
+        status: &str,
+        processed_by: Option<&str>,
+    ) {
+        sqlx::query(
+            "INSERT INTO knock_requestz \
+             (id, node_id, username, message, status, created_at, processed_at, processed_by) \
+             VALUES (?1, ?2, 'legacy-name', 'legacy message', ?3, 10, NULL, ?4)",
+        )
+        .bind(id)
+        .bind(node_id)
+        .bind(status)
+        .bind(processed_by)
+        .execute(source)
+        .await
+        .unwrap();
+    }
+
+    async fn insert_target_knock(
+        target: &SqlitePool,
+        id: &str,
+        node_id: &str,
+        scope_json: &str,
+        message: &str,
+        created_at: i64,
+        deleted_at: Option<i64>,
+    ) {
+        sqlx::query(
+            "INSERT INTO knockz \
+             (id, node_id, direction, scope_key, scope_json, message, status, created_at, \
+              decisions_json, metadata_json, deleted_at) \
+             VALUES (?1, ?2, 'inbound', ?3, ?3, ?4, 'pending', ?5, '[]', ?6, ?7)",
+        )
+        .bind(id)
+        .bind(node_id)
+        .bind(scope_json)
+        .bind(message)
+        .bind(created_at)
+        .bind(serde_json::json!({"grimoire_knock_id": "legacy01"}).to_string())
+        .bind(deleted_at)
+        .execute(target)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_accounts_import_quarantines_pending_and_managed_new_knocks_still_work() {
+        use haruspex::acl::Role;
+        use haruspex::knock::{
+            managed::{AcceptKnock, ManagedKnockStore},
+            sqlite::SqliteKnockStore,
+            KnockStore,
+        };
+
+        let source = source_pool().await;
+        sqlx::query("DELETE FROM user_accountz")
+            .execute(&source)
+            .await
+            .unwrap();
+        insert_source_knock(&source, "pending01", "legacy-node", "pending", None).await;
+        let target = haruspex_pool().await;
+
+        assert!(has_legacy_knocks(&source).await.unwrap());
+        let report = run_account_cutover(&source, &target).await.unwrap();
+        assert_eq!(report.knocks.inserted, 1);
+        assert!(report.unresolved_user_refs.is_empty());
+        let imported_id = knock_id_for_existing_knock("pending01");
+        let imported = SqliteKnockStore::new(target.clone());
+        let record = imported.get_knock(imported_id).await.unwrap().unwrap();
+        assert_eq!(record.status, HaruspexKnockStatus::Pending);
+        assert_eq!(
+            record.scope,
+            KnockScope::Account {
+                requested_username: Some("legacy-name".to_string())
+            }
+        );
+        assert_eq!(record.message, "legacy message");
+        assert_eq!(record.created_at, 10);
+        assert_eq!(
+            record.metadata.as_ref().unwrap()["grimoire_knock_id"],
+            "pending01"
+        );
+        let journal_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM knock_decision_journalz WHERE knock_id = ?1)",
+        )
+        .bind(imported_id.to_string())
+        .fetch_one(&target)
+        .await
+        .unwrap();
+        assert!(!journal_exists);
+        assert!(imported
+            .accept(
+                imported_id,
+                &AcceptKnock {
+                    link_account: None,
+                    username: None,
+                    role: Role::Member,
+                },
+                "admin",
+                20,
+            )
+            .await
+            .is_err());
+
+        let (new_record, created) = imported
+            .submit("new-node", "new-name", "new message", 30)
+            .await
+            .unwrap();
+        assert!(created);
+        let accepted = imported
+            .accept(
+                new_record.id,
+                &AcceptKnock {
+                    link_account: None,
+                    username: None,
+                    role: Role::Member,
+                },
+                "admin",
+                40,
+            )
+            .await
+            .unwrap();
+        assert_eq!(accepted.record.status, HaruspexKnockStatus::Accepted);
+    }
+
+    #[tokio::test]
+    async fn invalid_knock_rows_block_and_leave_source_and_target_batch_unchanged() {
+        for (status, processed_by) in [("unrecognized", None), ("pending", Some("missing-user"))] {
+            let source = source_pool().await;
+            insert_source_knock(&source, "invalid01", "invalid-node", status, processed_by).await;
+            let target = haruspex_pool().await;
+            let error = run_account_cutover(&source, &target).await.unwrap_err();
+            assert!(
+                matches!(error, GrimoireError::KnockCutoverBlocked { .. }),
+                "{error}"
+            );
+            let target_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM knockz")
+                .fetch_one(&target)
+                .await
+                .unwrap();
+            assert_eq!(target_count, 0);
+            let source_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM knock_requestz")
+                .fetch_one(&source)
+                .await
+                .unwrap();
+            assert_eq!(source_count, 1);
+            let session_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tower_sessions")
+                .fetch_one(&source)
+                .await
+                .unwrap();
+            assert_eq!(session_count, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn cutover_reruns_safely_after_committed_account_writes_and_blocked_knocks() {
+        let source = source_pool().await;
+        insert_source_knock(&source, "resume001", "resume-node", "unknown", None).await;
+        let target = haruspex_pool().await;
+        let error = run_account_cutover(&source, &target).await.unwrap_err();
+        assert!(matches!(error, GrimoireError::KnockCutoverBlocked { .. }));
+
+        let identities = SqliteIdentityStore::new(target.clone());
+        let legacy_identity = haruspex_bridge::identity_id_for_existing_user("user-a");
+        assert!(identities
+            .get_identity(legacy_identity)
+            .await
+            .unwrap()
+            .is_some());
+
+        sqlx::query("UPDATE knock_requestz SET status = 'pending' WHERE id = 'resume001'")
+            .execute(&source)
+            .await
+            .unwrap();
+        let report = run_account_cutover(&source, &target).await.unwrap();
+        assert_eq!(report.identities.already_existed, 1);
+        assert_eq!(report.knocks.inserted, 1);
+    }
+
+    #[tokio::test]
+    async fn knock_import_reruns_only_accept_exact_live_unjournaled_rows() {
+        let source = source_pool().await;
+        insert_source_knock(&source, "retry0001", "retry-node", "pending", None).await;
+        let target = haruspex_pool().await;
+        let first = run_account_cutover(&source, &target).await.unwrap();
+        let second = run_account_cutover(&source, &target).await.unwrap();
+        assert_eq!(first.knocks.inserted, 1);
+        assert_eq!(second.knocks.already_existed, 1);
+
+        let knock_id = knock_id_for_existing_knock("retry0001").to_string();
+        sqlx::query("UPDATE knockz SET message = 'changed' WHERE id = ?1")
+            .bind(&knock_id)
+            .execute(&target)
+            .await
+            .unwrap();
+        let error = run_account_cutover(&source, &target).await.unwrap_err();
+        assert!(matches!(error, GrimoireError::KnockCutoverBlocked { .. }));
+    }
+
+    #[tokio::test]
+    async fn knock_id_scope_node_journal_and_tombstone_collisions_block() {
+        let expected_scope = serde_json::to_string(&KnockScope::Account {
+            requested_username: Some("legacy-name".to_string()),
+        })
+        .unwrap();
+        let expected_id = knock_id_for_existing_knock("legacy01").to_string();
+
+        for conflict in ["id", "scope", "node", "journal", "tombstone"] {
+            let source = source_pool().await;
+            insert_source_knock(&source, "legacy01", "legacy-node", "pending", None).await;
+            let target = haruspex_pool().await;
+            match conflict {
+                "id" => {
+                    insert_target_knock(
+                        &target,
+                        &expected_id,
+                        "legacy-node",
+                        &expected_scope,
+                        "different message",
+                        10,
+                        None,
+                    )
+                    .await;
+                }
+                "scope" => {
+                    insert_target_knock(
+                        &target,
+                        &expected_id,
+                        "legacy-node",
+                        r#"{"kind":"browse"}"#,
+                        "legacy message",
+                        10,
+                        None,
+                    )
+                    .await;
+                }
+                "node" => {
+                    insert_target_knock(
+                        &target,
+                        &Uuid::new_v4().to_string(),
+                        "legacy-node",
+                        &expected_scope,
+                        "other request",
+                        10,
+                        None,
+                    )
+                    .await;
+                }
+                "journal" => {
+                    sqlx::query(
+                        "INSERT INTO knock_decision_journalz (knock_id, state) \
+                         VALUES (?1, 'finalized')",
+                    )
+                    .bind(&expected_id)
+                    .execute(&target)
+                    .await
+                    .unwrap();
+                }
+                "tombstone" => {
+                    insert_target_knock(
+                        &target,
+                        &expected_id,
+                        "legacy-node",
+                        &expected_scope,
+                        "legacy message",
+                        10,
+                        Some(99),
+                    )
+                    .await;
+                }
+                _ => unreachable!(),
+            }
+
+            let error = run_account_cutover(&source, &target).await.unwrap_err();
+            assert!(
+                matches!(error, GrimoireError::KnockCutoverBlocked { .. }),
+                "{conflict}: {error}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn interrupted_knock_batch_rolls_back_every_imported_row() {
+        let source = source_pool().await;
+        insert_source_knock(&source, "batch001", "first-node", "pending", None).await;
+        insert_source_knock(&source, "batch002", "conflict-node", "pending", None).await;
+        let target = haruspex_pool().await;
+        let conflict_scope = serde_json::to_string(&KnockScope::Account {
+            requested_username: Some("legacy-name".to_string()),
+        })
+        .unwrap();
+        insert_target_knock(
+            &target,
+            &Uuid::new_v4().to_string(),
+            "conflict-node",
+            &conflict_scope,
+            "pre-existing",
+            1,
+            None,
+        )
+        .await;
+
+        let error = run_account_cutover(&source, &target).await.unwrap_err();
+        assert!(matches!(error, GrimoireError::KnockCutoverBlocked { .. }));
+        let first_imported: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM knockz WHERE id = ?1)")
+                .bind(knock_id_for_existing_knock("batch001").to_string())
+                .fetch_one(&target)
+                .await
+                .unwrap();
+        assert!(!first_imported);
+        let target_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM knockz")
+            .fetch_one(&target)
+            .await
+            .unwrap();
+        assert_eq!(target_rows, 1);
     }
 
     #[test]
@@ -1698,5 +2116,71 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(favorites_kept, 2);
+    }
+
+    #[tokio::test]
+    async fn blocked_knock_cutover_keeps_legacy_tables_before_migration_102() {
+        let (_dir, source) = grimoire_at_migration_101().await;
+        sqlx::query(
+            "INSERT INTO knock_requestz (id, node_id, username, message, status, created_at) \
+             VALUES ('blocked01', 'blocked-node', 'legacy-name', 'message', 'unknown', 10)",
+        )
+        .execute(&source)
+        .await
+        .unwrap();
+        let target = haruspex_pool().await;
+
+        let error = crate::database::run_schema_migrations_with_test_target(&source, &target)
+            .await
+            .unwrap_err();
+        assert!(matches!(error, GrimoireError::KnockCutoverBlocked { .. }));
+        let applied_version: i64 =
+            sqlx::query_scalar("SELECT MAX(version) FROM _sqlx_migrations WHERE success = 1")
+                .fetch_one(&source)
+                .await
+                .unwrap();
+        assert_eq!(applied_version, 101);
+        let source_table_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'knock_requestz')",
+        )
+        .fetch_one(&source)
+        .await
+        .unwrap();
+        assert!(source_table_exists);
+        let target_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM knockz")
+            .fetch_one(&target)
+            .await
+            .unwrap();
+        assert_eq!(target_rows, 0);
+    }
+
+    #[tokio::test]
+    async fn empty_account_runner_cuts_over_knocks_before_dropping_source_tables() {
+        let (_dir, source) = grimoire_at_migration_101().await;
+        insert_source_knock(&source, "runner001", "runner-node", "pending", None).await;
+        let target = haruspex_pool().await;
+
+        crate::database::run_schema_migrations_with_test_target(&source, &target)
+            .await
+            .unwrap();
+        let source_table_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'knock_requestz')",
+        )
+        .fetch_one(&source)
+        .await
+        .unwrap();
+        assert!(!source_table_exists);
+        let imported: bool =
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM knockz WHERE id = ?1)")
+                .bind(knock_id_for_existing_knock("runner001").to_string())
+                .fetch_one(&target)
+                .await
+                .unwrap();
+        assert!(imported);
+        let journal_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM knock_decision_journalz")
+            .fetch_one(&target)
+            .await
+            .unwrap();
+        assert_eq!(journal_rows, 0);
     }
 }

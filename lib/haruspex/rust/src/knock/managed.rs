@@ -80,6 +80,9 @@ impl KnockManagementError {
             Self::DeletedPeer { .. } => "knock_from_deleted_peer",
             Self::Account(error) => error.error_type(),
             Self::Device(error) => error.error_type(),
+            Self::Store(crate::error::StoreError::KnockDecisionUnavailable) => {
+                "knock_decision_unavailable"
+            }
             Self::Store(_) => "knock_store_failed",
         }
     }
@@ -93,6 +96,9 @@ impl KnockManagementError {
             Self::DeletedPeer { .. } => "error-knock-deleted-peer",
             Self::Account(error) => error.message_key(),
             Self::Device(error) => error.message_key(),
+            Self::Store(crate::error::StoreError::KnockDecisionUnavailable) => {
+                "error-knock-decision-unavailable"
+            }
             Self::Store(_) => "error-knock-store-failed",
         }
     }

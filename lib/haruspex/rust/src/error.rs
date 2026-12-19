@@ -8,6 +8,10 @@ pub enum StoreError {
     NotFound,
     #[error("conflict: {0}")]
     Conflict(String),
+    #[error("knock decision is held or unavailable")]
+    KnockDecisionUnavailable,
+    #[error("deleted knock ids cannot be reused")]
+    DeletedKnockId,
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
     #[error("serialization error: {0}")]

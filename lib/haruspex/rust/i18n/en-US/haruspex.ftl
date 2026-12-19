@@ -96,6 +96,7 @@ error-knock-username-required = a username is required
 error-knock-not-found = that access request was not found
 error-knock-already-processed = that access request was already decided
 error-knock-deleted-peer = this device belongs to a deleted account. restore the account or device first
+error-knock-decision-unavailable = this access request may still be in progress or require review
 error-knock-store-failed = something went wrong while saving the access request
 error-passkey-invalid-nonce = that sign-in attempt expired. start again
 error-passkey-authentication-failed = passkey authentication failed
