@@ -38,3 +38,21 @@ export type {
   RelayedRequest,
   RelayedOutcome,
 } from "./model.js";
+export {
+  MAX_ACCEPT_RULES,
+  defaultAcceptRules,
+  evaluateAccept,
+} from "./accept.js";
+export type {
+  AcceptAction,
+  AcceptCondition,
+  AcceptEvaluation,
+  AcceptEvaluationError,
+  AcceptEvaluationErrorCode,
+  AcceptEvaluationResult,
+  AcceptFacts,
+  AcceptRule,
+  FriendStatus,
+} from "./accept.js";
+export { calculateFriendRequestDeadline, DeadlineError } from "./deadline.js";
+export type { DeadlineErrorCode, FriendRequestDeadlineInput } from "./deadline.js";
