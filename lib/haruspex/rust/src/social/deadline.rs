@@ -9,6 +9,8 @@ const MILLIS_PER_DAY: i64 = 86_400_000;
 pub enum DeadlineError {
     #[error("ttl_days must be an integer from 1 through 60")]
     InvalidTtlDays { ttl_days: i64 },
+    #[error("retention_days must be an integer from 1 through 60")]
+    InvalidRetentionDays { retention_days: i64 },
     #[error("friend-request deadline exceeds the JavaScript safe-integer range")]
     Overflow,
 }
@@ -52,9 +54,25 @@ pub fn calculate_friend_request_deadline(
     Ok(existing_deadline.map_or(candidate, |existing| candidate.min(existing)))
 }
 
+/// retains a friend-request outcome beyond both resolution and request expiry.
+pub fn calculate_friend_outcome_deadline(
+    now: UnixMillis,
+    request_deadline: Option<UnixMillis>,
+    retention_days: i64,
+) -> Result<UnixMillis, DeadlineError> {
+    if !(1..=60).contains(&retention_days) {
+        return Err(DeadlineError::InvalidRetentionDays { retention_days });
+    }
+
+    let start = request_deadline.map_or(now, |deadline| deadline.max(now));
+    checked_add_safe_millis(start, retention_days * MILLIS_PER_DAY)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{calculate_friend_request_deadline, DeadlineError};
+    use super::{
+        calculate_friend_outcome_deadline, calculate_friend_request_deadline, DeadlineError,
+    };
     use crate::social::{UnixMillis, MAX_UNIX_MILLIS};
 
     const DAY: i64 = 86_400_000;
@@ -184,5 +202,39 @@ mod tests {
                 Err(DeadlineError::InvalidTtlDays { ttl_days })
             );
         }
+    }
+
+    #[test]
+    fn outcome_retention_starts_at_the_later_deadline_or_resolution() {
+        assert_eq!(
+            calculate_friend_outcome_deadline(millis(100), Some(millis(200)), 1).unwrap(),
+            millis(200 + DAY)
+        );
+        assert_eq!(
+            calculate_friend_outcome_deadline(millis(200), Some(millis(100)), 60).unwrap(),
+            millis(200 + DAY * 60)
+        );
+        assert_eq!(
+            calculate_friend_outcome_deadline(millis(100), None, 1).unwrap(),
+            millis(100 + DAY)
+        );
+    }
+
+    #[test]
+    fn outcome_retention_rejects_invalid_periods_and_overflow() {
+        assert_eq!(
+            calculate_friend_outcome_deadline(millis(MAX_UNIX_MILLIS - DAY), None, 1).unwrap(),
+            millis(MAX_UNIX_MILLIS)
+        );
+        for retention_days in [0, 61] {
+            assert_eq!(
+                calculate_friend_outcome_deadline(millis(0), None, retention_days),
+                Err(DeadlineError::InvalidRetentionDays { retention_days })
+            );
+        }
+        assert_eq!(
+            calculate_friend_outcome_deadline(millis(0), Some(millis(MAX_UNIX_MILLIS)), 1),
+            Err(DeadlineError::Overflow)
+        );
     }
 }

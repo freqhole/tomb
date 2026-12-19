@@ -54,5 +54,92 @@ export type {
   AcceptRule,
   FriendStatus,
 } from "./accept.js";
-export { calculateFriendRequestDeadline, DeadlineError } from "./deadline.js";
-export type { DeadlineErrorCode, FriendRequestDeadlineInput } from "./deadline.js";
+export {
+  calculateFriendOutcomeDeadline,
+  calculateFriendRequestDeadline,
+  DeadlineError,
+} from "./deadline.js";
+export type {
+  DeadlineErrorCode,
+  FriendOutcomeDeadlineInput,
+  FriendRequestDeadlineInput,
+} from "./deadline.js";
+export {
+  DecisionClaimSchema,
+  DecisionIdsSchema,
+  FriendRequestOutcomeEventSchema,
+  IncomingFriendRequestSchema,
+  IntroductionSchema,
+  RateWindowSchema,
+  RequestSourceSchema,
+  SocialRecordKindSchema,
+  decisionClaimToWire,
+  decisionIdsToWire,
+  friendRequestOutcomeEventToWire,
+  incomingFriendRequestToWire,
+  socialRecordKindToWire,
+} from "./decision.js";
+export type {
+  DecisionClaim,
+  DecisionIds,
+  FriendRequestOutcomeEvent,
+  IncomingFriendRequest,
+  Introduction,
+  RateWindow,
+  RequestSource,
+  SocialRecordKind,
+} from "./decision.js";
+export {
+  ProfileAudienceFactsSchema,
+  ProfileAudienceSchema,
+  ProfileDisclosureRuleSchema,
+  ProfileFieldSchema,
+  ProfilePolicySchema,
+  defaultProfilePolicy,
+  evaluateProfileDisclosure,
+} from "./profile.js";
+export type {
+  ProfileAudience,
+  ProfileAudienceFacts,
+  ProfileDisclosure,
+  ProfileDisclosureError,
+  ProfileDisclosureResult,
+  ProfileDisclosureRule,
+  ProfileField,
+  ProfilePolicy,
+} from "./profile.js";
+export { recordFriendRequestAttempt, RequestRateError } from "./rate.js";
+export type { RequestRateDecision } from "./rate.js";
+export {
+  defaultPolicyBounds,
+  defaultSocialPolicy,
+  effectivePolicy,
+  validateSocialPolicy,
+} from "./policy.js";
+export type {
+  AbuseLimits,
+  AcceptConditionKind,
+  AcceptSettings,
+  BlockedHandling,
+  EffectiveSocialPolicy,
+  GroupIdBounds,
+  JsonValue,
+  KindBounds,
+  KnockSettings,
+  NamespaceBounds,
+  PolicyBounds,
+  PolicyResult,
+  PolicyTrace,
+  PolicyTraceEntry,
+  PolicyValidationError,
+  RelayKindOverride,
+  RelayKindRule,
+  RelayNamespaceRule,
+  RelayScope,
+  RelayScopeBounds,
+  RelaySettings,
+  RequestMode,
+  ShareAudience,
+  SocialPolicy,
+  TombstonePolicy,
+} from "./policy.js";

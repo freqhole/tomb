@@ -8,6 +8,9 @@ use crate::error::StoreError;
 /// peer profile crud. `upsert_profile` is a coalesce-based partial upsert -
 /// passing `None` for a field leaves the existing value alone, so partial
 /// profile updates never require a read-modify-write round trip.
+/// `ext` merges by namespace: omitted namespaces are preserved and supplied
+/// namespaces replace their previous values in full, including JSON null.
+/// `None` and an empty extension bag leave existing namespaces unchanged.
 ///
 /// to explicitly clear an optional field back to `NULL` (rather than leave
 /// it unchanged), use the dedicated `clear_*` methods below.

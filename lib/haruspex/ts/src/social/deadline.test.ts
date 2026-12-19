@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  calculateFriendOutcomeDeadline,
   calculateFriendRequestDeadline,
   DeadlineError,
 } from "./deadline.js";
@@ -26,6 +27,28 @@ describe("friend-request deadline calculation", () => {
       ttlDays: 1,
     })).toBe(DAY);
     expect(calculateFriendRequestDeadline({ now: 100, ttlDays: 1 })).toBe(100 + DAY);
+  });
+
+  describe("friend-outcome deadline calculation", () => {
+    it("starts retention at the later of request expiry and resolution", () => {
+      expect(calculateFriendOutcomeDeadline({ now: 100, requestDeadline: 200, retentionDays: 1 }))
+        .toBe(200 + DAY);
+      expect(calculateFriendOutcomeDeadline({ now: 200, requestDeadline: 100, retentionDays: 60 }))
+        .toBe(200 + DAY * 60);
+      expect(calculateFriendOutcomeDeadline({ now: 100, retentionDays: 1 })).toBe(100 + DAY);
+    });
+
+    it("rejects invalid input and unsafe expiry", () => {
+      expect(calculateFriendOutcomeDeadline({ now: MAX - DAY, retentionDays: 1 })).toBe(MAX);
+      for (const retentionDays of [0, 61, 1.5, Number.NaN]) {
+        expect(() => calculateFriendOutcomeDeadline({ now: 0, retentionDays }))
+          .toThrowError(expect.objectContaining({ code: "invalid_retention_days" }));
+      }
+      expect(() => calculateFriendOutcomeDeadline({ now: 0, requestDeadline: MAX, retentionDays: 1 }))
+        .toThrowError(expect.objectContaining({ code: "overflow" }));
+      expect(() => calculateFriendOutcomeDeadline({ now: 0, requestDeadline: -1, retentionDays: 1 }))
+        .toThrowError(expect.objectContaining({ code: "invalid_unix_millis" }));
+    });
   });
 
   it("preserves the earliest carried or persisted expiry, including equality", () => {

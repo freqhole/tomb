@@ -7,6 +7,8 @@ pub use store::PeerDirectory;
 
 use serde::{Deserialize, Serialize};
 
+use crate::record::Ext;
+
 pub(crate) fn accent_to_hex(color: i64) -> String {
     if color < 0 {
         format!("#-{:06x}", color.unsigned_abs())
@@ -55,6 +57,9 @@ pub struct PeerProfile {
     /// canonical rgb integer; `0` is the no-accent sentinel and is also black.
     #[serde(default, with = "accent_color_serde")]
     pub accent_color: Option<i64>,
+    /// opaque app-owned namespaces; omitted for profiles without extensions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<Ext>,
     pub is_self: bool,
     pub is_hub: bool,
     pub first_seen: i64,
@@ -82,8 +87,10 @@ mod tests {
         });
         let mut profile: PeerProfile = serde_json::from_value(value.clone()).unwrap();
         assert_eq!(profile.accent_color, Some(0xabc));
+        assert_eq!(profile.ext, None);
         let serialized = serde_json::to_value(&profile).unwrap();
         assert_eq!(serialized["accent_color"], "#000abc");
+        assert!(serialized.get("ext").is_none());
         assert_eq!(
             serde_json::from_value::<PeerProfile>(serialized).unwrap(),
             profile

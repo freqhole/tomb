@@ -6,6 +6,7 @@ export type DeadlineErrorCode =
   | "invalid_input"
   | "invalid_unix_millis"
   | "invalid_ttl_days"
+  | "invalid_retention_days"
   | "overflow";
 
 export class DeadlineError extends Error {
@@ -19,6 +20,8 @@ export class DeadlineError extends Error {
         ? `friend-request deadline ${operation} exceeds the JavaScript safe-integer range`
         : code === "invalid_ttl_days"
           ? "ttlDays must be an integer from 1 through 60"
+          : code === "invalid_retention_days"
+            ? "retentionDays must be an integer from 1 through 60"
           : code === "invalid_input"
             ? "input must be an object"
           : `${field} must be a nonnegative safe integer`,
@@ -33,6 +36,12 @@ export interface FriendRequestDeadlineInput {
   carriedExpiresAt?: number | null;
   existingDeadline?: number | null;
   ttlDays: number;
+}
+
+export interface FriendOutcomeDeadlineInput {
+  now: number;
+  requestDeadline?: number | null;
+  retentionDays: number;
 }
 
 function validateUnixMillis(value: unknown, field: string): asserts value is number {
@@ -107,4 +116,20 @@ export function calculateFriendRequestDeadline(
     candidate = Math.min(candidate, existingDeadline);
   }
   return UnixMillisSchema.parse(candidate);
+}
+
+/** retains a friend-request outcome beyond both resolution and request expiry. */
+export function calculateFriendOutcomeDeadline(input: FriendOutcomeDeadlineInput): UnixMillis {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new DeadlineError("invalid_input", "input");
+  }
+  validateUnixMillis(input.now, "now");
+  if (input.requestDeadline !== undefined && input.requestDeadline !== null) {
+    validateUnixMillis(input.requestDeadline, "requestDeadline");
+  }
+  if (!Number.isSafeInteger(input.retentionDays) || input.retentionDays < 1 || input.retentionDays > 60) {
+    throw new DeadlineError("invalid_retention_days", "retentionDays");
+  }
+  const start = Math.max(input.now, input.requestDeadline ?? input.now);
+  return UnixMillisSchema.parse(checkedAddSafeMillis(start, input.retentionDays * MILLIS_PER_DAY));
 }
