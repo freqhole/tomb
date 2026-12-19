@@ -1,9 +1,9 @@
-// solid-js integration module: headless auth-form/reauth-flow/auth-status/
-// knock-inbox state primitives (behavior + accessibility-relevant state
-// only, zero markup or styling opinions - consumers render their own
-// components around these), and the AddPeerFlow FSM lives in ./flows for
-// a rendered shell to be built over later. solid-js is an optional peer
-// dep - keep this the only subpath that imports it.
+// optional SolidJS state and presentation; transports stay in consuming apps.
+export { createAddPeer } from "./add-peer.js";
+export { createHubSelection, type HubSelection } from "./hub-selection.js";
+export { createHubAccount, type HubAccountState } from "./hub-account.js";
+export { createUserAdmin, type UserAdminClient } from "./user-admin.js";
+export { createBusyActions, type BusyActions, type BusyActionsOptions } from "./busy-actions.js";
 
 export {
   createAuthForm,
@@ -14,12 +14,33 @@ export {
 } from "./auth-form.js";
 export {
   createReauthFlow,
+  type AuthenticationAttempt,
   type ReauthFlowDeps,
   type ReauthFlowState,
 } from "./reauth-flow.js";
 export { createAuthStatus, type AuthStatusStore } from "./auth-status.js";
 export {
+  createProfile,
+  createAddPasskey,
+  type AddPasskeyMode,
+  type AddPasskeyDeps,
+  type InviteCodeSummary,
+  type PasskeySummary,
+  type ProfileClient,
+  type ProfileData,
+  type ProfileHooks,
+  type ProfileResult,
+  type WhoAmI,
+} from "./profile.js";
+export {
+  createUserAutocomplete,
+  type UserAutocompleteOptions,
+  type UserAutocompleteUser,
+  type UserSelection,
+} from "./user-autocomplete.js";
+export {
   createKnockInbox,
+  adminRemotesOf,
   type KnockAcceptDecision,
   type KnockRowError,
   type KnockInboxDeps,

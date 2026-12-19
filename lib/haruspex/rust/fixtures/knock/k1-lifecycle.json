@@ -1,0 +1,80 @@
+{
+  "retry_after_seconds": 86400,
+  "events": [
+    {
+      "name": "stable id retry",
+      "knock_id": "00000000-0000-4000-8000-000000000001",
+      "node_id": "node-a",
+      "scope": {"kind": "resource", "resource_id": "canvas-1", "requested_role": "member"},
+      "submit_at": "2026-12-18T19:41:46Z",
+      "result": "same_record"
+    },
+    {
+      "name": "different id conflicts with pending scope",
+      "knock_id": "00000000-0000-4000-8000-000000000002",
+      "node_id": "node-a",
+      "scope": {"kind": "resource", "resource_id": "canvas-1", "requested_role": "member"},
+      "submit_at": "2026-12-18T19:42:46Z",
+      "result": "conflict"
+    },
+    {
+      "name": "denied retry too early",
+      "knock_id": "00000000-0000-4000-8000-000000000003",
+      "node_id": "node-b",
+      "scope": {"kind": "resource", "resource_id": "canvas-2", "requested_role": "viewer"},
+      "denied_at": "2026-12-18T19:41:46Z",
+      "submit_at": "2026-12-19T19:41:45Z",
+      "result": "retry_too_early"
+    },
+    {
+      "name": "denied retry eligible",
+      "knock_id": "00000000-0000-4000-8000-000000000004",
+      "node_id": "node-b",
+      "scope": {"kind": "resource", "resource_id": "canvas-2", "requested_role": "viewer"},
+      "denied_at": "2026-12-18T19:41:46Z",
+      "submit_at": "2026-12-19T19:41:46Z",
+      "result": "new_pending"
+    },
+    {
+      "name": "pending never expires",
+      "knock_id": "00000000-0000-4000-8000-000000000005",
+      "node_id": "node-c",
+      "scope": {"kind": "browse"},
+      "submit_at": "2026-12-18T19:41:46Z",
+      "later_at": "2027-12-18T19:41:46Z",
+      "result": "still_pending"
+    },
+    {
+      "name": "first responder wins",
+      "knock_id": "00000000-0000-4000-8000-000000000006",
+      "node_id": "node-d",
+      "scope": {"kind": "account", "requested_username": "alice"},
+      "result": "exactly_one_claim"
+    },
+    {
+      "name": "failed effect retains uncertainty",
+      "knock_id": "00000000-0000-4000-8000-000000000007",
+      "node_id": "node-e",
+      "scope": {"kind": "account", "requested_username": "bob"},
+      "effect": "fails",
+      "result": "may_have_started_retained"
+    },
+    {
+      "name": "chosen role is audited",
+      "knock_id": "00000000-0000-4000-8000-000000000008",
+      "node_id": "node-f",
+      "scope": {"kind": "resource", "resource_id": "canvas-3", "requested_role": "member"},
+      "granted_role": "admin",
+      "result": "decision_history_granted_role"
+    },
+    {
+      "name": "decline privacy",
+      "knock_id": "00000000-0000-4000-8000-000000000009",
+      "node_id": "node-g",
+      "scope": {"kind": "browse"},
+      "actor": "admin",
+      "reason": "not included",
+      "result": "declined_with_no_public_reason"
+    }
+  ]
+}

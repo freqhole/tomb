@@ -3,6 +3,15 @@ import { describe, expect, it, vi } from "vitest";
 import { createAuthForm } from "./auth-form.js";
 
 describe("createAuthForm", () => {
+  it.each(["", "   "])("omits an empty optional invite (%j) for open signup", async (code) => {
+    const onSubmit = vi.fn();
+    const form = createAuthForm({ initialMode: "register", requireInvite: false, onSubmit });
+    form.setUsername("alice"); form.setInviteCode(code);
+    expect(form.isSubmitDisabled()).toBe(false);
+    await form.handleSubmit();
+    expect(onSubmit).toHaveBeenCalledWith({ username: "alice", inviteCode: undefined, mode: "register" });
+  });
+
   it("defaults to login mode", () => {
     createRoot((dispose) => {
       const form = createAuthForm();
@@ -15,6 +24,22 @@ describe("createAuthForm", () => {
     createRoot((dispose) => {
       const form = createAuthForm({ initialMode: "register" });
       expect(form.mode()).toBe("register");
+      dispose();
+    });
+  });
+
+  it("uses the initial username for submission while allowing edits", async () => {
+    await createRoot(async (dispose) => {
+      const onSubmit = vi.fn();
+      const form = createAuthForm({ initialUsername: "viz", onSubmit });
+      expect(form.isSubmitDisabled()).toBe(false);
+      form.setUsername("alice");
+      await form.handleSubmit();
+      expect(onSubmit).toHaveBeenCalledWith({
+        username: "alice",
+        inviteCode: undefined,
+        mode: "login",
+      });
       dispose();
     });
   });

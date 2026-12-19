@@ -16,16 +16,25 @@ mod evaluator_fixture;
 mod fake_challenge_store;
 mod knock_pair;
 
+#[cfg(test)]
+pub(crate) mod conformance;
+#[cfg(test)]
+mod memory_friend_store;
+
 pub use evaluator_fixture::{evaluator_fixture, EvaluatorFixture};
 pub use fake_challenge_store::{fake_challenge_store, FakeChallengeStore};
 pub use knock_pair::{knock_pair, KnockExchangeError, KnockPair, KnockPeer};
 
 use sqlx::SqlitePool;
 
-use crate::sqlite::{
-    SqliteCredentialStore, SqliteFriendStore, SqliteGrantStore, SqliteGroupStore,
-    SqliteIdentityStore, SqliteInviteStore, SqliteKnockStore, SqlitePeerDirectory,
-};
+use crate::acl::sqlite::SqliteGrantStore;
+use crate::credential::sqlite::SqliteCredentialStore;
+use crate::friend::sqlite::SqliteFriendStore;
+use crate::group::sqlite::SqliteGroupStore;
+use crate::identity::sqlite::SqliteIdentityStore;
+use crate::invite::sqlite::SqliteInviteStore;
+use crate::knock::sqlite::SqliteKnockStore;
+use crate::profile::sqlite::SqlitePeerDirectory;
 
 /// an in-memory sqlite pool with haruspex's full migration set applied -
 /// the base every constructor in this module builds on. each call opens a
@@ -108,9 +117,12 @@ mod tests {
 
         // exercised together against the SAME db - this is the whole point
         // of taking `&SqlitePool` rather than opening a fresh pool per call.
+        use crate::acl::GrantStore;
+        use crate::acl::Role;
+        use crate::acl::{Resource, RoleGrant, Subject};
+        use crate::group::GroupStore;
         use crate::identity::Identity;
-        use crate::stores::grant_store::{Resource, RoleGrant, Subject};
-        use crate::stores::{GrantStore, GroupStore, IdentityStore, Role};
+        use crate::identity::IdentityStore;
         use uuid::Uuid;
 
         let identity = Identity {

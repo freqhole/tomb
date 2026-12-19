@@ -1,0 +1,135 @@
+[
+  {
+    "name": "first match wins even when bounds remove every field",
+    "policy": {"disclosure": [{"audience": "friend", "fields": ["bio"]}, {"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": ["friend"], "groups": []},
+    "allowed": ["name"],
+    "expected": {"fields": [], "matched_rule_index": 0}
+  },
+  {
+    "name": "intersection preserves rule field order and removes duplicates",
+    "policy": {"disclosure": [{"audience": "requester", "fields": ["bio", "name", "bio", "avatar"]}]},
+    "facts": {"audiences": ["requester"], "groups": []},
+    "allowed": ["name", "bio"],
+    "expected": {"fields": ["bio", "name"], "matched_rule_index": 0}
+  },
+  {
+    "name": "group ids preserve whitespace unicode and case",
+    "policy": {"disclosure": [{"audience": "group:雪 ", "fields": ["accent"]}, {"audience": "group:*", "fields": ["name"]}]},
+    "facts": {"audiences": [], "groups": ["雪 "]},
+    "allowed": ["name", "accent"],
+    "expected": {"fields": ["accent"], "matched_rule_index": 0}
+  },
+  {
+    "name": "group membership does not imply friend or requester",
+    "policy": {"disclosure": [{"audience": "friend", "fields": ["bio"]}, {"audience": "requester", "fields": ["avatar"]}, {"audience": "group:*", "fields": ["name"]}]},
+    "facts": {"audiences": [], "groups": ["friends"]},
+    "allowed": ["name", "bio", "avatar"],
+    "expected": {"fields": ["name"], "matched_rule_index": 2}
+  },
+  {
+    "name": "group ids are not normalized",
+    "policy": {"disclosure": [{"audience": "group:Friends", "fields": ["name"]}]},
+    "facts": {"audiences": [], "groups": ["friends"]},
+    "allowed": ["name"],
+    "expected": {"fields": [], "matched_rule_index": null}
+  },
+  {
+    "name": "multiple exact audience facts retain rule order",
+    "policy": {"disclosure": [{"audience": "relay", "fields": []}, {"audience": "friend", "fields": ["name"]}]},
+    "facts": {"audiences": ["friend", "relay"], "groups": []},
+    "allowed": ["name"],
+    "expected": {"fields": [], "matched_rule_index": 0}
+  },
+  {
+    "name": "everyone matches a complete empty context",
+    "policy": {"disclosure": [{"audience": "group:*", "fields": ["bio"]}, {"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": [], "groups": []},
+    "allowed": ["name", "bio"],
+    "expected": {"fields": ["name"], "matched_rule_index": 1}
+  },
+  {
+    "name": "omitted policy does not select defaults",
+    "policy": null,
+    "facts": {"audiences": ["friend"], "groups": []},
+    "allowed": ["name"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "missing facts fail closed even for everyone",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}]},
+    "facts": null,
+    "allowed": ["name"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "missing group authorization data fails closed",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": ["friend"]},
+    "allowed": ["name"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "missing app bounds fail closed",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": ["friend"], "groups": []},
+    "allowed": null,
+    "expected": {"error": true}
+  },
+  {
+    "name": "empty app bounds remove all fields",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": ["friend"], "groups": []},
+    "allowed": [],
+    "expected": {"fields": [], "matched_rule_index": 0}
+  },
+  {
+    "name": "unknown later rule invalidates policy before evaluation",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}, {"audience": "future", "fields": ["bio"]}]},
+    "facts": {"audiences": ["friend"], "groups": []},
+    "allowed": ["name"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "unknown fields cannot authorize",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["email"]}]},
+    "facts": {"audiences": [], "groups": []},
+    "allowed": ["name"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "unknown bounds fail closed",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": [], "groups": []},
+    "allowed": ["name", "email"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "unknown audience facts fail closed",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": ["future"], "groups": []},
+    "allowed": ["name"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "wildcard audience is not a caller membership fact",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": ["group:*"], "groups": []},
+    "allowed": ["name"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "empty group ids are invalid",
+    "policy": {"disclosure": [{"audience": "everyone", "fields": ["name"]}]},
+    "facts": {"audiences": [], "groups": [""]},
+    "allowed": ["name"],
+    "expected": {"error": true}
+  },
+  {
+    "name": "empty disclosure authorizes nothing",
+    "policy": {"disclosure": []},
+    "facts": {"audiences": ["requester"], "groups": []},
+    "allowed": ["name"],
+    "expected": {"fields": [], "matched_rule_index": null}
+  }
+]

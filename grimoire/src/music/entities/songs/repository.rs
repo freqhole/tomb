@@ -155,9 +155,7 @@ pub async fn list_songs(limit: Option<u32>, offset: Option<u32>) -> GrimoireResp
         }
     };
 
-    if let Err(e) =
-        crate::music::crud::enrich_song_usernames(&pool, songs.iter_mut().collect()).await
-    {
+    if let Err(e) = crate::music::crud::enrich_song_usernames(songs.iter_mut().collect()).await {
         return GrimoireResponse::failure(
             "Failed to resolve usernames",
             vec![ErrorDetail::from(e)],
@@ -218,11 +216,9 @@ pub async fn get_song(id: &str) -> GrimoireResponse<Song> {
 
     match song_opt {
         Some(mut song) => {
-            if let Err(e) = crate::music::crud::enrich_song_usernames(
-                &pool,
-                std::iter::once(&mut song).collect(),
-            )
-            .await
+            if let Err(e) =
+                crate::music::crud::enrich_song_usernames(std::iter::once(&mut song).collect())
+                    .await
             {
                 return GrimoireResponse::failure(
                     "Failed to resolve usernames",

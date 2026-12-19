@@ -6,6 +6,12 @@ import type { DocSharePayload, EntitySharePayload, NodeSharePayload } from "./co
 const NODE_ID = "ab".repeat(32);
 const OTHER_NODE_ID = "cd".repeat(32);
 
+it("rejects unknown share payload kinds", () => {
+  expect(() => encodeShareToken({ kind: "future" } as never)).toThrow(
+    /^unreachable/,
+  );
+});
+
 describe("encodeShareToken / decodeShareToken (current wire)", () => {
   it("round-trips a node payload", () => {
     const payload: NodeSharePayload = { kind: "node", nodeId: NODE_ID, title: "my node" };

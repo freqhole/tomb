@@ -1,0 +1,7 @@
+{
+  "description": "non-object input is rejected",
+  "input": "not an object",
+  "expect": {
+    "kind": "error"
+  }
+}

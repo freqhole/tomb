@@ -6,8 +6,8 @@
 //! # invite-code / account-link linkage
 //!
 //! resolving an invite code to a target user (or checking a username is
-//! free) happens BEFORE calling into the webauthn ceremony, using an
-//! app-level invite-code service - this crate's own `InviteStore` is a
+//! free) happens BEFORE calling into the webauthn ceremony, through
+//! `registration::prepare_registration` - this crate's own `InviteStore` is a
 //! separate concern from the ceremony itself. so `register_start` here
 //! takes an already-resolved `identity_id` (the identity the new passkey
 //! will belong to - freshly created by the caller for a brand-new
@@ -16,7 +16,8 @@
 //! along in the `ChallengeStore` row across the nonce round-trip so
 //! `register_finish`'s caller can act on them afterward (e.g. mark the
 //! invite code redeemed) - this module never validates or redeems a code
-//! itself.
+//! itself. `registration::completion` uses `verify_registration` to stage
+//! the verified result and activate it together with invite/device writes.
 //!
 //! # node linking
 //!
@@ -28,19 +29,18 @@
 use serde_json::Value as JsonValue;
 use thiserror::Error;
 use uuid::Uuid;
-use webauthn_rs::prelude::{
-    CreationChallengeResponse, DiscoverableAuthentication, Passkey, PasskeyAuthentication,
-    PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential,
-    RequestChallengeResponse,
-};
 
+use crate::challenge::ChallengeKind;
+use crate::challenge::ChallengeStore;
+use crate::challenge::SaveChallengeArgs;
+use crate::credential::Credential;
+use crate::credential::CredentialStore;
 use crate::error::StoreError;
 use crate::identity::DeviceNode;
-use crate::stores::{
-    ChallengeKind, ChallengeStore, Credential, CredentialStore, IdentityStore, SaveChallengeArgs,
-};
+use crate::identity::IdentityStore;
 
 use super::rp::PasskeyRp;
+use super::PasskeyBackend;
 
 #[derive(Debug, Error)]
 pub enum WebauthnError {
@@ -58,12 +58,12 @@ pub enum WebauthnError {
     AuthenticationFailed,
 }
 
-/// the outcome of a successful `register_finish` call - carries the
-/// account-link/invite-code fields through so the caller can act on them
-/// (see module docs).
+/// a verified credential plus registration context. `verify_registration`
+/// leaves it inactive; onboarding completion coordinates activation.
 #[derive(Debug)]
 pub struct RegisterFinishOutcome {
     pub credential: Credential,
+    pub username: String,
     pub is_account_link: bool,
     pub invite_code: Option<String>,
 }
@@ -101,16 +101,14 @@ impl<'a> WebauthnCeremony<'a> {
         PasskeyRp::new(self.rp_id.to_string(), self.rp_name.to_string())
     }
 
-    async fn stored_passkeys(&self, identity_id: Uuid) -> Result<Vec<Passkey>, WebauthnError> {
-        self.credentials
+    async fn stored_passkeys(&self, identity_id: Uuid) -> Result<Vec<JsonValue>, WebauthnError> {
+        Ok(self
+            .credentials
             .list_for_identity(identity_id)
             .await?
             .into_iter()
-            .map(|c| {
-                serde_json::from_value(c.credential_data)
-                    .map_err(|e| WebauthnError::Ceremony(format!("stored passkey is corrupt: {e}")))
-            })
-            .collect()
+            .map(|c| c.credential_data)
+            .collect())
     }
 
     /// start passkey registration. `args.identity_id` is the identity this
@@ -121,7 +119,17 @@ impl<'a> WebauthnCeremony<'a> {
         &self,
         origin: &str,
         args: RegisterStartArgs<'_>,
-    ) -> Result<(CreationChallengeResponse, String), WebauthnError> {
+    ) -> Result<(JsonValue, String), WebauthnError> {
+        self.register_start_with_backend(&self.rp(), origin, args)
+            .await
+    }
+
+    pub async fn register_start_with_backend(
+        &self,
+        backend: &dyn PasskeyBackend,
+        origin: &str,
+        args: RegisterStartArgs<'_>,
+    ) -> Result<(JsonValue, String), WebauthnError> {
         let RegisterStartArgs {
             identity_id,
             username,
@@ -132,22 +140,13 @@ impl<'a> WebauthnCeremony<'a> {
         } = args;
 
         let exclude_credentials = if is_account_link {
-            self.stored_passkeys(identity_id)
-                .await?
-                .iter()
-                .map(|p| p.cred_id().clone())
-                .collect()
+            self.stored_passkeys(identity_id).await?
         } else {
             vec![]
         };
 
-        let (ccr, reg_state) = self
-            .rp()
-            .start_registration(origin, identity_id, username, exclude_credentials)
-            .map_err(WebauthnError::Ceremony)?;
-
-        let challenge_json = serde_json::to_string(&reg_state)
-            .map_err(|e| WebauthnError::Ceremony(format!("failed to serialize challenge: {e}")))?;
+        let (ccr, challenge_json) =
+            backend.start_registration(origin, identity_id, username, &exclude_credentials)?;
 
         let nonce = self
             .challenges
@@ -177,6 +176,51 @@ impl<'a> WebauthnCeremony<'a> {
         node_id: Option<&str>,
         now: i64,
     ) -> Result<RegisterFinishOutcome, WebauthnError> {
+        self.register_finish_with_backend(&self.rp(), origin, nonce, credential, node_id, now)
+            .await
+    }
+
+    pub async fn register_finish_with_backend(
+        &self,
+        backend: &dyn PasskeyBackend,
+        origin: &str,
+        nonce: &str,
+        credential: JsonValue,
+        node_id: Option<&str>,
+        now: i64,
+    ) -> Result<RegisterFinishOutcome, WebauthnError> {
+        let mut outcome = self
+            .verify_registration_with_backend(backend, origin, nonce, credential, now)
+            .await?;
+        outcome.credential = self.credentials.add_credential(outcome.credential).await?;
+        if let Some(node_id) = node_id {
+            self.link_node(outcome.credential.identity_id, node_id, now)
+                .await?;
+        }
+        Ok(outcome)
+    }
+
+    /// consume and verify the challenge without activating a credential or
+    /// linking a device. onboarding completion owns those writes.
+    pub async fn verify_registration(
+        &self,
+        origin: &str,
+        nonce: &str,
+        credential: JsonValue,
+        now: i64,
+    ) -> Result<RegisterFinishOutcome, WebauthnError> {
+        self.verify_registration_with_backend(&self.rp(), origin, nonce, credential, now)
+            .await
+    }
+
+    pub async fn verify_registration_with_backend(
+        &self,
+        backend: &dyn PasskeyBackend,
+        origin: &str,
+        nonce: &str,
+        credential: JsonValue,
+        now: i64,
+    ) -> Result<RegisterFinishOutcome, WebauthnError> {
         let challenge = self
             .challenges
             .take(nonce, ChallengeKind::Registration, now)
@@ -187,42 +231,22 @@ impl<'a> WebauthnCeremony<'a> {
             .identity_id
             .ok_or_else(|| WebauthnError::Ceremony("challenge missing identity_id".to_string()))?;
 
-        let reg_state: PasskeyRegistration = serde_json::from_str(&challenge.challenge_json)
-            .map_err(|e| {
-                WebauthnError::Ceremony(format!("failed to deserialize challenge: {e}"))
-            })?;
+        let passkey = backend.finish_registration(origin, credential, &challenge.challenge_json)?;
 
-        let reg_credential: RegisterPublicKeyCredential = serde_json::from_value(credential)
-            .map_err(|e| WebauthnError::InvalidCredential(e.to_string()))?;
-
-        let passkey = self
-            .rp()
-            .finish_registration(origin, &reg_credential, &reg_state)
-            .map_err(WebauthnError::Ceremony)?;
-
-        let credential_data = serde_json::to_value(&passkey)
-            .map_err(|e| WebauthnError::Ceremony(format!("failed to serialize passkey: {e}")))?;
-
-        let saved = self
-            .credentials
-            .add_credential(Credential {
+        Ok(RegisterFinishOutcome {
+            credential: Credential {
                 id: String::new(),
                 identity_id,
-                credential_id: passkey.cred_id().to_vec(),
-                credential_data,
+                credential_id: passkey.credential_id,
+                credential_data: passkey.credential_data,
                 name: None,
                 created_at: now,
                 last_used_at: None,
                 deleted_at: None,
-            })
-            .await?;
-
-        if let Some(node_id) = node_id {
-            self.link_node(identity_id, node_id, now).await?;
-        }
-
-        Ok(RegisterFinishOutcome {
-            credential: saved,
+            },
+            username: challenge
+                .username
+                .ok_or_else(|| WebauthnError::Ceremony("challenge missing username".to_string()))?,
             is_account_link: challenge.is_account_link,
             invite_code: challenge.invite_code,
         })
@@ -239,7 +263,19 @@ impl<'a> WebauthnCeremony<'a> {
         identity: Option<(Uuid, &str)>,
         now: i64,
         challenge_ttl_secs: i64,
-    ) -> Result<(RequestChallengeResponse, String), WebauthnError> {
+    ) -> Result<(JsonValue, String), WebauthnError> {
+        self.login_start_with_backend(&self.rp(), origin, identity, now, challenge_ttl_secs)
+            .await
+    }
+
+    pub async fn login_start_with_backend(
+        &self,
+        backend: &dyn PasskeyBackend,
+        origin: &str,
+        identity: Option<(Uuid, &str)>,
+        now: i64,
+        challenge_ttl_secs: i64,
+    ) -> Result<(JsonValue, String), WebauthnError> {
         match identity {
             Some((identity_id, username)) => {
                 let passkeys = self.stored_passkeys(identity_id).await?;
@@ -247,14 +283,7 @@ impl<'a> WebauthnCeremony<'a> {
                     return Err(WebauthnError::NoCredentials);
                 }
 
-                let (rcr, auth_state) = self
-                    .rp()
-                    .start_authentication(origin, &passkeys)
-                    .map_err(WebauthnError::Ceremony)?;
-
-                let challenge_json = serde_json::to_string(&auth_state).map_err(|e| {
-                    WebauthnError::Ceremony(format!("failed to serialize challenge: {e}"))
-                })?;
+                let (rcr, challenge_json) = backend.start_authentication(origin, &passkeys)?;
 
                 let nonce = self
                     .challenges
@@ -273,14 +302,7 @@ impl<'a> WebauthnCeremony<'a> {
                 Ok((rcr, nonce))
             }
             None => {
-                let (rcr, auth_state) = self
-                    .rp()
-                    .start_discoverable_authentication(origin)
-                    .map_err(WebauthnError::Ceremony)?;
-
-                let challenge_json = serde_json::to_string(&auth_state).map_err(|e| {
-                    WebauthnError::Ceremony(format!("failed to serialize challenge: {e}"))
-                })?;
+                let (rcr, challenge_json) = backend.start_discoverable_authentication(origin)?;
 
                 let nonce = self
                     .challenges
@@ -314,6 +336,19 @@ impl<'a> WebauthnCeremony<'a> {
         node_id: Option<&str>,
         now: i64,
     ) -> Result<LoginFinishOutcome, WebauthnError> {
+        self.login_finish_with_backend(&self.rp(), origin, nonce, credential, node_id, now)
+            .await
+    }
+
+    pub async fn login_finish_with_backend(
+        &self,
+        backend: &dyn PasskeyBackend,
+        origin: &str,
+        nonce: &str,
+        credential: JsonValue,
+        node_id: Option<&str>,
+        now: i64,
+    ) -> Result<LoginFinishOutcome, WebauthnError> {
         let targeted = self
             .challenges
             .take(nonce, ChallengeKind::Authentication, now)
@@ -327,60 +362,46 @@ impl<'a> WebauthnCeremony<'a> {
                 .ok_or(WebauthnError::InvalidChallenge)?,
         };
 
-        let auth_credential: PublicKeyCredential = serde_json::from_value(credential)
-            .map_err(|e| WebauthnError::InvalidCredential(e.to_string()))?;
+        let (identity_id, credential_id) =
+            if challenge.kind == ChallengeKind::DiscoverableAuthentication {
+                // identify the owning identity from the credential's raw id
+                // directly, rather than trusting a user handle the authenticator
+                // may not have sent.
+                let cred_id = backend.credential_id(&credential)?;
+                let stored = self
+                    .credentials
+                    .get_credential(&cred_id)
+                    .await?
+                    .ok_or(WebauthnError::AuthenticationFailed)?;
+                let identity_id = stored.identity_id;
 
-        let identity_id = if challenge.kind == ChallengeKind::DiscoverableAuthentication {
-            // identify the owning identity from the credential's raw id
-            // directly, rather than trusting a user handle the authenticator
-            // may not have sent.
-            let cred_id = auth_credential.get_credential_id();
-            let stored = self
-                .credentials
-                .get_credential(cred_id)
-                .await?
-                .ok_or(WebauthnError::AuthenticationFailed)?;
-            let identity_id = stored.identity_id;
+                let credential_id = backend.finish_discoverable_authentication(
+                    origin,
+                    credential,
+                    &challenge.challenge_json,
+                    stored.credential_data,
+                )?;
 
-            let passkey: Passkey = serde_json::from_value(stored.credential_data).map_err(|e| {
-                WebauthnError::Ceremony(format!("failed to deserialize passkey: {e}"))
-            })?;
-            let disc_state: DiscoverableAuthentication =
-                serde_json::from_str(&challenge.challenge_json).map_err(|e| {
-                    WebauthnError::Ceremony(format!("failed to deserialize challenge: {e}"))
+                (identity_id, credential_id)
+            } else {
+                let identity_id = challenge.identity_id.ok_or_else(|| {
+                    WebauthnError::Ceremony("challenge missing identity_id".to_string())
                 })?;
 
-            let auth_result = self
-                .rp()
-                .finish_discoverable_authentication(origin, &auth_credential, disc_state, &passkey)
-                .map_err(WebauthnError::Ceremony)?;
+                let credential_id =
+                    backend.finish_authentication(origin, credential, &challenge.challenge_json)?;
 
-            self.credentials
-                .touch_last_used(auth_result.cred_id(), now)
-                .await?;
+                (identity_id, credential_id)
+            };
 
-            identity_id
-        } else {
-            let identity_id = challenge.identity_id.ok_or_else(|| {
-                WebauthnError::Ceremony("challenge missing identity_id".to_string())
-            })?;
-
-            let auth_state: PasskeyAuthentication = serde_json::from_str(&challenge.challenge_json)
-                .map_err(|e| {
-                    WebauthnError::Ceremony(format!("failed to deserialize challenge: {e}"))
-                })?;
-
-            let auth_result = self
-                .rp()
-                .finish_authentication(origin, &auth_credential, &auth_state)
-                .map_err(WebauthnError::Ceremony)?;
-
-            self.credentials
-                .touch_last_used(auth_result.cred_id(), now)
-                .await?;
-
-            identity_id
-        };
+        self.identities
+            .get_identity(identity_id)
+            .await?
+            .filter(|identity| identity.deleted_at.is_none())
+            .ok_or(WebauthnError::AuthenticationFailed)?;
+        self.credentials
+            .touch_last_used(&credential_id, now)
+            .await?;
 
         if let Some(node_id) = node_id {
             self.link_node(identity_id, node_id, now).await?;

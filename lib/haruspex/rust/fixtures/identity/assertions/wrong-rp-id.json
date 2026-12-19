@@ -1,0 +1,6 @@
+{
+  "name": "wrong rp id",
+  "assertion_rp_id": "other.example",
+  "key_entry_rp_id": "freqhole.net",
+  "expected": "rp_id_mismatch"
+}

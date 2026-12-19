@@ -4,9 +4,9 @@
 //! knock access-request protocol, and the friendz peer protocol. see the
 //! repo README for the full design.
 //!
-//! this crate ships: the identity module (`identity`), the store traits
-//! (`stores`) every app-facing api sits behind, sqlite implementations of
-//! all of them (`sqlite`), the acl evaluator (`acl`) - `effective_role`,
+//! capabilities own their store traits and sqlite implementations, including
+//! identity (`identity`), credentials (`credential`), and the acl evaluator
+//! (`acl`) - `effective_role`,
 //! the `RoleResolver` seam, `Caller`, and the `on_access_changed` revocation
 //! hook - the knock accept side-effect seam (`knock`) - `KnockOutcome` and
 //! the `KnockPolicy` trait - the friendz wire protocol (`protocol`),
@@ -24,18 +24,32 @@
 // the macro itself, not a real issue in any of this crate's traits.
 #![allow(clippy::double_must_use)]
 
+pub mod account;
 pub mod acl;
+pub mod api;
+pub mod auth;
+pub mod challenge;
+pub mod credential;
+pub mod device;
 pub mod error;
+pub mod friend;
+pub mod group;
 pub mod hub_admin;
+pub mod i18n;
 pub mod identity;
+pub mod invite;
 pub mod knock;
+pub mod pending_remote;
+pub mod profile;
 pub mod protocol;
+pub mod record;
+pub mod registration;
+pub mod social;
 pub mod sqlite;
-pub mod stores;
+pub mod wordlist;
 
-/// webauthn ceremony handlers (register/login start+finish) + the
-/// `PasskeyRp` relying-party wrapper. wraps `webauthn-rs`; off by default,
-/// see `Cargo.toml`'s `webauthn` feature.
+/// webauthn ceremony handlers and provider boundary. wraps `webauthn-rs`;
+/// off by default, see `Cargo.toml`'s `webauthn` feature.
 #[cfg(feature = "webauthn")]
 pub mod webauthn;
 
@@ -45,5 +59,5 @@ pub mod webauthn;
 #[cfg(feature = "augur")]
 pub mod augur;
 
-#[cfg(feature = "test-utils")]
+#[cfg(any(test, feature = "test-utils"))]
 pub mod testing;

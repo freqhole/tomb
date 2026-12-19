@@ -19,11 +19,10 @@
 // flow: a crawler (slack/discord/imessage/...) fetches this url, reads
 // the static <title>/og:*/twitter:* tags from the response HTML, and
 // never executes the inline redirect script - crawlers don't run js, so
-// they only ever see the rich preview. a human clicking the same link
-// gets bounced almost instantly into the real app (spume.freqhole.net,
-// which owns all the actual resolve-this-share-link logic - this project
-// has no access to anyone's local remotes/db, so it can't resolve
-// anything itself).
+// they only ever see the rich preview. for humans, the page tries the app
+// first except on iOS, then falls back to spume.freqhole.net. spume owns
+// the actual resolve-this-share-link logic - this project has no access
+// to anyone's local remotes/db, so it can't resolve anything itself.
 //
 // decoding is a small, standalone reimplementation of
 // lib/haruspex/ts/src/share/codec.ts's wire format (not an import of that
@@ -170,13 +169,14 @@ function escapeHtml(s: string): string {
  *  spume's own removed _middleware.ts attempt used) - this project has no
  *  complex SPA document to layer onto, so there's nothing to gain from
  *  incremental-rewrite machinery here. */
-function renderPage(opts: { title: string; description: string; appUrl: string }): string {
+function renderPage(opts: { title: string; description: string; appUrl: string; appSchemeUrl?: string }): string {
   const title = escapeHtml(opts.title);
   const description = escapeHtml(opts.description);
   // JSON.stringify, not escapeHtml, for the script-embedded url - produces
   // a valid, safely-quoted JS string literal (handles embedded quotes
   // correctly), which html-escaping alone does not.
   const appUrlJs = JSON.stringify(opts.appUrl);
+  const schemeUrlJs = JSON.stringify(opts.appSchemeUrl ?? null);
   const appUrlHtml = escapeHtml(opts.appUrl);
 
   return `<!doctype html>
@@ -194,15 +194,73 @@ function renderPage(opts: { title: string; description: string; appUrl: string }
 <meta name="twitter:card" content="summary" />
 <link rel="icon" type="image/png" href="/freqhole.png" />
 <meta name="robots" content="noindex" />
-<script>location.replace(${appUrlJs});</script>
 </head>
 <body style="font-family: system-ui, -apple-system, sans-serif; background: #0a0a0a; color: #f5f5f5; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0;">
   <div style="text-align: center; padding: 2rem; max-width: 28rem;">
     <img src="/freqhole.png" alt="" width="64" height="64" style="margin-bottom: 1rem; border-radius: 12px;" />
     <h1 style="font-size: 1.1rem; margin: 0 0 0.5rem;">${title}</h1>
     <p style="opacity: 0.7; margin: 0 0 1.5rem;">${description}</p>
-    <a href="${appUrlHtml}" style="display: inline-block; padding: 0.6rem 1.2rem; background: #d946ef; color: #fff; border-radius: 8px; text-decoration: none; font-weight: 600;">open in freqhole</a>
+    <p id="status" role="status" style="opacity: 0.7;">opening link…</p>
+    <a href="${appUrlHtml}" style="display: inline-block; padding: 0.6rem 1.2rem; background: #d946ef; color: #fff; border-radius: 8px; text-decoration: none; font-weight: 600;">continue in browser</a>
   </div>
+  <script>
+    (function () {
+      var APP_OPEN_TIMEOUT_MS = 1500;
+      var AUTO_LAUNCH_ON_IOS = false;
+      var appUrl = ${appUrlJs};
+      var schemeUrl = ${schemeUrlJs};
+      var status = document.getElementById("status");
+      var isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 0);
+      function goWeb() { location.replace(appUrl); }
+      if (!schemeUrl || (isIos && !AUTO_LAUNCH_ON_IOS)) {
+        goWeb();
+        return;
+      }
+      var settled = false;
+      var timer;
+      function cleanup() {
+        clearTimeout(timer);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("pagehide", opened);
+        window.removeEventListener("blur", opened);
+      }
+      function opened() {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        status.textContent = "opened in app.";
+      }
+      function onVisibilityChange() {
+        if (document.visibilityState === "hidden") opened();
+      }
+      function fallback() {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        status.textContent = "couldn't open the app; continuing in browser…";
+        setTimeout(goWeb, 600);
+      }
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      window.addEventListener("pagehide", opened);
+      window.addEventListener("blur", opened);
+      timer = setTimeout(fallback, APP_OPEN_TIMEOUT_MS);
+      status.textContent = "opening in app…";
+      try {
+        if (isIos) {
+          location.href = schemeUrl;
+        } else {
+          var iframe = document.createElement("iframe");
+          iframe.style.display = "none";
+          iframe.src = schemeUrl;
+          document.body.appendChild(iframe);
+          setTimeout(function () { iframe.remove(); }, 3000);
+        }
+      } catch (_) {
+        fallback();
+      }
+    })();
+  </script>
 </body>
 </html>`;
 }
@@ -238,5 +296,6 @@ export const onRequest: PagesFunction = async (context) => {
     ? buildPreviewText(info)
     : { title: "freqhole", description: "shared via freqhole" };
 
-  return htmlResponse(renderPage({ title, description, appUrl }));
+  const appSchemeUrl = `freqhole://o/${encodeURIComponent(token)}`;
+  return htmlResponse(renderPage({ title, description, appUrl, appSchemeUrl }));
 };

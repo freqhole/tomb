@@ -2,7 +2,7 @@
 // framing layer for transports that give raw bytes with no message
 // boundaries of their own.
 //
-// the 20 rust fixture files (haruspex/rust/fixtures/protocol/) are the
+// the rust fixtures (haruspex/rust/fixtures/protocol/) are the
 // pre-framing json payload shape - not length-delimited bytes - so
 // decodeMessage/encodeMessage below operate on that same json shape, and
 // framing is a separate, optional layer on top for callers whose
@@ -10,6 +10,13 @@
 
 import { CoreMessageSchema, isCoreMessageType, type CoreMessage } from "./messages.js";
 import { isAppExtensionType, type AppExtensionMessage } from "./extensions.js";
+import { MAX_V, type CoreMessageType } from "./versions.js";
+import {
+  dropUnsupportedDigestEntries,
+  findUnknownAuthorizingValue,
+  UnsupportedMessageError,
+  type UnsupportedMessage,
+} from "./tolerant.js";
 
 /**
  * the full friendz protocol message set, decoded: every core (unified)
@@ -20,6 +27,10 @@ export type FriendzMessage =
   | { kind: "core"; message: CoreMessage }
   | ({ kind: "app-extension" } & AppExtensionMessage);
 
+export type DecodeOutcome =
+  | { kind: "message"; message: FriendzMessage; droppedEntries?: number }
+  | { kind: "unsupported"; unsupported: UnsupportedMessage };
+
 /** the wire `type` discriminant of a decoded message, for logging/dispatch. */
 export function friendzMessageType(msg: FriendzMessage): string {
   return msg.kind === "core" ? msg.message.type : msg.messageType;
@@ -29,29 +40,76 @@ export function friendzMessageType(msg: FriendzMessage): string {
  * validate + decode a raw json value (already parsed, not yet bytes) into
  * a FriendzMessage. a `type` containing `:` is routed to the app-extension
  * passthrough without inspecting its payload shape further; anything else
- * is validated against the core message union and is a real protocol
- * error (thrown) if it matches no core variant.
+ * is validated against the core message union.
  */
 export function decodeFriendzMessage(raw: unknown): FriendzMessage {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+  const outcome = decodeFriendzMessageTolerant(raw);
+  if (outcome.kind === "unsupported") {
+    throw new UnsupportedMessageError(outcome.unsupported);
+  }
+  return outcome.message;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
+  if (!isPlainObject(raw)) {
     throw new Error("friendz message must be a json object");
   }
-  const obj = raw as Record<string, unknown>;
+  let obj = raw;
   const type = obj["type"];
   if (typeof type !== "string" || type.length === 0) {
     throw new Error("friendz message is missing a string 'type' field");
   }
 
   if (isAppExtensionType(type)) {
-    return { kind: "app-extension", messageType: type, payload: obj };
+    return {
+      kind: "message",
+      message: { kind: "app-extension", messageType: type, payload: obj },
+    };
   }
 
   if (!isCoreMessageType(type)) {
-    throw new Error(`unknown friendz message type "${type}"`);
+    return {
+      kind: "unsupported",
+      unsupported: { messageType: type, reason: "unknown-type" },
+    };
+  }
+
+  const coreType = type as CoreMessageType;
+  const maxVersion = MAX_V[coreType];
+  if (typeof obj["v"] === "number" && Number.isInteger(obj["v"]) && obj["v"] > maxVersion) {
+    return {
+      kind: "unsupported",
+      unsupported: { messageType: type, reason: "version", v: obj["v"] },
+    };
+  }
+
+  const authorizingField = findUnknownAuthorizingValue(coreType, obj);
+  if (authorizingField !== null) {
+    return {
+      kind: "unsupported",
+      unsupported: { messageType: type, reason: "authorizing-value", field: authorizingField },
+    };
+  }
+
+  let droppedEntries = 0;
+  if (type === "gossip-digest") {
+    const dropped = dropUnsupportedDigestEntries(obj);
+    obj = dropped.obj;
+    droppedEntries = dropped.dropped;
   }
 
   const message = CoreMessageSchema.parse(obj);
-  return { kind: "core", message };
+  return {
+    kind: "message",
+    message: { kind: "core", message },
+    ...(droppedEntries > 0 ? { droppedEntries } : {}),
+  };
 }
 
 /** flatten a FriendzMessage back to the plain json object the wire sends. */
@@ -69,6 +127,15 @@ export function encodeMessage(msg: FriendzMessage): Uint8Array {
 
 /** parse utf-8 json wire bytes into a validated, decoded FriendzMessage. */
 export function decodeMessage(bytes: Uint8Array): FriendzMessage {
+  const outcome = decodeMessageTolerant(bytes);
+  if (outcome.kind === "unsupported") {
+    throw new UnsupportedMessageError(outcome.unsupported);
+  }
+  return outcome.message;
+}
+
+/** decode bytes while returning unsupported protocol messages as data. */
+export function decodeMessageTolerant(bytes: Uint8Array): DecodeOutcome {
   const text = decoder.decode(bytes);
   let raw: unknown;
   try {
@@ -76,7 +143,7 @@ export function decodeMessage(bytes: Uint8Array): FriendzMessage {
   } catch {
     throw new Error("friendz message bytes are not valid json");
   }
-  return decodeFriendzMessage(raw);
+  return decodeFriendzMessageTolerant(raw);
 }
 
 // ---------------------------------------------------------------------------

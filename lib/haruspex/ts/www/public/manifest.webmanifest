@@ -1,0 +1,10 @@
+{
+  "name": "haruspex",
+  "short_name": "haruspex",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#a00078",
+  "background_color": "#faf6fc",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

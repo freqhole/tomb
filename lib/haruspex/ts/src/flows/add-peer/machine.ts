@@ -31,6 +31,7 @@ import type {
   PeerTarget,
   SavedRemote,
 } from "./types.js";
+import { assertUnreachable } from "../../exhaustive.js";
 
 export const COMPLETE_DISMISS_MS = 1500;
 export const DISMISS_TIMER_ID = "dismiss";
@@ -48,6 +49,9 @@ export interface AddPeerContext {
   /** classified target of the in-flight attempt. */
   target: PeerTarget | null;
   error: string | null;
+  registrationRecovery?: import("../../webauthn/transport.js").RegistrationRecovery;
+  authPending?: boolean;
+  authData?: import("./types.js").AddPeerAuthData;
   progress: string | null;
   serverInfo: PeerServerInfo | null;
   pendingRemotes: PendingRemote[];
@@ -91,6 +95,7 @@ export function projectState(ctx: AddPeerContext): AddPeerState {
       return {
         step: "url",
         subStep: ctx.subStep,
+        input: ctx.input,
         error: ctx.error,
         pendingRemotes: ctx.pendingRemotes,
         serverInfo: ctx.serverInfo,
@@ -102,6 +107,9 @@ export function projectState(ctx: AddPeerContext): AddPeerState {
       return {
         step: "auth",
         error: ctx.error,
+        ...(ctx.registrationRecovery ? { registrationRecovery: ctx.registrationRecovery } : {}),
+        ...(ctx.authPending ? { authPending: true } : {}),
+        ...(ctx.authData ? { authData: ctx.authData } : {}),
         serverInfo: ctx.serverInfo,
         peerAddr: ctx.peerAddr,
         url: ctx.url,
@@ -111,6 +119,7 @@ export function projectState(ctx: AddPeerContext): AddPeerState {
     case "complete":
       // remote is always set by the transition that enters this step
       return { step: "complete", remote: ctx.remote!, alreadyExisted: ctx.existingRemote !== null };
+    default: return assertUnreachable(ctx.step, "add-peer step");
   }
 }
 
@@ -130,7 +139,11 @@ function addrKey(ctx: AddPeerContext): string {
 }
 
 function toUrlInput(ctx: AddPeerContext, error: string | null): AddPeerContext {
-  return { ...ctx, step: "url", subStep: "input", error, progress: null };
+  return {
+    ...ctx, step: "url", subStep: "input", error, progress: null,
+    registrationRecovery: undefined, authPending: false,
+    authData: undefined,
+  };
 }
 
 /** patch fields recording a probe's server info onto a pending record. */
@@ -160,6 +173,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
       };
 
     case "INPUT_CHANGE":
+      return noop({ ...ctx, input: event.input, error: event.preserveError ? ctx.error : null });
     case "QR_SCAN":
       return noop({ ...ctx, input: event.input, error: null });
 
@@ -346,8 +360,8 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
               },
             ],
           };
+        default: return assertUnreachable(outcome, "connection outcome");
       }
-      break;
     }
 
     case "SUBMIT_KNOCK": {
@@ -411,7 +425,11 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
       return noop({ ...ctx, step: "url", subStep: "knock_form", error: null, progress: null });
 
     case "SUBMIT_AUTH": {
-      if (ctx.step !== "auth") return noop(ctx);
+      if (ctx.step !== "auth" || ctx.authPending) return noop(ctx);
+      if (event.mode === "register" && ctx.registrationRecovery?.registrationRecovery) return noop(ctx);
+      ctx = { ...ctx, authData: {
+        mode: event.mode, username: event.username, inviteCode: event.inviteCode,
+      } };
       if (ctx.peerAddr) {
         if (event.mode === "login") {
           return noop({
@@ -423,7 +441,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
           return noop({ ...ctx, error: "invite code required for p2p registration" });
         }
         return {
-          ctx: { ...ctx, error: null },
+          ctx: { ...ctx, error: null, authPending: true, registrationRecovery: undefined },
           effects: [
             {
               type: "AUTH_REDEEM_INVITE",
@@ -435,7 +453,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
         };
       }
       return {
-        ctx: { ...ctx, error: null },
+        ctx: { ...ctx, error: null, authPending: true, registrationRecovery: undefined },
         effects: [
           {
             type: "AUTH_HTTP",
@@ -449,7 +467,11 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
     }
 
     case "PASSKEY_AUTH": {
-      if (ctx.step !== "auth") return noop(ctx);
+      if (ctx.step !== "auth" || ctx.authPending) return noop(ctx);
+      if (event.mode === "register" && ctx.registrationRecovery?.registrationRecovery) return noop(ctx);
+      ctx = { ...ctx, authData: {
+        mode: event.mode, username: event.username ?? "", inviteCode: event.inviteCode,
+      } };
       if (event.mode === "register") {
         if (!ctx.peerAddr) {
           return noop({ ...ctx, error: "no peer address available" });
@@ -458,7 +480,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
           return noop({ ...ctx, error: "invite code is required to register a new passkey" });
         }
         return {
-          ctx: { ...ctx, error: null },
+          ctx: { ...ctx, error: null, authPending: true, registrationRecovery: undefined },
           effects: [
             {
               type: "AUTH_PASSKEY_REGISTER",
@@ -470,7 +492,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
         };
       }
       return {
-        ctx: { ...ctx, error: null },
+        ctx: { ...ctx, error: null, authPending: true, registrationRecovery: undefined },
         effects: [
           {
             type: "AUTH_PASSKEY_LOGIN",
@@ -484,11 +506,28 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
     case "AUTH_RESULT": {
       if (ctx.step !== "auth") return noop(ctx);
       if (!event.ok) {
-        return noop({ ...ctx, error: event.error ?? "authentication failed" });
+        return noop({
+          ...ctx, error: event.error ?? "authentication failed", authPending: false,
+          registrationRecovery: event.registrationRecovery,
+        });
       }
       return {
-        ctx: { ...ctx, error: null },
+        ctx: { ...ctx, error: null, registrationRecovery: undefined },
         effects: [{ type: "CREATE_REMOTE", peerAddr: ctx.peerAddr, url: ctx.url }],
+      };
+    }
+
+    case "CLEAR_REGISTRATION_RECOVERY":
+      return ctx.step !== "auth" || ctx.authPending ? noop(ctx) : noop({
+        ...ctx, registrationRecovery: undefined, error: null,
+        authData: ctx.authData && event.mode ? { ...ctx.authData, mode: event.mode } : ctx.authData,
+      });
+    case "RETRY_REGISTRATION": {
+      const retry = ctx.registrationRecovery?.retryRegistration;
+      if (ctx.step !== "auth" || ctx.authPending || !retry) return noop(ctx);
+      return {
+        ctx: { ...ctx, authPending: true, error: null },
+        effects: [{ type: "RETRY_REGISTRATION", retry }],
       };
     }
 
@@ -527,13 +566,15 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
     case "RETRY_PENDING": {
       if (ctx.step !== "url") return noop(ctx);
       const { pending } = event;
+      const input = ctx.input.trim() ? ctx.input : pending.peer_addr;
       const knockStages = ["knock_pending", "knock_accepted", "knock_rejected"];
       if (!knockStages.includes(pending.stage)) {
         // not a knock: re-run the normal connection flow for its address
-        return transition(
+        const result = transition(
           { ...ctx, subStep: "input" },
           { type: "SUBMIT_URL", input: pending.peer_addr },
         );
+        return { ...result, ctx: { ...result.ctx, input } };
       }
       const target = parsePeerAddress(pending.peer_addr) ?? {
         type: "p2p" as const,
@@ -543,7 +584,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
         ctx: {
           ...ctx,
           step: "testing",
-          input: pending.peer_addr,
+          input,
           peerAddr: target.type === "p2p" ? target.peerAddr : null,
           url: target.type === "http" ? target.url : "",
           target,
@@ -614,8 +655,8 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
             ...toUrlInput(ctx, "still waiting for access approval - server may be offline"),
             retryPending: null,
           });
+        default: return assertUnreachable(outcome, "knock status outcome");
       }
-      break;
     }
 
     case "DELETE_PENDING":
@@ -645,10 +686,10 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
       const remote = ctx.remote!;
       return {
         ctx: initialContext(),
-        effects: [{ type: "CALL_ON_CLOSE" }, { type: "CALL_ON_SUCCESS", remote }],
+        effects: [{ type: "CALL_ON_SUCCESS", remote }, { type: "CALL_ON_CLOSE" }],
       };
     }
-  }
 
-  return noop(ctx);
+    default: return assertUnreachable(event, "add-peer event");
+  }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildNodeShareUrl,
   extractNodeId,
   extractNodeIdStrict,
   isValidNodeId,
@@ -36,6 +37,17 @@ describe("extractNodeId", () => {
     expect(extractNodeId("not json")).toBe("not json");
     expect(extractNodeIdStrict("not json")).toBeNull();
     expect(extractNodeIdStrict(JSON.stringify({ id: NODE_ID }))).toBe(NODE_ID);
+  });
+});
+
+describe("buildNodeShareUrl", () => {
+  it("uses the extracted node id and configured web host", () => {
+    expect(buildNodeShareUrl(NODE_ID, "https://share.example")).toBe(
+      `https://share.example/?r=${NODE_ID}`,
+    );
+    expect(buildNodeShareUrl(JSON.stringify({ node_id: NODE_ID }), "https://share.example")).toBe(
+      `https://share.example/?r=${NODE_ID}`,
+    );
   });
 });
 

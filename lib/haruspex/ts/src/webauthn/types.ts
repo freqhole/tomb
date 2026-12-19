@@ -7,6 +7,33 @@
 
 import { z } from "zod";
 
+const transports = z.enum(["ble", "hybrid", "internal", "nfc", "usb"]);
+const verification = z.enum(["discouraged", "preferred", "required"]);
+const descriptor = z.object({
+  id: z.string(), type: z.literal("public-key"), transports: z.array(transports).optional(),
+});
+export const RegistrationChallengeSchema = z.looseObject({
+  publicKey: z.looseObject({
+    rp: z.object({ id: z.string().optional(), name: z.string() }),
+    user: z.object({ id: z.string(), name: z.string(), displayName: z.string() }),
+    challenge: z.string(),
+    pubKeyCredParams: z.array(z.object({ type: z.literal("public-key"), alg: z.number() })),
+    timeout: z.number().optional(), excludeCredentials: z.array(descriptor).optional(),
+    authenticatorSelection: z.object({
+      authenticatorAttachment: z.enum(["platform", "cross-platform"]).optional(),
+      requireResidentKey: z.boolean().optional(), residentKey: verification.optional(),
+      userVerification: verification.optional(),
+    }).optional(),
+    attestation: z.enum(["none", "direct", "indirect", "enterprise"]).optional(),
+  }),
+});
+export const AuthenticationChallengeSchema = z.looseObject({
+  publicKey: z.looseObject({
+    challenge: z.string(), timeout: z.number().optional(), rpId: z.string().optional(),
+    allowCredentials: z.array(descriptor).optional(), userVerification: verification.optional(),
+  }),
+});
+
 export const AuthenticatorAttestationResponseSchema = z.object({
   attestationObject: z.string(),
   clientDataJSON: z.string(),

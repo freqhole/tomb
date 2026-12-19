@@ -5,9 +5,10 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
+use crate::acl::GrantStore;
+use crate::acl::{Resource, Role, Subject};
 use crate::error::StoreError;
-use crate::stores::grant_store::{Resource, Role, Subject};
-use crate::stores::{GrantStore, GroupStore};
+use crate::group::GroupStore;
 
 use super::resolver::RoleResolver;
 
@@ -67,7 +68,7 @@ impl AclEvaluator {
     /// matching (subjects x resource-and-its-ancestors)`.
     ///
     /// `ancestors` is supplied by the caller, not looked up by haruspex -
-    /// see `crate::stores::grant_store::Resource`'s doc comment for why
+    /// see `crate::acl::Resource`'s doc comment for why
     /// (haruspex does not own doc/collection membership data). pass `&[]`
     /// for a resource with no ancestors (e.g. the instance resource itself).
     ///
@@ -81,6 +82,8 @@ impl AclEvaluator {
     ///
     /// returns `None` if nothing grants any access at all - the evaluator's
     /// default is no access, never a fallback role (see module docs).
+    /// callers must authenticate and reject deleted identities separately;
+    /// grants may remain stored when an identity is soft-deleted.
     pub async fn effective_role(
         &self,
         identity_id: Uuid,
@@ -153,9 +156,11 @@ fn merge(a: Option<Role>, b: Option<Role>) -> Option<Role> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sqlite::{test_pool, SqliteGrantStore, SqliteGroupStore};
-    use crate::stores::grant_store::RoleGrant;
-    use crate::stores::group_store::Group;
+    use crate::acl::sqlite::SqliteGrantStore;
+    use crate::acl::RoleGrant;
+    use crate::group::sqlite::SqliteGroupStore;
+    use crate::group::Group;
+    use crate::sqlite::test_pool;
     use async_trait::async_trait;
     use sqlx::SqlitePool;
 
@@ -180,11 +185,7 @@ mod tests {
         id
     }
 
-    fn grant(
-        subject: crate::stores::grant_store::Subject,
-        resource: Resource,
-        role: Role,
-    ) -> RoleGrant {
+    fn grant(subject: crate::acl::Subject, resource: Resource, role: Role) -> RoleGrant {
         RoleGrant {
             subject,
             resource,

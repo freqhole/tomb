@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config";
+import solid from "vite-plugin-solid";
 
 export default defineConfig({
+  plugins: [solid()],
   resolve: {
     // solid-js publishes separate server/browser builds behind package.json
     // export conditions; without this, vitest's default "node" condition
@@ -19,6 +21,12 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.{ts,tsx}"],
+    coverage: {
+      provider: "v8",
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: ["src/**/*.test.{ts,tsx}", "src/i18n/generated.ts", "src/testing/**"],
+      reporter: ["text", "html", "lcov", "json-summary"],
+    },
   },
 });

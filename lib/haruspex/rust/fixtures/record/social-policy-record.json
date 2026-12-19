@@ -1,0 +1,13 @@
+{
+  "ext": {
+    "vendor.example": {
+      "enabled": true
+    }
+  },
+  "extra": {
+    "memo": "preserve-me"
+  },
+  "future_social_field": {
+    "revision": 2
+  }
+}

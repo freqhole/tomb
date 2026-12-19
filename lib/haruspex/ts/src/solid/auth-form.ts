@@ -16,6 +16,11 @@ export interface AuthFormData {
 export interface AuthFormDeps {
   /** starting mode. defaults to "login". */
   initialMode?: AuthMode;
+  /** initial editable username. */
+  initialUsername?: string;
+  initialInviteCode?: string;
+  /** invite-only by default; account-only hosts can permit open signup. */
+  requireInvite?: boolean;
   /** reactive read of the current loading state (e.g. `() => isLoading()`).
    *  while true, submit and passkey handlers no-op instead of firing
    *  another request. defaults to `() => false`. */
@@ -37,6 +42,7 @@ export interface AuthFormState {
   isSubmitDisabled: Accessor<boolean>;
   /** flips between login and register, notifying `onModeChange`. */
   switchMode(): void;
+  selectMode(mode: AuthMode): void;
   /** builds the current `AuthFormData` and calls `onSubmit`. no-ops while
    *  loading. `event?.preventDefault()` is called if an event is passed,
    *  so this can be wired directly to a `<form onSubmit>`. */
@@ -48,13 +54,15 @@ export interface AuthFormState {
 export function createAuthForm(deps: AuthFormDeps = {}): AuthFormState {
   const isLoading = deps.loading ?? (() => false);
   const [mode, setMode] = createSignal<AuthMode>(deps.initialMode ?? "login");
-  const [username, setUsername] = createSignal("");
-  const [inviteCode, setInviteCode] = createSignal("");
+  const [username, setUsername] = createSignal(deps.initialUsername ?? "");
+  const [inviteCode, setInviteCode] = createSignal(deps.initialInviteCode ?? "");
 
   function currentData(): AuthFormData {
+    const code = deps.requireInvite === false && !inviteCode().trim()
+      ? undefined : inviteCode();
     return {
       username: username(),
-      inviteCode: mode() === "register" ? inviteCode() : undefined,
+      inviteCode: mode() === "register" ? code : undefined,
       mode: mode(),
     };
   }
@@ -62,12 +70,16 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthFormState {
   function isSubmitDisabled(): boolean {
     if (isLoading()) return true;
     if (!username().trim()) return true;
-    if (mode() === "register" && !inviteCode().trim()) return true;
+    if (mode() === "register" && deps.requireInvite !== false && !inviteCode().trim()) return true;
     return false;
   }
 
   function switchMode(): void {
-    const next = mode() === "login" ? "register" : "login";
+    selectMode(mode() === "login" ? "register" : "login");
+  }
+
+  function selectMode(next: AuthMode): void {
+    if (isLoading()) return;
     setMode(next);
     deps.onModeChange?.(next);
   }
@@ -92,6 +104,7 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthFormState {
     setInviteCode,
     isSubmitDisabled,
     switchMode,
+    selectMode,
     handleSubmit,
     handlePasskeyClick,
   };

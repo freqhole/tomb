@@ -29,6 +29,11 @@ export function extractNodeId(peerAddr: string): string {
   return peerAddr;
 }
 
+/** build the share URL used by the node-id QR code. */
+export function buildNodeShareUrl(peerAddr: string, webHost: string): string {
+  return `${webHost}/?r=${extractNodeId(peerAddr)}`;
+}
+
 /** strict variant: null when a 64-hex node id could not be derived. */
 export function extractNodeIdStrict(peerAddr: string): string | null {
   const id = extractNodeId(peerAddr);

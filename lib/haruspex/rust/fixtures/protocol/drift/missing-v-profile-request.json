@@ -1,0 +1,13 @@
+{
+  "description": "missing versions default to one",
+  "input": {
+    "type": "profile-request"
+  },
+  "expect": {
+    "kind": "core",
+    "message": {
+      "type": "profile-request",
+      "v": 1
+    }
+  }
+}

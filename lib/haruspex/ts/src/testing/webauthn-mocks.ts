@@ -12,7 +12,6 @@ import { vi } from "vitest";
 
 import type { PasskeyCeremonyDeps } from "../webauthn/ceremony.js";
 import type {
-  AuthOutcome,
   ChallengeResponse,
   FinishRequest,
   LoginStartRequest,

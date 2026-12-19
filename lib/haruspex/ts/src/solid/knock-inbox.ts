@@ -10,6 +10,19 @@
 
 import { createResource, createSignal, type Accessor, type Resource } from "solid-js";
 
+export async function adminRemotesOf<TRemote extends { name?: string | null }>(
+  remotes: TRemote[],
+  isAdmin: (remote: TRemote) => boolean | Promise<boolean>,
+): Promise<TRemote[]> {
+  const results = await Promise.all(
+    remotes.map(async (remote) => ({ remote, isAdmin: await isAdmin(remote) })),
+  );
+  return results
+    .filter((result) => result.isAdmin)
+    .map((result) => result.remote)
+    .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? ""));
+}
+
 /** one decision made when accepting a knock. */
 export interface KnockAcceptDecision {
   role: string;

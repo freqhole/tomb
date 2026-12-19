@@ -4,7 +4,7 @@
 //! run with: `cargo run --example acl-roles --features test-utils`
 
 use haruspex::acl::access_changed::{AccessChangeHub, AccessChangeSubject};
-use haruspex::stores::grant_store::Role;
+use haruspex::acl::Role;
 use haruspex::testing::evaluator_fixture;
 use tokio_util::sync::CancellationToken;
 
@@ -18,7 +18,7 @@ async fn main() {
         .evaluator
         .effective_role(
             fx.admin.id,
-            &haruspex::stores::grant_store::Resource::instance(),
+            &haruspex::acl::Resource::instance(),
             &[],
             now,
             None,

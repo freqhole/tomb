@@ -6,7 +6,6 @@ import type {
   KnockDirection,
   KnockRecord,
   KnockScope,
-  KnockStatus,
 } from "../knock/types.js";
 
 /** creates a deterministic knock scope for the given kind. */

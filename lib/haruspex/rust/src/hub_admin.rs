@@ -13,7 +13,7 @@
 //!
 //! # store mapping (deliberately different from skein's flat tables)
 //!
-//! - friend allow/remove/block/list: [`crate::stores::FriendStore`] (already
+//! - friend allow/remove/block/list: [`crate::friend::FriendStore`] (already
 //!   has the right status vocabulary - allowed/accepted/blocked/pending, no
 //!   new store needed).
 //! - admin promote/demote: NOT skein's separate `adminz` flat allow-list.
@@ -25,7 +25,7 @@
 //!   checks go through the same [`AclEvaluator`] every other privilege check
 //!   in this crate uses - there is no second admin bookkeeping table to keep
 //!   in sync.
-//! - profile get/set: [`crate::stores::PeerDirectory`]'s `is_self` row for
+//! - profile get/set: [`crate::profile::PeerDirectory`]'s `is_self` row for
 //!   `local_node_id`. skein's `HubProfile` in-memory `RwLock` is a read
 //!   cache in front of the same `userz` table this maps to; haruspex has no
 //!   equivalent cache here since `PeerDirectory::get_profile` is already a
@@ -44,11 +44,18 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::acl::GrantStore;
 use crate::acl::{AccessChangeHub, AccessChangeSubject, AclEvaluator, Caller};
-use crate::identity::{DeviceNode, Identity, PeerProfile};
-use crate::stores::friend_store::{FriendDirection, FriendEdge, FriendStatus};
-use crate::stores::grant_store::{Resource, Role, RoleGrant, Subject};
-use crate::stores::{FriendStore, GrantStore, IdentityStore, PeerDirectory};
+use crate::acl::{Resource, Role, RoleGrant, Subject};
+use crate::friend::FriendStore;
+use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
+use crate::identity::foundation::IrohTransport;
+use crate::identity::IdentityStore;
+use crate::identity::{legacy_friend_record_id, IrohNodeId};
+use crate::identity::{DeviceNode, Identity};
+use crate::profile::accent_color_serde;
+use crate::profile::PeerDirectory;
+use crate::profile::PeerProfile;
 
 // ---------------------------------------------------------------------------
 // types
@@ -97,7 +104,8 @@ pub enum HubAdminRequest {
     SetProfile {
         display_name: Option<String>,
         bio: Option<String>,
-        accent_color: Option<String>,
+        #[serde(default, with = "accent_color_serde")]
+        accent_color: Option<i64>,
     },
 }
 
@@ -128,7 +136,8 @@ pub enum HubAdminResponse {
     Profile {
         display_name: Option<String>,
         bio: Option<String>,
-        accent_color: Option<String>,
+        #[serde(default, with = "accent_color_serde")]
+        accent_color: Option<i64>,
     },
     /// request-level failure (bad node_id, store error, validation, etc).
     Error {
@@ -204,7 +213,7 @@ impl<'a> HubAdmin<'a> {
             Err(e) => {
                 return HubAdminResponse::Error {
                     message: format!("friend lookup failed: {e}"),
-                }
+                };
             }
         };
         // mirror skein's promote-or-leave semantics: never demote an
@@ -219,22 +228,34 @@ impl<'a> HubAdmin<'a> {
             };
         }
 
-        let edge = FriendEdge {
+        let iroh_node_id = IrohNodeId {
+            transport: IrohTransport::Iroh,
             node_id: node_id.to_string(),
-            status: FriendStatus::Allowed,
-            direction: existing
+        };
+        let record_id = legacy_friend_record_id(&iroh_node_id);
+        let mut edge = FriendEdge::new(
+            record_id,
+            existing.as_ref().and_then(|edge| edge.peer_key.clone()),
+            Some(iroh_node_id),
+            FriendStatus::Allowed,
+            existing
                 .as_ref()
                 .map(|e| e.direction)
                 .unwrap_or(FriendDirection::Inbound),
-            alias: existing.as_ref().and_then(|e| e.alias.clone()),
-            group_name: existing.as_ref().and_then(|e| e.group_name.clone()),
-            created_at: existing.as_ref().map(|e| e.created_at).unwrap_or(now),
-            updated_at: now,
-        };
+            now,
+        )
+        .carry_from(existing.as_ref());
+        edge.alias = existing.as_ref().and_then(|e| e.alias.clone());
+        edge.group_name = existing.as_ref().and_then(|e| e.group_name.clone());
         match self.friends.upsert_edge(edge).await {
-            Ok(e) => HubAdminResponse::FriendAllowed {
-                node_id: e.node_id,
-                status: e.status,
+            Ok(e) => match e.iroh_node_id {
+                Some(iroh_node_id) => HubAdminResponse::FriendAllowed {
+                    node_id: iroh_node_id.node_id,
+                    status: e.status,
+                },
+                None => HubAdminResponse::Error {
+                    message: "friend edge has no Iroh node id".to_string(),
+                },
             },
             Err(e) => HubAdminResponse::Error {
                 message: format!("friend upsert failed: {e}"),
@@ -248,16 +269,20 @@ impl<'a> HubAdmin<'a> {
             Err(e) => {
                 return HubAdminResponse::Error {
                     message: format!("friend list failed: {e}"),
-                }
+                };
             }
         };
 
         let mut summaries = Vec::with_capacity(edges.len());
         for edge in edges {
-            let profile = self.peers.get_profile(&edge.node_id).await.ok().flatten();
-            let is_admin = self.is_admin_node(&edge.node_id, now).await;
+            let Some(iroh_node_id) = edge.iroh_node_id else {
+                continue;
+            };
+            let node_id = iroh_node_id.node_id;
+            let profile = self.peers.get_profile(&node_id).await.ok().flatten();
+            let is_admin = self.is_admin_node(&node_id, now).await;
             summaries.push(FriendSummary {
-                node_id: edge.node_id,
+                node_id,
                 status: edge.status,
                 updated_at: edge.updated_at,
                 display_name: profile.as_ref().and_then(|p| p.display_name.clone()),
@@ -298,18 +323,25 @@ impl<'a> HubAdmin<'a> {
         }
 
         let existing = self.friends.get_edge(node_id).await.ok().flatten();
-        let edge = FriendEdge {
+        let iroh_node_id = IrohNodeId {
+            transport: IrohTransport::Iroh,
             node_id: node_id.to_string(),
-            status: FriendStatus::Blocked,
-            direction: existing
+        };
+        let record_id = legacy_friend_record_id(&iroh_node_id);
+        let mut edge = FriendEdge::new(
+            record_id,
+            existing.as_ref().and_then(|edge| edge.peer_key.clone()),
+            Some(iroh_node_id),
+            FriendStatus::Blocked,
+            existing
                 .as_ref()
                 .map(|e| e.direction)
                 .unwrap_or(FriendDirection::Inbound),
-            alias: existing.as_ref().and_then(|e| e.alias.clone()),
-            group_name: existing.as_ref().and_then(|e| e.group_name.clone()),
-            created_at: existing.as_ref().map(|e| e.created_at).unwrap_or(now),
-            updated_at: now,
-        };
+            now,
+        )
+        .carry_from(existing.as_ref());
+        edge.alias = existing.as_ref().and_then(|e| e.alias.clone());
+        edge.group_name = existing.as_ref().and_then(|e| e.group_name.clone());
         match self.friends.upsert_edge(edge).await {
             Ok(_) => HubAdminResponse::FriendBlocked {
                 node_id: node_id.to_string(),
@@ -334,7 +366,7 @@ impl<'a> HubAdmin<'a> {
                 None => {
                     return HubAdminResponse::Error {
                         message: "failed to resolve identity for node id".to_string(),
-                    }
+                    };
                 }
             }
         } else {
@@ -345,12 +377,12 @@ impl<'a> HubAdmin<'a> {
                     return HubAdminResponse::AdminChanged {
                         node_id: node_id.to_string(),
                         is_admin: false,
-                    }
+                    };
                 }
                 Err(e) => {
                     return HubAdminResponse::Error {
                         message: format!("identity lookup failed: {e}"),
-                    }
+                    };
                 }
             }
         };
@@ -414,7 +446,7 @@ impl<'a> HubAdmin<'a> {
         &self,
         display_name: Option<String>,
         bio: Option<String>,
-        accent_color: Option<String>,
+        accent_color: Option<i64>,
         now: i64,
     ) -> HubAdminResponse {
         if let Some(name) = &display_name {
@@ -448,6 +480,7 @@ impl<'a> HubAdmin<'a> {
             bio,
             avatar_blake3: None,
             accent_color,
+            ext: None,
             is_self: true,
             is_hub: false,
             first_seen: now,
@@ -527,12 +560,98 @@ impl<'a> HubAdmin<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sqlite::{
-        test_pool, SqliteFriendStore, SqliteGrantStore, SqliteGroupStore, SqliteIdentityStore,
-        SqlitePeerDirectory,
-    };
+    use crate::acl::sqlite::SqliteGrantStore;
+    use crate::friend::sqlite::SqliteFriendStore;
+    use crate::group::sqlite::SqliteGroupStore;
+    use crate::identity::sqlite::SqliteIdentityStore;
+    use crate::profile::sqlite::SqlitePeerDirectory;
+    use crate::sqlite::test_pool;
     use sqlx::SqlitePool;
     use std::sync::Arc;
+
+    #[test]
+    fn profile_accents_keep_the_legacy_serialized_string_shape() {
+        for (color, expected) in [
+            (Some(0x12abef), Some("#12abef")),
+            (Some(0), Some("#000000")),
+            (Some(0x1234567), Some("#1234567")),
+            (Some(-1), Some("#-000001")),
+            (None, None),
+        ] {
+            let request = HubAdminRequest::SetProfile {
+                display_name: None,
+                bio: None,
+                accent_color: color,
+            };
+            let response = HubAdminResponse::Profile {
+                display_name: None,
+                bio: None,
+                accent_color: color,
+            };
+            let request_json = serde_json::to_value(&request).unwrap();
+            let response_json = serde_json::to_value(&response).unwrap();
+            assert_eq!(
+                request_json["SetProfile"]["accent_color"],
+                serde_json::json!(expected)
+            );
+            assert_eq!(
+                response_json["Profile"]["accent_color"],
+                serde_json::json!(expected)
+            );
+            assert_eq!(
+                serde_json::from_value::<HubAdminRequest>(request_json).unwrap(),
+                request
+            );
+            assert_eq!(
+                serde_json::from_value::<HubAdminResponse>(response_json).unwrap(),
+                response
+            );
+        }
+    }
+
+    #[test]
+    fn profile_accents_accept_legacy_strings_and_reject_malformed_values() {
+        for (hex, expected) in [
+            ("#abc", Some(0xabc)),
+            ("###1234567", Some(0x1234567)),
+            ("#-000001", Some(-1)),
+        ] {
+            let request: HubAdminRequest = serde_json::from_value(serde_json::json!({
+                "SetProfile": { "accent_color": hex }
+            }))
+            .unwrap();
+            let response: HubAdminResponse = serde_json::from_value(serde_json::json!({
+                "Profile": { "accent_color": hex }
+            }))
+            .unwrap();
+            assert!(
+                matches!(request, HubAdminRequest::SetProfile { accent_color, .. } if accent_color == expected)
+            );
+            assert!(
+                matches!(response, HubAdminResponse::Profile { accent_color, .. } if accent_color == expected)
+            );
+        }
+
+        for value in [serde_json::json!("#xyz"), serde_json::json!(123)] {
+            let request = serde_json::json!({ "SetProfile": { "accent_color": value } });
+            let response = serde_json::json!({ "Profile": { "accent_color": value } });
+            assert!(serde_json::from_value::<HubAdminRequest>(request).is_err());
+            assert!(serde_json::from_value::<HubAdminResponse>(response).is_err());
+        }
+
+        assert!(
+            serde_json::from_value::<HubAdminRequest>(serde_json::json!({
+                "SetProfile": {}
+            }))
+            .is_ok()
+        );
+        assert!(
+            serde_json::from_value::<HubAdminResponse>(serde_json::json!({
+                "Profile": {}
+            }))
+            .is_ok()
+        );
+    }
 
     struct Harness {
         identities: SqliteIdentityStore,
@@ -613,15 +732,17 @@ mod tests {
     async fn friend_allow_does_not_demote_an_accepted_friend() {
         let h = harness().await;
         h.friends
-            .upsert_edge(FriendEdge {
-                node_id: "peer-a".to_string(),
-                status: FriendStatus::Accepted,
-                direction: FriendDirection::Inbound,
-                alias: None,
-                group_name: None,
-                created_at: 1,
-                updated_at: 1,
-            })
+            .upsert_edge(FriendEdge::new(
+                "peer-a".to_string(),
+                None,
+                Some(IrohNodeId {
+                    transport: IrohTransport::Iroh,
+                    node_id: "peer-a".to_string(),
+                }),
+                FriendStatus::Accepted,
+                FriendDirection::Inbound,
+                1,
+            ))
             .await
             .unwrap();
         let handler = admin(&h);
@@ -666,6 +787,7 @@ mod tests {
                 bio: Some("hi".to_string()),
                 avatar_blake3: None,
                 accent_color: None,
+                ext: None,
                 is_self: false,
                 is_hub: false,
                 first_seen: 100,
@@ -912,7 +1034,7 @@ mod tests {
                 HubAdminRequest::SetProfile {
                     display_name: Some("hub".to_string()),
                     bio: Some("a friendly hub".to_string()),
-                    accent_color: Some("#00ff00".to_string()),
+                    accent_color: Some(0x00ff00),
                 },
                 100,
             )
@@ -922,7 +1044,7 @@ mod tests {
             HubAdminResponse::Profile {
                 display_name: Some("hub".to_string()),
                 bio: Some("a friendly hub".to_string()),
-                accent_color: Some("#00ff00".to_string()),
+                accent_color: Some(0x00ff00),
             }
         );
 

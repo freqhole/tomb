@@ -418,13 +418,15 @@ async fn mobile_auto_init(
         );
 
         // create a default admin user for mobile
-        let user_service = grimoire::users::UserService::new();
         let admin_request = grimoire::users::CreateUserRequest {
             username: "admin".to_string(),
             role: Some(grimoire::users::UserRole::Admin),
             invite_code: None,
         };
-        match user_service.register_user(&admin_request).await.data {
+        match grimoire::users::provision::register_user(&admin_request)
+            .await
+            .data
+        {
             Some(user) => {
                 if let Err(e) = app_config::save_admin_user(app_handle, &user.id, &user.username) {
                     tracing::warn!(error = %e, "failed to save admin user to app config");

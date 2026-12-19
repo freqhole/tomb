@@ -13,6 +13,16 @@ export {
 export type { AddPeerContext, TransitionResult } from "./add-peer/machine.js";
 export { createAddPeerFlow } from "./add-peer/runner.js";
 export type { AddPeerFlow } from "./add-peer/runner.js";
+export {
+  createPendingConnectionSchema,
+  createPendingConnectionStore,
+  type StoredPendingRemote,
+} from "./add-peer/pending-store.js";
+export {
+  createSavedConnectionSchema,
+  createSavedConnectionStore,
+  type StoredConnection,
+} from "./add-peer/saved-store.js";
 export type {
   AddPeerEffect,
   AddPeerEvent,
@@ -26,3 +36,12 @@ export type {
   PendingRemoteStage,
   SavedRemote,
 } from "./add-peer/types.js";
+export {
+  createLinkDeviceFlow,
+  type LinkDeviceFlow,
+  type LinkDeviceFlowDeps,
+  type LinkDeviceFlowOptions,
+  type LinkDeviceMode,
+  type LinkDeviceStage,
+  type LinkDeviceState,
+} from "./link-device/runner.js";

@@ -29,14 +29,15 @@ use iroh::endpoint::presets;
 use iroh::protocol::Router;
 use iroh::{Endpoint, RelayMode};
 
-use haruspex::knock::policy::{GrantOnAcceptPolicy, KnockPolicy};
+use haruspex::acl::GrantStore;
+use haruspex::acl::Role;
+use haruspex::knock::policy::GrantOnAcceptPolicy;
+use haruspex::knock::sqlite::SqliteKnockStore;
+use haruspex::knock::{KnockDecision, KnockDirection, KnockScope, KnockStatus, KnockStore};
 use haruspex::protocol::codec;
 use haruspex::protocol::iroh_transport::FriendzProtocolHandler;
 use haruspex::protocol::messages::{CoreMessage, FriendzMessage, WireKnockScope, FRIENDZ_ALPN};
 use haruspex::protocol::service::FriendzService;
-use haruspex::stores::grant_store::Role;
-use haruspex::stores::knock_store::{KnockDecision, KnockDirection, KnockScope, KnockStatus};
-use haruspex::stores::{GrantStore, KnockStore};
 use haruspex::testing::{grant_store, identity_store, knock_store, open_in_memory};
 
 /// one composition root: an iroh endpoint + router running the friendz
@@ -45,9 +46,9 @@ use haruspex::testing::{grant_store, identity_store, knock_store, open_in_memory
 /// at the end.
 struct AuthPeer {
     endpoint: Endpoint,
-    identities: Arc<haruspex::sqlite::SqliteIdentityStore>,
+    identities: Arc<haruspex::identity::sqlite::SqliteIdentityStore>,
     grants: Arc<dyn GrantStore>,
-    knocks: Arc<haruspex::sqlite::SqliteKnockStore>,
+    knocks: Arc<SqliteKnockStore>,
 }
 
 async fn build_peer(local_username: &str) -> AuthPeer {
@@ -94,9 +95,9 @@ async fn build_peer(local_username: &str) -> AuthPeer {
 /// ride `dispatch`'s generic reply path.
 #[derive(Clone)]
 struct KnockResponder {
-    identities: Arc<haruspex::sqlite::SqliteIdentityStore>,
+    identities: Arc<haruspex::identity::sqlite::SqliteIdentityStore>,
     grants: Arc<dyn GrantStore>,
-    knocks: Arc<haruspex::sqlite::SqliteKnockStore>,
+    knocks: Arc<SqliteKnockStore>,
     local_node_id: String,
 }
 
@@ -152,32 +153,40 @@ impl iroh::protocol::ProtocolHandler for KnockResponder {
             default_role: Role::Viewer,
             granted_by: self.local_node_id.clone(),
         };
-        let outcome = policy.on_accept(&local_knock).await.unwrap_or_else(|e| {
-            panic!("GrantOnAcceptPolicy denied the knock: {e}");
-        });
+        let accepted = haruspex::knock::decision::accept(
+            self.knocks.as_ref(),
+            local_knock.id,
+            &policy,
+            &self.local_node_id,
+        )
+        .await
+        .map_err(iroh::protocol::AcceptError::from_err)?;
+        let decision = accepted.decisions.last().ok_or_else(|| {
+            iroh::protocol::AcceptError::from_err(std::io::Error::other(
+                "accepted knock has no stored decision",
+            ))
+        })?;
+        let granted_role = decision
+            .granted_role
+            .as_deref()
+            .map(|role| {
+                Role::parse(role).ok_or_else(|| {
+                    iroh::protocol::AcceptError::from_err(std::io::Error::other(format!(
+                        "invalid stored knock role: {role}"
+                    )))
+                })
+            })
+            .transpose()?;
         println!(
             "responder's GrantOnAcceptPolicy decided: {:?} (role: {:?})",
-            outcome.status, outcome.granted_role
+            accepted.status, granted_role
         );
-
-        self.knocks
-            .record_decision(
-                local_knock.id,
-                KnockDecision {
-                    by_node_id: self.local_node_id.clone(),
-                    outcome: outcome.status,
-                    granted_role: outcome.granted_role.map(|r| r.as_str().to_string()),
-                    at: 1_700_000_002,
-                },
-            )
-            .await
-            .map_err(iroh::protocol::AcceptError::from_err)?;
 
         let reply = FriendzMessage::Core(CoreMessage::KnockOutcome {
             v: 1,
             knock_id: Some(knock_id),
-            status: outcome.status,
-            granted_role: outcome.granted_role,
+            status: accepted.status,
+            granted_role,
             granted_resource_ids: Vec::new(),
             by_node_id: Some(self.local_node_id.clone()),
         });

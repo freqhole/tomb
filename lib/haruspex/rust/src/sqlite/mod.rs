@@ -1,6 +1,6 @@
-//! sqlite implementations of the store traits, plus the migration runner.
+//! sqlite pool setup and migration runner.
 //!
-//! every query in this module goes through sqlx's runtime-checked
+//! feature adapters use sqlx's runtime-checked
 //! `sqlx::query`/`sqlx::query_as`/`sqlx::query_scalar`, never the
 //! compile-time `query!`/`query_as!` macros. this is deliberate: haruspex is
 //! a library crate meant to be pulled in as a path or git dependency by
@@ -14,28 +14,8 @@
 //! compile-time dependency on any database at all, in any consuming
 //! context. the tradeoff is losing compile-time sql validation, which this
 //! crate's test suite covers instead - every query here is exercised by a
-//! test. do not reintroduce `query!`/`query_as!` here without solving the
+//! test. do not reintroduce `query!`/`query_as!` in adapters without solving the
 //! multi-consumer `DATABASE_URL` conflict first.
-
-pub mod challenge_store;
-pub mod credential_store;
-pub mod friend_store;
-pub mod grant_store;
-pub mod group_store;
-pub mod identity_store;
-pub mod invite_store;
-pub mod knock_store;
-pub mod peer_directory;
-
-pub use challenge_store::SqliteChallengeStore;
-pub use credential_store::SqliteCredentialStore;
-pub use friend_store::SqliteFriendStore;
-pub use grant_store::SqliteGrantStore;
-pub use group_store::SqliteGroupStore;
-pub use identity_store::SqliteIdentityStore;
-pub use invite_store::SqliteInviteStore;
-pub use knock_store::SqliteKnockStore;
-pub use peer_directory::SqlitePeerDirectory;
 
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
@@ -68,8 +48,13 @@ pub enum OpenError {
 /// prefer [`open`] or [`open_at`] instead, which handle opening the pool
 /// too.
 pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::migrate::MigrateError> {
-    sqlx::migrate!("./migrations").run(pool).await
+    MIGRATOR.run(pool).await
 }
+
+/// haruspex's embedded migrations, exposed so a host can check how far a
+/// database file is (for example before taking a backup) without opening it
+/// through [`open`], which would apply them.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// open (creating if needed) haruspex's own sqlite db under
 /// `<data_dir>/haruspex.db` and run migrations. returns a cloneable pool.

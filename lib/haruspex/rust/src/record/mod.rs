@@ -1,0 +1,30 @@
+//! shared record primitives: bounded [`Extra`] bags for unknown row fields,
+//! namespaced opaque [`Ext`] app data, versioned [`Envelope`] tombstones, and
+//! [`canonical_json`] for deterministic RFC 8785 bytes.
+//!
+//! sqlite conventions: `rev INTEGER NOT NULL DEFAULT 0`,
+//! `deleted_at INTEGER`, `v INTEGER NOT NULL DEFAULT 1`,
+//! `ext/extra TEXT NOT NULL DEFAULT '{}'`, an index on `updated_at`, and
+//! `record_id` as the primary key with peer references indexed (unique
+//! where present). this module is a contract-only port: it has
+//! no dependency on another module, adapter, clock, or app. time is supplied
+//! by callers, and this module owns no persistence implementation.
+//!
+//! module removal: first remove consumer imports and the public-surface
+//! contract, then remove `pub mod record;` from the crate root and delete
+//! this module and its fixtures.
+//!
+//! compatibility: bags are limited to 65,536 compact-json bytes and depth
+//! eight; over-limit bags are dropped whole, warned once, and report
+//! `was_dropped`, without a global counter. canonical json follows RFC 8785
+//! key ordering and number rules. envelopes require a nonempty id, nonzero
+//! version, unsigned revision, and signed update time; tombstones retain the
+//! record with `deleted_at` set.
+
+mod canonical;
+mod envelope;
+mod extra;
+
+pub use canonical::canonical_json;
+pub use envelope::{bump_rev, tombstone, Envelope};
+pub use extra::{Ext, Extra, MAX_EXTRA_BYTES, MAX_EXTRA_DEPTH};

@@ -16,12 +16,6 @@ interface ConfigUpgradeResult {
   new_version: string;
   spume_updated: boolean;
   spume_files: number;
-  haruspex_migration?: {
-    status: string;
-    summary?: string;
-    error?: string;
-    reason?: string;
-  };
   reliquary_migration?: {
     status: string;
     summary?: string;

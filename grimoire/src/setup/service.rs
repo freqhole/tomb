@@ -11,9 +11,7 @@ use crate::config::{
 };
 use crate::database;
 use crate::error::SetupStep;
-use crate::users::{
-    CreateInviteCodeRequest, CreateUserRequest, InviteCodeType, User, UserRole, UserService,
-};
+use crate::users::{CreateInviteCodeRequest, CreateUserRequest, User, UserRole};
 use crate::wordlist::{
     initialize_wordlist, ManagementWordlistConfig, WordlistConfig, WordlistService,
 };
@@ -390,10 +388,8 @@ impl SetupService {
 
     /// step 5: create system root user (hardcoded username)
     async fn create_system_root_user(&self) -> Result<User, GrimoireError> {
-        let service = UserService::new();
-
         // use bootstrap method which bypasses the permission check
-        let response = service.bootstrap_root_user(SYSTEM_ROOT_USERNAME).await;
+        let response = crate::users::provision::bootstrap_root_user(SYSTEM_ROOT_USERNAME).await;
 
         match response.data {
             Some(user) => Ok(user),
@@ -413,15 +409,13 @@ impl SetupService {
 
     /// step 6: create admin user with provided username
     async fn create_admin_user(&self, username: &str) -> Result<User, GrimoireError> {
-        let service = UserService::new();
-
         let request = CreateUserRequest {
             username: username.to_string(),
             role: Some(UserRole::Admin),
             invite_code: None,
         };
 
-        let response = service.register_user(&request).await;
+        let response = crate::users::provision::register_user(&request).await;
 
         match response.data {
             Some(user) => Ok(user),
@@ -441,8 +435,7 @@ impl SetupService {
 
     /// step 6: generate API key for user
     async fn generate_api_key(&self, user_id: &str) -> Result<String, GrimoireError> {
-        let service = UserService::new();
-        let response = service.generate_api_key(user_id).await;
+        let response = crate::users::api_keys::generate_api_key(user_id).await;
 
         match response.data.and_then(|u| u.api_key) {
             Some(key) => Ok(key),
@@ -455,17 +448,14 @@ impl SetupService {
 
     /// step 7: generate invite code (grants admin role for CLI setup)
     async fn generate_invite_code(&self, user: &User) -> Result<String, GrimoireError> {
-        let service = UserService::new();
-
         let request = CreateInviteCodeRequest {
-            code_type: Some(InviteCodeType::Invite),
             link_for_user_id: None,
             expires_hours: None,
             grants_role: Some(UserRole::Admin), // CLI setup generates admin invites
             max_uses: None,
         };
 
-        let response = service.generate_invite_codes(&request, 1, 3, user).await;
+        let response = crate::users::provision::generate_invite_codes(&request, 1, 3, user).await;
 
         match response.data.and_then(|codes| codes.into_iter().next()) {
             Some(code) => Ok(code.code),

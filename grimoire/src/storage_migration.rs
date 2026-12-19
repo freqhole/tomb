@@ -125,7 +125,7 @@ fn sync_parent(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     let mut temp = NamedTempFile::new_in(path.parent().context("path has no parent")?)?;
     temp.write_all(bytes)?;
     temp.as_file().sync_all()?;
@@ -384,6 +384,17 @@ pub fn schedule_with_preferences(
         bail!("a storage change is already pending; finish or cancel it first");
     }
     let report = preview(&config_path, operation, destination)?;
+    let data = fs::canonicalize(read_config_from_file(&config_path)?.data_dir)?;
+    let mut roots = vec![data];
+    if matches!(operation, Operation::MoveData | Operation::SelectData) {
+        roots.push(report.destination.clone());
+    }
+    roots.sort();
+    roots.dedup();
+    let _held = roots
+        .iter()
+        .map(|root| lock(&root.join(DATA_LOCK), false))
+        .collect::<Result<Vec<_>>>()?;
     if let Some(reason) = &report.blocked_reason {
         bail!("{reason}");
     }
@@ -455,6 +466,59 @@ pub fn cancel(config: &Path) -> Result<()> {
     }
     fs::remove_file(pending_path(&config))?;
     sync_parent(&config)
+}
+
+pub(crate) struct OfflineDataLease {
+    _locks: Vec<File>,
+}
+
+pub(crate) fn lock_offline_data(config_path: &Path) -> Result<OfflineDataLease> {
+    let config_path = fs::canonicalize(config_path)?;
+    let queue_lock = lock(&config_path.with_extension("toml.storage-queue.lock"), true)?;
+    if pending(&config_path)? {
+        bail!("a storage move is pending; complete it before restoring a backup");
+    }
+    let config = read_config_from_file(&config_path)?;
+    let data = fs::canonicalize(&config.data_dir)?;
+    let data_lock = lock(&data.join(DATA_LOCK), true)?;
+    let current = read_config_from_file(&config_path)?;
+    if fs::canonicalize(&current.data_dir)? != data
+        || current.database_path() != config.database_path()
+    {
+        bail!("database configuration changed while acquiring the storage lock; retry");
+    }
+    Ok(OfflineDataLease {
+        _locks: vec![queue_lock, data_lock],
+    })
+}
+
+pub(crate) fn lock_config_upgrade(config_path: &Path) -> Result<Vec<File>> {
+    let config_path = fs::canonicalize(config_path)?;
+    let queue = lock(&config_path.with_extension("toml.storage-queue.lock"), true)?;
+    if pending(&config_path)? {
+        bail!("complete the pending storage change before upgrading the config");
+    }
+    let values: toml::Value = toml::from_str(&fs::read_to_string(&config_path)?)?;
+    let data_dir = match values.get("data_dir") {
+        Some(value) => PathBuf::from(value.as_str().context("invalid data directory in config")?),
+        None => {
+            let template: toml::Value = toml::from_str(crate::config::CONFIG_TEMPLATE)?;
+            PathBuf::from(
+                template
+                    .get("data_dir")
+                    .and_then(toml::Value::as_str)
+                    .context("config template has no data directory")?,
+            )
+        }
+    };
+    match fs::canonicalize(&data_dir) {
+        Ok(data) => {
+            let held = lock(&data.join(DATA_LOCK), false)?;
+            Ok(vec![queue, held])
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(vec![queue]),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// called before opening pools; shared leases prevent a new binary moving live storage.

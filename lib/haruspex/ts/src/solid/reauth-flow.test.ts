@@ -59,6 +59,30 @@ describe("createReauthFlow", () => {
     });
   });
 
+  it("reports the original failure while keeping the displayed error and allowing retry", async () => {
+    await createRoot(async (dispose) => {
+      const failure = new Error("peer unreachable");
+      const authenticate = vi.fn()
+        .mockRejectedValueOnce(failure)
+        .mockResolvedValueOnce({ success: true });
+      const onError = vi.fn();
+      const onSuccess = vi.fn();
+      const flow = createReauthFlow({ authenticate, onError, onSuccess, onClose: vi.fn() });
+
+      await flow.submit({ username: "viz", mode: "login" });
+      expect(onError).toHaveBeenCalledWith(failure);
+      expect(flow.error()).toBe("peer unreachable");
+      expect(flow.isLoading()).toBe(false);
+      expect(onSuccess).not.toHaveBeenCalled();
+
+      await flow.submit({ username: "viz", mode: "login" });
+      expect(flow.error()).toBeNull();
+      expect(onSuccess).toHaveBeenCalledOnce();
+      expect(onError).toHaveBeenCalledOnce();
+      dispose();
+    });
+  });
+
   it("submit clears a previous error before retrying", async () => {
     await createRoot(async (dispose) => {
       const authenticate = vi

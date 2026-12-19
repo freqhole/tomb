@@ -183,7 +183,6 @@ async fn query_song_favorites(
         .collect();
 
     crate::music::crud::enrich_song_usernames(
-        pool,
         results.iter_mut().map(|r| &mut r.song.song).collect(),
     )
     .await?;
@@ -223,7 +222,6 @@ async fn query_album_favorites(
         .collect();
 
     crate::music::crud::enrich_album_usernames(
-        pool,
         results.iter_mut().map(|r| &mut r.album.album).collect(),
     )
     .await?;

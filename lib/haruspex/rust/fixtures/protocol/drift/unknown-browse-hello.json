@@ -1,0 +1,22 @@
+{
+  "description": "unknown browse capabilities fail closed to knock",
+  "input": {
+    "type": "hello",
+    "v": 1,
+    "nodeId": "node-abc",
+    "capabilities": {
+      "browse": "sometimes"
+    }
+  },
+  "expect": {
+    "kind": "core",
+    "message": {
+      "type": "hello",
+      "v": 1,
+      "nodeId": "node-abc",
+      "capabilities": {
+        "browse": "knock"
+      }
+    }
+  }
+}

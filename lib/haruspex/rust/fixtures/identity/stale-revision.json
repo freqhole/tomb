@@ -1,0 +1,7 @@
+{
+  "name": "stale revision",
+  "accepted_rev": 3,
+  "delivered_rev": 2,
+  "expected": "stale_revision",
+  "accepted_state_unchanged": true
+}

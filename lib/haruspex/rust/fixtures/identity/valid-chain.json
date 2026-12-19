@@ -1,0 +1,10 @@
+{
+  "name": "valid chain",
+  "accepted_rev": 3,
+  "documents": [
+    {"rev": 1, "previous": null, "signed_by": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"rev": 2, "previous": "sha256:1111111111111111111111111111111111111111111111111111111111111111", "signed_by": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"rev": 3, "previous": "sha256:2222222222222222222222222222222222222222222222222222222222222222", "signed_by": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+  ],
+  "expected": "accepted"
+}

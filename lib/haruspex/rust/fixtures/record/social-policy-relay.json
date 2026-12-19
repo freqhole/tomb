@@ -1,0 +1,135 @@
+[
+  {
+    "name": "app exact drop is projected for an inherited user allow",
+    "user_namespaces": {
+      "default": "pass_through",
+      "overrides": {}
+    },
+    "user_kinds": [],
+    "stored_allowed_namespaces": {
+      "default_rule": "pass_through",
+      "overrides": {}
+    },
+    "stored_allowed_kinds": {
+      "default_rule": "pass_through",
+      "overrides": []
+    },
+    "external_allowed_namespaces": {
+      "default_rule": "pass_through",
+      "overrides": {}
+    },
+    "external_allowed_kinds": {
+      "default_rule": "pass_through",
+      "overrides": [
+        {
+          "namespace": "remote",
+          "kind": "private",
+          "rule": "drop"
+        }
+      ]
+    },
+    "expected_namespaces": {
+      "default": "pass_through",
+      "overrides": {}
+    },
+    "expected_kinds": [
+      {
+        "namespace": "remote",
+        "kind": "private",
+        "rule": "drop"
+      }
+    ],
+    "expect_error": false
+  },
+  {
+    "name": "exact namespaced allow cannot escape a drop kind default",
+    "user_namespaces": {
+      "default": "pass_through",
+      "overrides": {}
+    },
+    "user_kinds": [],
+    "stored_allowed_namespaces": {
+      "default_rule": "pass_through",
+      "overrides": {}
+    },
+    "stored_allowed_kinds": {
+      "default_rule": "drop",
+      "overrides": [
+        {
+          "namespace": "remote",
+          "kind": "public",
+          "rule": "pass_through"
+        }
+      ]
+    },
+    "external_allowed_namespaces": {
+      "default_rule": "pass_through",
+      "overrides": {}
+    },
+    "external_allowed_kinds": {
+      "default_rule": "drop",
+      "overrides": [
+        {
+          "namespace": "remote",
+          "kind": "public",
+          "rule": "pass_through"
+        }
+      ]
+    },
+    "expected_namespaces": null,
+    "expected_kinds": null,
+    "expect_error": true
+  },
+  {
+    "name": "namespace drop wins over an exact app allow",
+    "user_namespaces": {
+      "default": "pass_through",
+      "overrides": {}
+    },
+    "user_kinds": [],
+    "stored_allowed_namespaces": {
+      "default_rule": "pass_through",
+      "overrides": {
+        "remote": "drop"
+      }
+    },
+    "stored_allowed_kinds": {
+      "default_rule": "pass_through",
+      "overrides": [
+        {
+          "namespace": "remote",
+          "kind": "public",
+          "rule": "pass_through"
+        }
+      ]
+    },
+    "external_allowed_namespaces": {
+      "default_rule": "pass_through",
+      "overrides": {}
+    },
+    "external_allowed_kinds": {
+      "default_rule": "pass_through",
+      "overrides": [
+        {
+          "namespace": "remote",
+          "kind": "public",
+          "rule": "pass_through"
+        }
+      ]
+    },
+    "expected_namespaces": {
+      "default": "pass_through",
+      "overrides": {
+        "remote": "drop"
+      }
+    },
+    "expected_kinds": [
+      {
+        "namespace": "remote",
+        "kind": "public",
+        "rule": "drop"
+      }
+    ],
+    "expect_error": false
+  }
+]

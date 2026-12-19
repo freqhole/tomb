@@ -1,0 +1,9 @@
+{
+  "scope": {
+    "kind": "resource",
+    "resource_id": "canvas-1",
+    "requested_role": "member"
+  },
+  "expected_resource_id": "canvas-1",
+  "expected_role": "member"
+}

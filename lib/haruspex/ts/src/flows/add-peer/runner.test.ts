@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+import { createRoot } from "solid-js";
+import { createAddPeer } from "../../solid/add-peer.js";
 
 import { createAddPeerFlow } from "./runner.js";
-import type { AddPeerFlowDeps, PendingRemote, PeerServerInfo, SavedRemote } from "./types.js";
+import { RegistrationAttemptError } from "../../webauthn/transport.js";
+import type {
+  AddPeerFlowDeps,
+  AddPeerState,
+  PendingRemote,
+  PeerServerInfo,
+  SavedRemote,
+} from "./types.js";
 
 const NODE_ID = "c".repeat(64);
 
@@ -75,6 +84,154 @@ function makeDeps(overrides: Partial<AddPeerFlowDeps> = {}): {
 }
 
 describe("createAddPeerFlow (bundled runner)", () => {
+  it("publishes intermediate and same-step async state, and supports unsubscribing", async () => {
+    const { deps } = makeDeps({
+      authenticateHttp: async () => {
+        throw new Error("sign in failed");
+      },
+    });
+    const flow = createAddPeerFlow(deps);
+    const states: AddPeerState[] = [];
+    const unsubscribe = flow.subscribe((state) => states.push(state));
+    const connecting = flow.dispatch({ type: "SUBMIT_URL", input: "https://hub.example" });
+    expect(states.at(-1)?.step).toBe("testing");
+    await connecting;
+    expect(states.at(-1)?.step).toBe("auth");
+    const authenticating = flow.dispatch({ type: "SUBMIT_AUTH", mode: "login", username: "alice" });
+    expect(states.at(-1)).toMatchObject({ step: "auth", authPending: true });
+    await authenticating;
+    expect(states.at(-1)).toMatchObject({ step: "auth", error: "sign in failed" });
+    expect(states.at(-1)).not.toMatchObject({ authPending: true });
+    unsubscribe();
+    const count = states.length;
+    await flow.dispatch({ type: "MODAL_CLOSE" });
+    expect(states).toHaveLength(count);
+    flow.dispose();
+  });
+
+  it("does not start an obsolete connection after a cancelled duplicate lookup resolves", async () => {
+    let finish!: (remotes: SavedRemote[]) => void;
+    const getAllRemotes = vi.fn(
+      () =>
+        new Promise<SavedRemote[]>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const getServerInfo = vi.fn(async () => INFO);
+    const { deps } = makeDeps({ getAllRemotes, getServerInfo });
+    const flow = createAddPeerFlow(deps);
+    const connecting = flow.dispatch({ type: "SUBMIT_URL", input: "https://old.example" });
+    await vi.waitFor(() => expect(getAllRemotes).toHaveBeenCalledOnce());
+    await flow.dispatch({ type: "MODAL_CLOSE" });
+    finish([]);
+    await connecting;
+    expect(getServerInfo).not.toHaveBeenCalled();
+    expect(flow.state().step).toBe("url");
+    flow.dispose();
+  });
+
+  it("ignores an old dismiss timer after reopening and completing another target", async () => {
+    const onClose = vi.fn();
+    const onSuccess = vi.fn();
+    const { deps, timers } = makeDeps({ whoami: async () => true, onClose, onSuccess });
+    const flow = createAddPeerFlow(deps);
+    await flow.dispatch({ type: "SUBMIT_URL", input: "https://old.example" });
+    await flow.dispatch({ type: "MODAL_OPEN" });
+    await flow.dispatch({ type: "SUBMIT_URL", input: "https://new.example" });
+    timers[0].fire();
+    expect(onSuccess).not.toHaveBeenCalled();
+    timers[1].fire();
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(onSuccess).toHaveBeenCalledOnce();
+    expect(onSuccess.mock.calls[0][0].base_url).toBe("https://new.example");
+    flow.dispose();
+  });
+
+  it("notifies success before closing disposes the reactive owner, then ignores late callbacks", async () => {
+    let dispose!: () => void;
+    const onSuccess = vi.fn();
+    const onClose = vi.fn(() => dispose());
+    const { deps, timers } = makeDeps({ whoami: async () => true, onSuccess, onClose });
+    const peer = createRoot((cleanup) => {
+      dispose = cleanup;
+      return createAddPeer(deps);
+    });
+    await peer.dispatch({ type: "SUBMIT_URL", input: "https://hub.example" });
+    expect(peer.complete()?.remote.base_url).toBe("https://hub.example");
+    timers[0].fire();
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(onSuccess).toHaveBeenCalledOnce();
+    timers[0].fire();
+    expect(onSuccess).toHaveBeenCalledOnce();
+  });
+
+  it("retains signup fields, blocks new signup, and resumes only the original completion", async () => {
+    const retryRegistration = vi.fn().mockResolvedValue({ success: true });
+    const authenticateHttp = vi.fn().mockRejectedValue(
+      new RegistrationAttemptError({
+        error: "account write failed",
+        registrationRecovery: true,
+        retryRegistration,
+      }),
+    );
+    const { deps, remotes } = makeDeps({ authenticateHttp });
+    const flow = createAddPeerFlow(deps);
+    await flow.dispatch({ type: "SUBMIT_URL", input: "https://hub.example" });
+    const submit = {
+      type: "SUBMIT_AUTH",
+      mode: "register",
+      username: "alice",
+      inviteCode: "join",
+    } as const;
+    await flow.dispatch(submit);
+    expect(flow.state()).toMatchObject({
+      step: "auth",
+      authData: { mode: "register", username: "alice", inviteCode: "join" },
+      registrationRecovery: { registrationRecovery: true },
+    });
+    await flow.dispatch(submit);
+    expect(authenticateHttp).toHaveBeenCalledOnce();
+    await flow.dispatch({ type: "RETRY_REGISTRATION" });
+    expect(retryRegistration).toHaveBeenCalledOnce();
+    expect(flow.state().step).toBe("complete");
+    expect(remotes).toHaveLength(1);
+    flow.dispose();
+  });
+
+  it("discards a cancelled auth result rather than attaching its recovery to another hub", async () => {
+    let reject!: (error: Error) => void;
+    const { deps } = makeDeps({
+      authenticateHttp: () =>
+        new Promise<void>((_, fail) => {
+          reject = fail;
+        }),
+    });
+    const flow = createAddPeerFlow(deps);
+    await flow.dispatch({ type: "SUBMIT_URL", input: "https://first.example" });
+    const pending = flow.dispatch({
+      type: "SUBMIT_AUTH",
+      mode: "register",
+      username: "alice",
+      inviteCode: "join",
+    });
+    await flow.dispatch({ type: "BACK" });
+    await flow.dispatch({ type: "SUBMIT_URL", input: "https://second.example" });
+    reject(
+      new RegistrationAttemptError({
+        error: "old completion failed",
+        registrationRecovery: true,
+        retryRegistration: async () => ({ success: true }),
+      }),
+    );
+    await pending;
+    expect(flow.state()).toMatchObject({
+      step: "auth",
+      url: "https://second.example",
+      error: null,
+    });
+    expect(flow.state()).not.toHaveProperty("registrationRecovery");
+    flow.dispose();
+  });
   it("drives submit -> probe -> auth for an unauthed peer, persisting the pending stages", async () => {
     const { deps, pendingStore } = makeDeps();
     const flow = createAddPeerFlow(deps);

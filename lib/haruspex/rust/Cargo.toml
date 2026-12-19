@@ -22,10 +22,13 @@ sqlx = { workspace = true, features = ["sqlite"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 time = { workspace = true }
+# the wire types' typescript schemas are generated from them (`ZodSchema`);
+# pinned like grimoire's until its planned redesign.
+zod_gen = "=1.3.0"
+zod_gen_derive = "=1.3.0"
 # every store trait is `#[async_trait] pub trait X: Send + Sync`, matching
 # the style used across the freqhole crates.
 async-trait = "0.1"
@@ -34,14 +37,16 @@ async-trait = "0.1"
 # the node id strings themselves.
 ed25519-dalek = "3"
 hex = "0.4"
-# invite-code + api-key generation (see stores::invite_store and
+# invite-code + api-key generation (see invite and
 # identity::api_key).
 rand = { workspace = true }
+sha2 = { workspace = true }
 # the webauthn ceremony module (feature-gated, see below).
 webauthn-rs = { version = "0.6", features = [
     "danger-allow-state-serialisation",
     "conditional-ui",
 ], optional = true }
+openssl = { workspace = true, optional = true }
 # the iroh feature's `FriendzProtocolHandler` (see `protocol::iroh_transport`)
 # - the ONLY place iroh types appear in this crate's protocol-agnostic
 # core, per the transport-agnostic design tenet. the `augur` feature below
@@ -52,13 +57,25 @@ webauthn-rs = { version = "0.6", features = [
 iroh = { workspace = true, optional = true }
 
 [dev-dependencies]
+syn = { version = "2", features = ["full", "visit"] }
+anyhow = { workspace = true }
+axum = { workspace = true }
+clap = { workspace = true }
+tower = { workspace = true, features = ["util"] }
+tower-http = { workspace = true }
+tower-sessions = { workspace = true }
+tower-sessions-sqlx-store = { workspace = true, features = ["sqlite"] }
+url = { workspace = true }
 data-encoding = "2"
 tempfile = "3"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # webauthn_two_transports.rs's minimal software authenticator: real p-256
 # keygen, sha-256 hashing, and ecdsa signing - the same crate webauthn-rs
-# itself already links transitively, so this adds no new native dependency.
+# itself already links transitively, so this adds no new system dependency.
 openssl = "0.10"
+i18n-embed = { version = "0.16.0", features = ["fluent-system"] }
+rust-embed = { version = "8.14.0", features = ["debug-embed"] }
+i18n-embed-fl = "0.10.1"
 
 # macos/linux/windows: the augur feature's lan-discovery backend (see
 # src/augur/desktop.rs). swarm-discovery's raw multicast sockets work fine,
@@ -102,10 +119,11 @@ data-encoding = { version = "2", optional = true }
 
 [features]
 default = []
-# the webauthn ceremony handlers (register/login start+finish) + ChallengeStore.
+# the webauthn ceremony handlers (register/login start+finish).
 # wraps webauthn-rs; off by default since not every consumer needs passkeys
 # (e.g. a pure p2p node with no browser-facing rp).
 webauthn = ["dep:webauthn-rs"]
+vendored-openssl = ["dep:openssl"]
 # the iroh ProtocolHandler shell for the friendz protocol
 # (`protocol::iroh_transport`). off by default: the message types, codec,
 # `FriendzService`, and `dispatch` are all transport-agnostic and usable
@@ -136,6 +154,11 @@ test-utils = []
 [[example]]
 name = "knock-exchange"
 required-features = ["test-utils"]
+
+[[example]]
+name = "account-hub"
+required-features = ["webauthn"]
+test = true
 
 [[example]]
 name = "identity-lifecycle"

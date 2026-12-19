@@ -109,8 +109,7 @@ pub async fn list_albums_by_taxon_value(
         .map(|r| r.to_album_query_result(user_id))
         .collect();
 
-    if let Err(e) =
-        enrich_album_usernames(&pool, albums.iter_mut().map(|a| &mut a.album).collect()).await
+    if let Err(e) = enrich_album_usernames(albums.iter_mut().map(|a| &mut a.album).collect()).await
     {
         return GrimoireResponse::failure(
             "failed to resolve usernames",
@@ -170,8 +169,7 @@ pub async fn list_recently_added_albums(
         .map(|r| r.to_album_query_result(user_id))
         .collect();
 
-    if let Err(e) =
-        enrich_album_usernames(&pool, albums.iter_mut().map(|a| &mut a.album).collect()).await
+    if let Err(e) = enrich_album_usernames(albums.iter_mut().map(|a| &mut a.album).collect()).await
     {
         return GrimoireResponse::failure(
             "failed to resolve usernames",
@@ -249,8 +247,7 @@ pub async fn list_albums_in_era_bin(
         .map(|r| r.to_album_query_result(user_id))
         .collect();
 
-    if let Err(e) =
-        enrich_album_usernames(&pool, albums.iter_mut().map(|a| &mut a.album).collect()).await
+    if let Err(e) = enrich_album_usernames(albums.iter_mut().map(|a| &mut a.album).collect()).await
     {
         return GrimoireResponse::failure(
             "failed to resolve usernames",
@@ -352,8 +349,7 @@ pub async fn list_unassigned_albums(
         .map(|r| r.to_album_query_result(user_id))
         .collect();
 
-    if let Err(e) =
-        enrich_album_usernames(&pool, albums.iter_mut().map(|a| &mut a.album).collect()).await
+    if let Err(e) = enrich_album_usernames(albums.iter_mut().map(|a| &mut a.album).collect()).await
     {
         return GrimoireResponse::failure(
             "failed to resolve usernames",
@@ -773,7 +769,6 @@ pub async fn find_albums_by_merged_key(
     }
 
     if let Err(e) = enrich_album_usernames(
-        &pool,
         out.values_mut()
             .flat_map(|albums| albums.iter_mut())
             .collect(),

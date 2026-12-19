@@ -137,6 +137,19 @@ fn shared_process_lease_prevents_offline_move() {
     drop(held);
 }
 
+#[test]
+fn config_upgrade_accepts_older_incomplete_config() {
+    let f = Fixture::new();
+    let data_dir = toml::Value::String(f.source.to_string_lossy().into_owned());
+    fs::write(
+        &f.config,
+        format!("data_dir = {data_dir}\n[server]\nversion = \"0.1.0\"\n"),
+    )
+    .unwrap();
+    crate::config::upgrade_config(&f.config).unwrap();
+    assert_eq!(read_config_from_file(&f.config).unwrap().data_dir, f.source);
+}
+
 #[tokio::test]
 async fn select_only_keeps_source_and_requires_fresh_setup() {
     let f = Fixture::new();

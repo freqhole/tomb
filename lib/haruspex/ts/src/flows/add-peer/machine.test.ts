@@ -485,7 +485,7 @@ describe("completion", () => {
       { type: "TIMER_FIRED", id: DISMISS_TIMER_ID },
     ]);
     expect(ctx.step).toBe("url");
-    expect(effects).toEqual([{ type: "CALL_ON_CLOSE" }, { type: "CALL_ON_SUCCESS", remote }]);
+    expect(effects).toEqual([{ type: "CALL_ON_SUCCESS", remote }, { type: "CALL_ON_CLOSE" }]);
   });
 });
 
@@ -528,6 +528,43 @@ describe("COMPLETE_PEER_ADDR external push", () => {
 });
 
 describe("back / cancel / lifecycle", () => {
+  it("publishes the address draft and retains it after a failed probe", () => {
+    const { ctx } = run([
+      { type: "MODAL_OPEN", initialInput: "https://first.example" },
+      { type: "INPUT_CHANGE", input: "https://edited.example" },
+      { type: "SUBMIT_URL", input: "https://edited.example" },
+      { type: "DUPLICATE_RESULT", duplicate: null },
+      { type: "CONNECTION_RESULT", outcome: { kind: "failed", error: "offline" } },
+      { type: "INPUT_CHANGE", input: "https://next.example", preserveError: true },
+    ]);
+    expect(projectState(ctx)).toMatchObject({
+      step: "url",
+      input: "https://next.example",
+      error: "offline",
+    });
+  });
+
+  it.each(["connected", "knock_pending"] as const)(
+    "keeps a typed draft when retrying a %s record",
+    (stage) => {
+      const { ctx } = run([
+        { type: "INPUT_CHANGE", input: "https://draft.example" },
+        { type: "RETRY_PENDING", pending: pendingRecord({ stage }) },
+        { type: "BACK" },
+      ]);
+      expect(projectState(ctx)).toMatchObject({ step: "url", input: "https://draft.example" });
+    },
+  );
+
+  it("uses the pending address as the draft when retrying an empty field", () => {
+    const { ctx } = run([
+      { type: "INPUT_CHANGE", input: "  " },
+      { type: "RETRY_PENDING", pending: pendingRecord() },
+      { type: "BACK" },
+    ]);
+    expect(projectState(ctx)).toMatchObject({ step: "url", input: NODE_ID });
+  });
+
   it("BACK from testing cancels the in-flight probe", () => {
     const { ctx, effects } = run([{ type: "SUBMIT_URL", input: NODE_ID }, { type: "BACK" }]);
     expect(ctx.step).toBe("url");
@@ -656,6 +693,7 @@ describe("REQUEST_ACCESS", () => {
     expect(projectState(ctx)).toEqual({
       step: "url",
       subStep: "knock_form",
+      input: NODE_ID,
       error: null,
       pendingRemotes: [],
       serverInfo: info,

@@ -77,7 +77,6 @@ pub async fn handle(
         "users_list" => handlers::users::list(args, caller).await,
         "users_list_assignable" => handlers::users::list_assignable(args, caller).await,
         "users_get" => handlers::users::get(args).await,
-        "users_create" => handlers::users::create(args).await,
         "users_update_role" => handlers::users::update_role(args, caller).await,
         "users_delete" => handlers::users::delete(args, caller).await,
         "users_hard_delete" => handlers::users::hard_delete(args, caller).await,
@@ -85,9 +84,9 @@ pub async fn handle(
         "users_generate_account_link" => handlers::users::generate_account_link(args, caller).await,
         "users_generate_api_key" => handlers::users::generate_api_key(args).await,
         "users_revoke_api_key" => handlers::users::revoke_api_key(args).await,
-        "users_hard_delete_peer_node" => handlers::users::hard_delete_peer_node(args).await,
-        "users_add_peer_node" => handlers::users::add_peer_node(args).await,
-        "users_remove_peer_node" => handlers::users::remove_peer_node(args).await,
+        "users_hard_delete_peer_node" => handlers::peers::hard_delete_for_user(args).await,
+        "users_add_peer_node" => handlers::peers::add_for_user(args).await,
+        "users_remove_peer_node" => handlers::peers::remove(args).await,
 
         // -- invites --
         "invites_list" => handlers::invites::list(args, caller).await,

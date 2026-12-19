@@ -1,0 +1,14 @@
+{
+  "description": "unknown requests receive an unsupported error",
+  "input": {
+    "type": "teleport-request",
+    "v": 1
+  },
+  "expect": {
+    "kind": "unsupported",
+    "messageType": "teleport-request",
+    "reason": "unknown-type",
+    "reply": "error",
+    "replyText": "unknown friendz message type \"teleport-request\""
+  }
+}

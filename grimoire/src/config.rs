@@ -122,6 +122,9 @@ pub struct GrimoireConfig {
     #[serde(default)]
     pub updates: UpdatesConfig,
 
+    /// database/config backups: where they go and how many to keep.
+    #[serde(default)]
+    pub backup: BackupConfig,
     /// Path this config was loaded from. Set by `init_config`; not
     /// (de)serialized. Used by admin handlers that need to write changes
     /// back to disk without re-running cwd-based config discovery.
@@ -190,6 +193,32 @@ pub struct UpdatesConfig {
     /// enable new-version checks (default: false)
     #[serde(default)]
     pub enabled: bool,
+}
+
+/// where backups go and how many automatic ones to keep. see `grimoire::backup`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BackupConfig {
+    /// directory backups are written to. when unset, a `backups` directory
+    /// inside the data directory is used.
+    #[serde(default)]
+    pub dir: Option<PathBuf>,
+    /// how many automatic pre-migration backups to keep, newest first. `-1`
+    /// keeps every one, `0` turns them off. manual backups are never pruned.
+    #[serde(default = "default_keep_pre_migration")]
+    pub keep_pre_migration: i64,
+}
+
+fn default_keep_pre_migration() -> i64 {
+    10
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            keep_pre_migration: default_keep_pre_migration(),
+        }
+    }
 }
 
 /// Database configuration
@@ -602,7 +631,11 @@ pub struct FederationConfig {
     /// when false: users must be synced manually via cli or admin ui
     #[serde(default)]
     pub auto_create_users: bool,
-    /// role to assign auto-created users: "visitor", "member", etc.
+    /// role for accounts created without an explicit role: auto-created
+    /// peers, and any invite, knock or request that does not name one. one of
+    /// the role names ("viewer", "member", "admin"). a missing or unrecognized
+    /// value means the least privileged role, and "root" is refused the same
+    /// way, so no setting can make new accounts root.
     #[serde(default = "default_federation_role")]
     pub default_role: String,
     /// maximum message size in mb for p2p requests (default: 10)
@@ -689,7 +722,7 @@ impl RemoteAdminConfig {
 }
 
 fn default_federation_role() -> String {
-    "visitor".to_string()
+    String::new()
 }
 
 fn default_max_message_size_mb() -> u32 {
@@ -1106,6 +1139,15 @@ impl GrimoireConfig {
         self.data_dir.join(format!("{}-blobdata.{}", stem, ext))
     }
 
+    /// directory backups are written to: `[backup] dir`, else `backups` inside
+    /// the data dir.
+    pub fn backup_dir(&self) -> PathBuf {
+        self.backup
+            .dir
+            .clone()
+            .unwrap_or_else(|| self.data_dir.join("backups"))
+    }
+
     /// Get path to temp directory
     pub fn temp_dir(&self) -> PathBuf {
         self.data_dir.join("tmp")
@@ -1202,6 +1244,7 @@ pub fn init_config_for_tests() {
         player_pairing: PlayerPairingConfig::default(),
         control_socket: ControlSocketConfig::default(),
         updates: UpdatesConfig::default(),
+        backup: BackupConfig::default(),
         loaded_from: None,
     };
     resolve_media_paths(&mut config.media);
@@ -1474,7 +1517,7 @@ pub fn create_config_full(
 
 /// embedded config template (from assets/config/freqhole-config.toml)
 /// this is the base template with all comments preserved
-const CONFIG_TEMPLATE: &str = include_str!("../../assets/config/freqhole-config.toml");
+pub(crate) const CONFIG_TEMPLATE: &str = include_str!("../../assets/config/freqhole-config.toml");
 
 /// Generate config file content with given parameters
 /// uses toml_edit to modify the template while preserving comments
@@ -2081,6 +2124,8 @@ pub fn config_needs_upgrade(config_path: &Path) -> Result<bool, ConfigError> {
 /// keys that exist in user config but not in template are silently dropped.
 /// server.version is always set to binary version (not migrated from user config).
 pub fn upgrade_config(config_path: &Path) -> Result<ConfigUpgradeResult, ConfigError> {
+    let _locks = crate::storage_migration::lock_config_upgrade(config_path)
+        .map_err(|error| ConfigError::StorageMigration(format!("{error:#}")))?;
     // read user's current config
     let user_content =
         std::fs::read_to_string(config_path).map_err(|e| ConfigError::FileNotFound {
@@ -2904,6 +2949,7 @@ mod tests {
             player_pairing: PlayerPairingConfig::default(),
             control_socket: ControlSocketConfig::default(),
             updates: UpdatesConfig::default(),
+            backup: BackupConfig::default(),
             loaded_from: None,
         };
 
@@ -2959,6 +3005,7 @@ mod tests {
             player_pairing: PlayerPairingConfig::default(),
             control_socket: ControlSocketConfig::default(),
             updates: UpdatesConfig::default(),
+            backup: BackupConfig::default(),
             loaded_from: None,
         };
 
@@ -3012,6 +3059,7 @@ mod tests {
             player_pairing: PlayerPairingConfig::default(),
             control_socket: ControlSocketConfig::default(),
             updates: UpdatesConfig::default(),
+            backup: BackupConfig::default(),
             loaded_from: None,
         };
 

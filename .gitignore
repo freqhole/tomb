@@ -31,3 +31,5 @@ flatpak/freqhole.deb
 freqhole.net/public/demo/freqhole-coach-demo.css
 /freqhole.net/public/demo/assets
 /scripts/__pycache__
+/docs/haruspex-cards
+/lib/haruspex/rust/fixtures/identity/assertions/real

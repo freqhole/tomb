@@ -72,6 +72,23 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+function createInboundStream(
+  peerId: string,
+  incoming: Uint8Array[],
+  writes: Uint8Array[],
+): BiStreamLike {
+  let index = 0;
+  return {
+    peer_node_id: () => peerId,
+    alpn: () => ALPN,
+    write_message: async (data) => {
+      writes.push(data);
+    },
+    read_message: async () => incoming[index++] ?? null,
+    close: () => {},
+  };
+}
+
 let clients: FriendzClient[] = [];
 
 function track(client: FriendzClient): FriendzClient {
@@ -271,6 +288,162 @@ describe("createFriendzClient", () => {
     await flush();
 
     expect(errors).toHaveLength(1);
+  });
+
+  it("counts unknown notifications without replying or delivering them", async () => {
+    const writes: Uint8Array[] = [];
+    const received: FriendzMessage[] = [];
+    const events: Array<{ firstOccurrence: boolean }> = [];
+    const client = track(
+      createFriendzClient({
+        getNode: async () => {
+          throw new Error("unused");
+        },
+        localNodeId: "node-b",
+        localUsername: "bob",
+        onMessage: (message) => received.push(message),
+        onUnsupported: (event) => events.push({ firstOccurrence: event.firstOccurrence }),
+      }),
+    );
+    client.handleIncomingStream(
+      createInboundStream(
+        "node-a",
+        [
+          new TextEncoder().encode('{"type":"teleport"}'),
+          new TextEncoder().encode('{"type":"teleport"}'),
+        ],
+        writes,
+      ),
+    );
+    await flush();
+
+    expect(client.unsupportedTotal()).toBe(2);
+    expect(client.unsupportedCounts()).toEqual([
+      { peerNodeId: "node-a", messageType: "teleport", count: 2 },
+    ]);
+    expect(events).toEqual([{ firstOccurrence: true }, { firstOccurrence: false }]);
+    expect(received).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it("replies to unknown request types with an unsupported error", async () => {
+    const writes: Uint8Array[] = [];
+    const client = track(
+      createFriendzClient({
+        getNode: async () => {
+          throw new Error("unused");
+        },
+        localNodeId: "node-b",
+        localUsername: "bob",
+      }),
+    );
+    client.handleIncomingStream(
+      createInboundStream(
+        "node-a",
+        [new TextEncoder().encode('{"type":"teleport-request"}')],
+        writes,
+      ),
+    );
+    await flush();
+
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(new TextDecoder().decode(writes[0]))).toEqual({
+      type: "error",
+      v: 1,
+      code: "unsupported",
+      message: 'unknown friendz message type "teleport-request"',
+    });
+  });
+
+  it("does not mark a peer online for a future-version heartbeat", async () => {
+    const writes: Uint8Array[] = [];
+    const received: FriendzMessage[] = [];
+    const client = track(
+      createFriendzClient({
+        getNode: async () => {
+          throw new Error("unused");
+        },
+        localNodeId: "node-b",
+        localUsername: "bob",
+        onMessage: (message) => received.push(message),
+      }),
+    );
+    client.handleIncomingStream(
+      createInboundStream(
+        "node-a",
+        [
+          new TextEncoder().encode(
+            '{"type":"heartbeat","v":2,"nodeId":"node-a","username":"alice"}',
+          ),
+        ],
+        writes,
+      ),
+    );
+    await flush();
+
+    expect(client.isOnline("node-a")).toBe(false);
+    expect(client.unsupportedTotal()).toBe(1);
+    expect(received).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+
+  it("counts and delivers a digest after dropping unknown-scope entries", async () => {
+    const writes: Uint8Array[] = [];
+    const received: FriendzMessage[] = [];
+    const dropped: number[] = [];
+    const client = track(
+      createFriendzClient({
+        getNode: async () => {
+          throw new Error("unused");
+        },
+        localNodeId: "node-b",
+        localUsername: "bob",
+        onMessage: (message) => received.push(message),
+        onDroppedEntries: (event) => dropped.push(event.droppedEntries),
+      }),
+    );
+    client.handleIncomingStream(
+      createInboundStream(
+        "node-a",
+        [
+          new TextEncoder().encode(
+            JSON.stringify({
+              type: "gossip-digest",
+              v: 1,
+              pendingKnocks: [
+                {
+                  knockId: "bad",
+                  nodeId: "node-a",
+                  message: "bad",
+                  scope: { kind: "teleport" },
+                  knockedAt: "2026-01-01T00:00:00Z",
+                },
+                {
+                  knockId: "good",
+                  nodeId: "node-a",
+                  message: "good",
+                  scope: { kind: "browse" },
+                  knockedAt: "2026-01-01T00:00:00Z",
+                },
+              ],
+            }),
+          ),
+        ],
+        writes,
+      ),
+    );
+    await flush();
+
+    expect(client.droppedEntryCounts()).toEqual([
+      { peerNodeId: "node-a", messageType: "gossip-digest", count: 1 },
+    ]);
+    expect(dropped).toEqual([1]);
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({
+      kind: "core",
+      message: { type: "gossip-digest", pendingKnocks: [{ knockId: "good" }] },
+    });
+    expect(writes).toEqual([]);
   });
 
   it("startHeartbeat sends an immediate heartbeat and stopHeartbeat halts further ticks", async () => {

@@ -6,40 +6,17 @@
 //   - generate a short-lived account-link invite code (to add a new passkey/device)
 //   - manage their passkeys (moved here from passkeys-only view)
 
-import { createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
 import { useNavigate, useParams } from "@solidjs/router";
+import { createAddPasskey, createProfile, type ProfileClient } from "@freqhole/haruspex/solid";
+import { encodeLinkPayload } from "@freqhole/haruspex/share";
 import { getClientForRemote, isCharnelAvailable } from "../../app/api/client";
-import { isP2PRemote } from "../../app/services/storage/types";
+import { isP2PRemote, type P2PRemote } from "../../app/services/storage/types";
 import { getRemoteById } from "../../app/services/remotes/remoteManager";
 import { registerWithWebauthnP2P } from "../../app/services/remotes/authService";
 import { debug } from "../../utils/logger";
 import { toast } from "../../components/feedback/Toast";
 import { formatDate } from "../../utils/dateTime";
-
-interface PasskeySummary {
-  id: string;
-  name?: string | null;
-  created_at: number;
-  last_used_at: number | null;
-}
-
-interface InviteCodeSummary {
-  code: string;
-  expires_at: number;
-}
-
-function buildLinkPayload(
-  peerAddr: string,
-  remoteName: string,
-  description?: string | null
-): string {
-  const obj = {
-    peer_addr: peerAddr,
-    name: remoteName,
-    description: description ?? null,
-  };
-  return btoa(JSON.stringify(obj));
-}
 
 function formatExpiresAt(expiresAt: number): string {
   if (!expiresAt) return "unknown expiry";
@@ -50,268 +27,105 @@ function formatExpiresAt(expiresAt: number): string {
 export function UserProfileView() {
   const params = useParams<{ remoteId: string }>();
   const navigate = useNavigate();
-
-  // ---- username edit state ----
-  const [usernameInput, setUsernameInput] = createSignal("");
-  const [usernameBusy, setUsernameBusy] = createSignal(false);
-  const [usernameError, setUsernameError] = createSignal<string | null>(null);
-  const [usernameEditing, setUsernameEditing] = createSignal(false);
-
-  // ---- invite code state ----
-  const [generatingInvite, setGeneratingInvite] = createSignal(false);
-  const [inviteCodes, setInviteCodes] = createSignal<InviteCodeSummary[]>([]);
-  const [revokingCode, setRevokingCode] = createSignal<string | null>(null);
-
-  // ---- passkey state ----
-  // ---- passkey name editing state ----
-  const [editingNameId, setEditingNameId] = createSignal<string | null>(null);
-  const [nameInput, setNameInput] = createSignal("");
-  const [nameBusy, setNameBusy] = createSignal(false);
-
-  const [deleting, setDeleting] = createSignal<string | null>(null);
-  const [addMode, setAddMode] = createSignal<"register" | "login" | null>(null);
-  const [addUsername, setAddUsername] = createSignal("");
-  const [addInviteCode, setAddInviteCode] = createSignal("");
-  const [addBusy, setAddBusy] = createSignal(false);
-  const [addError, setAddError] = createSignal<string | null>(null);
   const [linkPayload, setLinkPayload] = createSignal<string | null>(null);
-
-  // ---- load remote + passkeys ----
-  const [data, { refetch }] = createResource(
-    () => params.remoteId,
-    async (remoteId) => {
-      const remote = await getRemoteById(remoteId);
-      if (!remote || !isP2PRemote(remote)) return null;
-
-      const client = await getClientForRemote(remote);
-
-      // load passkeys
-      const result = await client.auth.listPasskeys();
-      const passkeys: PasskeySummary[] =
-        result.success && result.data
-          ? ([] as PasskeySummary[]).concat(result.data as PasskeySummary | PasskeySummary[])
-          : [];
-
-      // load invite codes
-      const inviteResult = await client.auth.listOwnInvites();
-      const codes: InviteCodeSummary[] =
-        inviteResult.success && Array.isArray(inviteResult.data)
-          ? (inviteResult.data as InviteCodeSummary[])
-          : [];
-      setInviteCodes(codes);
-
-      // load current user info for the username display
-      const whoami = await client.auth.whoami();
-      const currentUser =
-        whoami.success && whoami.data
-          ? { username: whoami.data.username, role: whoami.data.role }
-          : null;
-
-      // seed the username input with the current value
-      if (currentUser?.username && !usernameEditing()) {
-        setUsernameInput(currentUser.username);
-      }
-
-      // build charnel link payload
-      const payload = buildLinkPayload(remote.peer_addr!, remote.name, remote.description);
-      setLinkPayload(payload);
-
-      return { remote, passkeys, currentUser };
-    }
-  );
-
-  // ---- username update ----
-  async function handleUpdateUsername() {
-    const remote = data()?.remote;
-    if (!remote || !isP2PRemote(remote)) return;
-
-    const newUsername = usernameInput().trim();
-    if (!newUsername) {
-      setUsernameError("username cannot be empty");
-      return;
-    }
-
-    setUsernameBusy(true);
-    setUsernameError(null);
-    try {
-      const client = await getClientForRemote(remote);
-      const result = await client.auth.updateUsername({ username: newUsername });
-      if (!result.success) {
-        // the error_type is encoded as a path entry in the ZodError issues
-        const errType = result.error?.issues?.[0]?.path?.find(
-          (p): p is string => typeof p === "string" && p !== "__auth_expired__"
-        );
-        if (errType === "user_already_exists") {
-          setUsernameError(
-            "ohey, that handle is already taken, choose a different username; or if you ask the admin nicely, they might be able to help."
-          );
-        } else {
-          setUsernameError(result.error?.issues?.[0]?.message ?? "failed to update username");
-        }
-        return;
-      }
-      toast.success("username updated");
-      setUsernameEditing(false);
-      void refetch();
-    } catch (e: unknown) {
-      debug("user-profile", "update username failed:", e);
-      setUsernameError(e instanceof Error ? e.message : "failed to update username");
-    } finally {
-      setUsernameBusy(false);
-    }
-  }
-
-  // ---- generate self invite code ----
-  async function handleGenerateInvite() {
-    const remote = data()?.remote;
-    if (!remote || !isP2PRemote(remote)) return;
-
-    setGeneratingInvite(true);
-    try {
-      const client = await getClientForRemote(remote);
-      const result = await client.auth.generateSelfAccountLink();
-      if (!result.success || !result.data) {
-        toast.error("failed to generate invite code");
-        return;
-      }
-      setInviteCodes((prev) => [
-        ...prev,
-        { code: result.data!.code, expires_at: result.data!.expires_at },
-      ]);
-    } catch (e) {
-      debug("user-profile", "generate invite failed:", e);
-      toast.error(e instanceof Error ? e.message : "failed to generate invite code");
-    } finally {
-      setGeneratingInvite(false);
-    }
-  }
-
-  // ---- revoke invite code ----
-  async function handleRevokeInvite(code: string) {
-    const remote = data()?.remote;
-    if (!remote || !isP2PRemote(remote)) return;
-
-    setRevokingCode(code);
-    try {
-      const client = await getClientForRemote(remote);
-      const result = await client.auth.revokeOwnInvite({ code });
-      if (!result.success) {
-        toast.error("failed to revoke code");
-        return;
-      }
-      setInviteCodes((prev) => prev.filter((c) => c.code !== code));
-    } catch (e) {
-      debug("user-profile", "revoke invite failed:", e);
-      toast.error(e instanceof Error ? e.message : "revoke failed");
-    } finally {
-      setRevokingCode(null);
-    }
-  }
-
-  // ---- passkey name update ----
-  async function handleSavePasskeyName(credentialId: string) {
-    const remote = data()?.remote;
-    if (!remote || !isP2PRemote(remote)) return;
-
-    setNameBusy(true);
-    try {
-      const client = await getClientForRemote(remote);
-      const name = nameInput().trim() || null;
-      const result = await client.auth.updatePasskeyName({ credential_id: credentialId, name });
-      if (!result.success) {
-        toast.error("failed to save name");
-        return;
-      }
-      setEditingNameId(null);
-      void refetch();
-    } catch (e) {
-      debug("user-profile", "update passkey name failed:", e);
-      toast.error(e instanceof Error ? e.message : "failed to save name");
-    } finally {
-      setNameBusy(false);
-    }
-  }
-
-  // ---- passkey delete ----
-  async function handleDelete(credentialId: string) {
-    const remote = data()?.remote;
-    if (!remote || !isP2PRemote(remote)) return;
-
-    setDeleting(credentialId);
-    try {
-      const client = await getClientForRemote(remote);
-      const result = await client.auth.deletePasskey({ credential_id: credentialId });
-      if (!result.success) {
-        toast.error("failed to delete passkey");
-        return;
-      }
-      toast.success("passkey deleted");
-      void refetch();
-    } catch (e) {
-      debug("user-profile", "delete passkey failed:", e);
-      toast.error(e instanceof Error ? e.message : "delete failed");
-    } finally {
-      setDeleting(null);
-    }
-  }
-
-  // ---- passkey add ----
-  async function handleAddPasskey() {
-    const remote = data()?.remote;
-    if (!remote) {
-      console.log("[handleAddPasskey] no remote in data");
-      setAddError("remote not loaded");
-      return;
-    }
-
-    console.log("[handleAddPasskey] remote peer_addr:", remote.peer_addr?.slice(0, 16) + "...");
-    const username = addUsername().trim();
-    const inviteCode = addInviteCode().trim();
-
-    if (!username) {
-      setAddError("username is required");
-      return;
-    }
-    if (!inviteCode) {
-      setAddError("invite code is required");
-      return;
-    }
-
-    setAddBusy(true);
-    setAddError(null);
-    try {
-      console.log("[handleAddPasskey] registering passkey with username:", username);
-      debug(
-        "profile-passkey",
-        "registering new passkey with username:",
-        username,
-        "peer:",
-        remote.peer_addr!.slice(0, 16) + "..."
+  let cachedRemoteId: string | undefined;
+  let cachedRemote: Promise<P2PRemote | null> | undefined;
+  function loadRemote(remoteId: string): Promise<P2PRemote | null> {
+    if (cachedRemoteId !== remoteId || !cachedRemote) {
+      cachedRemoteId = remoteId;
+      cachedRemote = getRemoteById(remoteId).then((remote) =>
+        remote && isP2PRemote(remote) ? remote : null
       );
-      const result = await registerWithWebauthnP2P(remote.peer_addr!, username, inviteCode);
-
-      debug(
-        "profile-passkey",
-        "register result:",
-        result.success ? "success" : "error",
-        result.error ?? ""
-      );
-      if (!result.success) {
-        setAddError(result.error ?? "passkey registration failed");
-        return;
-      }
-      toast.success("passkey registered");
-      setAddMode(null);
-      setAddUsername("");
-      setAddInviteCode("");
-      void refetch();
-    } catch (e) {
-      debug("profile-passkey", "register exception:", e);
-      setAddError(e instanceof Error ? e.message : "passkey registration failed");
-    } finally {
-      setAddBusy(false);
     }
+    return cachedRemote;
   }
+  const [remote] = createResource(() => params.remoteId, loadRemote);
+  async function loadAuthClient() {
+    const target = await loadRemote(params.remoteId);
+    if (!target) throw new Error("remote not found or not a p2p remote");
+    return (await getClientForRemote(target)).auth;
+  }
+  const profileClient: ProfileClient = {
+    whoami: async () => (await loadAuthClient()).whoami(),
+    listPasskeys: async () => (await loadAuthClient()).listPasskeys(),
+    listOwnInvites: async () => (await loadAuthClient()).listOwnInvites(),
+    updateUsername: async (body) => (await loadAuthClient()).updateUsername(body),
+    generateSelfAccountLink: async () => (await loadAuthClient()).generateSelfAccountLink(),
+    revokeOwnInvite: async (body) => (await loadAuthClient()).revokeOwnInvite(body),
+    updatePasskeyName: async (body) => (await loadAuthClient()).updatePasskeyName(body),
+    deletePasskey: async (body) => (await loadAuthClient()).deletePasskey(body),
+  };
+  const profile = createProfile(profileClient, {
+    onSuccess: (message) => toast.success(message),
+    onError: (message) => toast.error(message),
+  });
+  const {
+    usernameInput,
+    setUsernameInput,
+    usernameBusy,
+    usernameError,
+    setUsernameError,
+    usernameEditing,
+    setUsernameEditing,
+    inviteCodes,
+    generatingInvite,
+    revokingCode,
+    editingNameId,
+    setEditingNameId,
+    nameInput,
+    setNameInput,
+    nameBusy,
+    deleting,
+    data: profileData,
+    refetch,
+    handleUpdateUsername,
+    handleGenerateInvite,
+    handleRevokeInvite,
+    handleSavePasskeyName,
+    handleDelete,
+  } = profile;
+  const data = createMemo(() => {
+    const selectedRemote = remote();
+    if (selectedRemote === null) return null;
+    const profileSnapshot = profileData();
+    if (!selectedRemote || !profileSnapshot) return undefined;
+    return { remote: selectedRemote, ...profileSnapshot };
+  });
+  const loading = () => remote.loading || profileData.loading;
+  let previousRemoteId = params.remoteId;
+  createEffect(() => {
+    const remoteId = params.remoteId;
+    if (remoteId !== previousRemoteId) {
+      previousRemoteId = remoteId;
+      void refetch();
+    }
+  });
+  createEffect(() => {
+    const selectedRemote = remote();
+    if (selectedRemote?.peer_addr) {
+      setLinkPayload(
+        encodeLinkPayload({
+          peer_addr: selectedRemote.peer_addr,
+          name: selectedRemote.name,
+          description: selectedRemote.description ?? null,
+        })
+      );
+    } else {
+      setLinkPayload(null);
+    }
+  });
+
+  const addPasskey = createAddPasskey({
+    generateInvite: () => profileClient.generateSelfAccountLink(),
+    register: (username, inviteCode) => {
+      const remote = data()?.remote;
+      if (!remote) return Promise.resolve({ success: false, error: "remote not loaded" });
+      debug("profile-passkey", "registering passkey", username, remote.peer_addr);
+      return registerWithWebauthnP2P(remote.peer_addr!, username, inviteCode);
+    },
+    onRegistered: () => void refetch(),
+    onSuccess: (message) => toast.success(message),
+  });
 
   return (
     <div class="p-4 wide:p-6">
@@ -331,13 +145,13 @@ export function UserProfileView() {
         </div>
       </div>
 
-      <Show when={data.loading}>
+      <Show when={loading()}>
         <div class="flex items-center justify-center py-12">
           <div class="animate-spin rounded-full h-8 w-8 border-2 border-[var(--color-accent-500)] border-t-transparent" />
         </div>
       </Show>
 
-      <Show when={!data.loading && data() === null}>
+      <Show when={!loading() && data() === null}>
         <p class="text-sm text-[var(--color-status-error)]">remote not found or not a p2p remote</p>
       </Show>
 
@@ -572,42 +386,24 @@ export function UserProfileView() {
             {/* add passkey */}
             <Show when={!isCharnelAvailable()}>
               <Show
-                when={addMode() !== null}
+                when={addPasskey.mode() !== null}
                 fallback={
-                  <button
-                    class="w-full px-3 py-2 text-sm font-medium rounded-lg bg-[var(--color-accent-500)] hover:bg-[var(--color-accent-600)] text-white transition-colors disabled:opacity-50"
-                    onClick={async () => {
-                      const remote = data()?.remote;
-                      if (!remote || !isP2PRemote(remote)) return;
-
-                      try {
-                        setAddBusy(true);
-                        setAddError(null);
-
-                        // generate an account-link invite code
-                        const client = await getClientForRemote(remote);
-                        const result = await client.auth.generateSelfAccountLink();
-                        if (!result.success || !result.data) {
-                          setAddError("failed to generate invite code");
-                          return;
-                        }
-
-                        // pre-fill the form with username + generated code
-                        setAddUsername(data()!.currentUser?.username ?? "");
-                        setAddInviteCode(result.data.code);
-                        setAddMode("register");
-                      } catch (e) {
-                        setAddError(
-                          e instanceof Error ? e.message : "failed to generate invite code"
-                        );
-                      } finally {
-                        setAddBusy(false);
-                      }
-                    }}
-                    disabled={addBusy()}
-                  >
-                    {addBusy() ? "generating..." : "add new passkey"}
-                  </button>
+                  <>
+                    <Show when={addPasskey.error()}>
+                      <p class="text-sm text-[var(--color-status-error)]">{addPasskey.error()}</p>
+                    </Show>
+                    <button
+                      class="w-full px-3 py-2 text-sm font-medium rounded-lg bg-[var(--color-accent-500)] hover:bg-[var(--color-accent-600)] text-white transition-colors disabled:opacity-50"
+                      onClick={() => {
+                        const snapshot = data();
+                        if (!snapshot?.remote || !isP2PRemote(snapshot.remote)) return;
+                        void addPasskey.prepare(snapshot.currentUser?.username ?? "");
+                      }}
+                      disabled={addPasskey.busy()}
+                    >
+                      {addPasskey.busy() ? "generating..." : "add new passkey"}
+                    </button>
+                  </>
                 }
               >
                 <div class="p-4 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-lg space-y-3">
@@ -615,8 +411,8 @@ export function UserProfileView() {
                     create a new passkey to link this browser to your account
                   </p>
 
-                  <Show when={addError()}>
-                    <p class="text-sm text-[var(--color-status-error)]">{addError()}</p>
+                  <Show when={addPasskey.error()}>
+                    <p class="text-sm text-[var(--color-status-error)]">{addPasskey.error()}</p>
                   </Show>
 
                   <div>
@@ -625,11 +421,11 @@ export function UserProfileView() {
                     </label>
                     <input
                       type="text"
-                      value={addUsername()}
-                      onInput={(e) => setAddUsername(e.currentTarget.value)}
+                      value={addPasskey.username()}
+                      onInput={(e) => addPasskey.setUsername(e.currentTarget.value)}
                       placeholder="your username on this server"
                       class="w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)]"
-                      disabled={addBusy()}
+                      disabled={addPasskey.busy()}
                     />
                   </div>
 
@@ -639,31 +435,28 @@ export function UserProfileView() {
                     </label>
                     <input
                       type="text"
-                      value={addInviteCode()}
-                      onInput={(e) => setAddInviteCode(e.currentTarget.value)}
+                      value={addPasskey.inviteCode()}
+                      onInput={(e) => addPasskey.setInviteCode(e.currentTarget.value)}
                       placeholder="auto-generated account-link code"
                       class="w-full px-2 py-1.5 bg-[var(--color-bg-primary)] border border-[var(--color-border-default)] rounded text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-1 focus:ring-[var(--color-accent-primary)]"
-                      disabled={addBusy()}
+                      disabled={addPasskey.busy()}
                     />
                   </div>
 
                   <div class="flex gap-2">
                     <button
                       class="flex-1 px-3 py-1.5 text-sm font-medium rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
-                      onClick={() => {
-                        setAddMode(null);
-                        setAddError(null);
-                      }}
-                      disabled={addBusy()}
+                      onClick={addPasskey.cancel}
+                      disabled={addPasskey.busy()}
                     >
                       cancel
                     </button>
                     <button
                       class="flex-1 px-3 py-1.5 text-sm font-medium rounded-lg bg-[var(--color-accent-500)] hover:bg-[var(--color-accent-600)] text-white transition-colors disabled:opacity-50"
-                      onClick={() => void handleAddPasskey()}
-                      disabled={addBusy()}
+                      onClick={() => void addPasskey.submit()}
+                      disabled={addPasskey.busy()}
                     >
-                      {addBusy() ? "registering..." : "register passkey"}
+                      {addPasskey.busy() ? "registering..." : "register passkey"}
                     </button>
                   </div>
                 </div>

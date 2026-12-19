@@ -12,7 +12,7 @@ export type {
   KnockStore,
   KnockTransport,
 } from "./types.js";
-export { KnockConflictError } from "./types.js";
+export { KnockConflictError, KnockMergeConflictError } from "./types.js";
 
 export type { KnockStoreOptions } from "./store.js";
 export { createIdbKnockStore } from "./store.js";
@@ -22,6 +22,12 @@ export { checkKnockStatus, sendKnock } from "./requester.js";
 
 export { acceptKnock, denyKnock } from "./responder.js";
 
-export type { PendingKnockCheckerDeps } from "./pending-checker.js";
-export { checkPendingKnocks } from "./pending-checker.js";
+export type {
+  PendingApproval,
+  PendingApprovalCheckerDeps,
+  PendingKnockCheckerDeps,
+} from "./pending-checker.js";
+export { checkPendingApprovals, checkPendingKnocks } from "./pending-checker.js";
 
+export type { KnockRelayFacts, RelayedKnock } from "./relay.js";
+export { isKnockRelayEligible, mergeRelayedKnock } from "./relay.js";

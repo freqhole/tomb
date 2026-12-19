@@ -3,6 +3,8 @@ export {
   CapabilitiesSchema,
   CORE_MESSAGE_TYPES,
   CoreMessageSchema,
+  GossipDigestFriendRequestOutcomeSchema,
+  GossipDigestPendingFriendRequestSchema,
   GossipDigestPendingKnockSchema,
   GossipDigestProfileEntrySchema,
   isCoreMessageType,
@@ -23,6 +25,8 @@ export type {
   FriendRejectMessage,
   FriendRequestMessage,
   GossipDigestMessage,
+  GossipDigestFriendRequestOutcome,
+  GossipDigestPendingFriendRequest,
   GossipDigestPendingKnock,
   GossipDigestProfileEntry,
   HeartbeatMessage,
@@ -43,10 +47,12 @@ export type {
 export type { AppExtensionMessage, AppExtensionRegistry } from "./extensions.js";
 export { createAppExtensionRegistry, isAppExtensionType } from "./extensions.js";
 
-export type { FriendzMessage } from "./codec.js";
+export type { DecodeOutcome, FriendzMessage } from "./codec.js";
 export {
   decodeFriendzMessage,
+  decodeFriendzMessageTolerant,
   decodeMessage,
+  decodeMessageTolerant,
   encodeFriendzMessageToJson,
   encodeMessage,
   frameMessage,
@@ -54,11 +60,33 @@ export {
   FrameReader,
 } from "./codec.js";
 
+export { MAX_V } from "./versions.js";
+export type { CoreMessageType } from "./versions.js";
+export {
+  buildUnsupportedReply,
+  describeUnsupported,
+  dropUnsupportedDigestEntries,
+  isRequestType,
+  UnsupportedMessageError,
+} from "./tolerant.js";
+export type { UnsupportedMessage, UnsupportedReason } from "./tolerant.js";
+export {
+  HARUSPEX_FEATURES,
+  negotiate,
+  NO_FEATURES,
+  peerRelays,
+  RELAY_FEATURE,
+} from "./features.js";
+export type { Agreed, FeatureMap } from "./features.js";
+
 export type {
   BiStreamLike,
+  DroppedEntriesEvent,
   FriendzClient,
   FriendzClientOptions,
   MiddenNodeLike,
+  UnsupportedCount,
+  UnsupportedEvent,
 } from "./client.js";
 export {
   createFriendzClient,

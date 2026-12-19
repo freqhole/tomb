@@ -82,7 +82,7 @@ export async function dispatchOrThrow<T = unknown>(
   if (!response.success) {
     const errType = response.errors?.[0]?.error_type;
     const detail = response.errors?.[0]?.detail ?? response.message;
-    throw new Error(errType ? `${errType}: ${detail}` : detail);
+    throw Object.assign(new Error(errType ? `${errType}: ${detail}` : detail), { response });
   }
   if (response.data === undefined) {
     throw new Error(`admin_dispatch ${command} returned no data`);

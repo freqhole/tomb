@@ -18,6 +18,8 @@
 //   4. show success; the charnel app polls whoami until it sees itself.
 
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createLinkDeviceFlow } from "@freqhole/haruspex/flows";
+import { decodeLinkPayload } from "@freqhole/haruspex/share";
 import {
   registerWithWebauthnP2P,
   loginWithWebauthnP2P,
@@ -27,148 +29,70 @@ import { debug } from "../../utils/logger";
 import { truncateMiddle } from "../../utils/truncate";
 import { MediaImage } from "../../components/media/MediaImage";
 
-interface LinkPayload {
-  peer_addr: string;
-  name: string;
-  description: string | null;
-  // optional: the node_id of the device to link (the charnel/tauri app's node_id)
-  link_node_id?: string;
-}
-
-function decodeLinkPayload(raw: string): LinkPayload | null {
-  try {
-    const json = atob(decodeURIComponent(raw));
-    const obj = JSON.parse(json);
-    if (typeof obj.peer_addr !== "string" || typeof obj.name !== "string") return null;
-    return obj as LinkPayload;
-  } catch {
-    return null;
-  }
-}
-
-type Mode = "login" | "register";
-type Stage = "checking" | "form" | "busy" | "linking" | "success" | "error";
-
 export function LinkDeviceView() {
   const raw = new URLSearchParams(window.location.search).get("link") ?? "";
   const payload = decodeLinkPayload(raw);
-
-  const [mode, setMode] = createSignal<Mode>("login");
   const [username, setUsername] = createSignal("");
   const [inviteCode, setInviteCode] = createSignal("");
-  const [stage, setStage] = createSignal<Stage>(payload ? "checking" : "error");
-  const [errorMsg, setErrorMsg] = createSignal<string | null>(null);
-  const [linkedNodeId, setLinkedNodeId] = createSignal<string | null>(null);
-  const [busyLabel, setBusyLabel] = createSignal("checking authentication...");
   const [serverImageUrl, setServerImageUrl] = createSignal<string | null>(null);
+
+  const peerAddr = () => {
+    if (!payload) throw new Error("invalid or missing link payload");
+    return payload.peer_addr;
+  };
+  const remoteClient = () =>
+    getClientForRemote({ transport: "wasm" as const, peer_addr: peerAddr() });
+  const flow = createLinkDeviceFlow(
+    {
+      whoami: async () => {
+        try {
+          const result = await (await remoteClient()).auth.whoami();
+          debug("link-device", "whoami result:", result);
+          return result.success;
+        } catch (error) {
+          debug("link-device", "whoami check failed, showing form:", error);
+          throw error;
+        }
+      },
+      linkNode: async (nodeId) => {
+        const result = await (await remoteClient()).auth.linkNode({ node_id: nodeId });
+        if (!result.success) throw new Error(result.error.message);
+        debug("link-device", "linked external node_id:", nodeId);
+      },
+      login: (name) => loginWithWebauthnP2P(peerAddr(), name),
+      register: (name, code) => registerWithWebauthnP2P(peerAddr(), name, code),
+      localNodeId: getLocalNodeId,
+    },
+    {
+      linkNodeId: payload?.link_node_id,
+      initialStage: payload ? "checking" : "error",
+    },
+  );
+  const [flowState, setFlowState] = createSignal(flow.state());
+  const unsubscribe = flow.subscribe(setFlowState);
 
   onCleanup(() => {
     const url = serverImageUrl();
     if (url) URL.revokeObjectURL(url);
+    unsubscribe();
   });
 
-  // on mount: try whoami over p2p. if already authenticated, skip the form.
   onMount(() => {
     if (!payload) return;
-    void checkExistingAuth();
+    void flow.checkExistingAuth();
+    void loadServerImage();
   });
 
-  async function checkExistingAuth() {
-    if (!payload) return;
+  async function loadServerImage(): Promise<void> {
     try {
-      const client = await getClientForRemote({
-        transport: "wasm" as const,
-        peer_addr: payload.peer_addr,
-      });
-      // fetch server image (public, no auth required)
-      try {
-        if (client.transport.fetchHelloImage) {
-          const blobData = await client.transport.fetchHelloImage();
-          if (blobData?.data && blobData.data.length > 0) {
-            const blob = new Blob([new Uint8Array(blobData.data)], { type: blobData.contentType });
-            setServerImageUrl(URL.createObjectURL(blob));
-          }
-        }
-      } catch (imgErr) {
-        debug("link-device", "server image fetch failed (non-fatal):", imgErr);
+      const client = await remoteClient();
+      const blobData = await client.transport.fetchHelloImage?.();
+      if (blobData?.data && blobData.data.length > 0) {
+        const blob = new Blob([new Uint8Array(blobData.data)], { type: blobData.contentType });
+        setServerImageUrl(URL.createObjectURL(blob));
       }
-      const result = await client.auth.whoami();
-      debug("link-device", "whoami result:", result);
-      if (result.success && (result.data as { logged_in?: boolean } | undefined)?.logged_in) {
-        // already authenticated - link the node directly
-        await doLinkNode(client);
-      } else {
-        setStage("form");
-      }
-    } catch (e) {
-      debug("link-device", "whoami check failed, showing form:", e);
-      setStage("form");
-    }
-  }
-
-  async function doLinkNode(client: Awaited<ReturnType<typeof getClientForRemote>>) {
-    if (!payload?.link_node_id) {
-      setStage("success");
-      return;
-    }
-    setStage("linking");
-    setBusyLabel("linking device...");
-    try {
-      const linkResult = await client.auth.linkNode({ node_id: payload.link_node_id });
-      if (!linkResult.success) {
-        debug("link-device", "link_node failed:", linkResult);
-      } else {
-        setLinkedNodeId(payload.link_node_id);
-        debug("link-device", "linked external node_id:", payload.link_node_id);
-      }
-    } catch (e) {
-      debug("link-device", "link_node error (non-fatal):", e);
-    }
-    setStage("success");
-  }
-
-  async function handleSubmit() {
-    if (!payload) return;
-
-    const user = username().trim() || undefined;
-    const code = inviteCode().trim();
-
-    if (mode() === "register" && !user) {
-      setErrorMsg("username is required for registration");
-      return;
-    }
-    if (mode() === "register" && !code) {
-      setErrorMsg("invite code is required");
-      return;
-    }
-
-    setStage("busy");
-    setBusyLabel(mode() === "register" ? "registering passkey..." : "authenticating...");
-    setErrorMsg(null);
-
-    try {
-      const authResult =
-        mode() === "register"
-          ? await registerWithWebauthnP2P(payload.peer_addr, user!, code)
-          : await loginWithWebauthnP2P(payload.peer_addr, user);
-
-      if (!authResult.success) {
-        setStage("error");
-        setErrorMsg(authResult.error ?? "passkey authentication failed");
-        return;
-      }
-
-      debug("link-device", "passkey auth succeeded:", authResult);
-
-      const client = await getClientForRemote({
-        transport: "wasm" as const,
-        peer_addr: payload.peer_addr,
-      });
-      await doLinkNode(client);
-    } catch (e) {
-      debug("link-device", "error:", e);
-      setStage("error");
-      setErrorMsg(e instanceof Error ? e.message : "authentication failed");
+    } catch (error) {
+      debug("link-device", "server image fetch failed (non-fatal):", error);
     }
   }
 
@@ -224,15 +148,21 @@ export function LinkDeviceView() {
         </Show>
 
         {/* checking / busy / linking */}
-        <Show when={stage() === "checking" || stage() === "busy" || stage() === "linking"}>
+        <Show
+          when={
+            flowState().stage === "checking" ||
+            flowState().stage === "busy" ||
+            flowState().stage === "linking"
+          }
+        >
           <div class="flex flex-col items-center gap-3 py-8">
             <div class="animate-spin rounded-full h-8 w-8 border-2 border-[var(--color-accent-500)] border-t-transparent" />
-            <p class="text-sm text-[var(--color-text-secondary)]">{busyLabel()}</p>
+            <p class="text-sm text-[var(--color-text-secondary)]">{flowState().busyLabel}</p>
           </div>
         </Show>
 
         {/* form */}
-        <Show when={payload && stage() === "form"}>
+        <Show when={payload && flowState().stage === "form"}>
           <div class="space-y-4">
             {/* mode toggle */}
             <div class="flex rounded-lg border border-[var(--color-border-default)] overflow-hidden">
@@ -241,12 +171,12 @@ export function LinkDeviceView() {
                 class="flex-1 py-2 text-sm font-medium transition-colors"
                 classList={{
                   "bg-[var(--color-accent-500)]/20 text-[var(--color-accent-primary)] font-semibold":
-                    mode() === "login",
+                    flowState().mode === "login",
                   "bg-transparent text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]":
-                    mode() !== "login",
+                    flowState().mode !== "login",
                 }}
-                aria-pressed={mode() === "login"}
-                onClick={() => setMode("login")}
+                aria-pressed={flowState().mode === "login"}
+                onClick={() => flow.setMode("login")}
               >
                 sign in with passkey
               </button>
@@ -255,25 +185,25 @@ export function LinkDeviceView() {
                 class="flex-1 py-2 text-sm font-medium transition-colors border-l border-[var(--color-border-default)]"
                 classList={{
                   "bg-[var(--color-accent-500)]/20 text-[var(--color-accent-primary)] font-semibold":
-                    mode() === "register",
+                    flowState().mode === "register",
                   "bg-transparent text-[var(--color-text-tertiary)] hover:text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)]":
-                    mode() !== "register",
+                    flowState().mode !== "register",
                 }}
-                aria-pressed={mode() === "register"}
-                onClick={() => setMode("register")}
+                aria-pressed={flowState().mode === "register"}
+                onClick={() => flow.setMode("register")}
               >
                 register new passkey
               </button>
             </div>
 
-            <Show when={errorMsg()}>
-              <p class="text-sm text-[var(--color-status-error)]">{errorMsg()}</p>
+            <Show when={flowState().errorMsg}>
+              <p class="text-sm text-[var(--color-status-error)]">{flowState().errorMsg}</p>
             </Show>
 
             <div>
               <label class="block text-xs font-medium text-[var(--color-text-primary)] mb-1">
                 username
-                {mode() === "login" && (
+                {flowState().mode === "login" && (
                   <span class="text-[var(--color-text-muted)] font-normal ml-1">
                     (optional - leave blank to use device passkey)
                   </span>
@@ -284,13 +214,15 @@ export function LinkDeviceView() {
                 value={username()}
                 onInput={(e) => setUsername(e.currentTarget.value)}
                 placeholder={
-                  mode() === "login" ? "username (optional)" : "your username on this server"
+                  flowState().mode === "login"
+                    ? "username (optional)"
+                    : "your username on this server"
                 }
                 class="w-full px-3 py-2 bg-[var(--color-bg-secondary)] border border-[var(--color-border-default)] rounded-lg text-sm text-[var(--color-text-primary)] placeholder:text-[var(--color-text-tertiary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-accent-primary)]"
               />
             </div>
 
-            <Show when={mode() === "register"}>
+            <Show when={flowState().mode === "register"}>
               <div>
                 <label class="block text-xs font-medium text-[var(--color-text-primary)] mb-1">
                   invite code
@@ -307,31 +239,32 @@ export function LinkDeviceView() {
 
             <button
               class="w-full py-2.5 text-sm font-medium rounded-lg bg-[var(--color-accent-500)] hover:bg-[var(--color-accent-600)] text-white transition-colors"
-              onClick={() => void handleSubmit()}
+              onClick={() => void flow.submit(username(), inviteCode())}
             >
-              {mode() === "register" ? "register passkey & link" : "sign in & link"}
+              {flowState().mode === "register" ? "register passkey & link" : "sign in & link"}
             </button>
           </div>
         </Show>
 
         {/* success */}
-        <Show when={stage() === "success"}>
+        <Show when={flowState().stage === "success"}>
           <div class="p-6 bg-[var(--color-status-success)]/10 border border-[var(--color-status-success)] rounded-lg text-center space-y-2">
             <p class="text-lg font-semibold text-[var(--color-status-success)]">linked!</p>
             <p class="text-sm text-[var(--color-text-secondary)]">
               this browser session is now linked to your account on{" "}
               <span class="font-medium">{payload!.name}</span>.
             </p>
-            <Show when={linkedNodeId()}>
+            <Show when={flowState().linkedNodeId}>
               <p class="text-xs text-[var(--color-text-muted)]">
-                device <span class="font-mono">{truncateMiddle(linkedNodeId()!, 20)}</span> was also
+                device{" "}
+                <span class="font-mono">{truncateMiddle(flowState().linkedNodeId!, 20)}</span> was also
                 linked. you can close this tab - your app should now have access.
               </p>
             </Show>
-            <Show when={!linkedNodeId()}>
+            <Show when={!flowState().linkedNodeId}>
               <p class="text-xs text-[var(--color-text-muted)]">
                 your browser node id{" "}
-                <Show when={getLocalNodeId()}>
+                <Show when={flowState().localNodeId}>
                   {(id) => <span class="font-mono">{truncateMiddle(id(), 20)}</span>}
                 </Show>{" "}
                 has been linked. you can close this tab.
@@ -341,18 +274,17 @@ export function LinkDeviceView() {
         </Show>
 
         {/* error */}
-        <Show when={stage() === "error" && payload}>
+        <Show when={flowState().stage === "error" && payload}>
           <div class="space-y-3">
             <div class="p-4 bg-[var(--color-status-error)]/10 border border-[var(--color-status-error)] rounded-lg">
               <p class="text-sm text-[var(--color-status-error)]">
-                {errorMsg() ?? "authentication failed"}
+                {flowState().errorMsg ?? "authentication failed"}
               </p>
             </div>
             <button
               class="w-full py-2 text-sm font-medium rounded-lg border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-tertiary)] transition-colors"
               onClick={() => {
-                setStage("form");
-                setErrorMsg(null);
+                flow.retry();
               }}
             >
               try again

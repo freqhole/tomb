@@ -5,6 +5,7 @@
 // app-side; this subpath only owns the privilege-comparison logic itself.
 
 import type { RoleHierarchy } from "./role-table.js";
+import { denyUnknown } from "../exhaustive.js";
 
 /**
  * does `actualRole` have at least the privilege of `requiredRole`? lower
@@ -79,6 +80,7 @@ export function canAccess<TRole extends string>(
         ctx.userRole !== null &&
         canAccessOwnerOr(hierarchy, ctx.userId, ctx.ownerId, ctx.userRole, rule.role)
       );
+    default: return denyUnknown(rule);
   }
 }
 
