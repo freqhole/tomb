@@ -115,6 +115,9 @@ mod tests {
         vec![
             json!({"type": "profile-response", "username": "alice", "bio": "", "avatarDataUrl": ""}),
             json!({"type": "identity-update", "nodeId": "alice"}),
+            json!({"type": "friend-request", "fromNodeId": "alice", "fromUsername": "alice"}),
+            json!({"type": "friend-accept", "fromNodeId": "alice", "fromUsername": "alice"}),
+            json!({"type": "knock-request", "knockId": "knock-1", "nodeId": "alice", "username": "alice", "message": "hello", "scope": {"kind": "resource", "resourceId": "doc-1"}}),
         ]
     }
 
@@ -128,7 +131,10 @@ mod tests {
     fn set_ext(message: &mut FriendzMessage, ext: Option<Ext>) {
         match message {
             FriendzMessage::Core(CoreMessage::ProfileResponse { ext: field, .. })
-            | FriendzMessage::Core(CoreMessage::IdentityUpdate { ext: field, .. }) => *field = ext,
+            | FriendzMessage::Core(CoreMessage::IdentityUpdate { ext: field, .. })
+            | FriendzMessage::Core(CoreMessage::FriendRequest { ext: field, .. })
+            | FriendzMessage::Core(CoreMessage::FriendAccept { ext: field, .. })
+            | FriendzMessage::Core(CoreMessage::KnockRequest { ext: field, .. }) => *field = ext,
             other => panic!("expected profile message, got {other:?}"),
         }
     }
@@ -335,6 +341,7 @@ mod tests {
                 avatar_data_url: None,
                 accent_color: None,
                 is_hub: None,
+                ext: None,
             }),
         ];
 

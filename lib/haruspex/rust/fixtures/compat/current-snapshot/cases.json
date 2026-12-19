@@ -1,0 +1,381 @@
+[
+  {
+    "name": "heartbeat",
+    "source": "protocol/heartbeat.json",
+    "category": "wire",
+    "input": {
+      "v": 1,
+      "type": "heartbeat",
+      "nodeId": "node-abc123",
+      "username": "alice"
+    },
+    "expect": {
+      "kind": "core",
+      "rust": {
+        "v": 1,
+        "type": "heartbeat",
+        "nodeId": "node-abc123",
+        "username": "alice"
+      },
+      "ts": {
+        "v": 1,
+        "type": "heartbeat",
+        "nodeId": "node-abc123",
+        "username": "alice"
+      }
+    }
+  },
+  {
+    "name": "hello-features",
+    "source": "protocol/hello-features.json",
+    "category": "wire",
+    "input": {
+      "v": 1,
+      "type": "hello",
+      "nodeId": "node-abc123",
+      "username": "alice",
+      "capabilities": {
+        "browse": "knock",
+        "features": {
+          "test:alpha": 2,
+          "test:beta": 1
+        }
+      }
+    },
+    "expect": {
+      "kind": "core",
+      "rust": {
+        "v": 1,
+        "type": "hello",
+        "nodeId": "node-abc123",
+        "username": "alice",
+        "capabilities": {
+          "browse": "knock",
+          "features": {
+            "test:alpha": 2,
+            "test:beta": 1
+          }
+        }
+      },
+      "ts": {
+        "v": 1,
+        "type": "hello",
+        "nodeId": "node-abc123",
+        "username": "alice",
+        "capabilities": {
+          "browse": "knock",
+          "features": {
+            "test:alpha": 2,
+            "test:beta": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "profile-response-ext",
+    "source": "protocol/profile-response-ext.json",
+    "category": "wire",
+    "input": {
+      "v": 1,
+      "type": "profile-response",
+      "username": "alice",
+      "bio": "",
+      "avatarDataUrl": "",
+      "ext": {
+        "skein": {
+          "v": 1,
+          "theme": "dark",
+          "items": []
+        },
+        "other": {
+          "v": 2,
+          "settings": {
+            "enabled": true
+          }
+        },
+        "__proto__": {
+          "v": 1,
+          "label": "future"
+        }
+      }
+    },
+    "expect": {
+      "kind": "core",
+      "rust": {
+        "v": 1,
+        "type": "profile-response",
+        "username": "alice",
+        "bio": "",
+        "avatarDataUrl": "",
+        "ext": {
+          "skein": {
+            "v": 1,
+            "theme": "dark",
+            "items": []
+          },
+          "other": {
+            "v": 2,
+            "settings": {
+              "enabled": true
+            }
+          },
+          "__proto__": {
+            "v": 1,
+            "label": "future"
+          }
+        }
+      },
+      "ts": {
+        "v": 1,
+        "type": "profile-response",
+        "username": "alice",
+        "bio": "",
+        "avatarDataUrl": "",
+        "ext": {
+          "skein": {
+            "v": 1,
+            "theme": "dark",
+            "items": []
+          },
+          "other": {
+            "v": 2,
+            "settings": {
+              "enabled": true
+            }
+          },
+          "__proto__": {
+            "v": 1,
+            "label": "future"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "app-extension-skein-canvas-invite",
+    "source": "protocol/app-extension-skein-canvas-invite.json",
+    "category": "wire",
+    "input": {
+      "v": 1,
+      "type": "skein:canvas-invite",
+      "inviteId": "inv-1",
+      "canvasDocId": "doc-canvas-1",
+      "canvasTitle": "my canvas",
+      "originNodeId": "node-abc123",
+      "originUsername": "alice",
+      "role": "member",
+      "targets": [
+        "node-def456"
+      ],
+      "acked": []
+    },
+    "expect": {
+      "kind": "app-extension",
+      "rust": {
+        "v": 1,
+        "type": "skein:canvas-invite",
+        "inviteId": "inv-1",
+        "canvasDocId": "doc-canvas-1",
+        "canvasTitle": "my canvas",
+        "originNodeId": "node-abc123",
+        "originUsername": "alice",
+        "role": "member",
+        "targets": [
+          "node-def456"
+        ],
+        "acked": []
+      },
+      "ts": {
+        "v": 1,
+        "type": "skein:canvas-invite",
+        "inviteId": "inv-1",
+        "canvasDocId": "doc-canvas-1",
+        "canvasTitle": "my canvas",
+        "originNodeId": "node-abc123",
+        "originUsername": "alice",
+        "role": "member",
+        "targets": [
+          "node-def456"
+        ],
+        "acked": []
+      }
+    }
+  },
+  {
+    "name": "friend-edge-extra",
+    "source": "record/friend-edge-extra.json",
+    "category": "friend-edge",
+    "input": {
+      "id": "legacy:6e6f64652d616263",
+      "rev": 3,
+      "updated_at": 1700000000000,
+      "deleted_at": null,
+      "v": 1,
+      "peer_key": null,
+      "peer_key_status": "unresolved",
+      "iroh_node_id": {
+        "transport": "iroh",
+        "node_id": "node-abc"
+      },
+      "status": "accepted",
+      "direction": "outbound",
+      "alias": "bestie",
+      "group_name": null,
+      "created_at": 1690000000000,
+      "ext": {
+        "skein": {
+          "v": 1,
+          "color": 255
+        },
+        "other": {
+          "v": 2,
+          "x": [
+            1,
+            2
+          ]
+        }
+      },
+      "future_field": "kept",
+      "nested_future": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ]
+      }
+    },
+    "edit": {
+      "alias": "renamed"
+    },
+    "expected": {
+      "id": "legacy:6e6f64652d616263",
+      "rev": 3,
+      "updated_at": 1700000000000,
+      "deleted_at": null,
+      "v": 1,
+      "peer_key": null,
+      "peer_key_status": "unresolved",
+      "iroh_node_id": {
+        "transport": "iroh",
+        "node_id": "node-abc"
+      },
+      "status": "accepted",
+      "direction": "outbound",
+      "alias": "renamed",
+      "group_name": null,
+      "created_at": 1690000000000,
+      "ext": {
+        "skein": {
+          "v": 1,
+          "color": 255
+        },
+        "other": {
+          "v": 2,
+          "x": [
+            1,
+            2
+          ]
+        }
+      },
+      "future_field": "kept",
+      "nested_future": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "friend-edge-tombstone",
+    "source": "record/friend-edge-tombstone.json",
+    "category": "friend-edge",
+    "input": {
+      "id": "legacy:6e6f64652d616263",
+      "rev": 3,
+      "updated_at": 1700000000000,
+      "deleted_at": null,
+      "v": 1,
+      "peer_key": null,
+      "peer_key_status": "unresolved",
+      "iroh_node_id": {
+        "transport": "iroh",
+        "node_id": "node-abc"
+      },
+      "status": "accepted",
+      "direction": "outbound",
+      "alias": "bestie",
+      "group_name": null,
+      "created_at": 1690000000000,
+      "ext": {
+        "skein": {
+          "v": 1,
+          "color": 255
+        },
+        "other": {
+          "v": 2,
+          "x": [
+            1,
+            2
+          ]
+        }
+      },
+      "future_field": "kept",
+      "nested_future": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ]
+      }
+    },
+    "edit": {
+      "tombstoneAt": 1700000005000
+    },
+    "expected": {
+      "id": "legacy:6e6f64652d616263",
+      "rev": 4,
+      "updated_at": 1700000005000,
+      "deleted_at": 1700000005000,
+      "v": 1,
+      "peer_key": null,
+      "peer_key_status": "unresolved",
+      "iroh_node_id": {
+        "transport": "iroh",
+        "node_id": "node-abc"
+      },
+      "status": "accepted",
+      "direction": "outbound",
+      "alias": "bestie",
+      "group_name": null,
+      "created_at": 1690000000000,
+      "ext": {
+        "skein": {
+          "v": 1,
+          "color": 255
+        },
+        "other": {
+          "v": 2,
+          "x": [
+            1,
+            2
+          ]
+        }
+      },
+      "future_field": "kept",
+      "nested_future": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ]
+      }
+    }
+  }
+]

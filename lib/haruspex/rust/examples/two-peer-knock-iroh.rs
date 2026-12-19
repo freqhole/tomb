@@ -271,6 +271,7 @@ async fn main() {
         username: None,
         message: "let me edit shared-doc".to_string(),
         scope: WireKnockScope::from_store(scope),
+        ext: None,
     });
     codec::write_message(&mut send, &request_msg)
         .await

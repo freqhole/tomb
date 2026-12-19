@@ -117,7 +117,9 @@ function makeStore(): KnockStore {
       return records.get(id) ?? null;
     },
     async listPending() {
-      return [...records.values()].filter((record) => record.status === "pending");
+      return [...records.values()].filter(
+        (record) => record.status === "pending" && record.dismissedAt === undefined,
+      );
     },
     async listAll() {
       return [...records.values()];
@@ -199,6 +201,15 @@ function makeStore(): KnockStore {
       records.set(id, updated);
       return updated;
     },
+    async ignoreKnock(id) {
+      const record = records.get(id);
+      if (!record || record.direction !== "inbound" || record.status !== "pending") {
+        throw new Error("cannot ignore");
+      }
+      const updated = { ...record, dismissedAt: 1 };
+      records.set(id, updated);
+      return updated;
+    },
     async listQuarantinedKnocks() {
       return [...records.values()].filter((record) => quarantined.has(record.id));
     },
@@ -229,7 +240,7 @@ function makeTransport(overrides: Partial<KnockTransport> = {}): KnockTransport 
 }
 
 describe("sendKnock", () => {
-  it("uses the fixture id in storage and transport and keeps acknowledgement separate", async () => {
+  it("uses the fixture id and keeps a relayed acknowledgement separate from the decision", async () => {
     const event = fixtureEvent("stable id retry");
     expect(event.result).toBe("same_record");
     const request = {
@@ -238,7 +249,11 @@ describe("sendKnock", () => {
       message: "hi",
     };
     const store = makeStore();
-    const ack = { knockId: request.knockId, ackerNodeId: "responder-node" };
+    const ack = {
+      knockId: request.knockId,
+      ackerNodeId: "relay-node",
+      resourceId: "canvas-1",
+    };
     const transport = makeTransport({
       sendKnock: vi.fn().mockResolvedValue(ack),
     });
@@ -249,7 +264,27 @@ describe("sendKnock", () => {
     expect((await store.getKnock(event.knock_id))?.id).toBe(event.knock_id);
     expect(result.record.status).toBe("pending");
     expect(result.deliveryAck).toEqual(ack);
+    expect(result.record.decisions).toEqual([]);
     expect(transport.sendKnock).toHaveBeenCalledWith(NODE_ID, request);
+  });
+
+  it("discards an acknowledgement for a different knock id without resolving the request", async () => {
+    const store = makeStore();
+    const transport = makeTransport({
+      sendKnock: vi.fn().mockResolvedValue({
+        knockId: "a-different-knock",
+        ackerNodeId: "relay-node",
+      }),
+    });
+
+    const result = await sendKnock(store, transport, NODE_ID, {
+      knockId: "requested-knock",
+      scope: browseScope,
+    });
+
+    expect(result.deliveryAck).toBeNull();
+    expect(result.record.status).toBe("pending");
+    expect(result.record.decisions).toEqual([]);
   });
 
   it("leaves a pending record and returns a null acknowledgement on delivery failure", async () => {

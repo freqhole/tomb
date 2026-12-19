@@ -24,6 +24,19 @@ export type FriendOutcome = KnownFriendOutcome | (string & {});
 export const FriendRequestStatusSchema = z.string();
 export const FriendOutcomeSchema = z.string();
 
+export interface SocialRecordOptions extends WithExtraOptions {
+  /** maximum canonical JSON bytes per bag, as a nonnegative safe integer; defaults to 65536 */
+  maxBytes?: number;
+}
+
+function normalizeExtraOptions(options?: SocialRecordOptions): SocialRecordOptions & { maxBytes: number } {
+  const maxBytes = options?.maxBytes === undefined ? EXTRA_MAX_BYTES : options.maxBytes;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    throw new RangeError("maxBytes must be a nonnegative safe integer");
+  }
+  return { ...options, maxBytes };
+}
+
 /** `unknownFields` contains unmodeled top-level wire fields, separate from `extra`. */
 export interface PendingRequest extends Envelope {
   requestId: RequestId;
@@ -118,11 +131,11 @@ const envelopeWireShape = {
 function boundedBag(
   value: Record<string, unknown> | undefined,
   target: "extra" | "ext",
-  options?: WithExtraOptions,
+  options: SocialRecordOptions & { maxBytes: number },
 ): Record<string, unknown> | undefined {
   if (value === undefined) return undefined;
   const size = measureJson(value);
-  const reason = size.bytes > EXTRA_MAX_BYTES ? "bytes" :
+  const reason = size.bytes > options.maxBytes ? "bytes" :
     size.depth > EXTRA_MAX_DEPTH ? "depth" : undefined;
   if (reason) {
     if (!options?.onDrop) throw new Error(`${target} exceeds ${reason} limit`);
@@ -135,7 +148,7 @@ function boundedBag(
 function unknownWireFields(
   wire: object,
   known: ReadonlySet<string>,
-  options?: WithExtraOptions,
+  options: SocialRecordOptions & { maxBytes: number },
 ): Record<string, unknown> | undefined {
   const entries = Object.entries(wire).filter(([key]) => !known.has(key));
   if (entries.length === 0) return undefined;
@@ -145,7 +158,7 @@ function unknownWireFields(
 function withUnknownFields<T extends { unknownFields?: Record<string, unknown> }>(
   schema: z.ZodType<T>,
   known: ReadonlySet<string>,
-  options?: WithExtraOptions,
+  options: SocialRecordOptions & { maxBytes: number },
 ) {
   return z.unknown().transform((input, ctx) => {
     const parsed = schema.safeParse(input);
@@ -178,7 +191,8 @@ function envelopeFromWire(wire: {
   };
 }
 
-export function pendingRequestSchema(options?: WithExtraOptions) {
+export function pendingRequestSchema(options?: SocialRecordOptions) {
+  const bounds = normalizeExtraOptions(options);
   const shape = {
     ...envelopeWireShape,
     request_id: RequestIdSchema,
@@ -214,14 +228,15 @@ export function pendingRequestSchema(options?: WithExtraOptions) {
     if (Object.hasOwn(wire, "message")) record.message = wire.message;
     if (Object.hasOwn(wire, "via")) record.via = wire.via;
     if (Object.hasOwn(wire, "vouched_by")) record.vouchedBy = wire.vouched_by;
-    if (Object.hasOwn(wire, "ext")) record.ext = boundedBag(wire.ext, "ext", options);
-    if (Object.hasOwn(wire, "extra")) record.extra = boundedBag(wire.extra, "extra", options);
+    if (Object.hasOwn(wire, "ext")) record.ext = boundedBag(wire.ext, "ext", bounds);
+    if (Object.hasOwn(wire, "extra")) record.extra = boundedBag(wire.extra, "extra", bounds);
     return record;
   });
-  return withUnknownFields(wireSchema, known, options);
+  return withUnknownFields(wireSchema, known, bounds);
 }
 
-export function outboundRequestSchema(options?: WithExtraOptions) {
+export function outboundRequestSchema(options?: SocialRecordOptions) {
+  const bounds = normalizeExtraOptions(options);
   const shape = {
     ...envelopeWireShape,
     to_node_id: peerKeySchema,
@@ -248,14 +263,15 @@ export function outboundRequestSchema(options?: WithExtraOptions) {
     };
     if (Object.hasOwn(wire, "to_accent_color")) record.toAccentColor = wire.to_accent_color;
     if (Object.hasOwn(wire, "expires_at")) record.expiresAt = wire.expires_at;
-    if (Object.hasOwn(wire, "ext")) record.ext = boundedBag(wire.ext, "ext", options);
-    if (Object.hasOwn(wire, "extra")) record.extra = boundedBag(wire.extra, "extra", options);
+    if (Object.hasOwn(wire, "ext")) record.ext = boundedBag(wire.ext, "ext", bounds);
+    if (Object.hasOwn(wire, "extra")) record.extra = boundedBag(wire.extra, "extra", bounds);
     return record;
   });
-  return withUnknownFields(wireSchema, known, options);
+  return withUnknownFields(wireSchema, known, bounds);
 }
 
-export function relayedRequestSchema(options?: WithExtraOptions) {
+export function relayedRequestSchema(options?: SocialRecordOptions) {
+  const bounds = normalizeExtraOptions(options);
   const shape = {
     ...envelopeWireShape,
     request_id: RequestIdSchema,
@@ -289,14 +305,15 @@ export function relayedRequestSchema(options?: WithExtraOptions) {
     if (Object.hasOwn(wire, "message")) record.message = wire.message;
     if (Object.hasOwn(wire, "via")) record.via = wire.via;
     if (Object.hasOwn(wire, "vouched_by")) record.vouchedBy = wire.vouched_by;
-    if (Object.hasOwn(wire, "ext")) record.ext = boundedBag(wire.ext, "ext", options);
-    if (Object.hasOwn(wire, "extra")) record.extra = boundedBag(wire.extra, "extra", options);
+    if (Object.hasOwn(wire, "ext")) record.ext = boundedBag(wire.ext, "ext", bounds);
+    if (Object.hasOwn(wire, "extra")) record.extra = boundedBag(wire.extra, "extra", bounds);
     return record;
   });
-  return withUnknownFields(wireSchema, known, options);
+  return withUnknownFields(wireSchema, known, bounds);
 }
 
-export function relayedOutcomeSchema(options?: WithExtraOptions) {
+export function relayedOutcomeSchema(options?: SocialRecordOptions) {
+  const bounds = normalizeExtraOptions(options);
   const shape = {
     ...envelopeWireShape,
     request_id: RequestIdSchema,
@@ -328,11 +345,11 @@ export function relayedOutcomeSchema(options?: WithExtraOptions) {
     if (Object.hasOwn(wire, "resolver_accent_color")) {
       record.resolverAccentColor = wire.resolver_accent_color;
     }
-    if (Object.hasOwn(wire, "ext")) record.ext = boundedBag(wire.ext, "ext", options);
-    if (Object.hasOwn(wire, "extra")) record.extra = boundedBag(wire.extra, "extra", options);
+    if (Object.hasOwn(wire, "ext")) record.ext = boundedBag(wire.ext, "ext", bounds);
+    if (Object.hasOwn(wire, "extra")) record.extra = boundedBag(wire.extra, "extra", bounds);
     return record;
   });
-  return withUnknownFields(wireSchema, known, options);
+  return withUnknownFields(wireSchema, known, bounds);
 }
 
 function fromRecordEnvelope(record: Envelope) {
@@ -441,27 +458,27 @@ function relayedOutcomeFields(record: RelayedOutcome): Record<string, unknown> {
   }, record.unknownFields);
 }
 
-export function pendingRequestToWire(record: PendingRequest, options?: WithExtraOptions) {
+export function pendingRequestToWire(record: PendingRequest, options?: SocialRecordOptions) {
   return pendingFields(pendingRequestSchema(options).parse(pendingFields(record)));
 }
 
-export function outboundRequestToWire(record: OutboundRequest, options?: WithExtraOptions) {
+export function outboundRequestToWire(record: OutboundRequest, options?: SocialRecordOptions) {
   return outboundFields(outboundRequestSchema(options).parse(outboundFields(record)));
 }
 
-export function relayedRequestToWire(record: RelayedRequest, options?: WithExtraOptions) {
+export function relayedRequestToWire(record: RelayedRequest, options?: SocialRecordOptions) {
   return relayedRequestFields(relayedRequestSchema(options).parse(relayedRequestFields(record)));
 }
 
-export function relayedOutcomeToWire(record: RelayedOutcome, options?: WithExtraOptions) {
+export function relayedOutcomeToWire(record: RelayedOutcome, options?: SocialRecordOptions) {
   return relayedOutcomeFields(relayedOutcomeSchema(options).parse(relayedOutcomeFields(record)));
 }
 
-export const pendingRequestFromWire = (wire: unknown, options?: WithExtraOptions) =>
+export const pendingRequestFromWire = (wire: unknown, options?: SocialRecordOptions) =>
   pendingRequestSchema(options).parse(wire);
-export const outboundRequestFromWire = (wire: unknown, options?: WithExtraOptions) =>
+export const outboundRequestFromWire = (wire: unknown, options?: SocialRecordOptions) =>
   outboundRequestSchema(options).parse(wire);
-export const relayedRequestFromWire = (wire: unknown, options?: WithExtraOptions) =>
+export const relayedRequestFromWire = (wire: unknown, options?: SocialRecordOptions) =>
   relayedRequestSchema(options).parse(wire);
-export const relayedOutcomeFromWire = (wire: unknown, options?: WithExtraOptions) =>
+export const relayedOutcomeFromWire = (wire: unknown, options?: SocialRecordOptions) =>
   relayedOutcomeSchema(options).parse(wire);

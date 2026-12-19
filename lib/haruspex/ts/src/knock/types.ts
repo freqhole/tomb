@@ -50,6 +50,8 @@ export interface KnockRecord {
   /** unix epoch millis of the most recent decision, if any. */
   processedAt?: number;
   processedBy?: string;
+  /** local-only dismissal time; never sent to the requester or added to decisions. */
+  dismissedAt?: number;
   /** full decision audit trail - see KnockDecision. */
   decisions: KnockDecision[];
   /**
@@ -125,7 +127,7 @@ export interface KnockStore {
    *  node + scope duplicate without overwriting existing records. */
   mergeKnock(record: KnockRecord): Promise<boolean>;
   getKnock(id: string): Promise<KnockRecord | null>;
-  /** all pending knock records, newest first. */
+  /** all pending, locally visible knock records, newest first. */
   listPending(): Promise<KnockRecord[]>;
   /** all knock records regardless of status, newest first. */
   listAll(): Promise<KnockRecord[]>;
@@ -150,6 +152,8 @@ export interface KnockStore {
   ): Promise<KnockRecord>;
   /** atomically records an inbound denial. */
   denyDecision(id: string, decision: KnockDecision): Promise<KnockRecord>;
+  /** atomically dismisses an inbound pending knock locally, without a decision. */
+  ignoreKnock(id: string): Promise<KnockRecord>;
   /** returns inbound records isolated by the initialization migration. */
   listQuarantinedKnocks(): Promise<KnockRecord[]>;
   /** permanently deletes an unheld record and fences its id against reuse;

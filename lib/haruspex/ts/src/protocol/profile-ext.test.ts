@@ -14,6 +14,9 @@ import { CoreMessageSchema } from "./messages.js";
 const profiles = [
   { type: "profile-response", v: 1, username: "alice", bio: "", avatarDataUrl: "" },
   { type: "identity-update", v: 1, nodeId: "node-1" },
+  { type: "friend-request", v: 1, fromNodeId: "node-1", fromUsername: "alice" },
+  { type: "friend-accept", v: 1, fromNodeId: "node-1", fromUsername: "alice" },
+  { type: "knock-request", v: 1, knockId: "knock-1", nodeId: "node-1", message: "", scope: { kind: "browse" } },
 ] as const;
 
 function nestedArrays(count: number): unknown {
@@ -108,9 +111,7 @@ describe.each(profiles)("$type profile extensions", base => {
       expect(() => encodeMessage({ kind: "core", message: raw } as FriendzMessage)).toThrow();
     }
 
-    const wire = `{"type":"${base.type}","v":1,${base.type === "profile-response"
-      ? '"username":"alice","bio":"","avatarDataUrl":""'
-      : '"nodeId":"node-1"'},"ext":{"n":9007199254740993}}`;
+    const wire = `${JSON.stringify(base).slice(0, -1)},"ext":{"n":9007199254740993}}`;
     expect(() => decodeMessage(new TextEncoder().encode(wire))).toThrow();
   });
 

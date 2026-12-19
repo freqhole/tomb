@@ -12,6 +12,7 @@ pub(crate) async fn run_friend_store_suite(store: &dyn FriendStore) {
     tombstone_keeps_the_id_and_bumps_rev(store).await;
     record_id_and_iroh_lookup(store).await;
     resolved_key_round_trips(store).await;
+    matching_iroh_syntax_does_not_resolve_an_unresolved_edge(store).await;
     record_id_precedes_iroh_lookup(store).await;
     fixture_records_survive_rewrite_and_tombstone(store).await;
 }
@@ -64,6 +65,38 @@ pub(crate) async fn resolved_key_round_trips(store: &dyn FriendStore) {
     let fetched = store.get_edge(&record_id).await.unwrap().unwrap();
     assert_eq!(fetched, edge);
     assert_eq!(fetched.peer_key_status, PeerKeyStatus::Resolved);
+    store.remove_edge(&record_id).await.unwrap();
+}
+
+pub(crate) async fn matching_iroh_syntax_does_not_resolve_an_unresolved_edge(
+    store: &dyn FriendStore,
+) {
+    let node_id = "ab".repeat(32);
+    let record_id = format!("legacy:{}", hex::encode(node_id.as_bytes()));
+    let edge = FriendEdge::new(
+        &record_id,
+        None,
+        Some(IrohNodeId {
+            transport: IrohTransport::Iroh,
+            node_id: node_id.clone(),
+        }),
+        FriendStatus::Accepted,
+        FriendDirection::Outbound,
+        1,
+    );
+    store.upsert_edge(edge.clone()).await.unwrap();
+
+    for query in [&record_id, &node_id] {
+        let fetched = store.get_edge(query).await.unwrap().unwrap();
+        assert_eq!(fetched.record_id, record_id);
+        assert_eq!(fetched.peer_key, None);
+        assert_eq!(fetched.peer_key_status, PeerKeyStatus::Unresolved);
+        assert_eq!(
+            fetched.iroh_node_id.as_ref().map(|id| id.node_id.as_str()),
+            Some(node_id.as_str())
+        );
+    }
+
     store.remove_edge(&record_id).await.unwrap();
 }
 

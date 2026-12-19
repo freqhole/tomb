@@ -192,6 +192,7 @@ const FriendRequestSchema = z.object({
   avatarDataUrl: z.string().optional(),
   accentColor: z.number().optional(),
   isHub: z.boolean().optional(),
+  ext: ProfileExtSchema,
 });
 
 const FriendAcceptSchema = z.object({
@@ -203,6 +204,7 @@ const FriendAcceptSchema = z.object({
   avatarDataUrl: z.string().optional(),
   accentColor: z.number().optional(),
   isHub: z.boolean().optional(),
+  ext: ProfileExtSchema,
 });
 
 const FriendAcceptAckSchema = z.object({
@@ -257,6 +259,7 @@ const KnockRequestSchema = z.object({
   username: z.string().optional(),
   message: z.string(),
   scope: WireKnockScopeSchema,
+  ext: ProfileExtSchema,
 });
 
 const KnockAckSchema = z.object({

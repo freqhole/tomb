@@ -97,6 +97,9 @@ function validateMergeRecord(record: KnockRecord): void {
   if (record.processedAt !== undefined || record.processedBy !== undefined) {
     throw new Error("knock merge record cannot contain a processed timestamp or actor");
   }
+  if (record.dismissedAt !== undefined) {
+    throw new Error("knock merge record cannot contain a local dismissal");
+  }
   if (record.grantedResourceIds !== undefined) {
     throw new Error("knock merge record cannot contain granted resource ids");
   }
@@ -572,7 +575,10 @@ export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
         const tx = db.transaction(storeName, "readonly");
         const rows = await reqPromise(tx.objectStore(storeName).getAll()) as KnockRow[];
         return rows
-          .filter((row) => row.status === "pending" && row.__haruspexK1Quarantined !== true)
+          .filter((row) =>
+            row.status === "pending" &&
+            row.dismissedAt === undefined &&
+            row.__haruspexK1Quarantined !== true)
           .map(fromRow)
           .sort((a, b) => b.createdAt - a.createdAt);
       } finally {
@@ -697,7 +703,12 @@ export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
               tx.abort();
               return;
             }
-            if (row.direction !== "inbound" || row.status !== "pending" || row.__haruspexK1ClaimId) {
+            if (
+              row.direction !== "inbound" ||
+              row.status !== "pending" ||
+              row.dismissedAt !== undefined ||
+              row.__haruspexK1ClaimId
+            ) {
               tx.oncomplete = () => resolve(null);
               return;
             }
@@ -834,6 +845,7 @@ export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
               row.__haruspexK1Quarantined === true ||
               row.direction !== "inbound" ||
               row.status !== "pending" ||
+              row.dismissedAt !== undefined ||
               row.__haruspexK1ClaimId
             ) {
               reject(new Error(`knock ${id} cannot be denied`));
@@ -851,6 +863,42 @@ export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
             const putReq = store.put(toRow(updated));
             putReq.onerror = () => tx.abort();
             tx.oncomplete = () => resolve(updated);
+          });
+        });
+      } finally {
+        db.close();
+      }
+    },
+
+    async ignoreKnock(id: string): Promise<KnockRecord> {
+      const db = await openDb(databaseName, storeName);
+      try {
+        return await new Promise<KnockRecord>((resolve, reject) => {
+          const tx = db.transaction(storeName, "readwrite");
+          rejectOrTransactionError(tx, reject);
+          const store = tx.objectStore(storeName);
+          const getReq = store.get(id);
+          onRequestSuccess(getReq, tx, reject, () => {
+            const row = getReq.result as KnockRow | undefined;
+            if (!row) {
+              reject(new Error(`knock ${id} not found`));
+              tx.abort();
+              return;
+            }
+            if (
+              row.__haruspexK1Quarantined === true ||
+              row.direction !== "inbound" ||
+              row.status !== "pending" ||
+              row.__haruspexK1ClaimId
+            ) {
+              reject(new Error(`knock ${id} cannot be ignored`));
+              tx.abort();
+              return;
+            }
+            const updated: KnockRow = { ...row, dismissedAt: Date.now() };
+            const putReq = store.put(updated);
+            putReq.onerror = () => tx.abort();
+            tx.oncomplete = () => resolve(fromRow(updated));
           });
         });
       } finally {

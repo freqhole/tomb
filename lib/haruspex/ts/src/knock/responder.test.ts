@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { acceptKnock, denyKnock } from "./responder.js";
+import { acceptKnock, denyKnock, ignoreKnock } from "./responder.js";
 import type {
   CreateKnockInput,
   KnockDecision,
@@ -127,7 +127,9 @@ function makeStore(): KnockStore {
       return records.get(id) ?? null;
     },
     async listPending() {
-      return [...records.values()].filter((record) => record.status === "pending");
+      return [...records.values()].filter(
+        (record) => record.status === "pending" && record.dismissedAt === undefined,
+      );
     },
     async listAll() {
       return [...records.values()];
@@ -209,6 +211,18 @@ function makeStore(): KnockStore {
         processedBy: decision.byNodeId,
         decisions: [...record.decisions, decision],
       };
+      records.set(id, updated);
+      return updated;
+    },
+    async ignoreKnock(id) {
+      const record = records.get(id);
+      if (
+        !record ||
+        record.direction !== "inbound" ||
+        record.status !== "pending" ||
+        claimIds.has(id)
+      ) throw new Error("cannot ignore");
+      const updated = { ...record, dismissedAt: 1 };
       records.set(id, updated);
       return updated;
     },
@@ -297,6 +311,23 @@ describe("denyKnock", () => {
     expect(updated.decisions).toEqual([
       { byNodeId: RESPONDER_NODE_ID, outcome: "denied", at: updated.processedAt },
     ]);
+  });
+
+  describe("ignoreKnock", () => {
+    it("dismisses locally without changing status or recording a public decision", async () => {
+      const store = makeStore();
+      const record = await createInbound(store, "ignored-knock");
+
+      const ignored = await ignoreKnock(store, record.id);
+
+      expect(ignored).toMatchObject({
+        status: "pending",
+        dismissedAt: expect.any(Number),
+        decisions: [],
+      });
+      expect(await store.listPending()).toEqual([]);
+      expect(await store.listAll()).toEqual([ignored]);
+    });
   });
 
   it("throws for an unknown knock id", async () => {

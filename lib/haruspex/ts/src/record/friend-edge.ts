@@ -8,7 +8,7 @@ import type { Envelope } from "./envelope.js";
 import type { EnvelopeStore } from "./idb.js";
 import { createEnvelopeIdbStore } from "./idb.js";
 import type { WithExtraOptions } from "./extra.js";
-import { withExtra } from "./extra.js";
+import { EXTRA_MAX_BYTES, withExtra } from "./extra.js";
 
 export const FRIEND_EDGE_V = 1;
 
@@ -77,6 +77,6 @@ export function createFriendEdgeStore(options: {
     databaseName: options.databaseName,
     storeName: options.storeName,
     peerKeyPath: "peer_key",
-    schema: options.schema ?? friendEdgeSchema(),
+    schema: options.schema ?? friendEdgeSchema({ maxBytes: EXTRA_MAX_BYTES }),
   });
 }

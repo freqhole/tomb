@@ -20,7 +20,7 @@ export { createIdbKnockStore } from "./store.js";
 export type { CheckKnockStatusOptions } from "./requester.js";
 export { checkKnockStatus, sendKnock } from "./requester.js";
 
-export { acceptKnock, denyKnock } from "./responder.js";
+export { acceptKnock, denyKnock, ignoreKnock } from "./responder.js";
 
 export type {
   PendingApproval,

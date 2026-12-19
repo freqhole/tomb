@@ -45,9 +45,12 @@ export async function sendKnock(
 
   let deliveryAck: KnockDeliveryAck | null = null;
   try {
-    deliveryAck = await transport.sendKnock(nodeId, request);
+    const acknowledgement = await transport.sendKnock(nodeId, request);
+    if (acknowledgement.knockId === request.knockId) {
+      deliveryAck = acknowledgement;
+    }
   } catch {
-    // a missing delivery acknowledgement leaves the request pending for polling
+    // a missing or uncorrelated acknowledgement leaves the request pending for polling
   }
   return { record, deliveryAck };
 }

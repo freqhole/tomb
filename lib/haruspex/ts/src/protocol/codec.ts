@@ -116,7 +116,13 @@ export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
 export function encodeFriendzMessageToJson(msg: FriendzMessage): Record<string, unknown> {
   if (msg.kind !== "core") return msg.payload;
   const message = msg.message as Record<string, unknown>;
-  if (msg.message.type === "profile-response" || msg.message.type === "identity-update") {
+  if (
+    msg.message.type === "profile-response" ||
+    msg.message.type === "identity-update" ||
+    msg.message.type === "friend-request" ||
+    msg.message.type === "friend-accept" ||
+    msg.message.type === "knock-request"
+  ) {
     ProfileExtSchema.parse(message.ext);
     if (message.ext === null) {
       const withoutExt = { ...message };

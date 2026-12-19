@@ -1,0 +1,560 @@
+import { z } from "zod";
+
+import { parsePeerKey, type PeerKey } from "../identity/index.js";
+import { friendEdgeSchema, type FriendEdgeRecord } from "../record/friend-edge.js";
+import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../record/extra.js";
+import {
+  FriendRequestOutcomeEventSchema,
+  IncomingFriendRequestSchema,
+  RateWindowSchema,
+  type FriendRequestOutcomeEvent,
+  type IncomingFriendRequest,
+  type RateWindow,
+  type SocialRecordKind,
+  SocialRecordKindSchema,
+} from "./decision.js";
+import {
+  outboundRequestFromWire,
+  outboundRequestToWire,
+  pendingRequestFromWire,
+  pendingRequestToWire,
+  relayedOutcomeFromWire,
+  relayedOutcomeToWire,
+  relayedRequestFromWire,
+  relayedRequestToWire,
+  type OutboundRequest,
+  type PendingRequest,
+  type RelayedOutcome,
+  type RelayedRequest,
+  type SocialRecordOptions,
+} from "./model.js";
+import {
+  type JsonValue,
+  type EffectiveSocialPolicy,
+  type PolicyTraceEntry,
+  type SocialPolicy,
+  validateSocialPolicy,
+} from "./policy.js";
+import type { DecisionClaim } from "./decision.js";
+import {
+  EffectIdSchema,
+  RecordIdSchema,
+  RequestIdSchema,
+  UnixMillisSchema,
+  type RecordId,
+} from "./primitives.js";
+
+const peerKeySchema = z.custom<PeerKey>(
+  (value) => typeof value === "string" && parsePeerKey(value).ok,
+);
+const groupIdSchema = z.string().min(1).brand<"GroupId">();
+export type GroupId = z.output<typeof groupIdSchema>;
+
+function isJsonValue(
+  value: unknown,
+  ancestors: Set<object> = new Set(),
+  depth = 0,
+): value is JsonValue {
+  if (depth > EXTRA_MAX_DEPTH) return false;
+  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (typeof value !== "object") return false;
+  if (ancestors.has(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return false;
+
+  ancestors.add(value);
+  try {
+    if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index++) {
+        if (!Object.hasOwn(value, index) || !isJsonValue(value[index], ancestors, depth + 1)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    for (const key of Object.keys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !Object.hasOwn(descriptor, "value") ||
+          !isJsonValue(descriptor.value, ancestors, depth + 1)) return false;
+    }
+    return true;
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+function safeIsJsonValue(value: unknown): value is JsonValue {
+  try {
+    return isJsonValue(value);
+  } catch {
+    return false;
+  }
+}
+
+const jsonValueSchema = z.custom<JsonValue>(safeIsJsonValue).superRefine((value, ctx) => {
+  try {
+    const size = measureJson(value);
+    if (size.bytes > EXTRA_MAX_BYTES || size.depth > EXTRA_MAX_DEPTH) {
+      ctx.addIssue({ code: "custom", message: "JSON value exceeds record bounds" });
+    }
+  } catch {
+    ctx.addIssue({ code: "custom", message: "value is not canonical JSON" });
+  }
+});
+const bagSchema = z.record(z.string(), jsonValueSchema).superRefine((bag, ctx) => {
+  try {
+    const size = measureJson(bag);
+    if (size.bytes > EXTRA_MAX_BYTES || size.depth > EXTRA_MAX_DEPTH) {
+      ctx.addIssue({ code: "custom", message: "record bag exceeds record bounds" });
+    }
+  } catch {
+    ctx.addIssue({ code: "custom", message: "record bag is not canonical JSON" });
+  }
+});
+
+export interface RelayQueueItem {
+  readonly id: RecordId;
+  readonly rev: number;
+  readonly updated_at: number;
+  readonly deleted_at: number | null;
+  readonly v: number;
+  readonly ext: Record<string, unknown>;
+  readonly extra: Record<string, unknown>;
+  readonly sender: PeerKey;
+  readonly target: PeerKey;
+  readonly item: unknown;
+}
+
+export const RelayQueueItemSchema: z.ZodType<RelayQueueItem> = z.strictObject({
+  id: RecordIdSchema,
+  rev: UnixMillisSchema,
+  updated_at: UnixMillisSchema,
+  deleted_at: UnixMillisSchema.nullable(),
+  v: z.number().int().positive().safe(),
+  ext: bagSchema,
+  extra: bagSchema,
+  sender: peerKeySchema,
+  target: peerKeySchema,
+  item: jsonValueSchema,
+});
+
+export interface GroupMembership {
+  readonly groupId: GroupId;
+  readonly peer: PeerKey;
+}
+
+export const GroupMembershipSchema: z.ZodType<GroupMembership> = z.strictObject({
+  groupId: groupIdSchema,
+  peer: peerKeySchema,
+});
+
+export interface GroupMembershipQuery {
+  readonly groups: readonly GroupId[];
+  readonly peers: readonly PeerKey[];
+  readonly now: number;
+}
+
+export const GroupMembershipQuerySchema: z.ZodType<GroupMembershipQuery> = z.strictObject({
+  groups: z.array(groupIdSchema),
+  peers: z.array(peerKeySchema),
+  now: UnixMillisSchema,
+});
+
+export interface GroupMembershipSnapshot {
+  readonly completeFor: readonly GroupId[];
+  readonly memberships: readonly GroupMembership[];
+  readonly asOf: number;
+}
+
+export const GroupMembershipSnapshotSchema: z.ZodType<GroupMembershipSnapshot> = z.strictObject({
+  completeFor: z.array(groupIdSchema),
+  memberships: z.array(GroupMembershipSchema),
+  asOf: UnixMillisSchema,
+});
+
+export type GroupMembershipError =
+  | { readonly code: "unavailable"; readonly groups: readonly GroupId[] }
+  | { readonly code: "incomplete"; readonly groups: readonly GroupId[] }
+  | { readonly code: "unknown"; readonly raw: unknown };
+
+export interface GroupMembershipProvider {
+  load(query: GroupMembershipQuery): Promise<
+    { readonly ok: true; readonly value: GroupMembershipSnapshot } |
+    { readonly ok: false; readonly error: GroupMembershipError }
+  >;
+}
+
+export interface SocialScope {
+  readonly localPeer: PeerKey;
+  readonly peers: readonly PeerKey[];
+  readonly recordKinds: readonly SocialRecordKind[];
+  readonly groupIds: readonly GroupId[];
+}
+
+export const SocialScopeSchema: z.ZodType<SocialScope> = z.strictObject({
+  localPeer: peerKeySchema,
+  peers: z.array(peerKeySchema),
+  recordKinds: z.array(SocialRecordKindSchema),
+  groupIds: z.array(groupIdSchema),
+});
+
+function validatedPolicy(value: unknown): value is SocialPolicy {
+  return typeof value === "object" && value !== null &&
+    validateSocialPolicy(value as SocialPolicy).ok;
+}
+
+const policySchema = z.custom<SocialPolicy>(validatedPolicy);
+
+function internalRecordSchema<T>(
+  encode: (record: T, options?: SocialRecordOptions) => unknown,
+  decode: (wire: unknown, options?: SocialRecordOptions) => T,
+  options?: SocialRecordOptions,
+): z.ZodType<T> {
+  return z.unknown().transform((value, ctx) => {
+    try {
+      return decode(encode(value as T, options), options);
+    } catch (error) {
+      ctx.addIssue({
+        code: "custom",
+        message: error instanceof Error ? error.message : "invalid social record",
+      });
+      return z.NEVER;
+    }
+  });
+}
+
+function pendingSchemaFor(options?: SocialRecordOptions) {
+  return internalRecordSchema<PendingRequest>(
+    (value, recordOptions) => pendingRequestToWire(value, recordOptions),
+    (value, recordOptions) => pendingRequestFromWire(value, recordOptions),
+    options,
+  );
+}
+
+function outboundSchemaFor(options?: SocialRecordOptions) {
+  return internalRecordSchema<OutboundRequest>(
+    (value, recordOptions) => outboundRequestToWire(value, recordOptions),
+    (value, recordOptions) => outboundRequestFromWire(value, recordOptions),
+    options,
+  );
+}
+
+function relayedRequestSchemaFor(options?: SocialRecordOptions) {
+  return internalRecordSchema<RelayedRequest>(
+    (value, recordOptions) => relayedRequestToWire(value, recordOptions),
+    (value, recordOptions) => relayedRequestFromWire(value, recordOptions),
+    options,
+  );
+}
+
+function relayedOutcomeSchemaFor(options?: SocialRecordOptions) {
+  return internalRecordSchema<RelayedOutcome>(
+    (value, recordOptions) => relayedOutcomeToWire(value, recordOptions),
+    (value, recordOptions) => relayedOutcomeFromWire(value, recordOptions),
+    options,
+  );
+}
+
+export type SocialRecord =
+  | { readonly kind: "friend_edge"; readonly record: FriendEdgeRecord }
+  | { readonly kind: "pending_request"; readonly record: PendingRequest }
+  | { readonly kind: "outbound_request"; readonly record: OutboundRequest }
+  | { readonly kind: "relayed_request"; readonly record: RelayedRequest }
+  | { readonly kind: "relayed_outcome"; readonly record: RelayedOutcome }
+  | { readonly kind: "relay_queue_item"; readonly record: RelayQueueItem }
+  | { readonly kind: "social_policy"; readonly record: SocialPolicy };
+
+export function socialRecordSchema(options?: SocialRecordOptions): z.ZodType<SocialRecord> {
+  return z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("friend_edge"), record: friendEdgeSchema(options) }),
+    z.strictObject({ kind: z.literal("pending_request"), record: pendingSchemaFor(options) }),
+    z.strictObject({ kind: z.literal("outbound_request"), record: outboundSchemaFor(options) }),
+    z.strictObject({ kind: z.literal("relayed_request"), record: relayedRequestSchemaFor(options) }),
+    z.strictObject({ kind: z.literal("relayed_outcome"), record: relayedOutcomeSchemaFor(options) }),
+    z.strictObject({ kind: z.literal("relay_queue_item"), record: RelayQueueItemSchema }),
+    z.strictObject({ kind: z.literal("social_policy"), record: policySchema }),
+  ]);
+}
+
+export const SocialRecordSchema = socialRecordSchema();
+
+export type DeltaOperation =
+  | { readonly op: "upsert"; readonly record: SocialRecord }
+  | {
+    readonly op: "tombstone";
+    readonly record_kind: SocialRecordKind;
+    readonly id: RecordId;
+    readonly expected_rev: number;
+    readonly deleted_at: number;
+  };
+
+export function deltaOperationSchema(options?: SocialRecordOptions): z.ZodType<DeltaOperation> {
+  return z.discriminatedUnion("op", [
+    z.strictObject({ op: z.literal("upsert"), record: socialRecordSchema(options) }),
+    z.strictObject({
+      op: z.literal("tombstone"),
+      record_kind: SocialRecordKindSchema,
+      id: RecordIdSchema,
+      expected_rev: UnixMillisSchema,
+      deleted_at: UnixMillisSchema,
+    }),
+  ]);
+}
+
+export const DeltaOperationSchema = deltaOperationSchema();
+
+export interface SocialDelta {
+  readonly operations: readonly DeltaOperation[];
+  readonly claim: DecisionClaim | null;
+  readonly rateWindows: readonly RateWindow[];
+  readonly policyTrace: readonly PolicyTraceEntry[];
+}
+
+const internalDecisionClaimSchema: z.ZodType<DecisionClaim> = z.strictObject({
+  id: RecordIdSchema,
+  target: z.string().min(1),
+  decision: z.string().min(1),
+  decidedAt: UnixMillisSchema,
+});
+
+const policyTraceEntrySchema: z.ZodType<PolicyTraceEntry> = z.strictObject({
+  field: z.string(),
+  userRuleIndex: z.number().int().nonnegative().nullable(),
+  appBound: z.string(),
+  effectiveValue: jsonValueSchema,
+});
+
+export function socialDeltaSchema(options?: SocialRecordOptions): z.ZodType<SocialDelta> {
+  return z.strictObject({
+    operations: z.array(deltaOperationSchema(options)),
+    claim: internalDecisionClaimSchema.nullable(),
+    rateWindows: z.array(RateWindowSchema),
+    policyTrace: z.array(policyTraceEntrySchema),
+  });
+}
+
+export const SocialDeltaSchema = socialDeltaSchema();
+
+export interface Effect {
+  readonly id: z.output<typeof EffectIdSchema>;
+  /** effect payloads remain data until an explicitly authorized adapter handles them. */
+  readonly kind: JsonValue;
+}
+
+export const EffectSchema: z.ZodType<Effect> = z.strictObject({
+  id: EffectIdSchema,
+  kind: z.custom<JsonValue>((value) =>
+    value !== null && typeof value === "object" && !Array.isArray(value) && isJsonValue(value)
+  ),
+});
+
+export interface Decision {
+  readonly delta: SocialDelta;
+  readonly effects: readonly Effect[];
+}
+
+export function decisionSchema(options?: SocialRecordOptions): z.ZodType<Decision> {
+  return z.strictObject({
+    delta: socialDeltaSchema(options),
+    effects: z.array(EffectSchema),
+  }).superRefine((decision, ctx) => {
+    if (decision.effects.length > 0 && decision.delta.claim === null) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["delta", "claim"],
+        message: "effectful decisions require a first-wins claim",
+      });
+    }
+  });
+}
+
+export const DecisionSchema = decisionSchema();
+
+export interface EffectReceipt {
+  readonly effectId: z.output<typeof EffectIdSchema>;
+  readonly status: "completed";
+}
+
+export const EffectReceiptSchema: z.ZodType<EffectReceipt> = z.strictObject({
+  effectId: EffectIdSchema,
+  status: z.literal("completed"),
+});
+
+export type EffectReport = { readonly type: "executed"; readonly receipt: EffectReceipt };
+
+export const EffectReportSchema: z.ZodType<EffectReport> = z.strictObject({
+  type: z.literal("executed"),
+  receipt: EffectReceiptSchema,
+});
+
+export interface SocialServiceResult {
+  readonly decision: Decision;
+  readonly effectReports: readonly EffectReport[];
+}
+
+export function socialServiceResultSchema(options?: SocialRecordOptions): z.ZodType<SocialServiceResult> {
+  return z.strictObject({
+    decision: decisionSchema(options),
+    effectReports: z.array(EffectReportSchema),
+  });
+}
+
+export const SocialServiceResultSchema = socialServiceResultSchema();
+
+export type DecisionClaimState =
+  | { readonly state: "pending"; readonly decision: Decision }
+  | { readonly state: "finalized"; readonly result: SocialServiceResult };
+
+export function decisionClaimStateSchema(options?: SocialRecordOptions): z.ZodType<DecisionClaimState> {
+  const resultSchema = socialServiceResultSchema(options);
+  return z.discriminatedUnion("state", [
+    z.strictObject({ state: z.literal("pending"), decision: decisionSchema(options) }),
+    z.strictObject({ state: z.literal("finalized"), result: resultSchema }),
+  ]);
+}
+
+export const DecisionClaimStateSchema = decisionClaimStateSchema();
+
+export type SocialStoreErrorCode =
+  | "conflict"
+  | "claim_conflict"
+  | "claim_mismatch"
+  | "unavailable"
+  | "corrupt_record";
+
+export class SocialStoreError extends Error {
+  constructor(
+    readonly code: SocialStoreErrorCode,
+    readonly detail: string,
+    readonly recordId?: RecordId,
+    readonly target?: string,
+  ) {
+    super(detail);
+    this.name = "SocialStoreError";
+  }
+}
+
+export interface SocialTransaction {
+  load(scope: SocialScope): Promise<SocialSnapshot>;
+  loadClaim(id: RecordId): Promise<DecisionClaimState | undefined>;
+  claimFirstWins(decision: Decision): Promise<DecisionClaimState>;
+  apply(delta: SocialDelta): Promise<void>;
+  applyAndFinalize(claimId: RecordId, effectReports: readonly EffectReport[]): Promise<SocialServiceResult>;
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+}
+
+export interface SocialStore {
+  begin(): Promise<SocialTransaction>;
+}
+
+export interface SocialSnapshot {
+  readonly localPeer: PeerKey;
+  readonly policy: SocialPolicy;
+  readonly edges: readonly FriendEdgeRecord[];
+  readonly pendingRequests: readonly PendingRequest[];
+  readonly outboundRequests: readonly OutboundRequest[];
+  readonly relayedRequests: readonly RelayedRequest[];
+  readonly relayedOutcomes: readonly RelayedOutcome[];
+  readonly rateWindows: readonly RateWindow[];
+  readonly relayItems: readonly RelayQueueItem[];
+  readonly groupMemberships: GroupMembershipSnapshot | null;
+}
+
+export function socialSnapshotSchema(options?: SocialRecordOptions): z.ZodType<SocialSnapshot> {
+  return z.strictObject({
+    localPeer: peerKeySchema,
+    policy: policySchema,
+    edges: z.array(friendEdgeSchema(options)),
+    pendingRequests: z.array(pendingSchemaFor(options)),
+    outboundRequests: z.array(outboundSchemaFor(options)),
+    relayedRequests: z.array(relayedRequestSchemaFor(options)),
+    relayedOutcomes: z.array(relayedOutcomeSchemaFor(options)),
+    rateWindows: z.array(RateWindowSchema),
+    relayItems: z.array(RelayQueueItemSchema),
+    groupMemberships: GroupMembershipSnapshotSchema.nullable(),
+  });
+}
+
+export const SocialSnapshotSchema = socialSnapshotSchema();
+
+export type SocialDecisionEvent =
+  | { readonly type: "incoming_friend_request"; readonly event: IncomingFriendRequest }
+  | { readonly type: "friend_request_outcome"; readonly event: FriendRequestOutcomeEvent }
+  | { readonly type: "resolve_request"; readonly event: ResolveRequestEvent }
+  | { readonly type: "relay_digest"; readonly event: RelayDigestEvent }
+  | { readonly type: "prune_expired"; readonly event: Record<string, never> };
+
+export const ResolveRequestEventSchema = z.strictObject({
+  request_id: RequestIdSchema,
+  peer: peerKeySchema,
+  outcome: z.string(),
+  resolver_profile: z.strictObject({
+    name: z.string(),
+    bio: z.string().optional(),
+    avatar: z.string().optional(),
+    accent: z.number().int().safe().optional(),
+  }),
+}).transform(({ request_id, resolver_profile, ...rest }) => ({
+  ...rest,
+  requestId: request_id,
+  resolverProfile: resolver_profile,
+}));
+
+export type ResolveRequestEvent = z.output<typeof ResolveRequestEventSchema>;
+
+export interface RelayDigestEvent {
+  readonly sender: PeerKey;
+  readonly items: readonly RelayQueueItem[];
+}
+
+export const RelayDigestEventSchema: z.ZodType<RelayDigestEvent> = z.strictObject({
+  sender: peerKeySchema,
+  items: z.array(RelayQueueItemSchema),
+});
+
+const decisionEventSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("incoming_friend_request"), event: IncomingFriendRequestSchema }),
+  z.strictObject({ type: z.literal("friend_request_outcome"), event: FriendRequestOutcomeEventSchema }),
+  z.strictObject({ type: z.literal("resolve_request"), event: ResolveRequestEventSchema }),
+  z.strictObject({ type: z.literal("relay_digest"), event: RelayDigestEventSchema }),
+  z.strictObject({ type: z.literal("prune_expired"), event: z.strictObject({}) }),
+]);
+
+export type SocialEventSchemaOutput = z.output<typeof decisionEventSchema>;
+export type SocialEvent = SocialEventSchemaOutput;
+
+export const SocialEventSchema = decisionEventSchema;
+
+export type SocialNotYetImplementedError = {
+  readonly code: "not_yet_implemented";
+  readonly operation: string;
+};
+
+export type SocialError =
+  | { readonly code: "invalid_record"; readonly field: string; readonly reason: string }
+  | SocialNotYetImplementedError
+  | { readonly code: "store"; readonly error: SocialStoreError };
+
+export type Result<T, E> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: E };
+
+export function validateSocialSnapshot(value: unknown): Result<SocialSnapshot, SocialError> {
+  const parsed = SocialSnapshotSchema.safeParse(value);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid_record",
+        field: parsed.error.issues[0]?.path.join(".") ?? "snapshot",
+        reason: parsed.error.issues[0]?.message ?? "invalid social snapshot",
+      },
+    };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+export type { EffectiveSocialPolicy, PolicyTraceEntry, SocialPolicy };
+export type { IncomingFriendRequest, FriendRequestOutcomeEvent, RateWindow };

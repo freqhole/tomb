@@ -75,3 +75,15 @@ export async function denyKnock(
   };
   return store.denyDecision(knockId, claim);
 }
+
+/**
+ * ignore an inbound knock locally. the record stays pending for future
+ * status checks, but disappears from the local pending list and gains no
+ * decision; unlike denial, this sends no outcome to the requester.
+ */
+export async function ignoreKnock(
+  store: KnockStore,
+  knockId: string,
+): Promise<KnockRecord> {
+  return store.ignoreKnock(knockId);
+}

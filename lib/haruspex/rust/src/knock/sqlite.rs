@@ -16,6 +16,22 @@ pub struct SqliteKnockStore {
     pub(super) pool: SqlitePool,
 }
 
+/// a snapshot of a live inbound pending knock's decision journal.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PendingDecisionState {
+    Ready,
+    NotStarted {
+        claim_id: Uuid,
+        claim: KnockDecision,
+    },
+    MayHaveStarted {
+        claim_id: Uuid,
+        claim: KnockDecision,
+    },
+    /// no journal exists; absence is not evidence that an effect did not run.
+    Quarantined,
+}
+
 pub(super) async fn ensure_inbound_decision_ready_on(
     connection: &mut sqlx::SqliteConnection,
     knock_id: Uuid,
@@ -216,6 +232,137 @@ pub(super) async fn get_knock_on(
 impl SqliteKnockStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
+    }
+
+    /// inspect a live inbound pending knock. this is a snapshot, not a lock or
+    /// authorization; the host must authorize access to the returned data.
+    pub async fn inspect_pending_decision(
+        &self,
+        id: Uuid,
+    ) -> Result<PendingDecisionState, StoreError> {
+        let row: Option<(
+            String,
+            String,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )> = sqlx::query_as(
+            r#"SELECT k.direction, k.status, k.processed_at, k.processed_by,
+                      j.state, j.claim_id, j.claim_json
+               FROM knockz k LEFT JOIN knock_decision_journalz j ON j.knock_id = k.id
+               WHERE k.id = ?1 AND k.deleted_at IS NULL"#,
+        )
+        .bind(id.to_string())
+        .fetch_optional(&self.pool)
+        .await?;
+        let (direction, status, processed_at, processed_by, state, claim_id, claim_json) =
+            row.ok_or(StoreError::NotFound)?;
+        if direction != "inbound"
+            || status != "pending"
+            || processed_at.is_some()
+            || processed_by.is_some()
+        {
+            return Err(StoreError::KnockDecisionUnavailable);
+        }
+        match (state.as_deref(), claim_id, claim_json) {
+            (None, None, None) => Ok(PendingDecisionState::Quarantined),
+            (Some("ready"), None, None) => Ok(PendingDecisionState::Ready),
+            (Some(state @ ("not_started" | "may_have_started")), Some(id), Some(json)) => {
+                let claim_id =
+                    Uuid::parse_str(&id).map_err(|_| StoreError::KnockDecisionUnavailable)?;
+                let claim: KnockDecision = serde_json::from_str(&json)?;
+                if claim.outcome != KnockStatus::Accepted || claim.granted_role.is_some() {
+                    return Err(StoreError::KnockDecisionUnavailable);
+                }
+                if state == "not_started" {
+                    Ok(PendingDecisionState::NotStarted { claim_id, claim })
+                } else {
+                    Ok(PendingDecisionState::MayHaveStarted { claim_id, claim })
+                }
+            }
+            _ => Err(StoreError::KnockDecisionUnavailable),
+        }
+    }
+
+    /// deny exactly this claim only if its effect has not started.
+    ///
+    /// the host must authorize this action independently; `decision.by_node_id`
+    /// is an audit label, not a credential. safety also requires all writers to
+    /// honor the journal protocol, with legacy writers stopped. the inspection
+    /// snapshot may already be stale. a database error on commit can leave the
+    /// outcome uncertain; inspect the record rather than retrying an effect.
+    pub async fn deny_not_started_claim(
+        &self,
+        id: Uuid,
+        claim_id: Uuid,
+        decision: KnockDecision,
+    ) -> Result<KnockRecord, StoreError> {
+        if decision.outcome != KnockStatus::Denied || decision.granted_role.is_some() {
+            return Err(StoreError::Conflict(
+                "rejection requires a denied decision without a granted role".to_string(),
+            ));
+        }
+        let id_str = id.to_string();
+        let claim_str = claim_id.to_string();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let record = get_knock_on(&mut tx, id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        if record.direction != KnockDirection::Inbound
+            || record.status != KnockStatus::Pending
+            || record.processed_at.is_some()
+            || record.processed_by.is_some()
+        {
+            return Err(StoreError::KnockDecisionUnavailable);
+        }
+        let claim_json: Option<String> = sqlx::query_scalar(
+            "SELECT claim_json FROM knock_decision_journalz WHERE knock_id = ?1 AND state = 'not_started' AND claim_id = ?2",
+        )
+        .bind(&id_str)
+        .bind(&claim_str)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let claim_json = claim_json.ok_or(StoreError::KnockDecisionUnavailable)?;
+        let claim: KnockDecision = serde_json::from_str(&claim_json)?;
+        if claim.outcome != KnockStatus::Accepted || claim.granted_role.is_some() {
+            return Err(StoreError::KnockDecisionUnavailable);
+        }
+        let mut decisions = record.decisions;
+        decisions.push(decision.clone());
+        let decisions_json = serde_json::to_string(&decisions)?;
+        let journal = sqlx::query(
+            "UPDATE knock_decision_journalz SET state = 'finalized' WHERE knock_id = ?1 AND state = 'not_started' AND claim_id = ?2 AND claim_json = ?3",
+        )
+        .bind(&id_str)
+        .bind(&claim_str)
+        .bind(&claim_json)
+        .execute(&mut *tx)
+        .await?;
+        if journal.rows_affected() != 1 {
+            return Err(StoreError::KnockDecisionUnavailable);
+        }
+        let updated = sqlx::query(
+            r#"UPDATE knockz SET status = 'denied', processed_at = ?1,
+                      processed_by = ?2, decisions_json = ?3
+               WHERE id = ?4 AND direction = 'inbound' AND status = 'pending'
+                 AND processed_at IS NULL AND processed_by IS NULL AND deleted_at IS NULL"#,
+        )
+        .bind(decision.at)
+        .bind(&decision.by_node_id)
+        .bind(decisions_json)
+        .bind(&id_str)
+        .execute(&mut *tx)
+        .await?;
+        if updated.rows_affected() != 1 {
+            return Err(StoreError::KnockDecisionUnavailable);
+        }
+        let result = get_knock_on(&mut tx, id)
+            .await?
+            .ok_or(StoreError::NotFound)?;
+        tx.commit().await?;
+        Ok(result)
     }
 
     async fn finalized_result_matches(
@@ -909,6 +1056,209 @@ mod tests {
 
     async fn store() -> SqliteKnockStore {
         SqliteKnockStore::new(test_pool().await)
+    }
+
+    fn test_decision(outcome: KnockStatus, actor: &str) -> KnockDecision {
+        KnockDecision {
+            by_node_id: actor.to_string(),
+            outcome,
+            granted_role: None,
+            at: 123,
+        }
+    }
+
+    #[tokio::test]
+    async fn inspection_and_denial_of_exact_unstarted_claim() {
+        let store = store().await;
+        let record = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        store.merge_knock(record.clone()).await.unwrap();
+        assert_eq!(
+            store.inspect_pending_decision(record.id).await.unwrap(),
+            PendingDecisionState::Ready
+        );
+        let denial = test_decision(KnockStatus::Denied, "reviewer");
+        assert!(matches!(
+            store
+                .deny_not_started_claim(record.id, Uuid::new_v4(), denial.clone())
+                .await,
+            Err(StoreError::KnockDecisionUnavailable)
+        ));
+        let claim = test_decision(KnockStatus::Accepted, "claimant");
+        let claim_id = store
+            .claim_decision(record.id, claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        let restarted = SqliteKnockStore::new(store.pool.clone());
+        assert_eq!(
+            restarted.inspect_pending_decision(record.id).await.unwrap(),
+            PendingDecisionState::NotStarted { claim_id, claim }
+        );
+        assert!(matches!(
+            store
+                .deny_not_started_claim(record.id, Uuid::new_v4(), denial.clone())
+                .await,
+            Err(StoreError::KnockDecisionUnavailable)
+        ));
+        let mut invalid = denial.clone();
+        invalid.granted_role = Some("admin".into());
+        assert!(matches!(
+            store
+                .deny_not_started_claim(record.id, claim_id, invalid)
+                .await,
+            Err(StoreError::Conflict(_))
+        ));
+        assert!(matches!(
+            store
+                .deny_not_started_claim(
+                    record.id,
+                    claim_id,
+                    test_decision(KnockStatus::Accepted, "reviewer"),
+                )
+                .await,
+            Err(StoreError::Conflict(_))
+        ));
+        let result = restarted
+            .deny_not_started_claim(record.id, claim_id, denial.clone())
+            .await
+            .unwrap();
+        assert_eq!(result.status, KnockStatus::Denied);
+        assert_eq!(result.processed_by.as_deref(), Some("reviewer"));
+        assert_eq!(result.processed_at, Some(123));
+        assert_eq!(result.decisions, vec![denial.clone()]);
+        assert!(!store
+            .start_accept_effect(record.id, claim_id)
+            .await
+            .unwrap());
+        assert!(store
+            .deny_not_started_claim(record.id, claim_id, denial)
+            .await
+            .is_err());
+        let journal: (String, String) = sqlx::query_as(
+            "SELECT state, claim_id FROM knock_decision_journalz WHERE knock_id = ?1",
+        )
+        .bind(record.id.to_string())
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        assert_eq!(journal, ("finalized".into(), claim_id.to_string()));
+        assert!(matches!(
+            store.inspect_pending_decision(record.id).await,
+            Err(StoreError::KnockDecisionUnavailable)
+        ));
+    }
+
+    #[tokio::test]
+    async fn inspection_and_denial_require_a_live_inbound_knock() {
+        let store = store().await;
+        let outbound = store
+            .create_knock(
+                "node-a",
+                KnockDirection::Outbound,
+                resource_scope("canvas-1"),
+                String::new(),
+                100,
+                None,
+            )
+            .await
+            .unwrap();
+        let denial = test_decision(KnockStatus::Denied, "reviewer");
+        assert!(matches!(
+            store.inspect_pending_decision(outbound.id).await,
+            Err(StoreError::KnockDecisionUnavailable)
+        ));
+        assert!(matches!(
+            store
+                .deny_not_started_claim(outbound.id, Uuid::new_v4(), denial.clone())
+                .await,
+            Err(StoreError::KnockDecisionUnavailable)
+        ));
+        store.delete_knock(outbound.id).await.unwrap();
+        assert!(matches!(
+            store.inspect_pending_decision(outbound.id).await,
+            Err(StoreError::NotFound)
+        ));
+        assert!(matches!(
+            store
+                .deny_not_started_claim(outbound.id, Uuid::new_v4(), denial)
+                .await,
+            Err(StoreError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn inspection_and_denial_keep_uncertain_and_legacy_claims_held() {
+        let store = store().await;
+        let record = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        store.merge_knock(record.clone()).await.unwrap();
+        let claim = test_decision(KnockStatus::Accepted, "claimant");
+        let claim_id = store
+            .claim_decision(record.id, claim.clone())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(store
+            .start_accept_effect(record.id, claim_id)
+            .await
+            .unwrap());
+        assert_eq!(
+            store.inspect_pending_decision(record.id).await.unwrap(),
+            PendingDecisionState::MayHaveStarted { claim_id, claim }
+        );
+        let denial = test_decision(KnockStatus::Denied, "reviewer");
+        assert!(matches!(
+            store
+                .deny_not_started_claim(record.id, claim_id, denial.clone())
+                .await,
+            Err(StoreError::KnockDecisionUnavailable)
+        ));
+        assert_eq!(store.get_knock(record.id).await.unwrap().unwrap(), record);
+
+        let legacy = pending_record(Uuid::new_v4(), "node-b", "canvas-2", 100);
+        store.merge_knock(legacy.clone()).await.unwrap();
+        sqlx::query("DELETE FROM knock_decision_journalz WHERE knock_id = ?1")
+            .bind(legacy.id.to_string())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.inspect_pending_decision(legacy.id).await.unwrap(),
+            PendingDecisionState::Quarantined
+        );
+        assert!(matches!(
+            store
+                .deny_not_started_claim(legacy.id, claim_id, denial)
+                .await,
+            Err(StoreError::KnockDecisionUnavailable)
+        ));
+        assert_eq!(store.get_knock(legacy.id).await.unwrap().unwrap(), legacy);
+    }
+
+    #[tokio::test]
+    async fn denial_and_effect_start_are_mutually_exclusive() {
+        let store = store().await;
+        let record = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        store.merge_knock(record.clone()).await.unwrap();
+        let claim_id = store
+            .claim_decision(record.id, test_decision(KnockStatus::Accepted, "claimant"))
+            .await
+            .unwrap()
+            .unwrap();
+        let (start, deny) = tokio::join!(
+            store.start_accept_effect(record.id, claim_id),
+            store.deny_not_started_claim(
+                record.id,
+                claim_id,
+                test_decision(KnockStatus::Denied, "reviewer")
+            )
+        );
+        match (start.unwrap(), deny) {
+            (true, Err(StoreError::KnockDecisionUnavailable)) => {
+                assert_eq!(store.get_knock(record.id).await.unwrap().unwrap(), record);
+            }
+            (false, Ok(denied)) => assert_eq!(denied.status, KnockStatus::Denied),
+            outcome => panic!("unexpected start/denial outcome: {outcome:?}"),
+        }
     }
 
     fn resource_scope(resource_id: &str) -> KnockScope {

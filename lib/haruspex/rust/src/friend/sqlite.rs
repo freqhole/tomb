@@ -71,8 +71,22 @@ impl TryFrom<FriendRow> for FriendEdge {
             transport: IrohTransport::Iroh,
             node_id,
         });
-        let ext = serde_json::from_str::<Ext>(&row.ext).unwrap_or_default();
-        let extra = serde_json::from_str::<Extra>(&row.extra).unwrap_or_default();
+        let ext = serde_json::from_str::<Ext>(&row.ext).map_err(|error| {
+            StoreError::Conflict(format!("invalid persisted friend ext: {error}"))
+        })?;
+        if ext.was_dropped() {
+            return Err(StoreError::Conflict(
+                "persisted friend ext was dropped by record validation".to_string(),
+            ));
+        }
+        let extra = serde_json::from_str::<Extra>(&row.extra).map_err(|error| {
+            StoreError::Conflict(format!("invalid persisted friend extra: {error}"))
+        })?;
+        if extra.was_dropped() {
+            return Err(StoreError::Conflict(
+                "persisted friend extra was dropped by record validation".to_string(),
+            ));
+        }
         Ok(FriendEdge {
             record_id: row.record_id,
             peer_key,
@@ -102,6 +116,16 @@ impl FriendStore for SqliteFriendStore {
     async fn upsert_edge(&self, edge: FriendEdge) -> Result<FriendEdge, StoreError> {
         let status = edge.status.as_str();
         let direction = edge.direction.as_str();
+        if !edge.ext.is_valid() {
+            return Err(StoreError::Conflict(
+                "friend ext was dropped or exceeds record limits".to_string(),
+            ));
+        }
+        if edge.extra.was_dropped() {
+            return Err(StoreError::Conflict(
+                "friend extra was dropped by record validation".to_string(),
+            ));
+        }
         let peer_key = match &edge.peer_key {
             Some(peer_key) => Some(peer_key.canonical_text().map_err(|error| {
                 StoreError::Conflict(format!("invalid friend peer key: {error}"))
@@ -120,6 +144,14 @@ impl FriendStore for SqliteFriendStore {
             .map_err(|error| StoreError::Conflict(format!("invalid friend ext: {error}")))?;
         let extra = serde_json::to_string(&edge.extra)
             .map_err(|error| StoreError::Conflict(format!("invalid friend extra: {error}")))?;
+        if serde_json::from_str::<Extra>(&extra)
+            .map(|extra| extra.was_dropped())
+            .unwrap_or(true)
+        {
+            return Err(StoreError::Conflict(
+                "friend extra exceeds record limits".to_string(),
+            ));
+        }
 
         let row = sqlx::query_as::<_, FriendRow>(
             r#"
@@ -378,6 +410,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejected_bag_upserts_leave_existing_rows_unchanged() {
+        let store = store().await;
+        let mut existing = FriendEdge::new(
+            "bag-validation",
+            None,
+            None,
+            FriendStatus::Accepted,
+            FriendDirection::Outbound,
+            1,
+        );
+        existing.ext.set("known", serde_json::json!({"value": 1}));
+        existing
+            .extra
+            .insert("known", serde_json::json!({"value": 2}));
+        store.upsert_edge(existing.clone()).await.unwrap();
+        let baseline: (String, String) =
+            sqlx::query_as("SELECT ext, extra FROM friendz WHERE record_id = ?1")
+                .bind(&existing.record_id)
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+
+        let oversized_json = format!(
+            r#"{{"pad":"{}"}}"#,
+            "x".repeat(crate::record::MAX_EXTRA_BYTES)
+        );
+        let dropped_ext: Ext = serde_json::from_str(&oversized_json).unwrap();
+        let dropped_extra: Extra = serde_json::from_str(&oversized_json).unwrap();
+        let mut oversized_ext = existing.ext.clone();
+        oversized_ext.set(
+            "pad",
+            serde_json::Value::String("x".repeat(crate::record::MAX_EXTRA_BYTES)),
+        );
+        let mut oversized_extra = existing.extra.clone();
+        oversized_extra.insert(
+            "pad",
+            serde_json::Value::String("x".repeat(crate::record::MAX_EXTRA_BYTES)),
+        );
+
+        let mut dropped_ext_edge = existing.clone();
+        dropped_ext_edge.ext = dropped_ext;
+        let mut dropped_extra_edge = existing.clone();
+        dropped_extra_edge.extra = dropped_extra;
+        let mut oversized_ext_edge = existing.clone();
+        oversized_ext_edge.ext = oversized_ext;
+        let mut oversized_extra_edge = existing.clone();
+        oversized_extra_edge.extra = oversized_extra;
+
+        for candidate in [
+            dropped_ext_edge,
+            dropped_extra_edge,
+            oversized_ext_edge,
+            oversized_extra_edge,
+        ] {
+            assert!(matches!(
+                store.upsert_edge(candidate).await,
+                Err(StoreError::Conflict(_))
+            ));
+            let persisted: (String, String) =
+                sqlx::query_as("SELECT ext, extra FROM friendz WHERE record_id = ?1")
+                    .bind(&existing.record_id)
+                    .fetch_one(&store.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(persisted, baseline);
+            assert_eq!(
+                store.get_edge(&existing.record_id).await.unwrap(),
+                Some(existing.clone())
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn lookup_and_delete_prefer_record_id_before_exact_iroh_id() {
         let store = store().await;
         let mut record_match = FriendEdge::new(
@@ -423,7 +528,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn persisted_values_are_validated_and_extensions_are_tolerant() {
+    async fn persisted_values_are_validated_and_invalid_extensions_rejected() {
         let store = store().await;
         sqlx::query(
             r#"INSERT INTO friendz
@@ -442,11 +547,72 @@ mod tests {
             .execute(&store.pool)
             .await
             .unwrap();
+        assert!(matches!(
+            store.get_edge("bad-key").await,
+            Err(StoreError::Conflict(message))
+                if message.starts_with("invalid persisted friend ext:")
+        ));
+        let raw: (String, String) =
+            sqlx::query_as("SELECT ext, extra FROM friendz WHERE record_id = 'bad-key'")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(raw, ("invalid".to_string(), "invalid".to_string()));
+        sqlx::query("UPDATE friendz SET ext = '{}' WHERE record_id = 'bad-key'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.get_edge("bad-key").await,
+            Err(StoreError::Conflict(message))
+                if message.starts_with("invalid persisted friend extra:")
+        ));
+        sqlx::query("UPDATE friendz SET extra = '{}' WHERE record_id = 'bad-key'")
+            .execute(&store.pool)
+            .await
+            .unwrap();
         let edge = store.get_edge("bad-key").await.unwrap().unwrap();
         assert_eq!(edge.rev, 0);
         assert_eq!(edge.v, FRIEND_EDGE_V);
         assert_eq!(edge.ext, Ext::default());
         assert_eq!(edge.extra, Extra::default());
+    }
+
+    #[tokio::test]
+    async fn oversized_persisted_extensions_are_not_read_as_empty_edges() {
+        let store = store().await;
+        let oversized = format!(
+            r#"{{"pad":"{}"}}"#,
+            "x".repeat(crate::record::MAX_EXTRA_BYTES)
+        );
+        for (record_id, ext, extra) in [
+            ("large-ext", oversized.as_str(), "{}"),
+            ("large-extra", "{}", oversized.as_str()),
+        ] {
+            sqlx::query(
+                r#"INSERT INTO friendz
+                   (record_id, peer_key_status, status, direction, created_at, updated_at, ext, extra)
+                   VALUES (?1, 'unresolved', 'accepted', 'outbound', 1, 2, ?2, ?3)"#,
+            )
+            .bind(record_id)
+            .bind(ext)
+            .bind(extra)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+
+            assert!(matches!(
+                store.get_edge(record_id).await,
+                Err(StoreError::Conflict(_))
+            ));
+            let persisted: (String, String) =
+                sqlx::query_as("SELECT ext, extra FROM friendz WHERE record_id = ?1")
+                    .bind(record_id)
+                    .fetch_one(&store.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(persisted, (ext.to_string(), extra.to_string()));
+        }
     }
 
     #[tokio::test]

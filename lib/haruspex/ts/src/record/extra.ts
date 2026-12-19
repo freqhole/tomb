@@ -13,6 +13,7 @@ export interface ExtraDropReport {
 
 export interface WithExtraOptions {
   onDrop?: (report: ExtraDropReport) => void;
+  maxBytes?: number;
 }
 
 export interface ExtraCounter {
@@ -51,14 +52,19 @@ function isBag(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function withinBounds(value: unknown, target: "extra" | "ext", options?: WithExtraOptions): boolean {
+function withinBounds(
+  value: unknown,
+  target: "extra" | "ext",
+  maxBytes: number,
+  options?: WithExtraOptions,
+): boolean {
   let size: { bytes: number; depth: number };
   try {
     size = measureJson(value);
   } catch {
     size = { bytes: Infinity, depth: 0 };
   }
-  const reason = size.bytes > EXTRA_MAX_BYTES ? "bytes" :
+  const reason = size.bytes > maxBytes ? "bytes" :
     size.depth > EXTRA_MAX_DEPTH ? "depth" : undefined;
   if (!reason) return true;
   options?.onDrop?.({ target, reason, ...size });
@@ -69,19 +75,38 @@ export function withExtra<S extends z.ZodObject>(
   schema: S,
   options?: WithExtraOptions,
 ): z.ZodType<z.output<S>> {
+  const maxBytes = options?.maxBytes === undefined ? EXTRA_MAX_BYTES : options.maxBytes;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+    throw new RangeError("maxBytes must be a nonnegative safe integer");
+  }
+  const rejectDrop = options?.maxBytes !== undefined && options.onDrop === undefined;
   const known = new Set([...Object.keys(schema.shape), "ext"]);
   const loose = z.looseObject({ ...schema.shape, ext: z.unknown().optional() });
-  return loose.transform(value => {
+  return loose.transform((value, ctx) => {
     const extras: Record<string, unknown> = {};
     for (const key of Object.keys(value)) {
       if (!known.has(key)) Object.defineProperty(extras, key, {
         value: value[key], enumerable: true, configurable: true,
       });
     }
-    if (!withinBounds(extras, "extra", options)) {
+    if (!withinBounds(extras, "extra", maxBytes, options)) {
+      if (rejectDrop) {
+        ctx.addIssue({ code: "custom", message: "extra exceeds record bounds" });
+        return z.NEVER;
+      }
       for (const key of Object.keys(extras)) delete value[key];
     }
-    if (!isBag(value.ext) || !withinBounds(value.ext, "ext", options)) value.ext = {};
+    if (value.ext !== undefined && !isBag(value.ext) && options?.maxBytes !== undefined) {
+      ctx.addIssue({ code: "custom", path: ["ext"], message: "ext must be an object" });
+      return z.NEVER;
+    }
+    if (!isBag(value.ext) || !withinBounds(value.ext, "ext", maxBytes, options)) {
+      if (isBag(value.ext) && rejectDrop) {
+        ctx.addIssue({ code: "custom", path: ["ext"], message: "ext exceeds record bounds" });
+        return z.NEVER;
+      }
+      value.ext = {};
+    }
     // the loose object retains the original schema's known output.
     return value as z.output<S>;
   });

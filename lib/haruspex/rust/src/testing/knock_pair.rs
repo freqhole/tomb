@@ -88,6 +88,7 @@ impl KnockPeer {
             username: None,
             message,
             scope: WireKnockScope::from_store(scope),
+            ext: None,
         });
         write_message(&mut self.stream, &msg).await?;
         Ok(record)

@@ -207,6 +207,27 @@ describe("friend edge proof record", () => {
     expect(counter.dropped).toBeGreaterThanOrEqual(1);
   });
 
+  it("preserves larger app data and rejects reads under a smaller limit", async () => {
+    const schema = friendEdgeSchema({ maxBytes: 70_000 });
+    const options = { databaseName: "custom-bounds-db", storeName: "friends" };
+    const larger = createFriendEdgeStore({ ...options, schema });
+    const original = schema.parse({ ...extraFixture.input, pad: "x".repeat(65_527) });
+    await larger.put(original);
+    expect(await larger.get(original.id)).toEqual(original);
+
+    const smaller = createFriendEdgeStore({
+      ...options,
+      schema: friendEdgeSchema({ maxBytes: 65_536 }),
+    });
+    await expect(smaller.get(original.id)).rejects.toThrow(z.ZodError);
+    await expect(smaller.list()).rejects.toThrow(z.ZodError);
+    await expect(smaller.put({ ...original, alias: "changed" })).rejects.toThrow(z.ZodError);
+    const defaultStore = createFriendEdgeStore(options);
+    await expect(defaultStore.get(original.id)).rejects.toThrow(z.ZodError);
+    await expect(defaultStore.put(original)).rejects.toThrow(z.ZodError);
+    expect(await larger.get(original.id)).toEqual(original);
+  });
+
   it("creates keyPath and indexes and lists in updated_at descending order", async () => {
     const store = createFriendEdgeStore({ databaseName: "index-db", storeName: "friends" });
     const low = friendEdgeSchema().parse({ ...extraFixture.input, id: "low", updated_at: 100 });

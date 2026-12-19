@@ -217,18 +217,24 @@ fn take_envelope(map: &mut Map<String, Value>) -> Result<Envelope, String> {
 }
 
 fn take_bags(map: &mut Map<String, Value>) -> Result<(Ext, Extra), String> {
-    let ext = map
+    let ext: Ext = map
         .remove("ext")
         .map(serde_json::from_value)
         .transpose()
         .map_err(|error| format!("ext: {error}"))?
         .unwrap_or_default();
-    let extra = map
+    let extra: Extra = map
         .remove("extra")
         .map(serde_json::from_value)
         .transpose()
         .map_err(|error| format!("extra: {error}"))?
         .unwrap_or_default();
+    if ext.was_dropped() {
+        return Err("ext was dropped because it exceeded size or depth limits".into());
+    }
+    if extra.was_dropped() {
+        return Err("extra was dropped because it exceeded size or depth limits".into());
+    }
     Ok((ext, extra))
 }
 
@@ -255,6 +261,11 @@ macro_rules! social_record {
         impl Serialize for $name {
             fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
                 validate_envelope(&self.envelope).map_err(serde::ser::Error::custom)?;
+                if self.ext.was_dropped() || self.extra.was_dropped() {
+                    return Err(serde::ser::Error::custom(
+                        "record ext or extra was dropped because it exceeded size or depth limits",
+                    ));
+                }
                 $(social_record!(@validate self.$field, $kind)
                     .map_err(serde::ser::Error::custom)?;)*
                 let mut map = match check_bag(&self.unknown_fields)
@@ -926,12 +937,33 @@ mod tests {
     }
 
     #[test]
-    fn oversized_bags_report_drops_on_read() {
-        let mut value = pending_value();
-        value["ext"] = json!({"pad":"x".repeat(MAX_EXTRA_BYTES)});
-        value["extra"] = json!({"pad":"x".repeat(MAX_EXTRA_BYTES)});
-        let record: PendingRequest = serde_json::from_value(value).unwrap();
+    fn oversized_explicit_bags_are_rejected_on_read() {
+        for field in ["ext", "extra"] {
+            let mut value = pending_value();
+            value[field] = json!({"pad":"x".repeat(MAX_EXTRA_BYTES)});
+            assert!(
+                serde_json::from_value::<PendingRequest>(value).is_err(),
+                "dropped {field} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn dropped_explicit_bags_cannot_be_serialized() {
+        let mut record = pending();
+        record.ext = serde_json::from_value(json!({
+            "pad": "x".repeat(MAX_EXTRA_BYTES)
+        }))
+        .unwrap();
         assert!(record.ext.was_dropped());
+        assert!(serde_json::to_value(&record).is_err());
+
+        record.ext = Ext::new();
+        record.extra = serde_json::from_value(json!({
+            "pad": "x".repeat(MAX_EXTRA_BYTES)
+        }))
+        .unwrap();
         assert!(record.extra.was_dropped());
+        assert!(serde_json::to_value(&record).is_err());
     }
 }

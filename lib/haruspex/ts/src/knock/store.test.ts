@@ -92,6 +92,45 @@ describe("durable IndexedDB decisions", () => {
     expect(saved).not.toHaveProperty("reason");
   });
 
+  it("ignores locally without recording a decision or allowing a later resolution", async () => {
+    const store = makeStore();
+    const record = await store.createKnock(inbound());
+
+    const ignored = await store.ignoreKnock(record.id);
+
+    expect(ignored).toMatchObject({
+      status: "pending",
+      dismissedAt: expect.any(Number),
+      decisions: [],
+    });
+    expect(await makeStore().getKnock(record.id)).toEqual(ignored);
+    expect(await store.listPending()).toEqual([]);
+    expect(await store.listAll()).toEqual([ignored]);
+    await expect(store.claimDecision(record.id, acceptDecision)).resolves.toBeNull();
+    await expect(store.denyDecision(record.id, denyDecision)).rejects.toThrow(/cannot be denied/);
+    await expect(store.createKnock(inbound("retry"))).rejects.toThrow(KnockConflictError);
+  });
+
+  it("serializes ignore against decline so exactly one local action wins", async () => {
+    const store = makeStore();
+    await store.createKnock(inbound());
+
+    const [ignored, declined] = await Promise.allSettled([
+      store.ignoreKnock("knock"),
+      store.denyDecision("knock", denyDecision),
+    ]);
+
+    expect([ignored.status, declined.status].sort()).toEqual(["fulfilled", "rejected"]);
+    const saved = await makeStore().getKnock("knock");
+    if (ignored.status === "fulfilled") {
+      expect(saved).toMatchObject({ status: "pending", dismissedAt: expect.any(Number), decisions: [] });
+      expect(await makeStore().listPending()).toEqual([]);
+    } else {
+      expect(saved).toMatchObject({ status: "denied", decisions: [denyDecision] });
+      expect(saved).not.toHaveProperty("dismissedAt");
+    }
+  });
+
   it.each(["not_started", "may_have_started"] as const)(
     "keeps a %s claim on reopen and never replays it",
     async (state) => {

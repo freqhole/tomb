@@ -83,6 +83,31 @@ describe("bounded record extensions", () => {
     expect(() => withExtra(schema).parse({ ...base, id: 1 })).toThrow(z.ZodError);
   });
 
+  it("supports app-selected byte limits without silently dropping data", () => {
+    const input = { ...fixture.base, ext: {}, pad: "xxx" };
+    const bytes = measureJson({ pad: "xxx" }).bytes;
+    expect(withExtra(schema, { maxBytes: bytes }).parse(input)).toMatchObject({ pad: "xxx" });
+    expect(() => withExtra(schema, { maxBytes: bytes - 1 }).parse(input)).toThrow(z.ZodError);
+    expect(() => withExtra(schema, { maxBytes: 16 }).parse({
+      ...fixture.base, ext: { pad: "x".repeat(16) },
+    })).toThrow(z.ZodError);
+    expect(() => withExtra(schema, { maxBytes: 16 }).parse({
+      ...fixture.base, ext: [],
+    })).toThrow(z.ZodError);
+
+    const counter = createExtraCounter();
+    const parsed = withExtra(schema, { ...counter, maxBytes: bytes - 1 }).parse(input);
+    expect(Object.hasOwn(parsed, "pad")).toBe(false);
+    expect(counter.reports).toMatchObject([{ target: "extra", reason: "bytes" }]);
+  });
+
+  it.each([-1, 0.5, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects an invalid byte limit: %s",
+    maxBytes => {
+      expect(() => withExtra(schema, { maxBytes })).toThrow(RangeError);
+    },
+  );
+
   it("drops non-JSON bags without throwing and keeps the other bag", () => {
     const counter = createExtraCounter();
     const parsed = withExtra(schema, counter).parse({

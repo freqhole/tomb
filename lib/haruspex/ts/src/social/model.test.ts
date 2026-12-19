@@ -307,6 +307,60 @@ describe("social request and relay records", () => {
     })).toThrow(/ext exceeds bytes limit/);
   });
 
+  it("applies custom limits to explicit and unknown bags on decoding and encoding", () => {
+    const large = { pad: "x".repeat(65527) };
+    const wire = { ...pendingWire, ext: large, extra: large, pad: large.pad };
+    expect(() => pendingRequestFromWire(wire)).toThrow(/exceeds bytes limit/);
+    const options = { maxBytes: 65537 };
+    const decoded = pendingRequestFromWire(wire, options);
+    expect(decoded.ext).toEqual(large);
+    expect(decoded.extra).toEqual(large);
+    expect(decoded.unknownFields).toEqual(large);
+    expect(pendingRequestToWire(decoded, options)).toEqual(wire);
+
+    const smallWire = { ...pendingWire, ext: { pad: "abc" }, extra: {} };
+    expect(() => pendingRequestFromWire(smallWire, { maxBytes: 12 })).toThrow(/ext exceeds bytes limit/);
+    expect(pendingRequestFromWire(smallWire, { maxBytes: 13 }).ext).toEqual(smallWire.ext);
+
+    const counter = createExtraCounter();
+    const small = { maxBytes: 2, onDrop: counter.onDrop };
+    const dropped = pendingRequestFromWire(wire, small);
+    expect(dropped.ext).toEqual({});
+    expect(dropped.extra).toEqual({});
+    expect(dropped.unknownFields).toEqual({});
+    expect(counter.reports.map(report => report.target)).toEqual(["ext", "extra", "extra"]);
+    expect(pendingRequestToWire(decoded, small)).toEqual({ ...pendingWire, ext: {}, extra: {} });
+    expect(() => pendingRequestFromWire({
+      ...pendingWire, ext: { pad: [[[[[[[[0]]]]]]]] },
+    }, options)).toThrow(/ext exceeds depth limit/);
+    expect(() => pendingRequestSchema({ maxBytes: Infinity })).toThrow(RangeError);
+    expect(() => pendingRequestSchema({ maxBytes: -1 })).toThrow(RangeError);
+    expect(() => pendingRequestSchema({ maxBytes: 0.5 })).toThrow(RangeError);
+    expect(() => pendingRequestSchema({ maxBytes: Number.MAX_SAFE_INTEGER + 1 })).toThrow(RangeError);
+    expect(() => pendingRequestSchema({ maxBytes: NaN })).toThrow(RangeError);
+  });
+
+  it("uses custom bounds for each social record schema", () => {
+    const fixture = JSON.parse(readFileSync(
+      new URL("../../../rust/fixtures/record/social-records.json", import.meta.url),
+      "utf8",
+    )) as Record<string, Record<string, unknown>>;
+    const large = { pad: "x".repeat(65527) };
+    const cases = [
+      [pendingRequestFromWire, fixture.pending],
+      [outboundRequestFromWire, fixture.outbound],
+      [relayedRequestFromWire, fixture.relayed_request],
+      [relayedOutcomeFromWire, fixture.relayed_outcome],
+    ] as const;
+    for (const [decode, base] of cases) {
+      const wire = { ...base, ext: large };
+      expect(decode({ ...base, ext: { pad: "x".repeat(65526) } }).ext)
+        .toEqual({ pad: "x".repeat(65526) });
+      expect(() => decode(wire)).toThrow(/ext exceeds bytes limit/);
+      expect(decode(wire, { maxBytes: 65537 }).ext).toEqual(large);
+    }
+  });
+
   it("surfaces non-JSON bag errors instead of reporting a size drop", () => {
     const counter = createExtraCounter();
     expect(() => pendingRequestFromWire({

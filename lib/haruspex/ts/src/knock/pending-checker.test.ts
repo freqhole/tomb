@@ -22,6 +22,38 @@ const UNREACHABLE_PEER = "12".repeat(32);
 const browseScope: KnockScope = { kind: "browse" };
 
 describe("checkPendingKnocks", () => {
+  it("notifies only after a poll resolves the request, once, with no automatic retry", async () => {
+    const store = makeStore();
+    const initialTransport: KnockTransport = {
+      sendKnock: vi.fn(async (_nodeId, request) => ({
+        knockId: request.knockId,
+        ackerNodeId: "relay",
+      })),
+      checkKnockStatus: vi.fn(),
+    };
+    const sent = await sendKnock(store, initialTransport, ACCEPTED_PEER, {
+      knockId: "polled-knock",
+      scope: browseScope,
+    });
+    const checkKnockStatus = vi.fn()
+      .mockResolvedValueOnce({ knockId: sent.record.id, status: "pending" as const })
+      .mockResolvedValueOnce({ knockId: sent.record.id, status: "accepted" as const });
+    const transport: KnockTransport = { sendKnock: vi.fn(), checkKnockStatus };
+    const onAccepted = vi.fn();
+
+    await checkPendingKnocks({ store, transport, onAccepted });
+    expect(checkKnockStatus).toHaveBeenCalledTimes(1);
+    expect(onAccepted).not.toHaveBeenCalled();
+
+    await checkPendingKnocks({ store, transport, onAccepted });
+    expect(checkKnockStatus).toHaveBeenCalledTimes(2);
+    expect(onAccepted).toHaveBeenCalledTimes(1);
+
+    await checkPendingKnocks({ store, transport, onAccepted });
+    expect(checkKnockStatus).toHaveBeenCalledTimes(2);
+    expect(onAccepted).toHaveBeenCalledTimes(1);
+  });
+
   it("fires onAccepted for newly-accepted knocks and leaves others alone", async () => {
     const store = makeStore();
     const sendTransport: KnockTransport = {

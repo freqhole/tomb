@@ -506,6 +506,13 @@ pub enum CoreMessage {
         accent_color: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         is_hub: Option<bool>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_profile_ext",
+            serialize_with = "serialize_profile_ext"
+        )]
+        ext: Option<Ext>,
     },
 
     /// accept an incoming friend request.
@@ -523,6 +530,13 @@ pub enum CoreMessage {
         accent_color: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         is_hub: Option<bool>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_profile_ext",
+            serialize_with = "serialize_profile_ext"
+        )]
+        ext: Option<Ext>,
     },
 
     /// acknowledge a friend-accept (two-phase handshake).
@@ -599,6 +613,13 @@ pub enum CoreMessage {
         username: Option<String>,
         message: String,
         scope: WireKnockScope,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_profile_ext",
+            serialize_with = "serialize_profile_ext"
+        )]
+        ext: Option<Ext>,
     },
 
     /// acknowledge receipt of a knock request. delivery ack, optional to
@@ -1110,6 +1131,7 @@ mod tests {
                 resource_id: "doc-1".to_string(),
                 requested_role: Some(Role::Member),
             },
+            ext: None,
         });
         let json = serde_json::to_string(&msg).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();

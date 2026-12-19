@@ -626,6 +626,7 @@ mod tests {
                     avatar_data_url: None,
                     accent_color: None,
                     is_hub: None,
+                    ext: None,
                 }),
             )
             .await;
