@@ -29,3 +29,5 @@ export type {
 } from "./pending-checker.js";
 export { checkPendingApprovals, checkPendingKnocks } from "./pending-checker.js";
 
+export type { KnockRelayFacts, RelayedKnock } from "./relay.js";
+export { isKnockRelayEligible, mergeRelayedKnock } from "./relay.js";

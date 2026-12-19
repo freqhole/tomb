@@ -46,16 +46,19 @@ const pendingWire = {
 };
 
 describe("social request and relay records", () => {
-  it("matches the shared pending fixture and round trips exactly", () => {
+  it("round trips all shared record fixtures exactly", () => {
     const fixture = JSON.parse(readFileSync(
       new URL("../../../rust/fixtures/record/social-records.json", import.meta.url),
       "utf8",
-    )) as { pending: Record<string, unknown> };
+    )) as Record<string, Record<string, unknown>>;
 
     const record = pendingRequestFromWire(fixture.pending);
     expect(record.requestId).toBe("request-1");
     expect(record.fromNodeId).toBe(peer);
     expect(pendingRequestToWire(record)).toEqual(fixture.pending);
+    expect(outboundRequestToWire(outboundRequestFromWire(fixture.outbound))).toEqual(fixture.outbound);
+    expect(relayedRequestToWire(relayedRequestFromWire(fixture.relayed_request))).toEqual(fixture.relayed_request);
+    expect(relayedOutcomeToWire(relayedOutcomeFromWire(fixture.relayed_outcome))).toEqual(fixture.relayed_outcome);
   });
 
   it("preserves unknown top-level fields separately from payload and explicit bags", () => {

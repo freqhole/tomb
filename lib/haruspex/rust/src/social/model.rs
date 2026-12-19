@@ -590,11 +590,13 @@ mod tests {
 
     #[test]
     fn all_records_round_trip_including_shared_fixture() {
-        let (pending, outbound, relay, outcome) = records();
-        round_trip::<PendingRequest>(pending);
-        round_trip::<OutboundRequest>(outbound);
-        round_trip::<RelayedRequest>(relay);
-        round_trip::<RelayedOutcome>(outcome);
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../fixtures/record/social-records.json"))
+                .unwrap();
+        round_trip::<PendingRequest>(fixture["pending"].clone());
+        round_trip::<OutboundRequest>(fixture["outbound"].clone());
+        round_trip::<RelayedRequest>(fixture["relayed_request"].clone());
+        round_trip::<RelayedOutcome>(fixture["relayed_outcome"].clone());
     }
 
     #[test]

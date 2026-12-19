@@ -31,6 +31,7 @@ mod admin;
 pub mod decision;
 pub mod managed;
 pub mod policy;
+pub mod relay;
 pub mod sqlite;
 pub mod store;
 
