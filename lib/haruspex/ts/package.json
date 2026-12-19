@@ -73,6 +73,10 @@
             "types": "./dist/solid/index.d.ts",
             "import": "./dist/solid/index.js"
         },
+        "./social": {
+            "types": "./dist/social/index.d.ts",
+            "import": "./dist/social/index.js"
+        },
         "./solid/views": {
             "types": "./dist/solid/views.d.ts",
             "import": "./dist/solid/views.js"
