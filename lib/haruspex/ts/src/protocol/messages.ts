@@ -17,10 +17,37 @@
 //   - knock outcome status is `pending | accepted | denied`.
 
 import { z } from "zod";
+import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../record/extra.js";
 import { FeaturesSchema } from "./features.js";
 import { MAX_V, type CoreMessageType } from "./versions.js";
 
 const wireVersion = (type: CoreMessageType) => z.number().int().nonnegative().max(MAX_V[type]).default(1);
+
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+export const ProfileExtSchema = z.preprocess(
+  value => value === null ? undefined : value,
+  z.custom<Record<string, JsonValue>>(value => {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+    try {
+      const prototype = Object.getPrototypeOf(value);
+      if (prototype !== Object.prototype && prototype !== null) return false;
+      const { bytes, depth } = measureJson(value);
+      if (bytes > EXTRA_MAX_BYTES || depth > EXTRA_MAX_DEPTH) return false;
+      const pending: unknown[] = [value];
+      while (pending.length) {
+        const current = pending.pop();
+        if (typeof current === "number" && Number.isInteger(current) && !Number.isSafeInteger(current)) {
+          return false;
+        }
+        if (current !== null && typeof current === "object") pending.push(...Object.values(current));
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, "ext must be a bounded JSON object without unsafe integers").optional(),
+);
 
 // ---------------------------------------------------------------------------
 // shared enums
@@ -148,6 +175,7 @@ const ProfileResponseSchema = z.object({
   profileDocId: z.string().optional(),
   profileUpdatedAt: z.string().optional(),
   isHub: z.boolean().optional(),
+  ext: ProfileExtSchema,
 });
 
 const FriendRequestSchema = z.object({
@@ -257,6 +285,7 @@ const IdentityUpdateSchema = z.object({
   avatarDataUrl: z.string().optional(),
   bio: z.string().optional(),
   accentColor: z.number().optional(),
+  ext: ProfileExtSchema,
 });
 
 const AclChangeSchema = z.object({

@@ -76,6 +76,26 @@ pub struct GrantOnAcceptPolicy<'a> {
 }
 
 impl<'a> GrantOnAcceptPolicy<'a> {
+    /// bind an app-authorized role to a specific resource knock. the caller
+    /// must authorize the choice before accepting it. admin and root require
+    /// an app-specific policy.
+    pub fn for_approved_resource_role(
+        &self,
+        knock_id: Uuid,
+        role: Role,
+    ) -> Result<impl KnockPolicy + '_, PolicyError> {
+        if role.is_admin() {
+            return Err(PolicyError::new(
+                "admin and root grants require an app-specific policy",
+            ));
+        }
+        Ok(ApprovedResourceRolePolicy {
+            policy: self,
+            knock_id,
+            role,
+        })
+    }
+
     /// resolves `node_id` to its identity, creating a fresh anonymous
     /// identity (no username) and linking the device if this is the first
     /// time the node id has been seen.
@@ -118,6 +138,58 @@ impl<'a> GrantOnAcceptPolicy<'a> {
             .await
             .map_err(|error| PolicyError::new(format!("failed to link device: {error}")))?;
         Ok(created.id)
+    }
+
+    async fn accept_resource(
+        &self,
+        knock: &KnockRecord,
+        resource_id: &str,
+        role: Role,
+    ) -> Result<KnockOutcome, PolicyError> {
+        let identity_id = self
+            .resolve_or_create_identity(&knock.node_id, knock.created_at)
+            .await?;
+        self.grants
+            .grant(RoleGrant {
+                subject: Subject::Identity { identity_id },
+                resource: Resource::doc(resource_id),
+                role,
+                granted_by: self.granted_by.clone(),
+                granted_at: knock.created_at,
+                expires_at: None,
+            })
+            .await
+            .map_err(|e| PolicyError::new(format!("failed to write grant: {e}")))?;
+
+        Ok(KnockOutcome {
+            status: KnockStatus::Accepted,
+            granted_role: Some(role),
+            granted_resource_ids: Some(vec![resource_id.to_string()]),
+            account: None,
+        })
+    }
+}
+
+struct ApprovedResourceRolePolicy<'a, 'stores> {
+    policy: &'a GrantOnAcceptPolicy<'stores>,
+    knock_id: Uuid,
+    role: Role,
+}
+
+#[async_trait]
+impl KnockPolicy for ApprovedResourceRolePolicy<'_, '_> {
+    async fn on_accept(&self, knock: &KnockRecord) -> Result<KnockOutcome, PolicyError> {
+        if knock.id != self.knock_id {
+            return Err(PolicyError::new("approved role belongs to another knock"));
+        }
+        let KnockScope::Resource { resource_id, .. } = &knock.scope else {
+            return Err(PolicyError::new(
+                "approved resource role requires a resource knock",
+            ));
+        };
+        self.policy
+            .accept_resource(knock, resource_id, self.role)
+            .await
     }
 }
 
@@ -180,29 +252,8 @@ impl<'a> KnockPolicy for GrantOnAcceptPolicy<'a> {
                 resource_id,
                 requested_role,
             } => {
-                let identity_id = self
-                    .resolve_or_create_identity(&knock.node_id, knock.created_at)
-                    .await?;
                 let role = requested_role.unwrap_or(self.default_role);
-
-                self.grants
-                    .grant(RoleGrant {
-                        subject: Subject::Identity { identity_id },
-                        resource: Resource::doc(resource_id.clone()),
-                        role,
-                        granted_by: self.granted_by.clone(),
-                        granted_at: knock.created_at,
-                        expires_at: None,
-                    })
-                    .await
-                    .map_err(|e| PolicyError::new(format!("failed to write grant: {e}")))?;
-
-                Ok(KnockOutcome {
-                    status: KnockStatus::Accepted,
-                    granted_role: Some(role),
-                    granted_resource_ids: Some(vec![resource_id.clone()]),
-                    account: None,
-                })
+                self.accept_resource(knock, resource_id, role).await
             }
         }
     }
@@ -388,6 +439,103 @@ mod tests {
             .unwrap();
         assert_eq!(doc_grants.len(), 1);
         assert_eq!(doc_grants[0].role, expected_role);
+    }
+
+    #[tokio::test]
+    async fn resource_scope_uses_approver_choice_for_grant_and_audit() {
+        let pool = test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let grants = SqliteGrantStore::new(pool.clone());
+        let knock_store = SqliteKnockStore::new(pool);
+        let policy = GrantOnAcceptPolicy {
+            identities: &identities,
+            grants: &grants,
+            default_role: Role::Member,
+            granted_by: "approver".to_string(),
+        };
+        for (requested, approved, resource) in [
+            (Role::Member, Role::Viewer, "canvas-viewer"),
+            (Role::Viewer, Role::Member, "canvas-member"),
+        ] {
+            let record = knock_store
+                .create_knock(
+                    resource,
+                    KnockDirection::Inbound,
+                    KnockScope::Resource {
+                        resource_id: resource.to_string(),
+                        requested_role: Some(requested),
+                    },
+                    String::new(),
+                    100,
+                    None,
+                )
+                .await
+                .unwrap();
+            let selected = policy
+                .for_approved_resource_role(record.id, approved)
+                .unwrap();
+            let accepted =
+                crate::knock::decision::accept(&knock_store, record.id, &selected, "approver")
+                    .await
+                    .unwrap();
+            assert_eq!(
+                accepted.decisions.last().unwrap().granted_role.as_deref(),
+                Some(approved.as_str())
+            );
+            let saved = grants.grants_on(Resource::doc(resource)).await.unwrap();
+            assert_eq!(saved.len(), 1);
+            assert_eq!(saved[0].role, approved);
+        }
+    }
+
+    #[tokio::test]
+    async fn approved_resource_role_rejects_admin_and_other_scopes_before_effects() {
+        let (identities, grants) = policy_stores().await;
+        let policy = GrantOnAcceptPolicy {
+            identities: &identities,
+            grants: &grants,
+            default_role: Role::Viewer,
+            granted_by: "approver".to_string(),
+        };
+        let knock_id = Uuid::new_v4();
+        assert!(policy
+            .for_approved_resource_role(knock_id, Role::Admin)
+            .is_err());
+        assert!(policy
+            .for_approved_resource_role(knock_id, Role::Root)
+            .is_err());
+        let selected = policy
+            .for_approved_resource_role(knock_id, Role::Viewer)
+            .unwrap();
+        let other_resource = knock(
+            "wrong-scope",
+            KnockScope::Resource {
+                resource_id: "other-canvas".to_string(),
+                requested_role: Some(Role::Member),
+            },
+        );
+        assert!(selected.on_accept(&other_resource).await.is_err());
+        let record = knock(
+            "wrong-scope",
+            KnockScope::Account {
+                requested_username: Some("alice".to_string()),
+            },
+        );
+        let record = KnockRecord {
+            id: knock_id,
+            ..record
+        };
+        assert!(selected.on_accept(&record).await.is_err());
+        assert!(identities
+            .resolve_device("wrong-scope")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(grants
+            .grants_on(Resource::instance())
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]

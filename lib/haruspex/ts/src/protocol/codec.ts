@@ -8,7 +8,7 @@
 // framing is a separate, optional layer on top for callers whose
 // transport needs it.
 
-import { CoreMessageSchema, isCoreMessageType, type CoreMessage } from "./messages.js";
+import { CoreMessageSchema, isCoreMessageType, ProfileExtSchema, type CoreMessage } from "./messages.js";
 import { isAppExtensionType, type AppExtensionMessage } from "./extensions.js";
 import { MAX_V, type CoreMessageType } from "./versions.js";
 import {
@@ -114,7 +114,17 @@ export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
 
 /** flatten a FriendzMessage back to the plain json object the wire sends. */
 export function encodeFriendzMessageToJson(msg: FriendzMessage): Record<string, unknown> {
-  return msg.kind === "core" ? (msg.message as Record<string, unknown>) : msg.payload;
+  if (msg.kind !== "core") return msg.payload;
+  const message = msg.message as Record<string, unknown>;
+  if (msg.message.type === "profile-response" || msg.message.type === "identity-update") {
+    ProfileExtSchema.parse(message.ext);
+    if (message.ext === null) {
+      const withoutExt = { ...message };
+      delete withoutExt.ext;
+      return withoutExt;
+    }
+  }
+  return message;
 }
 
 const encoder = new TextEncoder();

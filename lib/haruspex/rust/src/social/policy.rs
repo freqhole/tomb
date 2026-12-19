@@ -745,6 +745,12 @@ impl SocialPolicy {
         }
         checked_bag(&self.ext, "ext").map_err(|reason| invalid("ext", reason))?;
         checked_bag(&self.extra, "extra").map_err(|reason| invalid("extra", reason))?;
+        if self.unknown_fields.was_dropped() {
+            return Err(invalid(
+                "unknown_fields",
+                "was discarded because it exceeded the size or depth limit",
+            ));
+        }
         checked_bag(&self.unknown_fields, "unknown fields")
             .map_err(|reason| invalid("unknown_fields", reason))?;
         if self.envelope.id.is_empty() {
@@ -1978,7 +1984,7 @@ mod tests {
     }
 
     #[test]
-    fn oversized_unknown_top_level_fields_are_dropped_as_one_bag() {
+    fn oversized_unknown_top_level_fields_are_dropped_and_block_rewrite() {
         let mut wire = serde_json::to_value(SocialPolicy::default()).unwrap();
         wire["future_top_level"] = serde_json::json!({
             "payload": "x".repeat(MAX_EXTRA_BYTES)
@@ -1986,12 +1992,15 @@ mod tests {
         let decoded: SocialPolicy = serde_json::from_value(wire).unwrap();
         assert!(decoded.unknown_fields().is_empty());
         assert!(decoded.unknown_fields().was_dropped());
-        assert!(
-            serde_json::to_value(decoded)
-                .unwrap()
-                .get("future_top_level")
-                .is_none()
-        );
+        assert!(matches!(
+            decoded.validate(),
+            Err(PolicyValidationError::InvalidField { field, .. }) if field == "unknown_fields"
+        ));
+        assert!(matches!(
+            effective_policy(&decoded, &PolicyBounds::default()),
+            Err(PolicyValidationError::InvalidField { field, .. }) if field == "unknown_fields"
+        ));
+        assert!(serde_json::to_value(decoded).is_err());
     }
 
     #[test]

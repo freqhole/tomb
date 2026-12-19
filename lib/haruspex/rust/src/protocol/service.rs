@@ -370,6 +370,7 @@ async fn handle_profile_request(service: &FriendzService) -> FriendzResponse {
             profile_doc_id: p.profile_doc_id.clone(),
             profile_updated_at: p.profile_updated_at.clone(),
             is_hub: p.is_hub,
+            ext: None,
         })),
         None => FriendzResponse::None,
     }
@@ -485,10 +486,12 @@ mod tests {
             FriendzResponse::Message(FriendzMessage::Core(CoreMessage::ProfileResponse {
                 username,
                 profile_doc_id,
+                ext,
                 ..
             })) => {
                 assert_eq!(username, "me");
                 assert_eq!(profile_doc_id, Some("doc-1".to_string()));
+                assert!(ext.is_none());
             }
             other => panic!("expected ProfileResponse, got {other:?}"),
         }

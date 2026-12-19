@@ -50,6 +50,11 @@ fn profile_response_fixture_round_trips() {
 }
 
 #[test]
+fn profile_response_ext_fixture_round_trips() {
+    assert_round_trips("profile-response-ext.json");
+}
+
+#[test]
 fn friend_request_fixture_round_trips() {
     assert_round_trips("friend-request.json");
 }
@@ -115,6 +120,11 @@ fn identity_update_fixture_round_trips() {
 }
 
 #[test]
+fn identity_update_ext_fixture_round_trips() {
+    assert_round_trips("identity-update-ext.json");
+}
+
+#[test]
 fn acl_change_fixture_round_trips() {
     assert_round_trips("acl-change.json");
 }
@@ -163,6 +173,7 @@ fn every_fixture_file_is_covered_by_a_named_test() {
     let covered = [
         "profile-request.json",
         "profile-response.json",
+        "profile-response-ext.json",
         "friend-request.json",
         "friend-accept.json",
         "friend-accept-ack.json",
@@ -176,6 +187,7 @@ fn every_fixture_file_is_covered_by_a_named_test() {
         "knock-ack.json",
         "knock-outcome.json",
         "identity-update.json",
+        "identity-update-ext.json",
         "acl-change.json",
         "gossip-digest.json",
         "blob-seek.json",

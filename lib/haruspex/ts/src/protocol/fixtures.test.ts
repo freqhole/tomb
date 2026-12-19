@@ -35,8 +35,8 @@ function normalizeEmptyArrays(value: unknown): unknown {
 }
 
 describe("protocol fixture parity", () => {
-  it("found the expected 21 top-level fixture files", () => {
-    expect(fixtureFiles).toHaveLength(21);
+  it("found the expected 23 top-level fixture files", () => {
+    expect(fixtureFiles).toHaveLength(23);
     expect(fixtureFiles).toContain("hello-features.json");
   });
 
@@ -63,6 +63,14 @@ describe("protocol fixture parity", () => {
       expect(normalizeEmptyArrays(encodeFriendzMessageToJson(message))).toEqual(
         normalizeEmptyArrays(raw),
       );
+    },
+  );
+
+  it.each(["profile-response-ext.json", "identity-update-ext.json"])(
+    "preserves the complete extension in %s",
+    (name: string) => {
+      const raw = readJson(join(fixturesDir, name));
+      expect(encodeFriendzMessageToJson(decodeFriendzMessage(raw))).toEqual(raw);
     },
   );
 

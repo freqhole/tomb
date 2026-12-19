@@ -107,7 +107,158 @@ pub async fn read_message<R: tokio::io::AsyncRead + Unpin>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::messages::CoreMessage;
+    use crate::protocol::messages::{CoreMessage, UnsupportedReason};
+    use crate::record::{Ext, MAX_EXTRA_BYTES, MAX_EXTRA_DEPTH};
+    use serde_json::{json, Value};
+
+    fn profile_messages() -> Vec<Value> {
+        vec![
+            json!({"type": "profile-response", "username": "alice", "bio": "", "avatarDataUrl": ""}),
+            json!({"type": "identity-update", "nodeId": "alice"}),
+        ]
+    }
+
+    fn framed(value: &Value) -> Vec<u8> {
+        let payload = serde_json::to_vec(value).unwrap();
+        let mut frame = (payload.len() as u32).to_be_bytes().to_vec();
+        frame.extend(payload);
+        frame
+    }
+
+    fn set_ext(message: &mut FriendzMessage, ext: Option<Ext>) {
+        match message {
+            FriendzMessage::Core(CoreMessage::ProfileResponse { ext: field, .. })
+            | FriendzMessage::Core(CoreMessage::IdentityUpdate { ext: field, .. }) => *field = ext,
+            other => panic!("expected profile message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn profile_ext_round_trips_and_null_or_missing_is_omitted() {
+        for mut wire in profile_messages() {
+            let absent: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            assert!(serde_json::to_value(&absent).unwrap().get("ext").is_none());
+            wire["ext"] = Value::Null;
+            let null: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(null, absent);
+            assert!(serde_json::to_value(&null).unwrap().get("ext").is_none());
+
+            wire["ext"] = json!({"skein": {"items": [1, {"name": "x"}]}, "other": true});
+            let message: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            let bytes = encode_message(&message).unwrap();
+            let result: Value = serde_json::from_slice(&bytes[4..]).unwrap();
+            assert_eq!(result["ext"], wire["ext"]);
+            assert_eq!(
+                serde_json::from_slice::<FriendzMessage>(&bytes[4..]).unwrap(),
+                message
+            );
+
+            wire["ext"] = json!({});
+            let empty: FriendzMessage = serde_json::from_value(wire).unwrap();
+            assert_eq!(serde_json::to_value(empty).unwrap()["ext"], json!({}));
+        }
+    }
+
+    #[test]
+    fn profile_ext_accepts_exact_byte_and_depth_bounds() {
+        let mut deep = json!(0);
+        for _ in 1..MAX_EXTRA_DEPTH {
+            deep = json!([deep]);
+        }
+        for mut wire in profile_messages() {
+            for ext in [
+                json!({"pad": format!("{}é", "x".repeat(MAX_EXTRA_BYTES - 12))}),
+                json!({"pad": deep.clone()}),
+            ] {
+                wire["ext"] = ext.clone();
+                let message: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+                let encoded = encode_message(&message).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&encoded[4..]).unwrap()["ext"],
+                    ext
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn profile_ext_preserves_safe_numbers_and_proto_namespace() {
+        for mut wire in profile_messages() {
+            wire["ext"] = serde_json::from_str(
+                r#"{"large":9007199254740991,"negative":-9007199254740991,"finite":0.125,"__proto__":{"value":true}}"#,
+            )
+            .unwrap();
+            let message: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            let encoded = encode_message(&message).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&encoded[4..]).unwrap()["ext"],
+                wire["ext"]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn profile_ext_rejects_malformed_and_over_limit_input_and_output() {
+        let mut deep = json!("x");
+        for _ in 0..MAX_EXTRA_DEPTH {
+            deep = json!([deep]);
+        }
+        let bad_values = vec![
+            json!([]),
+            json!("invalid"),
+            json!(42),
+            json!({"pad": "x".repeat(MAX_EXTRA_BYTES)}),
+            json!({"deep": deep}),
+            json!({"nested": [9007199254740992_u64]}),
+            json!({"nested": [-9007199254740992_i64]}),
+            json!({"nested": [1e30]}),
+        ];
+        for mut wire in profile_messages() {
+            for bad in &bad_values {
+                wire["ext"] = bad.clone();
+                assert!(serde_json::from_value::<CoreMessage>(wire.clone()).is_err());
+                assert!(serde_json::from_value::<FriendzMessage>(wire.clone()).is_err());
+                let frame = framed(&wire);
+                assert!(matches!(
+                    read_message(&mut frame.as_slice()).await,
+                    Err(CodecError::Json(_))
+                ));
+                wire["v"] = json!(2);
+                let future: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+                assert!(matches!(
+                    &future,
+                    FriendzMessage::Unsupported(unsupported) if matches!(unsupported.reason, UnsupportedReason::Version { v: 2 })
+                ));
+                assert_eq!(serde_json::to_value(future).unwrap(), wire);
+                wire.as_object_mut().unwrap().remove("v");
+            }
+
+            wire.as_object_mut().unwrap().remove("ext");
+            let mut message: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            let mut huge = Ext::new();
+            huge.set("pad", json!("x".repeat(MAX_EXTRA_BYTES)));
+            let mut too_deep = Ext::new();
+            too_deep.set("deep", deep.clone());
+            let dropped: Ext = serde_json::from_value(json!([])).unwrap();
+            let mut unsafe_integer = Ext::new();
+            unsafe_integer.set("nested", json!([9007199254740992_u64]));
+            for ext in [huge, too_deep, dropped, unsafe_integer] {
+                set_ext(&mut message, Some(ext));
+                assert!(matches!(encode_message(&message), Err(CodecError::Json(_))));
+                let (mut writer, _reader) = tokio::io::duplex(1);
+                assert!(matches!(
+                    write_message(&mut writer, &message).await,
+                    Err(CodecError::Json(_))
+                ));
+            }
+
+            wire["v"] = json!(2);
+            assert!(matches!(
+                serde_json::from_value::<FriendzMessage>(wire).unwrap(),
+                FriendzMessage::Unsupported(unsupported) if matches!(unsupported.reason, UnsupportedReason::Version { v: 2 })
+            ));
+        }
+    }
 
     fn make_heartbeat() -> FriendzMessage {
         FriendzMessage::Core(CoreMessage::Heartbeat {
@@ -174,6 +325,7 @@ mod tests {
                 profile_doc_id: None,
                 profile_updated_at: None,
                 is_hub: None,
+                ext: None,
             }),
             FriendzMessage::Core(CoreMessage::FriendRequest {
                 v: 1,
@@ -215,6 +367,7 @@ mod tests {
             profile_doc_id: None,
             profile_updated_at: None,
             is_hub: None,
+            ext: None,
         });
 
         let result = encode_message(&msg);

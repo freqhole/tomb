@@ -107,6 +107,10 @@ impl Ext {
     pub fn was_dropped(&self) -> bool {
         self.dropped
     }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        !self.dropped && within_bounds(&self.values)
+    }
 }
 
 impl PartialEq for Ext {
@@ -143,11 +147,7 @@ impl<'de> Deserialize<'de> for Ext {
 }
 
 fn bounded_map(values: BTreeMap<String, Value>, bag: &'static str) -> impl_bag::Bag {
-    let within_bounds = serde_json::to_vec(&values)
-        .map(|bytes| bytes.len() <= MAX_EXTRA_BYTES)
-        .unwrap_or(false)
-        && 1 + values.values().map(json_depth).max().unwrap_or_default() <= MAX_EXTRA_DEPTH;
-    if within_bounds {
+    if within_bounds(&values) {
         impl_bag::Bag {
             values,
             dropped: false,
@@ -161,12 +161,30 @@ fn bounded_map(values: BTreeMap<String, Value>, bag: &'static str) -> impl_bag::
     }
 }
 
-fn json_depth(value: &Value) -> usize {
-    match value {
-        Value::Array(values) => 1 + values.iter().map(json_depth).max().unwrap_or_default(),
-        Value::Object(values) => 1 + values.values().map(json_depth).max().unwrap_or_default(),
-        _ => 0,
+fn within_bounds(values: &BTreeMap<String, Value>) -> bool {
+    let mut pending: Vec<_> = values.values().map(|value| (value, 1)).collect();
+    while let Some((value, parent_depth)) = pending.pop() {
+        match value {
+            Value::Array(children) => {
+                let depth = parent_depth + 1;
+                if depth > MAX_EXTRA_DEPTH {
+                    return false;
+                }
+                pending.extend(children.iter().map(|child| (child, depth)));
+            }
+            Value::Object(children) => {
+                let depth = parent_depth + 1;
+                if depth > MAX_EXTRA_DEPTH {
+                    return false;
+                }
+                pending.extend(children.values().map(|child| (child, depth)));
+            }
+            _ => {}
+        }
     }
+    serde_json::to_vec(values)
+        .map(|bytes| bytes.len() <= MAX_EXTRA_BYTES)
+        .unwrap_or(false)
 }
 
 mod impl_bag {

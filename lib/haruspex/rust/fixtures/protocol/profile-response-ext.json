@@ -1,0 +1,12 @@
+{
+    "v": 1,
+    "type": "profile-response",
+    "username": "alice",
+    "bio": "",
+    "avatarDataUrl": "",
+    "ext": {
+        "skein": { "v": 1, "theme": "dark", "items": [] },
+        "other": { "v": 2, "settings": { "enabled": true } },
+        "__proto__": { "v": 1, "label": "future" }
+    }
+}

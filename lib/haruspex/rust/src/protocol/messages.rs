@@ -49,6 +49,7 @@ use std::collections::BTreeMap;
 use super::features::{deserialize_features, Features};
 use crate::acl::Role;
 use crate::knock::{KnockScope, KnockStatus};
+use crate::record::Ext;
 
 pub const MAX_V: u8 = 1;
 pub const CORE_MESSAGE_TYPES: [&str; 19] = [
@@ -135,6 +136,58 @@ impl UnsupportedMessage {
 
 fn default_version() -> u8 {
     1
+}
+
+fn deserialize_profile_ext<'de, D>(deserializer: D) -> Result<Option<Ext>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let ext = Option::<Ext>::deserialize(deserializer)?;
+    if ext.as_ref().is_some_and(|ext| !valid_profile_ext(ext)) {
+        return Err(DeError::custom("invalid profile extension bag"));
+    }
+    Ok(ext)
+}
+
+fn serialize_profile_ext<S>(ext: &Option<Ext>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: Serializer,
+{
+    if ext.as_ref().is_some_and(|ext| !valid_profile_ext(ext)) {
+        return Err(serde::ser::Error::custom("invalid profile extension bag"));
+    }
+    ext.serialize(serializer)
+}
+
+fn valid_profile_ext(ext: &Ext) -> bool {
+    if !ext.is_valid() {
+        return false;
+    }
+    const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+    let mut pending: Vec<_> = ext.namespaces().map(|(_, value)| value).collect();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Number(number) => {
+                let safe = if let Some(value) = number.as_i64() {
+                    value.unsigned_abs() <= MAX_SAFE_INTEGER
+                } else if let Some(value) = number.as_u64() {
+                    value <= MAX_SAFE_INTEGER
+                } else {
+                    number.as_f64().is_some_and(|value| {
+                        value.is_finite()
+                            && (value.fract() != 0.0 || value.abs() <= MAX_SAFE_INTEGER as f64)
+                    })
+                };
+                if !safe {
+                    return false;
+                }
+            }
+            Value::Array(values) => pending.extend(values),
+            Value::Object(values) => pending.extend(values.values()),
+            _ => {}
+        }
+    }
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -424,6 +477,13 @@ pub enum CoreMessage {
         /// by asking the peer for their current profile.
         #[serde(skip_serializing_if = "Option::is_none")]
         is_hub: Option<bool>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_profile_ext",
+            serialize_with = "serialize_profile_ext"
+        )]
+        ext: Option<Ext>,
     },
 
     /// send a friend request to a peer.
@@ -590,6 +650,13 @@ pub enum CoreMessage {
         bio: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         accent_color: Option<i64>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "deserialize_profile_ext",
+            serialize_with = "serialize_profile_ext"
+        )]
+        ext: Option<Ext>,
     },
 
     /// notify a peer that their role on a resource changed.
@@ -942,6 +1009,7 @@ mod tests {
             profile_doc_id: Some("doc-123".to_string()),
             profile_updated_at: Some("2026-07-07T00:00:00Z".to_string()),
             is_hub: None,
+            ext: None,
         });
         let json = serde_json::to_string(&msg).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -963,6 +1031,7 @@ mod tests {
             profile_doc_id: None,
             profile_updated_at: None,
             is_hub: None,
+            ext: None,
         });
         let json = serde_json::to_string(&msg).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
