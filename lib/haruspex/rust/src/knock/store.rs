@@ -114,6 +114,12 @@ pub struct KnockRecord {
 
 #[async_trait]
 pub trait KnockStore: Send + Sync {
+    /// imports an authenticated inbound pending knock without changing an
+    /// existing record. returns `false` when the request is already present
+    /// or another pending knock already occupies its node + scope.
+    /// the caller must authorize the source before merging; authentication
+    /// alone is insufficient.
+    async fn merge_knock(&self, record: KnockRecord) -> Result<bool, StoreError>;
     /// enforces the dedup rule: one active (pending) knock per node id +
     /// scope. returns `StoreError::Conflict` if one already exists.
     /// `metadata` is stored and returned as-is, never interpreted; pass

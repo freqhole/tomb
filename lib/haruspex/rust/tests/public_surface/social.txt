@@ -1,5 +1,11 @@
 use EffectId
+use FriendOutcome
+use FriendRequestStatus
 use MAX_UNIX_MILLIS
+use OutboundRequest
+use PendingRequest
 use RecordId
+use RelayedOutcome
+use RelayedRequest
 use RequestId
 use UnixMillis

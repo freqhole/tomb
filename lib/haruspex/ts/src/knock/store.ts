@@ -8,7 +8,7 @@ import type {
   KnockScope,
   KnockStore,
 } from "./types.js";
-import { KnockConflictError } from "./types.js";
+import { KnockConflictError, KnockMergeConflictError } from "./types.js";
 import { assertUnreachable } from "../exhaustive.js";
 
 export interface KnockStoreOptions {
@@ -73,6 +73,40 @@ function validateScope(scope: unknown): asserts scope is KnockScope {
   } else {
     throw new Error("invalid stored knock scope");
   }
+}
+
+function validateMergeRecord(record: KnockRecord): void {
+  if (!record || typeof record !== "object") {
+    throw new Error("invalid knock merge record");
+  }
+  if (typeof record.id !== "string" || record.id.length === 0) {
+    throw new Error("knock merge record requires an id");
+  }
+  if (typeof record.nodeId !== "string" || record.nodeId.length === 0) {
+    throw new Error("knock merge record requires a node id");
+  }
+  if (record.direction !== "inbound" && record.direction !== "outbound") {
+    throw new Error("invalid knock merge direction");
+  }
+  if (record.status !== "pending") {
+    throw new Error("only pending knocks can be merged");
+  }
+  if (!Array.isArray(record.decisions) || record.decisions.length !== 0) {
+    throw new Error("knock merge record cannot contain decisions");
+  }
+  if (record.processedAt !== undefined || record.processedBy !== undefined) {
+    throw new Error("knock merge record cannot contain a processed timestamp or actor");
+  }
+  if (record.grantedResourceIds !== undefined) {
+    throw new Error("knock merge record cannot contain granted resource ids");
+  }
+  if (typeof record.message !== "string") {
+    throw new Error("knock merge record requires a message");
+  }
+  if (typeof record.createdAt !== "number" || !Number.isFinite(record.createdAt)) {
+    throw new Error("knock merge record requires a finite creation timestamp");
+  }
+  validateScope(record.scope);
 }
 
 function scopeEqual(a: KnockScope, b: KnockScope): boolean {
@@ -433,6 +467,88 @@ export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
             });
           });
           tx.oncomplete = () => undefined;
+        });
+      } finally {
+        db.close();
+      }
+    },
+
+    async mergeKnock(record: KnockRecord): Promise<boolean> {
+      validateMergeRecord(record);
+      const key = scopeKey(record.scope);
+      const db = await openDb(databaseName, storeName);
+      try {
+        return await new Promise<boolean>((resolve, reject) => {
+          const tx = db.transaction([storeName, privateStoreName], "readwrite");
+          rejectOrTransactionError(tx, reject);
+          const store = tx.objectStore(storeName);
+          let inserted = false;
+          tx.oncomplete = () => resolve(inserted);
+
+          const deleted = tx.objectStore(privateStoreName).get(deletedIdKey(record.id));
+          onRequestSuccess(deleted, tx, reject, () => {
+            if (deleted.result !== undefined) {
+              throw new Error(`knock ${record.id} was deleted and its id cannot be reused`);
+            }
+
+            const getId = store.get(record.id);
+            onRequestSuccess(getId, tx, reject, () => {
+              const existing = getId.result as KnockRow | undefined;
+              if (existing) {
+                if (existing.__haruspexK1Quarantined === true) {
+                  throw new Error(`knock ${record.id} is quarantined`);
+                }
+                if (
+                  existing.nodeId !== record.nodeId ||
+                  existing.direction !== record.direction ||
+                  !scopeEqual(existing.scope, record.scope)
+                ) {
+                  throw new KnockMergeConflictError(record.id);
+                }
+                return;
+              }
+              if (record.direction !== "inbound") {
+                throw new Error("only inbound knocks can be merged");
+              }
+
+              const dedupIndex = store.index(DEDUP_INDEX);
+              const pendingRange = IDBKeyRange.only([record.nodeId, key, "pending"]);
+              const pendingReq = dedupIndex.getAllKeys(pendingRange);
+              onRequestSuccess(pendingReq, tx, reject, () => {
+                if (pendingReq.result.length > 0) return;
+
+                const deniedRange = IDBKeyRange.only([record.nodeId, key, "denied"]);
+                const deniedReq = dedupIndex.getAll(deniedRange);
+                onRequestSuccess(deniedReq, tx, reject, () => {
+                  const denied = (deniedReq.result as KnockRow[])
+                    .filter((row) => scopeEqual(row.scope, record.scope))
+                    .sort((a, b) => (b.processedAt ?? 0) - (a.processedAt ?? 0))[0];
+                  if (
+                    denied?.processedAt !== undefined &&
+                    Date.now() - denied.processedAt < DENIAL_RETRY_MS
+                  ) {
+                    throw new KnockConflictError(record.nodeId, record.scope);
+                  }
+
+                  const imported: KnockRecord = {
+                    id: record.id,
+                    nodeId: record.nodeId,
+                    direction: "inbound",
+                    scope: record.scope,
+                    message: record.message,
+                    status: "pending",
+                    createdAt: record.createdAt,
+                    decisions: [],
+                    ...(record.metadata !== undefined ? { metadata: record.metadata } : {}),
+                  };
+                  const putReq = store.put(toRow(imported));
+                  onRequestSuccess(putReq, tx, reject, () => {
+                    inserted = true;
+                  });
+                });
+              });
+            });
+          });
         });
       } finally {
         db.close();

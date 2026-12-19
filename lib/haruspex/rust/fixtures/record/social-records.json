@@ -1,0 +1,24 @@
+{
+  "pending": {
+    "id": "pending-1",
+    "rev": 0,
+    "updated_at": 1,
+    "deleted_at": null,
+    "v": 1,
+    "ext": { "other": { "x": 1 } },
+    "extra": { "future": true },
+    "request_id": "request-1",
+    "from_node_id": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "from_username": "a",
+    "from_bio": "",
+    "from_avatar_data_url": "",
+    "from_accent_color": null,
+    "received_at": 1,
+    "status": "pending",
+    "relayed_by": null,
+    "expires_at": 60001,
+    "message": null,
+    "via": null,
+    "vouched_by": null
+  }
+}

@@ -12,3 +12,29 @@ export {
   UnixMillisSchema,
 } from "./primitives.js";
 export type { EffectId, RecordId, RequestId, UnixMillis } from "./primitives.js";
+export {
+  FriendRequestStatusSchema,
+  FriendOutcomeSchema,
+  pendingRequestSchema,
+  outboundRequestSchema,
+  relayedRequestSchema,
+  relayedOutcomeSchema,
+  pendingRequestFromWire,
+  outboundRequestFromWire,
+  relayedRequestFromWire,
+  relayedOutcomeFromWire,
+  pendingRequestToWire,
+  outboundRequestToWire,
+  relayedRequestToWire,
+  relayedOutcomeToWire,
+} from "./model.js";
+export type {
+  KnownFriendRequestStatus,
+  FriendRequestStatus,
+  KnownFriendOutcome,
+  FriendOutcome,
+  PendingRequest,
+  OutboundRequest,
+  RelayedRequest,
+  RelayedOutcome,
+} from "./model.js";

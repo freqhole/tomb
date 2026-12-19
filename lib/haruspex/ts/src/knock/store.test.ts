@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { acceptKnock, denyKnock } from "./responder.js";
 import { createIdbKnockStore } from "./store.js";
-import { KnockConflictError } from "./types.js";
+import { KnockConflictError, KnockMergeConflictError } from "./index.js";
 import type { CreateKnockInput, KnockDecision, KnockRecord, KnockScope } from "./types.js";
 
 beforeEach(() => {
@@ -280,6 +280,10 @@ function makeStore(storeName = "knocks", databaseName = "app-db") {
 
 function inbound(id = "knock"): CreateKnockInput {
   return { id, nodeId: NODE_ID, direction: "inbound", scope: browseScope };
+}
+
+function mergeRecord(id = "knock", patch: Partial<KnockRecord> = {}): KnockRecord {
+  return legacyRecord(id, patch);
 }
 
 function deferred<T>() {
@@ -805,6 +809,144 @@ describe("createIdbKnockStore", () => {
     expect(record.status).toBe("pending");
     expect(record.decisions).toEqual([]);
     expect(await store.getKnock(record.id)).toEqual(record);
+  });
+
+  it("imports a pending inbound record once and preserves its content without adapter fields", async () => {
+    const store = makeStore();
+    const record = {
+      ...mergeRecord("imported", {
+        scope: { kind: "resource", resourceId: "doc", requestedRole: "reader" },
+        message: "please let me read",
+        createdAt: 123,
+        metadata: { name: "alice", nested: { source: "peer" } },
+      }),
+      __haruspexK1ClaimId: "forged",
+      __haruspexK1Quarantined: true,
+    } as KnockRecord;
+
+    expect(await store.mergeKnock(record)).toBe(true);
+    expect(await store.mergeKnock(record)).toBe(false);
+    expect(await store.getKnock("imported")).toEqual({
+      id: "imported",
+      nodeId: NODE_ID,
+      direction: "inbound",
+      scope: { kind: "resource", resourceId: "doc", requestedRole: "reader" },
+      message: "please let me read",
+      status: "pending",
+      createdAt: 123,
+      decisions: [],
+      metadata: { name: "alice", nested: { source: "peer" } },
+    });
+    expect(await rawRow("imported")).not.toHaveProperty("__haruspexK1ClaimId");
+    expect(await rawRow("imported")).not.toHaveProperty("__haruspexK1Quarantined");
+    expect(await store.claimDecision("imported", acceptDecision)).toEqual(expect.any(String));
+  });
+
+  it("rejects a used id with a different sender, direction, or full scope", async () => {
+    const store = makeStore();
+    const record = mergeRecord();
+    expect(await store.mergeKnock(record)).toBe(true);
+    await expect(store.mergeKnock({ ...record, nodeId: OTHER_NODE_ID }))
+      .rejects.toBeInstanceOf(KnockMergeConflictError);
+    await expect(store.mergeKnock({ ...record, direction: "outbound" }))
+      .rejects.toBeInstanceOf(KnockMergeConflictError);
+    await expect(store.mergeKnock({
+      ...record,
+      scope: { kind: "resource", resourceId: "different" },
+    })).rejects.toBeInstanceOf(KnockMergeConflictError);
+  });
+
+  it("does not overwrite a different pending id for the same node and full scope", async () => {
+    const store = makeStore();
+    const existing = await store.mergeKnock(mergeRecord("existing", { message: "original" }));
+    const incoming = mergeRecord("other", { message: "replacement" });
+
+    expect(existing).toBe(true);
+    expect(await store.mergeKnock(incoming)).toBe(false);
+    expect(await store.getKnock("existing")).toMatchObject({ message: "original" });
+    expect(await store.getKnock("other")).toBeNull();
+  });
+
+  it("does not reopen a same-id record after it becomes terminal", async () => {
+    const store = makeStore();
+    const record = mergeRecord();
+    expect(await store.mergeKnock(record)).toBe(true);
+    const denied = await store.denyDecision(record.id, denyDecision);
+
+    expect(await store.mergeKnock(record)).toBe(false);
+    expect(await store.getKnock(record.id)).toEqual(denied);
+  });
+
+  it("rejects reuse of a deleted id", async () => {
+    const store = makeStore();
+    const record = await store.createKnock(inbound());
+    await store.deleteKnock(record.id);
+
+    await expect(store.mergeKnock(record)).rejects.toThrow(/deleted/);
+    expect(await store.getKnock(record.id)).toBeNull();
+  });
+
+  it("enforces the denial retry window using store time, not imported creation time", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(10_000);
+    const store = makeStore();
+    const scope: KnockScope = { kind: "resource", resourceId: "doc" };
+    await store.createKnock({ ...inbound(), scope });
+    await store.denyDecision("knock", { ...denyDecision, at: 10_000 });
+    vi.mocked(Date.now).mockReturnValue(10_000 + 86_400_000 - 1);
+    await expect(store.mergeKnock(mergeRecord("too-early", { scope, createdAt: 0 })))
+      .rejects.toThrow(KnockConflictError);
+    vi.mocked(Date.now).mockReturnValue(10_000 + 86_400_000);
+    expect(await store.mergeKnock(mergeRecord("eligible", { scope, createdAt: 0 }))).toBe(true);
+  });
+
+  it("serializes concurrent merges for the same id and pending scope", async () => {
+    const store = makeStore();
+    const sameId = await Promise.all([
+      store.mergeKnock(mergeRecord("same")),
+      store.mergeKnock(mergeRecord("same")),
+    ]);
+    expect(sameId.sort()).toEqual([false, true]);
+
+    const differentIds = await Promise.all([
+      store.mergeKnock(mergeRecord("first", { scope: { kind: "resource", resourceId: "doc" } })),
+      store.mergeKnock(mergeRecord("second", { scope: { kind: "resource", resourceId: "doc" } })),
+    ]);
+    expect(differentIds.sort()).toEqual([false, true]);
+    expect((await store.listAll()).filter((row) => row.scope.kind === "resource")).toHaveLength(1);
+  });
+
+  it("rolls back an imported record when its transaction aborts", async () => {
+    const store = makeStore();
+    await store.listAll();
+    abortNextWrite();
+
+    await expect(store.mergeKnock(mergeRecord("aborted"))).rejects.toThrow(/abort/i);
+    expect(await store.getKnock("aborted")).toBeNull();
+  });
+
+  it.each([[[]], [["doc"]]])("rejects granted resources %j on new and replayed imports", async (grants) => {
+    const store = makeStore();
+    const record = mergeRecord();
+    await expect(store.mergeKnock({ ...record, grantedResourceIds: grants }))
+      .rejects.toThrow("knock merge record cannot contain granted resource ids");
+    expect(await store.getKnock(record.id)).toBeNull();
+    expect(await store.mergeKnock(record)).toBe(true);
+    await expect(store.mergeKnock({ ...record, grantedResourceIds: grants }))
+      .rejects.toThrow("knock merge record cannot contain granted resource ids");
+    expect(await store.getKnock(record.id)).toEqual(record);
+  });
+
+  it.each([
+    ["outbound", { direction: "outbound" }],
+    ["terminal", { status: "denied" }],
+    ["decision", { decisions: [denyDecision] }],
+    ["processed timestamp", { processedAt: 1 }],
+    ["actor", { processedBy: NODE_ID }],
+  ] as const)("rejects an ineligible %s record", async (_label, patch) => {
+    const store = makeStore();
+    await expect(store.mergeKnock({ ...mergeRecord(), ...patch } as KnockRecord))
+      .rejects.toThrow();
+    expect(await store.listAll()).toEqual([]);
   });
 
   it("has no metadata field when none is supplied - non-breaking for existing callers", async () => {

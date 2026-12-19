@@ -12,7 +12,7 @@ export type {
   KnockStore,
   KnockTransport,
 } from "./types.js";
-export { KnockConflictError } from "./types.js";
+export { KnockConflictError, KnockMergeConflictError } from "./types.js";
 
 export type { KnockStoreOptions } from "./store.js";
 export { createIdbKnockStore } from "./store.js";

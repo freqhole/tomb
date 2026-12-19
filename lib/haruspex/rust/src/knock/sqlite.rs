@@ -10,6 +10,8 @@ use uuid::Uuid;
 use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};
 use crate::error::StoreError;
 
+const DEFAULT_KNOCK_RETRY_AFTER_SECONDS: i64 = 86_400;
+
 pub struct SqliteKnockStore {
     pub(super) pool: SqlitePool,
 }
@@ -303,10 +305,133 @@ impl KnockStore for SqliteKnockStore {
             scope,
             message,
             created_at,
-            86_400,
+            DEFAULT_KNOCK_RETRY_AFTER_SECONDS,
             metadata,
         )
         .await
+    }
+
+    async fn merge_knock(&self, record: KnockRecord) -> Result<bool, StoreError> {
+        if record.node_id.is_empty() {
+            return Err(StoreError::Conflict(
+                "knock merge record requires a node id".to_string(),
+            ));
+        }
+        if record.direction != KnockDirection::Inbound
+            || record.status != KnockStatus::Pending
+            || record.processed_at.is_some()
+            || record.processed_by.is_some()
+            || !record.decisions.is_empty()
+        {
+            return Err(StoreError::Conflict(
+                "only unprocessed inbound pending knocks can be merged".to_string(),
+            ));
+        }
+
+        let id_str = record.id.to_string();
+        let scope_json = serde_json::to_string(&record.scope)?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+
+        let deleted_at: Option<Option<i64>> =
+            sqlx::query_scalar("SELECT deleted_at FROM knockz WHERE id = ?1")
+                .bind(&id_str)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if deleted_at.flatten().is_some() {
+            return Err(StoreError::DeletedKnockId);
+        }
+        if let Some(existing) = get_knock_on(&mut tx, record.id).await? {
+            if existing.node_id == record.node_id
+                && existing.direction == record.direction
+                && existing.scope == record.scope
+            {
+                tx.commit().await?;
+                return Ok(false);
+            }
+            return Err(StoreError::Conflict(
+                "knock id is already used for a different request".to_string(),
+            ));
+        }
+        if deleted_at.is_some() {
+            return Err(StoreError::Conflict(
+                "knock id is already used for a different request".to_string(),
+            ));
+        }
+
+        let pending: Option<String> = sqlx::query_scalar(
+            r#"SELECT id FROM knockz
+               WHERE node_id = ?1 AND scope_key = ?2 AND status = 'pending'
+                 AND deleted_at IS NULL
+               LIMIT 1"#,
+        )
+        .bind(&record.node_id)
+        .bind(&scope_json)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if pending.is_some() {
+            tx.commit().await?;
+            return Ok(false);
+        }
+
+        let latest_denial: Option<i64> = sqlx::query_scalar(
+            r#"SELECT processed_at FROM knockz
+               WHERE node_id = ?1 AND scope_key = ?2 AND status = 'denied'
+                 AND deleted_at IS NULL
+               ORDER BY processed_at DESC LIMIT 1"#,
+        )
+        .bind(&record.node_id)
+        .bind(&scope_json)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(processed_at) = latest_denial {
+            let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
+                .fetch_one(&mut *tx)
+                .await?;
+            if now < processed_at.saturating_add(DEFAULT_KNOCK_RETRY_AFTER_SECONDS) {
+                return Err(StoreError::Conflict("knock retry is too early".to_string()));
+            }
+        }
+
+        let metadata_json = record
+            .metadata
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()?;
+        let decisions_json = serde_json::to_string(&record.decisions)?;
+        let inserted = sqlx::query(
+            r#"INSERT INTO knockz
+               (id, node_id, direction, scope_key, scope_json, message, status, created_at,
+                processed_at, processed_by, decisions_json, metadata_json)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"#,
+        )
+        .bind(&id_str)
+        .bind(&record.node_id)
+        .bind(record.direction.as_str())
+        .bind(&scope_json)
+        .bind(&scope_json)
+        .bind(&record.message)
+        .bind(record.status.as_str())
+        .bind(record.created_at)
+        .bind(record.processed_at)
+        .bind(&record.processed_by)
+        .bind(decisions_json)
+        .bind(metadata_json)
+        .execute(&mut *tx)
+        .await?;
+        if inserted.rows_affected() != 1 {
+            return Err(StoreError::Conflict(
+                "knock merge did not insert a row".to_string(),
+            ));
+        }
+        sqlx::query(
+            "INSERT INTO knock_decision_journalz (knock_id, state, claim_id, claim_json) VALUES (?1, 'ready', NULL, NULL)",
+        )
+        .bind(&id_str)
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn create_knock_with_id(
@@ -793,6 +918,22 @@ mod tests {
         }
     }
 
+    fn pending_record(id: Uuid, node_id: &str, resource_id: &str, created_at: i64) -> KnockRecord {
+        KnockRecord {
+            id,
+            node_id: node_id.to_string(),
+            direction: KnockDirection::Inbound,
+            scope: resource_scope(resource_id),
+            message: "let me in".to_string(),
+            status: KnockStatus::Pending,
+            created_at,
+            processed_at: None,
+            processed_by: None,
+            decisions: Vec::new(),
+            metadata: None,
+        }
+    }
+
     #[tokio::test]
     async fn create_then_get_round_trips() {
         let store = store().await;
@@ -835,6 +976,239 @@ mod tests {
 
         let fetched = store.get_knock(created.id).await.unwrap().unwrap();
         assert_eq!(fetched.metadata, Some(metadata));
+    }
+
+    #[tokio::test]
+    async fn merge_inserts_once_and_preserves_original_record_fields() {
+        let store = store().await;
+        let mut record = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 123);
+        record.message = "original message".to_string();
+        record.metadata = Some(json!({ "display_name": "alice" }));
+
+        assert!(store.merge_knock(record.clone()).await.unwrap());
+        let mut replay = record.clone();
+        replay.message = "replacement message".to_string();
+        replay.created_at = 456;
+        replay.metadata = Some(json!({ "display_name": "changed" }));
+        assert!(!store.merge_knock(replay).await.unwrap());
+
+        assert_eq!(store.get_knock(record.id).await.unwrap(), Some(record));
+        assert_eq!(store.list_all().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn merge_rejects_reused_id_with_different_sender_or_scope() {
+        let store = store().await;
+        let original = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        assert!(store.merge_knock(original.clone()).await.unwrap());
+
+        let mut different_sender = original.clone();
+        different_sender.node_id = "node-b".to_string();
+        assert!(matches!(
+            store.merge_knock(different_sender).await,
+            Err(StoreError::Conflict(_))
+        ));
+
+        let mut different_direction = original.clone();
+        different_direction.direction = KnockDirection::Outbound;
+        assert!(matches!(
+            store.merge_knock(different_direction).await,
+            Err(StoreError::Conflict(_))
+        ));
+
+        let mut different_scope = original.clone();
+        different_scope.scope = resource_scope("canvas-2");
+        assert!(matches!(
+            store.merge_knock(different_scope).await,
+            Err(StoreError::Conflict(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn merge_deduplicates_another_pending_id_without_overwriting() {
+        let store = store().await;
+        let original = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        assert!(store.merge_knock(original.clone()).await.unwrap());
+
+        let mut competing = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 101);
+        competing.message = "competing message".to_string();
+        assert!(!store.merge_knock(competing).await.unwrap());
+        assert_eq!(store.get_knock(original.id).await.unwrap(), Some(original));
+        assert_eq!(store.list_all().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn merge_does_not_reopen_a_terminal_same_id_record() {
+        let store = store().await;
+        let original = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        assert!(store.merge_knock(original.clone()).await.unwrap());
+        let terminal = store
+            .reject_decision(
+                original.id,
+                KnockDecision {
+                    by_node_id: "admin".to_string(),
+                    outcome: KnockStatus::Denied,
+                    granted_role: None,
+                    at: 101,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert!(!store.merge_knock(original.clone()).await.unwrap());
+        assert_eq!(store.get_knock(original.id).await.unwrap(), Some(terminal));
+    }
+
+    #[tokio::test]
+    async fn merge_rejects_deleted_ids() {
+        let store = store().await;
+        let record = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        assert!(store.merge_knock(record.clone()).await.unwrap());
+        store.delete_knock(record.id).await.unwrap();
+
+        assert!(matches!(
+            store.merge_knock(record).await,
+            Err(StoreError::DeletedKnockId)
+        ));
+    }
+
+    #[tokio::test]
+    async fn merge_preserves_denied_retry_window() {
+        let store = store().await;
+        let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        let denied = store
+            .create_knock(
+                "node-a",
+                KnockDirection::Inbound,
+                resource_scope("canvas-1"),
+                "first".to_string(),
+                now,
+                None,
+            )
+            .await
+            .unwrap();
+        store
+            .reject_decision(
+                denied.id,
+                KnockDecision {
+                    by_node_id: "admin".to_string(),
+                    outcome: KnockStatus::Denied,
+                    granted_role: None,
+                    at: now,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+
+        let retry = pending_record(
+            Uuid::new_v4(),
+            "node-a",
+            "canvas-1",
+            now.saturating_add(DEFAULT_KNOCK_RETRY_AFTER_SECONDS * 2),
+        );
+        assert!(matches!(
+            store.merge_knock(retry).await,
+            Err(StoreError::Conflict(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn concurrent_same_id_merges_insert_exactly_once() {
+        let store = store().await;
+        let record = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        let (first, second) =
+            tokio::join!(store.merge_knock(record.clone()), store.merge_knock(record));
+        let outcomes = [first.unwrap(), second.unwrap()];
+        assert_eq!(outcomes.iter().filter(|inserted| **inserted).count(), 1);
+        assert_eq!(store.list_all().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_different_id_merges_share_one_pending_scope() {
+        let store = store().await;
+        let first = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        let second = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 101);
+        let (first, second) = tokio::join!(store.merge_knock(first), store.merge_knock(second));
+        let outcomes = [first.unwrap(), second.unwrap()];
+        assert_eq!(outcomes.iter().filter(|inserted| **inserted).count(), 1);
+        assert_eq!(store.list_all().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn merge_creates_ready_decision_journal_for_claiming() {
+        let store = store().await;
+        let record = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        assert!(store.merge_knock(record.clone()).await.unwrap());
+
+        let claim = store
+            .claim_decision(
+                record.id,
+                KnockDecision {
+                    by_node_id: "admin".to_string(),
+                    outcome: KnockStatus::Accepted,
+                    granted_role: None,
+                    at: 101,
+                },
+            )
+            .await
+            .unwrap();
+        assert!(claim.is_some());
+        let state: String =
+            sqlx::query_scalar("SELECT state FROM knock_decision_journalz WHERE knock_id = ?1")
+                .bind(record.id.to_string())
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(state, "not_started");
+    }
+
+    #[tokio::test]
+    async fn merge_rejects_non_pending_or_already_decided_records() {
+        let store = store().await;
+        let mut invalid = pending_record(Uuid::new_v4(), "node-a", "canvas-1", 100);
+        invalid.direction = KnockDirection::Outbound;
+        assert!(matches!(
+            store.merge_knock(invalid).await,
+            Err(StoreError::Conflict(_))
+        ));
+
+        let mut invalid = pending_record(Uuid::new_v4(), "node-a", "canvas-2", 100);
+        invalid.processed_at = Some(101);
+        assert!(matches!(
+            store.merge_knock(invalid).await,
+            Err(StoreError::Conflict(_))
+        ));
+
+        let mut invalid = pending_record(Uuid::new_v4(), "node-a", "canvas-3", 100);
+        invalid.decisions.push(KnockDecision {
+            by_node_id: "admin".to_string(),
+            outcome: KnockStatus::Accepted,
+            granted_role: None,
+            at: 101,
+        });
+        assert!(matches!(
+            store.merge_knock(invalid).await,
+            Err(StoreError::Conflict(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn merge_rejects_empty_node_id() {
+        let store = store().await;
+        let mut record = pending_record(Uuid::new_v4(), "", "canvas-1", 100);
+
+        assert!(matches!(
+            store.merge_knock(record.clone()).await,
+            Err(StoreError::Conflict(message)) if message == "knock merge record requires a node id"
+        ));
+        assert!(store.list_all().await.unwrap().is_empty());
+        record.node_id = "node-a".to_string();
+        assert!(store.merge_knock(record).await.unwrap());
     }
 
     #[tokio::test]

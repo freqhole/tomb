@@ -6,6 +6,11 @@
 //! contract, then remove `pub mod social;` from the crate root and delete this
 //! module.
 
+mod model;
 mod primitives;
 
+pub use model::{
+    FriendOutcome, FriendRequestStatus, OutboundRequest, PendingRequest, RelayedOutcome,
+    RelayedRequest,
+};
 pub use primitives::{EffectId, RecordId, RequestId, UnixMillis, MAX_UNIX_MILLIS};

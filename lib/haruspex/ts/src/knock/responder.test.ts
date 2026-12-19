@@ -31,6 +31,7 @@ function fixtureEvent(name: string) {
 
 function makeStore(): KnockStore {
   const records = new Map<string, KnockRecord>();
+  const deletedIds = new Set<string>();
   const claimIds = new Map<string, string>();
   const claimStates = new Map<string, "not_started" | "may_have_started">();
   const claimDecisions = new Map<string, KnockDecision>();
@@ -40,6 +41,7 @@ function makeStore(): KnockStore {
 
   return {
     async createKnock(input: CreateKnockInput) {
+      if (input.id && deletedIds.has(input.id)) throw new Error("deleted knock id cannot be reused");
       const duplicate = [...records.values()].some(
         (record) =>
           record.nodeId === input.nodeId &&
@@ -60,6 +62,66 @@ function makeStore(): KnockStore {
       };
       records.set(record.id, record);
       return record;
+    },
+    async mergeKnock(record) {
+      if (
+        (record.direction !== "inbound" && record.direction !== "outbound") ||
+        record.status !== "pending" ||
+        !Array.isArray(record.decisions) ||
+        record.decisions.length !== 0 ||
+        record.processedAt !== undefined ||
+        record.processedBy !== undefined ||
+        record.grantedResourceIds !== undefined
+      ) throw new Error("ineligible knock merge record");
+      if (deletedIds.has(record.id)) throw new Error("deleted knock id cannot be reused");
+
+      const scopeIdentity = (scope: KnockScope) => {
+        switch (scope.kind) {
+          case "account":
+            return JSON.stringify(["account", scope.requestedUsername ?? ""]);
+          case "browse":
+            return JSON.stringify(["browse"]);
+          case "resource":
+            return JSON.stringify(["resource", scope.resourceId, scope.requestedRole ?? ""]);
+        }
+      };
+      const existing = records.get(record.id);
+      if (existing) {
+        if (
+          existing.nodeId !== record.nodeId ||
+          existing.direction !== record.direction ||
+          scopeIdentity(existing.scope) !== scopeIdentity(record.scope)
+        ) throw new Error("knock merge id conflicts with existing identity");
+        return false;
+      }
+      if (record.direction !== "inbound") throw new Error("only inbound knocks can be merged");
+
+      const matching = [...records.values()].filter(
+        (saved) =>
+          saved.nodeId === record.nodeId &&
+          scopeIdentity(saved.scope) === scopeIdentity(record.scope),
+      );
+      if (matching.some((saved) => saved.status === "pending")) return false;
+      const latestDenial = matching
+        .filter((saved) => saved.status === "denied")
+        .sort((a, b) => (b.processedAt ?? 0) - (a.processedAt ?? 0))[0];
+      if (
+        latestDenial?.processedAt !== undefined &&
+        Date.now() - latestDenial.processedAt < 86_400_000
+      ) throw new Error("knock denial retry window has not elapsed");
+
+      records.set(record.id, {
+        id: record.id,
+        nodeId: record.nodeId,
+        direction: "inbound",
+        scope: record.scope,
+        message: record.message,
+        status: "pending",
+        createdAt: record.createdAt,
+        decisions: [],
+        ...(record.metadata !== undefined ? { metadata: record.metadata } : {}),
+      });
+      return true;
     },
     async getKnock(id) {
       return records.get(id) ?? null;
@@ -155,6 +217,7 @@ function makeStore(): KnockStore {
     },
     async deleteKnock(id) {
       records.delete(id);
+      deletedIds.add(id);
     },
   };
 }
