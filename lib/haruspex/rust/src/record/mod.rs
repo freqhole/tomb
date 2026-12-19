@@ -22,9 +22,20 @@
 //! record with `deleted_at` set.
 
 mod canonical;
+mod body;
 mod envelope;
+mod ext_registry;
 mod extra;
+mod limits;
+mod presentation;
+pub mod wire;
+#[cfg(test)]
+mod test_extension;
 
+pub use body::{Enveloped, RecordBody};
 pub use canonical::canonical_json;
 pub use envelope::{bump_rev, tombstone, Envelope};
+pub use ext_registry::{ExtRegistry, ExtRegistryError, ExtSpec};
 pub use extra::{Ext, Extra, MAX_EXTRA_BYTES, MAX_EXTRA_DEPTH};
+pub use limits::RecordLimits;
+pub use presentation::{PresentationV1, PRESENTATION_SPEC};

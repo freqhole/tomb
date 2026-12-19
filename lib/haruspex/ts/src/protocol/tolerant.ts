@@ -1,8 +1,11 @@
 import {
   WireKnockStatusSchema,
   WireRoleSchema,
+  isRequestType,
 } from "./messages.js";
 import type { CoreMessageType } from "./versions.js";
+
+export { isRequestType };
 
 export type UnsupportedReason = "unknown-type" | "version" | "authorizing-value";
 
@@ -32,10 +35,6 @@ export class UnsupportedMessageError extends Error {
     this.name = "UnsupportedMessageError";
     this.unsupported = unsupported;
   }
-}
-
-export function isRequestType(type: string): boolean {
-  return type === "hello" || type.endsWith("-request");
 }
 
 export function buildUnsupportedReply(

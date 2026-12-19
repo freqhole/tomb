@@ -8,9 +8,9 @@
 // framing is a separate, optional layer on top for callers whose
 // transport needs it.
 
-import { CoreMessageSchema, isCoreMessageType, ProfileExtSchema, type CoreMessage } from "./messages.js";
+import { getKindEntry, isCoreMessageType, ProfileExtSchema, type CoreMessage } from "./messages.js";
 import { isAppExtensionType, type AppExtensionMessage } from "./extensions.js";
-import { MAX_V, type CoreMessageType } from "./versions.js";
+import type { CoreMessageType } from "./versions.js";
 import {
   dropUnsupportedDigestEntries,
   findUnknownAuthorizingValue,
@@ -81,7 +81,14 @@ export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
   }
 
   const coreType = type as CoreMessageType;
-  const maxVersion = MAX_V[coreType];
+  const entry = getKindEntry(coreType);
+  if (!entry) {
+    return {
+      kind: "unsupported",
+      unsupported: { messageType: type, reason: "unknown-type" },
+    };
+  }
+  const maxVersion = entry.max_v;
   if (typeof obj["v"] === "number" && Number.isInteger(obj["v"]) && obj["v"] > maxVersion) {
     return {
       kind: "unsupported",
@@ -104,7 +111,7 @@ export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
     droppedEntries = dropped.dropped;
   }
 
-  const message = CoreMessageSchema.parse(obj);
+  const message = entry.decode(obj);
   return {
     kind: "message",
     message: { kind: "core", message },
@@ -115,7 +122,9 @@ export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
 /** flatten a FriendzMessage back to the plain json object the wire sends. */
 export function encodeFriendzMessageToJson(msg: FriendzMessage): Record<string, unknown> {
   if (msg.kind !== "core") return msg.payload;
-  const message = msg.message as Record<string, unknown>;
+  const entry = getKindEntry(msg.message.type);
+  if (!entry) throw new Error(`unknown core message type: ${msg.message.type}`);
+  const message = entry.encode(msg.message) as Record<string, unknown>;
   if (
     msg.message.type === "profile-response" ||
     msg.message.type === "identity-update" ||
@@ -124,7 +133,7 @@ export function encodeFriendzMessageToJson(msg: FriendzMessage): Record<string, 
     msg.message.type === "knock-request"
   ) {
     ProfileExtSchema.parse(message.ext);
-    if (message.ext === null) {
+    if (message.ext === null || message.ext === undefined) {
       const withoutExt = { ...message };
       delete withoutExt.ext;
       return withoutExt;

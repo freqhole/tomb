@@ -1,14 +1,11 @@
+import { EnvelopeSchema as GeneratedEnvelopeSchema } from "./codegen/schema.js";
 import { z } from "zod";
 
-export const EnvelopeShape = {
-  id: z.string().min(1),
-  rev: z.number().nonnegative().refine(Number.isInteger),
-  updated_at: z.number().refine(Number.isInteger),
-  deleted_at: z.number().refine(Number.isInteger).nullable().default(null),
-  v: z.number().positive().refine(Number.isInteger),
-};
-
-export const EnvelopeSchema = z.object(EnvelopeShape);
+export const EnvelopeShape = GeneratedEnvelopeSchema.shape;
+export const EnvelopeSchema = GeneratedEnvelopeSchema.transform(envelope => ({
+  ...envelope,
+  deleted_at: envelope.deleted_at ?? null,
+}));
 export type Envelope = z.output<typeof EnvelopeSchema>;
 
 export const ENVELOPE_INDEX_UPDATED_AT = "by_updated_at";

@@ -260,13 +260,13 @@ impl SocialRecord {
         let has_peer = |peer: &PeerKey| peers.iter().any(|candidate| candidate == peer);
         match self {
             Self::FriendEdge(record) => record.peer_key.as_ref().is_some_and(has_peer),
-            Self::PendingRequest(record) => has_peer(&record.from_node_id),
-            Self::OutboundRequest(record) => has_peer(&record.to_node_id),
+            Self::PendingRequest(record) => has_peer(&record.from.key),
+            Self::OutboundRequest(record) => has_peer(&record.to.key),
             Self::RelayedRequest(record) => {
-                has_peer(&record.from_node_id) || has_peer(&record.to_node_id)
+                has_peer(&record.from.key) || has_peer(&record.to.key)
             }
             Self::RelayedOutcome(record) => {
-                has_peer(&record.from_node_id) || has_peer(&record.resolver_node_id)
+                has_peer(&record.from.key) || has_peer(&record.resolver.key)
             }
             Self::RelayQueueItem(record) => has_peer(&record.sender) || has_peer(&record.target),
             Self::SocialPolicy(_) => true,
@@ -296,7 +296,8 @@ impl SocialRecord {
             Self::PendingRequest(record) => {
                 Self::validate_envelope(&record.envelope)?;
                 record
-                    .from_node_id
+                    .from
+                    .key
                     .canonical_text()
                     .map_err(|_| "invalid from peer key")?;
                 if let Some(peer) = &record.relayed_by {
@@ -316,7 +317,8 @@ impl SocialRecord {
             Self::OutboundRequest(record) => {
                 Self::validate_envelope(&record.envelope)?;
                 record
-                    .to_node_id
+                    .to
+                    .key
                     .canonical_text()
                     .map_err(|_| "invalid peer key")?;
                 UnixMillis::new(record.sent_at.get())?;
@@ -327,11 +329,13 @@ impl SocialRecord {
             Self::RelayedRequest(record) => {
                 Self::validate_envelope(&record.envelope)?;
                 record
-                    .from_node_id
+                    .from
+                    .key
                     .canonical_text()
                     .map_err(|_| "invalid peer key")?;
                 record
-                    .to_node_id
+                    .to
+                    .key
                     .canonical_text()
                     .map_err(|_| "invalid peer key")?;
                 UnixMillis::new(record.requested_at.get())?;
@@ -342,11 +346,13 @@ impl SocialRecord {
             Self::RelayedOutcome(record) => {
                 Self::validate_envelope(&record.envelope)?;
                 record
-                    .from_node_id
+                    .from
+                    .key
                     .canonical_text()
                     .map_err(|_| "invalid from peer key")?;
                 record
-                    .resolver_node_id
+                    .resolver
+                    .key
                     .canonical_text()
                     .map_err(|_| "invalid resolver peer key")?;
                 UnixMillis::new(record.resolved_at.get())?;
@@ -797,13 +803,17 @@ mod tests {
                         "updated_at": 1,
                         "deleted_at": null,
                         "v": 1,
-                        "ext": {},
-                        "extra": {},
-                        "to_node_id": format!("ed25519-v1:{}", "ab".repeat(32)),
-                        "to_username": "peer",
-                        "to_bio": "",
-                        "to_avatar_data_url": "",
-                        "to_accent_color": null,
+                        "ext": {"future": {"v": 2}},
+                        "extra": {"future": "kept"},
+                        "to": {
+                            "key": format!("ed25519-v1:{}", "ab".repeat(32)),
+                            "card": {
+                                "display_name": "peer",
+                                "bio": "",
+                                "ext": {"presentation": {"v": 1, "accent": null}}
+                            }
+                        },
+                        "future_body": {"kept": true},
                         "sent_at": 1,
                         "expires_at": null,
                         "status": "pending"
@@ -890,11 +900,14 @@ mod tests {
             "v": 1,
             "ext": {},
             "extra": {},
-            "to_node_id": peer_text(),
-            "to_username": "peer",
-            "to_bio": "",
-            "to_avatar_data_url": "",
-            "to_accent_color": null,
+            "to": {
+                "key": peer_text(),
+                "card": {
+                    "display_name": "peer",
+                    "bio": "",
+                    "ext": {"presentation": {"v": 1, "accent": null}}
+                }
+            },
             "sent_at": 1,
             "expires_at": null,
             "status": "pending"

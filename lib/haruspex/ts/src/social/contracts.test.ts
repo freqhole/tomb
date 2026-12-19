@@ -86,23 +86,22 @@ describe("portable social contracts", () => {
     {
       kind: "outbound_request",
       record: {
-        ...envelope, toNodeId: peer2, toUsername: "", toBio: "", toAvatarDataUrl: "",
-        sentAt: 1, status: "pending",
+        ...envelope, to: { key: peer2, card: { display_name: "", bio: "", ext: {} } },
+        sent_at: 1, status: "pending",
       },
     },
     {
       kind: "relayed_request",
       record: {
-        ...envelope, requestId: "request-1", fromNodeId: peer2, toNodeId: peer,
-        fromUsername: "", fromBio: "", fromAvatarDataUrl: "", requestedAt: 1, expiresAt: 100,
+        ...envelope, request_id: "request-1", from: { key: peer2 }, to: { key: peer },
+        requested_at: 1, expires_at: 100,
       },
     },
     {
       kind: "relayed_outcome",
       record: {
-        ...envelope, requestId: "request-1", fromNodeId: peer2, resolverNodeId: peer,
-        outcome: "rejected", resolverUsername: "", resolverBio: "", resolverAvatarDataUrl: "",
-        resolvedAt: 1, expiresAt: 100,
+        ...envelope, request_id: "request-1", from: { key: peer2 }, resolver: { key: peer },
+        outcome: "rejected", resolved_at: 1, expires_at: 100,
       },
     },
     {
@@ -163,7 +162,13 @@ describe("portable social contracts", () => {
           op: "upsert",
           record: {
             kind: "pending_request",
-            record: { ...pendingRequest(2), fromUsername: "replacement" },
+            record: {
+              ...pendingRequest(2),
+              from: {
+                key: peer2,
+                card: { display_name: "replacement", bio: "music", ext: {} },
+              },
+            },
           },
         },
       ],

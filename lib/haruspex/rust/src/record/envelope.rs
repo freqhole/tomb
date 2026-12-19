@@ -1,4 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize};
+use zod_gen::{zod_number, zod_object, zod_string, ZodSchema};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -67,6 +68,23 @@ impl Envelope {
 
     pub fn is_deleted(&self) -> bool {
         self.deleted_at.is_some()
+    }
+}
+
+impl ZodSchema for Envelope {
+    fn zod_schema() -> String {
+        let safe_integer = format!(
+            "{}.int().nonnegative().max(Number.MAX_SAFE_INTEGER)",
+            zod_number()
+        );
+        let version = format!("{}.int().min(1).max(0xffffffff)", zod_number());
+        zod_object(&[
+            ("id", &format!("{}.min(1)", zod_string())),
+            ("rev", &safe_integer),
+            ("updated_at", &safe_integer),
+            ("deleted_at", &format!("{}.nullable()", safe_integer)),
+            ("v", &version),
+        ])
     }
 }
 

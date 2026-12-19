@@ -1,8 +1,17 @@
+mod wire
 use Envelope
+use Enveloped
 use Ext
+use ExtRegistry
+use ExtRegistryError
+use ExtSpec
 use Extra
 use MAX_EXTRA_BYTES
 use MAX_EXTRA_DEPTH
+use PRESENTATION_SPEC
+use PresentationV1
+use RecordBody
+use RecordLimits
 use bump_rev
 use canonical_json
 use tombstone

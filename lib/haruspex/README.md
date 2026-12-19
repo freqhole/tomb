@@ -231,9 +231,12 @@ framework-free core subpaths; `solid-js` is an optional peer dep used by
 | `./solid/views` | solid-js JSX components (optional)                                           |
 | `./testing`     | fixtures + fakes for consumer test suites                                    |
 
-API schemas are generated from Rust into `ts/src/api/codegen/`; regenerate them
-from the repository root with `cd client-codegen && cargo run -q -- generate`.
-do not edit generated schemas by hand.
+API, record, and social schemas are generated from Rust into their respective
+`ts/src/*/codegen/` directories. from `lib/haruspex`, run `make schemas` to
+regenerate them or `make schemas-check` to check for drift without writing.
+from `ts/`, use `npm run generate:schemas` or `npm run check:schemas`.
+these are development commands; consumers of the published TypeScript package
+do not need Rust or Freqhole. do not edit generated schemas by hand.
 
 spume's auth form, reauthentication modal, and per-remote auth-status cache
 use shared `./solid` state and `./solid/views` presentation; spume supplies its

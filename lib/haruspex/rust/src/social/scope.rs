@@ -1,0 +1,106 @@
+//! app authorization scopes and portable grant records.
+
+use serde::{de, Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+pub(super) fn deserialize_timestamp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<i64, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    timestamp_from_value(&value).ok_or_else(|| de::Error::custom("invalid timestamp"))
+}
+
+fn deserialize_optional_timestamp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i64>, D::Error> {
+    let value = Option::<Value>::deserialize(deserializer)?;
+    value
+        .map(|value| {
+            timestamp_from_value(&value).ok_or_else(|| de::Error::custom("invalid timestamp"))
+        })
+        .transpose()
+}
+
+fn timestamp_from_value(value: &Value) -> Option<i64> {
+    let number = value.as_number()?;
+    if let Some(integer) = number.as_i64() {
+        return Some(integer);
+    }
+    let float = number.as_f64()?;
+    if float.fract() == 0.0 && float.abs() <= 9_007_199_254_740_991.0 {
+        Some(float as i64)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[non_exhaustive]
+pub enum Scope {
+    Dataset { name: String },
+    ExtNamespace { namespace: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Verb {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct Caller {
+    pub app: String,
+}
+
+impl Caller {
+    pub fn new(app: impl Into<String>) -> Self {
+        Self { app: app.into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ScopedVerb {
+    pub scope: Scope,
+    pub verb: Verb,
+}
+
+impl ScopedVerb {
+    pub fn new(scope: Scope, verb: Verb) -> Self {
+        Self { scope, verb }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct AppGrantBody {
+    pub app: String,
+    pub scopes: Vec<ScopedVerb>,
+    #[serde(deserialize_with = "deserialize_timestamp")]
+    pub granted_at: i64,
+    #[serde(deserialize_with = "deserialize_optional_timestamp")]
+    pub expires_at: Option<i64>,
+}
+
+impl AppGrantBody {
+    pub fn new(
+        app: impl Into<String>,
+        scopes: Vec<ScopedVerb>,
+        granted_at: i64,
+        expires_at: Option<i64>,
+    ) -> Self {
+        Self {
+            app: app.into(),
+            scopes,
+            granted_at,
+            expires_at,
+        }
+    }
+}

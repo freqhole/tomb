@@ -1,6 +1,9 @@
 //! validated social identifiers and millisecond timestamps.
 
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
+use zod_gen::{zod_number, zod_string, ZodSchema};
+
+use crate::identity::PeerKey;
 
 macro_rules! opaque_id {
     ($name:ident) => {
@@ -53,6 +56,30 @@ macro_rules! opaque_id {
 opaque_id!(RecordId);
 opaque_id!(RequestId);
 opaque_id!(EffectId);
+
+impl ZodSchema for RequestId {
+    fn zod_schema() -> String {
+        format!("{}.min(1)", zod_string())
+    }
+}
+
+impl ZodSchema for RecordId {
+    fn zod_schema() -> String {
+        format!("{}.min(1)", zod_string())
+    }
+}
+
+impl ZodSchema for EffectId {
+    fn zod_schema() -> String {
+        format!("{}.min(1)", zod_string())
+    }
+}
+
+impl ZodSchema for PeerKey {
+    fn zod_schema() -> String {
+        format!("{}.min(1)", zod_string())
+    }
+}
 
 /// largest integer exactly representable by JavaScript's number type.
 pub const MAX_UNIX_MILLIS: i64 = 9_007_199_254_740_991;
@@ -123,6 +150,12 @@ impl<'de> Deserialize<'de> for UnixMillis {
         }
 
         deserializer.deserialize_any(MillisVisitor)
+    }
+}
+
+impl ZodSchema for UnixMillis {
+    fn zod_schema() -> String {
+        format!("{}.int().min(0).max(Number.MAX_SAFE_INTEGER)", zod_number())
     }
 }
 

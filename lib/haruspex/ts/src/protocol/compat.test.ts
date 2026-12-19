@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { bumpRev } from "../record/envelope.js";
@@ -8,7 +9,10 @@ import { buildUnsupportedReply } from "./tolerant.js";
 
 type Case = {
   name: string;
-  category: "wire" | "friend-edge" | "friend-edge-invalid";
+  category: "wire" | "wire-snapshot" | "friend-edge" | "friend-edge-invalid";
+  source?: string;
+  sourceSha256?: string;
+  sourceBytesBase64?: string;
   input: unknown;
   edit?: { alias?: string; tombstoneAt?: number };
   expected?: unknown;
@@ -57,6 +61,26 @@ describe("compatibility corpus replay", () => {
         : { ...bumpRev(parsed, entry.edit.tombstoneAt), deleted_at: entry.edit.tombstoneAt };
       expect(edited).toEqual(entry.expected);
       expect(friendEdgeSchema().parse(JSON.parse(JSON.stringify(edited)))).toEqual(entry.expected);
+      return;
+    }
+    if (entry.category === "wire-snapshot") {
+      if (
+        !entry.source ||
+        !entry.sourceSha256 ||
+        !entry.sourceBytesBase64 ||
+        !/^[a-f0-9]{64}$/.test(entry.sourceSha256)
+      ) {
+        throw new Error("snapshot provenance is incomplete");
+      }
+      const sourceBytes = Buffer.from(entry.sourceBytesBase64, "base64");
+      expect(createHash("sha256").update(sourceBytes).digest("hex")).toBe(entry.sourceSha256);
+      expect(JSON.parse(sourceBytes.toString("utf8"))).toEqual(entry.input);
+      const outcome = decodeFriendzMessageTolerant(entry.input);
+      if (outcome.kind !== "message") throw new Error(`${entry.name}: snapshot is unsupported`);
+      const encoded = encodeFriendzMessageToJson(outcome.message);
+      const replay = decodeFriendzMessageTolerant(JSON.parse(JSON.stringify(encoded)));
+      if (replay.kind !== "message") throw new Error(`${entry.name}: replay is unsupported`);
+      expect(encodeFriendzMessageToJson(replay.message)).toEqual(encoded);
       return;
     }
     if (entry.category !== "wire" || !entry.expect) throw new Error("unknown corpus case");

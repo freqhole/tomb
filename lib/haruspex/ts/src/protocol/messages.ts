@@ -19,9 +19,16 @@
 import { z } from "zod";
 import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../record/extra.js";
 import { FeaturesSchema } from "./features.js";
-import { MAX_V, type CoreMessageType } from "./versions.js";
+import { ACL_KINDS } from "./kinds/acl.js";
+import { BLOB_KINDS } from "./kinds/blob.js";
+import { CORE_KINDS, ERROR_KIND } from "./kinds/core.js";
+import { FRIEND_KINDS } from "./kinds/friend.js";
+import { GOSSIP_KINDS } from "./kinds/gossip.js";
+import { KNOCK_KINDS } from "./kinds/knock.js";
+import { IDENTITY_KIND, PROFILE_KINDS } from "./kinds/profile.js";
+import type { KindDefinition } from "./kinds/types.js";
 
-const wireVersion = (type: CoreMessageType) => z.number().int().nonnegative().max(MAX_V[type]).default(1);
+const wireVersion = () => z.number().int().nonnegative().max(1).default(1);
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -162,12 +169,12 @@ export type GossipDigestFriendRequestOutcome = z.infer<typeof GossipDigestFriend
 
 const ProfileRequestSchema = z.object({
   type: z.literal("profile-request"),
-  v: wireVersion("profile-request"),
+  v: wireVersion(),
 });
 
 const ProfileResponseSchema = z.object({
   type: z.literal("profile-response"),
-  v: wireVersion("profile-response"),
+  v: wireVersion(),
   username: z.string(),
   bio: z.string(),
   avatarDataUrl: z.string(),
@@ -180,7 +187,7 @@ const ProfileResponseSchema = z.object({
 
 const FriendRequestSchema = z.object({
   type: z.literal("friend-request"),
-  v: wireVersion("friend-request"),
+  v: wireVersion(),
   fromNodeId: z.string(),
   fromUsername: z.string(),
   // identity info sent alongside a friend request regardless of the
@@ -197,7 +204,7 @@ const FriendRequestSchema = z.object({
 
 const FriendAcceptSchema = z.object({
   type: z.literal("friend-accept"),
-  v: wireVersion("friend-accept"),
+  v: wireVersion(),
   fromNodeId: z.string(),
   fromUsername: z.string(),
   bio: z.string().optional(),
@@ -209,19 +216,19 @@ const FriendAcceptSchema = z.object({
 
 const FriendAcceptAckSchema = z.object({
   type: z.literal("friend-accept-ack"),
-  v: wireVersion("friend-accept-ack"),
+  v: wireVersion(),
   fromNodeId: z.string(),
 });
 
 const FriendRejectSchema = z.object({
   type: z.literal("friend-reject"),
-  v: wireVersion("friend-reject"),
+  v: wireVersion(),
   fromNodeId: z.string(),
 });
 
 const HeartbeatSchema = z.object({
   type: z.literal("heartbeat"),
-  v: wireVersion("heartbeat"),
+  v: wireVersion(),
   nodeId: z.string(),
   username: z.string(),
   appPayload: z.unknown().optional(),
@@ -229,13 +236,13 @@ const HeartbeatSchema = z.object({
 
 const OfflineAnnouncementSchema = z.object({
   type: z.literal("offline-announcement"),
-  v: wireVersion("offline-announcement"),
+  v: wireVersion(),
   nodeId: z.string(),
 });
 
 const HelloSchema = z.object({
   type: z.literal("hello"),
-  v: wireVersion("hello"),
+  v: wireVersion(),
   nodeId: z.string(),
   username: z.string().optional(),
   avatarBlobId: z.string().optional(),
@@ -244,7 +251,7 @@ const HelloSchema = z.object({
 
 const HelloOkSchema = z.object({
   type: z.literal("hello-ok"),
-  v: wireVersion("hello-ok"),
+  v: wireVersion(),
   nodeId: z.string(),
   username: z.string().optional(),
   avatarBlobId: z.string().optional(),
@@ -253,7 +260,7 @@ const HelloOkSchema = z.object({
 
 const KnockRequestSchema = z.object({
   type: z.literal("knock-request"),
-  v: wireVersion("knock-request"),
+  v: wireVersion(),
   knockId: z.string(),
   nodeId: z.string(),
   username: z.string().optional(),
@@ -264,7 +271,7 @@ const KnockRequestSchema = z.object({
 
 const KnockAckSchema = z.object({
   type: z.literal("knock-ack"),
-  v: wireVersion("knock-ack"),
+  v: wireVersion(),
   knockId: z.string(),
   ackerNodeId: z.string(),
   resourceId: z.string().optional(),
@@ -272,7 +279,7 @@ const KnockAckSchema = z.object({
 
 const KnockOutcomeSchema = z.object({
   type: z.literal("knock-outcome"),
-  v: wireVersion("knock-outcome"),
+  v: wireVersion(),
   knockId: z.string().optional(),
   status: WireKnockStatusSchema,
   grantedRole: WireRoleSchema.optional(),
@@ -282,7 +289,7 @@ const KnockOutcomeSchema = z.object({
 
 const IdentityUpdateSchema = z.object({
   type: z.literal("identity-update"),
-  v: wireVersion("identity-update"),
+  v: wireVersion(),
   nodeId: z.string(),
   username: z.string().optional(),
   avatarDataUrl: z.string().optional(),
@@ -293,7 +300,7 @@ const IdentityUpdateSchema = z.object({
 
 const AclChangeSchema = z.object({
   type: z.literal("acl-change"),
-  v: wireVersion("acl-change"),
+  v: wireVersion(),
   resourceId: z.string(),
   resourceTitle: z.string().optional(),
   targetNodeId: z.string(),
@@ -304,7 +311,7 @@ const AclChangeSchema = z.object({
 
 const GossipDigestSchema = z.object({
   type: z.literal("gossip-digest"),
-  v: wireVersion("gossip-digest"),
+  v: wireVersion(),
   pendingKnocks: z.array(GossipDigestPendingKnockSchema).default([]),
   profiles: z.array(GossipDigestProfileEntrySchema).default([]),
   pendingFriendRequests: z.array(GossipDigestPendingFriendRequestSchema).optional(),
@@ -314,19 +321,19 @@ const GossipDigestSchema = z.object({
 
 const BlobSeekSchema = z.object({
   type: z.literal("blob-seek"),
-  v: wireVersion("blob-seek"),
+  v: wireVersion(),
   needed: z.array(z.string()).default([]),
 });
 
 const BlobOfferSchema = z.object({
   type: z.literal("blob-offer"),
-  v: wireVersion("blob-offer"),
+  v: wireVersion(),
   available: z.array(z.string()).default([]),
 });
 
 const ErrorMessageSchema = z.object({
   type: z.literal("error"),
-  v: wireVersion("error"),
+  v: wireVersion(),
   code: z.string(),
   message: z.string(),
 });
@@ -376,30 +383,62 @@ export type BlobSeekMessage = z.infer<typeof BlobSeekSchema>;
 export type BlobOfferMessage = z.infer<typeof BlobOfferSchema>;
 export type ErrorMessage = z.infer<typeof ErrorMessageSchema>;
 
-/** every core message's wire `type` discriminant, in enum-declaration order. */
-export const CORE_MESSAGE_TYPES = [
-  "profile-request",
-  "profile-response",
-  "friend-request",
-  "friend-accept",
-  "friend-accept-ack",
-  "friend-reject",
-  "heartbeat",
-  "offline-announcement",
-  "hello",
-  "hello-ok",
-  "knock-request",
-  "knock-ack",
-  "knock-outcome",
-  "identity-update",
-  "acl-change",
-  "gossip-digest",
-  "blob-seek",
-  "blob-offer",
-  "error",
+export type KindEntry = KindDefinition & {
+  decode: (value: unknown) => CoreMessage;
+  encode: (message: CoreMessage) => CoreMessage;
+};
+
+const KIND_DEFINITIONS = [
+  ...PROFILE_KINDS,
+  ...FRIEND_KINDS,
+  ...CORE_KINDS,
+  ...KNOCK_KINDS,
+  ...IDENTITY_KIND,
+  ...ACL_KINDS,
+  ...GOSSIP_KINDS,
+  ...BLOB_KINDS,
+  ...ERROR_KIND,
 ] as const;
 
-/** is `type` one of the core (non-namespaced) message types above? */
+export type CoreMessageType = (typeof KIND_DEFINITIONS)[number]["ty"];
+
+function kindEntry<T extends (typeof KIND_DEFINITIONS)[number]>(definition: T) {
+  return {
+    ...definition,
+    decode(value: unknown): CoreMessage {
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        !("type" in value) ||
+        value.type !== definition.ty
+      ) {
+        throw new Error(`expected ${definition.ty} message`);
+      }
+      return CoreMessageSchema.parse(value);
+    },
+    encode(message: CoreMessage): CoreMessage {
+      if (message.type !== definition.ty) {
+        throw new Error(`expected ${definition.ty} message`);
+      }
+      return CoreMessageSchema.parse(message);
+    },
+  } as const;
+}
+
+export const KINDS = KIND_DEFINITIONS.map(kindEntry);
+export const CORE_MESSAGE_TYPES = KINDS.map((kind) => kind.ty);
+export const MAX_V = Object.fromEntries(
+  KINDS.map(({ ty, max_v }) => [ty, max_v]),
+) as Record<CoreMessageType, number>;
+
+export function getKindEntry(type: string): (typeof KINDS)[number] | undefined {
+  return KINDS.find((kind) => kind.ty === type);
+}
+
 export function isCoreMessageType(type: string): boolean {
-  return (CORE_MESSAGE_TYPES as readonly string[]).includes(type);
+  return getKindEntry(type) !== undefined;
+}
+
+export function isRequestType(type: string): boolean {
+  return getKindEntry(type)?.request ?? (type === "hello" || type.endsWith("-request"));
 }

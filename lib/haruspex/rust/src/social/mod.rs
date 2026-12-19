@@ -17,6 +17,9 @@ mod policy;
 mod primitives;
 mod profile;
 mod rate;
+mod rules;
+mod scope;
+pub mod wire;
 
 pub use accept::{
     default_accept_rules, evaluate_accept_rules, AcceptAccess, AcceptAction, AcceptCondition,
@@ -41,6 +44,10 @@ pub use model::{
     FriendOutcome, FriendRequestStatus, OutboundRequest, PendingRequest, RelayedOutcome,
     RelayedRequest,
 };
+pub use model::{
+    Avatar, OutboundRequestBody, PartyRef, PendingRequestBody, ProfileCard, RelayedOutcomeBody,
+    RelayedRequestBody,
+};
 pub use policy::{
     effective_policy, AbuseLimits, AcceptConditionKind, AcceptSettings, BlockedHandling,
     BlockedMode, DigestSource, EffectiveSocialPolicy, GroupIdBounds, IndirectRequestMode,
@@ -51,7 +58,13 @@ pub use policy::{
 };
 pub use primitives::{EffectId, RecordId, RequestId, UnixMillis, MAX_UNIX_MILLIS};
 pub use profile::{
-    default_profile_policy, evaluate_profile_disclosure, ProfileAudience, ProfileAudienceFacts,
+    default_profile_policy, evaluate_profile_disclosure, validate_avatar, validate_bio,
+    validate_display_name, validate_handle, ProfileAudience, ProfileAudienceFacts,
     ProfileDisclosure, ProfileDisclosureError, ProfileDisclosureRule, ProfileField, ProfilePolicy,
+    ProfileRulesError, PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES,
+    PROFILE_DISPLAY_NAME_MAX_CHARS, PROFILE_HANDLE_MAX_CHARS, PROFILE_HANDLE_MIN_CHARS,
+    PROFILE_PRESENTATION_NAMESPACE,
 };
 pub use rate::{record_friend_request_attempt, RequestRateDecision, RequestRateError};
+pub use rules::{authorize, AuthorizationDecision, AuthorizationPolicy};
+pub use scope::{AppGrantBody, Caller, Scope, ScopedVerb, Verb};

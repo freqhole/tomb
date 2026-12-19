@@ -42,10 +42,10 @@ describe("social policy defaults", () => {
 
   it("default_disclosure", () => {
     expect(defaultSocialPolicy().profile.disclosure).toEqual([
-      { audience: "requester", fields: ["name", "avatar", "bio", "accent", "apps"] },
-      { audience: "group:*", fields: ["name", "avatar", "bio", "accent", "apps"] },
-      { audience: "friend", fields: ["name", "avatar", "bio", "accent", "apps"] },
-      { audience: "relay", fields: ["name", "avatar", "bio", "accent", "apps"] },
+      { audience: "requester", fields: ["name", "avatar", "bio", "accent", "apps", "ext:presentation"] },
+      { audience: "group:*", fields: ["name", "avatar", "bio", "accent", "apps", "ext:presentation"] },
+      { audience: "friend", fields: ["name", "avatar", "bio", "accent", "apps", "ext:presentation"] },
+      { audience: "relay", fields: ["name", "avatar", "bio", "accent", "apps", "ext:presentation"] },
       { audience: "stranger", fields: [] },
     ]);
   });
@@ -101,7 +101,7 @@ describe("social policy defaults", () => {
       "relayed_by",
       "valid_invite_code",
     ]);
-    expect(bounds.allowedProfileFields).toEqual(["name", "avatar", "bio", "accent", "apps"]);
+    expect(bounds.allowedProfileFields).toEqual(["name", "avatar", "bio", "accent", "apps", "ext:presentation"]);
     expect(bounds.allowedKnockAcceptFrom).toEqual(["friends"]);
   });
 

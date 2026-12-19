@@ -14,7 +14,18 @@ export interface ExtraDropReport {
 export interface WithExtraOptions {
   onDrop?: (report: ExtraDropReport) => void;
   maxBytes?: number;
+  maxDepth?: number;
 }
+
+export interface RecordLimits {
+  maxBytes: number;
+  maxDepth: number;
+}
+
+export const DEFAULT_RECORD_LIMITS: Readonly<RecordLimits> = Object.freeze({
+  maxBytes: EXTRA_MAX_BYTES,
+  maxDepth: EXTRA_MAX_DEPTH,
+});
 
 export interface ExtraCounter {
   onDrop: (report: ExtraDropReport) => void;
@@ -56,6 +67,7 @@ function withinBounds(
   value: unknown,
   target: "extra" | "ext",
   maxBytes: number,
+  maxDepth: number,
   options?: WithExtraOptions,
 ): boolean {
   let size: { bytes: number; depth: number };
@@ -65,7 +77,7 @@ function withinBounds(
     size = { bytes: Infinity, depth: 0 };
   }
   const reason = size.bytes > maxBytes ? "bytes" :
-    size.depth > EXTRA_MAX_DEPTH ? "depth" : undefined;
+    size.depth > maxDepth ? "depth" : undefined;
   if (!reason) return true;
   options?.onDrop?.({ target, reason, ...size });
   return false;
@@ -76,10 +88,13 @@ export function withExtra<S extends z.ZodObject>(
   options?: WithExtraOptions,
 ): z.ZodType<z.output<S>> {
   const maxBytes = options?.maxBytes === undefined ? EXTRA_MAX_BYTES : options.maxBytes;
-  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
-    throw new RangeError("maxBytes must be a nonnegative safe integer");
+  const maxDepth = options?.maxDepth === undefined ? EXTRA_MAX_DEPTH : options.maxDepth;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0 ||
+      !Number.isSafeInteger(maxDepth) || maxDepth < 0) {
+    throw new RangeError("record limits must be nonnegative safe integers");
   }
-  const rejectDrop = options?.maxBytes !== undefined && options.onDrop === undefined;
+  const rejectDrop = (options?.maxBytes !== undefined || options?.maxDepth !== undefined) &&
+    options.onDrop === undefined;
   const known = new Set([...Object.keys(schema.shape), "ext"]);
   const loose = z.looseObject({ ...schema.shape, ext: z.unknown().optional() });
   return loose.transform((value, ctx) => {
@@ -89,7 +104,7 @@ export function withExtra<S extends z.ZodObject>(
         value: value[key], enumerable: true, configurable: true,
       });
     }
-    if (!withinBounds(extras, "extra", maxBytes, options)) {
+    if (!withinBounds(extras, "extra", maxBytes, maxDepth, options)) {
       if (rejectDrop) {
         ctx.addIssue({ code: "custom", message: "extra exceeds record bounds" });
         return z.NEVER;
@@ -100,7 +115,7 @@ export function withExtra<S extends z.ZodObject>(
       ctx.addIssue({ code: "custom", path: ["ext"], message: "ext must be an object" });
       return z.NEVER;
     }
-    if (!isBag(value.ext) || !withinBounds(value.ext, "ext", maxBytes, options)) {
+    if (!isBag(value.ext) || !withinBounds(value.ext, "ext", maxBytes, maxDepth, options)) {
       if (isBag(value.ext) && rejectDrop) {
         ctx.addIssue({ code: "custom", path: ["ext"], message: "ext exceeds record bounds" });
         return z.NEVER;

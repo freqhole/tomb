@@ -108,6 +108,21 @@ export type {
   ProfileDisclosureRule,
   ProfileField,
   ProfilePolicy,
+  ProfileRulesError,
+  ProfileRulesResult,
+} from "./profile.js";
+export {
+  PROFILE_AVATAR_MAX_BYTES,
+  PROFILE_BIO_MAX_CHARS,
+  PROFILE_BIO_MAX_LINES,
+  PROFILE_DISPLAY_NAME_MAX_CHARS,
+  PROFILE_HANDLE_MAX_CHARS,
+  PROFILE_HANDLE_MIN_CHARS,
+  PROFILE_PRESENTATION_NAMESPACE,
+  validateAvatar,
+  validateBio,
+  validateDisplayName,
+  validateHandle,
 } from "./profile.js";
 export { recordFriendRequestAttempt, RequestRateError } from "./rate.js";
 export type { RequestRateDecision } from "./rate.js";
@@ -215,3 +230,15 @@ export type {
   SocialPolicy,
   TombstonePolicy,
 } from "./policy.js";
+export { authorize } from "./rules.js";
+export type {
+  AppGrantBody,
+  AuthorizationDecision,
+  AuthorizationPolicy,
+  Caller,
+  Scope,
+  ScopedVerb,
+  Verb,
+} from "./scope.js";
+export { AvatarSchema, PartyRefSchema, ProfileCardSchema } from "./model.js";
+export type { Avatar, PartyRef, ProfileCard } from "./model.js";

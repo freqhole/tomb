@@ -3,8 +3,126 @@
 
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+pub const PROFILE_DISPLAY_NAME_MAX_CHARS: usize = 64;
+pub const PROFILE_BIO_MAX_CHARS: usize = 500;
+pub const PROFILE_BIO_MAX_LINES: usize = 8;
+pub const PROFILE_AVATAR_MAX_BYTES: usize = 524_288;
+pub const PROFILE_HANDLE_MIN_CHARS: usize = 2;
+pub const PROFILE_HANDLE_MAX_CHARS: usize = 32;
+pub const PROFILE_PRESENTATION_NAMESPACE: &str = "presentation";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ProfileRulesError {
+    #[error("display name is too long")]
+    DisplayNameTooLong,
+    #[error("display name contains a control or bidi override character")]
+    DisplayNameForbiddenCharacter,
+    #[error("bio is too long")]
+    BioTooLong,
+    #[error("bio has too many lines")]
+    BioTooManyLines,
+    #[error("bio contains a control or bidi override character")]
+    BioForbiddenCharacter,
+    #[error("avatar is too large")]
+    AvatarTooLarge,
+    #[error("avatar must be a blake3 reference or data url")]
+    AvatarInvalid,
+    #[error("handle is invalid")]
+    HandleInvalid,
+}
+
+fn forbidden_text_character(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{202a}'
+                | '\u{202b}'
+                | '\u{202c}'
+                | '\u{202d}'
+                | '\u{202e}'
+                | '\u{2066}'
+                | '\u{2067}'
+                | '\u{2068}'
+                | '\u{2069}'
+        )
+}
+
+pub fn validate_display_name(value: &str) -> Result<String, ProfileRulesError> {
+    if value.chars().any(forbidden_text_character) {
+        return Err(ProfileRulesError::DisplayNameForbiddenCharacter);
+    }
+    let normalized = value.trim();
+    if normalized.chars().count() > PROFILE_DISPLAY_NAME_MAX_CHARS {
+        return Err(ProfileRulesError::DisplayNameTooLong);
+    }
+    Ok(normalized.to_owned())
+}
+
+pub fn validate_bio(value: &str) -> Result<String, ProfileRulesError> {
+    if value
+        .chars()
+        .any(|ch| forbidden_text_character(ch) && ch != '\n')
+    {
+        return Err(ProfileRulesError::BioForbiddenCharacter);
+    }
+    let normalized = value.trim();
+    if normalized.chars().count() > PROFILE_BIO_MAX_CHARS {
+        return Err(ProfileRulesError::BioTooLong);
+    }
+    if normalized.split('\n').count() > PROFILE_BIO_MAX_LINES {
+        return Err(ProfileRulesError::BioTooManyLines);
+    }
+    Ok(normalized.to_owned())
+}
+
+pub fn validate_avatar(value: &str) -> Result<(), ProfileRulesError> {
+    if value.len() > PROFILE_AVATAR_MAX_BYTES {
+        return Err(ProfileRulesError::AvatarTooLarge);
+    }
+    if let Some(hex) = value.strip_prefix("blake3:") {
+        if hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return Ok(());
+        }
+        return Err(ProfileRulesError::AvatarInvalid);
+    }
+    if let Some(rest) = value.strip_prefix("data:") {
+        let mut parts = rest.splitn(2, ',');
+        let metadata = parts.next().unwrap_or_default();
+        let payload = parts.next().ok_or(ProfileRulesError::AvatarInvalid)?;
+        if metadata.contains(';')
+            && metadata
+                .split(';')
+                .any(|part| part.eq_ignore_ascii_case("base64"))
+            && !payload.is_empty()
+        {
+            let decoded_len = payload
+                .as_bytes()
+                .iter()
+                .filter(|byte| !matches!(**byte, b' ' | b'\n' | b'\r' | b'\t'))
+                .count();
+            if decoded_len <= PROFILE_AVATAR_MAX_BYTES {
+                return Ok(());
+            }
+            return Err(ProfileRulesError::AvatarTooLarge);
+        }
+    }
+    Err(ProfileRulesError::AvatarInvalid)
+}
+
+pub fn validate_handle(value: &str) -> Result<String, ProfileRulesError> {
+    let len = value.len();
+    if !(PROFILE_HANDLE_MIN_CHARS..=PROFILE_HANDLE_MAX_CHARS).contains(&len)
+        || !value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        })
+    {
+        return Err(ProfileRulesError::HandleInvalid);
+    }
+    Ok(value.to_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum ProfileField {
     Name,
@@ -12,6 +130,38 @@ pub enum ProfileField {
     Bio,
     Accent,
     Apps,
+    Ext(String),
+}
+
+impl Serialize for ProfileField {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Name => serializer.serialize_str("name"),
+            Self::Avatar => serializer.serialize_str("avatar"),
+            Self::Bio => serializer.serialize_str("bio"),
+            Self::Accent => serializer.serialize_str("accent"),
+            Self::Apps => serializer.serialize_str("apps"),
+            Self::Ext(namespace) => serializer.serialize_str(&format!("ext:{namespace}")),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for ProfileField {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        match raw.as_str() {
+            "name" => Ok(Self::Name),
+            "avatar" => Ok(Self::Avatar),
+            "bio" => Ok(Self::Bio),
+            "accent" => Ok(Self::Accent),
+            "apps" => Ok(Self::Apps),
+            _ => raw
+                .strip_prefix("ext:")
+                .filter(|namespace| !namespace.is_empty())
+                .map(|namespace| Self::Ext(namespace.to_owned()))
+                .ok_or_else(|| de::Error::custom("unknown profile field")),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +263,7 @@ pub fn default_profile_policy() -> ProfilePolicy {
         ProfileField::Bio,
         ProfileField::Accent,
         ProfileField::Apps,
+        ProfileField::Ext(PROFILE_PRESENTATION_NAMESPACE.to_owned()),
     ];
     ProfilePolicy {
         disclosure: [
@@ -173,7 +324,7 @@ pub fn evaluate_profile_disclosure(
             let mut fields = Vec::new();
             for field in &rule.fields {
                 if allowed.contains(field) && !fields.contains(field) {
-                    fields.push(*field);
+                    fields.push(field.clone());
                 }
             }
             return Ok(ProfileDisclosure {
@@ -249,5 +400,40 @@ mod tests {
             policy
         );
         assert!(serde_json::to_value(ProfileAudience::Group("*".into())).is_err());
+    }
+
+    #[derive(Deserialize)]
+    struct ValidatorCase {
+        name: String,
+        kind: String,
+        value: String,
+        accepted: bool,
+        normalized: Option<String>,
+    }
+
+    #[test]
+    fn shared_profile_validator_cases() {
+        let cases: Vec<ValidatorCase> =
+            serde_json::from_str(include_str!("../../fixtures/profile/validators.json")).unwrap();
+        for case in cases {
+            let result = match case.kind.as_str() {
+                "display_name" => {
+                    validate_display_name(&case.value).map(|value| (true, Some(value)))
+                }
+                "bio" => validate_bio(&case.value).map(|value| (true, Some(value))),
+                "avatar" => validate_avatar(&case.value).map(|_| (true, None)),
+                "handle" => validate_handle(&case.value).map(|value| (true, Some(value))),
+                kind => panic!("unknown validator fixture kind: {kind}"),
+            };
+            assert_eq!(result.is_ok(), case.accepted, "{}", case.name);
+            if let (Ok((_, normalized)), Some(expected)) = (&result, &case.normalized) {
+                assert_eq!(
+                    normalized.as_deref(),
+                    Some(expected.as_str()),
+                    "{}",
+                    case.name
+                );
+            }
+        }
     }
 }

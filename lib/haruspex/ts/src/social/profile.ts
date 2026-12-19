@@ -1,7 +1,93 @@
 import { z } from "zod";
 
-export const ProfileFieldSchema = z.enum(["name", "avatar", "bio", "accent", "apps"]);
-export type ProfileField = z.infer<typeof ProfileFieldSchema>;
+export const PROFILE_DISPLAY_NAME_MAX_CHARS = 64;
+export const PROFILE_BIO_MAX_CHARS = 500;
+export const PROFILE_BIO_MAX_LINES = 8;
+export const PROFILE_AVATAR_MAX_BYTES = 524288;
+export const PROFILE_HANDLE_MIN_CHARS = 2;
+export const PROFILE_HANDLE_MAX_CHARS = 32;
+export const PROFILE_PRESENTATION_NAMESPACE = "presentation";
+
+export type ProfileRulesError =
+  | "display_name_too_long"
+  | "display_name_forbidden_character"
+  | "bio_too_long"
+  | "bio_too_many_lines"
+  | "bio_forbidden_character"
+  | "avatar_too_large"
+  | "avatar_invalid"
+  | "handle_invalid";
+
+export type ProfileRulesResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: ProfileRulesError };
+
+function forbiddenTextCharacter(ch: string): boolean {
+  const code = ch.codePointAt(0) ?? 0;
+  return code <= 0x1f ||
+    (code >= 0x7f && code <= 0x9f) ||
+    (code >= 0x202a && code <= 0x202e) ||
+    (code >= 0x2066 && code <= 0x2069);
+}
+
+export function validateDisplayName(value: unknown): ProfileRulesResult<string> {
+  if (typeof value !== "string") return { ok: false, error: "display_name_forbidden_character" };
+  if ([...value].some(forbiddenTextCharacter))
+    return { ok: false, error: "display_name_forbidden_character" };
+  const normalized = value.trim();
+  if (Array.from(normalized).length > PROFILE_DISPLAY_NAME_MAX_CHARS)
+    return { ok: false, error: "display_name_too_long" };
+  return { ok: true, value: normalized };
+}
+
+export function validateBio(value: unknown): ProfileRulesResult<string> {
+  if (typeof value !== "string") return { ok: false, error: "bio_forbidden_character" };
+  if ([...value].some((ch) => ch !== "\n" && forbiddenTextCharacter(ch)))
+    return { ok: false, error: "bio_forbidden_character" };
+  const normalized = value.trim();
+  if (Array.from(normalized).length > PROFILE_BIO_MAX_CHARS)
+    return { ok: false, error: "bio_too_long" };
+  if (normalized.split("\n").length > PROFILE_BIO_MAX_LINES)
+    return { ok: false, error: "bio_too_many_lines" };
+  return { ok: true, value: normalized };
+}
+
+export function validateAvatar(value: unknown): ProfileRulesResult<void> {
+  if (typeof value !== "string") return { ok: false, error: "avatar_invalid" };
+  if (new TextEncoder().encode(value).length > PROFILE_AVATAR_MAX_BYTES)
+    return { ok: false, error: "avatar_too_large" };
+  const blake3 = /^blake3:[0-9a-fA-F]{64}$/u.exec(value);
+  if (blake3) return { ok: true, value: undefined };
+  if (value.startsWith("data:")) {
+    const comma = value.indexOf(",");
+    if (comma < 0) return { ok: false, error: "avatar_invalid" };
+    const metadata = value.slice(5, comma);
+    const payload = value.slice(comma + 1);
+    if (metadata.split(";").some((part) => part.toLowerCase() === "base64") && payload.length > 0) {
+      if (payload.length <= PROFILE_AVATAR_MAX_BYTES)
+        return { ok: true, value: undefined };
+      return { ok: false, error: "avatar_too_large" };
+    }
+  }
+  return { ok: false, error: "avatar_invalid" };
+}
+
+export function validateHandle(value: unknown): ProfileRulesResult<string> {
+  if (typeof value !== "string" ||
+      value.length < PROFILE_HANDLE_MIN_CHARS ||
+      value.length > PROFILE_HANDLE_MAX_CHARS ||
+      !/^[a-z0-9._-]+$/u.test(value))
+    return { ok: false, error: "handle_invalid" };
+  return { ok: true, value };
+}
+
+export const ProfileFieldSchema = z.custom<ProfileField>((value) =>
+  typeof value === "string" &&
+  (["name", "avatar", "bio", "accent", "apps"].includes(value) ||
+    (value.startsWith("ext:") && value.length > "ext:".length))
+);
+export type ProfileField =
+  | "name" | "avatar" | "bio" | "accent" | "apps" | `ext:${string}`;
 
 export type ProfileAudience =
   | "requester" | `group:${string}` | "friend" | "relay" | "stranger" | "everyone";
@@ -52,7 +138,7 @@ export type ProfileDisclosureResult =
 
 /** explicit v1 defaults; selecting `apps` never publishes an app without opt-in. */
 export function defaultProfilePolicy(): ProfilePolicy {
-  const all: ProfileField[] = ["name", "avatar", "bio", "accent", "apps"];
+  const all: ProfileField[] = ["name", "avatar", "bio", "accent", "apps", "ext:presentation"];
   return {
     disclosure: [
       { audience: "requester", fields: [...all] },

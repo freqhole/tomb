@@ -88,6 +88,8 @@
     },
     "scripts": {
         "generate:i18n": "node scripts/generate-i18n.mjs",
+        "generate:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- generate",
+        "check:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- check",
         "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && tsc -p tsconfig.json",
         "lint": "eslint .",
         "lint:circular": "madge --circular --extensions ts,tsx src/",

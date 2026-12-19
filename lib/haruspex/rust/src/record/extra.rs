@@ -3,19 +3,46 @@ use std::collections::BTreeMap;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use zod_gen::ZodSchema;
 
-pub const MAX_EXTRA_BYTES: usize = 65_536;
-pub const MAX_EXTRA_DEPTH: usize = 8;
+use super::RecordLimits;
+
+pub const MAX_EXTRA_BYTES: usize = RecordLimits::DEFAULT.max_bytes;
+pub const MAX_EXTRA_DEPTH: usize = RecordLimits::DEFAULT.max_depth;
 
 #[derive(Debug, Clone, Default)]
 pub struct Extra {
     values: BTreeMap<String, Value>,
     dropped: bool,
+    limits: RecordLimits,
 }
 
 impl Extra {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn new_with_limits(limits: RecordLimits) -> Self {
+        Self {
+            values: BTreeMap::new(),
+            dropped: false,
+            limits,
+        }
+    }
+
+    pub fn from_value_with_limits(value: Value, limits: RecordLimits) -> Self {
+        let values = match value {
+            Value::Object(object) => object.into_iter().collect(),
+            _ => {
+                tracing::warn!(bag = "extra", "discarded non-object extension bag");
+                return Self {
+                    values: BTreeMap::new(),
+                    dropped: true,
+                    limits,
+                };
+            }
+        };
+        bounded_map(values, "extra", limits).into()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -37,11 +64,29 @@ impl Extra {
     pub fn was_dropped(&self) -> bool {
         self.dropped
     }
+
+    pub fn limits(&self) -> RecordLimits {
+        self.limits
+    }
+
+    pub(crate) fn is_valid(&self) -> bool {
+        !self.dropped && self.limits.contains(&self.values)
+    }
+
+    pub(crate) fn is_valid_with_limits(&self, limits: RecordLimits) -> bool {
+        !self.dropped && limits.contains(&self.values)
+    }
 }
 
 impl PartialEq for Extra {
     fn eq(&self, other: &Self) -> bool {
         self.values == other.values
+    }
+}
+
+impl ZodSchema for Extra {
+    fn zod_schema() -> String {
+        "z.record(z.string(), z.any())".to_owned()
     }
 }
 
@@ -59,8 +104,8 @@ impl<'de> Deserialize<'de> for Extra {
     where
         D: Deserializer<'de>,
     {
-        let values = BTreeMap::<String, Value>::deserialize(deserializer)?;
-        Ok(bounded_map(values, "extra").into())
+        let value = Value::deserialize(deserializer)?;
+        Ok(Self::from_value_with_limits(value, RecordLimits::default()))
     }
 }
 
@@ -68,11 +113,34 @@ impl<'de> Deserialize<'de> for Extra {
 pub struct Ext {
     values: BTreeMap<String, Value>,
     dropped: bool,
+    limits: RecordLimits,
 }
 
 impl Ext {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn new_with_limits(limits: RecordLimits) -> Self {
+        Self {
+            values: BTreeMap::new(),
+            dropped: false,
+            limits,
+        }
+    }
+
+    pub fn from_value_with_limits(value: Value, limits: RecordLimits) -> Self {
+        match value {
+            Value::Object(object) => bounded_map(object.into_iter().collect(), "ext", limits).into(),
+            _ => {
+                tracing::warn!(bag = "ext", "discarded non-object extension bag");
+                Self {
+                    values: BTreeMap::new(),
+                    dropped: true,
+                    limits,
+                }
+            }
+        }
     }
 
     pub fn namespaces(&self) -> impl Iterator<Item = (&String, &Value)> {
@@ -109,13 +177,27 @@ impl Ext {
     }
 
     pub(crate) fn is_valid(&self) -> bool {
-        !self.dropped && within_bounds(&self.values)
+        !self.dropped && self.limits.contains(&self.values)
+    }
+
+    pub(crate) fn is_valid_with_limits(&self, limits: RecordLimits) -> bool {
+        !self.dropped && limits.contains(&self.values)
+    }
+
+    pub fn limits(&self) -> RecordLimits {
+        self.limits
     }
 }
 
 impl PartialEq for Ext {
     fn eq(&self, other: &Self) -> bool {
         self.values == other.values
+    }
+}
+
+impl ZodSchema for Ext {
+    fn zod_schema() -> String {
+        "z.record(z.string(), z.any())".to_owned()
     }
 }
 
@@ -133,48 +215,48 @@ impl<'de> Deserialize<'de> for Ext {
     where
         D: Deserializer<'de>,
     {
-        match Value::deserialize(deserializer)? {
-            Value::Object(object) => Ok(bounded_map(object.into_iter().collect(), "ext").into()),
-            _ => {
-                tracing::warn!(bag = "ext", "discarded non-object extension bag");
-                Ok(Self {
-                    values: BTreeMap::new(),
-                    dropped: true,
-                })
-            }
-        }
+        Ok(Self::from_value_with_limits(
+            Value::deserialize(deserializer)?,
+            RecordLimits::default(),
+        ))
     }
 }
 
-fn bounded_map(values: BTreeMap<String, Value>, bag: &'static str) -> impl_bag::Bag {
-    if within_bounds(&values) {
+fn bounded_map(
+    values: BTreeMap<String, Value>,
+    bag: &'static str,
+    limits: RecordLimits,
+) -> impl_bag::Bag {
+    if within_bounds(&values, limits) {
         impl_bag::Bag {
             values,
             dropped: false,
+            limits,
         }
     } else {
         tracing::warn!(bag, "discarded over-limit record data");
         impl_bag::Bag {
             values: BTreeMap::new(),
             dropped: true,
+            limits,
         }
     }
 }
 
-fn within_bounds(values: &BTreeMap<String, Value>) -> bool {
+fn within_bounds(values: &BTreeMap<String, Value>, limits: RecordLimits) -> bool {
     let mut pending: Vec<_> = values.values().map(|value| (value, 1)).collect();
     while let Some((value, parent_depth)) = pending.pop() {
         match value {
             Value::Array(children) => {
                 let depth = parent_depth + 1;
-                if depth > MAX_EXTRA_DEPTH {
+                if depth > limits.max_depth {
                     return false;
                 }
                 pending.extend(children.iter().map(|child| (child, depth)));
             }
             Value::Object(children) => {
                 let depth = parent_depth + 1;
-                if depth > MAX_EXTRA_DEPTH {
+                if depth > limits.max_depth {
                     return false;
                 }
                 pending.extend(children.values().map(|child| (child, depth)));
@@ -182,9 +264,7 @@ fn within_bounds(values: &BTreeMap<String, Value>) -> bool {
             _ => {}
         }
     }
-    serde_json::to_vec(values)
-        .map(|bytes| bytes.len() <= MAX_EXTRA_BYTES)
-        .unwrap_or(false)
+    limits.contains(values)
 }
 
 mod impl_bag {
@@ -195,6 +275,7 @@ mod impl_bag {
     pub(super) struct Bag {
         pub values: BTreeMap<String, Value>,
         pub dropped: bool,
+        pub limits: super::RecordLimits,
     }
 }
 
@@ -203,6 +284,7 @@ impl From<impl_bag::Bag> for Extra {
         Self {
             values: bag.values,
             dropped: bag.dropped,
+            limits: bag.limits,
         }
     }
 }
@@ -212,6 +294,7 @@ impl From<impl_bag::Bag> for Ext {
         Self {
             values: bag.values,
             dropped: bag.dropped,
+            limits: bag.limits,
         }
     }
 }

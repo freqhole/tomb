@@ -1,0 +1,96 @@
+{
+  "pending": {
+    "id": "pending-2",
+    "rev": 0,
+    "updated_at": 2,
+    "deleted_at": null,
+    "v": 1,
+    "ext": {},
+    "extra": {},
+    "request_id": "request-2",
+    "from": {
+      "key": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "card": {
+        "display_name": "alice",
+        "bio": "hello",
+        "avatar": {
+          "kind": "data_url",
+          "value": "data:image/png;base64,aa"
+        },
+        "ext": {
+          "presentation": {
+            "v": 1,
+            "accent": 42
+          }
+        }
+      }
+    },
+    "received_at": 2,
+    "status": "pending",
+    "relayed_by": null,
+    "expires_at": 60002,
+    "message": null,
+    "via": null,
+    "vouched_by": null
+  },
+  "outbound": {
+    "id": "request-3",
+    "rev": 0,
+    "updated_at": 3,
+    "deleted_at": null,
+    "v": 1,
+    "ext": {},
+    "extra": {},
+    "to": {
+      "key": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "card": {
+        "display_name": "bob",
+        "bio": "",
+        "ext": {}
+      }
+    },
+    "sent_at": 3,
+    "expires_at": null,
+    "status": "pending"
+  },
+  "relayed_request": {
+    "id": "relay-2",
+    "rev": 0,
+    "updated_at": 4,
+    "deleted_at": null,
+    "v": 1,
+    "ext": {},
+    "extra": {},
+    "request_id": "request-2",
+    "from": {
+      "key": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "to": {
+      "key": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "requested_at": 4,
+    "expires_at": 5,
+    "message": null,
+    "via": null,
+    "vouched_by": null
+  },
+  "relayed_outcome": {
+    "id": "outcome-2",
+    "rev": 0,
+    "updated_at": 5,
+    "deleted_at": null,
+    "v": 1,
+    "ext": {},
+    "extra": {},
+    "request_id": "request-2",
+    "from": {
+      "key": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "resolver": {
+      "key": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "outcome": "accepted",
+    "resolved_at": 5,
+    "expires_at": 6
+  }
+}

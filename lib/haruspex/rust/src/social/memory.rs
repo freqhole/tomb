@@ -168,8 +168,9 @@ mod tests {
     use crate::identity::PeerKey;
     use crate::record::Envelope;
     use crate::social::{
-        DeltaOperation, EffectReport, FriendRequestStatus, OutboundRequest, RecordId, RequestMode,
-        SocialPolicy, SocialRecord, SocialRecordKind, UnixMillis, MAX_UNIX_MILLIS,
+        DeltaOperation, EffectReport, FriendRequestStatus, OutboundRequest, OutboundRequestBody,
+        RecordId, RequestMode, SocialPolicy, SocialRecord, SocialRecordKind, UnixMillis,
+        MAX_UNIX_MILLIS,
     };
     use serde_json::json;
 
@@ -190,16 +191,14 @@ mod tests {
     fn outbound(id: &str, peer: PeerKey, rev: u64) -> OutboundRequest {
         let mut envelope = Envelope::new(id, 10).unwrap();
         envelope.rev = rev;
-        OutboundRequest::new(
+        crate::record::Enveloped::new(
             envelope,
-            peer,
-            "peer".to_owned(),
-            String::new(),
-            String::new(),
-            None,
-            UnixMillis::new(10).unwrap(),
-            None,
-            FriendRequestStatus::Pending,
+            OutboundRequestBody::new(
+                peer,
+                UnixMillis::new(10).unwrap(),
+                None,
+                FriendRequestStatus::Pending,
+            ),
         )
         .unwrap()
     }

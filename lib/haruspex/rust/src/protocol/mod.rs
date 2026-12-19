@@ -11,8 +11,11 @@
 pub mod codec;
 pub mod features;
 pub mod gossip;
+pub(crate) mod kinds;
 pub mod messages;
+mod registry;
 pub mod service;
+mod wire;
 
 #[cfg(feature = "iroh")]
 pub mod iroh_transport;
@@ -29,6 +32,7 @@ pub use messages::{
     UnsupportedMessage, UnsupportedReason, WireKnockScope, CORE_MESSAGE_TYPES, DISCOVERY_SWEEP_MS,
     FRIENDZ_ALPN, HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, MAX_V,
 };
+pub use registry::{get_kind, DecodeKind, EncodeKind, KindEntry, KINDS};
 pub use service::{dispatch, FriendzEvent, FriendzResponse, FriendzService, LocalProfile};
 
 #[cfg(feature = "iroh")]

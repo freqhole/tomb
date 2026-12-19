@@ -186,19 +186,19 @@ function filteredSnapshot(
       ? snapshot.edges.filter((edge) => includesPeer(edge.peer_key))
       : [],
     pendingRequests: includes("pending_request")
-      ? snapshot.pendingRequests.filter((request) => includesPeer(request.fromNodeId))
+      ? snapshot.pendingRequests.filter((request) => includesPeer(request.from.key))
       : [],
     outboundRequests: includes("outbound_request")
-      ? snapshot.outboundRequests.filter((request) => includesPeer(request.toNodeId))
+      ? snapshot.outboundRequests.filter((request) => includesPeer(request.to.key))
       : [],
     relayedRequests: includes("relayed_request")
       ? snapshot.relayedRequests.filter((request) =>
-        includesPeer(request.fromNodeId) || includesPeer(request.toNodeId)
+        includesPeer(request.from.key) || includesPeer(request.to.key)
       )
       : [],
     relayedOutcomes: includes("relayed_outcome")
       ? snapshot.relayedOutcomes.filter((outcome) =>
-        includesPeer(outcome.fromNodeId) || includesPeer(outcome.resolverNodeId)
+        includesPeer(outcome.from.key) || includesPeer(outcome.resolver.key)
       )
       : [],
     rateWindows: snapshot.rateWindows.filter((window) => includesPeer(window.peer)),

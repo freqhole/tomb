@@ -3,6 +3,12 @@
 //!
 //! keypair file management does NOT live here - reliquary::identity owns
 //! the key file; haruspex only ever consumes node ids as plain strings.
+//!
+//! document admission is not available until its authority checks and
+//! atomic storage are implemented.
+//! ```compile_fail
+//! use haruspex::identity::authority::admit_identity_document;
+//! ```
 
 pub mod api_key;
 pub mod attestation;
@@ -11,6 +17,9 @@ pub mod lifecycle;
 pub mod lookup;
 pub mod sqlite;
 pub mod store;
+
+#[cfg(test)]
+mod authority_migration_tests;
 
 pub use attestation::{
     attestation_message, verify_device_attestation, AttestationError, DeviceAttestation,

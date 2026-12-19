@@ -1,15 +1,12 @@
 import {
-  defaultAcceptRules,
   MAX_ACCEPT_RULES,
   type AcceptAction,
   type AcceptCondition,
   type AcceptRule,
 } from "./accept.js";
 import {
-  defaultProfilePolicy,
   ProfileAudienceSchema,
   ProfileFieldSchema,
-  type ProfileField,
   type ProfilePolicy,
 } from "./profile.js";
 import {
@@ -17,208 +14,32 @@ import {
   EXTRA_MAX_DEPTH,
   measureJson,
 } from "../record/extra.js";
-
-export type RequestMode = "everyone" | "nobody";
-export type ShareAudience = "friends" | "groups" | "everyone" | "nobody";
-export type RelayKindRule = "pass_through" | "drop";
-export type RelayScope =
-  | "friends"
-  | { readonly groups: readonly string[] };
-export type AcceptConditionKind =
-  | KnownCondition
-  | { readonly kind: "unknown"; readonly raw: string };
-export type GroupIdBounds =
-  | { readonly mode: "any" }
-  | { readonly mode: "only"; readonly ids: readonly string[] };
-
-export interface RelayKindOverride {
-  readonly namespace: string | null;
-  readonly kind: string;
-  readonly rule: RelayKindRule;
-}
-
-export interface RelayNamespaceRule {
-  readonly defaultRule: RelayKindRule;
-  readonly overrides: Readonly<Record<string, RelayKindRule>>;
-}
-
-export interface NamespaceBounds {
-  readonly defaultRule: RelayKindRule;
-  readonly overrides: Readonly<Record<string, RelayKindRule>>;
-}
-
-export interface KindBounds {
-  readonly defaultRule: RelayKindRule;
-  readonly overrides: readonly RelayKindOverride[];
-}
-
-export interface AcceptSettings {
-  readonly rules: readonly AcceptRule[];
-  readonly digestsFrom: "friends";
-  readonly relayedRequests: "same_as_direct" | "drop";
-  readonly gossipInvites: "same_as_direct" | "drop";
-  readonly sharesFrom: ShareAudience;
-}
-
-export interface RelaySettings {
-  readonly scope: RelayScope;
-  readonly carries: readonly ProfileField[];
-  readonly ttlDays: number;
-  readonly outcomeRetentionDays: number;
-  readonly kinds: readonly RelayKindOverride[];
-  readonly namespaces: RelayNamespaceRule;
-  readonly maxItemBytes: number;
-  readonly maxBatchBytes: number;
-}
-
-export interface AbuseLimits {
-  readonly maxPendingPerPeer: 1;
-  readonly requestsPerPeerPerHour: number;
-}
-
-export interface BlockedHandling {
-  readonly mode: "drop_and_withdraw";
-}
-
-export interface TombstonePolicy {
-  readonly retainDays: number | null;
-}
-
-export interface KnockSettings {
-  readonly acceptFrom: "anyone" | "friends";
-  readonly retryAfterHours: number;
-  readonly expireAfterHours: null;
-}
-
-export interface RelayScopeBounds {
-  readonly friends: boolean;
-  readonly groups: GroupIdBounds;
-}
-
-export interface PolicyBounds {
-  readonly allowedRequestModes: readonly RequestMode[];
-  readonly allowedRelayedRequests: readonly ("same_as_direct" | "drop")[];
-  readonly allowedGossipInvites: readonly ("same_as_direct" | "drop")[];
-  readonly allowedShareAudiences: readonly ShareAudience[];
-  readonly acceptMinimumAction: AcceptAction;
-  readonly allowedAcceptConditions: readonly AcceptConditionKind[];
-  readonly allowedProfileFields: readonly ProfileField[];
-  readonly relayScope: RelayScopeBounds;
-  readonly allowedNamespaces: NamespaceBounds;
-  readonly allowedKinds: KindBounds;
-  readonly maxItemBytes: number;
-  readonly maxBatchBytes: number;
-  readonly maxTtlDays: number;
-  readonly maxOutcomeRetentionDays: number;
-  readonly maxRequestsPerPeerPerHour: number;
-  readonly minTombstoneRetainDays: number | null;
-  readonly allowedKnockAcceptFrom: readonly ("anyone" | "friends")[];
-  readonly maxKnockRetryAfterHours: number;
-}
-
-export interface SocialPolicy {
-  readonly id: string;
-  readonly rev: number;
-  readonly updated_at: number;
-  readonly deleted_at: number | null;
-  readonly v: number;
-  readonly ext: Readonly<Record<string, unknown>>;
-  readonly extra: Readonly<Record<string, unknown>>;
-  readonly requestMode: RequestMode;
-  readonly accept: AcceptSettings;
-  readonly profile: ProfilePolicy;
-  readonly relay: RelaySettings;
-  readonly limits: AbuseLimits;
-  readonly blocked: BlockedHandling;
-  readonly tombstones: TombstonePolicy;
-  readonly knock: KnockSettings;
-  readonly appBounds: PolicyBounds;
-}
-
-export type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
-  | JsonValue[]
-  | { [key: string]: JsonValue };
-
-export interface PolicyTraceEntry {
-  readonly field: string;
-  readonly userRuleIndex: number | null;
-  readonly appBound: string;
-  readonly effectiveValue: JsonValue;
-}
-
-export type PolicyTrace = PolicyTraceEntry[];
-
-export interface EffectiveSocialPolicy {
-  readonly requestMode: RequestMode;
-  readonly accept: AcceptSettings;
-  readonly profile: ProfilePolicy;
-  readonly relay: RelaySettings;
-  readonly limits: AbuseLimits;
-  readonly blocked: BlockedHandling;
-  readonly tombstones: TombstonePolicy;
-  readonly knock: KnockSettings;
-  readonly trace: PolicyTrace;
-}
-
-export type PolicyValidationError =
-  | { readonly code: "invalid_field"; readonly field: string; readonly message: string }
-  | {
-    readonly code: "unknown_authorization_condition";
-    readonly field: string;
-    readonly condition: string;
-  }
-  | { readonly code: "unsupported_version"; readonly version: number };
-
-export type PolicyResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: PolicyValidationError };
-
-const knownConditions = [
-  "is_friend",
-  "has_outbound_request",
-  "friend_status_is",
-  "vouched_by",
-  "known_identity",
-  "has_access_elsewhere",
-  "relayed_by",
-  "valid_invite_code",
-] as const;
-type KnownCondition = typeof knownConditions[number];
+import type {
+  EffectiveSocialPolicy, GroupIdBounds, JsonValue, KnownCondition, PolicyBounds,
+  PolicyResult, PolicyTrace, PolicyValidationError, RelayKindOverride, RelayKindRule,
+  RelayScope, SocialPolicy,
+} from "./policy/types.js";
+import { knownConditions } from "./policy/types.js";
+import { isJsonValue, isRecord } from "./policy/json.js";
+import { cloneBounds, clonePolicy } from "./policy/clone.js";
+import { addTrace } from "./policy/trace.js";
+import {
+  disclosureFields, normalizeBounds, normalizePolicy, policyTopLevelFields,
+} from "./policy/defaults.js";
+export { defaultPolicyBounds, defaultSocialPolicy } from "./policy/defaults.js";
+export type {
+  AbuseLimits, AcceptConditionKind, AcceptSettings, BlockedHandling, EffectiveSocialPolicy,
+  GroupIdBounds, JsonValue, KindBounds, KnockSettings, NamespaceBounds, PolicyBounds,
+  PolicyResult, PolicyTrace, PolicyTraceEntry, PolicyValidationError, RelayKindOverride,
+  RelayKindRule, RelayNamespaceRule, RelayScope, RelayScopeBounds, RelaySettings, RequestMode,
+  ShareAudience, SocialPolicy, TombstonePolicy,
+} from "./policy/types.js";
 
 const requestModes = ["everyone", "nobody"] as const;
 const shareAudiences = ["friends", "groups", "everyone", "nobody"] as const;
 const relayRules = ["pass_through", "drop"] as const;
 const actions = ["accept", "pending", "reject", "ignore"] as const;
-const disclosureFields: readonly ProfileField[] = ["name", "avatar", "bio", "accent", "apps"];
 const MAX_U32 = 0xffff_ffff;
-const policyTopLevelFields = new Set([
-  "id",
-  "rev",
-  "updated_at",
-  "deleted_at",
-  "v",
-  "ext",
-  "extra",
-  "requestMode",
-  "accept",
-  "profile",
-  "relay",
-  "limits",
-  "blocked",
-  "tombstones",
-  "knock",
-  "appBounds",
-]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
 
 function isNonnegativeSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -230,214 +51,6 @@ function isPositiveSafeInteger(value: unknown): value is number {
 
 function isOneOf<T extends string>(value: unknown, values: readonly T[]): value is T {
   return typeof value === "string" && values.includes(value as T);
-}
-
-function isJsonValue(value: unknown, seen = new Set<object>(), depth = 0): value is JsonValue {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return true;
-  if (typeof value === "number") return Number.isFinite(value);
-  if (typeof value !== "object") return false;
-  if (depth > EXTRA_MAX_DEPTH) return false;
-  if (seen.has(value)) return false;
-  seen.add(value);
-  let valid: boolean;
-  if (Array.isArray(value)) {
-    valid = Array.from(value).every((item) => isJsonValue(item, seen, depth + 1));
-  } else if (isRecord(value)) {
-    valid = Object.values(value).every((item) => isJsonValue(item, seen, depth + 1));
-  } else {
-    valid = false;
-  }
-  seen.delete(value);
-  return valid;
-}
-
-function cloneJson<T extends JsonValue>(value: T): T {
-  if (value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map((item) => cloneJson(item)) as T;
-  return cloneJsonObject(value) as T;
-}
-
-function cloneJsonObject(value: Record<string, unknown>): Record<string, JsonValue> {
-  const result: Record<string, JsonValue> = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (!isJsonValue(item)) throw new TypeError("value is not valid JSON");
-    Object.defineProperty(result, key, {
-      value: cloneJson(item),
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-  }
-  return result;
-}
-
-function cloneUnknownBag(value: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> {
-  if (!isRecord(value) || !isJsonValue(value)) {
-    throw new TypeError("validated policy extension data became invalid");
-  }
-  return cloneJsonObject(value);
-}
-
-function defaultsForMissingBounds(): PolicyBounds {
-  return {
-    allowedRequestModes: ["nobody"],
-    allowedRelayedRequests: ["drop"],
-    allowedGossipInvites: ["drop"],
-    allowedShareAudiences: ["nobody"],
-    acceptMinimumAction: "ignore",
-    allowedAcceptConditions: [],
-    allowedProfileFields: [],
-    relayScope: { friends: false, groups: { mode: "only", ids: [] } },
-    allowedNamespaces: { defaultRule: "drop", overrides: {} },
-    allowedKinds: { defaultRule: "drop", overrides: [] },
-    maxItemBytes: 0,
-    maxBatchBytes: 0,
-    maxTtlDays: 0,
-    maxOutcomeRetentionDays: 0,
-    maxRequestsPerPeerPerHour: 0,
-    minTombstoneRetainDays: null,
-    allowedKnockAcceptFrom: ["friends"],
-    maxKnockRetryAfterHours: 0,
-  };
-}
-
-/** returns the deterministic v1 application bounds used by the shared default policy. */
-export function defaultPolicyBounds(): PolicyBounds {
-  return {
-    allowedRequestModes: ["everyone", "nobody"],
-    allowedRelayedRequests: ["same_as_direct", "drop"],
-    allowedGossipInvites: ["same_as_direct", "drop"],
-    allowedShareAudiences: ["friends", "groups", "nobody"],
-    acceptMinimumAction: "accept",
-    allowedAcceptConditions: [...knownConditions],
-    allowedProfileFields: [...disclosureFields],
-    relayScope: { friends: true, groups: { mode: "any" } },
-    allowedNamespaces: { defaultRule: "drop", overrides: {} },
-    allowedKinds: {
-      defaultRule: "drop",
-      overrides: [
-        { namespace: null, kind: "friend-request", rule: "pass_through" },
-        { namespace: null, kind: "friend-outcome", rule: "pass_through" },
-      ],
-    },
-    maxItemBytes: 65_536,
-    maxBatchBytes: 262_144,
-    maxTtlDays: 60,
-    maxOutcomeRetentionDays: 60,
-    maxRequestsPerPeerPerHour: 5,
-    minTombstoneRetainDays: null,
-    allowedKnockAcceptFrom: ["friends"],
-    maxKnockRetryAfterHours: 720,
-  };
-}
-
-/** returns the deterministic, closed-vocabulary v1 policy. */
-export function defaultSocialPolicy(): SocialPolicy {
-  return {
-    id: "social-policy",
-    rev: 1,
-    updated_at: 0,
-    deleted_at: null,
-    v: 1,
-    ext: {},
-    extra: {},
-    requestMode: "everyone",
-    accept: {
-      rules: defaultAcceptRules(),
-      digestsFrom: "friends",
-      relayedRequests: "same_as_direct",
-      gossipInvites: "same_as_direct",
-      sharesFrom: "friends",
-    },
-    profile: defaultProfilePolicy(),
-    relay: {
-      scope: "friends",
-      carries: [...disclosureFields],
-      ttlDays: 60,
-      outcomeRetentionDays: 60,
-      kinds: [
-        { namespace: null, kind: "friend-request", rule: "pass_through" },
-        { namespace: null, kind: "friend-outcome", rule: "pass_through" },
-      ],
-      namespaces: { defaultRule: "pass_through", overrides: {} },
-      maxItemBytes: 65_536,
-      maxBatchBytes: 262_144,
-    },
-    limits: { maxPendingPerPeer: 1, requestsPerPeerPerHour: 5 },
-    blocked: { mode: "drop_and_withdraw" },
-    tombstones: { retainDays: null },
-    knock: { acceptFrom: "anyone", retryAfterHours: 24, expireAfterHours: null },
-    appBounds: defaultPolicyBounds(),
-  };
-}
-
-function defaultWhenMissing<T>(value: unknown, fallback: T): unknown {
-  return value === undefined ? fallback : value;
-}
-
-function normalizePolicy(value: unknown): unknown {
-  if (!isRecord(value)) return value;
-  const defaults = defaultSocialPolicy();
-  const knownFields: Record<string, unknown> = {};
-  const unknownFields: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value)) {
-    Object.defineProperty(
-      policyTopLevelFields.has(key) ? knownFields : unknownFields,
-      key,
-      { value: item, enumerable: true, configurable: true, writable: true },
-    );
-  }
-  const accept = defaultWhenMissing(value.accept, defaults.accept);
-  const profile = defaultWhenMissing(value.profile, defaults.profile);
-  const relay = defaultWhenMissing(value.relay, defaults.relay);
-  const limits = defaultWhenMissing(value.limits, defaults.limits);
-  const blocked = defaultWhenMissing(value.blocked, defaults.blocked);
-  const tombstones = defaultWhenMissing(value.tombstones, defaults.tombstones);
-  const knock = defaultWhenMissing(value.knock, defaults.knock);
-  const appBounds = defaultWhenMissing(value.appBounds, defaults.appBounds);
-
-  const fill = (part: unknown, fallback: object) =>
-    isRecord(part) ? { ...fallback, ...part } : part;
-  return {
-    ...defaults,
-    ...knownFields,
-    ...unknownFields,
-    ext: defaultWhenMissing(value.ext, defaults.ext),
-    extra: defaultWhenMissing(value.extra, defaults.extra),
-    accept: fill(accept, defaults.accept),
-    profile: fill(profile, defaults.profile),
-    relay: fill(relay, defaults.relay),
-    limits: fill(limits, defaults.limits),
-    blocked: fill(blocked, defaults.blocked),
-    tombstones: fill(tombstones, defaults.tombstones),
-    knock: fill(knock, defaults.knock),
-    appBounds,
-  };
-}
-
-function normalizeBounds(value: unknown): unknown {
-  const defaults = defaultsForMissingBounds();
-  if (!isRecord(value)) return value === undefined ? defaults : value;
-  const fill = (part: unknown, fallback: object) =>
-    part === undefined ? fallback : isRecord(part) ? { ...fallback, ...part } : part;
-  const relayScope = value.relayScope === undefined
-    ? defaults.relayScope
-    : isRecord(value.relayScope)
-      ? {
-        ...defaults.relayScope,
-        ...value.relayScope,
-        groups: value.relayScope.groups === undefined
-          ? defaults.relayScope.groups
-          : value.relayScope.groups,
-      }
-      : value.relayScope;
-  return {
-    ...defaults,
-    ...value,
-    relayScope,
-    allowedNamespaces: fill(value.allowedNamespaces, defaults.allowedNamespaces),
-    allowedKinds: fill(value.allowedKinds, defaults.allowedKinds),
-  };
 }
 
 function invalid(field: string, message: string): PolicyValidationError {
@@ -836,91 +449,6 @@ export function validateSocialPolicy(policy: unknown): PolicyResult<void> {
 
 function normalizedPolicy(value: unknown): SocialPolicy {
   return normalizePolicy(value) as SocialPolicy;
-}
-
-function clonePolicy(policy: SocialPolicy): SocialPolicy {
-  return {
-    ...policy,
-    ext: cloneUnknownBag(policy.ext),
-    extra: cloneUnknownBag(policy.extra),
-    accept: {
-      ...policy.accept,
-      rules: policy.accept.rules.map((rule) => ({
-        when: { ...rule.when },
-        then: rule.then,
-      })),
-    },
-    profile: {
-      disclosure: policy.profile.disclosure.map((rule) => ({
-        audience: rule.audience,
-        fields: [...rule.fields],
-      })),
-    },
-    relay: {
-      ...policy.relay,
-      scope: policy.relay.scope === "friends"
-        ? "friends"
-        : { groups: [...policy.relay.scope.groups] },
-      carries: [...policy.relay.carries],
-      kinds: policy.relay.kinds.map((item) => ({ ...item })),
-      namespaces: {
-        defaultRule: policy.relay.namespaces.defaultRule,
-        overrides: { ...policy.relay.namespaces.overrides },
-      },
-    },
-    limits: { ...policy.limits },
-    blocked: { ...policy.blocked },
-    tombstones: { ...policy.tombstones },
-    knock: { ...policy.knock },
-    appBounds: policy.appBounds,
-  };
-}
-
-function cloneBounds(bounds: PolicyBounds): PolicyBounds {
-  return {
-    ...bounds,
-    allowedRequestModes: [...bounds.allowedRequestModes],
-    allowedRelayedRequests: [...bounds.allowedRelayedRequests],
-    allowedGossipInvites: [...bounds.allowedGossipInvites],
-    allowedShareAudiences: [...bounds.allowedShareAudiences],
-    allowedAcceptConditions: [...bounds.allowedAcceptConditions],
-    allowedProfileFields: [...bounds.allowedProfileFields],
-    relayScope: {
-      friends: bounds.relayScope.friends,
-      groups: bounds.relayScope.groups.mode === "any"
-        ? { mode: "any" }
-        : { mode: "only", ids: [...bounds.relayScope.groups.ids] },
-    },
-    allowedNamespaces: {
-      defaultRule: bounds.allowedNamespaces.defaultRule,
-      overrides: { ...bounds.allowedNamespaces.overrides },
-    },
-    allowedKinds: {
-      defaultRule: bounds.allowedKinds.defaultRule,
-      overrides: bounds.allowedKinds.overrides.map((item) => ({ ...item })),
-    },
-    allowedKnockAcceptFrom: [...bounds.allowedKnockAcceptFrom],
-  };
-}
-
-function addTrace(
-  trace: PolicyTrace,
-  field: string,
-  userRuleIndex: number | null,
-  appBound: string,
-  effectiveValue: JsonValue,
-): void {
-  if (trace.some((entry) =>
-    entry.field === field &&
-    entry.userRuleIndex === userRuleIndex &&
-    entry.appBound === appBound
-  )) return;
-  trace.push({
-    field,
-    userRuleIndex,
-    appBound,
-    effectiveValue: cloneJson(effectiveValue),
-  });
 }
 
 const actionRank: Readonly<Record<AcceptAction, number>> = {
