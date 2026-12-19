@@ -1,15 +1,13 @@
 //! sqlite-backed `KnockStore`.
 //!
-//! implements the single-responder, last-decision-wins semantics the
-//! automerge design spike's `PlainKnockStore` demonstrated and recommended
-//! promoting to production (`docs/automerge-spike.md` section 2): each
-//! `record_decision` call overwrites the record's resolved status with
-//! whatever decision just arrived, while still appending every decision to
-//! an audit log. the spike's first-decision-wins `AutomergeStyleKnockStore`
-//! variant stays spike-only.
+//! implements first-wins decisions. a responder claims a pending knock
+//! before running an accept effect; only the matching claim can finalize
+//! or release the record.
 
 use async_trait::async_trait;
 use sqlx::SqlitePool;
+use std::collections::HashMap;
+use tokio::sync::Mutex;
 use uuid::Uuid;
 
 use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};
@@ -17,6 +15,7 @@ use crate::error::StoreError;
 
 pub struct SqliteKnockStore {
     pub(super) pool: SqlitePool,
+    claims: Mutex<HashMap<Uuid, KnockDecision>>,
 }
 
 /// append a decision to a knock's audit log and resolve its status, on an
@@ -27,25 +26,30 @@ pub(super) async fn record_decision_on(
     decision: &KnockDecision,
 ) -> Result<(), StoreError> {
     let id_str = knock_id.to_string();
-    let existing: Option<String> =
-        sqlx::query_scalar(r#"SELECT decisions_json FROM knockz WHERE id = ?1"#)
-            .bind(&id_str)
-            .fetch_optional(&mut *connection)
-            .await?;
+    let existing: Option<(String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+        r#"SELECT decisions_json, status, processed_at, processed_by
+           FROM knockz WHERE id = ?1"#,
+    )
+    .bind(&id_str)
+    .fetch_optional(&mut *connection)
+    .await?;
     let existing = existing.ok_or(StoreError::NotFound)?;
+    let (existing, status, processed_at, processed_by) = existing;
+    if status != KnockStatus::Pending.as_str() || processed_at.is_some() || processed_by.is_some() {
+        return Err(StoreError::Conflict(
+            "knock already processed or claimed".to_string(),
+        ));
+    }
 
     let mut decisions: Vec<KnockDecision> = serde_json::from_str(&existing)?;
     decisions.push(decision.clone());
     let decisions_json = serde_json::to_string(&decisions)?;
-    // single-responder assumption: whichever decision arrives becomes the
-    // record's resolved status - there is no concurrent-writer case to
-    // reconcile here (each knock typically has one admin deciding, not
-    // multiple simultaneous responders).
-    sqlx::query(
+    let result = sqlx::query(
         r#"
         UPDATE knockz
         SET status = ?1, processed_at = ?2, processed_by = ?3, decisions_json = ?4
-        WHERE id = ?5
+        WHERE id = ?5 AND status = 'pending'
+          AND processed_at IS NULL AND processed_by IS NULL
         "#,
     )
     .bind(decision.outcome.as_str())
@@ -55,6 +59,11 @@ pub(super) async fn record_decision_on(
     .bind(&id_str)
     .execute(connection)
     .await?;
+    if result.rows_affected() == 0 {
+        return Err(StoreError::Conflict(
+            "knock already processed or claimed".to_string(),
+        ));
+    }
     Ok(())
 }
 
@@ -78,7 +87,10 @@ pub(super) async fn get_knock_on(
 
 impl SqliteKnockStore {
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            claims: Mutex::new(HashMap::new()),
+        }
     }
 }
 
@@ -136,17 +148,79 @@ impl KnockStore for SqliteKnockStore {
         created_at: i64,
         metadata: Option<serde_json::Value>,
     ) -> Result<KnockRecord, StoreError> {
-        let id = Uuid::new_v4();
+        self.create_knock_with_id(
+            Uuid::new_v4(),
+            node_id,
+            direction,
+            scope,
+            message,
+            created_at,
+            86_400,
+            metadata,
+        )
+        .await
+    }
+
+    async fn create_knock_with_id(
+        &self,
+        id: Uuid,
+        node_id: &str,
+        direction: KnockDirection,
+        scope: KnockScope,
+        message: String,
+        created_at: i64,
+        retry_after_seconds: i64,
+        metadata: Option<serde_json::Value>,
+    ) -> Result<KnockRecord, StoreError> {
         let id_str = id.to_string();
+        if let Some(existing) = self.get_knock(id).await? {
+            if existing.node_id == node_id
+                && existing.direction == direction
+                && existing.scope == scope
+            {
+                return Ok(existing);
+            }
+            return Err(StoreError::Conflict(
+                "knock id is already used for a different request".to_string(),
+            ));
+        }
+
         let direction_str = direction.as_str();
-        // canonical json rendering of the scope enum, used only as the dedup
-        // key - serde_json serializes a given enum variant + field values
-        // deterministically, so identical scopes always produce identical keys.
         let scope_key = serde_json::to_string(&scope)?;
         let scope_json = scope_key.clone();
         let status = KnockStatus::Pending.as_str();
         let decisions_json = "[]";
         let metadata_json = metadata.map(|m| serde_json::to_string(&m)).transpose()?;
+
+        let pending: Option<String> = sqlx::query_scalar(
+            r#"SELECT id FROM knockz
+               WHERE node_id = ?1 AND scope_key = ?2 AND status = 'pending'
+               LIMIT 1"#,
+        )
+        .bind(node_id)
+        .bind(&scope_key)
+        .fetch_optional(&self.pool)
+        .await?;
+        if pending.is_some() {
+            return Err(StoreError::Conflict(
+                "an active knock already exists for node + this scope".to_string(),
+            ));
+        }
+
+        let latest_denial: Option<i64> = sqlx::query_scalar(
+            r#"SELECT processed_at FROM knockz
+               WHERE node_id = ?1 AND scope_key = ?2 AND status = 'denied'
+               ORDER BY processed_at DESC LIMIT 1"#,
+        )
+        .bind(node_id)
+        .bind(&scope_key)
+        .fetch_optional(&self.pool)
+        .await?;
+        if let Some(processed_at) = latest_denial {
+            if created_at < processed_at.saturating_add(retry_after_seconds) {
+                return Err(StoreError::Conflict("knock retry is too early".to_string()));
+            }
+        }
 
         let result = sqlx::query(
             r#"
@@ -221,6 +295,158 @@ impl KnockStore for SqliteKnockStore {
         tx.commit().await?;
 
         self.get_knock(knock_id).await?.ok_or(StoreError::NotFound)
+    }
+
+    async fn claim_decision(
+        &self,
+        knock_id: Uuid,
+        decision: KnockDecision,
+    ) -> Result<bool, StoreError> {
+        let id = knock_id.to_string();
+        let mut tx = self.pool.begin().await?;
+        let row: Option<(String, Option<i64>, Option<String>)> = sqlx::query_as(
+            r#"SELECT status, processed_at, processed_by
+               FROM knockz WHERE id = ?1"#,
+        )
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((status, processed_at, processed_by)) = row else {
+            return Ok(false);
+        };
+        if status != KnockStatus::Pending.as_str()
+            || processed_at.is_some()
+            || processed_by.is_some()
+        {
+            return Ok(false);
+        }
+
+        let result = sqlx::query(
+            r#"UPDATE knockz
+               SET processed_at = ?1, processed_by = ?2
+               WHERE id = ?3 AND status = 'pending'
+                 AND processed_at IS NULL AND processed_by IS NULL"#,
+        )
+        .bind(decision.at)
+        .bind(&decision.by_node_id)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        tx.commit().await?;
+        self.claims.lock().await.insert(knock_id, decision);
+        Ok(true)
+    }
+
+    async fn complete_decision(
+        &self,
+        knock_id: Uuid,
+        claim: &KnockDecision,
+        granted_role: Option<String>,
+    ) -> Result<KnockRecord, StoreError> {
+        {
+            let claims = self.claims.lock().await;
+            if claims.get(&knock_id) != Some(claim) {
+                return Err(StoreError::Conflict(
+                    "decision claim does not match the outstanding claim".to_string(),
+                ));
+            }
+        }
+
+        let id = knock_id.to_string();
+        let mut tx = self.pool.begin().await?;
+        let existing: Option<(String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+            r#"SELECT decisions_json, status, processed_at, processed_by
+               FROM knockz WHERE id = ?1"#,
+        )
+        .bind(&id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((existing, status, processed_at, processed_by)) = existing else {
+            return Err(StoreError::NotFound);
+        };
+        if status != KnockStatus::Pending.as_str()
+            || processed_at != Some(claim.at)
+            || processed_by.as_deref() != Some(claim.by_node_id.as_str())
+        {
+            return Err(StoreError::Conflict(
+                "decision claim is no longer outstanding".to_string(),
+            ));
+        }
+
+        let mut decisions: Vec<KnockDecision> = serde_json::from_str(&existing)?;
+        let final_decision = KnockDecision {
+            by_node_id: claim.by_node_id.clone(),
+            outcome: claim.outcome,
+            granted_role,
+            at: claim.at,
+        };
+        decisions.push(final_decision);
+        let decisions_json = serde_json::to_string(&decisions)?;
+        let result = sqlx::query(
+            r#"UPDATE knockz
+               SET status = ?1, processed_at = ?2, processed_by = ?3,
+                   decisions_json = ?4
+               WHERE id = ?5 AND status = 'pending'
+                 AND processed_at = ?2 AND processed_by = ?3"#,
+        )
+        .bind(claim.outcome.as_str())
+        .bind(claim.at)
+        .bind(&claim.by_node_id)
+        .bind(&decisions_json)
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Err(StoreError::Conflict(
+                "decision claim is no longer outstanding".to_string(),
+            ));
+        }
+        tx.commit().await?;
+        self.claims.lock().await.remove(&knock_id);
+        self.get_knock(knock_id).await?.ok_or(StoreError::NotFound)
+    }
+
+    async fn release_decision(
+        &self,
+        knock_id: Uuid,
+        claim: &KnockDecision,
+    ) -> Result<(), StoreError> {
+        {
+            let claims = self.claims.lock().await;
+            if claims.get(&knock_id) != Some(claim) {
+                return Err(StoreError::Conflict(
+                    "decision claim does not match the outstanding claim".to_string(),
+                ));
+            }
+        }
+
+        let id = knock_id.to_string();
+        let mut tx = self.pool.begin().await?;
+        let result = sqlx::query(
+            r#"UPDATE knockz
+               SET processed_at = NULL, processed_by = NULL
+               WHERE id = ?1 AND status = 'pending'
+                 AND processed_at = ?2 AND processed_by = ?3"#,
+        )
+        .bind(&id)
+        .bind(claim.at)
+        .bind(&claim.by_node_id)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Err(StoreError::Conflict(
+                "decision claim is no longer outstanding".to_string(),
+            ));
+        }
+        tx.commit().await?;
+        self.claims.lock().await.remove(&knock_id);
+        Ok(())
     }
 
     async fn list_all(&self) -> Result<Vec<KnockRecord>, StoreError> {
@@ -395,7 +621,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dedup_allows_a_new_knock_once_the_prior_one_is_resolved() {
+    async fn denied_retry_requires_the_wait() {
         let store = store().await;
         let first = store
             .create_knock(
@@ -432,7 +658,18 @@ mod tests {
                 None,
             )
             .await
-            .unwrap();
+            .unwrap_err();
+        let err = store
+            .create_knock(
+                "node-a",
+                KnockDirection::Inbound,
+                resource_scope("canvas-1"),
+                "eligible attempt".to_string(),
+                86501,
+                None,
+            )
+            .await;
+        assert!(err.is_ok());
     }
 
     #[tokio::test]
@@ -478,12 +715,8 @@ mod tests {
         assert_eq!(listed[0].id, pending.id);
     }
 
-    /// mirrors the automerge spike's own demonstration: feeding the same
-    /// sequence of decisions (accept, then deny) yields the LAST decision as
-    /// the resolved status - haruspex's production semantics, per the
-    /// spike's recommendation.
     #[tokio::test]
-    async fn record_decision_is_last_decision_wins() {
+    async fn record_decision_is_first_decision_wins() {
         let store = store().await;
         let knock = store
             .create_knock(
@@ -512,7 +745,7 @@ mod tests {
         assert_eq!(after_first.status, KnockStatus::Accepted);
         assert_eq!(after_first.decisions.len(), 1);
 
-        let after_second = store
+        let late = store
             .record_decision(
                 knock.id,
                 KnockDecision {
@@ -523,14 +756,14 @@ mod tests {
                 },
             )
             .await
-            .unwrap();
+            .unwrap_err();
+        assert!(matches!(late, StoreError::Conflict(_)));
 
-        // the second (most recent) decision wins - opposite of the spike's
-        // AutomergeStyleKnockStore, which would keep the first.
-        assert_eq!(after_second.status, KnockStatus::Denied);
-        assert_eq!(after_second.decisions.len(), 2);
-        assert_eq!(after_second.processed_by.as_deref(), Some("admin-2"));
-        assert_eq!(after_second.processed_at, Some(102));
+        let unchanged = store.get_knock(knock.id).await.unwrap().unwrap();
+        assert_eq!(unchanged.status, KnockStatus::Accepted);
+        assert_eq!(unchanged.decisions.len(), 1);
+        assert_eq!(unchanged.processed_by.as_deref(), Some("admin-1"));
+        assert_eq!(unchanged.processed_at, Some(101));
     }
 
     #[tokio::test]
@@ -549,5 +782,161 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, StoreError::NotFound));
+    }
+
+    #[tokio::test]
+    async fn stable_id_retry_returns_the_existing_record() {
+        let store = store().await;
+        let id = Uuid::parse_str("00000000-0000-4000-8000-000000000001").unwrap();
+        let first = store
+            .create_knock_with_id(
+                id,
+                "node-a",
+                KnockDirection::Inbound,
+                resource_scope("canvas-1"),
+                "first".to_string(),
+                100,
+                86_400,
+                None,
+            )
+            .await
+            .unwrap();
+        let retry = store
+            .create_knock_with_id(
+                id,
+                "node-a",
+                KnockDirection::Inbound,
+                resource_scope("canvas-1"),
+                "retry".to_string(),
+                101,
+                86_400,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(retry.id, first.id);
+        assert_eq!(store.list_all().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_claim_has_one_winner_and_failed_claim_leaves_pending() {
+        let store = store().await;
+        let record = store
+            .create_knock(
+                "node-a",
+                KnockDirection::Inbound,
+                resource_scope("canvas-1"),
+                "let me in".to_string(),
+                100,
+                None,
+            )
+            .await
+            .unwrap();
+        let first = KnockDecision {
+            by_node_id: "admin-1".to_string(),
+            outcome: KnockStatus::Accepted,
+            granted_role: None,
+            at: 101,
+        };
+        let second = KnockDecision {
+            by_node_id: "admin-2".to_string(),
+            outcome: KnockStatus::Denied,
+            granted_role: None,
+            at: 102,
+        };
+        assert!(store
+            .claim_decision(record.id, first.clone())
+            .await
+            .unwrap());
+        assert!(!store.claim_decision(record.id, second).await.unwrap());
+        store.release_decision(record.id, &first).await.unwrap();
+        let released = store.get_knock(record.id).await.unwrap().unwrap();
+        assert_eq!(released.status, KnockStatus::Pending);
+        assert!(released.decisions.is_empty());
+        assert_eq!(released.processed_at, None);
+        assert_eq!(released.processed_by, None);
+    }
+
+    #[tokio::test]
+    async fn different_id_cannot_join_a_pending_scope_and_pending_never_expires() {
+        let store = store().await;
+        let pending = store
+            .create_knock(
+                "node-a",
+                KnockDirection::Inbound,
+                resource_scope("canvas-1"),
+                "first".to_string(),
+                100,
+                None,
+            )
+            .await
+            .unwrap();
+        let conflict = store
+            .create_knock_with_id(
+                Uuid::new_v4(),
+                "node-a",
+                KnockDirection::Inbound,
+                resource_scope("canvas-1"),
+                "different id".to_string(),
+                i64::MAX,
+                86_400,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(conflict, StoreError::Conflict(_)));
+        assert_eq!(
+            store.get_knock(pending.id).await.unwrap().unwrap().status,
+            KnockStatus::Pending
+        );
+    }
+
+    #[tokio::test]
+    async fn complete_claim_audits_the_actual_role() {
+        let store = store().await;
+        let record = store
+            .create_knock(
+                "node-a",
+                KnockDirection::Inbound,
+                resource_scope("canvas-1"),
+                "let me in".to_string(),
+                100,
+                None,
+            )
+            .await
+            .unwrap();
+        let claim = KnockDecision {
+            by_node_id: "admin-1".to_string(),
+            outcome: KnockStatus::Accepted,
+            granted_role: None,
+            at: 101,
+        };
+        assert!(store
+            .claim_decision(record.id, claim.clone())
+            .await
+            .unwrap());
+        let completed = store
+            .complete_decision(record.id, &claim, Some("admin".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(completed.status, KnockStatus::Accepted);
+        assert_eq!(completed.decisions.len(), 1);
+        assert_eq!(
+            completed.decisions[0].granted_role.as_deref(),
+            Some("admin")
+        );
+        assert_eq!(completed.decisions[0].by_node_id, "admin-1");
+    }
+
+    #[tokio::test]
+    async fn lifecycle_fixture_covers_stable_retry_and_wait() {
+        let path = format!(
+            "{}/fixtures/knock/k1-lifecycle.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let fixture = std::fs::read_to_string(path).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&fixture).unwrap();
+        assert_eq!(json["retry_after_seconds"], 86_400);
+        assert_eq!(json["events"].as_array().unwrap().len(), 9);
     }
 }

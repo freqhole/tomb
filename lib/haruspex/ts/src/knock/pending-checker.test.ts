@@ -25,22 +25,41 @@ describe("checkPendingKnocks", () => {
   it("fires onAccepted for newly-accepted knocks and leaves others alone", async () => {
     const store = makeStore();
     const sendTransport: KnockTransport = {
-      sendKnock: vi.fn().mockResolvedValue({ status: "pending" }),
+      sendKnock: vi.fn(async (_nodeId, request) => ({
+        knockId: request.knockId,
+        ackerNodeId: "responder",
+      })),
       checkKnockStatus: vi.fn(),
     };
-    await sendKnock(store, sendTransport, ACCEPTED_PEER, { scope: browseScope });
-    await sendKnock(store, sendTransport, DENIED_PEER, { scope: browseScope });
-    await sendKnock(store, sendTransport, STILL_PENDING_PEER, { scope: browseScope });
-    await sendKnock(store, sendTransport, UNREACHABLE_PEER, { scope: browseScope });
+    await sendKnock(store, sendTransport, ACCEPTED_PEER, {
+      knockId: "accepted-knock",
+      scope: browseScope,
+    });
+    await sendKnock(store, sendTransport, DENIED_PEER, {
+      knockId: "denied-knock",
+      scope: browseScope,
+    });
+    await sendKnock(store, sendTransport, STILL_PENDING_PEER, {
+      knockId: "pending-knock",
+      scope: browseScope,
+    });
+    await sendKnock(store, sendTransport, UNREACHABLE_PEER, {
+      knockId: "unreachable-knock",
+      scope: browseScope,
+    });
 
     const checkTransport: KnockTransport = {
       sendKnock: vi.fn(),
-      checkKnockStatus: vi.fn().mockImplementation((nodeId: string) => {
+      checkKnockStatus: vi.fn().mockImplementation((nodeId: string, request) => {
         if (nodeId === ACCEPTED_PEER) {
-          return Promise.resolve({ status: "accepted", grantedResourceIds: ["doc-1"] });
+          return Promise.resolve({ knockId: request.knockId, status: "accepted" });
         }
-        if (nodeId === DENIED_PEER) return Promise.resolve({ status: "denied" });
-        if (nodeId === STILL_PENDING_PEER) return Promise.resolve({ status: "pending" });
+        if (nodeId === DENIED_PEER) {
+          return Promise.resolve({ knockId: request.knockId, status: "denied" });
+        }
+        if (nodeId === STILL_PENDING_PEER) {
+          return Promise.resolve({ knockId: request.knockId, status: "pending" });
+        }
         return Promise.reject(new Error("peer unreachable"));
       }),
     };
@@ -95,14 +114,23 @@ describe("checkPendingKnocks", () => {
   it("works without an onDenied callback", async () => {
     const store = makeStore();
     const sendTransport: KnockTransport = {
-      sendKnock: vi.fn().mockResolvedValue({ status: "pending" }),
+      sendKnock: vi.fn(async (_nodeId, request) => ({
+        knockId: request.knockId,
+        ackerNodeId: "responder",
+      })),
       checkKnockStatus: vi.fn(),
     };
-    await sendKnock(store, sendTransport, DENIED_PEER, { scope: browseScope });
+    await sendKnock(store, sendTransport, DENIED_PEER, {
+      knockId: "denied-knock",
+      scope: browseScope,
+    });
 
     const transport: KnockTransport = {
       sendKnock: vi.fn(),
-      checkKnockStatus: vi.fn().mockResolvedValue({ status: "denied" }),
+      checkKnockStatus: vi.fn(async (_nodeId, request) => ({
+        knockId: request.knockId,
+        status: "denied" as const,
+      })),
     };
     const onAccepted = vi.fn();
 

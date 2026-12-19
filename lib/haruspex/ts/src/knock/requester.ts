@@ -1,11 +1,13 @@
 // requester-side operations: sending a knock and re-checking its status.
 
 import type {
+  KnockDeliveryAck,
   KnockRecord,
   KnockRequest,
   KnockStatusReply,
   KnockStore,
   KnockTransport,
+  SendKnockResult,
 } from "./types.js";
 
 export interface CheckKnockStatusOptions {
@@ -21,30 +23,33 @@ export interface CheckKnockStatusOptions {
 /**
  * send a fresh knock: creates the outbound record (enforcing the dedup
  * rule - throws KnockConflictError if one is already pending for this node
- * id + scope) and calls the transport once. if the transport call itself
- * fails (peer offline, network error), the record is left pending for a
- * later checkKnockStatus retry rather than surfacing the network error to
- * the caller - only the initial dedup conflict is worth failing loudly on.
+ * id + scope) and calls the transport once. the result keeps its delivery
+ * acknowledgement separate from any later accepted/denied status. if the
+ * transport call fails, the record remains pending for a later status check.
  */
 export async function sendKnock(
   store: KnockStore,
   transport: KnockTransport,
   nodeId: string,
   request: KnockRequest,
-): Promise<KnockRecord> {
+): Promise<SendKnockResult> {
   const record = await store.createKnock({
+    id: request.knockId,
     nodeId,
     direction: "outbound",
     scope: request.scope,
     message: request.message,
+    metadata:
+      request.requesterName !== undefined ? { requesterName: request.requesterName } : undefined,
   });
 
+  let deliveryAck: KnockDeliveryAck | null = null;
   try {
-    const reply = await transport.sendKnock(nodeId, request);
-    return await applyStatusReply(store, record, reply);
+    deliveryAck = await transport.sendKnock(nodeId, request);
   } catch {
-    return record;
+    // a missing delivery acknowledgement leaves the request pending for polling
   }
+  return { record, deliveryAck };
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -75,8 +80,12 @@ export async function checkKnockStatus(
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const reply = await transport.checkKnockStatus(record.nodeId, {
+        knockId: record.id,
         scope: record.scope,
         message: record.message,
+        ...(typeof record.metadata?.requesterName === "string"
+          ? { requesterName: record.metadata.requesterName }
+          : {}),
       });
       return await applyStatusReply(store, record, reply);
     } catch (err) {
@@ -99,14 +108,17 @@ async function applyStatusReply(
   record: KnockRecord,
   reply: KnockStatusReply,
 ): Promise<KnockRecord> {
+  if (reply.knockId !== record.id) {
+    throw new Error(`status reply for knock ${reply.knockId} does not match ${record.id}`);
+  }
   if (reply.status === "pending") return record;
   return store.recordDecision(
     record.id,
     {
       byNodeId: record.nodeId,
       outcome: reply.status,
+      grantedRole: reply.grantedRole,
       at: Date.now(),
     },
-    { grantedResourceIds: reply.grantedResourceIds },
   );
 }

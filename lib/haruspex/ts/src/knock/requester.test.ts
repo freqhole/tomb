@@ -1,17 +1,149 @@
-import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
 
 import { checkKnockStatus, sendKnock } from "./requester.js";
-import { createIdbKnockStore } from "./store.js";
-import type { KnockScope, KnockStatusReply, KnockStore, KnockTransport } from "./types.js";
+import type {
+  CreateKnockInput,
+  KnockRecord,
+  KnockScope,
+  KnockStatusReply,
+  KnockStore,
+  KnockTransport,
+} from "./types.js";
 
-beforeEach(() => {
-  globalThis.indexedDB = new IDBFactory();
-  globalThis.IDBKeyRange = IDBKeyRange;
-});
+const lifecycle = JSON.parse(
+  readFileSync(new URL("../../../rust/fixtures/knock/k1-lifecycle.json", import.meta.url), "utf8"),
+) as { events: Array<{ name: string; knock_id: string; result: string }> };
+
+function fixtureEvent(name: string) {
+  const event = lifecycle.events.find((item) => item.name === name);
+  if (!event) throw new Error(`missing lifecycle fixture event: ${name}`);
+  return event;
+}
 
 function makeStore(): KnockStore {
-  return createIdbKnockStore({ databaseName: "app-db", storeName: "knocks" });
+  const records = new Map<string, KnockRecord>();
+  const claimIds = new Map<string, string>();
+  const claimStates = new Map<string, "not_started" | "may_have_started">();
+  const quarantined = new Set<string>();
+  let nextId = 0;
+
+  return {
+    async createKnock(input: CreateKnockInput) {
+      const duplicate = [...records.values()].some(
+        (record) =>
+          record.nodeId === input.nodeId &&
+          record.status === "pending" &&
+          JSON.stringify(record.scope) === JSON.stringify(input.scope),
+      );
+      if (duplicate) throw new Error("pending knock already exists");
+      const record: KnockRecord = {
+        id: input.id ?? `generated-${++nextId}`,
+        nodeId: input.nodeId,
+        direction: input.direction,
+        scope: input.scope,
+        message: input.message ?? "",
+        status: "pending",
+        createdAt: input.createdAt ?? 1,
+        decisions: [],
+        ...(input.metadata ? { metadata: input.metadata } : {}),
+      };
+      records.set(record.id, record);
+      return record;
+    },
+    async getKnock(id) {
+      return records.get(id) ?? null;
+    },
+    async listPending() {
+      return [...records.values()].filter((record) => record.status === "pending");
+    },
+    async listAll() {
+      return [...records.values()];
+    },
+    async findByNodeId(nodeId) {
+      return [...records.values()].find((record) => record.nodeId === nodeId) ?? null;
+    },
+    async recordDecision(id, decision, patch) {
+      const record = records.get(id);
+      if (!record) throw new Error(`knock ${id} not found`);
+      const updated: KnockRecord = {
+        ...record,
+        status: decision.outcome,
+        processedAt: decision.at,
+        processedBy: decision.byNodeId,
+        decisions: [...record.decisions, decision],
+        ...(patch?.grantedResourceIds
+          ? { grantedResourceIds: patch.grantedResourceIds }
+          : {}),
+      };
+      records.set(id, updated);
+      return updated;
+    },
+    async claimDecision(id, decision) {
+      const record = records.get(id);
+      if (
+        !record ||
+        record.direction !== "inbound" ||
+        record.status !== "pending" ||
+        quarantined.has(id) ||
+        claimIds.has(id) ||
+        decision.outcome !== "accepted" ||
+        decision.grantedRole !== undefined
+      ) return null;
+      const claimId = `claim-${id}`;
+      claimIds.set(id, claimId);
+      claimStates.set(id, "not_started");
+      return claimId;
+    },
+    async markMayHaveStarted(id, claimId) {
+      if (claimIds.get(id) !== claimId || claimStates.get(id) !== "not_started") return false;
+      claimStates.set(id, "may_have_started");
+      return true;
+    },
+    async completeDecision(id, claimId, result) {
+      const record = records.get(id);
+      if (!record || claimIds.get(id) !== claimId || claimStates.get(id) !== "may_have_started") {
+        throw new Error("claim not found");
+      }
+      const decision = {
+        byNodeId: "responder",
+        outcome: "accepted" as const,
+        ...(result.grantedRole !== undefined ? { grantedRole: result.grantedRole } : {}),
+        at: 1,
+      };
+      const updated: KnockRecord = {
+        ...record,
+        status: decision.outcome,
+        processedAt: decision.at,
+        processedBy: decision.byNodeId,
+        decisions: [...record.decisions, decision],
+        grantedResourceIds: result.grantedResourceIds,
+      };
+      records.set(id, updated);
+      return updated;
+    },
+    async denyDecision(id, decision) {
+      const record = records.get(id);
+      if (!record || record.direction !== "inbound" || record.status !== "pending" || claimIds.has(id)) {
+        throw new Error("cannot deny");
+      }
+      const updated = {
+        ...record,
+        status: "denied" as const,
+        processedAt: decision.at,
+        processedBy: decision.byNodeId,
+        decisions: [...record.decisions, decision],
+      };
+      records.set(id, updated);
+      return updated;
+    },
+    async listQuarantinedKnocks() {
+      return [...records.values()].filter((record) => quarantined.has(record.id));
+    },
+    async deleteKnock(id) {
+      records.delete(id);
+    },
+  };
 }
 
 const NODE_ID = "ab".repeat(32);
@@ -19,117 +151,118 @@ const browseScope: KnockScope = { kind: "browse" };
 
 function makeTransport(overrides: Partial<KnockTransport> = {}): KnockTransport {
   return {
-    sendKnock: vi.fn().mockResolvedValue({ status: "pending" } satisfies KnockStatusReply),
-    checkKnockStatus: vi.fn().mockResolvedValue({ status: "pending" } satisfies KnockStatusReply),
+    sendKnock: vi.fn(async (_nodeId: string, request) => ({
+      knockId: request.knockId,
+      ackerNodeId: "responder-node",
+    })),
+    checkKnockStatus: vi.fn(
+      async (_nodeId: string, request): Promise<KnockStatusReply> => ({
+        knockId: request.knockId,
+        status: "pending",
+      }),
+    ),
     ...overrides,
   };
 }
 
 describe("sendKnock", () => {
-  it("creates an outbound record and applies the transport's reply", async () => {
+  it("uses the fixture id in storage and transport and keeps acknowledgement separate", async () => {
+    const event = fixtureEvent("stable id retry");
+    expect(event.result).toBe("same_record");
+    const request = {
+      knockId: event.knock_id,
+      scope: browseScope,
+      message: "hi",
+    };
     const store = makeStore();
+    const ack = { knockId: request.knockId, ackerNodeId: "responder-node" };
     const transport = makeTransport({
-      sendKnock: vi.fn().mockResolvedValue({ status: "accepted", grantedResourceIds: ["doc-1"] }),
+      sendKnock: vi.fn().mockResolvedValue(ack),
     });
 
-    const record = await sendKnock(store, transport, NODE_ID, {
-      scope: browseScope,
-      message: "hi",
-    });
+    const result = await sendKnock(store, transport, NODE_ID, request);
 
-    expect(record.direction).toBe("outbound");
-    expect(record.status).toBe("accepted");
-    expect(record.grantedResourceIds).toEqual(["doc-1"]);
-    expect(transport.sendKnock).toHaveBeenCalledWith(NODE_ID, {
-      scope: browseScope,
-      message: "hi",
-    });
+    expect(result.record.id).toBe(event.knock_id);
+    expect((await store.getKnock(event.knock_id))?.id).toBe(event.knock_id);
+    expect(result.record.status).toBe("pending");
+    expect(result.deliveryAck).toEqual(ack);
+    expect(transport.sendKnock).toHaveBeenCalledWith(NODE_ID, request);
   });
 
-  it("leaves the record pending when the transport reply is still pending", async () => {
-    const store = makeStore();
-    const transport = makeTransport();
-
-    const record = await sendKnock(store, transport, NODE_ID, { scope: browseScope });
-    expect(record.status).toBe("pending");
-    expect(record.decisions).toEqual([]);
-  });
-
-  it("leaves the record pending when the transport call throws", async () => {
+  it("leaves a pending record and returns a null acknowledgement on delivery failure", async () => {
+    const event = fixtureEvent("pending never expires");
+    expect(event.result).toBe("still_pending");
     const store = makeStore();
     const transport = makeTransport({
       sendKnock: vi.fn().mockRejectedValue(new Error("peer unreachable")),
     });
 
-    const record = await sendKnock(store, transport, NODE_ID, { scope: browseScope });
-    expect(record.status).toBe("pending");
+    const result = await sendKnock(store, transport, NODE_ID, {
+      knockId: event.knock_id,
+      scope: browseScope,
+    });
+
+    expect(result.record.status).toBe("pending");
+    expect(result.deliveryAck).toBeNull();
+    expect(result.record.decisions).toEqual([]);
   });
 
-  it("propagates the dedup conflict when a pending knock already exists", async () => {
+  it("propagates the conflict when a pending knock already exists", async () => {
     const store = makeStore();
     const transport = makeTransport();
-    await sendKnock(store, transport, NODE_ID, { scope: browseScope });
+    const first = await sendKnock(store, transport, NODE_ID, {
+      knockId: "first",
+      scope: browseScope,
+    });
 
-    await expect(sendKnock(store, transport, NODE_ID, { scope: browseScope })).rejects.toThrow();
+    await expect(
+      sendKnock(store, transport, NODE_ID, { knockId: "second", scope: browseScope }),
+    ).rejects.toThrow();
+    expect(first.record.status).toBe("pending");
   });
 });
 
 describe("checkKnockStatus", () => {
-  it("resolves the record when the transport reports a decision", async () => {
+  it("applies a generic decline without exposing a reason", async () => {
+    const event = fixtureEvent("decline privacy");
+    expect(event.result).toBe("declined_with_no_public_reason");
     const store = makeStore();
     const transport = makeTransport();
-    const record = await sendKnock(store, transport, NODE_ID, { scope: browseScope });
+    await sendKnock(store, transport, NODE_ID, {
+      knockId: event.knock_id,
+      scope: browseScope,
+    });
+    transport.checkKnockStatus = vi.fn().mockResolvedValue({
+      knockId: event.knock_id,
+      status: "denied",
+    });
 
-    transport.checkKnockStatus = vi.fn().mockResolvedValue({ status: "denied" });
-    const updated = await checkKnockStatus(store, transport, record.id);
+    const updated = await checkKnockStatus(store, transport, event.knock_id);
 
     expect(updated.status).toBe("denied");
     expect(updated.decisions).toHaveLength(1);
+    expect(updated.decisions[0].grantedRole).toBeUndefined();
+    expect(transport.checkKnockStatus).toHaveBeenCalledWith(
+      NODE_ID,
+      expect.objectContaining({ knockId: event.knock_id }),
+    );
+  });
+
+  it("does not record a pending status reply", async () => {
+    const store = makeStore();
+    const transport = makeTransport();
+    const result = await sendKnock(store, transport, NODE_ID, {
+      knockId: "still-pending",
+      scope: browseScope,
+    });
+
+    const updated = await checkKnockStatus(store, transport, result.record.id);
+
+    expect(updated.status).toBe("pending");
+    expect(updated.decisions).toEqual([]);
   });
 
   it("throws for an unknown knock id", async () => {
-    const store = makeStore();
-    const transport = makeTransport();
-    await expect(checkKnockStatus(store, transport, "nope")).rejects.toThrow();
-  });
-
-  it("retries with backoff and succeeds before exhausting retries", async () => {
-    const store = makeStore();
-    const transport = makeTransport();
-    const record = await sendKnock(store, transport, NODE_ID, { scope: browseScope });
-
-    let calls = 0;
-    transport.checkKnockStatus = vi.fn().mockImplementation(() => {
-      calls += 1;
-      if (calls < 3) return Promise.reject(new Error("unreachable"));
-      return Promise.resolve({ status: "accepted" });
-    });
-    const sleep = vi.fn().mockResolvedValue(undefined);
-
-    const updated = await checkKnockStatus(store, transport, record.id, {
-      retries: 3,
-      backoffMs: 10,
-      sleep,
-    });
-
-    expect(updated.status).toBe("accepted");
-    expect(calls).toBe(3);
-    expect(sleep).toHaveBeenCalledTimes(2);
-    expect(sleep).toHaveBeenNthCalledWith(1, 10);
-    expect(sleep).toHaveBeenNthCalledWith(2, 20);
-  });
-
-  it("throws the last error once retries are exhausted", async () => {
-    const store = makeStore();
-    const transport = makeTransport();
-    const record = await sendKnock(store, transport, NODE_ID, { scope: browseScope });
-
-    transport.checkKnockStatus = vi.fn().mockRejectedValue(new Error("still unreachable"));
-    const sleep = vi.fn().mockResolvedValue(undefined);
-
-    await expect(
-      checkKnockStatus(store, transport, record.id, { retries: 2, backoffMs: 5, sleep }),
-    ).rejects.toThrow("still unreachable");
-    expect(transport.checkKnockStatus).toHaveBeenCalledTimes(3);
+    await expect(checkKnockStatus(makeStore(), makeTransport(), "nope")).rejects.toThrow();
   });
 });

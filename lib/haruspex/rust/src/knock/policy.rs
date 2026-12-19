@@ -79,9 +79,19 @@ impl<'a> GrantOnAcceptPolicy<'a> {
     /// resolves `node_id` to its identity, creating a fresh anonymous
     /// identity (no username) and linking the device if this is the first
     /// time the node id has been seen.
-    async fn resolve_or_create_identity(&self, node_id: &str, now: i64) -> Option<Uuid> {
-        if let Ok(Some(device)) = self.identities.resolve_device(node_id).await {
-            return Some(device.identity_id);
+    async fn resolve_or_create_identity(
+        &self,
+        node_id: &str,
+        now: i64,
+    ) -> Result<Uuid, PolicyError> {
+        match self.identities.resolve_device(node_id).await {
+            Ok(Some(device)) => return Ok(device.identity_id),
+            Ok(None) => {}
+            Err(error) => {
+                return Err(PolicyError::new(format!(
+                    "failed to resolve device: {error}"
+                )));
+            }
         }
 
         let identity = Identity {
@@ -91,7 +101,11 @@ impl<'a> GrantOnAcceptPolicy<'a> {
             metadata: None,
             deleted_at: None,
         };
-        let created = self.identities.upsert_identity(identity).await.ok()?;
+        let created = self
+            .identities
+            .upsert_identity(identity)
+            .await
+            .map_err(|error| PolicyError::new(format!("failed to create identity: {error}")))?;
         self.identities
             .add_device(DeviceNode {
                 identity_id: created.id,
@@ -102,8 +116,8 @@ impl<'a> GrantOnAcceptPolicy<'a> {
                 deleted_at: None,
             })
             .await
-            .ok()?;
-        Some(created.id)
+            .map_err(|error| PolicyError::new(format!("failed to link device: {error}")))?;
+        Ok(created.id)
     }
 }
 
@@ -168,8 +182,7 @@ impl<'a> KnockPolicy for GrantOnAcceptPolicy<'a> {
             } => {
                 let identity_id = self
                     .resolve_or_create_identity(&knock.node_id, knock.created_at)
-                    .await
-                    .ok_or_else(|| PolicyError::new("failed to resolve or create identity"))?;
+                    .await?;
                 let role = requested_role.unwrap_or(self.default_role);
 
                 self.grants
@@ -369,6 +382,91 @@ mod tests {
                 identity_id: existing.id
             }
         );
+    }
+
+    #[tokio::test]
+    async fn resource_scope_surfaces_device_lookup_failure_without_writes() {
+        let pool = test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let grants = SqliteGrantStore::new(pool.clone());
+        sqlx::query("DROP TABLE device_nodez")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let policy = GrantOnAcceptPolicy {
+            identities: &identities,
+            grants: &grants,
+            default_role: Role::Viewer,
+            granted_by: "admin-node".to_string(),
+        };
+        let record = knock(
+            "node-lookup-failure",
+            KnockScope::Resource {
+                resource_id: "canvas-lookup-failure".to_string(),
+                requested_role: None,
+            },
+        );
+
+        let error = policy.on_accept(&record).await.unwrap_err();
+
+        assert!(error.message.starts_with("failed to resolve device:"));
+        assert!(error.message.contains("no such table"));
+        let identity_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identityz")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(identity_count, 0);
+        let doc_grants = grants
+            .grants_on(Resource::doc("canvas-lookup-failure"))
+            .await
+            .unwrap();
+        assert!(doc_grants.is_empty());
+    }
+
+    #[tokio::test]
+    async fn resource_scope_surfaces_device_link_failure_after_identity_creation() {
+        let pool = test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let grants = SqliteGrantStore::new(pool.clone());
+        sqlx::query(
+            "CREATE TRIGGER fail_device_link BEFORE INSERT ON device_nodez
+             BEGIN
+                 SELECT RAISE(ABORT, 'forced device-link failure');
+             END",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let policy = GrantOnAcceptPolicy {
+            identities: &identities,
+            grants: &grants,
+            default_role: Role::Viewer,
+            granted_by: "admin-node".to_string(),
+        };
+        let record = knock(
+            "node-link-failure",
+            KnockScope::Resource {
+                resource_id: "canvas-link-failure".to_string(),
+                requested_role: None,
+            },
+        );
+
+        let error = policy.on_accept(&record).await.unwrap_err();
+
+        assert!(error.message.starts_with("failed to link device:"));
+        assert!(error.message.contains("forced device-link failure"));
+        let identity_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM identityz")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(identity_count, 1);
+        let doc_grants = grants
+            .grants_on(Resource::doc("canvas-link-failure"))
+            .await
+            .unwrap();
+        assert!(doc_grants.is_empty());
     }
 
     #[tokio::test]

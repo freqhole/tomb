@@ -31,7 +31,7 @@ use iroh::{Endpoint, RelayMode};
 
 use haruspex::acl::GrantStore;
 use haruspex::acl::Role;
-use haruspex::knock::policy::{GrantOnAcceptPolicy, KnockPolicy};
+use haruspex::knock::policy::GrantOnAcceptPolicy;
 use haruspex::knock::sqlite::SqliteKnockStore;
 use haruspex::knock::{KnockDecision, KnockDirection, KnockScope, KnockStatus, KnockStore};
 use haruspex::protocol::codec;
@@ -153,32 +153,40 @@ impl iroh::protocol::ProtocolHandler for KnockResponder {
             default_role: Role::Viewer,
             granted_by: self.local_node_id.clone(),
         };
-        let outcome = policy.on_accept(&local_knock).await.unwrap_or_else(|e| {
-            panic!("GrantOnAcceptPolicy denied the knock: {e}");
-        });
+        let accepted = haruspex::knock::decision::accept(
+            self.knocks.as_ref(),
+            local_knock.id,
+            &policy,
+            &self.local_node_id,
+        )
+        .await
+        .map_err(iroh::protocol::AcceptError::from_err)?;
+        let decision = accepted.decisions.last().ok_or_else(|| {
+            iroh::protocol::AcceptError::from_err(std::io::Error::other(
+                "accepted knock has no stored decision",
+            ))
+        })?;
+        let granted_role = decision
+            .granted_role
+            .as_deref()
+            .map(|role| {
+                Role::parse(role).ok_or_else(|| {
+                    iroh::protocol::AcceptError::from_err(std::io::Error::other(format!(
+                        "invalid stored knock role: {role}"
+                    )))
+                })
+            })
+            .transpose()?;
         println!(
             "responder's GrantOnAcceptPolicy decided: {:?} (role: {:?})",
-            outcome.status, outcome.granted_role
+            accepted.status, granted_role
         );
-
-        self.knocks
-            .record_decision(
-                local_knock.id,
-                KnockDecision {
-                    by_node_id: self.local_node_id.clone(),
-                    outcome: outcome.status,
-                    granted_role: outcome.granted_role.map(|r| r.as_str().to_string()),
-                    at: 1_700_000_002,
-                },
-            )
-            .await
-            .map_err(iroh::protocol::AcceptError::from_err)?;
 
         let reply = FriendzMessage::Core(CoreMessage::KnockOutcome {
             v: 1,
             knock_id: Some(knock_id),
-            status: outcome.status,
-            granted_role: outcome.granted_role,
+            status: accepted.status,
+            granted_role,
             granted_resource_ids: Vec::new(),
             by_node_id: Some(self.local_node_id.clone()),
         });

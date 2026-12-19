@@ -81,11 +81,8 @@ impl KnockStatus {
 }
 
 /// one responder's decision on a knock, kept in an append-only log rather
-/// than a single mutable status field. haruspex's own knock store uses
-/// single-responder, last-decision-wins resolution (typically one admin
-/// decides on each knock, so the first decision is also the last);
-/// a first-decision-wins variant would be needed for a hypothetical
-/// automerge-backed store stays spike-only.
+/// than a single mutable status field. the first responder to claim a
+/// pending knock is the sole responder allowed to finalize it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct KnockDecision {
     pub by_node_id: String,
@@ -130,6 +127,33 @@ pub trait KnockStore: Send + Sync {
         created_at: i64,
         metadata: Option<serde_json::Value>,
     ) -> Result<KnockRecord, StoreError>;
+    async fn create_knock_with_id(
+        &self,
+        id: Uuid,
+        node_id: &str,
+        direction: KnockDirection,
+        scope: KnockScope,
+        message: String,
+        created_at: i64,
+        retry_after_seconds: i64,
+        metadata: Option<serde_json::Value>,
+    ) -> Result<KnockRecord, StoreError>;
+    async fn claim_decision(
+        &self,
+        knock_id: Uuid,
+        decision: KnockDecision,
+    ) -> Result<bool, StoreError>;
+    async fn complete_decision(
+        &self,
+        knock_id: Uuid,
+        claim: &KnockDecision,
+        granted_role: Option<String>,
+    ) -> Result<KnockRecord, StoreError>;
+    async fn release_decision(
+        &self,
+        knock_id: Uuid,
+        claim: &KnockDecision,
+    ) -> Result<(), StoreError>;
     async fn get_knock(&self, knock_id: Uuid) -> Result<Option<KnockRecord>, StoreError>;
     async fn list_pending(&self) -> Result<Vec<KnockRecord>, StoreError>;
     /// all knock records regardless of status, ordered by `created_at` desc.

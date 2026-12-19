@@ -14,6 +14,7 @@
 // up with this codec's, so they are told apart by their field shape.
 
 import { z } from "zod";
+import { assertUnreachable } from "../exhaustive.js";
 
 /** a bare node reference: "come dial this peer", nothing else. */
 export interface NodeSharePayload {
@@ -164,6 +165,7 @@ function toWire(payload: ShareTokenPayload): Wire {
         ct: payload.contentType,
         st: payload.seriesTitle,
       };
+    default: return assertUnreachable(payload, "share token kind");
   }
 }
 
@@ -187,6 +189,7 @@ function fromWire(wire: Wire): ShareTokenPayload {
         contentType: wire.ct,
         seriesTitle: wire.st,
       };
+    default: return assertUnreachable(wire, "share wire kind");
   }
 }
 

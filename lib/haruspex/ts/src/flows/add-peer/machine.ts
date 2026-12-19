@@ -31,6 +31,7 @@ import type {
   PeerTarget,
   SavedRemote,
 } from "./types.js";
+import { assertUnreachable } from "../../exhaustive.js";
 
 export const COMPLETE_DISMISS_MS = 1500;
 export const DISMISS_TIMER_ID = "dismiss";
@@ -118,6 +119,7 @@ export function projectState(ctx: AddPeerContext): AddPeerState {
     case "complete":
       // remote is always set by the transition that enters this step
       return { step: "complete", remote: ctx.remote!, alreadyExisted: ctx.existingRemote !== null };
+    default: return assertUnreachable(ctx.step, "add-peer step");
   }
 }
 
@@ -358,8 +360,8 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
               },
             ],
           };
+        default: return assertUnreachable(outcome, "connection outcome");
       }
-      break;
     }
 
     case "SUBMIT_KNOCK": {
@@ -653,8 +655,8 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
             ...toUrlInput(ctx, "still waiting for access approval - server may be offline"),
             retryPending: null,
           });
+        default: return assertUnreachable(outcome, "knock status outcome");
       }
-      break;
     }
 
     case "DELETE_PENDING":
@@ -687,7 +689,7 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
         effects: [{ type: "CALL_ON_SUCCESS", remote }, { type: "CALL_ON_CLOSE" }],
       };
     }
-  }
 
-  return noop(ctx);
+    default: return assertUnreachable(event, "add-peer event");
+  }
 }

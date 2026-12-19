@@ -40,6 +40,7 @@ hex = "0.4"
 # invite-code + api-key generation (see invite and
 # identity::api_key).
 rand = { workspace = true }
+sha2 = { workspace = true }
 # the webauthn ceremony module (feature-gated, see below).
 webauthn-rs = { version = "0.6", features = [
     "danger-allow-state-serialisation",

@@ -18,6 +18,10 @@ pub enum KnockProcessingError {
     Policy(#[from] PolicyError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(
+        "accept policy failed and the decision claim could not be released: policy: {policy}; release: {release}"
+    )]
+    ReleaseFailed { policy: String, release: String },
 }
 
 /// load a pending knock before applying host-specific admission checks.
@@ -45,11 +49,41 @@ pub async fn accept(
     actor: &str,
 ) -> Result<KnockRecord, KnockProcessingError> {
     let record = pending(store, id).await?;
-    let outcome = policy.on_accept(&record).await?;
+    let claim = KnockDecision {
+        by_node_id: actor.to_string(),
+        outcome: KnockStatus::Accepted,
+        granted_role: None,
+        at: OffsetDateTime::now_utc().unix_timestamp(),
+    };
+    if !store.claim_decision(id, claim.clone()).await? {
+        return Err(KnockProcessingError::AlreadyProcessed);
+    }
+    let outcome = match policy.on_accept(&record).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            if let Err(release_error) = store.release_decision(id, &claim).await {
+                return Err(KnockProcessingError::ReleaseFailed {
+                    policy: error.to_string(),
+                    release: release_error.to_string(),
+                });
+            }
+            return Err(KnockProcessingError::Policy(error));
+        }
+    };
     if outcome.status != KnockStatus::Accepted {
+        if let Err(release_error) = store.release_decision(id, &claim).await {
+            return Err(KnockProcessingError::ReleaseFailed {
+                policy: "knock policy did not accept the request".to_string(),
+                release: release_error.to_string(),
+            });
+        }
         return Err(KnockProcessingError::NotAccepted);
     }
-    record_decision(store, id, actor, KnockStatus::Accepted).await
+    let granted_role = outcome.granted_role.map(|role| role.as_str().to_string());
+    store
+        .complete_decision(id, &claim, granted_role)
+        .await
+        .map_err(Into::into)
 }
 
 /// reject a pending knock without applying an acceptance policy.
@@ -59,26 +93,19 @@ pub async fn reject(
     actor: &str,
 ) -> Result<KnockRecord, KnockProcessingError> {
     pending(store, id).await?;
-    record_decision(store, id, actor, KnockStatus::Denied).await
-}
-
-async fn record_decision(
-    store: &dyn KnockStore,
-    id: Uuid,
-    actor: &str,
-    status: KnockStatus,
-) -> Result<KnockRecord, KnockProcessingError> {
-    Ok(store
-        .record_decision(
-            id,
-            KnockDecision {
-                by_node_id: actor.to_string(),
-                outcome: status,
-                granted_role: None,
-                at: OffsetDateTime::now_utc().unix_timestamp(),
-            },
-        )
-        .await?)
+    let claim = KnockDecision {
+        by_node_id: actor.to_string(),
+        outcome: KnockStatus::Denied,
+        granted_role: None,
+        at: OffsetDateTime::now_utc().unix_timestamp(),
+    };
+    if !store.claim_decision(id, claim.clone()).await? {
+        return Err(KnockProcessingError::AlreadyProcessed);
+    }
+    store
+        .complete_decision(id, &claim, None)
+        .await
+        .map_err(Into::into)
 }
 
 #[cfg(test)]
@@ -88,6 +115,7 @@ mod tests {
     use async_trait::async_trait;
 
     use super::*;
+    use crate::acl::Role;
     use crate::knock::sqlite::SqliteKnockStore;
     use crate::knock::{KnockDirection, KnockOutcome, KnockScope};
 
@@ -174,5 +202,36 @@ mod tests {
             reject(&store, record.id, "admin").await,
             Err(KnockProcessingError::AlreadyProcessed)
         ));
+    }
+
+    struct ChosenRolePolicy;
+
+    #[async_trait]
+    impl KnockPolicy for ChosenRolePolicy {
+        async fn on_accept(&self, _: &KnockRecord) -> Result<KnockOutcome, PolicyError> {
+            Ok(KnockOutcome {
+                status: KnockStatus::Accepted,
+                granted_role: Some(Role::Admin),
+                granted_resource_ids: None,
+                account: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn accept_audits_the_chosen_role_and_decline_has_no_reason() {
+        let (store, record) = store_and_knock().await;
+        let accepted = accept(&store, record.id, &ChosenRolePolicy, "admin")
+            .await
+            .unwrap();
+        assert_eq!(accepted.decisions.len(), 1);
+        assert_eq!(accepted.decisions[0].granted_role.as_deref(), Some("admin"));
+        assert_eq!(accepted.decisions[0].by_node_id, "admin");
+
+        let (store, record) = store_and_knock().await;
+        let denied = reject(&store, record.id, "admin").await.unwrap();
+        let serialized = serde_json::to_string(&denied.decisions[0]).unwrap();
+        assert!(!serialized.contains("reason"));
+        assert!(!serialized.contains("actor"));
     }
 }

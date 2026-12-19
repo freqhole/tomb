@@ -27,6 +27,7 @@ import type {
   PendingRemote,
   PeerTarget,
 } from "./types.js";
+import { assertUnreachable } from "../../exhaustive.js";
 
 export interface AddPeerFlow {
   state(): AddPeerState;
@@ -419,6 +420,7 @@ export function createAddPeerFlow(deps: AddPeerFlowDeps): AddPeerFlow {
       case "CALL_ON_CLOSE":
         deps.onClose?.();
         return;
+      default: return assertUnreachable(effect, "add-peer effect");
     }
   }
 

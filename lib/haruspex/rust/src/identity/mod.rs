@@ -6,6 +6,7 @@
 
 pub mod api_key;
 pub mod attestation;
+pub mod foundation;
 pub mod lifecycle;
 pub mod lookup;
 pub mod sqlite;
@@ -13,6 +14,10 @@ pub mod store;
 
 pub use attestation::{
     attestation_message, verify_device_attestation, AttestationError, DeviceAttestation,
+};
+pub use foundation::{
+    legacy_friend_record_id, peer_key_friend_record_id, peer_key_from_legacy_iroh_node_id,
+    IrohNodeId, LegacyIrohMigrationFact, PeerKey, PeerKeyError, PeerKeyStatus,
 };
 pub use store::{
     ApiKeyEnsureStore, DeviceManagementStore, IdentityCompareAndSetStore, IdentityStore,
