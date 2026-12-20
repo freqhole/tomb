@@ -2,7 +2,7 @@ import { PersonRow } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 
 const meta = {
-  title: "Components/Person row",
+  title: "Components/People/Person row",
   component: PersonRow,
   tags: ["autodocs"],
   args: { person: { id: "nancy", name: "nancy", initials: "N", tone: "pink", description: "you" } },

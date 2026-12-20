@@ -25,8 +25,11 @@ describe("access request fields", () => {
     expect(host.querySelector('label[for="first-username"]')?.textContent).toBe("knock-request-name");
     expect(host.querySelector('label[for="first-message"]')?.textContent).toBe("knock-request-message");
     expect(host.querySelector("#second-username")).not.toBeNull();
+    expect(message.value).toBe("");
+    expect(message.hasAttribute("maxlength")).toBe(false);
     name.value = "bob";
     message.value = "hello";
+    message.dispatchEvent(new Event("input", { bubbles: true }));
     expect(name.value).toBe("bob");
     expect(message.value).toBe("hello");
     dispose();

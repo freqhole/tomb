@@ -17,4 +17,18 @@ export {
   type PendingRemote,
 } from "./state-data-fixtures.js";
 export { MemoryGrantPreview, MemoryStrongAuthorizer } from "./knock-authorizer.js";
+export {
+  makeGroupSummary,
+  makeGroupMember,
+  makeHubAccountState,
+  type HubAccountStateData,
+  type HubAccountStateCommands,
+} from "./group-doubles.js";
+export {
+  createHubClientDouble,
+  createHubSelectionDouble,
+  type HubClientDoubleOptions,
+  type HubSelectionDoubleOptions,
+} from "./hub-doubles.js";
 export { storyPeople, addFriendStage, addFriendStateFixtures } from "./view-model-fixtures.js";
+export { friendListStage, friendRequestsStage } from "./friends-requests-fixtures.js";

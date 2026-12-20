@@ -73,6 +73,14 @@ function ErrorMessage(props: { children?: JSX.Element }) {
   return <p role="alert">{props.children}</p>;
 }
 
+// keep the shared layout usable without the optional battery stylesheet.
+const formStack = { display: "grid", gap: "var(--hx-space-4, 1rem)" };
+const supportText = {
+  margin: "0",
+  color: "var(--hx-text-muted, currentColor)",
+  "font-size": "var(--hx-type-small, 0.875rem)",
+};
+
 /** shared presentation; form state and transport policy are injected. */
 export function AuthFormView(props: AuthFormViewProps) {
   const Input = props.components?.Field ?? Field;
@@ -83,11 +91,14 @@ export function AuthFormView(props: AuthFormViewProps) {
   const fieldsDisabled = () => !!props.loading || !!recovering();
 
   return (
-    <div class={`space-y-6 ${props.class || ""}`}>
+    <div
+      class={props.class ? `hx-auth-view ${props.class}` : "hx-auth-view"}
+      style={{ display: "grid", gap: "var(--hx-space-6, 1.5rem)" }}
+    >
       <Show when={props.error}>
         <Error>{props.error}</Error>
       </Show>
-      <form onSubmit={props.form.handleSubmit} class="space-y-4">
+      <form onSubmit={props.form.handleSubmit} class="hx-auth-view__form" style={formStack}>
         <Input
           label={t("auth-username")}
           value={props.form.username()}
@@ -113,7 +124,7 @@ export function AuthFormView(props: AuthFormViewProps) {
           type="submit"
           variant="primary"
           disabled={props.form.isSubmitDisabled() || !!recovering()}
-          class="w-full"
+          class="hx-auth-view__action"
         >
           <Show
             when={props.loading}
@@ -126,7 +137,7 @@ export function AuthFormView(props: AuthFormViewProps) {
           <Action
             type="button"
             variant="secondary"
-            class="w-full"
+            class="hx-auth-view__action"
             disabled={props.form.isSubmitDisabled() || !!recovering()}
             onClick={props.form.handlePasskeyClick}
           >
@@ -137,7 +148,7 @@ export function AuthFormView(props: AuthFormViewProps) {
         </Show>
       </form>
       <Show when={recovering()}>
-        <div class="space-y-4" role="group" aria-label={t("auth-recovery-label")}>
+        <div class="hx-auth-view__recovery" style={formStack} role="group" aria-label={t("auth-recovery-label")}>
           <p>{t("auth-recovery-description")}</p>
           <Show when={props.onRetryRegistration}>
             <Action
@@ -160,14 +171,32 @@ export function AuthFormView(props: AuthFormViewProps) {
         </div>
       </Show>
       <Show when={props.showModeToggle ?? true}>
-        <div class="text-center border-t border-[var(--color-border-default)] pt-4">
-          <p class="body-sm text-[var(--color-text-tertiary)]">
+        <div
+          class="hx-auth-view__mode"
+          style={{
+            "text-align": "center",
+            "border-top": "1px solid var(--hx-border, ButtonBorder)",
+            "padding-top": "var(--hx-space-4, 1rem)",
+          }}
+        >
+          <p style={supportText}>
             {props.form.mode() === "login" ? t("auth-no-account") : t("auth-existing-account")}{" "}
             <button
               type="button"
               onClick={props.form.switchMode}
               disabled={props.loading}
-              class="text-[var(--color-accent-500)] hover:text-[var(--color-accent-400)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              class="hx-auth-view__toggle"
+              style={{
+                padding: "0",
+                border: "0",
+                background: "none",
+                color: "var(--hx-accent, LinkText)",
+                "font-family": "inherit",
+                "font-size": "inherit",
+                "line-height": "inherit",
+                opacity: props.loading ? 0.5 : undefined,
+                cursor: props.loading ? "not-allowed" : "pointer",
+              }}
             >
               {props.form.mode() === "login" ? t("auth-create-one") : t("auth-sign-in")}
             </button>
@@ -175,8 +204,15 @@ export function AuthFormView(props: AuthFormViewProps) {
         </div>
       </Show>
       <Show when={props.passkeyAvailable && !props.hidePasskeyInfo}>
-        <div class="bg-[var(--color-bg-secondary)] rounded p-4">
-          <p class="caption text-[var(--color-text-tertiary)] leading-relaxed">
+        <div
+          class="hx-auth-view__passkey-info"
+          style={{
+            background: "var(--hx-surface-raised, color-mix(in srgb, currentColor 5%, transparent))",
+            "border-radius": "var(--hx-radius-sm, 0.375rem)",
+            padding: "var(--hx-space-4, 1rem)",
+          }}
+        >
+          <p style={{ ...supportText, "line-height": 1.625 }}>
             <Show
               when={props.form.mode() === "login"}
               fallback={t("auth-passkey-registration-info")}

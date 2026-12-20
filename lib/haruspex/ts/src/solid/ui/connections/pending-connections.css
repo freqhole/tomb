@@ -1,0 +1,25 @@
+.hx-pending-connections { box-sizing: border-box; display: grid; gap: var(--hx-space-3); width: min(100%, 30rem); color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-pending-connections *, .hx-pending-connections *::before, .hx-pending-connections *::after { box-sizing: border-box; }
+.hx-pending-connections__title { margin: 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.hx-pending-connections__list { display: grid; border: 1px solid var(--hx-border); border-radius: var(--hx-radius-md); background: var(--hx-surface); overflow: hidden; }
+.hx-pending-connections__empty { margin: 0; padding: var(--hx-space-3); color: var(--hx-text-muted); }
+.hx-pending-connections__row { display: flex; align-items: center; gap: var(--hx-space-2); padding-right: var(--hx-space-3); }
+.hx-pending-connections__row + .hx-pending-connections__row { border-top: 1px solid var(--hx-border); }
+.hx-pending-connections__selection { display: flex; flex: 1; align-items: center; min-width: 0; gap: var(--hx-space-3); padding: var(--hx-space-3); border: 0; background: var(--hx-surface); color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background var(--hx-motion-fast); }
+.hx-pending-connections__selection:hover { background: var(--hx-surface-raised); }
+.hx-pending-connections__image { flex: none; width: 2.5rem; height: 2.5rem; border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); overflow: hidden; }
+.hx-pending-connections__fallback { display: grid; place-items: center; width: 100%; height: 100%; border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); color: var(--hx-text-muted); }
+.hx-pending-connections__image-content { display: block; width: 100%; height: 100%; object-fit: cover; }
+.hx-pending-connections__body { display: grid; min-width: 0; gap: var(--hx-space-1); }
+.hx-pending-connections__name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.hx-pending-connections__status { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-pending-connections__error { overflow: hidden; color: var(--hx-danger); font-size: var(--hx-type-small); text-overflow: ellipsis; white-space: nowrap; }
+.hx-pending-connections__actions { display: flex; flex: none; gap: var(--hx-space-1); }
+.hx-pending-connections__action { display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text-muted); cursor: pointer; transition: color var(--hx-motion-fast), opacity var(--hx-motion-fast); }
+.hx-pending-connections__action:hover:not(:disabled) { color: var(--hx-text); }
+.hx-pending-connections__action:disabled { opacity: 0.6; cursor: default; }
+/* the headless retry icon carries a fixed "animate-spin" class while testing */
+.hx-pending-connections__action .animate-spin { animation: hx-pending-connections-spin 1s linear infinite; }
+@keyframes hx-pending-connections-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .hx-pending-connections__action .animate-spin { animation: none; } }
+.hx-pending-connections__selection:focus-visible, .hx-pending-connections__action:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: -2px; }

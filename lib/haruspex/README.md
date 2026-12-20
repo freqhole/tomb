@@ -210,8 +210,8 @@ do not translate errors by matching prose.
 
 ## ts: getting started
 
-framework-free core subpaths; `solid-js` is an optional peer dep used by
-`./solid` and `./solid/views`.
+framework-free core subpaths; `solid-js` is an optional peer dependency for the
+`./solid` subpaths.
 
 | subpath         | what                                                                         |
 | --------------- | ---------------------------------------------------------------------------- |
@@ -229,7 +229,14 @@ framework-free core subpaths; `solid-js` is an optional peer dep used by
 | `./state`       | peer-names, endpoint-control (framework-free singletons)                     |
 | `./solid`       | headless solid-js state and hooks (optional)                                  |
 | `./solid/views` | solid-js JSX components (optional)                                           |
+| `./solid/ui`    | styled Solid components for people, friends, access, connections and inbox  |
+| `./solid/ui/accounts` | styled auth form, hub selector and hub account panel                    |
+| `./theme.css`   | shared stylesheet for both styled Solid entrypoints                           |
 | `./testing`     | fixtures + fakes for consumer test suites                                    |
+
+import `HxAuthForm`, `HxHubSelector`, `HxHubAccountPanel` and their prop types
+from `@freqhole/haruspex/solid/ui/accounts` rather than `./solid/ui`.
+both styled entrypoints are client-only and use `@freqhole/haruspex/theme.css`.
 
 API, record, and social schemas are generated from Rust into their respective
 `ts/src/*/codegen/` directories. from `lib/haruspex`, run `make schemas` to
@@ -251,10 +258,18 @@ target changes, close and back discard obsolete results and dismiss timers;
 cancellation does not undo storage/network operations already committed.
 pending presentation imports no stylesheet: `classes`, `Image` and
 `translate` are injected, while selection, retry and backend choice stay in the app.
+
+`AuthFormView` keeps its layout without the battery theme, accepts the same
+component slots and caller class, and uses `hx-auth-view` classes and `--hx-*`
+tokens for shared presentation.
 `KnockRequestFields` likewise supplies translatable, style-injected access
 request inputs; the host owns form submission and peer policy.
 `PeerServerSummary` presents the peer's name, description and version; the host
 supplies its image and styles.
+`InboxPanel` and `HxInboxPanel` use English panel labels by default and accept
+an optional `translate` override. hosts can set `loading` or supply a
+display-ready `error` string; loading takes precedence and neither state shows
+card actions. the host continues to own inbox data and action handling.
 `createPendingConnectionSchema` runs during a host-owned IndexedDB upgrade;
 `createPendingConnectionStore` uses that database and its existing
 `pending_remotes` records in place. the host supplies the database connection,

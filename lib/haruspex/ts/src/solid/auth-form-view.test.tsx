@@ -71,4 +71,37 @@ describe("shared auth form presentation", () => {
     expect(host.querySelector('[role="group"]')).toBeNull();
     expect(host.querySelectorAll("input")).toHaveLength(1);
   });
+
+  it("keeps host button slots and the shared layout usable without the battery theme", () => {
+    const passkey = vi.fn();
+    const [loading, setLoading] = createSignal(false);
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    dispose = render(() => (
+      <AuthFormView
+        form={createAuthForm({ initialUsername: "alice", onPasskeyClick: passkey, loading })}
+        class="host-auth"
+        components={{
+          Button: props => <button type={props.type} class={props.class} data-variant={props.variant}
+            onClick={props.onClick} disabled={props.disabled}>{props.children}</button>,
+        }}
+        translate={translate}
+        loading={loading()}
+        hasPasskeyAction
+        passkeyAvailable
+      />
+    ), host);
+    const root = host.querySelector<HTMLElement>(".hx-auth-view.host-auth");
+    expect(root?.style.display).toBe("grid");
+    expect(root?.querySelector("form")?.style.display).toBe("grid");
+    expect(root?.querySelector(".hx-auth-view__passkey-info")?.textContent).toBe("auth-passkey-login-info");
+    const passkeyButton = button("auth-passkey");
+    expect(passkeyButton.dataset.variant).toBe("secondary");
+    expect(passkeyButton.classList.contains("hx-auth-view__action")).toBe(true);
+    passkeyButton.click();
+    expect(passkey).toHaveBeenCalledWith({ mode: "login", username: "alice" });
+    setLoading(true);
+    expect(passkeyButton.disabled).toBe(true);
+    expect(button("auth-create-one").disabled).toBe(true);
+  });
 });

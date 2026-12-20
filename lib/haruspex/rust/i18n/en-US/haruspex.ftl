@@ -11,6 +11,24 @@ account-region = selected hub
 account-refresh = refresh account
 account-id = account ID
 account-sign-out = sign out
+
+# inbox panel
+inbox-panel = inbox panel
+inbox-tabs = inbox tabs
+inbox-tab-friends = friends
+inbox-tab-requests = requests
+inbox-tab-knocks = knocks
+inbox-tab-shares = shares
+inbox-tab-profile = profile
+inbox-empty-friends = no friends
+inbox-empty-requests = no requests
+inbox-empty-knocks = no knocks
+inbox-empty-shares = no shares
+inbox-empty-profile = no profile
+inbox-open = open
+inbox-loading = loading inbox...
+inbox-load-error = could not load the inbox
+
 auth-username = username
 auth-username-placeholder = enter your username
 auth-invite = invite code

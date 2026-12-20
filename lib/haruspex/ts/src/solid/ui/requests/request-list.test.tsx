@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { expect, it, vi } from "vitest";
+import type { FriendRequestListViewModel, IncomingFriendRequestView } from "../../../panel/view-models/friend-requests.js";
+import { RequestCard } from "./request-card.jsx";
+import { RequestList } from "./request-list.jsx";
+
+const incoming: IncomingFriendRequestView = {
+  id: "request-1",
+  direction: "incoming",
+  status: "pending",
+  person: { id: "sluggo", name: "sluggo", initials: "S", tone: "violet", description: "music and good company" },
+  introduction: "fritzi suggested we connect.",
+  mutualFriends: ["fritzi", "rollo"],
+};
+
+it("renders incoming request context and forwards each action with the request id", () => {
+  const onAction = vi.fn();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const dispose = render(() => <RequestCard request={incoming} onAction={onAction} />, host);
+
+  expect(host.querySelector("blockquote")?.textContent).toBe(incoming.introduction);
+  expect(host.textContent).toContain("mutual friends: fritzi, rollo");
+  host.querySelectorAll("button").forEach(button => button.click());
+  expect(onAction.mock.calls).toEqual(["accept", "decline", "block", "ignore"].map(action => [action, "request-1"]));
+  expect(host.querySelector(".hx-status")?.textContent).toBe("pending");
+  dispose();
+  host.remove();
+});
+
+it("disables incoming actions without a callback and does not show them on completed requests", () => {
+  const [request, setRequest] = createSignal(incoming);
+  const host = document.createElement("div");
+  const dispose = render(() => <RequestCard request={request()} />, host);
+
+  expect(host.querySelectorAll("button:disabled")).toHaveLength(4);
+  setRequest({ ...incoming, status: "ignored" });
+  expect(host.querySelector("button")).toBeNull();
+  expect(host.querySelector(".hx-status")?.textContent).toBe("ignored");
+  dispose();
+});
+
+it("shows incoming before outgoing outcomes and replaces both sections when empty", () => {
+  const [model, setModel] = createSignal<FriendRequestListViewModel>({
+    pendingCount: 1,
+    incoming: [incoming],
+    outgoing: [{ id: "request-2", direction: "outgoing", status: "accepted", person: incoming.person }],
+  });
+  const host = document.createElement("div");
+  const dispose = render(() => <RequestList model={model()} ariaLabel="nancy's requests" />, host);
+
+  expect(host.querySelector("section")?.getAttribute("aria-label")).toBe("nancy's requests");
+  expect(host.querySelector("h3")?.textContent).toContain("1 pending");
+  expect(Array.from(host.querySelectorAll("h4"), heading => heading.textContent)).toEqual(["incoming", "my requests"]);
+  const outgoing = host.querySelector('[aria-label="outgoing request: sluggo"]');
+  expect(outgoing?.textContent).toContain("accepted");
+  expect(outgoing?.querySelector("button")).toBeNull();
+
+  setModel({ pendingCount: 0, incoming: [], outgoing: [] });
+  expect(host.querySelector("h3")?.textContent).not.toContain("pending");
+  expect(host.querySelector("ul")).toBeNull();
+  expect(host.textContent).toContain("no requests");
+  dispose();
+});

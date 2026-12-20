@@ -87,7 +87,7 @@ export function HubAccountPanel(props: HubAccountPanelProps) {
             >
               {t("account-sign-out")}
             </button>
-            <Groups state={state} translate={t} />
+            <Groups state={state} translate={t} showError={false} />
           </>
         )}
       </Show>

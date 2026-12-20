@@ -1,0 +1,53 @@
+.hx-auth-form {
+  box-sizing: border-box;
+  width: min(100%, 26rem);
+  padding: var(--hx-space-6);
+  border: 1px solid var(--hx-border);
+  border-radius: var(--hx-radius-md);
+  background: var(--hx-surface);
+  color: var(--hx-text);
+  font: var(--hx-type-body)/1.5 var(--hx-font);
+}
+.hx-auth-form *, .hx-auth-form *::before, .hx-auth-form *::after { box-sizing: border-box; }
+.hx-auth-form p { margin: 0; }
+.hx-auth-form label { display: grid; gap: var(--hx-space-2); font-weight: 600; }
+.hx-auth-form label small { color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 400; }
+.hx-auth-form input {
+  width: 100%;
+  padding: var(--hx-space-3);
+  border: 1px solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: inherit;
+}
+.hx-auth-form input::placeholder { color: var(--hx-text-muted); }
+.hx-auth-form input:disabled { opacity: 0.6; }
+.hx-auth-form [role="alert"] {
+  padding: var(--hx-space-3);
+  border: 1px solid var(--hx-danger);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-danger);
+}
+.hx-auth-form .hx-auth-view__recovery > p { color: var(--hx-text-muted); }
+.hx-auth-form .hx-auth-view__action { width: 100%; }
+.hx-auth-form .hx-button {
+  width: 100%;
+  padding: var(--hx-space-3) var(--hx-space-4);
+  border: 1px solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity var(--hx-motion-fast);
+}
+.hx-auth-form .hx-button--primary { border-color: var(--hx-accent); background: var(--hx-accent); color: var(--hx-accent-contrast); }
+.hx-auth-form .hx-button--secondary { background: var(--hx-surface-raised); color: var(--hx-text); }
+.hx-auth-form .hx-button:disabled { opacity: 0.6; cursor: default; }
+.hx-auth-form .hx-auth-view__toggle {
+  font-weight: 700;
+  transition: opacity var(--hx-motion-fast);
+}
+.hx-auth-form .hx-auth-view__toggle:hover:not(:disabled) { opacity: 0.8; }
+.hx-auth-form button:focus-visible, .hx-auth-form input:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }

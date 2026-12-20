@@ -5,7 +5,9 @@
     "noEmit": true,
     "types": ["node"],
     "paths": {
+      "@freqhole/haruspex/solid/ui/accounts": ["./src/solid/ui/accounts/index.ts"],
       "@freqhole/haruspex/solid/ui": ["./src/solid/ui/index.ts"],
+      "@freqhole/haruspex/i18n": ["./src/i18n/index.ts"],
       "@freqhole/haruspex/testing": ["./src/testing/index.ts"]
     }
   },

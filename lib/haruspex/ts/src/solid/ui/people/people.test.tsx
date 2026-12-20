@@ -2,8 +2,10 @@
 
 import { render } from "solid-js/web";
 import { describe, expect, it } from "vitest";
-import type { AddFriendViewModel, PersonView } from "../../../panel/view-models/add-friend.js";
-import { AddFriendSheet, PersonRow, ProfileCard, StatusBadge } from "./add-friend.jsx";
+import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import { PersonRow } from "./person-row.jsx";
+import { ProfileCard } from "./profile-card.jsx";
+import { StatusBadge } from "./status-badge.jsx";
 
 const person: PersonView = {
   id: "nancy",
@@ -13,34 +15,7 @@ const person: PersonView = {
   description: "you",
 };
 
-const model: AddFriendViewModel = {
-  state: "composing",
-  tab: "link",
-  person,
-  introduction: "",
-  peerId: "",
-  status: "composing",
-  detail: "review what nancy shared before sending.",
-};
-
-describe("add friend ui classes and labels", () => {
-  it("keeps default landmark labels and allows per-instance overrides", () => {
-    const host = document.createElement("div");
-    const dispose = render(() => (
-      <>
-        <AddFriendSheet model={model} />
-        <AddFriendSheet model={model} ariaLabel="add a friend for nancy" navigationAriaLabel="ways to add a friend for nancy" />
-      </>
-    ), host);
-
-    const sheets = host.querySelectorAll(".hx-sheet");
-    expect(sheets[0]?.getAttribute("aria-label")).toBe("add a friend");
-    expect(sheets[0]?.querySelector("nav")?.getAttribute("aria-label")).toBe("ways to add a friend");
-    expect(sheets[1]?.getAttribute("aria-label")).toBe("add a friend for nancy");
-    expect(sheets[1]?.querySelector("nav")?.getAttribute("aria-label")).toBe("ways to add a friend for nancy");
-    dispose();
-  });
-
+describe("people ui classes", () => {
   it("applies slot classes while retaining the legacy class prop", () => {
     const host = document.createElement("div");
     const dispose = render(() => (

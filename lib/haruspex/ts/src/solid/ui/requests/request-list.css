@@ -1,0 +1,4 @@
+.hx-request-list, .hx-request-list__section { display: grid; gap: var(--hx-space-3); }
+.hx-request-list__heading { display: flex; align-items: center; gap: var(--hx-space-2); }
+.hx-request-list__heading, .hx-request-list__section-heading { margin: 0; }
+.hx-request-list__items { display: grid; gap: var(--hx-space-2); list-style: none; margin: 0; padding: 0; }

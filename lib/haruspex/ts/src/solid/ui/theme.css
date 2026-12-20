@@ -1,4 +1,20 @@
-@import "./add-friend/add-friend.css";
+@import "./people/person-row.css";
+@import "./people/profile-card.css";
+@import "./people/status-badge.css";
+@import "./friends/add-friend-sheet.css";
+@import "./access/group-panel.css";
+@import "./access/knock-request-fields.css";
+@import "./connections/pending-connections.css";
+@import "./connections/peer-server-summary.css";
+@import "./accounts/auth-form.css";
+@import "./accounts/hub-selector.css";
+@import "./accounts/hub-account.css";
+@import "./inbox/inbox-panel.css";
+@import "./people/presence-dot.css";
+@import "./friends/friend-list.css";
+@import "./requests/request-card.css";
+@import "./requests/request-list.css";
+@import "./shared/empty-state.css";
 
 :root, [data-theme="dark"] {
   color-scheme: dark;

@@ -25,5 +25,6 @@ export default definePreview({
     controls: { expanded: true },
     a11y: { test: "todo" },
     layout: "fullscreen",
+    options: { storySort: { order: ["Welcome", "Components", "Scenarios", "Gaps"] } },
   },
 });

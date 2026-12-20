@@ -17,4 +17,8 @@ export interface AddFriendViewModel {
   peerId: string;
   status: string; // needs: peer.addFriend
   detail: string; // needs: peer.addFriend
+  feedback?: {
+    time: { label: string; dateTime: string }; // needs: peer.addFriend
+    nextActions: readonly { id: string; label: string }[];
+  };
 }

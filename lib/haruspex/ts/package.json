@@ -96,8 +96,11 @@
         },
         "./solid/ui": {
             "types": "./dist/solid/ui/index.d.ts",
-            "browser": "./dist/solid/ui/index.js",
-            "import": "./dist/solid/ui/index.server.js"
+            "import": "./dist/solid/ui/index.js"
+        },
+        "./solid/ui/accounts": {
+            "types": "./dist/solid/ui/accounts/index.d.ts",
+            "import": "./dist/solid/ui/accounts/index.js"
         },
         "./theme.css": "./dist/solid/ui/theme.css",
         "./testing": {

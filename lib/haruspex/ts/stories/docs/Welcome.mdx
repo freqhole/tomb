@@ -1,0 +1,32 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+
+<Meta title="Welcome" />
+
+# welcome
+
+this storybook has two purposes.
+
+- **component catalog** (under Components): presentational components in isolation. every state is shown through typed fixtures and args. component stories never import testing helpers or the engine.
+- **scenarios** (under Scenarios): multi-pane stages composed from catalog components plus fixtures from `@freqhole/haruspex/testing`. this is the only place with play functions.
+
+## layers
+
+- **L1**: presentational components, view-model types and fixtures. no logic.
+- headless view-models and the engine live elsewhere in the package.
+- **L4**: storybook-only code in `.storybook` and `stories/_stage`. no business logic.
+
+## where things live
+
+- components: `src/solid/ui/<area>/`
+- view-model types: `src/panel/view-models/`
+- fixtures: `src/testing/view-model-fixtures.ts`
+- component stories: `stories/components/<area>/`
+- scenario stories: `stories/scenarios/<area>/`
+- stage helpers: `stories/_stage/`
+- docs pages: `stories/docs/`
+
+## conventions
+
+- flow ids such as F2 live only in `parameters.haruspex.flow`, never in file names or titles.
+- every `on*` callback is an args spy, so each call logs in the Actions panel.
+- use the theme toggle in the toolbar to switch between dark (default) and light.

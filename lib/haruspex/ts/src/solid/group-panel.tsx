@@ -5,6 +5,28 @@ import { defaultUiTranslator, type UiTranslator } from "../i18n/index.js";
 export interface GroupPanelProps {
   state: HubAccountState;
   translate?: UiTranslator;
+  /** defaults to true; disable when the host already displays the state error. */
+  showError?: boolean;
+  classes?: Partial<
+    Record<
+      | "section"
+      | "title"
+      | "error"
+      | "form"
+      | "label"
+      | "input"
+      | "submit"
+      | "list"
+      | "row"
+      | "name"
+      | "status"
+      | "action"
+      | "members"
+      | "membersTitle"
+      | "memberCount",
+      string
+    >
+  >;
 }
 
 export function GroupPanel(props: GroupPanelProps) {
@@ -12,27 +34,42 @@ export function GroupPanel(props: GroupPanelProps) {
   const [name, setName] = createSignal("");
   const [member, setMember] = createSignal("");
   return (
-    <section aria-label={t("groups-region")}>
-      <h2>{t("groups-title")}</h2>
+    <section aria-label={t("groups-region")} class={props.classes?.section}>
+      <h2 class={props.classes?.title}>{t("groups-title")}</h2>
+      <Show when={props.showError !== false && props.state.error()}>
+        {(error) => <p class={props.classes?.error} role="alert">{error()}</p>}
+      </Show>
       <form
+        class={props.classes?.form}
         onSubmit={(event) => {
           event.preventDefault();
           void props.state.createGroup(name());
         }}
       >
-        <label>
+        <label class={props.classes?.label}>
           {t("group-name")}
-          <input value={name()} onInput={(event) => setName(event.currentTarget.value)} required />
+          <input
+            class={props.classes?.input}
+            value={name()}
+            onInput={(event) => setName(event.currentTarget.value)}
+            required
+          />
         </label>
-        <button disabled={props.state.loading()}>{t("group-create")}</button>
+        <button class={props.classes?.submit} disabled={props.state.loading()}>
+          {t("group-create")}
+        </button>
       </form>
-      <ul>
+      <ul class={props.classes?.list}>
         <For each={props.state.groups()}>
           {(group) => (
-            <li>
-              <span>{group.name}</span>{" "}
-              <Show when={group.is_admin} fallback={<span>{t("group-member")}</span>}>
+            <li class={props.classes?.row}>
+              <span class={props.classes?.name}>{group.name}</span>{" "}
+              <Show
+                when={group.is_admin}
+                fallback={<span class={props.classes?.status}>{t("group-member")}</span>}
+              >
                 <button
+                  class={props.classes?.action}
                   disabled={props.state.loading()}
                   onClick={() => props.state.selectGroup(group.id)}
                 >
@@ -45,33 +82,40 @@ export function GroupPanel(props: GroupPanelProps) {
       </ul>
       <Show when={props.state.members()}>
         {(members) => (
-          <div>
-            <h3>{t("group-members")}</h3>
-            <p>{t("group-member-count", { count: members().length })}</p>
+          <div class={props.classes?.members}>
+            <h3 class={props.classes?.membersTitle}>{t("group-members")}</h3>
+            <p class={props.classes?.memberCount}>
+              {t("group-member-count", { count: members().length })}
+            </p>
             <form
+              class={props.classes?.form}
               onSubmit={(event) => {
                 event.preventDefault();
                 void props.state.changeMember(member(), "add");
               }}
             >
-              <label>
+              <label class={props.classes?.label}>
                 {t("account-id")}
                 <input
+                  class={props.classes?.input}
                   value={member()}
                   onInput={(event) => setMember(event.currentTarget.value)}
                   required
                 />
               </label>
-              <button disabled={props.state.loading()}>{t("group-add-member")}</button>
+              <button class={props.classes?.submit} disabled={props.state.loading()}>
+                {t("group-add-member")}
+              </button>
             </form>
-            <ul>
+            <ul class={props.classes?.list}>
               <For each={members()}>
                 {(entry) => (
-                  <li>
-                    <span>
+                  <li class={props.classes?.row}>
+                    <span class={props.classes?.name}>
                       {entry.username ?? entry.identity_id} {entry.is_admin ? t("group-admin") : ""}
                     </span>{" "}
                     <button
+                      class={props.classes?.action}
                       disabled={props.state.loading()}
                       onClick={() =>
                         props.state.changeMember(
@@ -85,6 +129,7 @@ export function GroupPanel(props: GroupPanelProps) {
                       })}
                     </button>{" "}
                     <button
+                      class={props.classes?.action}
                       disabled={props.state.loading()}
                       onClick={() => props.state.changeMember(entry.identity_id, "remove")}
                     >

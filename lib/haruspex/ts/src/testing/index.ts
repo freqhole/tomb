@@ -16,6 +16,15 @@ export {
   type PendingRemote,
   MemoryGrantPreview,
   MemoryStrongAuthorizer,
+  makeGroupSummary,
+  makeGroupMember,
+  makeHubAccountState,
+  type HubAccountStateData,
+  type HubAccountStateCommands,
+  createHubClientDouble,
+  createHubSelectionDouble,
+  type HubClientDoubleOptions,
+  type HubSelectionDoubleOptions,
   storyPeople,
   addFriendStage,
   addFriendStateFixtures,
@@ -31,3 +40,4 @@ export {
 export { createFakeEndpointAdapter } from "./state-fixtures.js";
 export { loadProtocolFixtures, loadProtocolFixture } from "./protocol-fixtures.js";
 export { setupFakeIndexedDB, teardownFakeIndexedDB } from "./idb-harness.js";
+export { friendListStage, friendRequestsStage } from "./friends-requests-fixtures.js";

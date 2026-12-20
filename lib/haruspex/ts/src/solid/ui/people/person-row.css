@@ -1,0 +1,13 @@
+.hx-person { display: flex; align-items: center; gap: var(--hx-space-3); }
+.hx-person__copy { display: grid; gap: var(--hx-space-1); }
+.hx-person__copy span { font-size: var(--hx-type-small); }
+.hx-person__copy span { color: var(--hx-text-muted); }
+.hx-avatar { display: grid; place-items: center; flex: none; width: 3rem; height: 3rem; border-radius: var(--hx-radius-full); color: var(--hx-avatar-text); font-weight: 700; }
+.hx-avatar--pink { background: var(--hx-avatar-pink); }
+.hx-avatar--violet { background: var(--hx-avatar-violet); }
+.hx-avatar--blue { background: var(--hx-avatar-blue); }
+.hx-avatar--green { background: var(--hx-avatar-green); }
+.hx-avatar--orange { background: var(--hx-avatar-orange); }
+.hx-avatar--yellow { background: var(--hx-avatar-yellow); }
+.hx-avatar--teal { background: var(--hx-avatar-teal); }
+.hx-avatar--rose { background: var(--hx-avatar-rose); }

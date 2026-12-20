@@ -15,6 +15,7 @@ export type PendingConnectionsClasses = Partial<
   Record<
     | "section"
     | "title"
+    | "empty"
     | "list"
     | "row"
     | "selection"
@@ -70,6 +71,8 @@ function PendingImage(props: PendingConnectionImageProps) {
 
 export interface PendingConnectionsProps {
   pending: PendingRemote[];
+  /** text to display when there are no connections; omit to hide the section. */
+  emptyText?: string;
   onSelect(pending: PendingRemote): void;
   onRetry(pending: PendingRemote): void;
   onRemove(pending: PendingRemote): void;
@@ -83,11 +86,11 @@ export function PendingConnections(props: PendingConnectionsProps) {
   const t = props.translate ?? defaultUiTranslator;
   const Image = props.Image ?? PendingImage;
   return (
-    <Show when={props.pending.length > 0}>
+    <Show when={props.pending.length > 0 || props.emptyText}>
       <section class={props.classes?.section}>
         <h3 class={props.classes?.title}>{t("peer-pending-title")}</h3>
         <div class={props.classes?.list}>
-          <For each={props.pending}>
+          <For each={props.pending} fallback={<p class={props.classes?.empty}>{props.emptyText}</p>}>
             {(pending) => (
               <div class={props.classes?.row}>
                 <button

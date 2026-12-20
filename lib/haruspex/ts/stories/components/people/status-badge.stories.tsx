@@ -2,7 +2,7 @@ import { StatusBadge } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 
 const meta = {
-  title: "Components/Status badge",
+  title: "Components/People/Status badge",
   component: StatusBadge,
   tags: ["autodocs"],
   args: { text: "pending" },
