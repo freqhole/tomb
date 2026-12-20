@@ -45,7 +45,10 @@ export const FriendAcceptSchema = z.object({
   avatarDataUrl: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
   accentColor: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
   isHub: z.preprocess((value) => value === null ? undefined : value, z.boolean().optional()),
-  ext: ProfileExtSchema
+  ext: ProfileExtSchema,
+  requestId: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
+  resolvedAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
+  requestDeadline: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional())
 });
 export type FriendAccept = z.infer<typeof FriendAcceptSchema>;
 
@@ -59,7 +62,10 @@ export type FriendAcceptAck = z.infer<typeof FriendAcceptAckSchema>;
 export const FriendRejectSchema = z.object({
   type: z.literal('friend-reject'),
   v: z.number().int().nonnegative().max(1).default(1),
-  fromNodeId: z.string()
+  fromNodeId: z.string(),
+  requestId: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
+  resolvedAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
+  requestDeadline: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional())
 });
 export type FriendReject = z.infer<typeof FriendRejectSchema>;
 
@@ -72,7 +78,11 @@ export const FriendRequestSchema = z.object({
   avatarDataUrl: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
   accentColor: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
   isHub: z.preprocess((value) => value === null ? undefined : value, z.boolean().optional()),
-  ext: ProfileExtSchema
+  ext: ProfileExtSchema,
+  requestId: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
+  sentAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
+  expiresAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
+  message: z.preprocess((value) => value === null ? undefined : value, z.string().optional())
 });
 export type FriendRequest = z.infer<typeof FriendRequestSchema>;
 

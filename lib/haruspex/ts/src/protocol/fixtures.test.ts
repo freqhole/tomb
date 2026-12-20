@@ -35,8 +35,8 @@ function normalizeEmptyArrays(value: unknown): unknown {
 }
 
 describe("protocol fixture parity", () => {
-  it("found the expected 23 top-level fixture files", () => {
-    expect(fixtureFiles).toHaveLength(23);
+  it("found the expected 26 top-level fixture files", () => {
+    expect(fixtureFiles).toHaveLength(26);
     expect(fixtureFiles).toContain("hello-features.json");
   });
 

@@ -41,6 +41,16 @@ export function claimIdLookupKey(eventKey: string, eventKind: string, target: st
   return `claim:${eventKey}:${eventKind}:${target}`;
 }
 
+/** the host-supplied id of the outbound request a send decision creates. */
+export function requestIdLookupKey(eventKey: string): string {
+  return `request:${eventKey}`;
+}
+
+/** the host-supplied id for a record a claimless local decision may create. */
+export function recordIdLookupKey(eventKey: string, recordKind: string, peer: PeerKey): string {
+  return `record:${eventKey}:${recordKind}:${peer}`;
+}
+
 export const DecisionClaimSchema = z.object({
   id: RecordIdSchema,
   target: z.string(),

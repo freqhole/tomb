@@ -10,7 +10,10 @@ mod accept;
 mod contact;
 mod contract;
 mod deadline;
+mod decide_support;
 mod decision;
+mod edge;
+mod local;
 mod memory;
 mod model;
 mod owner;
@@ -23,7 +26,10 @@ mod rules;
 mod scope;
 mod service;
 mod sqlite;
+#[cfg(test)]
+mod transition_tests;
 pub mod wire;
+mod wire_bodies;
 
 pub use accept::{
     default_accept_rules, evaluate_accept_rules, AcceptAccess, AcceptAction, AcceptCondition,
@@ -40,9 +46,11 @@ pub use deadline::{
     calculate_friend_outcome_deadline, calculate_friend_request_deadline, DeadlineError,
 };
 pub use decision::{
+    claim_id_lookup_key, lock_target_for, record_id_lookup_key, request_id_lookup_key,
     DecisionClaim, DecisionIds, FriendRequestOutcomeEvent, IncomingFriendRequest, Introduction,
     RateWindow, RequestSource, SocialRecordKind,
 };
+pub use local::SendFriendRequestEvent;
 pub use memory::MemorySocialStore;
 pub use model::{
     Avatar, OutboundRequestBody, PartyRef, PendingRequestBody, ProfileCard, RelayedOutcomeBody,
@@ -81,3 +89,4 @@ pub use scope::{
 };
 pub use service::{SocialService, SocialServiceImpl};
 pub use sqlite::{load_policy_in_transaction, SqliteSocialStore};
+pub use wire_bodies::{friend_outcome_body, friend_request_body, SenderProfile};

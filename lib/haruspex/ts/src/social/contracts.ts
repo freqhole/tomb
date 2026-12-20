@@ -432,12 +432,13 @@ export const DecisionSchema = decisionSchema();
 
 export interface EffectReceipt {
   readonly effectId: z.output<typeof EffectIdSchema>;
-  readonly status: "completed";
+  /** a send is best effort: a failed send still finalizes the decision it belongs to. */
+  readonly status: "completed" | "failed";
 }
 
 export const EffectReceiptSchema: z.ZodType<EffectReceipt> = z.strictObject({
   effectId: EffectIdSchema,
-  status: z.literal("completed"),
+  status: z.enum(["completed", "failed"]),
 });
 
 export type EffectReport = { readonly type: "executed"; readonly receipt: EffectReceipt };

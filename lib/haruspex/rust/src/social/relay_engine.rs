@@ -1,7 +1,10 @@
 //! host-bound relay orchestration; transport identity and origin verification stay with the host.
 
+use crate::friend::{FriendDirection, FriendStatus};
 use crate::identity::PeerKey;
 
+use super::decide_support::next_rev;
+use super::edge::upsert_edge;
 use super::{
     effective_policy, Caller, Decision, DecisionClaimState, DecisionIds, DeltaOperation,
     EffectiveSocialPolicy, FriendOutcome, FriendRequestOutcomeEvent, FriendRequestStatus,
@@ -420,12 +423,45 @@ impl<'a> SocialRelayEngine<'a> {
             .filter(|rev| *rev <= super::MAX_UNIX_MILLIS as u64)
             .ok_or_else(|| invalid("revision", "revision exceeds safe integer range"))?;
         updated.envelope.updated_at = now.get();
+        let accepted = status == FriendRequestStatus::Accepted;
         updated.body.status = status;
+        let mut operations = vec![DeltaOperation::Upsert {
+            record: SocialRecord::PendingRequest(updated),
+        }];
+        if accepted {
+            // an outbound request of our own to the same peer is answered by this accept as well.
+            let outbound = snapshot.outbound_requests.iter().find(|request| {
+                request.envelope.deleted_at.is_none()
+                    && request.body.to.key == *peer
+                    && request.body.status == FriendRequestStatus::Pending
+                    && request.body.expires_at.map_or(true, |expiry| expiry > now)
+            });
+            if let Some(outbound) = outbound {
+                let mut answered = outbound.clone();
+                answered.envelope.rev =
+                    next_rev(answered.envelope.rev, "outbound request revision")?;
+                answered.envelope.updated_at = now.get();
+                answered.body.status = FriendRequestStatus::Accepted;
+                operations.push(DeltaOperation::Upsert {
+                    record: SocialRecord::OutboundRequest(answered),
+                });
+            }
+            operations.extend(upsert_edge(
+                &snapshot,
+                peer,
+                FriendStatus::Accepted,
+                if outbound.is_some() {
+                    FriendDirection::Outbound
+                } else {
+                    FriendDirection::Inbound
+                },
+                now,
+                Some(format!("{}/friend_edge", claim_id.as_str())),
+            )?);
+        }
         let mut decision = Decision {
             delta: super::SocialDelta {
-                operations: vec![DeltaOperation::Upsert {
-                    record: SocialRecord::PendingRequest(updated),
-                }],
+                operations,
                 claim: Some(super::DecisionClaim {
                     id: claim_id.clone(),
                     target: target.clone(),

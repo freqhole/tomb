@@ -1,0 +1,17 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { describe, it } from "vitest";
+
+import { expectScenarioPasses, parseScenario, runScenario } from "../scenario.js";
+import { buildWorld } from "./world.fixture.js";
+
+const scenarioDir = new URL("../../../../rust/fixtures/scenarios/", import.meta.url);
+const files = readdirSync(scenarioDir).filter((name) => name.endsWith(".json")).sort();
+
+describe("shared scenarios on the peer core", () => {
+  it.each(files)("%s", async (file) => {
+    const scenario = parseScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
+    const world = buildWorld(scenario.cast);
+    expectScenarioPasses(await runScenario(scenario, world.env));
+    for (const core of Object.values(world.cores)) await core.close();
+  });
+});

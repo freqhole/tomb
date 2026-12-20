@@ -392,6 +392,10 @@ mod tests {
                 accent_color: None,
                 is_hub: None,
                 ext: None,
+                request_id: None,
+                sent_at: None,
+                expires_at: None,
+                message: None,
             }),
         ];
 

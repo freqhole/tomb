@@ -1,0 +1,8 @@
+{
+    "v": 1,
+    "type": "friend-reject",
+    "fromNodeId": "node-abc123",
+    "requestId": "request-1",
+    "resolvedAt": 2000,
+    "requestDeadline": 86401000
+}

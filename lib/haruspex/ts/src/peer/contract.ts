@@ -126,3 +126,27 @@ export interface ScenarioPeer {
   /** closes and reopens the peer on the same store, as an app does at launch. */
   restart(): Promise<void>;
 }
+
+/** what the runner needs from its environment. */
+export interface ScenarioEnv {
+  readonly peers: Readonly<Record<CastName, ScenarioPeer>>;
+  readonly clock: ManualClock;
+  readonly network: LoopbackNetwork;
+}
+
+/** the outcome of one step; a failed `expect` carries both sides as json text so a failure reads clearly. */
+export interface ScenarioStepResult {
+  readonly index: number;
+  readonly step: ScenarioStep;
+  readonly ok: boolean;
+  /** present when ok is false: a command error, or "expected ... but got ..." for an expect. */
+  readonly message?: string;
+  readonly expected?: string;
+  readonly actual?: string;
+}
+
+export interface ScenarioReport {
+  readonly name: string;
+  readonly ok: boolean;
+  readonly steps: readonly ScenarioStepResult[];
+}

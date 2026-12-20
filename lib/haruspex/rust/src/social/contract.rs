@@ -834,6 +834,8 @@ pub struct EffectReceipt {
 #[serde(rename_all = "snake_case")]
 pub enum EffectStatus {
     Completed,
+    /// a send is best effort: a failed send still finalizes the decision it belongs to.
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

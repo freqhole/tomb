@@ -120,6 +120,289 @@
       "expected_claim": "drop_blocked",
       "expected_status": null,
       "expected_expires_at": null
+    },
+    {
+      "name": "auto-accepted request creates an outbound edge and replies with friend-accept",
+      "request_id": "accepted-with-edge",
+      "source": "direct",
+      "request_mode": "everyone",
+      "relayed_requests": "same_as_direct",
+      "gossip_invites": "same_as_direct",
+      "outbound_pending": true,
+      "blocked": false,
+      "now": 1000,
+      "sent_at": 10,
+      "expires_at": 86400001,
+      "ttl_days": 1,
+      "expected_claim": "accepted",
+      "expected_status": "accepted",
+      "expected_expires_at": 86400001,
+      "expected_edge": { "status": "accepted", "direction": "outbound", "rev": 0, "deleted": false },
+      "expected_effects": [
+        {
+          "type": "send",
+          "to": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "message": {
+            "type": "friend-accept",
+            "v": 1,
+            "fromNodeId": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "fromUsername": "",
+            "requestId": "accepted-with-edge",
+            "resolvedAt": 1000,
+            "requestDeadline": 86400001
+          }
+        }
+      ]
+    },
+    {
+      "name": "a pending request creates no edge and sends nothing",
+      "request_id": "pending-no-edge",
+      "source": "direct",
+      "request_mode": "everyone",
+      "relayed_requests": "same_as_direct",
+      "gossip_invites": "same_as_direct",
+      "outbound_pending": false,
+      "blocked": false,
+      "now": 1000,
+      "sent_at": 10,
+      "expires_at": 86400011,
+      "ttl_days": 1,
+      "expected_claim": "pending",
+      "expected_status": "pending",
+      "expected_expires_at": 86400010,
+      "expected_edge": null,
+      "expected_effects": []
+    },
+    {
+      "name": "a blocked peer gets no reply and no edge change",
+      "request_id": "blocked-silent",
+      "source": "direct",
+      "request_mode": "everyone",
+      "relayed_requests": "same_as_direct",
+      "gossip_invites": "same_as_direct",
+      "outbound_pending": true,
+      "blocked": true,
+      "now": 1000,
+      "sent_at": 10,
+      "expires_at": 86400010,
+      "ttl_days": 1,
+      "expected_claim": "drop_blocked",
+      "expected_status": null,
+      "expected_expires_at": null,
+      "expected_edge": null,
+      "expected_effects": []
+    },
+    {
+      "name": "an accepted relayed request has no direct way back and sends nothing",
+      "request_id": "relayed-accepted",
+      "source": "relayed",
+      "request_mode": "everyone",
+      "relayed_requests": "same_as_direct",
+      "gossip_invites": "same_as_direct",
+      "outbound_pending": true,
+      "blocked": false,
+      "now": 1000,
+      "sent_at": 10,
+      "expires_at": 86400001,
+      "ttl_days": 1,
+      "expected_claim": "accepted",
+      "expected_status": "accepted",
+      "expected_expires_at": 86400001,
+      "expected_edge": { "status": "accepted", "direction": "outbound", "rev": 0, "deleted": false },
+      "expected_effects": []
+    }
+  ],
+  "outcome_cases": [
+    {
+      "name": "an accepted outcome accepts the request and creates an outbound edge",
+      "request_id": "outcome-accepted",
+      "outcome": "accepted",
+      "outbound_pending": true,
+      "outbound_expires_at": 2000,
+      "event_deadline": 2000,
+      "blocked": false,
+      "now": 1000,
+      "expected_claim": "accepted",
+      "expected_outbound_status": "accepted",
+      "expected_edge": { "status": "accepted", "direction": "outbound", "rev": 0, "deleted": false }
+    },
+    {
+      "name": "a rejected outcome rejects the request and creates no edge",
+      "request_id": "outcome-rejected",
+      "outcome": "rejected",
+      "outbound_pending": true,
+      "outbound_expires_at": 2000,
+      "event_deadline": 2000,
+      "blocked": false,
+      "now": 1000,
+      "expected_claim": "rejected",
+      "expected_outbound_status": "rejected",
+      "expected_edge": null
+    },
+    {
+      "name": "an accept without a pending outbound request is dropped",
+      "request_id": "outcome-unsolicited",
+      "outcome": "accepted",
+      "outbound_pending": false,
+      "outbound_expires_at": null,
+      "event_deadline": null,
+      "blocked": false,
+      "now": 1000,
+      "expected_claim": "drop_without_pending_outbound",
+      "expected_outbound_status": null,
+      "expected_edge": null
+    },
+    {
+      "name": "an accept naming a different deadline is dropped",
+      "request_id": "outcome-deadline",
+      "outcome": "accepted",
+      "outbound_pending": true,
+      "outbound_expires_at": 2000,
+      "event_deadline": 3000,
+      "blocked": false,
+      "now": 1000,
+      "expected_claim": "drop_deadline_mismatch",
+      "expected_outbound_status": null,
+      "expected_edge": null
+    },
+    {
+      "name": "an accept from a blocked peer is dropped",
+      "request_id": "outcome-blocked",
+      "outcome": "accepted",
+      "outbound_pending": true,
+      "outbound_expires_at": 2000,
+      "event_deadline": 2000,
+      "blocked": true,
+      "now": 1000,
+      "expected_claim": "drop_blocked",
+      "expected_outbound_status": null,
+      "expected_edge": null
+    }
+  ],
+  "send_cases": [
+    {
+      "name": "sending creates a pending outbound request and one send effect",
+      "request_id": "send-1",
+      "to": "remote",
+      "blocked": false,
+      "already_friend": false,
+      "pending_outbound": false,
+      "now": 1000,
+      "ttl_days": 1,
+      "introduction": { "name": "nancy", "bio": "hi", "avatar": null, "accent": 7, "message": "hello" },
+      "expected_claim": "sent",
+      "expected_outbound": { "status": "pending", "sent_at": 1000, "expires_at": 86401000 },
+      "expected_effects": [
+        {
+          "type": "send",
+          "to": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "message": {
+            "type": "friend-request",
+            "v": 1,
+            "fromNodeId": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "fromUsername": "nancy",
+            "bio": "hi",
+            "accentColor": 7,
+            "requestId": "send-1",
+            "sentAt": 1000,
+            "expiresAt": 86401000,
+            "message": "hello"
+          }
+        }
+      ]
+    },
+    {
+      "name": "sending to yourself is refused",
+      "request_id": "send-self",
+      "to": "local",
+      "blocked": false,
+      "already_friend": false,
+      "pending_outbound": false,
+      "now": 1000,
+      "ttl_days": 1,
+      "introduction": { "name": "nancy", "bio": null, "avatar": null, "accent": null, "message": null },
+      "expected_claim": "drop_self",
+      "expected_outbound": null,
+      "expected_effects": []
+    },
+    {
+      "name": "sending to a blocked peer is refused",
+      "request_id": "send-blocked",
+      "to": "remote",
+      "blocked": true,
+      "already_friend": false,
+      "pending_outbound": false,
+      "now": 1000,
+      "ttl_days": 1,
+      "introduction": { "name": "nancy", "bio": null, "avatar": null, "accent": null, "message": null },
+      "expected_claim": "drop_blocked",
+      "expected_outbound": null,
+      "expected_effects": []
+    },
+    {
+      "name": "sending to a friend is refused",
+      "request_id": "send-friend",
+      "to": "remote",
+      "blocked": false,
+      "already_friend": true,
+      "pending_outbound": false,
+      "now": 1000,
+      "ttl_days": 1,
+      "introduction": { "name": "nancy", "bio": null, "avatar": null, "accent": null, "message": null },
+      "expected_claim": "drop_already_friend",
+      "expected_outbound": null,
+      "expected_effects": []
+    },
+    {
+      "name": "sending while a request is live creates no second record or send",
+      "request_id": "send-duplicate",
+      "to": "remote",
+      "blocked": false,
+      "already_friend": false,
+      "pending_outbound": true,
+      "now": 1000,
+      "ttl_days": 1,
+      "introduction": { "name": "nancy", "bio": null, "avatar": null, "accent": null, "message": null },
+      "expected_claim": "drop_duplicate_pending",
+      "expected_outbound": null,
+      "expected_effects": []
+    }
+  ],
+  "local_cases": [
+    {
+      "name": "blocking a stranger creates a blocked edge",
+      "command": "block",
+      "existing_edge": null,
+      "now": 1000,
+      "expected_edge": { "status": "blocked", "direction": "inbound", "rev": 0, "deleted": false }
+    },
+    {
+      "name": "blocking a friend updates the existing edge",
+      "command": "block",
+      "existing_edge": { "status": "accepted", "deleted": false },
+      "now": 1000,
+      "expected_edge": { "status": "blocked", "direction": "inbound", "rev": 1, "deleted": false }
+    },
+    {
+      "name": "blocking an already blocked peer changes nothing",
+      "command": "block",
+      "existing_edge": { "status": "blocked", "deleted": false },
+      "now": 1000,
+      "expected_edge": null
+    },
+    {
+      "name": "removing a friend tombstones the edge",
+      "command": "remove",
+      "existing_edge": { "status": "accepted", "deleted": false },
+      "now": 1000,
+      "expected_edge": { "status": "accepted", "direction": "inbound", "rev": 1, "deleted": true }
+    },
+    {
+      "name": "removing a stranger changes nothing",
+      "command": "remove",
+      "existing_edge": null,
+      "now": 1000,
+      "expected_edge": null
     }
   ]
 }

@@ -1,0 +1,139 @@
+// retry and expiry timers. everything goes through the injected clock, and a timer's callback
+// does its sending from memory so a manual clock can drive a whole advance deterministically.
+
+import type { PeerKey } from "../../identity/index.js";
+import { UnixMillisSchema } from "../../social/primitives.js";
+import { friendRequestBody, type WireBody } from "../../social/wire-messages.js";
+import type { Cancel } from "../contract.js";
+import type { CoreContext, Timers } from "./context.js";
+import { scopeFor } from "./ids.js";
+
+// policy-free constants for now: the first resend waits 30s, then doubles up to one hour.
+const FIRST_RETRY_MS = 30_000;
+const MAX_RETRY_MS = 3_600_000;
+// reachability can trigger a resend at most this often per peer, which ends resend ping-pong.
+const MIN_FLUSH_GAP_MS = 5_000;
+
+interface Retry {
+  readonly to: PeerKey;
+  readonly body: WireBody;
+  readonly deadline: number;
+  delay: number;
+  cancel: Cancel;
+}
+
+export function createTimers(ctx: CoreContext): Timers {
+  const retries = new Map<string, Retry>();
+  const lastFlush = new Map<PeerKey, number>();
+  let expiry: { at: number; cancel: Cancel } | undefined;
+  let closed = false;
+
+  function arm(id: string, retry: Retry): void {
+    retry.cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + retry.delay), () => fire(id));
+  }
+
+  function fire(id: string): void {
+    const retry = retries.get(id);
+    if (retry === undefined || closed) return;
+    if (ctx.clock.now() >= retry.deadline) {
+      retries.delete(id);
+      return;
+    }
+    // the next attempt is scheduled before the send so a long advance chains every attempt.
+    retry.delay = Math.min(retry.delay * 2, MAX_RETRY_MS);
+    arm(id, retry);
+    ctx.track(ctx.send(retry.to, retry.body));
+  }
+
+  async function prune(): Promise<void> {
+    const snapshot = await ctx.read();
+    const peers = [
+      ...snapshot.pendingRequests.map((request) => request.from.key),
+      ...snapshot.outboundRequests.map((request) => request.to.key),
+    ];
+    const result = await ctx.service.pruneExpired(
+      scopeFor(ctx.key, peers.filter((peer): peer is PeerKey => peer !== null)),
+      ctx.clock.now(),
+    );
+    if (!result.ok) ctx.emergent("prune_failed", ctx.describe(result.error));
+    await reconcile(true);
+  }
+
+  async function reconcile(afterPrune = false): Promise<void> {
+    if (closed) return;
+    const snapshot = await ctx.read();
+    const now = ctx.clock.now();
+    const blocked = new Set(snapshot.edges
+      .filter((edge) => edge.deleted_at == null && edge.status === "blocked")
+      .map((edge) => edge.peer_key));
+    const live = snapshot.outboundRequests.filter((request) =>
+      request.status === "pending" && request.deleted_at == null &&
+      request.expires_at != null && request.expires_at > now &&
+      !blocked.has(request.to.key)
+    );
+    const liveIds = new Set(live.map((request) => request.id));
+    for (const [id, retry] of retries) {
+      if (!liveIds.has(id)) {
+        retry.cancel();
+        retries.delete(id);
+      }
+    }
+    for (const request of live) {
+      if (retries.has(request.id) || request.to.key === null || request.expires_at == null) continue;
+      const retry: Retry = {
+        to: request.to.key,
+        body: friendRequestBody({
+          from: ctx.key,
+          introduction: ctx.intro,
+          requestId: request.id,
+          sentAt: request.sent_at,
+          expiresAt: request.expires_at,
+        }),
+        deadline: request.expires_at,
+        delay: FIRST_RETRY_MS,
+        cancel: () => undefined,
+      };
+      retries.set(request.id, retry);
+      arm(request.id, retry);
+    }
+
+    const deadlines = [...snapshot.pendingRequests, ...snapshot.outboundRequests]
+      .filter((request) => request.deleted_at == null && request.expires_at != null)
+      .map((request) => request.expires_at as number);
+    const due = deadlines.some((deadline) => deadline <= now);
+    const next = deadlines.filter((deadline) => deadline > now).sort((a, b) => a - b)[0];
+    if (due && !afterPrune) {
+      ctx.track(prune());
+    } else if (next !== undefined && expiry?.at !== next) {
+      expiry?.cancel();
+      expiry = {
+        at: next,
+        cancel: ctx.clock.schedule(UnixMillisSchema.parse(next), () => { if (!closed) ctx.track(prune()); }),
+      };
+    } else if (next === undefined) {
+      expiry?.cancel();
+      expiry = undefined;
+    }
+  }
+
+  async function flush(peer: PeerKey): Promise<void> {
+    const now = ctx.clock.now();
+    const last = lastFlush.get(peer);
+    if (last !== undefined && now - last < MIN_FLUSH_GAP_MS) return;
+    lastFlush.set(peer, now);
+    for (const retry of [...retries.values()]) {
+      if (retry.to === peer) await ctx.send(retry.to, retry.body);
+    }
+  }
+
+  return {
+    reconcile,
+    flush,
+    close() {
+      closed = true;
+      expiry?.cancel();
+      for (const retry of retries.values()) retry.cancel();
+      retries.clear();
+    },
+  };
+}

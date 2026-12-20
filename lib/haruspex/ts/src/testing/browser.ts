@@ -32,3 +32,7 @@ export {
 } from "./hub-doubles.js";
 export { storyPeople, addFriendStage, addFriendStateFixtures } from "./view-model-fixtures.js";
 export { friendListStage, friendRequestsStage } from "./friends-requests-fixtures.js";
+export { createManualClock, systemClock } from "../peer/clock.js";
+export { createLoopbackNetwork } from "../peer/loopback.js";
+export { expectScenarioPasses, parseDuration, parseScenario, runScenario } from "../peer/scenario.js";
+export { cast, castByKey, castKey, createSeqIds } from "./cast.js";

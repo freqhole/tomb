@@ -1,0 +1,201 @@
+// shared pieces of the social service: finalizing decisions that carry send effects, and the
+// authorized load used by the local-command entry points.
+
+import { DEFAULT_RECORD_LIMITS } from "../record/extra.js";
+import type { ExtRegistry } from "../record/ext_registry.js";
+import {
+  SocialStoreError,
+  type Decision,
+  type DecisionClaimState,
+  type Effect,
+  type EffectReport,
+  type Result,
+  type SocialError,
+  type SocialScope,
+  type SocialServiceResult,
+  type SocialSnapshot,
+  type SocialStore,
+  type SocialTransaction,
+} from "./contracts.js";
+import { grantsFromRecords } from "./grant.js";
+import { effectivePolicy, type PolicyBounds } from "./policy.js";
+import type { EffectiveSocialPolicy } from "./contracts.js";
+import type { RecordId, UnixMillis } from "./primitives.js";
+import { authorize } from "./rules.js";
+import type { Caller } from "./scope.js";
+
+/**
+ * performs send effects outside any transaction. one report per effect, in order; a send that
+ * fails is reported as failed, never thrown, and never undoes the decision it belongs to.
+ */
+export interface EffectExecutor {
+  execute(effects: readonly Effect[]): Promise<readonly EffectReport[]>;
+}
+
+export function storeFailure(error: unknown): SocialError {
+  if (error instanceof SocialStoreError) return { code: "store", error };
+  return {
+    code: "invalid_record",
+    field: "social service",
+    reason: error instanceof Error ? error.message : "social operation failed",
+  };
+}
+
+export async function rollback(transaction: SocialTransaction): Promise<void> {
+  try {
+    await transaction.rollback();
+  } catch {
+    // preserve the original failure
+  }
+}
+
+function isSend(effect: Effect): boolean {
+  const kind = effect.kind;
+  return typeof kind === "object" && kind !== null && !Array.isArray(kind) && kind.type === "send";
+}
+
+function requireSendOnly(effects: readonly Effect[], executor: EffectExecutor | undefined): void {
+  if (executor === undefined || !effects.every(isSend)) {
+    throw new SocialStoreError("unavailable", "only send effects can be executed and recovered");
+  }
+}
+
+async function finalizeSends(
+  store: SocialStore,
+  executor: EffectExecutor,
+  claimId: RecordId,
+  effects: readonly Effect[],
+): Promise<Result<SocialServiceResult, SocialError>> {
+  let reports: readonly EffectReport[];
+  try {
+    reports = await executor.execute(effects);
+  } catch {
+    reports = effects.map((effect) => ({
+      type: "executed" as const,
+      receipt: { effectId: effect.id, status: "failed" as const },
+    }));
+  }
+  let tx: SocialTransaction | undefined;
+  try {
+    tx = await store.begin();
+    const result = await tx.applyAndFinalize(claimId, reports);
+    await tx.commit();
+    return { ok: true, value: result };
+  } catch (error) {
+    if (tx) await rollback(tx);
+    return { ok: false, error: storeFailure(error) };
+  }
+}
+
+/**
+ * settles a claim that already exists. a finalized claim returns its saved result; a pending
+ * one is finished, re-sending its (idempotent) send effects first. owns `tx`.
+ */
+export async function settleExisting(
+  store: SocialStore,
+  executor: EffectExecutor | undefined,
+  tx: SocialTransaction,
+  claimId: RecordId,
+  existing: DecisionClaimState,
+): Promise<Result<SocialServiceResult, SocialError>> {
+  try {
+    if (existing.state === "finalized") {
+      await tx.commit();
+      return { ok: true, value: existing.result };
+    }
+    if (existing.decision.effects.length === 0) {
+      const result = await tx.applyAndFinalize(claimId, []);
+      await tx.commit();
+      return { ok: true, value: result };
+    }
+    requireSendOnly(existing.decision.effects, executor);
+    await tx.commit();
+  } catch (error) {
+    await rollback(tx);
+    return { ok: false, error: storeFailure(error) };
+  }
+  return finalizeSends(store, executor!, claimId, existing.decision.effects);
+}
+
+/**
+ * claims a new decision first (first wins), then applies it. with send effects the claim is
+ * committed pending, the sends run outside the transaction, and a second transaction applies
+ * the delta and finalizes with the reports. owns `tx`.
+ */
+export async function settleNew(
+  store: SocialStore,
+  executor: EffectExecutor | undefined,
+  tx: SocialTransaction,
+  decision: Decision,
+  claimId: RecordId,
+): Promise<Result<SocialServiceResult, SocialError>> {
+  try {
+    if (decision.effects.length === 0) {
+      await tx.claimFirstWins(decision);
+      const result = await tx.applyAndFinalize(claimId, []);
+      await tx.commit();
+      return { ok: true, value: result };
+    }
+    requireSendOnly(decision.effects, executor);
+    await tx.claimFirstWins(decision);
+    await tx.commit();
+  } catch (error) {
+    await rollback(tx);
+    return { ok: false, error: storeFailure(error) };
+  }
+  return finalizeSends(store, executor!, claimId, decision.effects);
+}
+
+export interface AuthorizedLoad {
+  readonly tx: SocialTransaction;
+  readonly snapshot: SocialSnapshot;
+  readonly policy: EffectiveSocialPolicy;
+}
+
+/** opens a transaction, loads the scope and requires write access to the friends dataset for the caller. */
+export async function loadAuthorized(
+  store: SocialStore,
+  caller: Caller,
+  bounds: PolicyBounds,
+  registry: ExtRegistry,
+  scope: SocialScope,
+  now: UnixMillis,
+): Promise<Result<AuthorizedLoad, SocialError>> {
+  let tx: SocialTransaction | undefined;
+  try {
+    tx = await store.begin();
+    const snapshot = await tx.load(scope);
+    if (snapshot.localPeer !== scope.localPeer) {
+      throw new SocialStoreError("unavailable", "loaded owner does not match trusted scope");
+    }
+    const effective = effectivePolicy(snapshot.policy, bounds);
+    if (!effective.ok) {
+      await rollback(tx);
+      return {
+        ok: false,
+        error: {
+          code: "invalid_record",
+          field: "social_policy",
+          reason: "message" in effective.error ? effective.error.message : effective.error.code,
+        },
+      };
+    }
+    const grants = grantsFromRecords(snapshot.appGrants, registry, DEFAULT_RECORD_LIMITS);
+    const decision = authorize(
+      effective.value.apps,
+      grants,
+      registry,
+      caller,
+      { kind: "dataset", name: "friends" },
+      "write",
+      now,
+    );
+    if (decision !== "allow") {
+      throw new SocialStoreError("unavailable", "social write authorization denied");
+    }
+    return { ok: true, value: { tx, snapshot, policy: effective.value } };
+  } catch (error) {
+    if (tx) await rollback(tx);
+    return { ok: false, error: storeFailure(error) };
+  }
+}

@@ -1,0 +1,146 @@
+// in-process peer transport with ordered delivery and deterministic settling.
+import type { PeerKey } from "../identity/index.js";
+import type { Clock, LoopbackNetwork, Stream, Transport } from "./contract.js";
+
+type Handler = Parameters<Transport["onStream"]>[0];
+
+function inbox() {
+  const queued: Uint8Array[] = [];
+  let closed = false;
+  let wake: (() => void) | undefined;
+
+  const frames = (async function* () {
+    while (true) {
+      const frame = queued.shift();
+      if (frame !== undefined) yield frame;
+      else if (closed) return;
+      else await new Promise<void>(resolve => { wake = resolve; });
+    }
+  })();
+
+  function notify(): void {
+    const resume = wake;
+    wake = undefined;
+    resume?.();
+  }
+
+  return {
+    frames: () => frames,
+    deliver(frame: Uint8Array) {
+      queued.push(frame);
+      notify();
+    },
+    close() {
+      closed = true;
+      notify();
+    },
+  };
+}
+
+export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwork {
+  const offline = new Set<PeerKey>();
+  const handlers = new Map<PeerKey, Set<{ handle: Handler }>>();
+  const connections = new Set<{ from: PeerKey; to: PeerKey; close: () => void }>();
+  const pending = new Set<Promise<void>>();
+  const errors: unknown[] = [];
+  let activity = 0;
+
+  function track(work: () => void | Promise<void>, onError?: (error: unknown) => void): Promise<void> {
+    activity++;
+    const result = Promise.resolve().then(work);
+    const completion = result.then(
+      () => { pending.delete(completion); },
+      error => {
+        pending.delete(completion);
+        onError?.(error);
+      },
+    );
+    pending.add(completion);
+    return result;
+  }
+
+  return {
+    isOnline: peer => !offline.has(peer),
+    setOnline(peer, online) {
+      if (online) {
+        offline.delete(peer);
+      } else {
+        offline.add(peer);
+        for (const connection of connections) {
+          if (connection.from === peer || connection.to === peer) connection.close();
+        }
+      }
+    },
+    transportFor(self) {
+      return {
+        self,
+        onStream(handle) {
+          const registration = { handle };
+          const registered = handlers.get(self) ?? new Set();
+          registered.add(registration);
+          handlers.set(self, registered);
+          return () => {
+            if (registered.delete(registration) && registered.size === 0) handlers.delete(self);
+          };
+        },
+        async dial(to) {
+          const registered = handlers.get(to);
+          if (offline.has(self) || offline.has(to) || !registered?.size) {
+            return { ok: false, error: { kind: "unreachable" } };
+          }
+
+          const caller = inbox();
+          // each registration receives the caller's frames without competing for reads.
+          const receivers = [...registered].map(({ handle }) => ({ handle, input: inbox() }));
+          let closed = false;
+          const connection = { from: self, to, close };
+          connections.add(connection);
+
+          function close(): void {
+            if (closed) return;
+            closed = true;
+            connections.delete(connection);
+            caller.close();
+            for (const { input } of receivers) input.close();
+          }
+
+          function endpoint(input: ReturnType<typeof inbox>, targets: ReturnType<typeof inbox>[]): Stream {
+            return {
+              frames: input.frames,
+              send(frame) {
+                const bytes = Uint8Array.from(frame);
+                return track(() => {
+                  if (closed) throw new Error("loopback stream is closed");
+                  for (const target of targets) target.deliver(bytes.slice());
+                });
+              },
+              close,
+            };
+          }
+
+          for (const { handle, input } of receivers) {
+            track(() => handle(self, endpoint(input, [caller])), error => errors.push(error));
+          }
+          return { ok: true, stream: endpoint(caller, receivers.map(({ input }) => input)) };
+        },
+      };
+    },
+    async settle() {
+      // readers that wait for end of stream must finish or be closed before settling.
+      for (let idle = 0; idle < 4;) {
+        const previous = activity;
+        if (pending.size) {
+          await Promise.all(pending);
+          idle = 0;
+        } else {
+          await Promise.resolve();
+          idle = activity === previous ? idle + 1 : 0;
+        }
+      }
+
+      const failures = errors.splice(0);
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) throw new AggregateError(failures, "loopback stream handlers failed");
+    },
+  };
+}

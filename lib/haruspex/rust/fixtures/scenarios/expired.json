@@ -1,0 +1,14 @@
+{
+  "name": "expired",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } },
+    { "advance": "61d" },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": { "$length": 0 } }, "friends": { "$length": 0 } } },
+    { "online": "sluggo" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } }, "friends": { "$length": 0 } } }
+  ]
+}

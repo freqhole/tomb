@@ -61,6 +61,46 @@ pub struct DecisionClaim {
     pub decided_at: UnixMillis,
 }
 
+/// the lock target of one (event kind, peer, request) triple; mirrors the ts `lockTargetFor`.
+pub fn lock_target_for(
+    peer: &PeerKey,
+    request_id: &str,
+    event_kind: &str,
+) -> Result<String, &'static str> {
+    use sha2::{Digest, Sha256};
+    let peer = peer
+        .canonical_text()
+        .map_err(|_| "invalid lock-target peer")?;
+    if request_id.is_empty() || event_kind.is_empty() {
+        return Err("a lock target needs a request id and an event kind");
+    }
+    let canonical = crate::record::canonical_json(&serde_json::json!({
+        "peer": peer,
+        "request_id": request_id,
+        "event_kind": event_kind,
+    }))
+    .map_err(|_| "invalid lock target")?;
+    Ok(format!(
+        "social/request/{}",
+        hex::encode(Sha256::digest(canonical.as_bytes()))
+    ))
+}
+
+/// the key under which a host supplies the stable claim id for one lock target.
+pub fn claim_id_lookup_key(event_key: &str, event_kind: &str, target: &str) -> String {
+    format!("claim:{event_key}:{event_kind}:{target}")
+}
+
+/// the key under which a host supplies the id of the outbound request a send creates.
+pub fn request_id_lookup_key(event_key: &str) -> String {
+    format!("request:{event_key}")
+}
+
+/// the key under which a host supplies the id of a record a claimless local decision may create.
+pub fn record_id_lookup_key(event_key: &str, record_kind: &str, peer: &str) -> String {
+    format!("record:{event_key}:{record_kind}:{peer}")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RateWindow {
     pub peer: PeerKey,

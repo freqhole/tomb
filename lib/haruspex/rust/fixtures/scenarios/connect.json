@@ -1,0 +1,8 @@
+{
+  "name": "connect",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": { "$length": 0 } } }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "name": "friend-request",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] }, "friends": { "$length": 0 } } },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] }, "friends": { "$length": 0 } } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }], "requests": { "incoming": [{ "from": "nancy", "status": "accepted" }] } } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }], "requests": { "outgoing": [{ "to": "sluggo", "status": "accepted" }] } } }
+  ]
+}

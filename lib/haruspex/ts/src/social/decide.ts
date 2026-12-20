@@ -1,9 +1,6 @@
 import { evaluateAccept, type AcceptAction, type AcceptFacts } from "./accept.js";
 import { calculateFriendRequestDeadline } from "./deadline.js";
 import {
-  claimIdLookupKey,
-  DecisionIdsSchema,
-  lockTargetFor,
   type DecisionIds,
   type FriendRequestOutcomeEvent,
   type IncomingFriendRequest,
@@ -17,58 +14,25 @@ import type {
   SocialError,
   SocialSnapshot,
 } from "./contracts.js";
+import {
+  claimedDecision,
+  claimReference,
+  derivedId,
+  nextRevision,
+  sendEffect,
+} from "./decide-shared.js";
+import { liveEdge, upsertEdge } from "./edge.js";
 import type { UnixMillis } from "./primitives.js";
-import { RecordIdSchema, UnixMillisSchema, type RecordId } from "./primitives.js";
+import { RecordIdSchema, UnixMillisSchema } from "./primitives.js";
 import { pendingRequestFromWire } from "./model.js";
+import { friendOutcomeBody, type SenderProfile } from "./wire-messages.js";
 
-interface ClaimReference {
-  readonly id: RecordId;
-  readonly target: string;
-}
-
-function claimReference(
-  ids: DecisionIds,
-  eventKind: string,
-  peer: IncomingFriendRequest["from"],
-  requestId: string,
-): Result<ClaimReference, SocialError> {
-  const parsedIds = DecisionIdsSchema.safeParse({
-    event_key: ids?.eventKey,
-    values: ids?.values,
-  });
-  if (!parsedIds.success) {
-    return {
-      ok: false,
-      error: { code: "invalid_record", field: "decision_ids", reason: "invalid decision ids" },
-    };
-  }
-  let target: string;
-  try {
-    target = lockTargetFor(peer, requestId, eventKind);
-  } catch (error) {
-    return {
-      ok: false,
-      error: {
-        code: "invalid_record",
-        field: "claim.target",
-        reason: error instanceof Error ? error.message : "invalid claim target",
-      },
-    };
-  }
-  const key = claimIdLookupKey(parsedIds.data.eventKey, eventKind, target);
-  const id = RecordIdSchema.safeParse(parsedIds.data.values[key]);
-  if (!id.success) {
-    return {
-      ok: false,
-      error: {
-        code: "invalid_record",
-        field: "decision_ids.values",
-        reason: `missing stable claim id: ${key}`,
-      },
-    };
-  }
-  return { ok: true, value: { id: id.data, target } };
-}
+export {
+  decideBlockPeer,
+  decideRemoveFriend,
+  decideSendFriendRequest,
+} from "./decide-local.js";
+export type { BlockPeerEvent, RemoveFriendEvent, SendFriendRequestEvent } from "./decide-local.js";
 
 function sourceAllowed(
   source: IncomingFriendRequest["source"],
@@ -85,29 +49,6 @@ function sourceAllowed(
   return false;
 }
 
-function claimedDecision(
-  claimReference: ClaimReference,
-  now: UnixMillis,
-  decision: string,
-  policy: EffectiveSocialPolicy,
-  operations: readonly DeltaOperation[] = [],
-): Decision {
-  return {
-    delta: {
-      operations,
-      claim: {
-        id: claimReference.id,
-        target: claimReference.target,
-        decision,
-        decidedAt: UnixMillisSchema.parse(now),
-      },
-      rateWindows: [],
-      policyTrace: policy.trace,
-    },
-    effects: [],
-  };
-}
-
 /** applies an incoming request without trusting its payload as authorization evidence. */
 export function decideIncomingFriendRequest(
   snapshot: SocialSnapshot,
@@ -116,11 +57,12 @@ export function decideIncomingFriendRequest(
   facts: AcceptFacts,
   now: UnixMillis,
   ids: DecisionIds,
+  localProfile: SenderProfile | null = null,
 ): Result<Decision, SocialError> {
   const claimInfo = claimReference(ids, "incoming_friend_request", event.from, event.requestId);
   if (!claimInfo.ok) return claimInfo;
   const claimRef = claimInfo.value;
-  const peerEdge = snapshot.edges.find((edge) => edge.peer_key === event.from);
+  const peerEdge = liveEdge(snapshot, event.from);
   if (peerEdge?.status === "blocked" || facts.friendStatus === "blocked") {
     return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", policy) };
   }
@@ -233,32 +175,53 @@ export function decideIncomingFriendRequest(
     op: "upsert",
     record: { kind: "pending_request", record: pending },
   }];
-  if (status === "accepted" && outbound !== undefined) {
-    if (outbound.rev === Number.MAX_SAFE_INTEGER) {
-      return {
-        ok: false,
-        error: {
-          code: "invalid_record",
-          field: "outbound request revision",
-          reason: "revision exceeds the safe-integer range",
+  if (status === "accepted") {
+    if (outbound !== undefined) {
+      const rev = nextRevision(outbound.rev, "outbound request revision");
+      if (!rev.ok) return rev;
+      operations.push({
+        op: "upsert",
+        record: {
+          kind: "outbound_request",
+          record: { ...outbound, rev: rev.value, updated_at: now, status: "accepted" },
         },
-      };
+      });
     }
-    operations.push({
-      op: "upsert",
-      record: {
-        kind: "outbound_request",
-        record: { ...outbound, rev: outbound.rev + 1, updated_at: now, status: "accepted" },
-      },
-    });
+    // identity is not permission: the edge records friendship and grants no access.
+    const edge = upsertEdge(
+      snapshot,
+      event.from,
+      "accepted",
+      outbound === undefined ? "inbound" : "outbound",
+      now,
+      derivedId(claimRef, "friend_edge"),
+    );
+    if (!edge.ok) return edge;
+    operations.push(...edge.value);
   }
+  // only a direct request has a direct way back; relayed outcomes travel through the relay.
+  const effects = event.source === "direct" && status !== "pending"
+    ? [sendEffect(
+        claimRef,
+        0,
+        event.from,
+        friendOutcomeBody({
+          from: snapshot.localPeer,
+          outcome: status,
+          profile: localProfile,
+          requestId: event.requestId,
+          resolvedAt: now,
+          requestDeadline: expiresAt,
+        }),
+      )]
+    : [];
   return {
     ok: true,
-    value: claimedDecision(claimRef, now, status, policy, operations),
+    value: claimedDecision(claimRef, now, status, policy, operations, effects),
   };
 }
 
-/** C0 contract stub; outcome transitions belong to the B3 decision implementation. */
+/** applies a requester-side outcome only to a live pending outbound request. */
 export function decideFriendRequestOutcome(
   snapshot: SocialSnapshot,
   event: FriendRequestOutcomeEvent,
@@ -269,9 +232,7 @@ export function decideFriendRequestOutcome(
   const claimInfo = claimReference(ids, "friend_request_outcome", event.from, event.requestId);
   if (!claimInfo.ok) return claimInfo;
   const claimRef = claimInfo.value;
-  if (snapshot.edges.some((edge) =>
-    edge.peer_key === event.from && edge.status === "blocked"
-  )) {
+  if (liveEdge(snapshot, event.from)?.status === "blocked") {
     return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", _policy) };
   }
   const outbound = snapshot.outboundRequests.find((request) =>
@@ -281,11 +242,16 @@ export function decideFriendRequestOutcome(
     request.deleted_at == null &&
     (request.expires_at == null || request.expires_at > now)
   );
-  if (outbound === undefined ||
-      (event.requestDeadline !== null && outbound.expires_at !== event.requestDeadline)) {
+  if (outbound === undefined) {
     return {
       ok: true,
       value: claimedDecision(claimRef, now, "drop_without_pending_outbound", _policy),
+    };
+  }
+  if (event.requestDeadline !== null && outbound.expires_at !== event.requestDeadline) {
+    return {
+      ok: true,
+      value: claimedDecision(claimRef, now, "drop_deadline_mismatch", _policy),
     };
   }
   if (event.outcome !== "accepted" && event.outcome !== "rejected") {
@@ -294,34 +260,39 @@ export function decideFriendRequestOutcome(
       value: claimedDecision(claimRef, now, "ignore_unknown_outcome", _policy),
     };
   }
-  if (outbound.rev === Number.MAX_SAFE_INTEGER) {
-    return {
-      ok: false,
-      error: {
-        code: "invalid_record",
-        field: "outbound request revision",
-        reason: "revision exceeds the safe-integer range",
+  const rev = nextRevision(outbound.rev, "outbound request revision");
+  if (!rev.ok) return rev;
+  const operations: DeltaOperation[] = [{
+    op: "upsert",
+    record: {
+      kind: "outbound_request",
+      record: {
+        ...outbound,
+        rev: rev.value,
+        updated_at: now,
+        status: event.outcome,
       },
-    };
+    },
+  }];
+  if (event.outcome === "accepted") {
+    const edge = upsertEdge(
+      snapshot,
+      event.from,
+      "accepted",
+      "outbound",
+      now,
+      derivedId(claimRef, "friend_edge"),
+    );
+    if (!edge.ok) return edge;
+    operations.push(...edge.value);
   }
   return {
     ok: true,
-    value: claimedDecision(claimRef, now, event.outcome, _policy, [{
-          op: "upsert",
-          record: {
-            kind: "outbound_request",
-            record: {
-              ...outbound,
-              rev: outbound.rev + 1,
-              updated_at: now,
-              status: event.outcome === "accepted" ? "accepted" : "rejected",
-            },
-          },
-        }]),
+    value: claimedDecision(claimRef, now, event.outcome, _policy, operations),
   };
 }
 
-/** C0 contract stub; resolver behavior remains explicit input, never inferred. */
+/** resolver behavior remains explicit input, never inferred. */
 export function decideResolveRequest(
   snapshot: SocialSnapshot,
   event: ResolveRequestEvent,
@@ -332,7 +303,7 @@ export function decideResolveRequest(
   const claimInfo = claimReference(ids, "resolve_request", event.peer, event.requestId);
   if (!claimInfo.ok) return claimInfo;
   const claimRef = claimInfo.value;
-  const peerEdge = snapshot.edges.find((edge) => edge.peer_key === event.peer);
+  const peerEdge = liveEdge(snapshot, event.peer);
   if (peerEdge?.status === "blocked") {
     return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", policy) };
   }
@@ -357,42 +328,62 @@ export function decideResolveRequest(
       value: claimedDecision(claimRef, now, "ignore_unknown_outcome", policy),
     };
   }
-  if (pending.rev === Number.MAX_SAFE_INTEGER) {
-    return {
-      ok: false,
-      error: {
-        code: "invalid_record",
-        field: "pending request revision",
-        reason: "revision exceeds the safe-integer range",
-      },
-    };
+  const rev = nextRevision(pending.rev, "pending request revision");
+  if (!rev.ok) return rev;
+  const operations: DeltaOperation[] = [{
+    op: "upsert",
+    record: {
+      kind: "pending_request",
+      record: { ...pending, rev: rev.value, updated_at: now, status: event.outcome },
+    },
+  }];
+  if (event.outcome === "accepted") {
+    // an outbound request of our own to the same peer is answered by this accept as well.
+    const outbound = snapshot.outboundRequests.find((request) =>
+      request.to.key === event.peer &&
+      request.status === "pending" &&
+      request.deleted_at == null &&
+      (request.expires_at == null || request.expires_at > now)
+    );
+    if (outbound !== undefined) {
+      const outboundRev = nextRevision(outbound.rev, "outbound request revision");
+      if (!outboundRev.ok) return outboundRev;
+      operations.push({
+        op: "upsert",
+        record: {
+          kind: "outbound_request",
+          record: { ...outbound, rev: outboundRev.value, updated_at: now, status: "accepted" },
+        },
+      });
+    }
+    const edge = upsertEdge(
+      snapshot,
+      event.peer,
+      "accepted",
+      outbound === undefined ? "inbound" : "outbound",
+      now,
+      derivedId(claimRef, "friend_edge"),
+    );
+    if (!edge.ok) return edge;
+    operations.push(...edge.value);
   }
   return {
     ok: true,
-    value: claimedDecision(claimRef, now, event.outcome, policy, [{
-      op: "upsert",
-      record: {
-        kind: "pending_request",
-        record: {
-          ...pending,
-          rev: pending.rev + 1,
-          updated_at: now,
-          status: event.outcome,
-        },
-      },
-    }]),
+    value: claimedDecision(claimRef, now, event.outcome, policy, operations),
   };
 }
 
-/** C0 contract stub; pruning semantics belong to the B3 decision implementation. */
+/** tombstones every live request record past its deadline; records already removed are left alone. */
 export function decidePruneExpired(
   snapshot: SocialSnapshot,
   _policy: EffectiveSocialPolicy,
   now: UnixMillis,
 ): Result<Decision, SocialError> {
+  const expired = (request: { expires_at?: number | null; deleted_at?: number | null }) =>
+    request.deleted_at == null && request.expires_at != null && request.expires_at <= now;
   const operations = [
     ...snapshot.pendingRequests
-      .filter((request) => request.expires_at != null && request.expires_at <= now)
+      .filter(expired)
       .map((request) => ({
         op: "tombstone" as const,
         record_kind: "pending_request" as const,
@@ -401,7 +392,7 @@ export function decidePruneExpired(
         deleted_at: UnixMillisSchema.parse(now),
       })),
     ...snapshot.outboundRequests
-      .filter((request) => request.expires_at != null && request.expires_at <= now)
+      .filter(expired)
       .map((request) => ({
         op: "tombstone" as const,
         record_kind: "outbound_request" as const,
@@ -418,3 +409,4 @@ export function decidePruneExpired(
     },
   };
 }
+

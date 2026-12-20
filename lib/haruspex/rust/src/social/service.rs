@@ -1,10 +1,15 @@
 //! social service decisions with authorization-critical caller context.
 
+use crate::friend::{FriendDirection, FriendStatus};
 use crate::record::{Envelope, Ext, ExtRegistry, PresentationV1, RecordLimits};
 
+use super::decide_support::{claim_ref, claimed, derived_id, next_rev, send_effect};
+use super::edge::{live_edge, upsert_edge};
+use super::local::{self, SendFriendRequestEvent};
+use super::wire_bodies::{friend_outcome_body, SenderProfile};
 use super::{
     authorize, evaluate_accept_rules, AcceptAction, AcceptDecision, AcceptFacts,
-    AuthorizationDecision, Avatar, Caller, Decision, DecisionClaim, DecisionIds, DeltaOperation,
+    AuthorizationDecision, Avatar, Caller, Decision, DecisionIds, DeltaOperation,
     EffectiveSocialPolicy, FriendRequestOutcomeEvent, IncomingFriendRequest, PartyRef,
     PendingRequest, PendingRequestBody, ProfileCard, RequestSource, Scope, SocialError,
     SocialRecord, SocialSnapshot, SocialStoreError, UnixMillis, Verb,
@@ -31,11 +36,53 @@ pub trait SocialService: Send + Sync {
         now: UnixMillis,
         ids: &DecisionIds,
     ) -> Result<Decision, SocialError>;
+
+    /// creates an outbound request and the send effect that delivers it.
+    fn send_friend_request(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        event: &SendFriendRequestEvent,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+        ids: &DecisionIds,
+    ) -> Result<Decision, SocialError>;
+
+    /// sets the peer's edge to blocked, creating one if needed.
+    fn block_peer(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        peer: &crate::identity::PeerKey,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+        ids: &DecisionIds,
+    ) -> Result<Decision, SocialError>;
+
+    /// tombstones the peer's edge.
+    fn remove_friend(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        peer: &crate::identity::PeerKey,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+    ) -> Result<Decision, SocialError>;
+
+    /// tombstones request records past their deadline.
+    fn prune_expired(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+    ) -> Result<Decision, SocialError>;
 }
 
 #[derive(Debug, Clone)]
 pub struct SocialServiceImpl {
     registry: ExtRegistry,
+    local_profile: Option<SenderProfile>,
 }
 
 impl Default for SocialServiceImpl {
@@ -46,7 +93,34 @@ impl Default for SocialServiceImpl {
 
 impl SocialServiceImpl {
     pub fn new(registry: ExtRegistry) -> Self {
-        Self { registry }
+        Self {
+            registry,
+            local_profile: None,
+        }
+    }
+
+    /// the local card used in replies the engine sends on its own (auto-accept and auto-reject).
+    pub fn with_local_profile(mut self, profile: SenderProfile) -> Self {
+        self.local_profile = Some(profile);
+        self
+    }
+
+    fn require_write(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+        operation: &str,
+    ) -> Result<(), SocialError> {
+        if self.can_read_write(caller, Verb::Write, policy, snapshot, now)? {
+            Ok(())
+        } else {
+            Err(SocialStoreError::Unavailable {
+                operation: format!("{operation} authorization denied"),
+            }
+            .into())
+        }
     }
 }
 
@@ -82,52 +156,6 @@ impl SocialServiceImpl {
     }
 }
 
-fn decision_claim(
-    ids: &DecisionIds,
-    target: &str,
-    now: UnixMillis,
-    value: &str,
-) -> Result<DecisionClaim, SocialError> {
-    ids.validate()
-        .map_err(|reason| SocialError::InvalidRecord {
-            field: "decision_ids".to_owned(),
-            reason: reason.to_owned(),
-        })?;
-    let id = ids
-        .values
-        .get(target)
-        .cloned()
-        .unwrap_or_else(|| format!("{}:{target}", ids.event_key));
-    Ok(DecisionClaim {
-        id: super::RecordId::new(id).map_err(|reason| SocialError::InvalidRecord {
-            field: "claim.id".to_owned(),
-            reason: reason.to_owned(),
-        })?,
-        target: target.to_owned(),
-        decision: value.to_owned(),
-        decided_at: now,
-    })
-}
-
-fn decision_with_claim(
-    ids: &DecisionIds,
-    target: &str,
-    now: UnixMillis,
-    value: &str,
-    operations: Vec<DeltaOperation>,
-    policy: &EffectiveSocialPolicy,
-) -> Result<Decision, SocialError> {
-    Ok(Decision {
-        delta: super::SocialDelta {
-            operations,
-            claim: Some(decision_claim(ids, target, now, value)?),
-            rate_windows: Vec::new(),
-            policy_trace: policy.trace.clone(),
-        },
-        effects: Vec::new(),
-    })
-}
-
 impl SocialService for SocialServiceImpl {
     fn incoming_friend_request(
         &self,
@@ -138,24 +166,23 @@ impl SocialService for SocialServiceImpl {
         now: UnixMillis,
         ids: &DecisionIds,
     ) -> Result<Decision, SocialError> {
-        if !self.can_read_write(caller, Verb::Write, policy, snapshot, now)? {
-            return Err(SocialStoreError::Unavailable {
-                operation: "incoming friend request authorization denied".to_owned(),
-            }
-            .into());
-        }
+        self.require_write(caller, snapshot, policy, now, "incoming friend request")?;
         event
             .validate()
             .map_err(|reason| SocialError::InvalidRecord {
                 field: "incoming friend request".to_owned(),
                 reason: reason.to_owned(),
             })?;
-        let target = format!("social/request/{}", event.request_id.as_str());
-        if snapshot.edges.iter().any(|edge| {
-            edge.peer_key.as_ref() == Some(&event.from)
-                && edge.status == crate::friend::FriendStatus::Blocked
-        }) {
-            return decision_with_claim(ids, &target, now, "drop_blocked", Vec::new(), policy);
+        let claim = claim_ref(
+            ids,
+            "incoming_friend_request",
+            &event.from,
+            event.request_id.as_str(),
+        )?;
+        let drop = |reason: &str| Ok(claimed(&claim, now, reason, policy, Vec::new(), Vec::new()));
+        if live_edge(snapshot, &event.from).is_some_and(|edge| edge.status == FriendStatus::Blocked)
+        {
+            return drop("drop_blocked");
         }
 
         let direct_enabled = policy.request_mode == super::RequestMode::Everyone;
@@ -172,7 +199,7 @@ impl SocialService for SocialServiceImpl {
             RequestSource::Unknown(_) => false,
         };
         if !source_enabled {
-            return decision_with_claim(ids, &target, now, "drop_request_mode", Vec::new(), policy);
+            return drop("drop_request_mode");
         }
 
         let existing = snapshot
@@ -185,10 +212,7 @@ impl SocialService for SocialServiceImpl {
                 && request.body.status == super::FriendRequestStatus::Pending
                 && request.body.expires_at.map_or(true, |expiry| expiry > now)
         });
-        let edge = snapshot
-            .edges
-            .iter()
-            .find(|edge| edge.peer_key.as_ref() == Some(&event.from));
+        let edge = live_edge(snapshot, &event.from);
         let facts = AcceptFacts {
             is_friend: edge.is_some_and(|edge| {
                 matches!(
@@ -212,13 +236,13 @@ impl SocialService for SocialServiceImpl {
         })?;
         let status = match accept {
             AcceptDecision::Blocked => {
-                return decision_with_claim(ids, &target, now, "drop_blocked", Vec::new(), policy);
+                return drop("drop_blocked");
             }
             AcceptDecision::Action {
                 action: AcceptAction::Ignore,
                 ..
             } => {
-                return decision_with_claim(ids, &target, now, "ignore", Vec::new(), policy);
+                return drop("ignore");
             }
             AcceptDecision::Action {
                 action: AcceptAction::Accept,
@@ -245,7 +269,7 @@ impl SocialService for SocialServiceImpl {
             reason: error.to_string(),
         })?;
         if deadline <= now {
-            return decision_with_claim(ids, &target, now, "drop_expired", Vec::new(), policy);
+            return drop("drop_expired");
         }
         let mut profile_ext = Ext::new();
         if let Some(accent) = event.introduction.accent {
@@ -319,23 +343,55 @@ impl SocialService for SocialServiceImpl {
         if status == super::FriendRequestStatus::Accepted {
             if let Some(outbound) = outbound {
                 let mut updated = outbound.clone();
-                updated.envelope.rev = updated
-                    .envelope
-                    .rev
-                    .checked_add(1)
-                    .filter(|revision| *revision <= super::MAX_UNIX_MILLIS as u64)
-                    .ok_or_else(|| SocialError::InvalidRecord {
-                        field: "outbound request revision".to_owned(),
-                        reason: "revision exceeds the safe-integer range".to_owned(),
-                    })?;
+                updated.envelope.rev = next_rev(updated.envelope.rev, "outbound request revision")?;
                 updated.envelope.updated_at = now.get();
                 updated.body.status = super::FriendRequestStatus::Accepted;
                 operations.push(DeltaOperation::Upsert {
                     record: SocialRecord::OutboundRequest(updated),
                 });
             }
+            // identity is not permission: the edge records friendship and grants no access.
+            operations.extend(upsert_edge(
+                snapshot,
+                &event.from,
+                FriendStatus::Accepted,
+                if outbound.is_some() {
+                    FriendDirection::Outbound
+                } else {
+                    FriendDirection::Inbound
+                },
+                now,
+                Some(derived_id(&claim, "friend_edge")),
+            )?);
         }
-        decision_with_claim(ids, &target, now, status.as_str(), operations, policy)
+        // only a direct request has a direct way back; relayed outcomes travel through the relay.
+        let effects = if event.source == RequestSource::Direct
+            && status != super::FriendRequestStatus::Pending
+        {
+            vec![send_effect(
+                &claim,
+                0,
+                &event.from,
+                friend_outcome_body(
+                    &snapshot.local_peer,
+                    status == super::FriendRequestStatus::Accepted,
+                    self.local_profile.as_ref(),
+                    event.request_id.as_str(),
+                    now.get(),
+                    Some(deadline.get()),
+                )?,
+            )?]
+        } else {
+            Vec::new()
+        };
+        Ok(claimed(
+            &claim,
+            now,
+            status.as_str(),
+            policy,
+            operations,
+            effects,
+        ))
     }
 
     fn friend_request_outcome(
@@ -347,24 +403,23 @@ impl SocialService for SocialServiceImpl {
         now: UnixMillis,
         ids: &DecisionIds,
     ) -> Result<Decision, SocialError> {
-        if !self.can_read_write(caller, Verb::Write, policy, snapshot, now)? {
-            return Err(SocialStoreError::Unavailable {
-                operation: "friend outcome authorization denied".to_owned(),
-            }
-            .into());
-        }
+        self.require_write(caller, snapshot, policy, now, "friend outcome")?;
         event
             .validate()
             .map_err(|reason| SocialError::InvalidRecord {
                 field: "friend request outcome".to_owned(),
                 reason: reason.to_owned(),
             })?;
-        let target = format!("social/request/{}", event.request_id.as_str());
-        if snapshot.edges.iter().any(|edge| {
-            edge.peer_key.as_ref() == Some(&event.from)
-                && edge.status == crate::friend::FriendStatus::Blocked
-        }) {
-            return decision_with_claim(ids, &target, now, "drop_blocked", Vec::new(), policy);
+        let claim = claim_ref(
+            ids,
+            "friend_request_outcome",
+            &event.from,
+            event.request_id.as_str(),
+        )?;
+        let drop = |reason: &str| Ok(claimed(&claim, now, reason, policy, Vec::new(), Vec::new()));
+        if live_edge(snapshot, &event.from).is_some_and(|edge| edge.status == FriendStatus::Blocked)
+        {
+            return drop("drop_blocked");
         }
         let outbound = snapshot.outbound_requests.iter().find(|request| {
             request.envelope.deleted_at.is_none()
@@ -374,61 +429,100 @@ impl SocialService for SocialServiceImpl {
                 && request.body.expires_at.map_or(true, |expiry| expiry > now)
         });
         let Some(outbound) = outbound else {
-            return decision_with_claim(
-                ids,
-                &target,
-                now,
-                "drop_without_pending_outbound",
-                Vec::new(),
-                policy,
-            );
+            return drop("drop_without_pending_outbound");
         };
-        if outbound.body.expires_at != event.request_deadline {
-            return decision_with_claim(
-                ids,
-                &target,
-                now,
-                "drop_deadline_mismatch",
-                Vec::new(),
-                policy,
-            );
+        if event.request_deadline.is_some() && outbound.body.expires_at != event.request_deadline {
+            return drop("drop_deadline_mismatch");
         }
         let status = match event.outcome {
             super::FriendOutcome::Accepted => super::FriendRequestStatus::Accepted,
             super::FriendOutcome::Rejected => super::FriendRequestStatus::Rejected,
             super::FriendOutcome::Unknown(_) => {
-                return decision_with_claim(
-                    ids,
-                    &target,
-                    now,
-                    "ignore_unknown_outcome",
-                    Vec::new(),
-                    policy,
-                );
+                return drop("ignore_unknown_outcome");
             }
         };
         let mut updated = outbound.clone();
-        updated.envelope.rev = updated
-            .envelope
-            .rev
-            .checked_add(1)
-            .filter(|revision| *revision <= super::MAX_UNIX_MILLIS as u64)
-            .ok_or_else(|| SocialError::InvalidRecord {
-                field: "outbound request revision".to_owned(),
-                reason: "revision exceeds the safe-integer range".to_owned(),
-            })?;
+        updated.envelope.rev = next_rev(updated.envelope.rev, "outbound request revision")?;
         updated.envelope.updated_at = now.get();
+        let accepted = status == super::FriendRequestStatus::Accepted;
         updated.body.status = status;
-        decision_with_claim(
-            ids,
-            &target,
+        let mut operations = vec![DeltaOperation::Upsert {
+            record: SocialRecord::OutboundRequest(updated),
+        }];
+        if accepted {
+            operations.extend(upsert_edge(
+                snapshot,
+                &event.from,
+                FriendStatus::Accepted,
+                FriendDirection::Outbound,
+                now,
+                Some(derived_id(&claim, "friend_edge")),
+            )?);
+        }
+        Ok(claimed(
+            &claim,
             now,
             event.outcome.as_str(),
-            vec![DeltaOperation::Upsert {
-                record: SocialRecord::OutboundRequest(updated),
-            }],
             policy,
-        )
+            operations,
+            Vec::new(),
+        ))
+    }
+
+    fn send_friend_request(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        event: &SendFriendRequestEvent,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+        ids: &DecisionIds,
+    ) -> Result<Decision, SocialError> {
+        self.require_write(caller, snapshot, policy, now, "send friend request")?;
+        event
+            .introduction
+            .validate()
+            .map_err(|reason| SocialError::InvalidRecord {
+                field: "introduction".to_owned(),
+                reason: reason.to_owned(),
+            })?;
+        local::send_friend_request(snapshot, event, policy, now, ids)
+    }
+
+    fn block_peer(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        peer: &crate::identity::PeerKey,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+        ids: &DecisionIds,
+    ) -> Result<Decision, SocialError> {
+        self.require_write(caller, snapshot, policy, now, "block peer")?;
+        local::block_peer(snapshot, peer, now, ids)
+    }
+
+    fn remove_friend(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        peer: &crate::identity::PeerKey,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+    ) -> Result<Decision, SocialError> {
+        self.require_write(caller, snapshot, policy, now, "remove friend")?;
+        local::remove_friend(snapshot, peer, now)
+    }
+
+    fn prune_expired(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+    ) -> Result<Decision, SocialError> {
+        self.require_write(caller, snapshot, policy, now, "prune expired")?;
+        local::prune_expired(snapshot, now)
     }
 }
 

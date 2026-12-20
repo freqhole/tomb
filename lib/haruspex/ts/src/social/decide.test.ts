@@ -31,6 +31,7 @@ import {
   lockTargetFor,
 } from "./decision.js";
 import { outboundRequestFromWire } from "./model.js";
+import { edgeOperation } from "./decide-fixtures.js";
 import type { UnixMillis } from "./primitives.js";
 import type { PeerKey } from "../identity/index.js";
 
@@ -60,6 +61,15 @@ interface RequestTransitionCase {
   expected_claim: string;
   expected_status: string | null;
   expected_expires_at: number | null;
+  expected_edge?: ExpectedEdge | null;
+  expected_effects?: unknown[];
+}
+
+interface ExpectedEdge {
+  status: string;
+  direction: string;
+  rev: number;
+  deleted: boolean;
 }
 
 const transitions = JSON.parse(readFileSync(
@@ -227,6 +237,12 @@ describe("C0 decision contracts", () => {
         },
       });
     }
+    if (testCase.expected_edge !== undefined) {
+      expect(edgeOperation(result.value.delta.operations)).toEqual(testCase.expected_edge);
+    }
+    if (testCase.expected_effects !== undefined) {
+      expect(result.value.effects.map((effect) => effect.kind)).toEqual(testCase.expected_effects);
+    }
     if (testCase.expected_status === "accepted" && testCase.outbound_pending) {
       expect(result.value.delta.operations).toContainEqual(expect.objectContaining({
         op: "upsert",
@@ -300,6 +316,18 @@ describe("C0 decision contracts", () => {
             record: {
               kind: "outbound_request",
               record: { id: requestId, rev: 3, status: "accepted" },
+            },
+          }, {
+            op: "upsert",
+            record: {
+              kind: "friend_edge",
+              record: {
+                id: "claim-outcome-event/friend_edge",
+                peer_key: transitions.remote_peer,
+                status: "accepted",
+                direction: "outbound",
+                peer_key_status: "resolved",
+              },
             },
           }],
         },

@@ -162,6 +162,12 @@ define_core_messages! {
             #[serde(default = "default_version")]
             v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
             from_node_id: String => ("fromNodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<String> => ("requestId", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resolved_at: Option<i64> => ("resolvedAt", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
         },
 
         /// periodic presence ping with optional app-specific activity.
@@ -323,6 +329,14 @@ define_core_messages! {
                 serialize_with = "serialize_profile_ext"
             )]
             ext: Option<Ext> => ("ext", "ProfileExtSchema"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<String> => ("requestId", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            sent_at: Option<i64> => ("sentAt", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            expires_at: Option<i64> => ("expiresAt", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            message: Option<String> => ("message", ZOD_OPTIONAL_STRING),
         },
 
         /// accept an incoming friend request.
@@ -347,6 +361,12 @@ define_core_messages! {
                 serialize_with = "serialize_profile_ext"
             )]
             ext: Option<Ext> => ("ext", "ProfileExtSchema"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<String> => ("requestId", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resolved_at: Option<i64> => ("resolvedAt", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
         },
 
         /// capability handshake: "here's who i am and what i support".
