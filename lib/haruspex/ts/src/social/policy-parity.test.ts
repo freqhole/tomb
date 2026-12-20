@@ -159,3 +159,31 @@ it("preserves shared ext/extra and unknown record data without mutating it", () 
     .toEqual(fixture.future_social_field);
   expect(JSON.stringify(user)).toBe(before);
 });
+
+it("matches shared profile alias projection cases", () => {
+  const cases = JSON.parse(readFileSync(
+    new URL("../../../rust/fixtures/social/policy/disclosure-projection.json", import.meta.url),
+    "utf8",
+  )) as Array<{
+    name: string;
+    user: import("./profile.js").ProfileField;
+    stored: import("./profile.js").ProfileField;
+    external: import("./profile.js").ProfileField;
+    allowed: boolean;
+  }>;
+  for (const testCase of cases) {
+    const policy = defaultSocialPolicy();
+    const result = effectivePolicy({
+      ...policy,
+      profile: { disclosure: [{ audience: "relay", fields: [testCase.user] }] },
+      relay: { ...policy.relay, carries: [testCase.user] },
+      appBounds: { ...policy.appBounds, allowedProfileFields: [testCase.stored] },
+    }, { ...defaultPolicyBounds(), allowedProfileFields: [testCase.external] });
+    expect(result.ok, testCase.name).toBe(true);
+    if (result.ok) {
+      const expected = testCase.allowed ? [testCase.user] : [];
+      expect(result.value.profile.disclosure[0].fields, testCase.name).toEqual(expected);
+      expect(result.value.relay.carries, testCase.name).toEqual(expected);
+    }
+  }
+});

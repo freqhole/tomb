@@ -19,6 +19,7 @@ export function clonePolicy(policy: SocialPolicy): SocialPolicy {
         fields: [...rule.fields],
       })),
     },
+    profileRules: { ...policy.profileRules },
     relay: {
       ...policy.relay,
       scope: policy.relay.scope === "friends"
@@ -35,6 +36,7 @@ export function clonePolicy(policy: SocialPolicy): SocialPolicy {
     blocked: { ...policy.blocked },
     tombstones: { ...policy.tombstones },
     knock: { ...policy.knock },
+    apps: { ...policy.apps, family_apps: [...policy.apps.family_apps] },
     appBounds: policy.appBounds,
   };
 }

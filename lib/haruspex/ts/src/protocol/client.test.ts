@@ -1,11 +1,20 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  relayedOutcomeFromWire,
+  relayedOutcomeToWire,
+  relayedRequestFromWire,
+  relayedRequestToWire,
+  type SocialRecordOptions,
+} from "../social/index.js";
 import {
   createFriendzClient,
   type BiStreamLike,
   type FriendzClient,
 } from "./client.js";
 import type { FriendzMessage } from "./codec.js";
+import { handledProbes, PROBE, type Probe } from "./kinds/test-kind.js";
 
 const ALPN = "freqhole-friendz/1";
 
@@ -89,9 +98,9 @@ function createInboundStream(
   };
 }
 
-let clients: FriendzClient[] = [];
+let clients: Array<Pick<FriendzClient, "destroy">> = [];
 
-function track(client: FriendzClient): FriendzClient {
+function track<T extends Pick<FriendzClient, "destroy">>(client: T): T {
   clients.push(client);
   return client;
 }
@@ -103,6 +112,180 @@ afterEach(() => {
 });
 
 describe("createFriendzClient", () => {
+  it("round-trips filtered raw gossip through transport and social record adapters", async () => {
+    const fixture = JSON.parse(readFileSync(new URL(
+      "../../../rust/fixtures/protocol/relay/gossip-digest-relay.json", import.meta.url,
+    ), "utf8")) as { input: {
+      pendingFriendRequests: Record<string, unknown>[];
+      friendRequestOutcomes: Record<string, unknown>[];
+    } };
+    const unknown = JSON.parse(readFileSync(new URL(
+      "../../../rust/fixtures/social/gossip-legacy-fields.json", import.meta.url,
+    ), "utf8")) as { request: Record<string, unknown>; outcome: Record<string, unknown> };
+    const request = { ...fixture.input.pendingFriendRequests[0], ...unknown.request };
+    const outcome = { ...fixture.input.friendRequestOutcomes[0], ...unknown.outcome };
+    const raw = {
+      type: "gossip-digest",
+      v: 1,
+      futureTop: { retained: [] },
+      pendingFriendRequests: [request],
+      friendRequestOutcomes: [outcome, { ...outcome, outcome: "future" }],
+      pendingKnocks: [{
+        knockId: "k", nodeId: "node-alice", message: "hello",
+        scope: { kind: "future" }, knockedAt: "2026-07-01T00:00:00Z",
+      }],
+    };
+    const filtered = { ...raw, friendRequestOutcomes: [outcome], pendingKnocks: [] };
+    const peerA = `ed25519-v1:${"a".repeat(64)}`;
+    const peerB = `ed25519-v1:${"b".repeat(64)}`;
+    const options: SocialRecordOptions = {
+      gossip: {
+        read: {
+          envelope: { id: "relay-1", rev: 0, updated_at: 1, deleted_at: null, v: 1 },
+          requestId: "request-1",
+          resolvePeer: node => node === "node-alice" ? peerA : peerB,
+          parseTimestamp: value => Date.parse(value),
+        },
+        write: {
+          nodeId: key => key === peerA ? "node-alice" : "node-bob",
+          formatTimestamp: value => new Date(value).toISOString().replace(".000Z", "Z"),
+        },
+      },
+    };
+    const { streamA, streamB } = createDuplexPair("node-a", "node-b");
+    const rawA = vi.fn();
+    const rawB = vi.fn();
+    const onMessage = vi.fn();
+    const dropped = vi.fn();
+    const unsupported = vi.fn();
+    const decodeError = vi.fn();
+    const nodeA = track(createFriendzClient({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-a", localUsername: "alice", onRawGossipDigest: rawA,
+    }));
+    const nodeB = track(createFriendzClient({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-b", localUsername: "bob", onRawGossipDigest: rawB,
+      onMessage, onDroppedEntries: dropped, onUnsupported: unsupported, onDecodeError: decodeError,
+    }));
+    nodeA.handleIncomingStream(streamA);
+    nodeB.handleIncomingStream(streamB);
+
+    await streamA.write_message(new TextEncoder().encode(JSON.stringify(raw)));
+    await flush();
+    expect(dropped).toHaveBeenCalledWith({
+      peerNodeId: "node-a", messageType: "gossip-digest", droppedEntries: 2,
+    });
+    expect(rawB).toHaveBeenCalledWith(filtered, "node-a");
+    expect(onMessage.mock.calls[0]![0].message.pendingFriendRequests[0]).not.toHaveProperty("future");
+    const received = rawB.mock.calls[0]![0] as typeof filtered;
+    const carried = {
+      ...received,
+      pendingFriendRequests: [
+        relayedRequestToWire(relayedRequestFromWire(received.pendingFriendRequests[0], options), options),
+      ],
+      friendRequestOutcomes: [
+        relayedOutcomeToWire(relayedOutcomeFromWire(received.friendRequestOutcomes[0], options), options),
+      ],
+    };
+    expect(carried).toEqual(filtered);
+    await nodeB.sendRawGossipDigest("node-a", carried);
+    await flush();
+    expect(rawA).toHaveBeenCalledWith(filtered, "node-b");
+
+    await expect(nodeB.sendRawGossipDigest("node-a", raw)).rejects.toThrow(/unsupported/);
+    await expect(nodeB.sendRawGossipDigest("node-a", { ...filtered, v: 2 })).rejects.toThrow();
+    await expect(nodeB.sendRawGossipDigest("node-a", { ...filtered, extra: undefined })).rejects.toThrow();
+    expect(rawA).toHaveBeenCalledTimes(1);
+
+    await streamA.write_message(new TextEncoder().encode(JSON.stringify({ ...filtered, v: 2 })));
+    await streamA.write_message(new TextEncoder().encode(JSON.stringify({
+      type: "gossip-digest", friendRequestOutcomes: [{ outcome: 1 }],
+    })));
+    await flush();
+    expect(unsupported).toHaveBeenCalledOnce();
+    expect(decodeError).toHaveBeenCalledOnce();
+    expect(rawB).toHaveBeenCalledTimes(1);
+  });
+
+  it("dispatches a registered kind over a client stream to the message handler", async () => {
+    handledProbes.length = 0;
+    const { streamA, streamB } = createDuplexPair("node-a", "node-b");
+    const onMessage = vi.fn();
+    const nodeB = track(createFriendzClient<Probe>({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-b",
+      localUsername: "bob",
+      additionalKinds: [PROBE],
+      onMessage,
+    }));
+    nodeB.handleIncomingStream(streamB);
+    const nodeA = track(createFriendzClient<Probe>({
+      getNode: async () => ({ node_id: () => "node-a", open_bi: async () => streamA }),
+      localNodeId: "node-a",
+      localUsername: "alice",
+      additionalKinds: [PROBE],
+    }));
+    await nodeA.sendMessage("node-b", {
+      kind: "core",
+      message: { type: "registry-probe", v: 1, text: "hello" },
+    });
+    await flush();
+    expect(onMessage).toHaveBeenCalledWith(
+      { kind: "core", message: { type: "registry-probe", v: 1, text: "hello" } },
+      "node-a",
+    );
+    expect(handledProbes).toEqual([{
+      message: { type: "registry-probe", v: 1, text: "hello" },
+      fromNodeId: "node-a",
+    }]);
+  });
+
+  it("reports a registered handler failure and continues processing", async () => {
+    const onMessage = vi.fn();
+    const onHandlerError = vi.fn();
+    const handler = vi.fn().mockRejectedValueOnce(new Error("handler failed"));
+    const client = track(createFriendzClient<Probe>({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-b",
+      localUsername: "bob",
+      additionalKinds: [{ ...PROBE, handle: handler }],
+      onMessage,
+      onHandlerError,
+    }));
+    const input = new TextEncoder().encode(JSON.stringify({
+      type: "registry-probe", v: 1, text: "hello",
+    }));
+    client.handleIncomingStream(createInboundStream("node-a", [input, input], []));
+    await flush();
+    expect(handler).toHaveBeenCalledTimes(2);
+    expect(onHandlerError).toHaveBeenCalledWith(expect.any(Error), "node-a");
+    expect(onMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("replies to a registered request with an unsupported version", async () => {
+    const writes: Uint8Array[] = [];
+    const onUnsupported = vi.fn();
+    const handle = vi.fn();
+    const client = track(createFriendzClient<Probe>({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-b",
+      localUsername: "bob",
+      additionalKinds: [{ ...PROBE, handle }],
+      onUnsupported,
+    }));
+    const input = new TextEncoder().encode(JSON.stringify({
+      type: "registry-probe", v: 2, text: "hello",
+    }));
+    client.handleIncomingStream(createInboundStream("node-a", [input], writes));
+    await flush();
+    expect(onUnsupported).toHaveBeenCalledOnce();
+    expect(handle).not.toHaveBeenCalled();
+    expect(JSON.parse(new TextDecoder().decode(writes[0]))).toMatchObject({
+      type: "error", code: "unsupported",
+    });
+  });
+
   it("delivers a message sent from an opened stream to the accepting side", async () => {
     const { streamA, streamB } = createDuplexPair("node-a", "node-b");
 

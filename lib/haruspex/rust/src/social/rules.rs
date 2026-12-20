@@ -6,15 +6,42 @@ use super::{AppGrantBody, Caller, Scope, Verb};
 use crate::record::ExtRegistry;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct AuthorizationPolicy {
     pub family_apps: Vec<String>,
+    pub unlisted: UnlistedAppPolicy,
 }
 
 impl AuthorizationPolicy {
     pub fn new(family_apps: Vec<String>) -> Self {
-        Self { family_apps }
+        Self {
+            family_apps,
+            unlisted: UnlistedAppPolicy::Prompt,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UnlistedAppPolicy {
+    #[default]
+    Prompt,
+    Deny,
+}
+
+impl zod_gen::ZodSchema for UnlistedAppPolicy {
+    fn zod_schema() -> String {
+        "z.enum(['prompt', 'deny'])".to_owned()
+    }
+}
+
+impl zod_gen::ZodSchema for AuthorizationPolicy {
+    fn zod_schema() -> String {
+        format!(
+            "z.object({{ family_apps: z.array(z.string().min(1)).optional(), unlisted: {}.optional() }}).strict()",
+            <UnlistedAppPolicy as zod_gen::ZodSchema>::zod_schema()
+        )
     }
 }
 
@@ -35,11 +62,11 @@ pub enum AuthorizationDecision {
 
 const MAX_SAFE_TIMESTAMP: i64 = 9_007_199_254_740_991;
 
-fn valid_timestamp(value: i64) -> bool {
+pub(super) fn valid_timestamp(value: i64) -> bool {
     (0..=MAX_SAFE_TIMESTAMP).contains(&value)
 }
 
-fn valid_scope(scope: &Scope) -> bool {
+pub(super) fn valid_scope(scope: &Scope) -> bool {
     match scope {
         Scope::Dataset { name } => matches!(
             name.as_str(),
@@ -50,12 +77,7 @@ fn valid_scope(scope: &Scope) -> bool {
 }
 
 fn valid_grant(grant: &AppGrantBody) -> bool {
-    !grant.app.is_empty()
-        && valid_timestamp(grant.granted_at)
-        && grant.expires_at.map_or(true, |expiry| {
-            valid_timestamp(expiry) && expiry > grant.granted_at
-        })
-        && grant.scopes.iter().all(|entry| valid_scope(&entry.scope))
+    grant.authorizable()
 }
 
 fn grant_matches(grant: &AppGrantBody, caller: &Caller, scope: &Scope, verb: Verb) -> bool {
@@ -115,7 +137,10 @@ pub fn authorize(
             Scope::Dataset { .. } | Scope::ExtNamespace { .. } => AuthorizationDecision::Allow,
         }
     } else {
-        AuthorizationDecision::NeedsPrompt
+        match policy.unlisted {
+            UnlistedAppPolicy::Prompt => AuthorizationDecision::NeedsPrompt,
+            UnlistedAppPolicy::Deny => AuthorizationDecision::Deny,
+        }
     }
 }
 
@@ -128,9 +153,13 @@ mod tests {
     struct AuthorizationCase {
         name: String,
         family_apps: Vec<String>,
+        #[serde(default, deserialize_with = "present_value")]
+        policy: Option<serde_json::Value>,
         app: String,
-        scope: Scope,
-        verb: Verb,
+        #[serde(default)]
+        caller: Option<serde_json::Value>,
+        scope: serde_json::Value,
+        verb: serde_json::Value,
         grants: serde_json::Value,
         now: serde_json::Value,
         expected: AuthorizationDecision,
@@ -138,6 +167,12 @@ mod tests {
 
     #[derive(Deserialize)]
     struct Timestamp(#[serde(deserialize_with = "super::super::scope::deserialize_timestamp")] i64);
+
+    fn present_value<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<serde_json::Value>, D::Error> {
+        serde_json::Value::deserialize(deserializer).map(Some)
+    }
 
     #[test]
     fn shared_authorization_cases() {
@@ -149,18 +184,28 @@ mod tests {
             let actual = match (
                 serde_json::from_value::<Vec<AppGrantBody>>(case.grants),
                 serde_json::from_value::<Timestamp>(case.now),
-            ) {
-                (Ok(grants), Ok(Timestamp(now))) => authorize(
-                    &AuthorizationPolicy {
-                        family_apps: case.family_apps,
-                    },
-                    &grants,
-                    &ExtRegistry::standard(),
-                    &Caller { app: case.app },
-                    &case.scope,
-                    case.verb,
-                    now,
+                serde_json::from_value::<Caller>(
+                    case.caller
+                        .unwrap_or_else(|| serde_json::json!({"app": case.app})),
                 ),
+                serde_json::from_value::<Scope>(case.scope),
+                serde_json::from_value::<Verb>(case.verb),
+                serde_json::from_value::<AuthorizationPolicy>(
+                    case.policy
+                        .unwrap_or_else(|| serde_json::json!({"family_apps": case.family_apps})),
+                ),
+            ) {
+                (Ok(grants), Ok(Timestamp(now)), Ok(caller), Ok(scope), Ok(verb), Ok(policy)) => {
+                    authorize(
+                        &policy,
+                        &grants,
+                        &ExtRegistry::standard(),
+                        &caller,
+                        &scope,
+                        verb,
+                        now,
+                    )
+                }
                 _ => AuthorizationDecision::Deny,
             };
             assert_eq!(actual, case.expected, "{}", case.name);

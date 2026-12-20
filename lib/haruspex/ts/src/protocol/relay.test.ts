@@ -1,13 +1,19 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   decodeFriendzMessageTolerant,
   encodeFriendzMessageToJson,
 } from "./codec.js";
-import { HARUSPEX_FEATURES, negotiate } from "./features.js";
+import { HARUSPEX_FEATURES, INBOX_FEATURE, negotiate, NO_FEATURES } from "./features.js";
+import {
+  dispatchRelayPayload,
+  INBOX_ITEM_KIND,
+  INBOX_NAMESPACE,
+  type RelayKindEntry,
+} from "./relay.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const relayDir = join(here, "..", "..", "..", "rust", "fixtures", "protocol", "relay");
@@ -37,6 +43,52 @@ describe("relay protocol fixtures", () => {
       "hello-relay.json",
       "unknown-outcome-digest-entry.json",
     ]);
+  });
+
+  describe("namespaced relay payload dispatch", () => {
+    it("only calls the inbox handler for the exact kind and negotiated version", () => {
+      const bytes = new Uint8Array([0, 127, 255]);
+      const agreed = negotiate({ inbox: 1 }, { inbox: 3 });
+      const handler = vi.fn((entry: RelayKindEntry, payload: Uint8Array) =>
+        ({ kind: entry.kind, size: payload.length }));
+      expect(dispatchRelayPayload(INBOX_NAMESPACE, INBOX_ITEM_KIND, bytes, agreed, handler))
+        .toEqual({ kind: "handled", value: { kind: INBOX_ITEM_KIND, size: 3 } });
+      expect(handler).toHaveBeenCalledOnce();
+
+      for (const [namespace, kind, features] of [
+        [null, INBOX_ITEM_KIND, agreed],
+        [undefined, INBOX_ITEM_KIND, agreed],
+        ["other", INBOX_ITEM_KIND, agreed],
+        [INBOX_NAMESPACE, "haruspex:future", agreed],
+        [INBOX_NAMESPACE, INBOX_ITEM_KIND, NO_FEATURES],
+        [INBOX_NAMESPACE, INBOX_ITEM_KIND, negotiate({ inbox: 2 }, { inbox: 2 })],
+      ] as const) {
+        const result = dispatchRelayPayload(namespace, kind, bytes, features, handler);
+        expect(result.kind).toBe("opaque");
+        if (result.kind === "opaque") expect(result.payload).toBe(bytes);
+      }
+      expect(handler).toHaveBeenCalledOnce();
+      expect(HARUSPEX_FEATURES).not.toHaveProperty(INBOX_FEATURE);
+    });
+
+    it("propagates payload validation errors instead of forwarding malformed data", () => {
+      const agreed = negotiate({ inbox: 1 }, { inbox: 1 });
+      expect(() => dispatchRelayPayload(
+        INBOX_NAMESPACE,
+        INBOX_ITEM_KIND,
+        new TextEncoder().encode("not json"),
+        agreed,
+        (_entry, payload) => JSON.parse(new TextDecoder().decode(payload)),
+      )).toThrow();
+    });
+
+    it("keeps the existing namespaced Friendz passthrough unchanged", () => {
+      const raw = { type: INBOX_ITEM_KIND, future: { nested: [] } };
+      expect(decodeFriendzMessageTolerant(raw)).toEqual({
+        kind: "message",
+        message: { kind: "app-extension", messageType: INBOX_ITEM_KIND, payload: raw },
+      });
+    });
   });
 
   it.each(relayFiles)("matches relay fixture %s", (name: string) => {

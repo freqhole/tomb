@@ -7,6 +7,13 @@
 //! an in-memory duplex pair used in tests) works unchanged.
 
 use super::messages::FriendzMessage;
+use super::{
+    decode_with_registry, encode_with_registry, KindEntry, RegisteredKind, RegisteredMessage,
+};
+
+mod gossip;
+pub(crate) use gossip::decode_message_with_gossip;
+pub use gossip::{encode_gossip_digest, write_gossip_digest, GossipDigestSidecar};
 
 /// maximum message size: 16 MB (generous for json text).
 const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
@@ -30,6 +37,10 @@ pub enum CodecError {
 /// prefix.
 pub fn encode_message(msg: &FriendzMessage) -> Result<Vec<u8>, CodecError> {
     let json = serde_json::to_vec(msg)?;
+    frame_json(json)
+}
+
+fn frame_json(json: Vec<u8>) -> Result<Vec<u8>, CodecError> {
     if json.len() > MAX_MESSAGE_SIZE {
         return Err(CodecError::MessageTooLarge {
             size: json.len(),
@@ -41,6 +52,31 @@ pub fn encode_message(msg: &FriendzMessage) -> Result<Vec<u8>, CodecError> {
     buf.extend_from_slice(&len.to_be_bytes());
     buf.extend_from_slice(&json);
     Ok(buf)
+}
+
+/// serialize a message using shipped and additional registered kinds.
+pub fn encode_message_with_registry<M: RegisteredKind>(
+    msg: &RegisteredMessage<M>,
+    additional: &[KindEntry<M>],
+) -> Result<Vec<u8>, CodecError> {
+    frame_json(serde_json::to_vec(&encode_with_registry(msg, additional)?)?)
+}
+
+/// write a length-prefixed message using shipped and additional kinds.
+pub async fn write_message_with_registry<W, M>(
+    writer: &mut W,
+    msg: &RegisteredMessage<M>,
+    additional: &[KindEntry<M>],
+) -> Result<(), CodecError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    M: RegisteredKind,
+{
+    use tokio::io::AsyncWriteExt;
+    writer
+        .write_all(&encode_message_with_registry(msg, additional)?)
+        .await?;
+    Ok(())
 }
 
 /// write a length-prefixed message to an `AsyncWrite`.
@@ -102,6 +138,20 @@ pub async fn read_message<R: tokio::io::AsyncRead + Unpin>(
     let buf = read_raw_payload(reader).await?;
     let msg = serde_json::from_slice(&buf)?;
     Ok(msg)
+}
+
+/// read a length-prefixed message using shipped and additional kinds.
+pub async fn read_message_with_registry<R, M>(
+    reader: &mut R,
+    additional: &[KindEntry<M>],
+) -> Result<RegisteredMessage<M>, CodecError>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    M: RegisteredKind,
+{
+    let buf = read_raw_payload(reader).await?;
+    let value = serde_json::from_slice(&buf)?;
+    Ok(decode_with_registry(value, additional)?)
 }
 
 #[cfg(test)]

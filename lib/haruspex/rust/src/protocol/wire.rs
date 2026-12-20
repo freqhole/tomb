@@ -1,10 +1,34 @@
 use serde::de::Error as DeError;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use std::any::Any;
+use std::convert::Infallible;
 
 use super::messages::CoreMessage;
-use super::registry;
+use super::registry::{self, KindEntry};
 use super::UnsupportedReason;
+
+/// register protocol-owned wire schemas for TypeScript generation.
+pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
+    use super::messages::{
+        BlobOfferWire, BlobSeekWire, ErrorWire, FriendAcceptAckWire, FriendRejectWire,
+        GossipDigestFriendRequestOutcome, GossipDigestPendingFriendRequest,
+        GossipDigestProfileEntry, HeartbeatWire, KnockAckWire, OfflineAnnouncementWire,
+        ProfileRequestWire,
+    };
+    generator.add_schema::<BlobOfferWire>("BlobOffer");
+    generator.add_schema::<BlobSeekWire>("BlobSeek");
+    generator.add_schema::<ErrorWire>("ErrorMessage");
+    generator.add_schema::<FriendAcceptAckWire>("FriendAcceptAck");
+    generator.add_schema::<FriendRejectWire>("FriendReject");
+    generator.add_schema::<GossipDigestFriendRequestOutcome>("GossipDigestFriendRequestOutcome");
+    generator.add_schema::<GossipDigestPendingFriendRequest>("GossipDigestPendingFriendRequest");
+    generator.add_schema::<GossipDigestProfileEntry>("GossipDigestProfileEntry");
+    generator.add_schema::<HeartbeatWire>("Heartbeat");
+    generator.add_schema::<KnockAckWire>("KnockAck");
+    generator.add_schema::<OfflineAnnouncementWire>("OfflineAnnouncement");
+    generator.add_schema::<ProfileRequestWire>("ProfileRequest");
+}
 
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -65,20 +89,116 @@ impl FriendzMessage {
     }
 }
 
+/// a separately typed message registered alongside the shipped core kinds.
+pub trait RegisteredKind {
+    fn message_type(&self) -> &str;
+    fn as_any(&self) -> &dyn Any;
+}
+
+impl<T: RegisteredKind + ?Sized> RegisteredKind for Box<T> {
+    fn message_type(&self) -> &str {
+        self.as_ref().message_type()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self.as_ref().as_any()
+    }
+}
+
+impl RegisteredKind for Infallible {
+    fn message_type(&self) -> &str {
+        match *self {}
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        match *self {}
+    }
+}
+
+/// a decoded message from a registry containing additional core kinds.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum RegisteredMessage<M> {
+    Core(CoreMessage),
+    Registered(M),
+    Unsupported(UnsupportedMessage),
+    AppExtension {
+        message_type: String,
+        payload: Value,
+    },
+}
+
+fn invalid(message: impl std::fmt::Display) -> serde_json::Error {
+    <serde_json::Error as DeError>::custom(message)
+}
+
+fn validate_registry<M>(additional: &[KindEntry<M>]) -> Result<(), serde_json::Error> {
+    for (index, kind) in additional.iter().enumerate() {
+        if kind.ty.is_empty()
+            || kind.ty.contains(':')
+            || registry::get_kind(kind.ty).is_some()
+            || additional[..index].iter().any(|entry| entry.ty == kind.ty)
+        {
+            return Err(invalid(format!("invalid or duplicate kind: {}", kind.ty)));
+        }
+    }
+    Ok(())
+}
+
+/// determine request behavior using both the shipped and additional kinds.
+pub fn is_request_with_registry<M>(
+    message_type: &str,
+    additional: &[KindEntry<M>],
+) -> Result<bool, serde_json::Error> {
+    validate_registry(additional)?;
+    Ok(additional
+        .iter()
+        .find(|entry| entry.ty == message_type)
+        .map(|entry| entry.request)
+        .unwrap_or_else(|| super::messages::is_request_type(message_type)))
+}
+
+fn encode_entry<M>(
+    message_type: &str,
+    message: &M,
+    kinds: &[KindEntry<M>],
+) -> Result<Value, serde_json::Error> {
+    let kind = kinds
+        .iter()
+        .find(|entry| entry.ty == message_type)
+        .ok_or_else(|| invalid("unregistered friendz message type"))?;
+    let value = (kind.encode)(message)?;
+    if value.get("type").and_then(Value::as_str) != Some(message_type) {
+        return Err(invalid("encoded friendz message has the wrong type"));
+    }
+    Ok(value)
+}
+
+/// encode a message using the same registry dispatch as `FriendzMessage`.
+pub fn encode_with_registry<M: RegisteredKind>(
+    message: &RegisteredMessage<M>,
+    additional: &[KindEntry<M>],
+) -> Result<Value, serde_json::Error> {
+    validate_registry(additional)?;
+    match message {
+        RegisteredMessage::Core(core) => encode_entry(core.message_type(), core, registry::KINDS),
+        RegisteredMessage::Registered(message) => {
+            encode_entry(message.message_type(), message, additional)
+        }
+        RegisteredMessage::Unsupported(message) => Ok(message.raw.clone()),
+        RegisteredMessage::AppExtension { payload, .. } => Ok(payload.clone()),
+    }
+}
+
 impl Serialize for FriendzMessage {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
         match self {
-            FriendzMessage::Core(core) => {
-                let kind = registry::get_kind(core.message_type()).ok_or_else(|| {
-                    serde::ser::Error::custom("unregistered friendz message type")
-                })?;
-                (kind.encode)(core)
-                    .map_err(serde::ser::Error::custom)?
-                    .serialize(serializer)
-            }
+            FriendzMessage::Core(core) => encode_entry(core.message_type(), core, registry::KINDS)
+                .map_err(serde::ser::Error::custom)?
+                .serialize(serializer),
             FriendzMessage::AppExtension { payload, .. } => payload.serialize(serializer),
             FriendzMessage::Unsupported(message) => message.raw.serialize(serializer),
         }
@@ -91,63 +211,102 @@ impl<'de> Deserialize<'de> for FriendzMessage {
         D: Deserializer<'de>,
     {
         let value = Value::deserialize(deserializer)?;
-        if !value.is_object() {
-            return Err(DeError::custom("friendz message must be an object"));
+        match decode_with_registry::<Infallible>(value, &[]).map_err(DeError::custom)? {
+            RegisteredMessage::Core(core) => Ok(FriendzMessage::Core(core)),
+            RegisteredMessage::Unsupported(message) => Ok(FriendzMessage::Unsupported(message)),
+            RegisteredMessage::AppExtension {
+                message_type,
+                payload,
+            } => Ok(FriendzMessage::AppExtension {
+                message_type,
+                payload,
+            }),
+            RegisteredMessage::Registered(never) => match never {},
         }
-        let type_str = value
-            .get("type")
-            .and_then(|t| t.as_str())
-            .ok_or_else(|| DeError::missing_field("type"))?
-            .to_string();
+    }
+}
 
-        if type_str.contains(':') {
-            return Ok(FriendzMessage::AppExtension {
-                message_type: type_str,
-                payload: value,
-            });
-        }
+/// decode with shipped kinds plus the caller's additional, distinct kinds.
+pub fn decode_with_registry<M: RegisteredKind>(
+    mut value: Value,
+    additional: &[KindEntry<M>],
+) -> Result<RegisteredMessage<M>, serde_json::Error> {
+    validate_registry(additional)?;
+    if !value.is_object() {
+        return Err(invalid("friendz message must be an object"));
+    }
+    let type_str = value
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| <serde_json::Error as DeError>::missing_field("type"))?
+        .to_string();
+    if type_str.contains(':') {
+        return Ok(RegisteredMessage::AppExtension {
+            message_type: type_str,
+            payload: value,
+        });
+    }
 
-        let Some(kind) = registry::get_kind(&type_str) else {
-            return Ok(FriendzMessage::Unsupported(UnsupportedMessage::new(
+    let builtin = registry::get_kind(&type_str);
+    let extra = additional.iter().find(|entry| entry.ty == type_str);
+    let max_v = match (builtin, extra) {
+        (Some(kind), _) => kind.max_v,
+        (None, Some(kind)) => kind.max_v,
+        (None, None) => {
+            return Ok(RegisteredMessage::Unsupported(UnsupportedMessage::new(
                 type_str,
                 UnsupportedReason::UnknownType,
                 value,
             )));
-        };
-        if let Some(version) = value.get("v") {
-            if let Some(v) = version.as_u64() {
-                if v > u64::from(kind.max_v) {
-                    return Ok(FriendzMessage::Unsupported(UnsupportedMessage::new(
-                        type_str,
-                        UnsupportedReason::Version { v },
-                        value,
-                    )));
-                }
-            } else if !version.is_u64() {
-                return Err(DeError::custom("invalid message version"));
+        }
+    };
+    if let Some(version) = value.get("v") {
+        if let Some(v) = version.as_u64() {
+            if v > u64::from(max_v) {
+                return Ok(RegisteredMessage::Unsupported(UnsupportedMessage::new(
+                    type_str,
+                    UnsupportedReason::Version { v },
+                    value,
+                )));
+            }
+        } else {
+            return Err(invalid("invalid message version"));
+        }
+    }
+    if let Some(field) = find_unknown_authorizing_value(&value, &type_str) {
+        return Ok(RegisteredMessage::Unsupported(UnsupportedMessage::new(
+            type_str,
+            UnsupportedReason::AuthorizingValue { field },
+            value,
+        )));
+    }
+    if type_str == "gossip-digest" {
+        if let Some(object) = value.as_object_mut() {
+            let dropped = super::kinds::gossip::drop_unsupported_digest_entries(object);
+            if dropped > 0 {
+                tracing::warn!(
+                    count = dropped,
+                    "dropped gossip digest entries with unsupported authorizing values"
+                );
             }
         }
-        if let Some(field) = find_unknown_authorizing_value(&value, &type_str) {
-            return Ok(FriendzMessage::Unsupported(UnsupportedMessage::new(
-                type_str,
-                UnsupportedReason::AuthorizingValue { field },
-                value,
-            )));
-        }
-        let mut value = value;
-        if type_str == "gossip-digest" {
-            if let Some(object) = value.as_object_mut() {
-                let dropped = super::kinds::gossip::drop_unsupported_digest_entries(object);
-                if dropped > 0 {
-                    tracing::warn!(
-                        count = dropped,
-                        "dropped gossip digest entries with unsupported authorizing values"
-                    );
-                }
+    }
+    match (builtin, extra) {
+        (Some(kind), _) => {
+            let core = (kind.decode)(value)?;
+            if core.message_type() != type_str {
+                return Err(invalid("decoded friendz message has the wrong type"));
             }
+            Ok(RegisteredMessage::Core(core))
         }
-        let core = (kind.decode)(value).map_err(DeError::custom)?;
-        Ok(FriendzMessage::Core(core))
+        (None, Some(kind)) => {
+            let message = (kind.decode)(value)?;
+            if message.message_type() != type_str {
+                return Err(invalid("decoded friendz message has the wrong type"));
+            }
+            Ok(RegisteredMessage::Registered(message))
+        }
+        (None, None) => unreachable!("unknown kind returned above"),
     }
 }
 

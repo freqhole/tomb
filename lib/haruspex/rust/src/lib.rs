@@ -38,6 +38,7 @@ pub mod hub_admin;
 pub mod i18n;
 pub mod identity;
 pub mod invite;
+pub mod inbox;
 pub mod knock;
 pub mod pending_remote;
 pub mod profile;

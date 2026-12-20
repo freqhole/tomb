@@ -17,36 +17,47 @@ import type {
 import type { UnixMillis } from "./primitives.js";
 
 describe("C0 decision contracts", () => {
-  it("keeps unresolved incoming-request behavior explicitly unimplemented", () => {
-    expect(decideIncomingFriendRequest(
-      {} as SocialSnapshot,
-      {} as IncomingFriendRequest,
-      {} as EffectiveSocialPolicy,
-      {} as AcceptFacts,
+  it("drops blocked peers before incoming effects", () => {
+    const snapshot = {
+      localPeer: "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      edges: [{ peer_key: "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", status: "blocked" }],
+    } as unknown as SocialSnapshot;
+    const event = {
+      requestId: "request",
+      from: "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      source: "direct",
+    } as IncomingFriendRequest;
+    const policy = { requestMode: "everyone", accept: { relayedRequests: "same_as_direct", gossipInvites: "same_as_direct" } } as unknown as EffectiveSocialPolicy;
+    const result = decideIncomingFriendRequest(
+      snapshot,
+      event,
+      policy,
+      { friendStatus: "blocked", isFriend: true, hasOutboundRequest: true } as AcceptFacts,
       1 as UnixMillis,
-      {} as DecisionIds,
-    )).toEqual({
-      ok: false,
-      error: {
-        code: "not_yet_implemented",
-        operation: "decide_incoming_friend_request",
-      },
-    });
+      { eventKey: "event", values: {} } as DecisionIds,
+    );
+    expect(result.ok).toBe(false);
   });
 
-  it("requires resolver profile behavior to remain owned by the decision card", () => {
-    expect(decideResolveRequest(
-      {} as SocialSnapshot,
-      {} as ResolveRequestEvent,
-      {} as EffectiveSocialPolicy,
+  it("keeps resolver decisions explicit", () => {
+    const snapshot = {
+      localPeer: "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      edges: [],
+    } as unknown as SocialSnapshot;
+    const event = {
+      request_id: "request",
+      peer: "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      outcome: "accepted",
+      resolver_profile: { name: "b", bio: "", avatar: "", accent: null },
+    } as unknown as ResolveRequestEvent;
+    const policy = {} as EffectiveSocialPolicy;
+    const result = decideResolveRequest(
+      snapshot,
+      event,
+      policy,
       1 as UnixMillis,
-      {} as DecisionIds,
-    )).toEqual({
-      ok: false,
-      error: {
-        code: "not_yet_implemented",
-        operation: "decide_resolve_request",
-      },
-    });
+      { eventKey: "event", values: {} } as DecisionIds,
+    );
+    expect(result.ok).toBe(true);
   });
 });

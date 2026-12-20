@@ -22,6 +22,9 @@ export interface ScopedVerb {
 
 export type AuthorizationDecision = "allow" | "deny" | "needs_prompt";
 
+export type UnlistedAppPolicy = "prompt" | "deny";
+
 export interface AuthorizationPolicy {
-  readonly family_apps: readonly string[];
+  readonly family_apps?: readonly string[];
+  readonly unlisted?: UnlistedAppPolicy;
 }

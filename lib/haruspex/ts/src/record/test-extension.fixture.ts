@@ -4,7 +4,7 @@ export const TEST_EXTENSION: ExtSpec = {
   namespace: "test-extension",
   owner: "test-owner",
   version: 1,
-  carriageKinds: ["test.record"],
+  carriageKinds: ["test.record", "social.pending_request", "social.profile_card"],
   maxBytes: 32,
   validateV1(value: unknown): boolean {
     return typeof value === "object" && value !== null &&

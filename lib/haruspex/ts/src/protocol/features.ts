@@ -36,6 +36,8 @@ export const NO_FEATURES: Agreed = Object.freeze({
 });
 
 export const RELAY_FEATURE = "relay";
+export const INBOX_FEATURE = "inbox";
+export const INBOX_VERSION = 1;
 
 /** the features this haruspex build advertises in hello and hello-ok `capabilities.features`. */
 export const HARUSPEX_FEATURES: FeatureMap = { relay: 1 };

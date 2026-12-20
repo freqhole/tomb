@@ -3,6 +3,11 @@
 use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+use crate::record::Extra;
+
+mod grant;
+pub use grant::{grants_from_records, grants_from_records_with_policy};
+
 pub(super) fn deserialize_timestamp<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<i64, D::Error> {
@@ -77,8 +82,7 @@ impl ScopedVerb {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct AppGrantBody {
     pub app: String,
@@ -87,7 +91,11 @@ pub struct AppGrantBody {
     pub granted_at: i64,
     #[serde(deserialize_with = "deserialize_optional_timestamp")]
     pub expires_at: Option<i64>,
+    #[serde(default, flatten)]
+    unknown_fields: Extra,
 }
+
+impl Eq for AppGrantBody {}
 
 impl AppGrantBody {
     pub fn new(
@@ -101,6 +109,23 @@ impl AppGrantBody {
             scopes,
             granted_at,
             expires_at,
+            unknown_fields: Extra::default(),
         }
+    }
+
+    pub(super) fn valid_fields(&self) -> bool {
+        !self.app.is_empty()
+            && super::rules::valid_timestamp(self.granted_at)
+            && self.expires_at.map_or(true, |expiry| {
+                super::rules::valid_timestamp(expiry) && expiry > self.granted_at
+            })
+            && self
+                .scopes
+                .iter()
+                .all(|entry| super::rules::valid_scope(&entry.scope))
+    }
+
+    pub(super) fn authorizable(&self) -> bool {
+        self.valid_fields() && !self.unknown_fields.was_dropped() && self.unknown_fields.is_empty()
     }
 }

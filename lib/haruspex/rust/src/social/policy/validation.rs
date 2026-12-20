@@ -60,6 +60,12 @@ impl SocialPolicy {
         validate_relay(&self.relay)?;
         validate_bounds(&self.app_bounds)?;
         validate_limits(&self.limits)?;
+        if self.apps.family_apps.iter().any(String::is_empty) {
+            return Err(invalid(
+                "apps.family_apps",
+                "must not contain empty app names",
+            ));
+        }
         if self.tombstones.retain_days.is_some_and(|days| days == 0) {
             return Err(invalid(
                 "tombstones.retain_days",
@@ -102,6 +108,16 @@ fn validate_profile(policy: &ProfilePolicy) -> Result<(), PolicyValidationError>
                 "group id must not be empty or a wildcard",
             ));
         }
+        if rule
+            .fields
+            .iter()
+            .any(super::super::profile::invalid_profile_field)
+        {
+            return Err(invalid(
+                format!("profile.disclosure[{index}].fields"),
+                "namespace identifier must not be empty",
+            ));
+        }
     }
     Ok(())
 }
@@ -113,7 +129,12 @@ fn validate_relay(policy: &RelayPolicy) -> Result<(), PolicyValidationError> {
             return Err(invalid("relay.scope.ids", "must not be empty"));
         }
     }
-    if has_duplicates(&policy.carries) {
+    if has_duplicates(&policy.carries)
+        || policy
+            .carries
+            .iter()
+            .any(super::super::profile::invalid_profile_field)
+    {
         return Err(invalid("relay.carries", "fields must be unique"));
     }
     if !(1..=MAX_RELAY_TTL_DAYS).contains(&policy.ttl_days) {
@@ -162,6 +183,20 @@ fn validate_limits(limits: &AbuseLimits) -> Result<(), PolicyValidationError> {
 }
 
 pub(super) fn validate_bounds(bounds: &PolicyBounds) -> Result<(), PolicyValidationError> {
+    if has_duplicates(&bounds.allowed_request_modes)
+        || has_duplicates(&bounds.allowed_relayed_requests)
+        || has_duplicates(&bounds.allowed_gossip_invites)
+        || has_duplicates(&bounds.allowed_share_audiences)
+        || has_duplicates(&bounds.allowed_accept_conditions)
+        || has_duplicates(&bounds.allowed_profile_fields)
+        || has_duplicates(&bounds.allowed_knock_accept_from)
+        || bounds
+            .allowed_profile_fields
+            .iter()
+            .any(super::super::profile::invalid_profile_field)
+    {
+        return Err(invalid("app_bounds", "invalid or duplicate allowed values"));
+    }
     validate_relay_scope_bounds(&bounds.relay_scope, "relay_scope")?;
     validate_namespace_bounds(&bounds.allowed_namespaces, "allowed_namespaces")?;
     validate_kind_overrides("allowed_kinds.overrides", &bounds.allowed_kinds.overrides)?;

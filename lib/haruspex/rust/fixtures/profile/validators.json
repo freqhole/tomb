@@ -1,6 +1,7 @@
 [
   {"name":"trimmed valid display name","kind":"display_name","value":"  Alice  ","accepted":true,"normalized":"Alice"},
   {"name":"preserve decomposed display name","kind":"display_name","value":"e\u0301","accepted":true,"normalized":"e\u0301"},
+  {"name":"preserve bom like rust trim","kind":"display_name","value":"\ufeffAlice\ufeff","accepted":true,"normalized":"\ufeffAlice\ufeff"},
   {"name":"reject trimmed control in display name","kind":"display_name","value":"\tAlice","accepted":false,"normalized":null},
   {"name":"display name at character bound","kind":"display_name","value":"a\u00dfbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","accepted":true,"normalized":null},
   {"name":"display name over character bound","kind":"display_name","value":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","accepted":false,"normalized":null},
@@ -10,6 +11,10 @@
   {"name":"bio over line bound","kind":"bio","value":"1\n2\n3\n4\n5\n6\n7\n8\n9","accepted":false,"normalized":null},
   {"name":"blake3 avatar","kind":"avatar","value":"blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","accepted":true,"normalized":null},
   {"name":"data url avatar","kind":"avatar","value":"data:image/png;base64,iVBORw0KGgo=","accepted":true,"normalized":null},
+  {"name":"reject invalid base64 alphabet","kind":"avatar","value":"data:image/png;base64,!!!!","accepted":false,"normalized":null},
+  {"name":"reject invalid base64 padding","kind":"avatar","value":"data:image/png;base64,AB==","accepted":false,"normalized":null},
+  {"name":"reject non-final base64 marker","kind":"avatar","value":"data:image/png;base64;bad,AA==","accepted":false,"normalized":null},
+  {"name":"reject whitespace in base64","kind":"avatar","value":"data:image/png;base64,AA =","accepted":false,"normalized":null},
   {"name":"invalid avatar","kind":"avatar","value":"https://example.test/a.png","accepted":false,"normalized":null},
   {"name":"valid handle","kind":"handle","value":"alice_1","accepted":true,"normalized":"alice_1"},
   {"name":"handle uppercase","kind":"handle","value":"Alice","accepted":false,"normalized":null},

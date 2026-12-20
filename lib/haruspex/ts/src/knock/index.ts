@@ -11,14 +11,24 @@ export type {
   KnockStatusReply,
   KnockStore,
   KnockTransport,
+  KnockCaller,
+  StrongAssertion,
+  StrongProof,
+  StrongAuthorizationError,
+  StrongAuthorizer,
+  GroupResourceGrant,
+  GroupGrantPreview,
+  GrantPreviewError,
+  GrantPreview,
 } from "./types.js";
 export { KnockConflictError, KnockMergeConflictError } from "./types.js";
+export { groupGrantRequiresStrong } from "./authorization.js";
 
 export type { KnockStoreOptions } from "./store.js";
 export { createIdbKnockStore } from "./store.js";
 
 export type { CheckKnockStatusOptions } from "./requester.js";
-export { checkKnockStatus, sendKnock } from "./requester.js";
+export { checkKnockStatus, requesterStatus, requesterStatusReply, sendKnock } from "./requester.js";
 
 export { acceptKnock, denyKnock, ignoreKnock } from "./responder.js";
 

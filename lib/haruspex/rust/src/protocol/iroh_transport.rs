@@ -20,9 +20,12 @@ use iroh::{Endpoint, EndpointAddr, PublicKey};
 use crate::acl::caller::Caller;
 use crate::acl::Role;
 
-use super::codec::{self, CodecError};
+use super::codec::{self, CodecError, GossipDigestSidecar};
 use super::messages::{FriendzMessage, DISCOVERY_SWEEP_MS, FRIENDZ_ALPN, HEARTBEAT_INTERVAL_MS};
-use super::service::{FriendzResponse, FriendzService};
+use super::service::{
+    serve_registered_stream, DynamicRegisteredKind, FriendzService, RegisteredRouter,
+};
+use super::RegisteredMessage;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FriendzTransportError {
@@ -39,15 +42,25 @@ pub enum FriendzTransportError {
 #[derive(Debug, Clone)]
 pub struct FriendzProtocolHandler {
     service: Arc<FriendzService>,
+    router: Arc<RegisteredRouter>,
 }
 
 impl FriendzProtocolHandler {
     pub fn new(service: Arc<FriendzService>) -> Self {
-        Self { service }
+        Self {
+            service,
+            router: Arc::new(RegisteredRouter::default()),
+        }
     }
 
     pub fn service(&self) -> &Arc<FriendzService> {
         &self.service
+    }
+
+    /// use additional registered kinds on inbound and outbound streams.
+    pub fn with_registered_router(mut self, router: Arc<RegisteredRouter>) -> Self {
+        self.router = router;
+        self
     }
 
     /// open a bi-stream to `peer` over `endpoint` and send one message.
@@ -68,6 +81,38 @@ impl FriendzProtocolHandler {
         peer: impl Into<EndpointAddr>,
         msg: &FriendzMessage,
     ) -> Result<(), FriendzTransportError> {
+        self.send_frame(endpoint, peer, codec::encode_message(msg)?)
+            .await
+    }
+
+    /// send a shipped or additional kind using this handler's registry.
+    pub async fn send_registered_message(
+        &self,
+        endpoint: &Endpoint,
+        peer: impl Into<EndpointAddr>,
+        msg: &RegisteredMessage<DynamicRegisteredKind>,
+    ) -> Result<(), FriendzTransportError> {
+        let frame = codec::encode_message_with_registry(msg, self.router.kinds())?;
+        self.send_frame(endpoint, peer, frame).await
+    }
+
+    /// send a validated raw digest without stripping unknown fields.
+    pub async fn send_gossip_digest(
+        &self,
+        endpoint: &Endpoint,
+        peer: impl Into<EndpointAddr>,
+        sidecar: &GossipDigestSidecar,
+    ) -> Result<(), FriendzTransportError> {
+        self.send_frame(endpoint, peer, codec::encode_gossip_digest(sidecar)?)
+            .await
+    }
+
+    async fn send_frame(
+        &self,
+        endpoint: &Endpoint,
+        peer: impl Into<EndpointAddr>,
+        frame: Vec<u8>,
+    ) -> Result<(), FriendzTransportError> {
         let addr = peer.into();
         let peer_node_id = addr.id.to_string();
 
@@ -80,7 +125,9 @@ impl FriendzProtocolHandler {
             .await
             .map_err(|e| FriendzTransportError::Connect(e.to_string()))?;
 
-        codec::write_message(&mut send, msg).await?;
+        tokio::io::AsyncWriteExt::write_all(&mut send, &frame)
+            .await
+            .map_err(CodecError::from)?;
         // dropping an unfinished send stream is an abrupt reset, not a
         // graceful close - finish() signals "no more data" so the peer's
         // read of what was just written actually completes.
@@ -203,24 +250,11 @@ impl ProtocolHandler for FriendzProtocolHandler {
             e
         })?;
 
-        loop {
-            let msg = match codec::read_message(&mut recv).await {
-                Ok(msg) => msg,
-                Err(CodecError::StreamClosed) => break,
-                Err(e) => {
-                    tracing::warn!(peer = %node_id, error = %e, "friendz: failed to read message, closing stream");
-                    break;
-                }
-            };
-
-            tracing::debug!(peer = %node_id, msg_type = %msg.message_type(), "friendz: received message");
-            let response = self.service.dispatch(&caller, msg).await;
-            if let FriendzResponse::Message(reply) = response {
-                if let Err(e) = codec::write_message(&mut send, &reply).await {
-                    tracing::warn!(peer = %node_id, error = %e, "friendz: failed to write response");
-                    break;
-                }
-            }
+        if let Err(error) =
+            serve_registered_stream(&self.service, &caller, &self.router, &mut recv, &mut send)
+                .await
+        {
+            tracing::warn!(peer = %node_id, %error, "friendz: stream failed");
         }
 
         Ok(())

@@ -9,7 +9,9 @@ use super::contract::{
     apply_tombstone, rate_windows_map, snapshot_from, upsert, DeltaOperation, RecordMap,
     SocialDelta, SocialScope, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
 };
-use super::RateWindow;
+use super::{
+    Decision, DecisionClaimState, EffectReport, RateWindow, RecordId, SocialServiceResult,
+};
 
 #[derive(Clone)]
 pub struct MemorySocialStore {
@@ -22,6 +24,8 @@ struct MemoryState {
     version: u64,
     records: RecordMap,
     rate_windows: BTreeMap<String, RateWindow>,
+    claims: BTreeMap<String, DecisionClaimState>,
+    claim_targets: BTreeMap<String, String>,
 }
 
 impl MemorySocialStore {
@@ -56,6 +60,8 @@ impl SocialStore for MemorySocialStore {
             base_version: state.version,
             records: state.records,
             rate_windows: state.rate_windows,
+            claims: state.claims,
+            claim_targets: state.claim_targets,
             dirty: false,
         }))
     }
@@ -67,6 +73,8 @@ struct MemoryTransaction {
     base_version: u64,
     records: RecordMap,
     rate_windows: BTreeMap<String, RateWindow>,
+    claims: BTreeMap<String, DecisionClaimState>,
+    claim_targets: BTreeMap<String, String>,
     dirty: bool,
 }
 
@@ -131,6 +139,113 @@ impl SocialTransaction for MemoryTransaction {
         Ok(())
     }
 
+    async fn load_claim(
+        &mut self,
+        claim_id: &RecordId,
+    ) -> Result<Option<DecisionClaimState>, SocialStoreError> {
+        Ok(self.claims.get(claim_id.as_str()).cloned())
+    }
+
+    async fn claim_first_wins(
+        &mut self,
+        decision: &Decision,
+    ) -> Result<DecisionClaimState, SocialStoreError> {
+        let claim = decision.delta.claim.as_ref().ok_or_else(|| {
+            SocialStoreError::Unavailable {
+                operation: "claim_first_wins requires a decision claim".to_owned(),
+            }
+        })?;
+        if claim.target.is_empty() {
+            return Err(SocialStoreError::Unavailable {
+                operation: "claim target must not be empty".to_owned(),
+            });
+        }
+        if let Some(state) = self.claims.get(claim.id.as_str()) {
+            let saved = match state {
+                DecisionClaimState::Pending { decision } => decision,
+                DecisionClaimState::Finalized { result } => &result.decision,
+            };
+            if saved != decision {
+                return Err(SocialStoreError::ClaimMismatch {
+                    claim_id: claim.id.as_str().to_owned(),
+                });
+            }
+            return Ok(state.clone());
+        }
+        if self.claim_targets.contains_key(&claim.target) {
+            return Err(SocialStoreError::ClaimConflict {
+                target: claim.target.clone(),
+            });
+        }
+        self.claim_targets
+            .insert(claim.target.clone(), claim.id.as_str().to_owned());
+        let state = DecisionClaimState::Pending {
+            decision: decision.clone(),
+        };
+        self.claims.insert(claim.id.as_str().to_owned(), state.clone());
+        self.dirty = true;
+        Ok(state)
+    }
+
+    async fn apply_and_finalize(
+        &mut self,
+        claim_id: &RecordId,
+        effect_reports: Vec<EffectReport>,
+    ) -> Result<SocialServiceResult, SocialStoreError> {
+        let Some(state) = self.claims.get(claim_id.as_str()).cloned() else {
+            return Err(SocialStoreError::Unavailable {
+                operation: format!("memory decision claim not found: {}", claim_id.as_str()),
+            });
+        };
+        let decision = match state {
+            DecisionClaimState::Finalized { result } => return Ok(result),
+            DecisionClaimState::Pending { decision } => decision,
+        };
+        let claim = decision.delta.claim.as_ref().ok_or_else(|| {
+            SocialStoreError::CorruptRecord {
+                record_id: claim_id.as_str().to_owned(),
+                reason: "pending decision has no claim".to_owned(),
+            }
+        })?;
+        if &claim.id != claim_id {
+            return Err(SocialStoreError::CorruptRecord {
+                record_id: claim_id.as_str().to_owned(),
+                reason: "decision claim id does not match its stored key".to_owned(),
+            });
+        }
+        let expected: Vec<_> = decision
+            .effects
+            .iter()
+            .map(|effect| effect.id.as_str())
+            .collect();
+        let actual: Vec<_> = effect_reports
+            .iter()
+            .map(|report| match report {
+                EffectReport::Executed(receipt) => receipt.effect_id.as_str(),
+            })
+            .collect();
+        if expected != actual {
+            return Err(SocialStoreError::Unavailable {
+                operation: "effect reports do not match the saved decision".to_owned(),
+            });
+        }
+        let mut delta = decision.delta.clone();
+        delta.claim = None;
+        self.apply(delta).await?;
+        let result = SocialServiceResult {
+            decision,
+            effect_reports,
+        };
+        self.claims.insert(
+            claim_id.as_str().to_owned(),
+            DecisionClaimState::Finalized {
+                result: result.clone(),
+            },
+        );
+        self.dirty = true;
+        Ok(result)
+    }
+
     async fn commit(self: Box<Self>) -> Result<(), SocialStoreError> {
         if !self.dirty {
             return Ok(());
@@ -155,6 +270,8 @@ impl SocialTransaction for MemoryTransaction {
                 })?;
         state.records = self.records;
         state.rate_windows = self.rate_windows;
+        state.claims = self.claims;
+        state.claim_targets = self.claim_targets;
         state.version = next_version;
         Ok(())
     }
@@ -173,6 +290,13 @@ mod tests {
         MAX_UNIX_MILLIS,
     };
     use serde_json::json;
+
+    #[tokio::test]
+    async fn conforms_to_the_shared_social_store_suite() {
+        let owner = peer("l");
+        let store = MemorySocialStore::new(owner.clone()).unwrap();
+        crate::testing::conformance::social::run(&store, owner).await;
+    }
 
     fn peer(seed: &str) -> PeerKey {
         let byte = seed.as_bytes()[0];

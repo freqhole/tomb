@@ -10,17 +10,20 @@ import type {
 } from "./types.js";
 import { KnockConflictError, KnockMergeConflictError } from "./types.js";
 import { assertUnreachable } from "../exhaustive.js";
+import { defaultSocialPolicy } from "../social/policy/defaults.js";
+import type { KnockSettings } from "../social/policy/types.js";
 
 export interface KnockStoreOptions {
   databaseName: string;
   storeName: string;
+  /** effective app policy; every writer must use the same policy. */
+  policy?: Pick<KnockSettings, "retryAfterHours">;
 }
 
 const NODE_ID_INDEX = "nodeId";
 const DEDUP_INDEX = "dedup";
 const PRIVATE_STORE_SUFFIX = "__haruspex_k1";
 const QUARANTINE_MARKER = "quarantine-v1";
-const DENIAL_RETRY_MS = 24 * 60 * 60 * 1000;
 
 function deletedIdKey(id: string): string {
   return JSON.stringify(["deleted-knock-v1", id]);
@@ -116,6 +119,19 @@ function scopeEqual(a: KnockScope, b: KnockScope): boolean {
   validateScope(a);
   validateScope(b);
   return scopeKey(a) === scopeKey(b);
+}
+
+function latestDenialAt(rows: KnockRow[], scope: KnockScope): number | undefined {
+  let latest: number | undefined;
+  for (const row of rows) {
+    if (!scopeEqual(row.scope, scope)) continue;
+    if (!Number.isSafeInteger(row.processedAt) || row.processedAt! < 0 ||
+        typeof row.processedBy !== "string" || !row.processedBy) {
+      throw new Error("invalid denied knock history");
+    }
+    if (latest === undefined || row.processedAt! > latest) latest = row.processedAt;
+  }
+  return latest;
 }
 
 function metadataEqual(a: unknown, b: unknown): boolean {
@@ -382,6 +398,13 @@ function exactResult(a: KnockPolicyResult, b: KnockPolicyResult): boolean {
 
 export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
   const { databaseName, storeName } = options;
+  const retryHours = options.policy === undefined
+    ? defaultSocialPolicy().knock.retryAfterHours
+    : options.policy.retryAfterHours;
+  if (!Number.isSafeInteger(retryHours) || retryHours < 1 || retryHours > 720) {
+    throw new RangeError("invalid knock retry policy");
+  }
+  const retryMs = retryHours * 60 * 60 * 1000;
   const privateStoreName = `${storeName}${PRIVATE_STORE_SUFFIX}`;
 
   return {
@@ -442,10 +465,8 @@ export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
               );
               const deniedReq = dedupIndex.getAll(deniedRange);
               onRequestSuccess(deniedReq, tx, reject, () => {
-                const denied = (deniedReq.result as KnockRow[])
-                  .filter((row) => scopeEqual(row.scope, input.scope))
-                  .sort((a, b) => (b.processedAt ?? 0) - (a.processedAt ?? 0))[0];
-                if (denied?.processedAt !== undefined && now - denied.processedAt < DENIAL_RETRY_MS) {
+                const deniedAt = latestDenialAt(deniedReq.result as KnockRow[], input.scope);
+                if (deniedAt !== undefined && now - deniedAt < retryMs) {
                   reject(new KnockConflictError(input.nodeId, input.scope));
                   tx.abort();
                   return;
@@ -523,13 +544,8 @@ export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
                 const deniedRange = IDBKeyRange.only([record.nodeId, key, "denied"]);
                 const deniedReq = dedupIndex.getAll(deniedRange);
                 onRequestSuccess(deniedReq, tx, reject, () => {
-                  const denied = (deniedReq.result as KnockRow[])
-                    .filter((row) => scopeEqual(row.scope, record.scope))
-                    .sort((a, b) => (b.processedAt ?? 0) - (a.processedAt ?? 0))[0];
-                  if (
-                    denied?.processedAt !== undefined &&
-                    Date.now() - denied.processedAt < DENIAL_RETRY_MS
-                  ) {
+                  const deniedAt = latestDenialAt(deniedReq.result as KnockRow[], record.scope);
+                  if (deniedAt !== undefined && Date.now() - deniedAt < retryMs) {
                     throw new KnockConflictError(record.nodeId, record.scope);
                   }
 

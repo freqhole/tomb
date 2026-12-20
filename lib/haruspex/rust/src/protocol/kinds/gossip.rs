@@ -1,6 +1,7 @@
 use super::super::registry::{decode_core, encode_core, KindEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use zod_gen::{zod_number, zod_object, zod_string, ZodSchema};
 
 pub(crate) const GOSSIP_DIGEST: KindEntry =
     KindEntry::new("gossip-digest", false, 1, decode_core, encode_core);
@@ -12,6 +13,16 @@ pub struct GossipDigestProfileEntry {
     pub peer_node_id: String,
     pub profile_doc_id: String,
     pub updated_at: String,
+}
+
+impl ZodSchema for GossipDigestProfileEntry {
+    fn zod_schema() -> String {
+        zod_object(&[
+            ("peerNodeId", zod_string()),
+            ("profileDocId", zod_string()),
+            ("updatedAt", zod_string()),
+        ])
+    }
 }
 
 impl GossipDigestProfileEntry {
@@ -51,6 +62,27 @@ pub struct GossipDigestPendingFriendRequest {
     pub to_accent_color: Option<i64>,
     pub requested_at: String,
     pub expires_at: String,
+}
+
+impl ZodSchema for GossipDigestPendingFriendRequest {
+    fn zod_schema() -> String {
+        let optional_string = format!("{}.optional()", zod_string());
+        let optional_number = format!("{}.optional()", zod_number());
+        zod_object(&[
+            ("fromNodeId", zod_string()),
+            ("fromUsername", zod_string()),
+            ("fromBio", &optional_string),
+            ("fromAvatarDataUrl", &optional_string),
+            ("fromAccentColor", &optional_number),
+            ("toNodeId", zod_string()),
+            ("toUsername", &optional_string),
+            ("toBio", &optional_string),
+            ("toAvatarDataUrl", &optional_string),
+            ("toAccentColor", &optional_number),
+            ("requestedAt", zod_string()),
+            ("expiresAt", zod_string()),
+        ])
+    }
 }
 
 impl GossipDigestPendingFriendRequest {
@@ -103,6 +135,24 @@ pub struct GossipDigestFriendRequestOutcome {
     pub resolver_accent_color: Option<i64>,
     pub resolved_at: String,
     pub expires_at: String,
+}
+
+impl ZodSchema for GossipDigestFriendRequestOutcome {
+    fn zod_schema() -> String {
+        let optional_string = format!("{}.optional()", zod_string());
+        let optional_number = format!("{}.optional()", zod_number());
+        zod_object(&[
+            ("fromNodeId", zod_string()),
+            ("resolverNodeId", zod_string()),
+            ("outcome", "z.enum(['accepted', 'rejected'])"),
+            ("resolverUsername", &optional_string),
+            ("resolverBio", &optional_string),
+            ("resolverAvatarDataUrl", &optional_string),
+            ("resolverAccentColor", &optional_number),
+            ("resolvedAt", zod_string()),
+            ("expiresAt", zod_string()),
+        ])
+    }
 }
 
 impl GossipDigestFriendRequestOutcome {

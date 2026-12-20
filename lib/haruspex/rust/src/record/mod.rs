@@ -30,7 +30,7 @@ mod limits;
 mod presentation;
 pub mod wire;
 #[cfg(test)]
-mod test_extension;
+pub(crate) mod test_extension;
 
 pub use body::{Enveloped, RecordBody};
 pub use canonical::canonical_json;

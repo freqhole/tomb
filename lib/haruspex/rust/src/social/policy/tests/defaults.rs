@@ -478,3 +478,42 @@ fn reject_unknown_authorization() {
         RequestMode::Nobody
     );
 }
+
+#[test]
+fn shared_profile_alias_projection_cases() {
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        user: ProfileField,
+        stored: ProfileField,
+        external: ProfileField,
+        allowed: bool,
+    }
+    let cases: Vec<Case> = serde_json::from_str(include_str!(
+        "../../../../fixtures/social/policy/disclosure-projection.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let mut policy = SocialPolicy::default();
+        policy.profile.disclosure = vec![crate::social::ProfileDisclosureRule {
+            audience: ProfileAudience::Relay,
+            fields: vec![case.user.clone()],
+        }];
+        policy.relay.carries = vec![case.user.clone()];
+        policy.app_bounds.allowed_profile_fields = vec![case.stored];
+        let mut external = PolicyBounds::default();
+        external.allowed_profile_fields = vec![case.external];
+        let effective = effective_policy(&policy, &external).unwrap();
+        let expected = if case.allowed {
+            vec![case.user]
+        } else {
+            vec![]
+        };
+        assert_eq!(
+            effective.profile.disclosure[0].fields, expected,
+            "{}",
+            case.name
+        );
+        assert_eq!(effective.relay.carries, expected, "{}", case.name);
+    }
+}

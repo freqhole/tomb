@@ -8,19 +8,36 @@ import type {
 } from "./scope.js";
 import type { ExtRegistry } from "../record/ext_registry.js";
 
-export type { AppGrantBody, AuthorizationDecision, AuthorizationPolicy, Caller, Scope, ScopedVerb, Verb } from "./scope.js";
+export type {
+  AppGrantBody, AuthorizationDecision, AuthorizationPolicy, Caller, Scope, ScopedVerb,
+  UnlistedAppPolicy, Verb,
+} from "./scope.js";
 
 const datasets = new Set(["profile", "friends", "contacts", "groups", "inbox", "policy"]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 function hasKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
-function validTime(value: unknown): value is number {
+export function authorizationPolicyParts(value: unknown): Required<AuthorizationPolicy> | undefined {
+  if (!isRecord(value) || Object.keys(value).some((key) => key !== "family_apps" && key !== "unlisted")) {
+    return undefined;
+  }
+  const familyApps = Object.hasOwn(value, "family_apps") ? value.family_apps : [];
+  const unlisted = Object.hasOwn(value, "unlisted") ? value.unlisted : "prompt";
+  if (!Array.isArray(familyApps) ||
+      Array.from(familyApps).some((app: unknown) => typeof app !== "string" || !app) ||
+      (unlisted !== "prompt" && unlisted !== "deny")) return undefined;
+  return { family_apps: familyApps, unlisted };
+}
+
+export function validTime(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
@@ -36,8 +53,9 @@ function validScope(value: unknown): value is Scope {
   return false;
 }
 
-function validGrant(value: unknown): value is AppGrantBody {
-  if (!isRecord(value) || !hasKeys(value, ["app", "scopes", "granted_at", "expires_at"]) ||
+export function validGrantFields(value: unknown): value is AppGrantBody {
+  if (!isRecord(value) ||
+      !["app", "scopes", "granted_at", "expires_at"].every((key) => Object.hasOwn(value, key)) ||
       typeof value.app !== "string" || !value.app || !Array.isArray(value.scopes) ||
       !validTime(value.granted_at)) return false;
   const grantedAt = value.granted_at;
@@ -46,6 +64,11 @@ function validGrant(value: unknown): value is AppGrantBody {
     isRecord(entry) && hasKeys(entry, ["scope", "verb"]) &&
     (entry.verb === "read" || entry.verb === "write") && validScope(entry.scope)
   );
+}
+
+function validGrant(value: unknown): value is AppGrantBody {
+  return isRecord(value) && hasKeys(value, ["app", "scopes", "granted_at", "expires_at"]) &&
+    validGrantFields(value);
 }
 
 function scopesMatch(left: Scope, right: Scope): boolean {
@@ -69,21 +92,29 @@ export function authorize(
   verb: Verb,
   now: number,
 ): AuthorizationDecision {
+  const apps = authorizationPolicyParts(policy);
   if (!isRecord(caller) || !hasKeys(caller, ["app"]) || typeof caller.app !== "string" || !caller.app ||
-      !isRecord(policy) || !hasKeys(policy, ["family_apps"]) || !Array.isArray(policy.family_apps) ||
-      Array.from(policy.family_apps).some((app: unknown) => typeof app !== "string" || !app) ||
+      !apps ||
       !Array.isArray(grants) || !Array.from(grants).every(validGrant) || !validTime(now) ||
-      (verb !== "read" && verb !== "write") || !validScope(scope)) return "deny";
+      (verb !== "read" && verb !== "write") || !validScope(scope) ||
+      registry == null || typeof registry.get !== "function") return "deny";
+  let owner: string | undefined;
+  try {
+    const spec = scope.kind === "ext_namespace" ? registry.get(scope.namespace) : undefined;
+    if (spec !== undefined && (typeof spec.owner !== "string" || !spec.owner)) return "deny";
+    owner = spec?.owner;
+  } catch {
+    return "deny";
+  }
   const matching = grants.filter((grant) => grantMatches(grant, caller, scope, verb));
   if (matching.some((grant) => grant.granted_at <= now &&
       (grant.expires_at === null || grant.expires_at > now))) return "allow";
   if (matching.length > 0) return "deny";
-  const owner = scope.kind === "ext_namespace" ? registry.get(scope.namespace)?.owner : undefined;
   if (scope.kind === "ext_namespace" && verb === "write" && caller.app === owner) return "allow";
-  if (policy.family_apps.includes(caller.app)) {
+  if (apps.family_apps.includes(caller.app)) {
     if (scope.kind === "dataset" && scope.name === "policy" && verb === "write") return "deny";
     if (scope.kind === "ext_namespace" && scope.namespace && owner !== caller.app) return "deny";
     return "allow";
   }
-  return "needs_prompt";
+  return apps.unlisted === "deny" ? "deny" : "needs_prompt";
 }

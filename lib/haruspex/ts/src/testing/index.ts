@@ -29,4 +29,5 @@ export {
   type PendingRemote,
 } from "./state-fixtures.js";
 export { loadProtocolFixtures, loadProtocolFixture } from "./protocol-fixtures.js";
+export { MemoryGrantPreview, MemoryStrongAuthorizer } from "./knock-authorizer.js";
 export { setupFakeIndexedDB, teardownFakeIndexedDB } from "./idb-harness.js";

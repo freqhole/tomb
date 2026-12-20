@@ -96,7 +96,12 @@ pub fn effective_policy(
             .fields
             .iter()
             .cloned()
-            .filter(|field| bounds.allowed_profile_fields.contains(field))
+            .filter(|field| {
+                bounds
+                    .allowed_profile_fields
+                    .iter()
+                    .any(|candidate| super::super::profile::equivalent_field(field, candidate))
+            })
             .collect();
         if filtered != rule.fields {
             rule.fields = filtered;
@@ -126,12 +131,21 @@ pub fn effective_policy(
         .carries
         .iter()
         .cloned()
-        .filter(|field| bounds.allowed_profile_fields.contains(field))
+        .filter(|field| {
+            bounds
+                .allowed_profile_fields
+                .iter()
+                .any(|candidate| super::super::profile::equivalent_field(field, candidate))
+        })
         .collect();
     let carries: Vec<_> = app_bounded_carries
         .iter()
         .cloned()
-        .filter(|field| relay_disclosure_fields.contains(field))
+        .filter(|field| {
+            relay_disclosure_fields
+                .iter()
+                .any(|candidate| super::super::profile::equivalent_field(field, candidate))
+        })
         .collect();
     if carries != relay.carries {
         relay.carries = carries;
@@ -234,11 +248,13 @@ pub fn effective_policy(
         request_mode,
         accept,
         profile,
+        profile_rules: user.profile_rules,
         relay,
         limits,
         blocked: user.blocked,
         tombstones,
         knock,
+        apps: user.apps.clone(),
         trace,
     })
 }

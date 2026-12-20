@@ -23,9 +23,22 @@ import {
   type RecordLimits,
   type WithExtraOptions,
 } from "../../record/extra.js";
-import { createExtRegistry } from "../../record/ext_registry.js";
+import { createExtRegistry, type ExtRegistry } from "../../record/ext_registry.js";
 import type { Enveloped } from "../../record/types.js";
-import { validateAvatar, validateBio, validateDisplayName } from "../profile.js";
+import {
+  validateAvatar,
+  validateBio,
+  validateDisplayName,
+  type ProfileRules,
+  type ProfileRulesResult,
+} from "../profile.js";
+import { normalizeLegacyParties } from "./legacy/index.js";
+import {
+  gossipToRecord,
+  recordToGossip,
+  type GossipReadContext,
+  type GossipWriteContext,
+} from "./legacy/gossip.js";
 
 export type KnownFriendRequestStatus =
   | "pending"
@@ -36,7 +49,19 @@ export type KnownFriendRequestStatus =
 export type FriendRequestStatus = KnownFriendRequestStatus | (string & {});
 export type KnownFriendOutcome = "accepted" | "rejected";
 export type FriendOutcome = KnownFriendOutcome | (string & {});
-export type SocialRecordOptions = WithExtraOptions;
+export type SocialRecordOptions = WithExtraOptions & {
+  registry?: ExtRegistry;
+  /**
+   * use the frozen gossip format for relayed records. reads require an envelope,
+   * request id, peer resolver, and timestamp parser; writes require inverse
+   * mappings and reject record data the gossip format cannot carry. pass raw
+   * entries before any stripping parser; typed transport messages have already
+   * discarded unknown fields. unknown fields survive in a bounded
+   * `extra["haruspex.legacy_gossip"]` bag and are restored on raw gossip output.
+   * the built-in transport does not yet invoke this adapter.
+   */
+  gossip?: { read?: GossipReadContext; write?: GossipWriteContext };
+};
 
 export type Avatar = z.output<typeof AvatarSchema>;
 export type PartyRef = Omit<z.output<typeof PartyRefSchema>, "key" | "card"> & {
@@ -51,6 +76,33 @@ export type ProfileCard = Omit<
   bio?: string;
   avatar?: Avatar;
 };
+
+/** normalize profile fields under caller-selected rules; validate extensions separately. */
+export function normalizeProfileCardWithRules(
+  card: ProfileCard,
+  rules: ProfileRules,
+): ProfileRulesResult<ProfileCard> {
+  const normalized = { ...card };
+  if (card.display_name !== undefined) {
+    const result = rules.validateDisplayName(card.display_name);
+    if (!result.ok) return result;
+    normalized.display_name = result.value;
+  }
+  if (card.bio !== undefined) {
+    const result = rules.validateBio(card.bio);
+    if (!result.ok) return result;
+    normalized.bio = result.value;
+  }
+  if (card.avatar !== undefined) {
+    const avatar = card.avatar.kind === "blake3"
+      ? `blake3:${card.avatar.value}`
+      : card.avatar.value;
+    const result = rules.validateAvatar(avatar);
+    if (!result.ok) return result;
+  }
+  return { ok: true, value: normalized };
+}
+
 export type PendingRequestBody = z.output<typeof PendingRequestBodySchema>;
 export type OutboundRequestBody = z.output<typeof OutboundRequestBodySchema>;
 export type RelayedRequestBody = z.output<typeof RelayedRequestBodySchema>;
@@ -76,12 +128,25 @@ export type RelayedOutcome = Enveloped<RelayedOutcomeBody> & {
 
 const envelopeKeys = Object.keys(EnvelopeSchema.shape);
 const extRegistry = createExtRegistry();
-const bodyKnownKeys = {
-  pending: Object.keys(PendingRequestBodySchema.shape),
-  outbound: Object.keys(OutboundRequestBodySchema.shape),
-  relayed: Object.keys(RelayedRequestBodySchema.shape),
-  outcome: Object.keys(RelayedOutcomeBodySchema.shape),
-};
+const records = {
+  pending: {
+    schema: PendingRequestSchema, body: PendingRequestBodySchema,
+    kind: "social.pending_request", parties: ["from"],
+  },
+  outbound: {
+    schema: OutboundRequestSchema, body: OutboundRequestBodySchema,
+    kind: "social.outbound_request", parties: ["to"],
+  },
+  relayed: {
+    schema: RelayedRequestSchema, body: RelayedRequestBodySchema,
+    kind: "social.relayed_request", parties: ["from", "to"],
+  },
+  outcome: {
+    schema: RelayedOutcomeSchema, body: RelayedOutcomeBodySchema,
+    kind: "social.relayed_outcome", parties: ["from", "resolver"],
+  },
+} as const;
+type RecordKind = keyof typeof records;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -99,48 +164,9 @@ function limits(options?: SocialRecordOptions): RecordLimits {
   return selected;
 }
 
-function normalizeLegacyParty(
-  input: Record<string, unknown>,
-  party: string,
-  prefix: string,
-): void {
-  if (Object.hasOwn(input, party)) {
-    for (const suffix of ["node_id", "username", "bio", "avatar_data_url", "accent_color"]) {
-      delete input[`${prefix}_${suffix}`];
-    }
-    return;
-  }
-  const keyName = `${prefix}_node_id`;
-  if (!Object.hasOwn(input, keyName)) return;
-  const key = input[keyName];
-  const card: Record<string, unknown> = {};
-  const name = input[`${prefix}_username`];
-  if (typeof name === "string" && name.length > 0) card.display_name = name;
-  const bio = input[`${prefix}_bio`];
-  if (typeof bio === "string") card.bio = bio;
-  const avatar = input[`${prefix}_avatar_data_url`];
-  if (typeof avatar === "string" && avatar.length > 0) {
-    const hash = avatar.startsWith("blake3:") ? avatar.slice("blake3:".length) : undefined;
-    card.avatar = hash === undefined
-      ? { kind: "data_url", value: avatar }
-      : { kind: "blake3", value: hash };
-  }
-  const accentKey = `${prefix}_accent_color`;
-  if (Object.hasOwn(input, accentKey)) {
-    card.ext = {
-      presentation: { v: 1, accent: input[accentKey] },
-    };
-  }
-  for (const suffix of ["node_id", "username", "bio", "avatar_data_url", "accent_color"]) {
-    delete input[`${prefix}_${suffix}`];
-  }
-  define(input, party, Object.keys(card).length ? { key, card } : { key });
-}
-
-function normalizeLegacy(input: unknown, parties: readonly [string, string][]): unknown {
+function normalizeLegacy(input: unknown, parties: readonly string[]): unknown {
   if (!isObject(input)) return input;
-  const record = { ...input };
-  for (const [party, prefix] of parties) normalizeLegacyParty(record, party, prefix);
+  const record = normalizeLegacyParties(input, parties);
   if (record.ext === undefined) record.ext = {};
   if (record.extra === undefined) record.extra = {};
   if (record.deleted_at === undefined) record.deleted_at = null;
@@ -149,13 +175,13 @@ function normalizeLegacy(input: unknown, parties: readonly [string, string][]): 
 
 function boundProfileExtensions(
   input: unknown,
-  parties: readonly [string, string][],
+  parties: readonly string[],
   options: SocialRecordOptions | undefined,
   bound: RecordLimits,
 ): unknown {
   if (!isObject(input)) return input;
   const record = { ...input };
-  for (const [party] of parties) {
+  for (const party of parties) {
     const value = record[party];
     if (!isObject(value)) continue;
     if (value.card === null) {
@@ -219,12 +245,12 @@ function bag(
 
 function unknown(
   input: unknown,
-  kind: keyof typeof bodyKnownKeys,
+  kind: RecordKind,
   options: SocialRecordOptions | undefined,
   bound: RecordLimits,
 ): Record<string, unknown> {
   if (!isObject(input)) return {};
-  const known = new Set([...envelopeKeys, ...bodyKnownKeys[kind], "ext", "extra"]);
+  const known = new Set([...envelopeKeys, ...Object.keys(records[kind].body.shape), "ext", "extra"]);
   const fields: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) {
     if (!known.has(key)) define(fields, key, value);
@@ -271,34 +297,34 @@ function validateProfileCards(input: Record<string, unknown>): void {
 
 function validateExtensions(
   input: Record<string, unknown>,
-  kind: keyof typeof bodyKnownKeys,
+  kind: RecordKind,
   bound: RecordLimits,
+  registry: ExtRegistry,
 ): void {
-  const recordKinds = {
-    pending: "social.pending_request",
-    outbound: "social.outbound_request",
-    relayed: "social.relayed_request",
-    outcome: "social.relayed_outcome",
-  } as const;
   const recordExt = input.ext;
-  if (isObject(recordExt)) extRegistry.validate(recordKinds[kind], recordExt, bound);
-  for (const key of ["from", "to", "resolver"]) {
+  if (isObject(recordExt)) registry.validate(records[kind].kind, recordExt, bound);
+  for (const key of records[kind].parties) {
     const party = input[key];
     if (!isObject(party)) continue;
     const card = party.card;
     if (!isObject(card) || !isObject(card.ext)) continue;
-    extRegistry.validate("social.profile_card", card.ext, bound);
+    registry.validate("social.profile_card", card.ext, bound);
   }
 }
 
 function parseRecord<T>(
-  schema: z.ZodTypeAny,
-  kind: keyof typeof bodyKnownKeys,
-  parties: readonly [string, string][],
+  kind: RecordKind,
   input: unknown,
   options?: SocialRecordOptions,
 ): T {
   const bound = limits(options);
+  const { parties, schema } = records[kind];
+  if (options?.gossip) {
+    if ((kind !== "relayed" && kind !== "outcome") || !options.gossip.read) {
+      throw new Error("gossip read context is required for a relayed record");
+    }
+    input = gossipToRecord(kind, input, options.gossip.read, bound);
+  }
   const normalized = boundProfileExtensions(
     normalizeLegacy(input, parties),
     parties,
@@ -313,21 +339,19 @@ function parseRecord<T>(
     extra: bag(normalized.extra, "extra", options, bound),
   }) as Record<string, unknown>;
   validateProfileCards(parsed);
-  validateExtensions(parsed, kind, bound);
+  validateExtensions(parsed, kind, bound, options?.registry ?? extRegistry);
   parsed.unknownFields = unknown(normalized, kind, options, bound);
   return parsed as T;
 }
 
 function schema<T>(
-  wireSchema: z.ZodTypeAny,
-  kind: keyof typeof bodyKnownKeys,
-  parties: readonly [string, string][],
+  kind: RecordKind,
   options?: SocialRecordOptions,
 ): z.ZodType<T> {
   limits(options);
   return z.unknown().transform((input, ctx) => {
     try {
-      return parseRecord<T>(wireSchema, kind, parties, input, options);
+      return parseRecord<T>(kind, input, options);
     } catch (error) {
       ctx.addIssue({
         code: "custom",
@@ -343,36 +367,39 @@ function toWire<T extends {
   extra: Record<string, unknown>;
   unknownFields?: Record<string, unknown>;
 }>(
-  wireSchema: z.ZodTypeAny,
+  kind: RecordKind,
   record: T,
   options?: SocialRecordOptions,
 ): Record<string, unknown> {
   const bound = limits(options);
   const { unknownFields, ...known } = record;
-  const serializationOptions = options?.onDrop
+  const serializationOptions = options?.gossip
+    ? { ...options, onDrop: undefined, maxBytes: bound.maxBytes, maxDepth: bound.maxDepth }
+    : options?.onDrop
     ? options
     : { ...options, maxBytes: bound.maxBytes, maxDepth: bound.maxDepth };
-  const parties = ["from", "to", "resolver"]
-    .filter(key => key in known)
-    .map(key => [key, key] as [string, string]);
-  const boundedKnown = boundProfileExtensions(known, parties, serializationOptions, bound);
-  const parsed = wireSchema.parse({
+  const boundedKnown = boundProfileExtensions(known, records[kind].parties, serializationOptions, bound);
+  const parsed = records[kind].schema.parse({
     ...(boundedKnown as Record<string, unknown>),
     ext: bag(known.ext, "ext", serializationOptions, bound),
     extra: bag(known.extra, "extra", serializationOptions, bound),
   }) as Record<string, unknown>;
   validatePeers(parsed);
   validateProfileCards(parsed);
-  const kind = "from" in parsed
-    ? ("resolver" in parsed ? "outcome" : "to" in parsed ? "relayed" : "pending")
-    : "outbound";
-  validateExtensions(parsed, kind, bound);
+  validateExtensions(parsed, kind, bound, options?.registry ?? extRegistry);
   const additional = bag(unknownFields, "extra", serializationOptions, bound);
   for (const [key, value] of Object.entries(additional)) {
     if (Object.hasOwn(parsed, key)) {
       throw new Error(`unknown wire field conflicts with modeled field: ${key}`);
     }
     define(parsed, key, value);
+  }
+  if (options?.gossip) {
+    if ((kind !== "relayed" && kind !== "outcome") || !options.gossip.write) {
+      throw new Error("gossip write context is required for a relayed record");
+    }
+    if (Object.keys(additional).length) throw new Error("gossip cannot carry unknown record fields");
+    return recordToGossip(kind, parsed, options.gossip.write);
   }
   return parsed;
 }
@@ -382,20 +409,16 @@ export const FriendOutcomeSchema = GeneratedFriendOutcomeSchema;
 export { AvatarSchema, PartyRefSchema, ProfileCardSchema };
 
 export function pendingRequestSchema(options?: SocialRecordOptions) {
-  return schema<PendingRequest>(PendingRequestSchema, "pending", [["from", "from"]], options);
+  return schema<PendingRequest>("pending", options);
 }
 export function outboundRequestSchema(options?: SocialRecordOptions) {
-  return schema<OutboundRequest>(OutboundRequestSchema, "outbound", [["to", "to"]], options);
+  return schema<OutboundRequest>("outbound", options);
 }
 export function relayedRequestSchema(options?: SocialRecordOptions) {
-  return schema<RelayedRequest>(
-    RelayedRequestSchema, "relayed", [["from", "from"], ["to", "to"]], options,
-  );
+  return schema<RelayedRequest>("relayed", options);
 }
 export function relayedOutcomeSchema(options?: SocialRecordOptions) {
-  return schema<RelayedOutcome>(
-    RelayedOutcomeSchema, "outcome", [["from", "from"], ["resolver", "resolver"]], options,
-  );
+  return schema<RelayedOutcome>("outcome", options);
 }
 
 export const pendingRequestFromWire = (input: unknown, options?: SocialRecordOptions) =>
@@ -408,10 +431,10 @@ export const relayedOutcomeFromWire = (input: unknown, options?: SocialRecordOpt
   relayedOutcomeSchema(options).parse(input);
 
 export const pendingRequestToWire = (record: PendingRequest, options?: SocialRecordOptions) =>
-  toWire(PendingRequestSchema, record, options);
+  toWire("pending", record, options);
 export const outboundRequestToWire = (record: OutboundRequest, options?: SocialRecordOptions) =>
-  toWire(OutboundRequestSchema, record, options);
+  toWire("outbound", record, options);
 export const relayedRequestToWire = (record: RelayedRequest, options?: SocialRecordOptions) =>
-  toWire(RelayedRequestSchema, record, options);
+  toWire("relayed", record, options);
 export const relayedOutcomeToWire = (record: RelayedOutcome, options?: SocialRecordOptions) =>
-  toWire(RelayedOutcomeSchema, record, options);
+  toWire("outcome", record, options);

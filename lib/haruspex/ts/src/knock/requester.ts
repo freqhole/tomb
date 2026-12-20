@@ -4,11 +4,28 @@ import type {
   KnockDeliveryAck,
   KnockRecord,
   KnockRequest,
+  KnockStatus,
   KnockStatusReply,
   KnockStore,
   KnockTransport,
   SendKnockResult,
 } from "./types.js";
+import { FREQHOLE_ROLE_HIERARCHY } from "../permissions/role-table.js";
+
+/** project internal status to the requester-visible status. */
+export function requesterStatus(status: KnockStatus): Exclude<KnockStatusReply["status"], "denied"> {
+  switch (status) {
+    case "pending": return "pending";
+    case "accepted": return "accepted";
+    case "denied": return "declined";
+    default: throw new TypeError("invalid knock status");
+  }
+}
+
+/** build a status reply without exposing local decisions, actor, or metadata. */
+export function requesterStatusReply(record: KnockRecord) {
+  return { knockId: record.id, status: requesterStatus(record.status) };
+}
 
 export interface CheckKnockStatusOptions {
   /** additional attempts after the first, each with exponential backoff.
@@ -81,8 +98,9 @@ export async function checkKnockStatus(
 
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
+    let reply: KnockStatusReply;
     try {
-      const reply = await transport.checkKnockStatus(record.nodeId, {
+      reply = await transport.checkKnockStatus(record.nodeId, {
         knockId: record.id,
         scope: record.scope,
         message: record.message,
@@ -90,13 +108,14 @@ export async function checkKnockStatus(
           ? { requesterName: record.metadata.requesterName }
           : {}),
       });
-      return await applyStatusReply(store, record, reply);
     } catch (err) {
       lastError = err;
       if (attempt < retries) {
         await sleep(backoffMs * 2 ** attempt);
       }
+      continue;
     }
+    return applyStatusReply(store, record, reply);
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
@@ -115,12 +134,22 @@ async function applyStatusReply(
     throw new Error(`status reply for knock ${reply.knockId} does not match ${record.id}`);
   }
   if (reply.status === "pending") return record;
+  if (reply.status !== "accepted" && reply.status !== "declined" && reply.status !== "denied") {
+    throw new TypeError("invalid requester knock status");
+  }
+  if (reply.status === "accepted" && reply.grantedRole != null &&
+      (typeof reply.grantedRole !== "string" ||
+       !Object.hasOwn(FREQHOLE_ROLE_HIERARCHY, reply.grantedRole))) {
+    throw new TypeError("invalid granted knock role");
+  }
   return store.recordDecision(
     record.id,
     {
       byNodeId: record.nodeId,
-      outcome: reply.status,
-      grantedRole: reply.grantedRole,
+      outcome: reply.status === "accepted" ? "accepted" : "denied",
+      ...(reply.status === "accepted" && reply.grantedRole != null
+        ? { grantedRole: reply.grantedRole }
+        : {}),
       at: Date.now(),
     },
   );

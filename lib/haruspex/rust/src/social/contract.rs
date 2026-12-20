@@ -8,11 +8,11 @@ use serde_json::Value;
 
 use crate::friend::FriendEdge;
 use crate::identity::PeerKey;
-use crate::record::{Envelope, Ext, Extra};
+use crate::record::{Enveloped, Envelope, Ext, Extra};
 
 use super::{
     DecisionClaim, OutboundRequest, PendingRequest, PolicyTrace, RateWindow, RecordId,
-    RelayedOutcome, RelayedRequest, SocialPolicy, SocialRecordKind, UnixMillis,
+    RelayedOutcome, RelayedRequest, SocialPolicy, SocialRecordKind, UnixMillis, AppGrantBody,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +150,7 @@ pub struct SocialSnapshot {
     pub relayed_outcomes: Vec<RelayedOutcome>,
     pub rate_windows: Vec<RateWindow>,
     pub relay_items: Vec<RelayQueueItem>,
+    pub app_grants: Vec<Enveloped<AppGrantBody>>,
     pub group_memberships: Option<GroupMembershipSnapshot>,
 }
 
@@ -162,11 +163,55 @@ pub enum SocialRecord {
     RelayedOutcome(RelayedOutcome),
     RelayQueueItem(RelayQueueItem),
     SocialPolicy(SocialPolicy),
+    AppGrant(Enveloped<AppGrantBody>),
+    Unknown {
+        kind: String,
+        id: String,
+        revision: u64,
+        updated_at: i64,
+        deleted_at: Option<i64>,
+        v: u32,
+        value: Value,
+    },
+}
+
+#[derive(Serialize)]
+struct UnknownSocialRecordWire<'a> {
+    kind: &'static str,
+    record_kind: &'a str,
+    id: &'a str,
+    revision: u64,
+    updated_at: i64,
+    deleted_at: Option<i64>,
+    v: u32,
+    value: &'a Value,
 }
 
 impl Serialize for SocialRecord {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.validate().map_err(serde::ser::Error::custom)?;
+        if let Self::Unknown {
+            kind,
+            id,
+            revision,
+            updated_at,
+            deleted_at,
+            v,
+            value,
+        } = self
+        {
+            return UnknownSocialRecordWire {
+                kind: "unknown",
+                record_kind: kind,
+                id,
+                revision: *revision,
+                updated_at: *updated_at,
+                deleted_at: *deleted_at,
+                v: *v,
+                value,
+            }
+            .serialize(serializer);
+        }
         #[derive(Serialize)]
         #[serde(tag = "kind", content = "record", rename_all = "snake_case")]
         enum Wire<'a> {
@@ -177,6 +222,7 @@ impl Serialize for SocialRecord {
             RelayedOutcome(&'a RelayedOutcome),
             RelayQueueItem(&'a RelayQueueItem),
             SocialPolicy(&'a SocialPolicy),
+            AppGrant(&'a Enveloped<AppGrantBody>),
         }
         let wire = match self {
             Self::FriendEdge(record) => Wire::FriendEdge(record),
@@ -186,6 +232,8 @@ impl Serialize for SocialRecord {
             Self::RelayedOutcome(record) => Wire::RelayedOutcome(record),
             Self::RelayQueueItem(record) => Wire::RelayQueueItem(record),
             Self::SocialPolicy(record) => Wire::SocialPolicy(record),
+            Self::AppGrant(record) => Wire::AppGrant(record),
+            Self::Unknown { .. } => unreachable!("unknown social records serialize before this match"),
         };
         wire.serialize(serializer)
     }
@@ -201,11 +249,60 @@ enum SocialRecordWire {
     RelayedOutcome(RelayedOutcome),
     RelayQueueItem(RelayQueueItem),
     SocialPolicy(SocialPolicy),
+    AppGrant(Enveloped<AppGrantBody>),
 }
 
 impl<'de> Deserialize<'de> for SocialRecord {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let record = match SocialRecordWire::deserialize(deserializer)? {
+        let value = Value::deserialize(deserializer)?;
+        if let Some(object) = value.as_object() {
+            if object.get("kind").and_then(Value::as_str) == Some("unknown") {
+                let kind = object
+                    .get("record_kind")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| serde::de::Error::custom("unknown record kind is missing"))?
+                    .to_owned();
+                let id = object
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| serde::de::Error::custom("unknown record id is missing"))?
+                    .to_owned();
+                let revision = object
+                    .get("revision")
+                    .and_then(Value::as_u64)
+                    .ok_or_else(|| serde::de::Error::custom("unknown record revision is missing"))?;
+                let updated_at = object
+                    .get("updated_at")
+                    .and_then(Value::as_i64)
+                    .ok_or_else(|| serde::de::Error::custom("unknown record updated time is missing"))?;
+                let deleted_at = object
+                    .get("deleted_at")
+                    .and_then(Value::as_i64);
+                let v = object
+                    .get("v")
+                    .and_then(Value::as_u64)
+                    .and_then(|value| u32::try_from(value).ok())
+                    .ok_or_else(|| serde::de::Error::custom("unknown record version is missing"))?;
+                let payload = object
+                    .get("value")
+                    .cloned()
+                    .unwrap_or(Value::Null);
+                let record = Self::Unknown {
+                    kind,
+                    id,
+                    revision,
+                    updated_at,
+                    deleted_at,
+                    v,
+                    value: payload,
+                };
+                record.validate().map_err(serde::de::Error::custom)?;
+                return Ok(record);
+            }
+        }
+        let record = match serde_json::from_value::<SocialRecordWire>(value)
+            .map_err(serde::de::Error::custom)?
+        {
             SocialRecordWire::FriendEdge(record) => Self::FriendEdge(record),
             SocialRecordWire::PendingRequest(record) => Self::PendingRequest(record),
             SocialRecordWire::OutboundRequest(record) => Self::OutboundRequest(record),
@@ -213,6 +310,7 @@ impl<'de> Deserialize<'de> for SocialRecord {
             SocialRecordWire::RelayedOutcome(record) => Self::RelayedOutcome(record),
             SocialRecordWire::RelayQueueItem(record) => Self::RelayQueueItem(record),
             SocialRecordWire::SocialPolicy(record) => Self::SocialPolicy(record),
+            SocialRecordWire::AppGrant(record) => Self::AppGrant(record),
         };
         record.validate().map_err(serde::de::Error::custom)?;
         Ok(record)
@@ -229,6 +327,8 @@ impl SocialRecord {
             Self::RelayedOutcome(_) => SocialRecordKind::RelayedOutcome,
             Self::RelayQueueItem(_) => SocialRecordKind::RelayQueueItem,
             Self::SocialPolicy(_) => SocialRecordKind::SocialPolicy,
+            Self::AppGrant(_) => SocialRecordKind::AppGrant,
+            Self::Unknown { kind, .. } => SocialRecordKind::Unknown(kind.clone()),
         }
     }
 
@@ -241,6 +341,8 @@ impl SocialRecord {
             Self::RelayedOutcome(record) => &record.envelope.id,
             Self::RelayQueueItem(record) => &record.envelope.id,
             Self::SocialPolicy(record) => &record.envelope.id,
+            Self::AppGrant(record) => &record.envelope.id,
+            Self::Unknown { id, .. } => id,
         }
     }
 
@@ -253,6 +355,50 @@ impl SocialRecord {
             Self::RelayedOutcome(record) => record.envelope.rev,
             Self::RelayQueueItem(record) => record.envelope.rev,
             Self::SocialPolicy(record) => record.envelope.rev,
+            Self::AppGrant(record) => record.envelope.rev,
+            Self::Unknown { revision, .. } => *revision,
+        }
+    }
+
+    pub fn updated_at(&self) -> i64 {
+        match self {
+            Self::FriendEdge(record) => record.updated_at,
+            Self::PendingRequest(record) => record.envelope.updated_at,
+            Self::OutboundRequest(record) => record.envelope.updated_at,
+            Self::RelayedRequest(record) => record.envelope.updated_at,
+            Self::RelayedOutcome(record) => record.envelope.updated_at,
+            Self::RelayQueueItem(record) => record.envelope.updated_at,
+            Self::SocialPolicy(record) => record.envelope.updated_at,
+            Self::AppGrant(record) => record.envelope.updated_at,
+            Self::Unknown { updated_at, .. } => *updated_at,
+        }
+    }
+
+    pub fn deleted_at(&self) -> Option<i64> {
+        match self {
+            Self::FriendEdge(record) => record.deleted_at,
+            Self::PendingRequest(record) => record.envelope.deleted_at,
+            Self::OutboundRequest(record) => record.envelope.deleted_at,
+            Self::RelayedRequest(record) => record.envelope.deleted_at,
+            Self::RelayedOutcome(record) => record.envelope.deleted_at,
+            Self::RelayQueueItem(record) => record.envelope.deleted_at,
+            Self::SocialPolicy(record) => record.envelope.deleted_at,
+            Self::AppGrant(record) => record.envelope.deleted_at,
+            Self::Unknown { deleted_at, .. } => *deleted_at,
+        }
+    }
+
+    pub fn version(&self) -> u32 {
+        match self {
+            Self::FriendEdge(record) => record.v,
+            Self::PendingRequest(record) => record.envelope.v,
+            Self::OutboundRequest(record) => record.envelope.v,
+            Self::RelayedRequest(record) => record.envelope.v,
+            Self::RelayedOutcome(record) => record.envelope.v,
+            Self::RelayQueueItem(record) => record.envelope.v,
+            Self::SocialPolicy(record) => record.envelope.v,
+            Self::AppGrant(record) => record.envelope.v,
+            Self::Unknown { v, .. } => *v,
         }
     }
 
@@ -270,6 +416,8 @@ impl SocialRecord {
             }
             Self::RelayQueueItem(record) => has_peer(&record.sender) || has_peer(&record.target),
             Self::SocialPolicy(_) => true,
+            Self::AppGrant(_) => false,
+            Self::Unknown { .. } => false,
         }
     }
 
@@ -366,6 +514,17 @@ impl SocialRecord {
                 validate_bags(&record.ext, &record.extra)?;
                 record.validate().map_err(|_| "invalid social policy")
             }
+            Self::AppGrant(record) => record.validate().map_err(|_| "invalid app grant"),
+            Self::Unknown { kind, id, revision, updated_at, deleted_at, v, value } => {
+                if kind.is_empty() || id.is_empty() || *v == 0 || *revision > super::MAX_UNIX_MILLIS as u64 {
+                    return Err("invalid unknown record envelope");
+                }
+                UnixMillis::new(*updated_at)?;
+                if let Some(deleted_at) = deleted_at {
+                    UnixMillis::new(*deleted_at)?;
+                }
+                validate_bag(value)
+            }
         }
     }
 
@@ -424,6 +583,12 @@ impl SocialRecord {
                 set_envelope(&mut record.envelope, next_rev, deleted_at)
             }
             Self::SocialPolicy(record) => set_envelope(&mut record.envelope, next_rev, deleted_at),
+            Self::AppGrant(record) => set_envelope(&mut record.envelope, next_rev, deleted_at),
+            Self::Unknown { revision, updated_at, deleted_at: tombstone_deleted_at, .. } => {
+                *revision = next_rev;
+                *updated_at = deleted_at.get();
+                *tombstone_deleted_at = Some(deleted_at.get());
+            }
         }
         Ok(())
     }
@@ -566,6 +731,10 @@ pub enum SocialStoreError {
     Unavailable { operation: String },
     #[error("stored record {record_id} is corrupt: {reason}")]
     CorruptRecord { record_id: String, reason: String },
+    #[error("decision target {target} is already claimed")]
+    ClaimConflict { target: String },
+    #[error("decision claim {claim_id} was reused with a mismatched decision")]
+    ClaimMismatch { claim_id: String },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -587,6 +756,20 @@ pub trait SocialStore: Send + Sync {
 #[async_trait]
 pub trait SocialTransaction: Send {
     async fn load(&mut self, scope: &SocialScope) -> Result<SocialSnapshot, SocialStoreError>;
+    async fn load_claim(
+        &mut self,
+        _claim_id: &RecordId,
+    ) -> Result<Option<DecisionClaimState>, SocialStoreError> {
+        Ok(None)
+    }
+    async fn claim_first_wins(
+        &mut self,
+        _decision: &Decision,
+    ) -> Result<DecisionClaimState, SocialStoreError> {
+        Err(SocialStoreError::Unavailable {
+            operation: "first-wins claim finalization is not implemented".to_owned(),
+        })
+    }
     async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError>;
     async fn apply_and_finalize(
         &mut self,
@@ -619,16 +802,19 @@ pub(crate) fn snapshot_from(
         relayed_outcomes: Vec::new(),
         rate_windows: Vec::new(),
         relay_items: Vec::new(),
+        app_grants: Vec::new(),
         group_memberships: None,
     };
 
     for (key, record) in records {
-        if !matches!(record, SocialRecord::SocialPolicy(_))
+        if !matches!(record, SocialRecord::SocialPolicy(_) | SocialRecord::AppGrant(_))
             && !scope.record_kinds.iter().any(|kind| kind.as_str() == key.0)
         {
             continue;
         }
-        if !matches!(record, SocialRecord::SocialPolicy(_)) && !record.peer_matches(&scope.peers) {
+        if !matches!(record, SocialRecord::SocialPolicy(_) | SocialRecord::AppGrant(_))
+            && !record.peer_matches(&scope.peers)
+        {
             continue;
         }
         match record {
@@ -641,6 +827,8 @@ pub(crate) fn snapshot_from(
             SocialRecord::SocialPolicy(value) if value.envelope.deleted_at.is_none() => {
                 snapshot.policy = value.clone()
             }
+            SocialRecord::AppGrant(value) => snapshot.app_grants.push(value.clone()),
+            SocialRecord::Unknown { .. } => {}
             _ => {}
         }
     }
@@ -670,6 +858,9 @@ pub(crate) fn snapshot_from(
         .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
     snapshot
         .relay_items
+        .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
+    snapshot
+        .app_grants
         .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
     snapshot
 }
@@ -744,12 +935,12 @@ pub(crate) fn rate_windows_map(
         window
             .validate()
             .map_err(|reason| SocialStoreError::CorruptRecord {
-                record_id: window.peer.canonical_text().unwrap_or_default(),
+                record_id: format!("{:?}", window.peer),
                 reason: reason.to_owned(),
             })?;
         if window.attempts.len() > 5 || window.attempts.windows(2).any(|pair| pair[0] > pair[1]) {
             return Err(SocialStoreError::CorruptRecord {
-                record_id: window.peer.canonical_text().unwrap_or_default(),
+                record_id: format!("{:?}", window.peer),
                 reason: "rate window must be ordered and contain at most five attempts".to_owned(),
             });
         }
@@ -888,6 +1079,22 @@ mod tests {
         .unwrap();
         assert!(record.extra.was_dropped());
         assert!(serde_json::to_value(&record).is_err());
+    }
+
+    #[test]
+    fn unknown_social_record_round_trips_without_a_known_kind_match() {
+        let record = SocialRecord::Unknown {
+            kind: "future.social.kind".to_owned(),
+            id: "future-record".to_owned(),
+            revision: 2,
+            updated_at: 7,
+            deleted_at: None,
+            v: 3,
+            value: json!({"opaque": ["kept", 4]}),
+        };
+        let wire = serde_json::to_value(&record).unwrap();
+        let decoded: SocialRecord = serde_json::from_value(wire).unwrap();
+        assert_eq!(record, decoded);
     }
 
     #[test]

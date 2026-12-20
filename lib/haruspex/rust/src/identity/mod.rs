@@ -9,6 +9,9 @@
 //! ```compile_fail
 //! use haruspex::identity::authority::admit_identity_document;
 //! ```
+//! ```compile_fail
+//! use haruspex::identity::inspect_untrusted_chain_link;
+//! ```
 
 pub mod api_key;
 pub mod attestation;
@@ -17,6 +20,8 @@ pub mod lifecycle;
 pub mod lookup;
 pub mod sqlite;
 pub mod store;
+
+mod strong_authorizer;
 
 #[cfg(test)]
 mod authority_migration_tests;
@@ -32,6 +37,7 @@ pub use store::{
     ApiKeyEnsureStore, DeviceManagementStore, IdentityCompareAndSetStore, IdentityStore,
     IdentityUniqueMetadataStore,
 };
+pub use strong_authorizer::UnavailableStrongAuthorizer;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

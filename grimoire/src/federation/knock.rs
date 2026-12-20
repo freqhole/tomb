@@ -72,6 +72,7 @@ macro_rules! knocks {
             knocks: &store,
             default_role: crate::users::default_role(),
             events: &Events,
+            retry_after_seconds: 86_400,
         };
         $call.await
     }};

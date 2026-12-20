@@ -42,12 +42,14 @@ export type SocialRecordKind =
   | "relayed_outcome"
   | "relay_queue_item"
   | "social_policy"
+  | "app_grant"
   | { unknown: string };
 
 const sources = new Set(["direct", "relayed", "gossip"]);
 const recordKinds = new Set([
   "friend_edge", "pending_request", "outbound_request", "relayed_request",
   "relayed_outcome", "relay_queue_item", "social_policy",
+  "app_grant",
 ]);
 export const RequestSourceSchema = z.string().transform((value): RequestSource =>
   sources.has(value) ? value as "direct" | "relayed" | "gossip" : { unknown: value },

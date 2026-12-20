@@ -3,26 +3,33 @@ use serde_json::Value;
 use super::kinds;
 use super::messages::CoreMessage;
 
-pub type DecodeKind = fn(Value) -> Result<CoreMessage, serde_json::Error>;
-pub type EncodeKind = fn(&CoreMessage) -> Result<Value, serde_json::Error>;
+pub type DecodeKind<M = CoreMessage> = fn(Value) -> Result<M, serde_json::Error>;
+pub type EncodeKind<M = CoreMessage> = fn(&M) -> Result<Value, serde_json::Error>;
 
-#[derive(Clone, Copy)]
 #[non_exhaustive]
-pub struct KindEntry {
+pub struct KindEntry<M = CoreMessage> {
     pub ty: &'static str,
     pub request: bool,
     pub max_v: u8,
-    pub decode: DecodeKind,
-    pub encode: EncodeKind,
+    pub decode: DecodeKind<M>,
+    pub encode: EncodeKind<M>,
 }
 
-impl KindEntry {
+impl<M> Copy for KindEntry<M> {}
+
+impl<M> Clone for KindEntry<M> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<M> KindEntry<M> {
     pub const fn new(
         ty: &'static str,
         request: bool,
         max_v: u8,
-        decode: DecodeKind,
-        encode: EncodeKind,
+        decode: DecodeKind<M>,
+        encode: EncodeKind<M>,
     ) -> Self {
         Self {
             ty,
@@ -76,8 +83,27 @@ pub fn get_kind(ty: &str) -> Option<&'static KindEntry> {
 }
 
 #[cfg(test)]
+macro_rules! test_kinds {
+    ($($kind:ident),+ $(,)?) => {
+        $(mod $kind;)+
+        const EXTRA: &[KindEntry<Box<dyn crate::protocol::RegisteredKind>>] = &[$($kind::ENTRY),+];
+    };
+}
+
+#[cfg(test)]
+test_kinds!(test_kind, test_other);
+
+#[cfg(test)]
+mod test_service;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::protocol::{
+        decode_with_registry, encode_message_with_registry, encode_with_registry,
+        is_request_with_registry, read_message_with_registry, write_message_with_registry,
+        RegisteredKind, RegisteredMessage, UnsupportedReason,
+    };
 
     #[test]
     fn kind_registry_is_unique() {
@@ -97,5 +123,128 @@ mod tests {
         );
         assert!(kind.request);
         assert_eq!(kind.max_v, 1);
+    }
+
+    #[test]
+    fn separate_kind_uses_the_production_dispatch_and_coexists_with_core() {
+        let input = serde_json::json!({"type":"registry-probe","text":"hello"});
+        let decoded = decode_with_registry(input, EXTRA).unwrap();
+        let RegisteredMessage::Registered(probe) = &decoded else {
+            panic!("expected separately typed probe");
+        };
+        assert_eq!(
+            probe.as_any().downcast_ref::<test_kind::Probe>(),
+            Some(&test_kind::Probe {
+                v: 1,
+                text: "hello".to_owned()
+            })
+        );
+        let encoded = encode_with_registry(&decoded, EXTRA).unwrap();
+        assert_eq!(
+            encoded,
+            serde_json::json!({"type":"registry-probe","v":1,"text":"hello"})
+        );
+        assert_eq!(
+            encode_with_registry(
+                &decode_with_registry(encoded.clone(), EXTRA).unwrap(),
+                EXTRA
+            )
+            .unwrap(),
+            encoded
+        );
+        assert!(is_request_with_registry("registry-probe", EXTRA).unwrap());
+
+        let other = serde_json::json!({"type":"registry-other","v":1,"count":3});
+        let decoded_other = decode_with_registry(other.clone(), EXTRA).unwrap();
+        let RegisteredMessage::Registered(message) = &decoded_other else {
+            panic!("expected second registered kind");
+        };
+        assert_eq!(
+            message
+                .as_any()
+                .downcast_ref::<test_other::Other>()
+                .unwrap()
+                .count,
+            3
+        );
+        assert_eq!(encode_with_registry(&decoded_other, EXTRA).unwrap(), other);
+
+        let core = serde_json::json!({"type":"profile-request","v":1});
+        let decoded = decode_with_registry(core.clone(), EXTRA).unwrap();
+        assert!(matches!(decoded, RegisteredMessage::Core(_)));
+        assert_eq!(encode_with_registry(&decoded, EXTRA).unwrap(), core);
+        let normal: crate::protocol::FriendzMessage = serde_json::from_value(core.clone()).unwrap();
+        assert_eq!(serde_json::to_value(normal).unwrap(), core);
+    }
+
+    #[test]
+    fn additional_kind_versions_unknowns_and_collisions_are_checked() {
+        let future = serde_json::json!({"type":"registry-probe","v":2,"text":"hello"});
+        assert!(matches!(
+            decode_with_registry(future, EXTRA).unwrap(),
+            RegisteredMessage::Unsupported(message)
+                if matches!(message.reason, UnsupportedReason::Version { v: 2 })
+        ));
+        assert!(
+            decode_with_registry(serde_json::json!({"type":"registry-probe","text":3}), EXTRA)
+                .is_err()
+        );
+        assert!(matches!(
+            decode_with_registry(serde_json::json!({"type":"unknown"}), EXTRA).unwrap(),
+            RegisteredMessage::Unsupported(_)
+        ));
+        assert!(matches!(
+            decode_with_registry(serde_json::json!({"type":"app:message"}), EXTRA).unwrap(),
+            RegisteredMessage::AppExtension { .. }
+        ));
+        assert!(decode_with_registry(
+            serde_json::json!({"type":"profile-request"}),
+            &[EXTRA[0], EXTRA[0]]
+        )
+        .is_err());
+        let collision =
+            KindEntry::new("profile-request", true, 1, EXTRA[0].decode, EXTRA[0].encode);
+        assert!(
+            decode_with_registry(serde_json::json!({"type":"profile-request"}), &[collision])
+                .is_err()
+        );
+        let wrong_decoder =
+            KindEntry::new("registry-probe", true, 1, EXTRA[1].decode, EXTRA[0].encode);
+        assert!(decode_with_registry(
+            serde_json::json!({"type":"registry-probe","v":1,"count":3}),
+            &[wrong_decoder]
+        )
+        .is_err());
+        fn wrong_encode(_: &test_kind::Dynamic) -> Result<Value, serde_json::Error> {
+            Ok(serde_json::json!({"type":"wrong"}))
+        }
+        let wrong_encoder =
+            KindEntry::new("registry-probe", true, 1, EXTRA[0].decode, wrong_encode);
+        let probe = RegisteredMessage::Registered(Box::new(test_kind::Probe {
+            v: 1,
+            text: "hello".to_owned(),
+        }) as test_kind::Dynamic);
+        assert!(encode_with_registry(&probe, &[wrong_encoder]).is_err());
+    }
+
+    #[tokio::test]
+    async fn separate_kind_round_trips_through_the_framed_codec() {
+        let message = RegisteredMessage::Registered(Box::new(test_kind::Probe {
+            v: 1,
+            text: "hello".to_owned(),
+        }) as test_kind::Dynamic);
+        let frame = encode_message_with_registry(&message, EXTRA).unwrap();
+        let (mut writer, mut reader) = tokio::io::duplex(1024);
+        write_message_with_registry(&mut writer, &message, EXTRA)
+            .await
+            .unwrap();
+        let replay = read_message_with_registry(&mut reader, EXTRA)
+            .await
+            .unwrap();
+        assert_eq!(encode_message_with_registry(&replay, EXTRA).unwrap(), frame);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&frame[4..]).unwrap(),
+            serde_json::json!({"type":"registry-probe","v":1,"text":"hello"})
+        );
     }
 }

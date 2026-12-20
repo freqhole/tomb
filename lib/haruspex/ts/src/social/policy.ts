@@ -7,6 +7,8 @@ import {
 import {
   ProfileAudienceSchema,
   ProfileFieldSchema,
+  equivalentProfileField,
+  ProfileRules,
   type ProfilePolicy,
 } from "./profile.js";
 import {
@@ -15,7 +17,7 @@ import {
   measureJson,
 } from "../record/extra.js";
 import type {
-  EffectiveSocialPolicy, GroupIdBounds, JsonValue, KnownCondition, PolicyBounds,
+  EffectiveSocialPolicy, JsonValue, KnownCondition, PolicyBounds,
   PolicyResult, PolicyTrace, PolicyValidationError, RelayKindOverride, RelayKindRule,
   RelayScope, SocialPolicy,
 } from "./policy/types.js";
@@ -23,10 +25,17 @@ import { knownConditions } from "./policy/types.js";
 import { isJsonValue, isRecord } from "./policy/json.js";
 import { cloneBounds, clonePolicy } from "./policy/clone.js";
 import { addTrace } from "./policy/trace.js";
+import { createSocialPolicyBodyCodec, createSocialPolicyBodySpec } from "./policy/body.js";
+import { authorizationPolicyParts } from "./rules.js";
 import {
-  disclosureFields, normalizeBounds, normalizePolicy, policyTopLevelFields,
+  actionRank, appNamespaceRule, boundKindRule, effectiveNamespaceRule,
+  intersectPolicyBounds, pairKey,
+} from "./policy/intersect.js";
+import {
+  defaultMissingTrustedBounds, normalizeBounds, normalizePolicy, policyTopLevelFields,
 } from "./policy/defaults.js";
 export { defaultPolicyBounds, defaultSocialPolicy } from "./policy/defaults.js";
+export type { SocialPolicyBody } from "./policy/body.js";
 export type {
   AbuseLimits, AcceptConditionKind, AcceptSettings, BlockedHandling, EffectiveSocialPolicy,
   GroupIdBounds, JsonValue, KindBounds, KnockSettings, NamespaceBounds, PolicyBounds,
@@ -51,6 +60,10 @@ function isPositiveSafeInteger(value: unknown): value is number {
 
 function isOneOf<T extends string>(value: unknown, values: readonly T[]): value is T {
   return typeof value === "string" && values.includes(value as T);
+}
+
+function hasOnlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(value).every((key) => keys.includes(key));
 }
 
 function invalid(field: string, message: string): PolicyValidationError {
@@ -139,10 +152,6 @@ function validateUniqueStrings(
   return undefined;
 }
 
-function pairKey(namespace: string | null, kind: string): string {
-  return JSON.stringify([namespace, kind]);
-}
-
 function validateKindOverrides(value: unknown, field: string): PolicyValidationError | undefined {
   if (!Array.isArray(value)) return invalid(field, "must be an array");
   const seen = new Set<string>();
@@ -169,6 +178,7 @@ function validateKindOverrides(value: unknown, field: string): PolicyValidationE
 
 function validateNamespaceRules(value: unknown, field: string): PolicyValidationError | undefined {
   if (!isRecord(value) ||
+      !hasOnlyKeys(value, ["defaultRule", "overrides"]) ||
       !isOneOf(value.defaultRule, relayRules) ||
       !isRecord(value.overrides)) return invalid(field, "must contain a default rule and overrides");
   for (const [namespace, rule] of Object.entries(value.overrides)) {
@@ -219,8 +229,25 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
   if (!isOneOf(normalized.requestMode, requestModes)) {
     return invalid("requestMode", "must be everyone or nobody");
   }
+  if (!authorizationPolicyParts(normalized.apps)) {
+    return invalid("apps", "must contain valid app authorization settings");
+  }
+  if (!isRecord(normalized.profileRules) ||
+      !hasOnlyKeys(normalized.profileRules, [
+        "displayNameMaxChars", "bioMaxChars", "bioMaxLines", "avatarMaxBytes",
+      ])) {
+    return invalid("profileRules", "must contain valid profile limits");
+  }
+  try {
+    ProfileRules.fromLimits(normalized.profileRules as unknown as SocialPolicy["profileRules"]);
+  } catch {
+    return invalid("profileRules", "must not exceed shared profile limits");
+  }
 
-  if (!isRecord(normalized.accept)) return invalid("accept", "must be an object");
+  if (!isRecord(normalized.accept) ||
+      !hasOnlyKeys(normalized.accept, ["rules", "digestsFrom", "relayedRequests", "gossipInvites", "sharesFrom"])) {
+    return invalid("accept", "must contain only known fields");
+  }
   const accept = normalized.accept;
   if (!Array.isArray(accept.rules)) return invalid("accept.rules", "must be an array");
   if (accept.rules.length > MAX_ACCEPT_RULES) {
@@ -251,7 +278,8 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
     return invalid("accept.sharesFrom", "has an unsupported value");
   }
 
-  if (!isRecord(normalized.profile) || !Array.isArray(normalized.profile.disclosure)) {
+  if (!isRecord(normalized.profile) || !hasOnlyKeys(normalized.profile, ["disclosure"]) ||
+      !Array.isArray(normalized.profile.disclosure)) {
     return invalid("profile.disclosure", "must be an array");
   }
   for (let index = 0; index < normalized.profile.disclosure.length; index++) {
@@ -271,7 +299,11 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
     }
   }
 
-  if (!isRecord(normalized.relay)) return invalid("relay", "must be an object");
+  if (!isRecord(normalized.relay) ||
+      !hasOnlyKeys(normalized.relay, ["scope", "carries", "ttlDays", "outcomeRetentionDays",
+        "kinds", "namespaces", "maxItemBytes", "maxBatchBytes"])) {
+    return invalid("relay", "must contain only known fields");
+  }
   const relay = normalized.relay;
   const scope = relay.scope;
   if (scope !== "friends") {
@@ -279,6 +311,7 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
       return invalid("relay.scope", "must be friends or a group scope");
     }
     if (Object.keys(scope).length !== 1 || scope.groups.length === 0 ||
+        new Set(scope.groups).size !== scope.groups.length ||
         scope.groups.some((group) => typeof group !== "string" || group.length === 0)) {
       return invalid("relay.scope.groups", "must contain nonempty group ids");
     }
@@ -288,6 +321,9 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
     if (!ProfileFieldSchema.safeParse(field).success) {
       return invalid("relay.carries", "contains an unknown profile field");
     }
+  }
+  if (new Set(relay.carries).size !== relay.carries.length) {
+    return invalid("relay.carries", "fields must be unique");
   }
   if (!isPositiveSafeInteger(relay.ttlDays) || relay.ttlDays > 60) {
     return invalid("relay.ttlDays", "must be an integer from 1 through 60");
@@ -307,23 +343,31 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
     return invalid("relay.maxBatchBytes", "must be an integer from 1 through 262144");
   }
 
-  if (!isRecord(normalized.limits) || normalized.limits.maxPendingPerPeer !== 1) {
+  if (!isRecord(normalized.limits) ||
+      !hasOnlyKeys(normalized.limits, ["maxPendingPerPeer", "requestsPerPeerPerHour"]) ||
+      normalized.limits.maxPendingPerPeer !== 1) {
     return invalid("limits.maxPendingPerPeer", "must be the fixed value 1");
   }
   if (!isPositiveSafeInteger(normalized.limits.requestsPerPeerPerHour) ||
       normalized.limits.requestsPerPeerPerHour > 5) {
     return invalid("limits.requestsPerPeerPerHour", "must be an integer from 1 through 5");
   }
-  if (!isRecord(normalized.blocked) || normalized.blocked.mode !== "drop_and_withdraw") {
+  if (!isRecord(normalized.blocked) || !hasOnlyKeys(normalized.blocked, ["mode"]) ||
+      normalized.blocked.mode !== "drop_and_withdraw") {
     return invalid("blocked.mode", "must be drop_and_withdraw");
   }
-  if (!isRecord(normalized.tombstones)) return invalid("tombstones", "must be an object");
+  if (!isRecord(normalized.tombstones) || !hasOnlyKeys(normalized.tombstones, ["retainDays"])) {
+    return invalid("tombstones", "must contain only known fields");
+  }
   const retainDays = normalized.tombstones.retainDays;
   if (retainDays !== null &&
       (!isPositiveSafeInteger(retainDays) || retainDays > MAX_U32)) {
     return invalid("tombstones.retainDays", "must be null or a positive u32");
   }
-  if (!isRecord(normalized.knock)) return invalid("knock", "must be an object");
+  if (!isRecord(normalized.knock) ||
+      !hasOnlyKeys(normalized.knock, ["acceptFrom", "retryAfterHours", "expireAfterHours"])) {
+    return invalid("knock", "must contain only known fields");
+  }
   if (!isOneOf(normalized.knock.acceptFrom, ["anyone", "friends"])) {
     return invalid("knock.acceptFrom", "must be anyone or friends");
   }
@@ -340,17 +384,28 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
 
 function validateBounds(value: unknown, prefix: string): PolicyValidationError | undefined {
   if (!isRecord(value)) return invalid(prefix, "must be an object");
+  if (!hasOnlyKeys(value, ["allowedRequestModes", "allowedRelayedRequests", "allowedGossipInvites",
+    "allowedShareAudiences", "acceptMinimumAction", "allowedAcceptConditions", "allowedProfileFields",
+    "relayScope", "allowedNamespaces", "allowedKinds", "maxItemBytes", "maxBatchBytes", "maxTtlDays",
+    "maxOutcomeRetentionDays", "maxRequestsPerPeerPerHour", "minTombstoneRetainDays",
+    "allowedKnockAcceptFrom", "maxKnockRetryAfterHours"])) {
+    return invalid(prefix, "must contain only known fields");
+  }
   const enumChecks: Array<[string, readonly string[]]> = [
     ["allowedRequestModes", requestModes],
     ["allowedRelayedRequests", ["same_as_direct", "drop"]],
     ["allowedGossipInvites", ["same_as_direct", "drop"]],
     ["allowedShareAudiences", shareAudiences],
-    ["allowedProfileFields", disclosureFields],
     ["allowedKnockAcceptFrom", ["anyone", "friends"]],
   ];
   for (const [field, values] of enumChecks) {
     const error = validateUniqueStrings(value[field], `${prefix}.${field}`, values);
     if (error) return error;
+  }
+  if (!Array.isArray(value.allowedProfileFields) ||
+      value.allowedProfileFields.some((field) => !ProfileFieldSchema.safeParse(field).success) ||
+      new Set(value.allowedProfileFields).size !== value.allowedProfileFields.length) {
+    return invalid(`${prefix}.allowedProfileFields`, "must contain unique known profile fields");
   }
   if (!Array.isArray(value.allowedAcceptConditions)) {
     return invalid(`${prefix}.allowedAcceptConditions`, "must be an array");
@@ -387,7 +442,7 @@ function validateBounds(value: unknown, prefix: string): PolicyValidationError |
   if (!isOneOf(value.acceptMinimumAction, actions)) {
     return invalid(`${prefix}.acceptMinimumAction`, "has an unsupported action");
   }
-  if (!isRecord(value.relayScope) ||
+  if (!isRecord(value.relayScope) || !hasOnlyKeys(value.relayScope, ["friends", "groups"]) ||
       typeof value.relayScope.friends !== "boolean" ||
       !isRecord(value.relayScope.groups)) {
     return invalid(`${prefix}.relayScope`, "must contain friends and group bounds");
@@ -408,7 +463,7 @@ function validateBounds(value: unknown, prefix: string): PolicyValidationError |
   }
   const namespaceError = validateNamespaceRules(value.allowedNamespaces, `${prefix}.allowedNamespaces`);
   if (namespaceError) return namespaceError;
-  if (!isRecord(value.allowedKinds) ||
+  if (!isRecord(value.allowedKinds) || !hasOnlyKeys(value.allowedKinds, ["defaultRule", "overrides"]) ||
       !isOneOf(value.allowedKinds.defaultRule, relayRules)) {
     return invalid(`${prefix}.allowedKinds`, "must contain a default rule and overrides");
   }
@@ -427,14 +482,14 @@ function validateBounds(value: unknown, prefix: string): PolicyValidationError |
     ["maxKnockRetryAfterHours", 720],
   ];
   for (const [field, maximum] of numericBounds) {
-    if (!isNonnegativeSafeInteger(value[field]) ||
+    if (!isPositiveSafeInteger(value[field]) ||
         (value[field] as number) > maximum) {
       return invalid(`${prefix}.${field}`, `must be a nonnegative integer no greater than ${maximum}`);
     }
   }
   const minTombstoneRetainDays = value.minTombstoneRetainDays;
   if (minTombstoneRetainDays !== null &&
-      (!isNonnegativeSafeInteger(minTombstoneRetainDays) ||
+      (!isPositiveSafeInteger(minTombstoneRetainDays) ||
         minTombstoneRetainDays > MAX_U32)) {
     return invalid(`${prefix}.minTombstoneRetainDays`, "must be null or a nonnegative u32");
   }
@@ -447,24 +502,22 @@ export function validateSocialPolicy(policy: unknown): PolicyResult<void> {
   return error ? { ok: false, error } : { ok: true, value: undefined };
 }
 
+export const socialPolicyBodySpec = createSocialPolicyBodySpec(
+  () => normalizePolicy({}) as SocialPolicy,
+  validateSocialPolicy,
+);
+export const {
+  fromWire: socialPolicyBodyFromWire,
+  toWire: socialPolicyBodyToWire,
+} = createSocialPolicyBodyCodec(socialPolicyBodySpec, (value) => {
+  const normalized = normalizePolicy(value);
+  return isRecord(normalized)
+    ? { ...normalized, appBounds: normalizeBounds(normalized.appBounds) }
+    : normalized;
+});
+
 function normalizedPolicy(value: unknown): SocialPolicy {
   return normalizePolicy(value) as SocialPolicy;
-}
-
-const actionRank: Readonly<Record<AcceptAction, number>> = {
-  accept: 0,
-  pending: 1,
-  reject: 2,
-  ignore: 3,
-};
-
-function effectiveNamespaceRule(
-  userRule: RelayKindRule,
-  appRule: RelayKindRule,
-): RelayKindRule {
-  return userRule === "pass_through" && appRule === "pass_through"
-    ? "pass_through"
-    : "drop";
 }
 
 function policyDefaultWhenMissing(value: unknown): SocialPolicy {
@@ -481,23 +534,10 @@ function toProfilePolicy(policy: ProfilePolicy): ProfilePolicy {
   };
 }
 
-function appNamespaceRule(bounds: PolicyBounds, namespace: string): RelayKindRule {
-  return Object.hasOwn(bounds.allowedNamespaces.overrides, namespace)
-    ? bounds.allowedNamespaces.overrides[namespace]
-    : bounds.allowedNamespaces.defaultRule;
-}
-
 function userNamespaceRule(policy: SocialPolicy, namespace: string): RelayKindRule {
   return Object.hasOwn(policy.relay.namespaces.overrides, namespace)
     ? policy.relay.namespaces.overrides[namespace]
     : policy.relay.namespaces.defaultRule;
-}
-
-function boundKindRule(bounds: PolicyBounds, namespace: string | null, kind: string): RelayKindRule {
-  const exact = bounds.allowedKinds.overrides.find((item) =>
-    item.namespace === namespace && item.kind === kind
-  );
-  return exact?.rule ?? bounds.allowedKinds.defaultRule;
 }
 
 function userKindRule(policy: SocialPolicy, namespace: string | null, kind: string):
@@ -522,93 +562,18 @@ function appNamespaceBoundPath(bounds: PolicyBounds, namespace: string): string 
     : "app_bounds.allowed_namespaces.default_rule";
 }
 
-function intersectPolicyBounds(left: PolicyBounds, right: PolicyBounds): PolicyBounds {
-  const intersection = <T>(a: readonly T[], b: readonly T[]): T[] =>
-    a.filter((value) => b.includes(value));
-  const leftGroups = left.relayScope.groups;
-  const rightGroups = right.relayScope.groups;
-  const groups: GroupIdBounds = leftGroups.mode === "any"
-    ? rightGroups
-    : rightGroups.mode === "any"
-      ? leftGroups
-      : { mode: "only", ids: intersection(leftGroups.ids, rightGroups.ids) };
-  const namespaceNames = new Set([
-    ...Object.keys(left.allowedNamespaces.overrides),
-    ...Object.keys(right.allowedNamespaces.overrides),
-  ]);
-  const namespaces: Record<string, RelayKindRule> = {};
-  for (const namespace of namespaceNames) {
-    Object.defineProperty(namespaces, namespace, {
-      value: effectiveNamespaceRule(
-        appNamespaceRule(left, namespace),
-        appNamespaceRule(right, namespace),
-      ),
-      enumerable: true,
-      configurable: true,
-      writable: true,
-    });
-  }
-  const kindPairs = new Map<string, RelayKindOverride>();
-  for (const item of [...left.allowedKinds.overrides, ...right.allowedKinds.overrides]) {
-    kindPairs.set(pairKey(item.namespace, item.kind), {
-      namespace: item.namespace,
-      kind: item.kind,
-      rule: effectiveNamespaceRule(
-        boundKindRule(left, item.namespace, item.kind),
-        boundKindRule(right, item.namespace, item.kind),
-      ),
-    });
-  }
-  return {
-    allowedRequestModes: intersection(left.allowedRequestModes, right.allowedRequestModes),
-    allowedRelayedRequests: intersection(left.allowedRelayedRequests, right.allowedRelayedRequests),
-    allowedGossipInvites: intersection(left.allowedGossipInvites, right.allowedGossipInvites),
-    allowedShareAudiences: intersection(left.allowedShareAudiences, right.allowedShareAudiences),
-    acceptMinimumAction: actionRank[left.acceptMinimumAction] >= actionRank[right.acceptMinimumAction]
-      ? left.acceptMinimumAction
-      : right.acceptMinimumAction,
-    allowedAcceptConditions: intersection(left.allowedAcceptConditions, right.allowedAcceptConditions),
-    allowedProfileFields: intersection(left.allowedProfileFields, right.allowedProfileFields),
-    relayScope: { friends: left.relayScope.friends && right.relayScope.friends, groups },
-    allowedNamespaces: {
-      defaultRule: effectiveNamespaceRule(
-        left.allowedNamespaces.defaultRule,
-        right.allowedNamespaces.defaultRule,
-      ),
-      overrides: namespaces,
-    },
-    allowedKinds: {
-      defaultRule: effectiveNamespaceRule(
-        left.allowedKinds.defaultRule,
-        right.allowedKinds.defaultRule,
-      ),
-      overrides: [...kindPairs.values()],
-    },
-    maxItemBytes: Math.min(left.maxItemBytes, right.maxItemBytes),
-    maxBatchBytes: Math.min(left.maxBatchBytes, right.maxBatchBytes),
-    maxTtlDays: Math.min(left.maxTtlDays, right.maxTtlDays),
-    maxOutcomeRetentionDays: Math.min(left.maxOutcomeRetentionDays, right.maxOutcomeRetentionDays),
-    maxRequestsPerPeerPerHour: Math.min(
-      left.maxRequestsPerPeerPerHour,
-      right.maxRequestsPerPeerPerHour,
-    ),
-    minTombstoneRetainDays: left.minTombstoneRetainDays === null ||
-        right.minTombstoneRetainDays === null
-      ? null
-      : Math.max(left.minTombstoneRetainDays, right.minTombstoneRetainDays),
-    allowedKnockAcceptFrom: intersection(left.allowedKnockAcceptFrom, right.allowedKnockAcceptFrom),
-    maxKnockRetryAfterHours: Math.min(left.maxKnockRetryAfterHours, right.maxKnockRetryAfterHours),
-  };
-}
-
 function validateForEffective(user: unknown, bounds: unknown):
   | { ok: true; user: SocialPolicy; bounds: PolicyBounds }
   | { ok: false; error: PolicyValidationError } {
   const normalizedUser = policyDefaultWhenMissing(user);
   const policyError = validatePolicy(normalizedUser);
   if (policyError) return { ok: false, error: policyError };
-  const normalizedAppBounds = normalizeBounds(bounds);
-  const boundsError = validateBounds(normalizedAppBounds, "appBounds");
+  const normalizedAppBounds = bounds === undefined
+    ? defaultMissingTrustedBounds()
+    : normalizeBounds(bounds);
+  const boundsError = bounds === undefined
+    ? undefined
+    : validateBounds(normalizedAppBounds, "appBounds");
   if (boundsError) return { ok: false, error: boundsError };
   return {
     ok: true,
@@ -735,7 +700,9 @@ export function effectivePolicy(user: unknown, bounds?: unknown): PolicyResult<E
   }
 
   const profileDisclosure = policy.profile.disclosure.map((rule, index) => {
-    const fields = rule.fields.filter((field) => appBounds.allowedProfileFields.includes(field));
+    const fields = rule.fields.filter((field) =>
+      appBounds.allowedProfileFields.some((candidate) => equivalentProfileField(field, candidate))
+    );
     if (fields.length !== rule.fields.length) {
       addTrace(
         trace,
@@ -769,10 +736,10 @@ export function effectivePolicy(user: unknown, bounds?: unknown): PolicyResult<E
     rule.audience === "relay" || rule.audience === "everyone"
   )?.fields ?? [];
   const relayCarriesBeforeBounds = policy.relay.carries.filter((field) =>
-    relayDisclosure.includes(field)
+    relayDisclosure.some((candidate) => equivalentProfileField(field, candidate))
   );
   const carries = relayCarriesBeforeBounds.filter((field) =>
-    appBounds.allowedProfileFields.includes(field)
+    appBounds.allowedProfileFields.some((candidate) => equivalentProfileField(field, candidate))
   );
   if (carries.length !== relayCarriesBeforeBounds.length) {
     addTrace(
@@ -970,6 +937,7 @@ export function effectivePolicy(user: unknown, bounds?: unknown): PolicyResult<E
       sharesFrom,
     },
     profile: toProfilePolicy(profile),
+    profileRules: policy.profileRules,
     relay: {
       ...policy.relay,
       scope,
@@ -992,6 +960,7 @@ export function effectivePolicy(user: unknown, bounds?: unknown): PolicyResult<E
       retryAfterHours,
       expireAfterHours: null,
     },
+    apps: policy.apps,
     trace,
   };
   return { ok: true, value: effective };

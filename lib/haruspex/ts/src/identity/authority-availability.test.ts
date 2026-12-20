@@ -6,5 +6,6 @@ describe("identity authority availability", () => {
   it("does not expose document admission before it can enforce the authority contract", () => {
     expect(identity).not.toHaveProperty("admitIdentityDocument");
     expect(identity).not.toHaveProperty("identityDocumentSignatureValid");
+    expect(identity).not.toHaveProperty("inspectUntrustedChainLink");
   });
 });

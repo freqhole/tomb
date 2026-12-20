@@ -8,9 +8,10 @@
 // framing is a separate, optional layer on top for callers whose
 // transport needs it.
 
-import { getKindEntry, isCoreMessageType, ProfileExtSchema, type CoreMessage } from "./messages.js";
+import { getKindEntry, ProfileExtSchema, type CoreMessage, type KindEntry } from "./messages.js";
 import { isAppExtensionType, type AppExtensionMessage } from "./extensions.js";
 import type { CoreMessageType } from "./versions.js";
+import { validateAdditionalKinds } from "./registry.js";
 import {
   dropUnsupportedDigestEntries,
   findUnknownAuthorizingValue,
@@ -29,6 +30,14 @@ export type FriendzMessage =
 
 export type DecodeOutcome =
   | { kind: "message"; message: FriendzMessage; droppedEntries?: number }
+  | { kind: "unsupported"; unsupported: UnsupportedMessage };
+
+export type RegisteredFriendzMessage<M extends { type: string }> =
+  | { kind: "core"; message: CoreMessage | M }
+  | ({ kind: "app-extension" } & AppExtensionMessage);
+
+export type RegistryDecodeOutcome<M extends { type: string }> =
+  | { kind: "message"; message: RegisteredFriendzMessage<M>; droppedEntries?: number }
   | { kind: "unsupported"; unsupported: UnsupportedMessage };
 
 /** the wire `type` discriminant of a decoded message, for logging/dispatch. */
@@ -57,6 +66,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
+  return decodeWithRegistry<never>(raw, []);
+}
+
+/** decode using shipped kinds and separately typed additional kinds. */
+export function decodeWithRegistry<M extends { type: string }>(
+  raw: unknown,
+  additional: readonly KindEntry<M>[],
+): RegistryDecodeOutcome<M> {
+  validateAdditionalKinds(additional);
   if (!isPlainObject(raw)) {
     throw new Error("friendz message must be a json object");
   }
@@ -73,15 +91,8 @@ export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
     };
   }
 
-  if (!isCoreMessageType(type)) {
-    return {
-      kind: "unsupported",
-      unsupported: { messageType: type, reason: "unknown-type" },
-    };
-  }
-
   const coreType = type as CoreMessageType;
-  const entry = getKindEntry(coreType);
+  const entry = getKindEntry(type) ?? additional.find((kind) => kind.ty === type);
   if (!entry) {
     return {
       kind: "unsupported",
@@ -112,6 +123,9 @@ export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
   }
 
   const message = entry.decode(obj);
+  if (!isPlainObject(message) || message["type"] !== type) {
+    throw new Error("decoded friendz message has the wrong type");
+  }
   return {
     kind: "message",
     message: { kind: "core", message },
@@ -121,10 +135,25 @@ export function decodeFriendzMessageTolerant(raw: unknown): DecodeOutcome {
 
 /** flatten a FriendzMessage back to the plain json object the wire sends. */
 export function encodeFriendzMessageToJson(msg: FriendzMessage): Record<string, unknown> {
+  return encodeWithRegistry<never>(msg, []);
+}
+
+/** encode using the same dispatch as the shipped friendz codec. */
+export function encodeWithRegistry<M extends { type: string }>(
+  msg: RegisteredFriendzMessage<M>,
+  additional: readonly KindEntry<M>[],
+): Record<string, unknown> {
+  validateAdditionalKinds(additional);
   if (msg.kind !== "core") return msg.payload;
   const entry = getKindEntry(msg.message.type);
-  if (!entry) throw new Error(`unknown core message type: ${msg.message.type}`);
-  const message = entry.encode(msg.message) as Record<string, unknown>;
+  const extra = additional.find((kind) => kind.ty === msg.message.type);
+  if (!entry && !extra) throw new Error(`unknown core message type: ${msg.message.type}`);
+  const message: unknown = entry
+    ? entry.encode(msg.message as CoreMessage)
+    : extra!.encode(msg.message as M);
+  if (!isPlainObject(message) || message["type"] !== msg.message.type) {
+    throw new Error("encoded friendz message has the wrong type");
+  }
   if (
     msg.message.type === "profile-response" ||
     msg.message.type === "identity-update" ||
@@ -147,7 +176,14 @@ const decoder = new TextDecoder();
 
 /** encode a message to its utf-8 json wire bytes, unframed. */
 export function encodeMessage(msg: FriendzMessage): Uint8Array {
-  return encoder.encode(JSON.stringify(encodeFriendzMessageToJson(msg)));
+  return encodeMessageWithRegistry<never>(msg, []);
+}
+
+export function encodeMessageWithRegistry<M extends { type: string }>(
+  msg: RegisteredFriendzMessage<M>,
+  additional: readonly KindEntry<M>[],
+): Uint8Array {
+  return encoder.encode(JSON.stringify(encodeWithRegistry(msg, additional)));
 }
 
 /** parse utf-8 json wire bytes into a validated, decoded FriendzMessage. */
@@ -161,6 +197,13 @@ export function decodeMessage(bytes: Uint8Array): FriendzMessage {
 
 /** decode bytes while returning unsupported protocol messages as data. */
 export function decodeMessageTolerant(bytes: Uint8Array): DecodeOutcome {
+  return decodeMessageWithRegistry<never>(bytes, []);
+}
+
+export function decodeMessageWithRegistry<M extends { type: string }>(
+  bytes: Uint8Array,
+  additional: readonly KindEntry<M>[],
+): RegistryDecodeOutcome<M> {
   const text = decoder.decode(bytes);
   let raw: unknown;
   try {
@@ -168,7 +211,7 @@ export function decodeMessageTolerant(bytes: Uint8Array): DecodeOutcome {
   } catch {
     throw new Error("friendz message bytes are not valid json");
   }
-  return decodeFriendzMessageTolerant(raw);
+  return decodeWithRegistry(raw, additional);
 }
 
 // ---------------------------------------------------------------------------
@@ -183,7 +226,14 @@ export function decodeMessageTolerant(bytes: Uint8Array): DecodeOutcome {
 
 /** encode a message as one length-delimited frame: a 4-byte be length + payload. */
 export function frameMessage(msg: FriendzMessage): Uint8Array {
-  const payload = encodeMessage(msg);
+  return frameMessageWithRegistry<never>(msg, []);
+}
+
+export function frameMessageWithRegistry<M extends { type: string }>(
+  msg: RegisteredFriendzMessage<M>,
+  additional: readonly KindEntry<M>[],
+): Uint8Array {
+  const payload = encodeMessageWithRegistry(msg, additional);
   const frame = new Uint8Array(4 + payload.byteLength);
   new DataView(frame.buffer).setUint32(0, payload.byteLength, false);
   frame.set(payload, 4);
@@ -196,23 +246,29 @@ export function frameMessage(msg: FriendzMessage): Uint8Array {
  * (typical for a raw byte stream) or several messages arriving in one
  * chunk.
  */
-export class FrameReader {
+export class FrameReader<M extends { type: string } = never> {
   private buffer = new Uint8Array(0);
 
+  constructor(private readonly additional: readonly KindEntry<M>[] = []) {
+    validateAdditionalKinds(additional);
+  }
+
   /** feed newly received bytes in; returns every message that completed. */
-  push(chunk: Uint8Array): FriendzMessage[] {
+  push(chunk: Uint8Array): RegisteredFriendzMessage<M>[] {
     const merged = new Uint8Array(this.buffer.byteLength + chunk.byteLength);
     merged.set(this.buffer, 0);
     merged.set(chunk, this.buffer.byteLength);
     this.buffer = merged;
 
-    const messages: FriendzMessage[] = [];
+    const messages: RegisteredFriendzMessage<M>[] = [];
     for (;;) {
       if (this.buffer.byteLength < 4) break;
       const length = new DataView(this.buffer.buffer, this.buffer.byteOffset).getUint32(0, false);
       if (this.buffer.byteLength < 4 + length) break;
       const payload = this.buffer.subarray(4, 4 + length);
-      messages.push(decodeMessage(payload));
+      const outcome = decodeMessageWithRegistry(payload, this.additional);
+      if (outcome.kind === "unsupported") throw new UnsupportedMessageError(outcome.unsupported);
+      messages.push(outcome.message);
       this.buffer = this.buffer.subarray(4 + length);
     }
     return messages;

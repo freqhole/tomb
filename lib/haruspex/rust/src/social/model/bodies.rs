@@ -4,11 +4,11 @@ use zod_gen::{zod_array, zod_object, zod_string, ZodSchema};
 
 use crate::{
     identity::PeerKey,
-    record::{Enveloped, Ext, Extra, RecordBody, RecordLimits},
+    record::{Enveloped, Ext, ExtRegistry, Extra, RecordBody, RecordLimits},
 };
 
 use super::super::{RequestId, UnixMillis, MAX_UNIX_MILLIS};
-use super::{normalize_legacy_party, FriendOutcome, FriendRequestStatus, PartyRef};
+use super::{legacy::normalize_parties, FriendOutcome, FriendRequestStatus, PartyRef};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,7 +47,15 @@ impl RecordBody for PendingRequestBody {
     }
 
     fn validate_with_limits(&self, limits: RecordLimits) -> Result<(), String> {
-        self.from.validate_with_limits(limits)?;
+        self.validate_with_policy(limits, &ExtRegistry::standard())
+    }
+
+    fn validate_with_policy(
+        &self,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<(), String> {
+        self.from.validate_with_policy(limits, registry)?;
         validate_time(self.received_at)?;
         validate_optional_time(self.expires_at)?;
         validate_optional_peer(self.relayed_by.as_ref())?;
@@ -81,7 +89,7 @@ impl RecordBody for PendingRequestBody {
     }
 
     fn normalize_legacy_fields(value: &mut Value) {
-        normalize_legacy_party(value, "from", "from");
+        normalize_parties(value, &["from"]);
     }
 
     fn index(&self) -> Vec<(String, String)> {
@@ -152,7 +160,15 @@ impl RecordBody for OutboundRequestBody {
     }
 
     fn validate_with_limits(&self, limits: RecordLimits) -> Result<(), String> {
-        self.to.validate_with_limits(limits)?;
+        self.validate_with_policy(limits, &ExtRegistry::standard())
+    }
+
+    fn validate_with_policy(
+        &self,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<(), String> {
+        self.to.validate_with_policy(limits, registry)?;
         validate_time(self.sent_at)?;
         validate_optional_time(self.expires_at)?;
         validate_extra(&self.unknown_fields, limits)
@@ -174,7 +190,7 @@ impl RecordBody for OutboundRequestBody {
     }
 
     fn normalize_legacy_fields(value: &mut Value) {
-        normalize_legacy_party(value, "to", "to");
+        normalize_parties(value, &["to"]);
     }
 
     fn index(&self) -> Vec<(String, String)> {
@@ -228,8 +244,16 @@ impl RecordBody for RelayedRequestBody {
     }
 
     fn validate_with_limits(&self, limits: RecordLimits) -> Result<(), String> {
-        self.from.validate_with_limits(limits)?;
-        self.to.validate_with_limits(limits)?;
+        self.validate_with_policy(limits, &ExtRegistry::standard())
+    }
+
+    fn validate_with_policy(
+        &self,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<(), String> {
+        self.from.validate_with_policy(limits, registry)?;
+        self.to.validate_with_policy(limits, registry)?;
         validate_time(self.requested_at)?;
         validate_time(self.expires_at)?;
         validate_peers(self.vouched_by.as_deref())?;
@@ -262,8 +286,7 @@ impl RecordBody for RelayedRequestBody {
     }
 
     fn normalize_legacy_fields(value: &mut Value) {
-        normalize_legacy_party(value, "from", "from");
-        normalize_legacy_party(value, "to", "to");
+        normalize_parties(value, &["from", "to"]);
     }
 
     fn index(&self) -> Vec<(String, String)> {
@@ -317,8 +340,16 @@ impl RecordBody for RelayedOutcomeBody {
     }
 
     fn validate_with_limits(&self, limits: RecordLimits) -> Result<(), String> {
-        self.from.validate_with_limits(limits)?;
-        self.resolver.validate_with_limits(limits)?;
+        self.validate_with_policy(limits, &ExtRegistry::standard())
+    }
+
+    fn validate_with_policy(
+        &self,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<(), String> {
+        self.from.validate_with_policy(limits, registry)?;
+        self.resolver.validate_with_policy(limits, registry)?;
         validate_time(self.resolved_at)?;
         validate_time(self.expires_at)?;
         validate_extra(&self.unknown_fields, limits)
@@ -348,8 +379,7 @@ impl RecordBody for RelayedOutcomeBody {
     }
 
     fn normalize_legacy_fields(value: &mut Value) {
-        normalize_legacy_party(value, "from", "from");
-        normalize_legacy_party(value, "resolver", "resolver");
+        normalize_parties(value, &["from", "resolver"]);
     }
 
     fn index(&self) -> Vec<(String, String)> {
@@ -465,6 +495,7 @@ fn restore_profile_ext(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::record::test_extension::TEST_EXTENSION;
 
     #[test]
     fn shipped_flat_record_fixtures_migrate_once_to_party_refs_and_presentation() {
@@ -488,6 +519,35 @@ mod tests {
         assert_eq!(presentation["v"], 1);
         assert!(
             serde_json::to_value(pending).unwrap()["from"]["card"]["ext"]["presentation"]["accent"]
+                .is_null()
+        );
+        let outbound: OutboundRequest =
+            serde_json::from_value(fixture["outbound"].clone()).unwrap();
+        let relayed: RelayedRequest =
+            serde_json::from_value(fixture["relayed_request"].clone()).unwrap();
+        let outcome: RelayedOutcome =
+            serde_json::from_value(fixture["relayed_outcome"].clone()).unwrap();
+        assert_eq!(
+            outbound.to.card.as_ref().unwrap().display_name.as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            serde_json::to_value(relayed).unwrap()["from"]["card"]["ext"]["presentation"]["accent"],
+            -1
+        );
+        assert_eq!(
+            outcome
+                .resolver
+                .card
+                .as_ref()
+                .unwrap()
+                .display_name
+                .as_deref(),
+            Some("b")
+        );
+        assert!(
+            serde_json::to_value(outcome).unwrap()["resolver"]["card"]["ext"]["presentation"]
+                ["accent"]
                 .is_null()
         );
     }
@@ -590,5 +650,144 @@ mod tests {
             .ext
             .get_raw("future")
             .is_some());
+    }
+
+    #[test]
+    fn custom_registry_is_used_for_record_and_profile_parsing_and_encoding() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../fixtures/social/party-records.json"))
+                .unwrap();
+        let limits = RecordLimits::default();
+        let mut registry = ExtRegistry::standard();
+        registry.register(&TEST_EXTENSION).unwrap();
+        let mut value = fixture["pending"].clone();
+        value["ext"]["test-extension"] = serde_json::json!({"v": 1, "label": "record"});
+        value["ext"]["unknown"] = serde_json::json!({"anything": true});
+        value["from"]["card"]["ext"]["test-extension"] =
+            serde_json::json!({"v": 1, "label": "profile"});
+        let mut record =
+            PendingRequest::from_value_with_policy(value.clone(), limits, &registry).unwrap();
+        assert_eq!(
+            record.to_value_with_policy(limits, &registry).unwrap(),
+            value
+        );
+        assert!(record.validate_with_policy(limits, &registry).is_ok());
+
+        record
+            .ext
+            .set("test-extension", serde_json::json!({"v": 1, "label": 3}));
+        assert!(record.to_value_with_policy(limits, &registry).is_err());
+        assert!(record
+            .to_value_with_policy(limits, &ExtRegistry::standard())
+            .is_ok());
+        value["ext"]["test-extension"]["label"] = serde_json::json!(3);
+        assert!(PendingRequest::from_value_with_policy(value.clone(), limits, &registry).is_err());
+        assert!(PendingRequest::from_value_with_limits(value.clone(), limits).is_ok());
+        value["ext"]["test-extension"] = serde_json::json!({"v": 2, "future": true});
+        value["from"]["card"]["ext"]["test-extension"]["label"] = serde_json::json!(3);
+        assert!(PendingRequest::from_value_with_policy(value.clone(), limits, &registry).is_err());
+        value["from"]["card"]["ext"]["test-extension"] =
+            serde_json::json!({"v": 2, "future": true});
+        let future =
+            PendingRequest::from_value_with_policy(value.clone(), limits, &registry).unwrap();
+        assert_eq!(
+            future.to_value_with_policy(limits, &registry).unwrap(),
+            value
+        );
+
+        let mut outbound = fixture["outbound"].clone();
+        outbound["ext"]["test-extension"] = serde_json::json!({"v": 1, "label": "wrong kind"});
+        assert!(OutboundRequest::from_value_with_policy(outbound, limits, &registry).is_err());
+    }
+
+    #[test]
+    fn explicit_policy_controls_limits_and_does_not_fall_back_to_standard_serialization() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../fixtures/social/party-records.json"))
+                .unwrap();
+        let mut value = fixture["pending"].clone();
+        value["from"]["card"]["ext"]["presentation"] =
+            serde_json::json!({"v": 1, "accent": "application-defined"});
+        value["ext"]["unknown"] = serde_json::json!({"deep": {"value": true}});
+        let registry = ExtRegistry::new();
+        let limits = RecordLimits::new(1_000, 4);
+        let record =
+            PendingRequest::from_value_with_policy(value.clone(), limits, &registry).unwrap();
+        assert_eq!(
+            record.to_value_with_policy(limits, &registry).unwrap(),
+            value
+        );
+        assert!(serde_json::to_value(&record).is_err());
+        assert!(PendingRequest::from_value_with_policy(
+            value.clone(),
+            limits,
+            &ExtRegistry::standard()
+        )
+        .is_err());
+        assert!(PendingRequest::from_value_with_policy(
+            value.clone(),
+            RecordLimits::new(1_000, 2),
+            &registry
+        )
+        .is_err());
+        assert!(record
+            .to_value_with_policy(RecordLimits::new(1_000, 2), &registry)
+            .is_err());
+        assert!(
+            PendingRequest::from_value_with_policy(value, RecordLimits::new(4, 8), &registry)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn custom_registry_reaches_every_party_in_all_social_body_kinds() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../fixtures/social/party-records.json"))
+                .unwrap();
+        let mut registry = ExtRegistry::standard();
+        registry.register(&TEST_EXTENSION).unwrap();
+        let limits = RecordLimits::default();
+        macro_rules! check_party {
+            ($body:ty, $record:literal, $party:literal) => {{
+                let mut value = fixture[$record].clone();
+                value[$party]["card"] =
+                    serde_json::json!({"ext": {"test-extension": {"v": 1, "label": "ok"}}});
+                assert!(Enveloped::<$body>::from_value_with_policy(value.clone(), limits, &registry)
+                    .is_ok());
+                value[$party]["card"]["ext"]["test-extension"]["label"] = serde_json::json!(3);
+                assert!(Enveloped::<$body>::from_value_with_policy(value, limits, &registry).is_err());
+            }};
+        }
+        check_party!(PendingRequestBody, "pending", "from");
+        check_party!(OutboundRequestBody, "outbound", "to");
+        check_party!(RelayedRequestBody, "relayed_request", "from");
+        check_party!(RelayedRequestBody, "relayed_request", "to");
+        check_party!(RelayedOutcomeBody, "relayed_outcome", "from");
+        check_party!(RelayedOutcomeBody, "relayed_outcome", "resolver");
+    }
+
+    #[test]
+    fn custom_limits_include_exact_byte_and_depth_boundaries() {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../fixtures/social/party-records.json"))
+                .unwrap();
+        let mut value = fixture["pending"].clone();
+        value["from"]["card"]["ext"] = serde_json::json!({});
+        value["ext"] = serde_json::json!({"unknown": {"deep": {"value": true}}});
+        let bytes = serde_json::to_vec(&value["ext"]).unwrap().len();
+        let registry = ExtRegistry::standard();
+        let limits = RecordLimits::new(bytes, 3);
+        let record =
+            PendingRequest::from_value_with_policy(value.clone(), limits, &registry).unwrap();
+        assert_eq!(
+            record.to_value_with_policy(limits, &registry).unwrap(),
+            value
+        );
+        assert!(record
+            .to_value_with_policy(RecordLimits::new(bytes - 1, 3), &registry)
+            .is_err());
+        assert!(record
+            .to_value_with_policy(RecordLimits::new(bytes, 2), &registry)
+            .is_err());
     }
 }

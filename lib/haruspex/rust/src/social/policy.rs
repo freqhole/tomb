@@ -11,15 +11,22 @@ use crate::record::{Envelope, Ext, Extra, MAX_EXTRA_BYTES, MAX_EXTRA_DEPTH};
 
 use super::profile::{
     default_profile_policy, evaluate_profile_disclosure, ProfileAudience, ProfileAudienceFacts,
-    ProfileField, ProfilePolicy,
+    ProfileField, ProfilePolicy, ProfileRules,
 };
-use super::{default_accept_rules, AcceptAction, AcceptCondition, AcceptRule, MAX_ACCEPT_RULES};
+use super::{
+    default_accept_rules, AcceptAction, AcceptCondition, AcceptRule, AuthorizationPolicy,
+    MAX_ACCEPT_RULES,
+};
 
+#[macro_use]
+mod shape;
+mod body;
 mod bounds;
 mod codec;
 mod effective;
 mod relay;
 mod validation;
+use body::default_request_mode;
 use bounds::intersect_bounds;
 pub use effective::effective_policy;
 use relay::{apply_relay_rules, stricter_rule};
@@ -515,25 +522,29 @@ pub enum PolicyValidationError {
     UnsupportedVersion { found: u32, maximum: u32 },
 }
 
-/// persisted user policy record with deterministic defaults.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub struct SocialPolicy {
-    pub envelope: Envelope,
-    pub ext: Ext,
-    pub extra: Extra,
-    pub request_mode: RequestMode,
-    pub accept: AcceptSettings,
-    pub profile: ProfilePolicy,
-    pub relay: RelayPolicy,
-    pub limits: AbuseLimits,
-    pub blocked: BlockedHandling,
-    pub tombstones: TombstonePolicy,
-    pub knock: KnockSettings,
-    /// serialized with the record; `effective_policy` intersects this with
-    /// its separately supplied trusted app bound so neither can widen the other.
-    pub app_bounds: PolicyBounds,
-    unknown_fields: Extra,
+define_policy_shapes! {
+    #[serde(default = "default_request_mode")]
+    request_mode: RequestMode,
+    #[serde(default)]
+    accept: AcceptSettings,
+    #[serde(default = "default_profile_policy")]
+    profile: ProfilePolicy,
+    #[serde(default)]
+    profile_rules: ProfileRules,
+    #[serde(default)]
+    relay: RelayPolicy,
+    #[serde(default)]
+    limits: AbuseLimits,
+    #[serde(default)]
+    blocked: BlockedHandling,
+    #[serde(default)]
+    tombstones: TombstonePolicy,
+    #[serde(default)]
+    knock: KnockSettings,
+    #[serde(default)]
+    apps: AuthorizationPolicy,
+    #[serde(default = "default_policy_bounds")]
+    app_bounds: PolicyBounds,
 }
 
 fn checked_bag<T: Serialize>(bag: &T, name: &str) -> Result<Value, String> {
@@ -574,11 +585,13 @@ impl Default for SocialPolicy {
             request_mode: RequestMode::Everyone,
             accept: AcceptSettings::default(),
             profile: default_profile_policy(),
+            profile_rules: ProfileRules::default(),
             relay: RelayPolicy::default(),
             limits: AbuseLimits::default(),
             blocked: BlockedHandling::default(),
             tombstones: TombstonePolicy::default(),
             knock: KnockSettings::default(),
+            apps: AuthorizationPolicy::default(),
             app_bounds: PolicyBounds::default(),
             unknown_fields: Extra::default(),
         }
@@ -606,11 +619,13 @@ pub struct EffectiveSocialPolicy {
     pub request_mode: RequestMode,
     pub accept: AcceptSettings,
     pub profile: ProfilePolicy,
+    pub profile_rules: ProfileRules,
     pub relay: RelayPolicy,
     pub limits: AbuseLimits,
     pub blocked: BlockedHandling,
     pub tombstones: TombstonePolicy,
     pub knock: KnockSettings,
+    pub apps: AuthorizationPolicy,
     pub trace: PolicyTrace,
 }
 

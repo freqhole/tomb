@@ -1,7 +1,7 @@
-//! device attestation: the signature chain that lets an already-member
-//! device vouch for a new one - "node id B belongs to identity X, signed by
-//! member node A". shapes and verification only in this module; the full
-//! cross-peer passkey add-device ceremony is a separate concern.
+//! legacy v1 device attestation shapes and signature verification.
+//! signature verification alone does not establish membership or authority,
+//! and the v1 signature does not bind `signed_at`. the cross-peer passkey
+//! add-device ceremony is a separate concern.
 //!
 //! an iroh node id IS an ed25519 public key, hex-encoded - so verifying a
 //! signature chain link needs nothing beyond the node id strings themselves:
@@ -24,6 +24,7 @@ pub struct DeviceAttestation {
     /// hex-encoded ed25519 signature over `attestation_message`, produced by
     /// the signing device's private key.
     pub signature: String,
+    /// untrusted metadata: v1 signatures do not authenticate this field.
     pub signed_at: i64,
 }
 
@@ -108,6 +109,14 @@ mod tests {
             verify_device_attestation(&attestation),
             Err(AttestationError::VerificationFailed)
         );
+    }
+
+    #[test]
+    fn v1_signed_at_is_not_authenticated() {
+        let identity_id = Uuid::new_v4();
+        let (mut attestation, _) = signed_attestation(identity_id, "aa".repeat(32).as_str());
+        attestation.signed_at += 1;
+        assert!(verify_device_attestation(&attestation).is_ok());
     }
 
     #[test]

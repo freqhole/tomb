@@ -13,14 +13,15 @@ impl Serialize for SocialPolicy {
             request_mode: RequestMode,
             accept: &'a AcceptSettings,
             profile: &'a ProfilePolicy,
+            profile_rules: ProfileRules,
             relay: &'a RelayPolicy,
             limits: &'a AbuseLimits,
             blocked: BlockedHandling,
             tombstones: &'a TombstonePolicy,
             knock: &'a KnockSettings,
+            apps: &'a AuthorizationPolicy,
             app_bounds: &'a PolicyBounds,
         }
-
         self.validate().map_err(serde::ser::Error::custom)?;
         let ext = checked_bag(&self.ext, "ext").map_err(serde::ser::Error::custom)?;
         let extra = checked_bag(&self.extra, "extra").map_err(serde::ser::Error::custom)?;
@@ -41,11 +42,13 @@ impl Serialize for SocialPolicy {
             request_mode: self.request_mode,
             accept: &self.accept,
             profile: &self.profile,
+            profile_rules: self.profile_rules,
             relay: &self.relay,
             limits: &self.limits,
             blocked: self.blocked,
             tombstones: &self.tombstones,
             knock: &self.knock,
+            apps: &self.apps,
             app_bounds: &self.app_bounds,
         })
         .map_err(serde::ser::Error::custom)?;
@@ -74,6 +77,8 @@ impl<'de> Deserialize<'de> for SocialPolicy {
             #[serde(default = "default_profile_policy")]
             profile: ProfilePolicy,
             #[serde(default)]
+            profile_rules: ProfileRules,
+            #[serde(default)]
             relay: RelayPolicy,
             #[serde(default)]
             limits: AbuseLimits,
@@ -83,6 +88,8 @@ impl<'de> Deserialize<'de> for SocialPolicy {
             tombstones: TombstonePolicy,
             #[serde(default)]
             knock: KnockSettings,
+            #[serde(default)]
+            apps: AuthorizationPolicy,
             #[serde(default = "default_policy_bounds")]
             app_bounds: PolicyBounds,
             #[serde(flatten, default)]
@@ -119,17 +126,15 @@ impl<'de> Deserialize<'de> for SocialPolicy {
             request_mode: raw.request_mode,
             accept: raw.accept,
             profile: raw.profile,
+            profile_rules: raw.profile_rules,
             relay: raw.relay,
             limits: raw.limits,
             blocked: raw.blocked,
             tombstones: raw.tombstones,
             knock: raw.knock,
+            apps: raw.apps,
             app_bounds: raw.app_bounds,
             unknown_fields: raw.unknown_fields,
         })
     }
-}
-
-fn default_request_mode() -> RequestMode {
-    RequestMode::Everyone
 }

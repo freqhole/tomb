@@ -128,6 +128,7 @@ describe("social policy defaults", () => {
       expect(missingBounds.value.requestMode).toBe("nobody");
       expect(missingBounds.value.accept.rules).toEqual([]);
       expect(missingBounds.value.relay.namespaces.defaultRule).toBe("drop");
+      expect(missingBounds.value.relay.ttlDays).toBe(0);
     }
   });
 

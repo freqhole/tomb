@@ -1,4 +1,5 @@
 export {
+  normalizeProfileCardWithRules,
   AvatarSchema,
   FriendOutcomeSchema,
   FriendRequestStatusSchema,

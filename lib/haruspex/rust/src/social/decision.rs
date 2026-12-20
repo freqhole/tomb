@@ -284,6 +284,7 @@ pub enum SocialRecordKind {
     RelayedOutcome,
     RelayQueueItem,
     SocialPolicy,
+    AppGrant,
     Unknown(String),
 }
 
@@ -297,6 +298,7 @@ impl SocialRecordKind {
             "relayed_outcome" => Self::RelayedOutcome,
             "relay_queue_item" => Self::RelayQueueItem,
             "social_policy" => Self::SocialPolicy,
+            "app_grant" => Self::AppGrant,
             _ => Self::Unknown(value.to_owned()),
         }
     }
@@ -310,6 +312,7 @@ impl SocialRecordKind {
             Self::RelayedOutcome => "relayed_outcome",
             Self::RelayQueueItem => "relay_queue_item",
             Self::SocialPolicy => "social_policy",
+            Self::AppGrant => "app_grant",
             Self::Unknown(value) => value,
         }
     }

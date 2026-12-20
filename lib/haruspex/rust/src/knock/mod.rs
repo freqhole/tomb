@@ -28,6 +28,9 @@
 //! stays app-side.
 
 mod admin;
+mod authorization;
+mod journal;
+mod queries;
 pub mod decision;
 pub mod managed;
 pub mod policy;
@@ -39,5 +42,11 @@ pub use managed::{
     AcceptKnock, AcceptedKnock, KnockManagementError, KnockWithPeer, ManagedKnockStore,
     MAX_KNOCK_MESSAGE_CHARS,
 };
+pub use authorization::{
+    group_grant_requires_strong, GrantPreview, GrantPreviewError, GroupGrantPreview,
+    GroupResourceGrant, StrongAssertion, StrongAuthorizationError, StrongAuthorizer, StrongProof,
+};
+#[cfg(any(test, feature = "test-utils"))]
+pub use authorization::{MemoryGrantPreview, MemoryStrongAuthorizer};
 pub use policy::{GrantOnAcceptPolicy, KnockOutcome, KnockPolicy, PolicyError};
 pub use store::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};

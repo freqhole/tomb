@@ -4,20 +4,84 @@
 //! never clobbers an existing value), and `is_self`/`is_hub` are one-way
 //! ratchets - once set, a plain profile update can never flip them back off.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
 use super::{accent_from_hex, accent_to_hex, PeerDirectory, PeerProfile};
 use crate::error::StoreError;
+use crate::identity::PeerKey;
 use crate::record::Ext;
+use crate::social::{PolicyBounds, ProfileRules, SocialPolicy};
+
+/// obtains app-owned limits from the same policy snapshot used by the writer.
+///
+/// implementations must validate their namespace and return an error for
+/// malformed or unsupported rules rather than silently relaxing limits.
+pub trait AppProfileRulesSource: Send + Sync {
+    fn profile_rules(&self, policy: &SocialPolicy) -> Result<ProfileRules, StoreError>;
+}
+
+impl AppProfileRulesSource for ProfileRules {
+    fn profile_rules(&self, _policy: &SocialPolicy) -> Result<ProfileRules, StoreError> {
+        Ok(*self)
+    }
+}
 
 pub struct SqlitePeerDirectory {
     pool: SqlitePool,
+    rules: RulesSource,
+}
+
+enum RulesSource {
+    Fixed(ProfileRules),
+    Social {
+        owner: PeerKey,
+        bounds: PolicyBounds,
+        app_rules: Arc<dyn AppProfileRulesSource>,
+    },
 }
 
 impl SqlitePeerDirectory {
+    /// uses shared defaults without reading a persisted social policy.
     pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+        Self::with_rules(pool, ProfileRules::default())
+    }
+
+    /// uses fixed rules without reading a persisted social policy.
+    pub fn with_rules(pool: SqlitePool, rules: ProfileRules) -> Self {
+        Self {
+            pool,
+            rules: RulesSource::Fixed(rules),
+        }
+    }
+
+    /// reads the owner's policy in the same transaction as each profile write.
+    pub fn with_social_policy(
+        pool: SqlitePool,
+        owner: PeerKey,
+        bounds: PolicyBounds,
+        app_rules: ProfileRules,
+    ) -> Self {
+        Self::with_social_policy_source(pool, owner, bounds, Arc::new(app_rules))
+    }
+
+    /// obtains app-owned limits from the current policy on every write.
+    pub fn with_social_policy_source(
+        pool: SqlitePool,
+        owner: PeerKey,
+        bounds: PolicyBounds,
+        app_rules: Arc<dyn AppProfileRulesSource>,
+    ) -> Self {
+        Self {
+            pool,
+            rules: RulesSource::Social {
+                owner,
+                bounds,
+                app_rules,
+            },
+        }
     }
 }
 
@@ -99,14 +163,54 @@ fn parse_persisted_ext(json: &str) -> Result<Ext, StoreError> {
 
 #[async_trait]
 impl PeerDirectory for SqlitePeerDirectory {
-    async fn upsert_profile(&self, profile: PeerProfile) -> Result<PeerProfile, StoreError> {
+    async fn upsert_profile(&self, mut profile: PeerProfile) -> Result<PeerProfile, StoreError> {
+        let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let rules = match &self.rules {
+            RulesSource::Fixed(rules) => *rules,
+            RulesSource::Social {
+                owner,
+                bounds,
+                app_rules,
+            } => {
+                let policy = crate::social::load_policy_in_transaction(&mut *transaction, owner)
+                    .await
+                    .map_err(|error| {
+                        StoreError::Conflict(format!("could not load profile policy: {error}"))
+                    })?;
+                let effective =
+                    crate::social::effective_policy(&policy, bounds).map_err(|error| {
+                        StoreError::Conflict(format!("invalid profile policy: {error}"))
+                    })?;
+                effective
+                    .profile_rules
+                    .intersect(&app_rules.profile_rules(&policy)?)
+            }
+        };
+        if let Some(name) = &profile.display_name {
+            profile.display_name = Some(
+                rules
+                    .validate_display_name(name)
+                    .map_err(|error| StoreError::Conflict(error.to_string()))?,
+            );
+        }
+        if let Some(bio) = &profile.bio {
+            profile.bio = Some(
+                rules
+                    .validate_bio(bio)
+                    .map_err(|error| StoreError::Conflict(error.to_string()))?,
+            );
+        }
+        if let Some(hash) = &profile.avatar_blake3 {
+            rules
+                .validate_avatar(&format!("blake3:{hash}"))
+                .map_err(|error| StoreError::Conflict(error.to_string()))?;
+        }
         let is_self = profile.is_self as i64;
         let is_hub = profile.is_hub as i64;
 
         if let Some(ext) = &profile.ext {
             checked_ext(ext, "input")?;
         }
-        let mut transaction = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let stored: Option<Option<String>> =
             sqlx::query_scalar("SELECT ext FROM peerz WHERE node_id = ?1")
                 .bind(&profile.node_id)
@@ -319,6 +423,280 @@ mod tests {
 
         let fetched = store.get_profile("node-a").await.unwrap().unwrap();
         assert_eq!(fetched, p);
+    }
+
+    #[tokio::test]
+    async fn upsert_validates_shared_profile_fields_without_changing_alias() {
+        let store = store().await;
+        let mut input = profile("node-a");
+        input.display_name = Some("  Alice  ".into());
+        input.bio = Some("  hello  ".into());
+        input.alias = Some("  private alias  ".into());
+        input.avatar_blake3 = Some("a".repeat(64));
+        let saved = store.upsert_profile(input).await.unwrap();
+        assert_eq!(saved.display_name.as_deref(), Some("Alice"));
+        assert_eq!(saved.bio.as_deref(), Some("hello"));
+        assert_eq!(saved.alias.as_deref(), Some("  private alias  "));
+
+        let mut invalid = profile("node-a");
+        invalid.bio = Some("bad\u{202e}".into());
+        assert!(store.upsert_profile(invalid).await.is_err());
+        assert_eq!(store.get_profile("node-a").await.unwrap(), Some(saved));
+
+        let mut invalid = profile("node-b");
+        invalid.avatar_blake3 = Some("not a hash".into());
+        assert!(store.upsert_profile(invalid).await.is_err());
+        assert!(store.get_profile("node-b").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn upsert_enforces_configured_lower_profile_limits() {
+        let pool = test_pool().await;
+        let policy: crate::social::SocialPolicy = serde_json::from_value(json!({
+            "profile_rules": {
+                "display_name_max_chars": 4,
+                "bio_max_chars": 5,
+                "bio_max_lines": 1,
+                "avatar_max_bytes": 70
+            }
+        }))
+        .unwrap();
+        let effective =
+            crate::social::effective_policy(&policy, &crate::social::PolicyBounds::default())
+                .unwrap();
+        let store = SqlitePeerDirectory::with_rules(pool, effective.profile_rules);
+        let mut input = profile("node-a");
+        input.display_name = Some("  Amy  ".into());
+        input.bio = Some("hello".into());
+        let saved = store.upsert_profile(input.clone()).await.unwrap();
+        assert_eq!(saved.display_name.as_deref(), Some("Amy"));
+
+        input.display_name = Some("alice".into());
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+        input.display_name = Some("Amy".into());
+        input.bio = Some("hello!".into());
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+        input.bio = Some("a\nb".into());
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+        input.bio = Some("hello".into());
+        input.avatar_blake3 = Some("a".repeat(64));
+        assert!(store.upsert_profile(input).await.is_err());
+        assert_eq!(store.get_profile("node-a").await.unwrap(), Some(saved));
+    }
+
+    #[tokio::test]
+    async fn upsert_refreshes_persisted_rules_and_intersects_app_limits() {
+        use crate::social::{DeltaOperation, SocialDelta, SocialPolicy, SocialRecord, SocialStore};
+
+        let pool = test_pool().await;
+        let owner = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
+        let social = crate::social::SqliteSocialStore::new(pool.clone(), owner.clone()).unwrap();
+        let mut policy = SocialPolicy::default();
+        policy.profile_rules = ProfileRules::new(6, 500, 8, 524_288).unwrap();
+        let apply_policy = |policy: SocialPolicy| SocialDelta {
+            operations: vec![DeltaOperation::Upsert {
+                record: SocialRecord::SocialPolicy(policy),
+            }],
+            ..SocialDelta::default()
+        };
+        let mut tx = social.begin().await.unwrap();
+        tx.apply(apply_policy(policy.clone())).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let store = SqlitePeerDirectory::with_social_policy(
+            pool.clone(),
+            owner,
+            PolicyBounds::default(),
+            ProfileRules::new(4, 500, 8, 524_288).unwrap(),
+        );
+        let mut input = profile("node-a");
+        input.display_name = Some("Amy".into());
+        store.upsert_profile(input.clone()).await.unwrap();
+        input.display_name = Some("Alice".into());
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+
+        policy.profile_rules = ProfileRules::new(2, 500, 8, 524_288).unwrap();
+        policy.envelope.rev += 1;
+        let mut tx = social.begin().await.unwrap();
+        tx.apply(apply_policy(policy.clone())).await.unwrap();
+        tx.commit().await.unwrap();
+        input.display_name = Some("Amy".into());
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+        input.display_name = Some(" Al ".into());
+        let saved = store.upsert_profile(input.clone()).await.unwrap();
+        assert_eq!(saved.display_name.as_deref(), Some("Al"));
+
+        policy.profile_rules = ProfileRules::new(6, 500, 8, 524_288).unwrap();
+        policy.envelope.rev += 1;
+        let mut tx = social.begin().await.unwrap();
+        tx.apply(apply_policy(policy)).await.unwrap();
+        tx.commit().await.unwrap();
+        input.display_name = Some("Amy".into());
+        let saved = store.upsert_profile(input.clone()).await.unwrap();
+        input.display_name = Some("Alice".into());
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+
+        sqlx::query(
+            "UPDATE social_records SET record_json = 'invalid' WHERE record_kind = 'social_policy'",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        input.display_name = Some("Al".into());
+        assert!(store.upsert_profile(input).await.is_err());
+        assert_eq!(store.get_profile("node-a").await.unwrap(), Some(saved));
+    }
+
+    #[tokio::test]
+    async fn upsert_refreshes_app_owned_limits_from_policy_extension() {
+        use crate::social::{DeltaOperation, SocialDelta, SocialRecord, SocialStore};
+
+        struct CalendarRules;
+        impl AppProfileRulesSource for CalendarRules {
+            fn profile_rules(&self, policy: &SocialPolicy) -> Result<ProfileRules, StoreError> {
+                static SPEC: crate::record::ExtSpec = crate::record::ExtSpec {
+                    namespace: "calendar",
+                    owner: "calendar",
+                    version: 1,
+                    carriage_kinds: &["social.policy"],
+                    max_bytes: 256,
+                    validate_v1: |value| {
+                        value.as_object().is_some_and(|object| {
+                            object.len() == 2
+                                && object.contains_key("profile_rules")
+                                && serde_json::from_value::<ProfileRules>(
+                                    object["profile_rules"].clone(),
+                                )
+                                .is_ok()
+                        })
+                    },
+                };
+                let mut registry = crate::record::ExtRegistry::standard();
+                registry
+                    .register(&SPEC)
+                    .map_err(|error| StoreError::Conflict(format!("{error:?}")))?;
+                registry
+                    .validate(
+                        "social.policy",
+                        &policy.ext,
+                        crate::record::RecordLimits::default(),
+                    )
+                    .map_err(|error| StoreError::Conflict(format!("{error:?}")))?;
+                let extension = policy
+                    .ext
+                    .get_raw("calendar")
+                    .ok_or_else(|| StoreError::Conflict("missing app profile rules".into()))?;
+                if extension["v"] != 1 {
+                    return Err(StoreError::Conflict("unsupported app profile rules".into()));
+                }
+                serde_json::from_value(extension["profile_rules"].clone())
+                    .map_err(|error| StoreError::Conflict(error.to_string()))
+            }
+        }
+
+        let pool = test_pool().await;
+        let owner = PeerKey::parse(&format!("ed25519-v1:{}", "ef".repeat(32))).unwrap();
+        let social = crate::social::SqliteSocialStore::new(pool.clone(), owner.clone()).unwrap();
+        let mut policy = SocialPolicy::default();
+        policy.profile_rules = ProfileRules::new(6, 500, 8, 524_288).unwrap();
+        let store = SqlitePeerDirectory::with_social_policy_source(
+            pool,
+            owner,
+            PolicyBounds::default(),
+            Arc::new(CalendarRules),
+        );
+        let apply_policy = |policy: SocialPolicy| SocialDelta {
+            operations: vec![DeltaOperation::Upsert {
+                record: SocialRecord::SocialPolicy(policy),
+            }],
+            ..SocialDelta::default()
+        };
+        let mut input = profile("node-a");
+        input.display_name = Some("Amy".into());
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+
+        policy.ext.set(
+            "calendar",
+            json!({
+                "v": 1, "profile_rules": {"display_name_max_chars": 4}
+            }),
+        );
+        let mut tx = social.begin().await.unwrap();
+        tx.apply(apply_policy(policy.clone())).await.unwrap();
+        tx.commit().await.unwrap();
+        store.upsert_profile(input.clone()).await.unwrap();
+
+        policy.envelope.rev += 1;
+        policy.ext.set(
+            "calendar",
+            json!({
+                "v": 1, "profile_rules": {"display_name_max_chars": 2}
+            }),
+        );
+        let mut tx = social.begin().await.unwrap();
+        tx.apply(apply_policy(policy.clone())).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+        input.display_name = Some("Al".into());
+        let saved = store.upsert_profile(input.clone()).await.unwrap();
+
+        policy.envelope.rev += 1;
+        policy.ext.set(
+            "calendar",
+            json!({
+                "v": 1, "profile_rules": {"display_name_max_chars": 65}
+            }),
+        );
+        let mut tx = social.begin().await.unwrap();
+        tx.apply(apply_policy(policy)).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(store.upsert_profile(input).await.is_err());
+        assert_eq!(store.get_profile("node-a").await.unwrap(), Some(saved));
+    }
+
+    #[tokio::test]
+    async fn upsert_reads_policy_after_competing_write_transaction_commits() {
+        use crate::social::{DeltaOperation, SocialDelta, SocialPolicy, SocialRecord, SocialStore};
+        use std::sync::Arc;
+
+        let pool = test_pool().await;
+        let owner = PeerKey::parse(&format!("ed25519-v1:{}", "cd".repeat(32))).unwrap();
+        let social = crate::social::SqliteSocialStore::new(pool.clone(), owner.clone()).unwrap();
+        let mut policy = SocialPolicy::default();
+        let mut tx = social.begin().await.unwrap();
+        tx.apply(SocialDelta {
+            operations: vec![DeltaOperation::Upsert {
+                record: SocialRecord::SocialPolicy(policy.clone()),
+            }],
+            ..SocialDelta::default()
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let store = Arc::new(SqlitePeerDirectory::with_social_policy(
+            pool.clone(),
+            owner,
+            PolicyBounds::default(),
+            ProfileRules::default(),
+        ));
+        let mut lock = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        policy.profile_rules = ProfileRules::new(2, 500, 8, 524_288).unwrap();
+        policy.envelope.rev += 1;
+        let json = serde_json::to_string(&SocialRecord::SocialPolicy(policy)).unwrap();
+        sqlx::query("UPDATE social_records SET record_json = ?, rev = rev + 1 WHERE record_kind = 'social_policy'")
+            .bind(json)
+            .execute(&mut *lock)
+            .await
+            .unwrap();
+        let task = {
+            let store = store.clone();
+            tokio::spawn(async move { store.upsert_profile(profile("node-a")).await })
+        };
+        tokio::task::yield_now().await;
+        lock.commit().await.unwrap();
+        assert!(task.await.unwrap().is_err());
+        assert!(store.get_profile("node-a").await.unwrap().is_none());
     }
 
     #[tokio::test]

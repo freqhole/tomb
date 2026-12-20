@@ -1,0 +1,6 @@
+[
+  { "retry_hours": 1, "elapsed_seconds": 3599, "allowed": false },
+  { "retry_hours": 1, "elapsed_seconds": 3600, "allowed": true },
+  { "retry_hours": 48, "elapsed_seconds": 172799, "allowed": false },
+  { "retry_hours": 48, "elapsed_seconds": 172800, "allowed": true }
+]

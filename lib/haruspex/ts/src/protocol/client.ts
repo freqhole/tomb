@@ -5,11 +5,14 @@
 // api - this subpath never imports midden itself.
 
 import {
-  encodeMessage,
-  decodeMessageTolerant,
+  encodeMessageWithRegistry,
+  decodeMessageWithRegistry,
   type FriendzMessage,
+  type RegisteredFriendzMessage,
 } from "./codec.js";
-import type { CoreMessage } from "./messages.js";
+import { decodeMessageWithGossip, encodeRawGossipDigest } from "./gossip.js";
+import type { CoreMessage, KindEntry } from "./messages.js";
+import { validateAdditionalKinds } from "./registry.js";
 import {
   buildUnsupportedReply,
   type UnsupportedMessage,
@@ -44,7 +47,7 @@ export interface MiddenNodeLike {
   open_bi(peerAddr: string, alpn: string): Promise<BiStreamLike>;
 }
 
-export interface FriendzClientOptions {
+export interface FriendzClientOptions<M extends { type: string } = never> {
   /** resolves to the node used to open outbound streams. */
   getNode: () => Promise<MiddenNodeLike>;
   /** the alpn to open outbound streams on. default "freqhole-friendz/1". */
@@ -53,14 +56,20 @@ export interface FriendzClientOptions {
   localUsername: string;
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
+  /** additional non-namespaced kinds accepted on this client's streams. */
+  additionalKinds?: readonly KindEntry<M>[];
   /** called for every decoded message received from any peer. */
-  onMessage?: (message: FriendzMessage, fromNodeId: string) => void;
+  onMessage?: (message: RegisteredFriendzMessage<M>, fromNodeId: string) => void;
+  /** receives validated raw digests after unsupported entries have been removed. */
+  onRawGossipDigest?: (digest: Record<string, unknown>, fromNodeId: string) => void;
   /** called when a peer transitions from offline/unknown to online. */
   onPeerBecameOnline?: (nodeId: string) => void;
   /** called when a peer times out or announces going offline. */
   onPeerWentOffline?: (nodeId: string) => void;
   /** called when a received message's bytes fail to decode. never throws. */
   onDecodeError?: (error: unknown, fromNodeId: string) => void;
+  /** called when an additional kind's handler fails. */
+  onHandlerError?: (error: unknown, fromNodeId: string) => void;
   /** called for every unsupported message; firstOccurrence marks a new peer/type pair. */
   onUnsupported?: (event: UnsupportedEvent) => void;
   /** called once for each decoded digest that dropped unsupported entries. */
@@ -85,9 +94,9 @@ export interface DroppedEntriesEvent {
   droppedEntries: number;
 }
 
-export interface FriendzClient {
+export interface FriendzClient<M extends { type: string } = never> {
   /** send a message to a peer, opening a stream if one isn't already open. */
-  sendMessage(peerNodeId: string, message: FriendzMessage): Promise<void>;
+  sendMessage(peerNodeId: string, message: RegisteredFriendzMessage<M>): Promise<void>;
   /** hand an accepted inbound stream to the client - starts its read loop. */
   handleIncomingStream(stream: BiStreamLike): void;
   /** start the periodic heartbeat. getPeerNodeIds is re-read each tick. */
@@ -112,6 +121,12 @@ export interface FriendzClient {
   destroy(): void;
 }
 
+export interface FriendzClientWithRawGossip<M extends { type: string } = never>
+  extends FriendzClient<M> {
+  /** send a validated raw digest while retaining unknown fields. */
+  sendRawGossipDigest(peerNodeId: string, digest: unknown): Promise<void>;
+}
+
 function coreMessage(message: CoreMessage): FriendzMessage {
   return { kind: "core", message };
 }
@@ -125,7 +140,11 @@ function offlineAnnouncementMessage(nodeId: string): FriendzMessage {
 }
 
 /** create a FriendzClient bound to the given transport + identity. */
-export function createFriendzClient(options: FriendzClientOptions): FriendzClient {
+export function createFriendzClient<M extends { type: string } = never>(
+  options: FriendzClientOptions<M>,
+): FriendzClientWithRawGossip<M> {
+  const additionalKinds = options.additionalKinds ?? [];
+  validateAdditionalKinds(additionalKinds);
   const alpn = options.alpn ?? "freqhole-friendz/1";
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
   const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
@@ -201,7 +220,10 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
         const data = await stream.read_message();
         if (!data) break;
         try {
-          const outcome = decodeMessageTolerant(data);
+          const decoded = options.onRawGossipDigest
+            ? decodeMessageWithGossip(data, additionalKinds)
+            : { outcome: decodeMessageWithRegistry(data, additionalKinds), rawDigest: undefined };
+          const { outcome, rawDigest } = decoded;
           if (outcome.kind === "unsupported") {
             unsupportedTotal += 1;
             const firstOccurrence = recordCount(
@@ -215,10 +237,13 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
               unsupported: outcome.unsupported,
               firstOccurrence,
             });
-            const reply = buildUnsupportedReply(outcome.unsupported);
+            const reply = buildUnsupportedReply(outcome.unsupported, additionalKinds);
             if (reply) {
               try {
-                await stream.write_message(encodeMessage({ kind: "core", message: reply }));
+                await stream.write_message(encodeMessageWithRegistry<M>(
+                  { kind: "core", message: reply },
+                  additionalKinds,
+                ));
               } catch {
                 // unsupported replies are best-effort.
               }
@@ -237,10 +262,22 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
           if (message.kind === "core" && message.message.type === "heartbeat") {
             markOnline(peerId);
           }
-          if (message.kind === "core" && message.message.type === "offline-announcement") {
+          if (message.kind === "core" && message.message.type === "offline-announcement" &&
+              "nodeId" in message.message && typeof message.message.nodeId === "string") {
             markOffline(message.message.nodeId);
           }
+          if (message.kind === "core") {
+            const handler = additionalKinds.find((kind) => kind.ty === message.message.type)?.handle;
+            if (handler) {
+              try {
+                await handler(message.message as M, peerId);
+              } catch (error) {
+                (options.onHandlerError ?? options.onDecodeError)?.(error, peerId);
+              }
+            }
+          }
           options.onMessage?.(message, peerId);
+          if (rawDigest) options.onRawGossipDigest?.(rawDigest, peerId);
         } catch (err) {
           options.onDecodeError?.(err, peerId);
         }
@@ -288,9 +325,18 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
     }
   }
 
-  async function sendMessage(peerNodeId: string, message: FriendzMessage): Promise<void> {
+  async function sendMessage(
+    peerNodeId: string,
+    message: RegisteredFriendzMessage<M>,
+  ): Promise<void> {
     const stream = await getOrOpenStream(peerNodeId);
-    await stream.write_message(encodeMessage(message));
+    await stream.write_message(encodeMessageWithRegistry(message, additionalKinds));
+  }
+
+  async function sendRawGossipDigest(peerNodeId: string, digest: unknown): Promise<void> {
+    const bytes = encodeRawGossipDigest(digest);
+    const stream = await getOrOpenStream(peerNodeId);
+    await stream.write_message(bytes);
   }
 
   function handleIncomingStream(stream: BiStreamLike): void {
@@ -362,6 +408,7 @@ export function createFriendzClient(options: FriendzClientOptions): FriendzClien
 
   return {
     sendMessage,
+    sendRawGossipDigest,
     handleIncomingStream,
     startHeartbeat,
     stopHeartbeat,

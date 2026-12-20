@@ -19,6 +19,8 @@ mod profile;
 mod rate;
 mod rules;
 mod scope;
+mod service;
+mod sqlite;
 pub mod wire;
 
 pub use accept::{
@@ -54,17 +56,22 @@ pub use policy::{
     KindBounds, KnockAcceptance, KnockSettings, NamespaceBounds, PolicyBounds, PolicyTrace,
     PolicyTraceEntry, PolicyValidationError, RelayKindOverride, RelayKindRule, RelayNamespaceRule,
     RelayPolicy, RelayScope, RelayScopeBounds, RequestMode, ShareAudience, SocialPolicy,
-    TombstonePolicy,
+    SocialPolicyBody, TombstonePolicy,
 };
 pub use primitives::{EffectId, RecordId, RequestId, UnixMillis, MAX_UNIX_MILLIS};
 pub use profile::{
     default_profile_policy, evaluate_profile_disclosure, validate_avatar, validate_bio,
     validate_display_name, validate_handle, ProfileAudience, ProfileAudienceFacts,
     ProfileDisclosure, ProfileDisclosureError, ProfileDisclosureRule, ProfileField, ProfilePolicy,
-    ProfileRulesError, PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES,
-    PROFILE_DISPLAY_NAME_MAX_CHARS, PROFILE_HANDLE_MAX_CHARS, PROFILE_HANDLE_MIN_CHARS,
-    PROFILE_PRESENTATION_NAMESPACE,
+    ProfileRules, ProfileRulesError, PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS,
+    PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS, PROFILE_HANDLE_MAX_CHARS,
+    PROFILE_HANDLE_MIN_CHARS, PROFILE_PRESENTATION_NAMESPACE,
 };
 pub use rate::{record_friend_request_attempt, RequestRateDecision, RequestRateError};
-pub use rules::{authorize, AuthorizationDecision, AuthorizationPolicy};
-pub use scope::{AppGrantBody, Caller, Scope, ScopedVerb, Verb};
+pub use rules::{authorize, AuthorizationDecision, AuthorizationPolicy, UnlistedAppPolicy};
+pub use scope::{
+    grants_from_records, grants_from_records_with_policy, AppGrantBody, Caller, Scope, ScopedVerb,
+    Verb,
+};
+pub use service::{SocialService, SocialServiceImpl};
+pub use sqlite::{load_policy_in_transaction, SqliteSocialStore};

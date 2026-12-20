@@ -1,0 +1,16 @@
+[
+  {"name":"old policy keeps shared defaults","policy":{},"field":"display_name","value":"  Alice  ","expected":"accepted"},
+  {"name":"lower name limit counts characters","policy":{"profile_rules":{"display_name_max_chars":3}},"field":"display_name","value":"  ééé  ","expected":"accepted"},
+  {"name":"lower name limit rejects long name","policy":{"profile_rules":{"display_name_max_chars":2}},"field":"display_name","value":"ééé","expected":"rejected"},
+  {"name":"app can further restrict a user limit","policy":{"profile_rules":{"display_name_max_chars":6}},"app_limits":{"display_name_max_chars":3},"field":"display_name","value":"four","expected":"rejected"},
+  {"name":"app cannot weaken a user limit","policy":{"profile_rules":{"display_name_max_chars":2}},"app_limits":{"display_name_max_chars":6},"field":"display_name","value":"abc","expected":"rejected"},
+  {"name":"app cannot exceed shared maximum","policy":{},"app_limits":{"bio_max_chars":501},"field":"bio","value":"hi","expected":"invalid_policy"},
+  {"name":"lower bio limit rejects long bio","policy":{"profile_rules":{"bio_max_chars":3}},"field":"bio","value":"hello","expected":"rejected"},
+  {"name":"lower line limit rejects multiline","policy":{"profile_rules":{"bio_max_lines":1}},"field":"bio","value":"a\nb","expected":"rejected"},
+  {"name":"lower avatar limit rejects reference","policy":{"profile_rules":{"avatar_max_bytes":4}},"field":"avatar","value":"data:image/png;base64,aA==","expected":"rejected"},
+  {"name":"policy cannot raise limit","policy":{"profile_rules":{"display_name_max_chars":65}},"field":"display_name","value":"Alice","expected":"invalid_policy"},
+  {"name":"negative limit is rejected","policy":{"profile_rules":{"bio_max_chars":-1}},"field":"bio","value":"hi","expected":"invalid_policy"},
+  {"name":"null rules are rejected","policy":{"profile_rules":null},"field":"bio","value":"hi","expected":"invalid_policy"},
+  {"name":"null limit is rejected","policy":{"profile_rules":{"bio_max_lines":null}},"field":"bio","value":"hi","expected":"invalid_policy"},
+  {"name":"unknown rule field is rejected","policy":{"profile_rules":{"unknown":true}},"field":"bio","value":"hi","expected":"invalid_policy"}
+]

@@ -73,6 +73,21 @@ function pendingRequest(rev = 0) {
 }
 
 describe("portable social contracts", () => {
+  it("preserves unknown social record kinds and opaque values", () => {
+    const wire = {
+      kind: "unknown",
+      recordKind: "future.social.kind",
+      record: {
+        id: "future-record",
+        rev: 2,
+        updated_at: 7,
+        deleted_at: null,
+        v: 3,
+        value: { opaque: ["kept", 4] },
+      },
+    };
+    expect(SocialRecordSchema.parse(wire)).toEqual(wire);
+  });
   const envelope = { id: "record-1", rev: 2, updated_at: 1, deleted_at: null, v: 1, ext: {}, extra: {} };
   const records = [
     {

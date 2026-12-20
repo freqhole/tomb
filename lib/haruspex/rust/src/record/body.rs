@@ -14,6 +14,15 @@ pub trait RecordBody: Serialize + DeserializeOwned + Clone {
         self.validate()
     }
 
+    /// propagate the selected registry and limits to any nested extension bags.
+    fn validate_with_policy(
+        &self,
+        limits: RecordLimits,
+        _registry: &ExtRegistry,
+    ) -> Result<(), String> {
+        self.validate_with_limits(limits)
+    }
+
     fn from_value_with_limits(value: Value, _limits: RecordLimits) -> Result<Self, String> {
         serde_json::from_value(value).map_err(|error| error.to_string())
     }
@@ -42,17 +51,52 @@ impl<B: RecordBody> Enveloped<B> {
     }
 
     pub fn with_limits(envelope: Envelope, body: B, limits: RecordLimits) -> Result<Self, String> {
+        Self::with_policy(envelope, body, limits, &ExtRegistry::standard())
+    }
+
+    pub fn with_policy(
+        envelope: Envelope,
+        body: B,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<Self, String> {
         let value = Self {
             envelope,
             ext: Ext::new_with_limits(limits),
             extra: Extra::new_with_limits(limits),
             body,
         };
-        value.validate()?;
+        value.validate_with_policy(limits, registry)?;
         Ok(value)
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_envelope()?;
+        if !self.ext.is_valid() || !self.extra.is_valid() {
+            return Err("record data was dropped because it exceeded size or depth limits".into());
+        }
+        ExtRegistry::standard()
+            .validate(B::KIND, &self.ext, self.ext.limits())
+            .map_err(|error| format!("invalid record extension: {error:?}"))?;
+        self.body.validate_with_limits(self.extra.limits())
+    }
+
+    pub fn validate_with_policy(
+        &self,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<(), String> {
+        self.validate_envelope()?;
+        if !self.ext.is_valid_with_limits(limits) || !self.extra.is_valid_with_limits(limits) {
+            return Err("record data was dropped because it exceeded size or depth limits".into());
+        }
+        registry
+            .validate(B::KIND, &self.ext, limits)
+            .map_err(|error| format!("invalid record extension: {error:?}"))?;
+        self.body.validate_with_policy(limits, registry)
+    }
+
+    fn validate_envelope(&self) -> Result<(), String> {
         if self.envelope.id.is_empty() {
             return Err("record id must not be empty".into());
         }
@@ -69,16 +113,18 @@ impl<B: RecordBody> Enveloped<B> {
         if let Some(deleted_at) = self.envelope.deleted_at {
             validate_millis(deleted_at)?;
         }
-        if !self.ext.is_valid() || !self.extra.is_valid() {
-            return Err("record data was dropped because it exceeded size or depth limits".into());
-        }
-        ExtRegistry::standard()
-            .validate(B::KIND, &self.ext, self.ext.limits())
-            .map_err(|error| format!("invalid record extension: {error:?}"))?;
-        self.body.validate_with_limits(self.extra.limits())
+        Ok(())
     }
 
     pub fn from_value_with_limits(value: Value, limits: RecordLimits) -> Result<Self, String> {
+        Self::from_value_with_policy(value, limits, &ExtRegistry::standard())
+    }
+
+    pub fn from_value_with_policy(
+        value: Value,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<Self, String> {
         let mut fields = value
             .as_object()
             .cloned()
@@ -111,8 +157,40 @@ impl<B: RecordBody> Enveloped<B> {
             extra,
             body,
         };
-        value.validate()?;
+        value.validate_with_policy(limits, registry)?;
         Ok(value)
+    }
+
+    pub fn to_value_with_policy(
+        &self,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<Value, String> {
+        self.validate_with_policy(limits, registry)?;
+        self.wire_value()
+    }
+
+    fn wire_value(&self) -> Result<Value, String> {
+        let mut fields =
+            match serde_json::to_value(&self.body).map_err(|error| error.to_string())? {
+                Value::Object(fields) => fields,
+                _ => return Err("record body must serialize as an object".into()),
+            };
+        for (key, value) in [
+            ("id", serde_json::to_value(&self.envelope.id)),
+            ("rev", serde_json::to_value(self.envelope.rev)),
+            ("updated_at", serde_json::to_value(self.envelope.updated_at)),
+            ("deleted_at", serde_json::to_value(self.envelope.deleted_at)),
+            ("v", serde_json::to_value(self.envelope.v)),
+            ("ext", serde_json::to_value(&self.ext)),
+            ("extra", serde_json::to_value(&self.extra)),
+        ] {
+            if fields.contains_key(key) {
+                return Err(format!("record body conflicts with reserved field `{key}`"));
+            }
+            fields.insert(key.to_owned(), value.map_err(|error| error.to_string())?);
+        }
+        Ok(Value::Object(fields))
     }
 
     pub fn kind(&self) -> &'static str {
@@ -174,32 +252,9 @@ impl<B: RecordBody> serde::Serialize for Enveloped<B> {
         S: serde::Serializer,
     {
         self.validate().map_err(serde::ser::Error::custom)?;
-        let mut fields =
-            match serde_json::to_value(&self.body).map_err(serde::ser::Error::custom)? {
-                Value::Object(fields) => fields,
-                _ => {
-                    return Err(serde::ser::Error::custom(
-                        "record body must serialize as an object",
-                    ))
-                }
-            };
-        for (key, value) in [
-            ("id", serde_json::to_value(&self.envelope.id)),
-            ("rev", serde_json::to_value(self.envelope.rev)),
-            ("updated_at", serde_json::to_value(self.envelope.updated_at)),
-            ("deleted_at", serde_json::to_value(self.envelope.deleted_at)),
-            ("v", serde_json::to_value(self.envelope.v)),
-            ("ext", serde_json::to_value(&self.ext)),
-            ("extra", serde_json::to_value(&self.extra)),
-        ] {
-            if fields.contains_key(key) {
-                return Err(serde::ser::Error::custom(format!(
-                    "record body conflicts with reserved field `{key}`"
-                )));
-            }
-            fields.insert(key.to_owned(), value.map_err(serde::ser::Error::custom)?);
-        }
-        fields.serialize(serializer)
+        self.wire_value()
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
     }
 }
 

@@ -68,6 +68,11 @@ const BASELINE: &[(&str, &str, &str)] = &[
         "identity-only registration builds the concrete sqlite identity store",
     ),
     (
+        "social/mod.rs",
+        "social::sqlite",
+        "the social facade exposes the concrete sqlite store as its adapter assembly boundary",
+    ),
+    (
         "webauthn/passkey.rs",
         "account::sqlite",
         "the passkey ceremony wires concrete sqlite stores (a composition root in practice)",
@@ -452,7 +457,7 @@ fn check_surface(dir_exists: bool, list: Option<&str>, mod_rs: Option<&str>) -> 
 #[test]
 fn public_surface_snapshots_match() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for module in ["social", "record"] {
+    for module in ["inbox", "knock", "record", "social"] {
         let dir = root.join("src").join(module);
         let list_path = root
             .join("tests/public_surface")

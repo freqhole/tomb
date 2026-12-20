@@ -118,6 +118,15 @@ pub trait ManagedKnockStore: Send + Sync {
         message: &str,
         now: i64,
     ) -> Result<(KnockRecord, bool), KnockManagementError>;
+    /// record an account knock with the app-owned retry interval.
+    async fn submit_with_retry(
+        &self,
+        node_id: &str,
+        username: &str,
+        message: &str,
+        now: i64,
+        retry_after_seconds: i64,
+    ) -> Result<(KnockRecord, bool), KnockManagementError>;
     /// the status of the knock a node made, if it ever did.
     async fn status_for_node(
         &self,

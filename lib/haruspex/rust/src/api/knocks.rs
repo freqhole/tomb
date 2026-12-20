@@ -232,6 +232,8 @@ pub struct KnockApi<'a, K> {
     /// unknown one
     pub default_role: Role,
     pub events: &'a dyn KnockEvents,
+    /// app-owned account-knock retry interval in seconds.
+    pub retry_after_seconds: i64,
 }
 
 fn now() -> i64 {
@@ -251,7 +253,13 @@ impl<K: ManagedKnockStore + KnockStore> KnockApi<'_, K> {
     ) -> ApiResponse<KnockRequest> {
         match self
             .knocks
-            .submit(node_id, &request.username, &request.message, now())
+            .submit_with_retry(
+                node_id,
+                &request.username,
+                &request.message,
+                now(),
+                self.retry_after_seconds,
+            )
             .await
         {
             Ok((record, false)) => ApiResponse::success("existing knock request", record.into()),

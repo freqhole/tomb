@@ -62,12 +62,22 @@ pub enum KnockStatus {
 }
 
 impl KnockStatus {
+    /// project internal status to the requester-visible status.
+    pub fn requester_status(&self) -> &'static str {
+        match self {
+            KnockStatus::Pending => "pending",
+            KnockStatus::Accepted => "accepted",
+            KnockStatus::Denied => "declined",
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             KnockStatus::Pending => "pending",
             KnockStatus::Accepted => "accepted",
             KnockStatus::Denied => "denied",
         }
+
     }
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -76,6 +86,23 @@ impl KnockStatus {
             "accepted" => Some(KnockStatus::Accepted),
             "denied" => Some(KnockStatus::Denied),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod requester_status_tests {
+    use super::KnockStatus;
+
+    #[test]
+    fn status_projection_matches_shared_fixture() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../fixtures/knock/requester-status.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let status: KnockStatus = serde_json::from_value(case["stored"].clone()).unwrap();
+            assert_eq!(status.requester_status(), case["requester"].as_str().unwrap());
         }
     }
 }

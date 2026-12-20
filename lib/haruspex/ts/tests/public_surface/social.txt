@@ -28,9 +28,16 @@ use FriendRequestOutcomeEvent
 use FriendRequestStatus
 use FixtureError
 use GroupId
+use GrantPreview
+use GrantPreviewError
+use GroupGrantPreview
+use GroupResourceGrant
 use IncomingFriendRequest
 use Introduction
 use KnockSettings
+use KnockCaller
+use MemoryGrantPreview
+use MemoryStrongAuthorizer
 use OutboundRequest
 use PeerKey
 use PeerKeyError
@@ -72,6 +79,10 @@ use SocialSnapshot
 use SocialStore
 use SocialStoreError
 use SocialTransaction
+use StrongAssertion
+use StrongAuthorizationError
+use StrongAuthorizer
+use StrongProof
 use SharePolicy
 use SharePolicyValidationError
 use TombstonePolicy

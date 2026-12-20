@@ -179,7 +179,8 @@ export interface KnockDeliveryAck {
 /** later response to a status check; ignore remains local to the responder. */
 export interface KnockStatusReply {
   knockId: string;
-  status: KnockStatus;
+  /** `denied` is accepted only for the existing protocol compatibility boundary. */
+  status: KnockStatus | "declined";
   grantedRole?: string;
 }
 
@@ -211,3 +212,62 @@ export interface KnockPolicyResult {
 export type KnockPolicy = (
   record: KnockRecord,
 ) => Promise<KnockPolicyResult> | KnockPolicyResult;
+
+export interface KnockCaller {
+  readonly nodeId: string;
+  readonly identityId?: string;
+  readonly role: import("../permissions/role-table.js").FreqholeRole;
+}
+
+export interface StrongAssertion {
+  readonly proof: string;
+}
+
+export interface StrongProof {
+  readonly operation: string;
+  readonly proof: string;
+}
+
+export type StrongAuthorizationError =
+  | { readonly kind: "missing-proof" }
+  | { readonly kind: "invalid-proof" }
+  | { readonly kind: "unavailable" };
+
+export interface StrongAuthorizer {
+  requireStrong(
+    caller: KnockCaller,
+    operation: string,
+    assertion?: StrongAssertion,
+  ): Promise<
+    | { readonly ok: true; readonly value: StrongProof }
+    | { readonly ok: false; readonly error: StrongAuthorizationError }
+  >;
+}
+
+export interface GroupResourceGrant {
+  readonly app: string;
+  readonly resource: string;
+  readonly role: import("../permissions/role-table.js").FreqholeRole;
+}
+
+export interface GroupGrantPreview {
+  readonly group: string;
+  readonly resources: readonly GroupResourceGrant[];
+  readonly maxRole: import("../permissions/role-table.js").FreqholeRole;
+}
+
+export type GrantPreviewError =
+  | { readonly kind: "group-not-found" }
+  | { readonly kind: "not-group-admin" }
+  | { readonly kind: "app-unavailable" }
+  | { readonly kind: "invalid-grant-data" };
+
+export interface GrantPreview {
+  preview(
+    caller: KnockCaller,
+    group: string,
+  ): Promise<
+    | { readonly ok: true; readonly value: GroupGrantPreview }
+    | { readonly ok: false; readonly error: GrantPreviewError }
+  >;
+}

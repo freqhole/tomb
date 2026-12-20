@@ -3,12 +3,14 @@ import { expect, it } from "vitest";
 
 import { authorize } from "./rules.js";
 import { createExtRegistry } from "../record/ext_registry.js";
-import type { AppGrantBody, AuthorizationDecision, Scope, Verb } from "./scope.js";
+import type { AppGrantBody, AuthorizationDecision, AuthorizationPolicy, Caller, Scope, Verb } from "./scope.js";
 
 interface Case {
   name: string;
   family_apps: string[];
+  policy?: unknown;
   app: string;
+  caller?: Caller;
   scope: Scope;
   verb: Verb;
   grants: AppGrantBody[];
@@ -23,10 +25,12 @@ it("matches shared app authorization cases", () => {
   )) as Case[];
   for (const testCase of cases) {
     expect(authorize(
-      { family_apps: testCase.family_apps },
+      (Object.hasOwn(testCase, "policy")
+        ? testCase.policy
+        : { family_apps: testCase.family_apps }) as AuthorizationPolicy,
       testCase.grants,
       createExtRegistry(),
-      { app: testCase.app },
+      testCase.caller ?? { app: testCase.app },
       testCase.scope,
       testCase.verb,
       testCase.now,
@@ -44,5 +48,37 @@ it("fails closed for sparse in-memory grant lists", () => {
     { kind: "dataset", name: "profile" },
     "read",
     0,
+  )).toBe("deny");
+});
+
+it("fails closed for malformed in-memory app policies", () => {
+  for (const policy of [
+    new Date(),
+    { unlisted: undefined },
+    { family_apps: undefined },
+    { family_apps: new Array(1) },
+  ]) {
+    expect(authorize(
+      policy as AuthorizationPolicy, [], createExtRegistry(),
+      { app: "other" }, { kind: "dataset", name: "profile" }, "read", 0,
+    )).toBe("deny");
+  }
+});
+
+it("fails closed when the extension registry is unavailable", () => {
+  const caller = { app: "family" };
+  const scope = { kind: "ext_namespace" as const, namespace: "presentation" };
+  expect(authorize(
+    { family_apps: ["family"] }, [], null as never, caller, scope, "read", 0,
+  )).toBe("deny");
+  expect(authorize(
+    { family_apps: ["family"] }, [], { get: () => { throw new Error("failed"); } },
+    caller, scope, "read", 0,
+  )).toBe("deny");
+  expect(authorize(
+    { family_apps: ["family"] },
+    [{ app: "family", scopes: [{ scope, verb: "read" }], granted_at: 0, expires_at: null }],
+    { get: () => { throw new Error("failed"); } },
+    caller, scope, "read", 0,
   )).toBe("deny");
 });

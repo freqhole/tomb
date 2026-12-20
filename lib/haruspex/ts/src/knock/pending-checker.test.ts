@@ -87,7 +87,7 @@ describe("checkPendingKnocks", () => {
           return Promise.resolve({ knockId: request.knockId, status: "accepted" });
         }
         if (nodeId === DENIED_PEER) {
-          return Promise.resolve({ knockId: request.knockId, status: "denied" });
+          return Promise.resolve({ knockId: request.knockId, status: "declined" });
         }
         if (nodeId === STILL_PENDING_PEER) {
           return Promise.resolve({ knockId: request.knockId, status: "pending" });
@@ -161,7 +161,7 @@ describe("checkPendingKnocks", () => {
       sendKnock: vi.fn(),
       checkKnockStatus: vi.fn(async (_nodeId, request) => ({
         knockId: request.knockId,
-        status: "denied" as const,
+        status: "declined" as const,
       })),
     };
     const onAccepted = vi.fn();

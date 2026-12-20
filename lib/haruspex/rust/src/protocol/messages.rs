@@ -90,18 +90,134 @@ fn default_version() -> u8 {
 // the core message set
 // ---------------------------------------------------------------------------
 
-/// the derive-based union of every core (non-namespaced) friendz message.
-/// public so callers can construct/match every variant - [`FriendzMessage`]
-/// just wraps this plus the app-extension passthrough.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-#[non_exhaustive]
-pub enum CoreMessage {
-    /// request the peer's profile.
-    ProfileRequest {
-        #[serde(default = "default_version")]
-        v: u8,
-    },
+macro_rules! define_core_messages {
+    (
+        generated {
+            $(
+                $(#[$variant_meta:meta])*
+                $variant:ident => $schema:ident ($wire_type:literal) {
+                    $(
+                        $(#[$field_meta:meta])*
+                        $field:ident: $field_type:ty => ($wire_field:literal, $zod:expr)
+                    ),* $(,)?
+                }
+            ),* $(,)?
+        }
+        remaining { $($remaining:tt)* }
+    ) => {
+        /// the core friendz message union; [`FriendzMessage`] wraps this
+        /// alongside unsupported and app-extension messages.
+        #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+        #[serde(tag = "type", rename_all = "kebab-case")]
+        #[non_exhaustive]
+        pub enum CoreMessage {
+            $(
+                $(#[$variant_meta])*
+                $variant {
+                    $($(#[$field_meta])* $field: $field_type),*
+                },
+            )*
+            $($remaining)*
+        }
+
+        $(
+            pub(super) struct $schema;
+
+            impl zod_gen::ZodSchema for $schema {
+                fn zod_schema() -> String {
+                    let wire_type = zod_gen::zod_literal($wire_type);
+                    zod_gen::zod_object(&[
+                        ("type", wire_type.as_str()),
+                        $(($wire_field, $zod),)*
+                    ])
+                }
+            }
+        )*
+    };
+}
+
+define_core_messages! {
+    generated {
+        /// request the peer's profile.
+        ProfileRequest => ProfileRequestWire ("profile-request") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+        },
+
+        /// acknowledge a friend-accept (two-phase handshake).
+        #[serde(rename_all = "camelCase")]
+        FriendAcceptAck => FriendAcceptAckWire ("friend-accept-ack") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            from_node_id: String => ("fromNodeId", "z.string()"),
+        },
+
+        /// reject an incoming friend request.
+        #[serde(rename_all = "camelCase")]
+        FriendReject => FriendRejectWire ("friend-reject") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            from_node_id: String => ("fromNodeId", "z.string()"),
+        },
+
+        /// periodic presence ping with optional app-specific activity.
+        #[serde(rename_all = "camelCase")]
+        Heartbeat => HeartbeatWire ("heartbeat") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            node_id: String => ("nodeId", "z.string()"),
+            username: String => ("username", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            app_payload: Option<serde_json::Value> => ("appPayload", "z.unknown().optional()"),
+        },
+
+        /// sent when a peer is about to go offline.
+        #[serde(rename_all = "camelCase")]
+        OfflineAnnouncement => OfflineAnnouncementWire ("offline-announcement") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            node_id: String => ("nodeId", "z.string()"),
+        },
+
+        /// acknowledge receipt of a knock request.
+        #[serde(rename_all = "camelCase")]
+        KnockAck => KnockAckWire ("knock-ack") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            knock_id: String => ("knockId", "z.string()"),
+            acker_node_id: String => ("ackerNodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resource_id: Option<String> => ("resourceId", "z.string().optional()"),
+        },
+
+        /// batch blob availability query.
+        #[serde(rename_all = "camelCase")]
+        BlobSeek => BlobSeekWire ("blob-seek") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            needed: Vec<String> => ("needed", "z.array(z.string()).default([])"),
+        },
+
+        /// batch blob availability response.
+        #[serde(rename_all = "camelCase")]
+        BlobOffer => BlobOfferWire ("blob-offer") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            available: Vec<String> => ("available", "z.array(z.string()).default([])"),
+        },
+
+        /// a protocol-level error.
+        #[serde(rename_all = "camelCase")]
+        Error => ErrorWire ("error") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            code: String => ("code", "z.string()"),
+            message: String => ("message", "z.string()"),
+        },
+    }
+    remaining {
 
     /// response with profile data.
     #[serde(rename_all = "camelCase")]
@@ -188,42 +304,6 @@ pub enum CoreMessage {
         ext: Option<Ext>,
     },
 
-    /// acknowledge a friend-accept (two-phase handshake).
-    #[serde(rename_all = "camelCase")]
-    FriendAcceptAck {
-        #[serde(default = "default_version")]
-        v: u8,
-        from_node_id: String,
-    },
-
-    /// reject an incoming friend request.
-    #[serde(rename_all = "camelCase")]
-    FriendReject {
-        #[serde(default = "default_version")]
-        v: u8,
-        from_node_id: String,
-    },
-
-    /// periodic presence ping. app-specific activity summaries (skein's
-    /// `canvasActivity`) live in `app_payload`, not a dedicated field.
-    #[serde(rename_all = "camelCase")]
-    Heartbeat {
-        #[serde(default = "default_version")]
-        v: u8,
-        node_id: String,
-        username: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        app_payload: Option<serde_json::Value>,
-    },
-
-    /// sent when a peer is about to go offline.
-    #[serde(rename_all = "camelCase")]
-    OfflineAnnouncement {
-        #[serde(default = "default_version")]
-        v: u8,
-        node_id: String,
-    },
-
     /// capability handshake: "here's who i am and what i support".
     #[serde(rename_all = "camelCase")]
     Hello {
@@ -269,18 +349,6 @@ pub enum CoreMessage {
             serialize_with = "serialize_profile_ext"
         )]
         ext: Option<Ext>,
-    },
-
-    /// acknowledge receipt of a knock request. delivery ack, optional to
-    /// send - the actual accept/deny decision is `knock-outcome`.
-    #[serde(rename_all = "camelCase")]
-    KnockAck {
-        #[serde(default = "default_version")]
-        v: u8,
-        knock_id: String,
-        acker_node_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        resource_id: Option<String>,
     },
 
     /// the outcome of a knock - serves both the pull (status re-check) and
@@ -367,33 +435,7 @@ pub enum CoreMessage {
         app_payload: Option<serde_json::Value>,
     },
 
-    /// batch blob availability query - "i need these blobs, which do you
-    /// have?".
-    #[serde(rename_all = "camelCase")]
-    BlobSeek {
-        #[serde(default = "default_version")]
-        v: u8,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        needed: Vec<String>,
-    },
-
-    /// batch blob availability response - "i have these blobs".
-    #[serde(rename_all = "camelCase")]
-    BlobOffer {
-        #[serde(default = "default_version")]
-        v: u8,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        available: Vec<String>,
-    },
-
-    /// a protocol-level error.
-    #[serde(rename_all = "camelCase")]
-    Error {
-        #[serde(default = "default_version")]
-        v: u8,
-        code: String,
-        message: String,
-    },
+    }
 }
 
 impl CoreMessage {

@@ -14,6 +14,8 @@ pub const PROFILE_PRESENTATION_NAMESPACE: &str = "presentation";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ProfileRulesError {
+    #[error("profile limit exceeds the shared maximum")]
+    InvalidLimit,
     #[error("display name is too long")]
     DisplayNameTooLong,
     #[error("display name contains a control or bidi override character")]
@@ -30,6 +32,124 @@ pub enum ProfileRulesError {
     AvatarInvalid,
     #[error("handle is invalid")]
     HandleInvalid,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ProfileRules {
+    display_name_max_chars: usize,
+    bio_max_chars: usize,
+    bio_max_lines: usize,
+    avatar_max_bytes: usize,
+}
+
+impl<'de> Deserialize<'de> for ProfileRules {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        struct Raw {
+            display_name_max_chars: usize,
+            bio_max_chars: usize,
+            bio_max_lines: usize,
+            avatar_max_bytes: usize,
+        }
+
+        impl Default for Raw {
+            fn default() -> Self {
+                let defaults = ProfileRules::default();
+                Self {
+                    display_name_max_chars: defaults.display_name_max_chars,
+                    bio_max_chars: defaults.bio_max_chars,
+                    bio_max_lines: defaults.bio_max_lines,
+                    avatar_max_bytes: defaults.avatar_max_bytes,
+                }
+            }
+        }
+
+        let value = Raw::deserialize(deserializer)?;
+        Self::new(
+            value.display_name_max_chars,
+            value.bio_max_chars,
+            value.bio_max_lines,
+            value.avatar_max_bytes,
+        )
+        .map_err(de::Error::custom)
+    }
+}
+
+impl Default for ProfileRules {
+    fn default() -> Self {
+        Self {
+            display_name_max_chars: PROFILE_DISPLAY_NAME_MAX_CHARS,
+            bio_max_chars: PROFILE_BIO_MAX_CHARS,
+            bio_max_lines: PROFILE_BIO_MAX_LINES,
+            avatar_max_bytes: PROFILE_AVATAR_MAX_BYTES,
+        }
+    }
+}
+
+impl ProfileRules {
+    pub fn new(
+        display_name_max_chars: usize,
+        bio_max_chars: usize,
+        bio_max_lines: usize,
+        avatar_max_bytes: usize,
+    ) -> Result<Self, ProfileRulesError> {
+        if display_name_max_chars > PROFILE_DISPLAY_NAME_MAX_CHARS
+            || bio_max_chars > PROFILE_BIO_MAX_CHARS
+            || bio_max_lines > PROFILE_BIO_MAX_LINES
+            || avatar_max_bytes > PROFILE_AVATAR_MAX_BYTES
+        {
+            return Err(ProfileRulesError::InvalidLimit);
+        }
+        Ok(Self {
+            display_name_max_chars,
+            bio_max_chars,
+            bio_max_lines,
+            avatar_max_bytes,
+        })
+    }
+
+    pub fn intersect(&self, other: &Self) -> Self {
+        Self {
+            display_name_max_chars: self
+                .display_name_max_chars
+                .min(other.display_name_max_chars),
+            bio_max_chars: self.bio_max_chars.min(other.bio_max_chars),
+            bio_max_lines: self.bio_max_lines.min(other.bio_max_lines),
+            avatar_max_bytes: self.avatar_max_bytes.min(other.avatar_max_bytes),
+        }
+    }
+
+    pub fn validate_display_name(&self, value: &str) -> Result<String, ProfileRulesError> {
+        let value = validate_display_name(value)?;
+        if value.chars().count() > self.display_name_max_chars {
+            return Err(ProfileRulesError::DisplayNameTooLong);
+        }
+        Ok(value)
+    }
+
+    pub fn validate_bio(&self, value: &str) -> Result<String, ProfileRulesError> {
+        let value = validate_bio(value)?;
+        if value.chars().count() > self.bio_max_chars {
+            return Err(ProfileRulesError::BioTooLong);
+        }
+        if value.split('\n').count() > self.bio_max_lines {
+            return Err(ProfileRulesError::BioTooManyLines);
+        }
+        Ok(value)
+    }
+
+    pub fn validate_avatar(&self, value: &str) -> Result<(), ProfileRulesError> {
+        validate_avatar(value)?;
+        if value.len() > self.avatar_max_bytes {
+            return Err(ProfileRulesError::AvatarTooLarge);
+        }
+        Ok(())
+    }
+
+    pub fn validate_handle(&self, value: &str) -> Result<String, ProfileRulesError> {
+        validate_handle(value)
+    }
 }
 
 fn forbidden_text_character(ch: char) -> bool {
@@ -87,27 +207,49 @@ pub fn validate_avatar(value: &str) -> Result<(), ProfileRulesError> {
         return Err(ProfileRulesError::AvatarInvalid);
     }
     if let Some(rest) = value.strip_prefix("data:") {
-        let mut parts = rest.splitn(2, ',');
-        let metadata = parts.next().unwrap_or_default();
-        let payload = parts.next().ok_or(ProfileRulesError::AvatarInvalid)?;
-        if metadata.contains(';')
-            && metadata
-                .split(';')
-                .any(|part| part.eq_ignore_ascii_case("base64"))
-            && !payload.is_empty()
-        {
-            let decoded_len = payload
-                .as_bytes()
-                .iter()
-                .filter(|byte| !matches!(**byte, b' ' | b'\n' | b'\r' | b'\t'))
-                .count();
-            if decoded_len <= PROFILE_AVATAR_MAX_BYTES {
+        if let Some((metadata, payload)) = rest.split_once(',') {
+            if metadata
+                .rsplit_once(';')
+                .is_some_and(|(_, encoding)| encoding.eq_ignore_ascii_case("base64"))
+                && !metadata
+                    .chars()
+                    .any(|ch| ch.is_control() || ch.is_whitespace())
+                && valid_base64(payload)
+            {
                 return Ok(());
             }
-            return Err(ProfileRulesError::AvatarTooLarge);
         }
     }
     Err(ProfileRulesError::AvatarInvalid)
+}
+
+fn valid_base64(payload: &str) -> bool {
+    let bytes = payload.as_bytes();
+    if bytes.is_empty() || bytes.len() % 4 != 0 {
+        return false;
+    }
+    let padding = bytes.iter().rev().take_while(|byte| **byte == b'=').count();
+    if padding > 2 {
+        return false;
+    }
+    let data = &bytes[..bytes.len() - padding];
+    let decode = |byte: u8| match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    };
+    if !data.iter().all(|byte| decode(*byte).is_some()) {
+        return false;
+    }
+    match (padding, data.last().and_then(|byte| decode(*byte))) {
+        (0, _) => true,
+        (1, Some(last)) => last & 0b11 == 0,
+        (2, Some(last)) => last & 0b1111 == 0,
+        _ => false,
+    }
 }
 
 pub fn validate_handle(value: &str) -> Result<String, ProfileRulesError> {
@@ -141,7 +283,10 @@ impl Serialize for ProfileField {
             Self::Bio => serializer.serialize_str("bio"),
             Self::Accent => serializer.serialize_str("accent"),
             Self::Apps => serializer.serialize_str("apps"),
-            Self::Ext(namespace) => serializer.serialize_str(&format!("ext:{namespace}")),
+            Self::Ext(namespace) if !namespace.is_empty() => {
+                serializer.serialize_str(&format!("ext:{namespace}"))
+            }
+            Self::Ext(_) => Err(serde::ser::Error::custom("empty profile namespace")),
         }
     }
 }
@@ -308,9 +453,11 @@ pub fn evaluate_profile_disclosure(
     {
         return Err(ProfileDisclosureError::InvalidFacts);
     }
-    if policy.disclosure.iter().any(
-        |rule| matches!(&rule.audience, ProfileAudience::Group(id) if id.is_empty() || id == "*"),
-    ) {
+    if policy.disclosure.iter().any(|rule| {
+        matches!(&rule.audience, ProfileAudience::Group(id) if id.is_empty() || id == "*")
+            || rule.fields.iter().any(invalid_profile_field)
+    }) || allowed.iter().any(invalid_profile_field)
+    {
         return Err(ProfileDisclosureError::InvalidRule);
     }
     for (index, rule) in policy.disclosure.iter().enumerate() {
@@ -323,7 +470,11 @@ pub fn evaluate_profile_disclosure(
         if matches {
             let mut fields = Vec::new();
             for field in &rule.fields {
-                if allowed.contains(field) && !fields.contains(field) {
+                if allowed
+                    .iter()
+                    .any(|allowed| equivalent_field(field, allowed))
+                    && !fields.contains(field)
+                {
                     fields.push(field.clone());
                 }
             }
@@ -337,6 +488,20 @@ pub fn evaluate_profile_disclosure(
         fields: vec![],
         matched_rule_index: None,
     })
+}
+
+pub(super) fn invalid_profile_field(field: &ProfileField) -> bool {
+    matches!(field, ProfileField::Ext(namespace) if namespace.is_empty())
+}
+
+pub(super) fn equivalent_field(left: &ProfileField, right: &ProfileField) -> bool {
+    left == right
+        || matches!(
+            (left, right),
+            (ProfileField::Accent, ProfileField::Ext(namespace))
+                | (ProfileField::Ext(namespace), ProfileField::Accent)
+                if namespace == PROFILE_PRESENTATION_NAMESPACE
+        )
 }
 
 #[cfg(test)]
@@ -365,6 +530,31 @@ mod tests {
             let actual = match (policy, facts, allowed) {
                 (Ok(policy), Ok(facts), Ok(allowed)) => {
                     evaluate_profile_disclosure(policy.as_ref(), facts.as_ref(), allowed.as_deref())
+                        .map(|result| {
+                            serde_json::json!({
+                                "fields": result.fields,
+                                "matched_rule_index": result.matched_rule_index,
+                            })
+                        })
+                        .unwrap_or_else(|_| serde_json::json!({"error": true}))
+                }
+                _ => serde_json::json!({"error": true}),
+            };
+            assert_eq!(actual, case.expected, "{}", case.name);
+        }
+    }
+
+    #[test]
+    fn shared_profile_extension_disclosure_cases() {
+        let cases: Vec<Case> =
+            serde_json::from_str(include_str!("../../fixtures/profile/disclosure.json")).unwrap();
+        for case in cases {
+            let policy = serde_json::from_value::<ProfilePolicy>(case.policy);
+            let facts = serde_json::from_value::<ProfileAudienceFacts>(case.facts);
+            let allowed = serde_json::from_value::<Vec<ProfileField>>(case.allowed);
+            let actual = match (policy, facts, allowed) {
+                (Ok(policy), Ok(facts), Ok(allowed)) => {
+                    evaluate_profile_disclosure(Some(&policy), Some(&facts), Some(&allowed))
                         .map(|result| {
                             serde_json::json!({
                                 "fields": result.fields,
@@ -434,6 +624,33 @@ mod tests {
                     case.name
                 );
             }
+        }
+    }
+
+    #[derive(Deserialize)]
+    struct LimitCase {
+        name: String,
+        limits: [usize; 4],
+        kind: String,
+        value: String,
+        accepted: bool,
+    }
+
+    #[test]
+    fn shared_profile_limit_cases() {
+        let cases: Vec<LimitCase> =
+            serde_json::from_str(include_str!("../../fixtures/profile/limits.json")).unwrap();
+        for case in cases {
+            let [name, bio, lines, avatar] = case.limits;
+            let accepted = ProfileRules::new(name, bio, lines, avatar)
+                .and_then(|rules| match case.kind.as_str() {
+                    "display_name" => rules.validate_display_name(&case.value).map(|_| ()),
+                    "bio" => rules.validate_bio(&case.value).map(|_| ()),
+                    "avatar" => rules.validate_avatar(&case.value),
+                    kind => panic!("unknown profile limit fixture kind: {kind}"),
+                })
+                .is_ok();
+            assert_eq!(accepted, case.accepted, "{}", case.name);
         }
     }
 }

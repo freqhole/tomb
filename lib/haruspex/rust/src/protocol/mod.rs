@@ -14,15 +14,21 @@ pub mod gossip;
 pub(crate) mod kinds;
 pub mod messages;
 mod registry;
+pub mod relay;
 pub mod service;
 mod wire;
 
 #[cfg(feature = "iroh")]
 pub mod iroh_transport;
 
-pub use codec::{encode_message, read_message, read_raw_payload, write_message, CodecError};
+pub use codec::{
+    encode_gossip_digest, encode_message, encode_message_with_registry, read_message,
+    read_message_with_registry, read_raw_payload, write_gossip_digest, write_message,
+    write_message_with_registry, CodecError, GossipDigestSidecar,
+};
 pub use features::{
-    haruspex_features, negotiate, peer_relays, Agreed, Features, RELAY_FEATURE, RELAY_VERSION,
+    haruspex_features, negotiate, peer_relays, Agreed, Features, INBOX_FEATURE, INBOX_VERSION,
+    RELAY_FEATURE, RELAY_VERSION,
 };
 pub use gossip::{build_gossip_digest, merge_gossip_digest, GossipMergeResult};
 pub use messages::{
@@ -33,7 +39,20 @@ pub use messages::{
     FRIENDZ_ALPN, HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, MAX_V,
 };
 pub use registry::{get_kind, DecodeKind, EncodeKind, KindEntry, KINDS};
-pub use service::{dispatch, FriendzEvent, FriendzResponse, FriendzService, LocalProfile};
+pub use relay::{
+    dispatch_relay_payload, RelayDispatch, RelayKindEntry, INBOX_ITEM_KIND, INBOX_NAMESPACE,
+    RELAY_KINDS,
+};
+pub use service::{
+    dispatch, serve_registered_stream, DynamicRegisteredKind, FriendzEvent, FriendzResponse,
+    FriendzService, LocalProfile, RegisteredDispatchError, RegisteredHandler,
+    RegisteredHandlerError, RegisteredRoute, RegisteredRouter,
+};
+pub use wire::register_types as register_schema_types;
+pub use wire::{
+    decode_with_registry, encode_with_registry, is_request_with_registry, RegisteredKind,
+    RegisteredMessage,
+};
 
 #[cfg(feature = "iroh")]
 pub use iroh_transport::{FriendzProtocolHandler, FriendzTransportError};

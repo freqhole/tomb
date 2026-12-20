@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { checkKnockStatus, sendKnock } from "./requester.js";
+import { checkKnockStatus, requesterStatus, requesterStatusReply, sendKnock } from "./requester.js";
 import type {
   CreateKnockInput,
   KnockRecord,
   KnockScope,
+  KnockStatus,
   KnockStatusReply,
   KnockStore,
   KnockTransport,
@@ -14,6 +15,9 @@ import type {
 const lifecycle = JSON.parse(
   readFileSync(new URL("../../../rust/fixtures/knock/k1-lifecycle.json", import.meta.url), "utf8"),
 ) as { events: Array<{ name: string; knock_id: string; result: string }> };
+const requesterStatuses = JSON.parse(
+  readFileSync(new URL("../../../rust/fixtures/knock/requester-status.json", import.meta.url), "utf8"),
+) as Array<{ stored: KnockStatus; requester: KnockStatusReply["status"] }>;
 
 function fixtureEvent(name: string) {
   const event = lifecycle.events.find((item) => item.name === name);
@@ -330,9 +334,11 @@ describe("checkKnockStatus", () => {
       knockId: event.knock_id,
       scope: browseScope,
     });
+
     transport.checkKnockStatus = vi.fn().mockResolvedValue({
       knockId: event.knock_id,
-      status: "denied",
+      status: "declined",
+      grantedRole: "admin",
     });
 
     const updated = await checkKnockStatus(store, transport, event.knock_id);
@@ -344,6 +350,20 @@ describe("checkKnockStatus", () => {
       NODE_ID,
       expect.objectContaining({ knockId: event.knock_id }),
     );
+  });
+
+  it("accepts a legacy denied protocol status without copying private fields", async () => {
+    const store = makeStore();
+    const transport = makeTransport();
+    await sendKnock(store, transport, NODE_ID, { knockId: "legacy", scope: browseScope });
+    transport.checkKnockStatus = vi.fn().mockResolvedValue({
+      knockId: "legacy", status: "denied", grantedRole: "admin", reason: "private",
+    });
+
+    const record = await checkKnockStatus(store, transport, "legacy");
+    expect(record.status).toBe("denied");
+    expect(record.decisions[0]).not.toHaveProperty("grantedRole");
+    expect(record.decisions[0]).not.toHaveProperty("reason");
   });
 
   it("does not record a pending status reply", async () => {
@@ -362,5 +382,101 @@ describe("checkKnockStatus", () => {
 
   it("throws for an unknown knock id", async () => {
     await expect(checkKnockStatus(makeStore(), makeTransport(), "nope")).rejects.toThrow();
+  });
+
+  it("uses the shared requester-visible status projection", () => {
+    for (const { stored, requester } of requesterStatuses) {
+      expect(requesterStatus(stored)).toBe(requester);
+    }
+    expect(() => requesterStatus("future" as KnockStatus)).toThrow(TypeError);
+  });
+
+  it("omits local actor, decision details and metadata from a decline reply", async () => {
+    const store = makeStore();
+    const record = await store.createKnock({
+      id: "private", nodeId: NODE_ID, direction: "inbound", scope: browseScope,
+      metadata: { reason: "private" },
+    });
+    const denied = await store.denyDecision(record.id, {
+      byNodeId: "admin", outcome: "denied", at: 1,
+    });
+    expect(requesterStatusReply(denied)).toEqual({ knockId: "private", status: "declined" });
+  });
+
+  it("retries transport failures with backoff and the same request id", async () => {
+    const store = makeStore();
+    const transport = makeTransport();
+    await sendKnock(store, transport, NODE_ID, { knockId: "retry", scope: browseScope });
+    const check = vi.fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ knockId: "retry", status: "pending" });
+    transport.checkKnockStatus = check;
+    const sleep = vi.fn().mockResolvedValue(undefined);
+    const record = await checkKnockStatus(store, transport, "retry", {
+      retries: 1, backoffMs: 42, sleep,
+    });
+    expect(record.status).toBe("pending");
+    expect(check).toHaveBeenCalledTimes(2);
+    expect(check.mock.calls[0][1].knockId).toBe("retry");
+    expect(check.mock.calls[1][1].knockId).toBe("retry");
+    expect(sleep).toHaveBeenCalledWith(42);
+  });
+
+  it("does not retry a status reply when persistence fails", async () => {
+    const store = makeStore();
+    const transport = makeTransport();
+    await sendKnock(store, transport, NODE_ID, { knockId: "uncertain", scope: browseScope });
+    const failure = new Error("status write failed");
+    const check = vi.fn().mockResolvedValue({ knockId: "uncertain", status: "accepted" });
+    transport.checkKnockStatus = check;
+    vi.spyOn(store, "recordDecision").mockRejectedValue(failure);
+    const sleep = vi.fn();
+
+    await expect(checkKnockStatus(store, transport, "uncertain", { retries: 2, sleep }))
+      .rejects.toBe(failure);
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it("rejects unknown status replies without retrying", async () => {
+    const store = makeStore();
+    const transport = makeTransport();
+    await sendKnock(store, transport, NODE_ID, { knockId: "unknown", scope: browseScope });
+    const check = vi.fn().mockResolvedValue({ knockId: "unknown", status: "future" });
+    transport.checkKnockStatus = check;
+
+    await expect(checkKnockStatus(store, transport, "unknown", { retries: 2 }))
+      .rejects.toThrow("invalid requester knock status");
+    expect(check).toHaveBeenCalledTimes(1);
+    expect((await store.getKnock("unknown"))?.status).toBe("pending");
+  });
+
+  it.each(["owner", "ADMIN", "", " member "])(
+    "rejects an unknown granted role %j without recording a decision",
+    async (role) => {
+      const store = makeStore();
+      const transport = makeTransport();
+      await sendKnock(store, transport, NODE_ID, { knockId: "bad-role", scope: browseScope });
+      transport.checkKnockStatus = vi.fn().mockResolvedValue({
+        knockId: "bad-role", status: "accepted", grantedRole: role,
+      });
+
+      await expect(checkKnockStatus(store, transport, "bad-role"))
+        .rejects.toThrow("invalid granted knock role");
+      expect((await store.getKnock("bad-role"))?.decisions).toEqual([]);
+    },
+  );
+
+  it("normalizes a null granted role to an absent value", async () => {
+    const store = makeStore();
+    const transport = makeTransport();
+    await sendKnock(store, transport, NODE_ID, { knockId: "null-role", scope: browseScope });
+    transport.checkKnockStatus = vi.fn().mockResolvedValue({
+      knockId: "null-role", status: "accepted", grantedRole: null,
+    });
+
+    const record = await checkKnockStatus(store, transport, "null-role");
+    expect(record.status).toBe("accepted");
+    expect(record.decisions[0]).not.toHaveProperty("grantedRole");
   });
 });

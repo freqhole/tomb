@@ -1,0 +1,6 @@
+[
+  {"name":"accent accepted by presentation bound","policy":{"disclosure":[{"audience":"friend","fields":["accent"]}]},"facts":{"audiences":["friend"],"groups":[]},"allowed":["ext:presentation"],"expected":{"fields":["accent"],"matched_rule_index":0}},
+  {"name":"presentation accepted by accent bound","policy":{"disclosure":[{"audience":"friend","fields":["ext:presentation"]}]},"facts":{"audiences":["friend"],"groups":[]},"allowed":["accent"],"expected":{"fields":["ext:presentation"],"matched_rule_index":0}},
+  {"name":"other extension requires exact bound","policy":{"disclosure":[{"audience":"friend","fields":["ext:music","ext:photos"]}]},"facts":{"audiences":["friend"],"groups":[]},"allowed":["ext:music"],"expected":{"fields":["ext:music"],"matched_rule_index":0}},
+  {"name":"empty extension namespace fails closed","policy":{"disclosure":[{"audience":"friend","fields":["ext:"]}]},"facts":{"audiences":["friend"],"groups":[]},"allowed":["accent"],"expected":{"error":true}}
+]

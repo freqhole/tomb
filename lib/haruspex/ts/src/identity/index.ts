@@ -20,3 +20,4 @@ export type { PeerTrustSummary, StoredPeerNode, StoredPeerUser } from "./peer-tr
 export { createIdbPeerTrustStore, createPeerTrustSchema } from "./peer-trust-store.js";
 
 export * from "./foundation/index.js";
+export { UnavailableStrongAuthorizer } from "./strong-authorizer.js";

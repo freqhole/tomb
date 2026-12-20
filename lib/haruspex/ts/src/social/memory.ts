@@ -82,6 +82,11 @@ function replaceRecord(
     case "relayed_request": return { ...snapshot, relayedRequests: upsert(snapshot.relayedRequests, parsed.record) };
     case "relayed_outcome": return { ...snapshot, relayedOutcomes: upsert(snapshot.relayedOutcomes, parsed.record) };
     case "relay_queue_item": return { ...snapshot, relayItems: upsert(snapshot.relayItems, parsed.record) };
+    case "app_grant": return {
+      ...snapshot,
+      appGrants: upsert(snapshot.appGrants ?? [], parsed.record),
+    };
+    case "unknown": return snapshot;
   }
 }
 
@@ -127,7 +132,12 @@ function applyOperation(
     case "relayed_request": return { ...snapshot, relayedRequests: tombstone(snapshot.relayedRequests, operation) };
     case "relayed_outcome": return { ...snapshot, relayedOutcomes: tombstone(snapshot.relayedOutcomes, operation) };
     case "relay_queue_item": return { ...snapshot, relayItems: tombstone(snapshot.relayItems, operation) };
+    case "app_grant": return {
+      ...snapshot,
+      appGrants: tombstone(snapshot.appGrants ?? [], operation),
+    };
     case "social_policy": return { ...snapshot, policy: tombstone([snapshot.policy], operation)[0] };
+    case "unknown": throw new SocialStoreError("corrupt_record", `unsupported record kind: ${kind}`);
     default: throw new SocialStoreError("corrupt_record", `unsupported record kind: ${kind}`);
   }
 }
@@ -207,6 +217,7 @@ function filteredSnapshot(
         includesPeer(item.sender) || includesPeer(item.target)
       )
       : [],
+    appGrants: includes("app_grant") ? (snapshot.appGrants ?? []) : [],
     groupMemberships: memberships,
   });
 }

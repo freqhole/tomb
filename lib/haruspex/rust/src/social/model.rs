@@ -1,6 +1,7 @@
 //! versioned social record bodies and shared peer presentation references.
 
 mod bodies;
+mod legacy;
 
 pub use bodies::{
     OutboundRequest, OutboundRequestBody, PendingRequest, PendingRequestBody, RelayedOutcome,
@@ -8,7 +9,6 @@ pub use bodies::{
 };
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 use zod_gen::{zod_object, zod_string, ZodSchema};
 
 use crate::{
@@ -122,12 +122,16 @@ pub enum Avatar {
 }
 
 impl Avatar {
-    pub(crate) fn validate(&self) -> Result<(), String> {
-        let value = match self {
+    fn profile_value(&self) -> String {
+        match self {
             Self::Blake3(hash) => format!("blake3:{hash}"),
             Self::DataUrl(value) => value.clone(),
-        };
-        super::profile::validate_avatar(&value).map_err(|_| "invalid avatar".to_owned())
+        }
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        super::profile::validate_avatar(&self.profile_value())
+            .map_err(|_| "invalid avatar".to_owned())
     }
 }
 
@@ -151,11 +155,41 @@ pub struct ProfileCard {
 }
 
 impl ProfileCard {
+    /// normalizes profile fields using caller-selected rules, without validating extensions.
+    pub fn normalize_with_profile_rules(
+        &self,
+        rules: &super::profile::ProfileRules,
+    ) -> Result<Self, super::profile::ProfileRulesError> {
+        let mut normalized = self.clone();
+        normalized.display_name = self
+            .display_name
+            .as_deref()
+            .map(|value| rules.validate_display_name(value))
+            .transpose()?;
+        normalized.bio = self
+            .bio
+            .as_deref()
+            .map(|value| rules.validate_bio(value))
+            .transpose()?;
+        if let Some(avatar) = &self.avatar {
+            rules.validate_avatar(&avatar.profile_value())?;
+        }
+        Ok(normalized)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         self.validate_with_limits(RecordLimits::default())
     }
 
     pub(crate) fn validate_with_limits(&self, limits: RecordLimits) -> Result<(), String> {
+        self.validate_with_policy(limits, &ExtRegistry::standard())
+    }
+
+    pub(crate) fn validate_with_policy(
+        &self,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<(), String> {
         if let Some(name) = &self.display_name {
             super::profile::validate_display_name(name)
                 .map_err(|_| "invalid profile display name".to_owned())?;
@@ -169,7 +203,7 @@ impl ProfileCard {
         if !self.ext.is_valid_with_limits(limits) {
             return Err("profile extension data exceeds record limits".into());
         }
-        ExtRegistry::standard()
+        registry
             .validate("social.profile_card", &self.ext, limits)
             .map_err(|error| format!("invalid profile extension: {error:?}"))
     }
@@ -206,11 +240,19 @@ impl PartyRef {
     }
 
     pub(crate) fn validate_with_limits(&self, limits: RecordLimits) -> Result<(), String> {
+        self.validate_with_policy(limits, &ExtRegistry::standard())
+    }
+
+    pub(crate) fn validate_with_policy(
+        &self,
+        limits: RecordLimits,
+        registry: &ExtRegistry,
+    ) -> Result<(), String> {
         self.key
             .canonical_text()
             .map_err(|_| "invalid party peer key".to_owned())?;
         if let Some(card) = &self.card {
-            card.validate_with_limits(limits)?;
+            card.validate_with_policy(limits, registry)?;
         }
         Ok(())
     }
@@ -239,69 +281,67 @@ impl ZodSchema for PartyRef {
     }
 }
 
-pub(crate) fn normalize_legacy_party(value: &mut Value, party: &str, prefix: &str) {
-    let Some(fields) = value.as_object_mut() else {
-        return;
-    };
-    if fields.contains_key(party) {
-        for suffix in [
-            "node_id",
-            "username",
-            "bio",
-            "avatar_data_url",
-            "accent_color",
-        ] {
-            fields.remove(&format!("{prefix}_{suffix}"));
-        }
-        return;
-    }
-    let key_name = format!("{prefix}_node_id");
-    let Some(key) = fields.remove(&key_name) else {
-        return;
-    };
-    let mut card = Map::new();
-    let display_name = format!("{prefix}_username");
-    if let Some(name) = fields
-        .remove(&display_name)
-        .and_then(|value| value.as_str().map(str::to_owned))
-    {
-        if !name.is_empty() {
-            card.insert("display_name".into(), Value::String(name));
-        }
-    }
-    let bio = format!("{prefix}_bio");
-    if let Some(bio) = fields.remove(&bio) {
-        card.insert("bio".into(), bio);
-    }
-    let avatar = format!("{prefix}_avatar_data_url");
-    if let Some(avatar) = fields
-        .remove(&avatar)
-        .and_then(|value| value.as_str().map(str::to_owned))
-    {
-        if !avatar.is_empty() {
-            let (kind, value) = avatar
-                .strip_prefix("blake3:")
-                .map(|hash| ("blake3", hash))
-                .unwrap_or(("data_url", avatar.as_str()));
-            card.insert(
-                "avatar".into(),
-                serde_json::json!({"kind": kind, "value": value}),
-            );
-        }
-    }
-    let accent = format!("{prefix}_accent_color");
-    let has_accent = fields.contains_key(&accent);
-    let accent_value = fields.remove(&accent).unwrap_or(Value::Null);
-    if has_accent {
-        card.insert(
-            "ext".into(),
-            serde_json::json!({"presentation": {"v": 1, "accent": accent_value}}),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::social::{ProfileRules, ProfileRulesError};
+
+    #[test]
+    fn profile_card_normalizes_with_effective_rules_without_mutating_extensions() {
+        let mut ext = Ext::new();
+        ext.set("future", serde_json::json!({"v": 2, "kept": true}));
+        let card = ProfileCard {
+            display_name: Some("  Alice  ".into()),
+            bio: Some("  hi\nx  ".into()),
+            avatar: Some(Avatar::DataUrl("data:image/png;base64,AA==".into())),
+            ext,
+        };
+        let rules = ProfileRules::new(5, 6, 2, 100).unwrap();
+        let normalized = card.normalize_with_profile_rules(&rules).unwrap();
+        assert_eq!(normalized.display_name.as_deref(), Some("Alice"));
+        assert_eq!(normalized.bio.as_deref(), Some("hi\nx"));
+        assert_eq!(normalized.avatar, card.avatar);
+        assert_eq!(normalized.ext, card.ext);
+        assert_eq!(card.display_name.as_deref(), Some("  Alice  "));
+        assert_eq!(card.bio.as_deref(), Some("  hi\nx  "));
+
+        let policy = ProfileRules::new(3, 6, 2, 100).unwrap();
+        assert_eq!(
+            card.normalize_with_profile_rules(&rules.intersect(&policy)),
+            Err(ProfileRulesError::DisplayNameTooLong)
         );
+        let mut invalid = card.clone();
+        invalid.bio = Some("a\nb\nc".into());
+        assert_eq!(
+            invalid.normalize_with_profile_rules(&rules),
+            Err(ProfileRulesError::BioTooManyLines)
+        );
+        let avatar_limit = ProfileRules::new(5, 6, 2, 5).unwrap();
+        assert_eq!(
+            card.normalize_with_profile_rules(&avatar_limit),
+            Err(ProfileRulesError::AvatarTooLarge)
+        );
+        let mut hashed = card.clone();
+        hashed.avatar = Some(Avatar::Blake3("a".repeat(64)));
+        assert!(hashed
+            .normalize_with_profile_rules(&ProfileRules::new(5, 6, 2, 71).unwrap())
+            .is_ok());
+        assert_eq!(
+            hashed.normalize_with_profile_rules(&ProfileRules::new(5, 6, 2, 70).unwrap()),
+            Err(ProfileRulesError::AvatarTooLarge)
+        );
+        let empty = ProfileCard {
+            display_name: None,
+            bio: None,
+            avatar: None,
+            ext: Ext::new(),
+        };
+        assert_eq!(
+            empty
+                .normalize_with_profile_rules(&ProfileRules::new(0, 0, 0, 0).unwrap())
+                .unwrap(),
+            empty
+        );
+        assert_eq!(card.ext.get_raw("future"), normalized.ext.get_raw("future"));
     }
-    let party_ref = if card.is_empty() {
-        serde_json::json!({"key": key})
-    } else {
-        serde_json::json!({"key": key, "card": card})
-    };
-    fields.insert(party.to_owned(), party_ref);
 }

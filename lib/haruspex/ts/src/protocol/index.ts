@@ -50,18 +50,32 @@ export type {
 export type { AppExtensionMessage, AppExtensionRegistry } from "./extensions.js";
 export { createAppExtensionRegistry, isAppExtensionType } from "./extensions.js";
 
-export type { DecodeOutcome, FriendzMessage } from "./codec.js";
+export type { DecodeOutcome, FriendzMessage, RegisteredFriendzMessage, RegistryDecodeOutcome } from "./codec.js";
 export {
+  decodeWithRegistry,
   decodeFriendzMessage,
   decodeFriendzMessageTolerant,
   decodeMessage,
   decodeMessageTolerant,
+  decodeMessageWithRegistry,
   encodeFriendzMessageToJson,
+  encodeWithRegistry,
   encodeMessage,
+  encodeMessageWithRegistry,
   frameMessage,
+  frameMessageWithRegistry,
   friendzMessageType,
   FrameReader,
 } from "./codec.js";
+export { isRequestWithRegistry } from "./registry.js";
+export { decodeMessageWithGossip, encodeRawGossipDigest } from "./gossip.js";
+export {
+  dispatchRelayPayload,
+  INBOX_ITEM_KIND,
+  INBOX_NAMESPACE,
+  RELAY_KINDS,
+} from "./relay.js";
+export type { RelayDispatch, RelayKindEntry } from "./relay.js";
 
 export { MAX_V } from "./versions.js";
 export type { CoreMessageType } from "./versions.js";
@@ -75,6 +89,8 @@ export {
 export type { UnsupportedMessage, UnsupportedReason } from "./tolerant.js";
 export {
   HARUSPEX_FEATURES,
+  INBOX_FEATURE,
+  INBOX_VERSION,
   negotiate,
   NO_FEATURES,
   peerRelays,
@@ -86,6 +102,7 @@ export type {
   BiStreamLike,
   DroppedEntriesEvent,
   FriendzClient,
+  FriendzClientWithRawGossip,
   FriendzClientOptions,
   MiddenNodeLike,
   UnsupportedCount,

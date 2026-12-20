@@ -2,7 +2,9 @@ import {
   WireKnockStatusSchema,
   WireRoleSchema,
   isRequestType,
+  type KindEntry,
 } from "./messages.js";
+import { isRequestWithRegistry } from "./registry.js";
 import type { CoreMessageType } from "./versions.js";
 
 export { isRequestType };
@@ -37,10 +39,11 @@ export class UnsupportedMessageError extends Error {
   }
 }
 
-export function buildUnsupportedReply(
+export function buildUnsupportedReply<M extends { type: string } = never>(
   unsupported: UnsupportedMessage,
+  additional: readonly KindEntry<M>[] = [],
 ): { type: "error"; v: 1; code: "unsupported"; message: string } | null {
-  if (!isRequestType(unsupported.messageType)) return null;
+  if (!isRequestWithRegistry(unsupported.messageType, additional)) return null;
   return {
     type: "error",
     v: 1,

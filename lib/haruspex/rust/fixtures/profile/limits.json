@@ -1,0 +1,11 @@
+[
+  {"name":"lower display limit accepts bound","limits":[2,500,8,524288],"kind":"display_name","value":"  ab  ","accepted":true},
+  {"name":"lower display limit rejects excess","limits":[2,500,8,524288],"kind":"display_name","value":"abc","accepted":false},
+  {"name":"lower bio length rejects excess","limits":[64,3,8,524288],"kind":"bio","value":"abcd","accepted":false},
+  {"name":"lower bio line limit rejects excess","limits":[64,500,1,524288],"kind":"bio","value":"a\nb","accepted":false},
+  {"name":"lower avatar limit rejects valid data url","limits":[64,500,8,5],"kind":"avatar","value":"data:;base64,AA==","accepted":false},
+  {"name":"policy cannot raise display maximum","limits":[65,500,8,524288],"kind":"display_name","value":"a","accepted":false},
+  {"name":"policy cannot raise bio maximum","limits":[64,501,8,524288],"kind":"bio","value":"a","accepted":false},
+  {"name":"policy cannot raise line maximum","limits":[64,500,9,524288],"kind":"bio","value":"a","accepted":false},
+  {"name":"policy cannot raise avatar maximum","limits":[64,500,8,524289],"kind":"avatar","value":"data:;base64,AA==","accepted":false}
+]

@@ -7,6 +7,8 @@ pub type Features = BTreeMap<String, u32>;
 
 pub const RELAY_FEATURE: &str = "relay";
 pub const RELAY_VERSION: u32 = 1;
+pub const INBOX_FEATURE: &str = "inbox";
+pub const INBOX_VERSION: u32 = 1;
 
 pub fn haruspex_features() -> Features {
     Features::from([(RELAY_FEATURE.to_string(), RELAY_VERSION)])

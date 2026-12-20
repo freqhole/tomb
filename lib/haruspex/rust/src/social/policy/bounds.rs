@@ -91,10 +91,17 @@ pub(super) fn intersect_bounds(left: &PolicyBounds, right: &PolicyBounds) -> Pol
             &left.allowed_accept_conditions,
             &right.allowed_accept_conditions,
         ),
-        allowed_profile_fields: intersect_values(
-            &left.allowed_profile_fields,
-            &right.allowed_profile_fields,
-        ),
+        allowed_profile_fields: left
+            .allowed_profile_fields
+            .iter()
+            .filter(|field| {
+                right
+                    .allowed_profile_fields
+                    .iter()
+                    .any(|candidate| super::super::profile::equivalent_field(field, candidate))
+            })
+            .cloned()
+            .collect(),
         relay_scope: RelayScopeBounds {
             friends: left.relay_scope.friends && right.relay_scope.friends,
             groups: scopes_groups,

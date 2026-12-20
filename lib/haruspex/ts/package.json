@@ -77,6 +77,18 @@
             "types": "./dist/social/index.d.ts",
             "import": "./dist/social/index.js"
         },
+        "./inbox": {
+            "types": "./dist/inbox/index.d.ts",
+            "import": "./dist/inbox/index.js"
+        },
+        "./panel": {
+            "types": "./dist/panel/index.d.ts",
+            "import": "./dist/panel/index.js"
+        },
+        "./solid/panel": {
+            "types": "./dist/solid/panel/index.d.ts",
+            "import": "./dist/solid/panel/index.js"
+        },
         "./solid/views": {
             "types": "./dist/solid/views.d.ts",
             "import": "./dist/solid/views.js"

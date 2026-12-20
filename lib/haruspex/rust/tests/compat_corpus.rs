@@ -5,12 +5,130 @@ use haruspex::{
     protocol::{drop_unsupported_digest_entries, FriendzMessage, UnsupportedReason},
 };
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+fn normalize_empty_arrays(value: Value) -> Value {
+    let Value::Object(mut object) = value else {
+        return value;
+    };
+    let fields: &[&str] = match object.get("type").and_then(Value::as_str) {
+        Some("blob-seek") => &["needed"],
+        Some("blob-offer") => &["available"],
+        Some("knock-outcome") => &["grantedResourceIds"],
+        Some("gossip-digest") => &[
+            "pendingKnocks",
+            "profiles",
+            "pendingFriendRequests",
+            "friendRequestOutcomes",
+        ],
+        _ => &[],
+    };
+    for field in fields {
+        if object
+            .get(*field)
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+        {
+            object.remove(*field);
+        }
+    }
+    Value::Object(object)
+}
+
+fn replay_snapshot(case: &Value) {
+    let name = case["name"].as_str().expect("snapshot name");
+    let source = case["source"].as_str().expect("snapshot source");
+    let (tag, rest) = source.split_once('@').expect("snapshot source tag");
+    let (commit, path) = rest.split_once(':').expect("snapshot source commit");
+    assert!(
+        !tag.is_empty()
+            && tag
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            && commit.len() == 40
+            && commit
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
+        "{name}: invalid snapshot source"
+    );
+    let filename = path
+        .strip_prefix("lib/haruspex/rust/fixtures/protocol/")
+        .expect("snapshot fixture path");
+    assert!(!filename.contains('/') && filename.ends_with(".json"));
+    let encoded = case["sourceBytesBase64"].as_str().expect("snapshot bytes");
+    let bytes = data_encoding::BASE64.decode(encoded.as_bytes()).unwrap();
+    assert_eq!(data_encoding::BASE64.encode(&bytes), encoded, "{name}");
+    let hash = hex::encode(Sha256::digest(&bytes));
+    assert_eq!(
+        hash,
+        case["sourceSha256"].as_str().expect("snapshot hash"),
+        "{name}: source hash"
+    );
+    let input: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(input, case["input"], "{name}: source input");
+    let message: FriendzMessage = serde_json::from_value(input.clone()).unwrap();
+    assert!(
+        matches!(
+            &message,
+            FriendzMessage::Core(_) | FriendzMessage::AppExtension { .. }
+        ),
+        "{name}: snapshot is unsupported"
+    );
+    let output = serde_json::to_value(message).unwrap();
+    assert_eq!(
+        normalize_empty_arrays(output.clone()),
+        normalize_empty_arrays(input),
+        "{name}: snapshot rewrite"
+    );
+    let replay: FriendzMessage = serde_json::from_value(output.clone()).unwrap();
+    assert_eq!(serde_json::to_value(replay).unwrap(), output, "{name}");
+}
+
+#[test]
+fn snapshot_replay_checks_hash_and_preserves_wire_fields() {
+    let bytes = br#"{"type":"profile-request","v":1}"#;
+    let mut snapshot = serde_json::json!({
+        "name": "test",
+        "source": format!("v1@{}:lib/haruspex/rust/fixtures/protocol/example.json", "a".repeat(40)),
+        "sourceSha256": hex::encode(Sha256::digest(bytes)),
+        "sourceBytesBase64": data_encoding::BASE64.encode(bytes),
+        "input": serde_json::from_slice::<Value>(bytes).unwrap(),
+    });
+    replay_snapshot(&snapshot);
+    snapshot["sourceSha256"] = Value::String("0".repeat(64));
+    assert!(std::panic::catch_unwind(|| replay_snapshot(&snapshot)).is_err());
+    let lossy = br#"{"type":"profile-request","v":1,"lost":true}"#;
+    snapshot["sourceSha256"] = Value::String(hex::encode(Sha256::digest(lossy)));
+    snapshot["sourceBytesBase64"] = Value::String(data_encoding::BASE64.encode(lossy));
+    snapshot["input"] = serde_json::from_slice(lossy).unwrap();
+    assert!(std::panic::catch_unwind(|| replay_snapshot(&snapshot)).is_err());
+    let empty_loss = br#"{"type":"profile-request","v":1,"lost":[]}"#;
+    snapshot["sourceSha256"] = Value::String(hex::encode(Sha256::digest(empty_loss)));
+    snapshot["sourceBytesBase64"] = Value::String(data_encoding::BASE64.encode(empty_loss));
+    snapshot["input"] = serde_json::from_slice(empty_loss).unwrap();
+    assert!(std::panic::catch_unwind(|| replay_snapshot(&snapshot)).is_err());
+    assert_ne!(
+        normalize_empty_arrays(serde_json::json!({"type":"heartbeat","appPayload":{"future":[]}})),
+        normalize_empty_arrays(serde_json::json!({"type":"heartbeat","appPayload":{}}))
+    );
+}
 
 #[test]
 fn replay_compat_corpus() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/compat");
-    for group in ["current-snapshot", "future", "release-v0.3.32"] {
-        let mut files: Vec<_> = fs::read_dir(root.join(group))
+    let mut releases: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("release-"))
+        .collect();
+    releases.sort();
+    assert!(releases.iter().any(|name| name == "release-v0.3.32"));
+    let mut groups = vec!["current-snapshot".to_owned(), "future".to_owned()];
+    groups.extend(releases);
+    for group in groups {
+        let mut files: Vec<_> = fs::read_dir(root.join(&group))
             .unwrap()
             .map(|entry| entry.unwrap().path())
             .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
@@ -24,6 +142,7 @@ fn replay_compat_corpus() {
                 let name = case["name"].as_str().expect("case name");
                 let input = case["input"].clone();
                 match case["category"].as_str().expect("case category") {
+                    "wire-snapshot" => replay_snapshot(&case),
                     "wire" => {
                         let expected = &case["expect"];
                         if expected["sameWire"] == true {

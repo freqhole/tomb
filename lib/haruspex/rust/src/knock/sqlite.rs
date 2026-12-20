@@ -8,225 +8,22 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};
+use super::journal::{
+    ensure_inbound_decision_ready_on, record_inbound_decision_on,
+    record_outbound_decision_on,
+};
+use super::queries::{
+    create_knock_with_id_on, find_by_node_on, get_knock, get_knock_on, latest_denial_on, list_all_on,
+    list_pending_on,
+};
 use crate::error::StoreError;
+
+pub use super::journal::PendingDecisionState;
 
 const DEFAULT_KNOCK_RETRY_AFTER_SECONDS: i64 = 86_400;
 
 pub struct SqliteKnockStore {
     pub(super) pool: SqlitePool,
-}
-
-/// a snapshot of a live inbound pending knock's decision journal.
-#[derive(Debug, Clone, PartialEq)]
-pub enum PendingDecisionState {
-    Ready,
-    NotStarted {
-        claim_id: Uuid,
-        claim: KnockDecision,
-    },
-    MayHaveStarted {
-        claim_id: Uuid,
-        claim: KnockDecision,
-    },
-    /// no journal exists; absence is not evidence that an effect did not run.
-    Quarantined,
-}
-
-pub(super) async fn ensure_inbound_decision_ready_on(
-    connection: &mut sqlx::SqliteConnection,
-    knock_id: Uuid,
-) -> Result<(), StoreError> {
-    let id = knock_id.to_string();
-    let row: Option<(String, String, Option<i64>, Option<String>)> = sqlx::query_as(
-        "SELECT direction, status, processed_at, processed_by FROM knockz WHERE id = ?1 AND deleted_at IS NULL",
-    )
-            .bind(&id)
-            .fetch_optional(&mut *connection)
-            .await?;
-    let Some((direction, status, processed_at, processed_by)) = row else {
-        return Err(StoreError::NotFound);
-    };
-    if direction != KnockDirection::Inbound.as_str()
-        || status != KnockStatus::Pending.as_str()
-        || processed_at.is_some()
-        || processed_by.is_some()
-    {
-        return Err(StoreError::KnockDecisionUnavailable);
-    }
-
-    let state: Option<String> =
-        sqlx::query_scalar("SELECT state FROM knock_decision_journalz WHERE knock_id = ?1")
-            .bind(&id)
-            .fetch_optional(&mut *connection)
-            .await?;
-    if state.as_deref() != Some("ready") {
-        return Err(StoreError::KnockDecisionUnavailable);
-    }
-    Ok(())
-}
-
-/// append a decision to a knock's audit log and resolve its status, on an
-/// existing connection or transaction.
-async fn record_inbound_decision_on(
-    connection: &mut sqlx::SqliteConnection,
-    knock_id: Uuid,
-    decision: &KnockDecision,
-) -> Result<(), StoreError> {
-    let id_str = knock_id.to_string();
-    let existing: Option<(String, String, String, Option<i64>, Option<String>)> = sqlx::query_as(
-        r#"SELECT decisions_json, status, direction, processed_at, processed_by
-           FROM knockz WHERE id = ?1 AND deleted_at IS NULL"#,
-    )
-    .bind(&id_str)
-    .fetch_optional(&mut *connection)
-    .await?;
-    let existing = existing.ok_or(StoreError::NotFound)?;
-    let (existing, status, direction, processed_at, processed_by) = existing;
-    if direction != KnockDirection::Inbound.as_str() {
-        return Err(StoreError::Conflict(
-            "inbound decision helper cannot record outbound replies".to_string(),
-        ));
-    }
-    if status != KnockStatus::Pending.as_str() {
-        return Err(StoreError::Conflict(
-            "knock already processed or claimed".to_string(),
-        ));
-    }
-    ensure_inbound_decision_ready_on(connection, knock_id).await?;
-    if decision.outcome == KnockStatus::Denied && decision.granted_role.is_some() {
-        return Err(StoreError::Conflict(
-            "denied decisions cannot grant a role".to_string(),
-        ));
-    }
-    if processed_at.is_some() || processed_by.is_some() {
-        return Err(StoreError::Conflict(
-            "knock already processed or claimed".to_string(),
-        ));
-    }
-    if decision.outcome == KnockStatus::Pending {
-        return Err(StoreError::Conflict(
-            "decisions must be accepted or denied".to_string(),
-        ));
-    }
-
-    let mut decisions: Vec<KnockDecision> = serde_json::from_str(&existing)?;
-    decisions.push(decision.clone());
-    let decisions_json = serde_json::to_string(&decisions)?;
-    let result = sqlx::query(
-        r#"
-        UPDATE knockz
-        SET status = ?1, processed_at = ?2, processed_by = ?3, decisions_json = ?4
-        WHERE id = ?5 AND status = 'pending'
-          AND processed_at IS NULL AND processed_by IS NULL AND deleted_at IS NULL
-        "#,
-    )
-    .bind(decision.outcome.as_str())
-    .bind(decision.at)
-    .bind(&decision.by_node_id)
-    .bind(&decisions_json)
-    .bind(&id_str)
-    .execute(&mut *connection)
-    .await?;
-    if result.rows_affected() == 0 {
-        return Err(StoreError::Conflict(
-            "knock already processed or claimed".to_string(),
-        ));
-    }
-    let journal = sqlx::query(
-        "UPDATE knock_decision_journalz SET state = 'finalized' WHERE knock_id = ?1 AND state = 'ready'",
-    )
-    .bind(&id_str)
-    .execute(&mut *connection)
-    .await?;
-    if journal.rows_affected() != 1 {
-        return Err(StoreError::KnockDecisionUnavailable);
-    }
-    Ok(())
-}
-
-pub(super) async fn record_decision_on(
-    connection: &mut sqlx::SqliteConnection,
-    knock_id: Uuid,
-    decision: &KnockDecision,
-) -> Result<(), StoreError> {
-    record_inbound_decision_on(connection, knock_id, decision).await
-}
-
-async fn record_outbound_decision_on(
-    connection: &mut sqlx::SqliteConnection,
-    knock_id: Uuid,
-    decision: &KnockDecision,
-) -> Result<(), StoreError> {
-    let id = knock_id.to_string();
-    let existing: Option<(String, String, String, Option<i64>, Option<String>)> = sqlx::query_as(
-        r#"SELECT decisions_json, status, direction, processed_at, processed_by
-           FROM knockz WHERE id = ?1 AND deleted_at IS NULL"#,
-    )
-    .bind(&id)
-    .fetch_optional(&mut *connection)
-    .await?;
-    let (existing, status, direction, processed_at, processed_by) =
-        existing.ok_or(StoreError::NotFound)?;
-    if direction != KnockDirection::Outbound.as_str() {
-        return Err(StoreError::Conflict(
-            "outbound decision helper cannot record inbound decisions".to_string(),
-        ));
-    }
-    if status != KnockStatus::Pending.as_str()
-        || processed_at.is_some()
-        || processed_by.is_some()
-        || decision.outcome == KnockStatus::Pending
-    {
-        return Err(StoreError::Conflict(
-            "knock already processed or decision is invalid".to_string(),
-        ));
-    }
-    if decision.outcome == KnockStatus::Denied && decision.granted_role.is_some() {
-        return Err(StoreError::Conflict(
-            "denied decisions cannot grant a role".to_string(),
-        ));
-    }
-
-    let mut decisions: Vec<KnockDecision> = serde_json::from_str(&existing)?;
-    decisions.push(decision.clone());
-    let decisions_json = serde_json::to_string(&decisions)?;
-    let result = sqlx::query(
-        r#"UPDATE knockz
-           SET status = ?1, processed_at = ?2, processed_by = ?3, decisions_json = ?4
-           WHERE id = ?5 AND status = 'pending'
-             AND processed_at IS NULL AND processed_by IS NULL AND deleted_at IS NULL"#,
-    )
-    .bind(decision.outcome.as_str())
-    .bind(decision.at)
-    .bind(&decision.by_node_id)
-    .bind(&decisions_json)
-    .bind(&id)
-    .execute(&mut *connection)
-    .await?;
-    if result.rows_affected() != 1 {
-        return Err(StoreError::Conflict(
-            "knock already processed or claimed".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-/// one knock on an existing connection or transaction.
-pub(super) async fn get_knock_on(
-    connection: &mut sqlx::SqliteConnection,
-    knock_id: Uuid,
-) -> Result<Option<KnockRecord>, StoreError> {
-    let row: Option<KnockRow> = sqlx::query_as(
-        r#"
-        SELECT id, node_id, direction, scope_json, message, status, created_at,
-               processed_at, processed_by, decisions_json, metadata_json
-        FROM knockz WHERE id = ?1 AND deleted_at IS NULL
-        "#,
-    )
-    .bind(knock_id.to_string())
-    .fetch_optional(connection)
-    .await?;
-    row.map(TryInto::try_into).transpose()
 }
 
 impl SqliteKnockStore {
@@ -391,49 +188,6 @@ impl SqliteKnockStore {
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct KnockRow {
-    id: String,
-    node_id: String,
-    direction: String,
-    scope_json: String,
-    message: String,
-    status: String,
-    created_at: i64,
-    processed_at: Option<i64>,
-    processed_by: Option<String>,
-    decisions_json: String,
-    metadata_json: Option<String>,
-}
-
-impl TryFrom<KnockRow> for KnockRecord {
-    type Error = StoreError;
-
-    fn try_from(row: KnockRow) -> Result<Self, Self::Error> {
-        Ok(KnockRecord {
-            id: Uuid::parse_str(&row.id)
-                .map_err(|e| StoreError::Conflict(format!("invalid knock id: {e}")))?,
-            node_id: row.node_id,
-            direction: KnockDirection::parse(&row.direction).ok_or_else(|| {
-                StoreError::Conflict(format!("invalid knock direction: {}", row.direction))
-            })?,
-            scope: serde_json::from_str::<KnockScope>(&row.scope_json)?,
-            message: row.message,
-            status: KnockStatus::parse(&row.status).ok_or_else(|| {
-                StoreError::Conflict(format!("invalid knock status: {}", row.status))
-            })?,
-            created_at: row.created_at,
-            processed_at: row.processed_at,
-            processed_by: row.processed_by,
-            decisions: serde_json::from_str::<Vec<KnockDecision>>(&row.decisions_json)?,
-            metadata: row
-                .metadata_json
-                .map(|json| serde_json::from_str(&json))
-                .transpose()?,
-        })
-    }
-}
-
 #[async_trait]
 impl KnockStore for SqliteKnockStore {
     async fn create_knock(
@@ -520,16 +274,7 @@ impl KnockStore for SqliteKnockStore {
             return Ok(false);
         }
 
-        let latest_denial: Option<i64> = sqlx::query_scalar(
-            r#"SELECT processed_at FROM knockz
-               WHERE node_id = ?1 AND scope_key = ?2 AND status = 'denied'
-                 AND deleted_at IS NULL
-               ORDER BY processed_at DESC LIMIT 1"#,
-        )
-        .bind(&record.node_id)
-        .bind(&scope_json)
-        .fetch_optional(&mut *tx)
-        .await?;
+        let latest_denial = latest_denial_on(&mut tx, &record.node_id, &scope_json).await?;
         if let Some(processed_at) = latest_denial {
             let now: i64 = sqlx::query_scalar("SELECT unixepoch()")
                 .fetch_one(&mut *tx)
@@ -592,138 +337,29 @@ impl KnockStore for SqliteKnockStore {
         retry_after_seconds: i64,
         metadata: Option<serde_json::Value>,
     ) -> Result<KnockRecord, StoreError> {
-        let id_str = id.to_string();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let existing = get_knock_on(&mut tx, id).await?;
-        if let Some(existing) = existing {
-            if existing.node_id == node_id
-                && existing.direction == direction
-                && existing.scope == scope
-            {
-                tx.commit().await?;
-                return Ok(existing);
-            }
-            return Err(StoreError::Conflict(
-                "knock id is already used for a different request".to_string(),
-            ));
-        }
-        let deleted_at: Option<Option<i64>> =
-            sqlx::query_scalar("SELECT deleted_at FROM knockz WHERE id = ?1")
-                .bind(&id_str)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if deleted_at.flatten().is_some() {
-            return Err(StoreError::DeletedKnockId);
-        }
-        if deleted_at.is_some() {
-            return Err(StoreError::Conflict(
-                "knock id is already used for a different request".to_string(),
-            ));
-        }
-
-        let direction_str = direction.as_str();
-        let scope_key = serde_json::to_string(&scope)?;
-        let scope_json = scope_key.clone();
-        let status = KnockStatus::Pending.as_str();
-        let decisions_json = "[]";
-        let metadata_json = metadata.map(|m| serde_json::to_string(&m)).transpose()?;
-
-        let pending: Option<String> = sqlx::query_scalar(
-            r#"SELECT id FROM knockz
-               WHERE node_id = ?1 AND scope_key = ?2 AND status = 'pending'
-                 AND deleted_at IS NULL
-               LIMIT 1"#,
+        let record = create_knock_with_id_on(
+            &mut tx,
+            id,
+            node_id,
+            direction,
+            scope,
+            message,
+            created_at,
+            retry_after_seconds,
+            metadata,
         )
-        .bind(node_id)
-        .bind(&scope_key)
-        .fetch_optional(&mut *tx)
         .await?;
-        if pending.is_some() {
-            return Err(StoreError::Conflict(
-                "an active knock already exists for node + this scope".to_string(),
-            ));
-        }
-
-        let latest_denial: Option<i64> = sqlx::query_scalar(
-            r#"SELECT processed_at FROM knockz
-               WHERE node_id = ?1 AND scope_key = ?2 AND status = 'denied'
-                 AND deleted_at IS NULL
-               ORDER BY processed_at DESC LIMIT 1"#,
-        )
-        .bind(node_id)
-        .bind(&scope_key)
-        .fetch_optional(&mut *tx)
-        .await?;
-        if let Some(processed_at) = latest_denial {
-            if created_at < processed_at.saturating_add(retry_after_seconds) {
-                return Err(StoreError::Conflict("knock retry is too early".to_string()));
-            }
-        }
-
-        let result = sqlx::query(
-            r#"
-            INSERT INTO knockz (id, node_id, direction, scope_key, scope_json, message, status, created_at, decisions_json, metadata_json)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-            "#,
-        )
-        .bind(&id_str)
-        .bind(node_id)
-        .bind(direction_str)
-        .bind(&scope_key)
-        .bind(&scope_json)
-        .bind(&message)
-        .bind(status)
-        .bind(created_at)
-        .bind(decisions_json)
-        .bind(&metadata_json)
-        .execute(&mut *tx)
-        .await?;
-        if result.rows_affected() != 1 {
-            return Err(StoreError::Conflict(
-                "knock creation did not insert a row".to_string(),
-            ));
-        }
-        if direction == KnockDirection::Inbound {
-            sqlx::query(
-                "INSERT INTO knock_decision_journalz (knock_id, state, claim_id, claim_json) VALUES (?1, 'ready', NULL, NULL)",
-            )
-            .bind(&id_str)
-            .execute(&mut *tx)
-            .await?;
-        }
         tx.commit().await?;
-        self.get_knock(id).await?.ok_or(StoreError::NotFound)
+        Ok(record)
     }
 
     async fn get_knock(&self, knock_id: Uuid) -> Result<Option<KnockRecord>, StoreError> {
-        let id = knock_id.to_string();
-        let row: Option<KnockRow> = sqlx::query_as(
-            r#"
-            SELECT id, node_id, direction, scope_json, message, status, created_at,
-                   processed_at, processed_by, decisions_json, metadata_json
-            FROM knockz WHERE id = ?1 AND deleted_at IS NULL
-            "#,
-        )
-        .bind(&id)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        row.map(TryInto::try_into).transpose()
+        get_knock(&self.pool, knock_id).await
     }
 
     async fn list_pending(&self) -> Result<Vec<KnockRecord>, StoreError> {
-        let rows: Vec<KnockRow> = sqlx::query_as(
-            r#"
-            SELECT id, node_id, direction, scope_json, message, status, created_at,
-                   processed_at, processed_by, decisions_json, metadata_json
-            FROM knockz WHERE status = 'pending' AND deleted_at IS NULL
-            ORDER BY created_at ASC
-            "#,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.into_iter().map(TryInto::try_into).collect()
+        list_pending_on(&self.pool).await
     }
 
     async fn record_decision(
@@ -968,34 +604,11 @@ impl KnockStore for SqliteKnockStore {
     }
 
     async fn list_all(&self) -> Result<Vec<KnockRecord>, StoreError> {
-        let rows: Vec<KnockRow> = sqlx::query_as(
-            r#"
-            SELECT id, node_id, direction, scope_json, message, status, created_at,
-                   processed_at, processed_by, decisions_json, metadata_json
-            FROM knockz WHERE deleted_at IS NULL ORDER BY created_at DESC
-            "#,
-        )
-        .fetch_all(&self.pool)
-        .await?;
-
-        rows.into_iter().map(TryInto::try_into).collect()
+        list_all_on(&self.pool).await
     }
 
     async fn find_by_node_id(&self, node_id: &str) -> Result<Option<KnockRecord>, StoreError> {
-        let row: Option<KnockRow> = sqlx::query_as(
-            r#"
-            SELECT id, node_id, direction, scope_json, message, status, created_at,
-                   processed_at, processed_by, decisions_json, metadata_json
-            FROM knockz WHERE node_id = ?1 AND deleted_at IS NULL
-            ORDER BY created_at DESC
-            LIMIT 1
-            "#,
-        )
-        .bind(node_id)
-        .fetch_optional(&self.pool)
-        .await?;
-
-        row.map(TryInto::try_into).transpose()
+        find_by_node_on(&self.pool, node_id).await
     }
 
     async fn delete_knock(&self, knock_id: Uuid) -> Result<(), StoreError> {

@@ -12,6 +12,7 @@ export {
   UnixMillisSchema,
 } from "./primitives.js";
 export type { EffectId, RecordId, RequestId, UnixMillis } from "./primitives.js";
+export { normalizeProfileCardWithRules } from "./model.js";
 export {
   FriendRequestStatusSchema,
   FriendOutcomeSchema,
@@ -109,6 +110,7 @@ export type {
   ProfileField,
   ProfilePolicy,
   ProfileRulesError,
+  ProfileRuleLimits,
   ProfileRulesResult,
 } from "./profile.js";
 export {
@@ -119,6 +121,8 @@ export {
   PROFILE_HANDLE_MAX_CHARS,
   PROFILE_HANDLE_MIN_CHARS,
   PROFILE_PRESENTATION_NAMESPACE,
+  ProfileRules,
+  defaultProfileRuleLimits,
   validateAvatar,
   validateBio,
   validateDisplayName,
@@ -197,11 +201,15 @@ export {
   decideResolveRequest,
 } from "./decide.js";
 export { createMemorySocialStore } from "./memory.js";
+export { createIndexedDbSocialStore } from "./idb.js";
 export {
   defaultPolicyBounds,
   defaultSocialPolicy,
   effectivePolicy,
   validateSocialPolicy,
+  socialPolicyBodySpec,
+  socialPolicyBodyFromWire,
+  socialPolicyBodyToWire,
 } from "./policy.js";
 export type {
   AbuseLimits,
@@ -228,9 +236,12 @@ export type {
   RequestMode,
   ShareAudience,
   SocialPolicy,
+  SocialPolicyBody,
   TombstonePolicy,
 } from "./policy.js";
 export { authorize } from "./rules.js";
+export { appGrantBodySpec, appGrantRecordFromWire, grantsFromRecords } from "./grant.js";
+export type { AppGrantRecord } from "./grant.js";
 export type {
   AppGrantBody,
   AuthorizationDecision,
@@ -238,6 +249,7 @@ export type {
   Caller,
   Scope,
   ScopedVerb,
+  UnlistedAppPolicy,
   Verb,
 } from "./scope.js";
 export { AvatarSchema, PartyRefSchema, ProfileCardSchema } from "./model.js";

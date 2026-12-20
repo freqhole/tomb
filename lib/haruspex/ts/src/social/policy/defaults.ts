@@ -1,5 +1,5 @@
 import { defaultAcceptRules } from "../accept.js";
-import { defaultProfilePolicy, type ProfileField } from "../profile.js";
+import { defaultProfilePolicy, defaultProfileRuleLimits, type ProfileField } from "../profile.js";
 import { isRecord } from "./json.js";
 import { knownConditions, type PolicyBounds, type SocialPolicy } from "./types.js";
 
@@ -8,28 +8,46 @@ export const disclosureFields: readonly ProfileField[] = [
 ];
 export const policyTopLevelFields = new Set([
   "id", "rev", "updated_at", "deleted_at", "v", "ext", "extra", "requestMode",
-  "accept", "profile", "relay", "limits", "blocked", "tombstones", "knock", "appBounds",
+  "accept", "profile", "profileRules", "relay", "limits", "blocked", "tombstones", "knock", "apps", "appBounds",
 ]);
 
 function defaultsForMissingBounds(): PolicyBounds {
   return {
-    allowedRequestModes: ["nobody"],
-    allowedRelayedRequests: ["drop"],
-    allowedGossipInvites: ["drop"],
-    allowedShareAudiences: ["nobody"],
-    acceptMinimumAction: "ignore",
+    allowedRequestModes: [],
+    allowedRelayedRequests: [],
+    allowedGossipInvites: [],
+    allowedShareAudiences: [],
+    acceptMinimumAction: "accept",
     allowedAcceptConditions: [],
     allowedProfileFields: [],
     relayScope: { friends: false, groups: { mode: "only", ids: [] } },
     allowedNamespaces: { defaultRule: "drop", overrides: {} },
     allowedKinds: { defaultRule: "drop", overrides: [] },
+    maxItemBytes: 1,
+    maxBatchBytes: 1,
+    maxTtlDays: 1,
+    maxOutcomeRetentionDays: 1,
+    maxRequestsPerPeerPerHour: 1,
+    minTombstoneRetainDays: null,
+    allowedKnockAcceptFrom: [],
+    maxKnockRetryAfterHours: 1,
+  };
+}
+
+export function defaultMissingTrustedBounds(): PolicyBounds {
+  return {
+    ...defaultsForMissingBounds(),
+    allowedRequestModes: ["nobody"],
+    allowedRelayedRequests: ["drop"],
+    allowedGossipInvites: ["drop"],
+    allowedShareAudiences: ["nobody"],
+    acceptMinimumAction: "ignore",
+    allowedKnockAcceptFrom: ["friends"],
     maxItemBytes: 0,
     maxBatchBytes: 0,
     maxTtlDays: 0,
     maxOutcomeRetentionDays: 0,
     maxRequestsPerPeerPerHour: 0,
-    minTombstoneRetainDays: null,
-    allowedKnockAcceptFrom: ["friends"],
     maxKnockRetryAfterHours: 0,
   };
 }
@@ -83,6 +101,7 @@ export function defaultSocialPolicy(): SocialPolicy {
       sharesFrom: "friends",
     },
     profile: defaultProfilePolicy(),
+    profileRules: defaultProfileRuleLimits(),
     relay: {
       scope: "friends",
       carries: [...disclosureFields],
@@ -100,6 +119,7 @@ export function defaultSocialPolicy(): SocialPolicy {
     blocked: { mode: "drop_and_withdraw" },
     tombstones: { retainDays: null },
     knock: { acceptFrom: "anyone", retryAfterHours: 24, expireAfterHours: null },
+    apps: { family_apps: [], unlisted: "prompt" },
     appBounds: defaultPolicyBounds(),
   };
 }
@@ -122,26 +142,34 @@ export function normalizePolicy(value: unknown): unknown {
   }
   const accept = defaultWhenMissing(value.accept, defaults.accept);
   const profile = defaultWhenMissing(value.profile, defaults.profile);
+  const profileRules = Object.hasOwn(value, "profileRules") ? value.profileRules : defaults.profileRules;
   const relay = defaultWhenMissing(value.relay, defaults.relay);
   const limits = defaultWhenMissing(value.limits, defaults.limits);
   const blocked = defaultWhenMissing(value.blocked, defaults.blocked);
   const tombstones = defaultWhenMissing(value.tombstones, defaults.tombstones);
   const knock = defaultWhenMissing(value.knock, defaults.knock);
+  const apps = Object.hasOwn(value, "apps") ? value.apps : defaults.apps;
   const appBounds = defaultWhenMissing(value.appBounds, defaults.appBounds);
 
   const fill = (part: unknown, fallback: object) =>
     isRecord(part) ? { ...fallback, ...part } : part;
+  const normalizedRelay = fill(relay, defaults.relay);
+  if (isRecord(normalizedRelay)) {
+    normalizedRelay.namespaces = fill(normalizedRelay.namespaces, defaults.relay.namespaces);
+  }
   return {
     ...defaults, ...knownFields, ...unknownFields,
     ext: defaultWhenMissing(value.ext, defaults.ext),
     extra: defaultWhenMissing(value.extra, defaults.extra),
     accept: fill(accept, defaults.accept),
-    profile: fill(profile, defaults.profile),
-    relay: fill(relay, defaults.relay),
+    profile,
+    profileRules: fill(profileRules, defaults.profileRules),
+    relay: normalizedRelay,
     limits: fill(limits, defaults.limits),
-    blocked: fill(blocked, defaults.blocked),
+    blocked,
     tombstones: fill(tombstones, defaults.tombstones),
     knock: fill(knock, defaults.knock),
+    apps: fill(apps, defaults.apps),
     appBounds,
   };
 }
@@ -153,15 +181,7 @@ export function normalizeBounds(value: unknown): unknown {
     part === undefined ? fallback : isRecord(part) ? { ...fallback, ...part } : part;
   const relayScope = value.relayScope === undefined
     ? defaults.relayScope
-    : isRecord(value.relayScope)
-      ? {
-        ...defaults.relayScope,
-        ...value.relayScope,
-        groups: value.relayScope.groups === undefined
-          ? defaults.relayScope.groups
-          : value.relayScope.groups,
-      }
-      : value.relayScope;
+    : value.relayScope;
   return {
     ...defaults, ...value, relayScope,
     allowedNamespaces: fill(value.allowedNamespaces, defaults.allowedNamespaces),

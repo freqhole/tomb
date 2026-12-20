@@ -1,5 +1,6 @@
 import type { AcceptAction, AcceptRule } from "../accept.js";
-import type { ProfileField, ProfilePolicy } from "../profile.js";
+import type { ProfileField, ProfilePolicy, ProfileRuleLimits } from "../profile.js";
+import type { AuthorizationPolicy } from "../scope.js";
 
 export type RequestMode = "everyone" | "nobody";
 export type ShareAudience = "friends" | "groups" | "everyone" | "nobody";
@@ -111,11 +112,13 @@ export interface SocialPolicy {
   readonly requestMode: RequestMode;
   readonly accept: AcceptSettings;
   readonly profile: ProfilePolicy;
+  readonly profileRules: ProfileRuleLimits;
   readonly relay: RelaySettings;
   readonly limits: AbuseLimits;
   readonly blocked: BlockedHandling;
   readonly tombstones: TombstonePolicy;
   readonly knock: KnockSettings;
+  readonly apps: Required<AuthorizationPolicy>;
   readonly appBounds: PolicyBounds;
 }
 
@@ -140,11 +143,13 @@ export interface EffectiveSocialPolicy {
   readonly requestMode: RequestMode;
   readonly accept: AcceptSettings;
   readonly profile: ProfilePolicy;
+  readonly profileRules: ProfileRuleLimits;
   readonly relay: RelaySettings;
   readonly limits: AbuseLimits;
   readonly blocked: BlockedHandling;
   readonly tombstones: TombstonePolicy;
   readonly knock: KnockSettings;
+  readonly apps: Required<AuthorizationPolicy>;
   readonly trace: PolicyTrace;
 }
 

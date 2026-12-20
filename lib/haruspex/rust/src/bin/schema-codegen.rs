@@ -26,11 +26,17 @@ fn outputs() -> Vec<(&'static str, String)> {
     haruspex::record::wire::register_types(&mut record);
     let mut social = ZodGenerator::new();
     haruspex::social::wire::register_types(&mut social);
+    let mut protocol = ZodGenerator::new();
+    haruspex::protocol::register_schema_types(&mut protocol);
+    let mut inbox = ZodGenerator::new();
+    haruspex::inbox::wire::register_types(&mut inbox);
 
     vec![
         ("api/codegen/schema.ts", schema(api, "api")),
         ("record/codegen/schema.ts", schema(record, "record")),
         ("social/codegen/schema.ts", schema(social, "social")),
+        ("protocol/codegen/schema.ts", schema(protocol, "protocol")),
+        ("inbox/codegen/schema.ts", schema(inbox, "inbox")),
     ]
 }
 
@@ -101,6 +107,7 @@ mod tests {
         let api = &generated[0].1;
         let record = &generated[1].1;
         let social = &generated[2].1;
+        let protocol = &generated[3].1;
         for symbol in ["Envelope", "Ext", "Extra", "PresentationV1"] {
             let declaration = format!("export const {symbol}Schema");
             assert!(record.contains(&declaration));
@@ -131,6 +138,17 @@ mod tests {
             assert!(!record.contains(&declaration));
         }
         assert!(api.contains("export const AccountViewSchema"));
+        for symbol in [
+            "GossipDigestFriendRequestOutcome",
+            "GossipDigestPendingFriendRequest",
+            "GossipDigestProfileEntry",
+        ] {
+            let declaration = format!("export const {symbol}Schema");
+            assert!(protocol.contains(&declaration));
+            assert!(!api.contains(&declaration));
+            assert!(!record.contains(&declaration));
+            assert!(!social.contains(&declaration));
+        }
     }
 
     #[test]

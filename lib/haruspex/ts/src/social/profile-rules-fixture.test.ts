@@ -6,6 +6,8 @@ import {
   validateBio,
   validateDisplayName,
   validateHandle,
+  ProfileRules,
+  evaluateProfileDisclosure,
 } from "./profile.js";
 
 interface Case {
@@ -33,5 +35,59 @@ describe("shared profile rules fixtures", () => {
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.value).toBe(testCase.normalized);
     }
+  });
+
+  it("matches shared profile extension disclosure cases", () => {
+    const cases = JSON.parse(readFileSync(
+      new URL("../../../rust/fixtures/profile/disclosure.json", import.meta.url),
+      "utf8",
+    )) as Array<{
+      name: string;
+      policy: unknown;
+      facts: unknown;
+      allowed: unknown;
+      expected: { fields?: string[]; matched_rule_index?: number | null; error?: boolean };
+    }>;
+    for (const testCase of cases) {
+      const result = evaluateProfileDisclosure(testCase.policy, testCase.facts, testCase.allowed);
+      const actual = result.ok
+        ? { fields: result.value.fields, matched_rule_index: result.value.matchedRuleIndex }
+        : { error: true };
+      expect(actual, testCase.name).toEqual(testCase.expected);
+    }
+  });
+
+  it("matches shared profile limit cases", () => {
+    const cases = JSON.parse(readFileSync(
+      new URL("../../../rust/fixtures/profile/limits.json", import.meta.url),
+      "utf8",
+    )) as Array<{
+      name: string;
+      limits: [number, number, number, number];
+      kind: "display_name" | "bio" | "avatar";
+      value: string;
+      accepted: boolean;
+    }>;
+    for (const testCase of cases) {
+      let accepted = false;
+      try {
+        const rules = new ProfileRules(...testCase.limits);
+        accepted = testCase.kind === "display_name"
+          ? rules.validateDisplayName(testCase.value).ok
+          : testCase.kind === "bio"
+            ? rules.validateBio(testCase.value).ok
+            : rules.validateAvatar(testCase.value).ok;
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+      }
+      expect(accepted, testCase.name).toBe(testCase.accepted);
+    }
+  });
+
+  it("rejects unpaired UTF-16 surrogates while counting valid pairs as one character", () => {
+    expect(validateDisplayName("\ud800").ok).toBe(false);
+    expect(validateBio("\udc00").ok).toBe(false);
+    expect(validateAvatar("data:\ud800;base64,AA==").ok).toBe(false);
+    expect(new ProfileRules(1).validateDisplayName("\ud83d\ude00").ok).toBe(true);
   });
 });

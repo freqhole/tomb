@@ -2,11 +2,15 @@ use serde_json::Value;
 
 use super::{Ext, ExtRegistry, ExtRegistryError, ExtSpec, RecordLimits};
 
-const TEST_EXTENSION: ExtSpec = ExtSpec {
+pub(crate) const TEST_EXTENSION: ExtSpec = ExtSpec {
     namespace: "test-extension",
     owner: "test-owner",
     version: 1,
-    carriage_kinds: &["test.record"],
+    carriage_kinds: &[
+        "test.record",
+        "social.pending_request",
+        "social.profile_card",
+    ],
     max_bytes: 32,
     validate_v1: |value: &Value| value.get("label").is_some_and(Value::is_string),
 };

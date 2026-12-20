@@ -35,7 +35,7 @@
 //! actually holding the connection is not trusted.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use tokio::sync::{mpsc, Mutex, RwLock};
 use tokio::time::Instant;
@@ -46,6 +46,12 @@ use super::features::{negotiate, Agreed};
 use super::messages::{
     Capabilities, CoreMessage, FriendzMessage, UnsupportedMessage, UnsupportedReason,
     HEARTBEAT_TIMEOUT_MS,
+};
+
+mod registered;
+pub use registered::{
+    serve_registered_stream, DynamicRegisteredKind, RegisteredDispatchError, RegisteredHandler,
+    RegisteredHandlerError, RegisteredRoute, RegisteredRouter,
 };
 
 // ---------------------------------------------------------------------------
@@ -105,6 +111,11 @@ pub enum FriendzEvent {
         from_node_id: String,
         message: Box<FriendzMessage>,
     },
+    /// opt-in raw digest, validated and filtered using the normal codec.
+    GossipDigestRaw {
+        from_node_id: String,
+        sidecar: super::codec::GossipDigestSidecar,
+    },
     Unsupported {
         from_node_id: String,
         message_type: String,
@@ -148,6 +159,7 @@ pub struct FriendzService {
     unsupported_total: AtomicUsize,
     unsupported_seen: Mutex<HashSet<(String, String)>>,
     peer_features: Mutex<HashMap<String, Agreed>>,
+    gossip_sidecar_enabled: AtomicBool,
     events: mpsc::UnboundedSender<FriendzEvent>,
 }
 
@@ -178,6 +190,7 @@ impl FriendzService {
             unsupported_total: AtomicUsize::new(0),
             unsupported_seen: Mutex::new(HashSet::new()),
             peer_features: Mutex::new(HashMap::new()),
+            gossip_sidecar_enabled: AtomicBool::new(false),
             events,
         };
         (service, event_rx)
@@ -189,6 +202,12 @@ impl FriendzService {
 
     pub fn unsupported_count(&self) -> usize {
         self.unsupported_total.load(Ordering::Relaxed)
+    }
+
+    /// opt in to validated raw digest events on framed transports.
+    pub fn set_gossip_sidecar_enabled(&self, enabled: bool) {
+        self.gossip_sidecar_enabled
+            .store(enabled, Ordering::Relaxed);
     }
 
     pub async fn agreed_features(&self, node_id: &str) -> Option<Agreed> {
@@ -292,7 +311,7 @@ pub async fn dispatch(
     msg: FriendzMessage,
 ) -> FriendzResponse {
     if let FriendzMessage::Unsupported(unsupported) = &msg {
-        return handle_unsupported(service, caller, unsupported).await;
+        return handle_unsupported(service, caller, unsupported, unsupported.is_request()).await;
     }
     match &msg {
         FriendzMessage::Core(CoreMessage::Hello { capabilities, .. })
@@ -343,6 +362,7 @@ async fn handle_unsupported(
     service: &FriendzService,
     caller: &Caller,
     unsupported: &UnsupportedMessage,
+    is_request: bool,
 ) -> FriendzResponse {
     service.unsupported_total.fetch_add(1, Ordering::Relaxed);
     {
@@ -362,7 +382,7 @@ async fn handle_unsupported(
         message_type: unsupported.message_type.clone(),
         reason: unsupported.reason.clone(),
     });
-    if unsupported.is_request() {
+    if is_request {
         FriendzResponse::Message(FriendzMessage::Core(CoreMessage::Error {
             v: 1,
             code: "unsupported".to_string(),
@@ -456,3 +476,7 @@ async fn mark_online_if_new(service: &FriendzService, node_id: &str, username: &
 #[cfg(test)]
 #[path = "service/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "service/gossip_tests.rs"]
+mod gossip_tests;

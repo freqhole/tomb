@@ -36,6 +36,8 @@ import {
   validateSocialPolicy,
 } from "./policy.js";
 import type { DecisionClaim } from "./decision.js";
+import type { AppGrantRecord } from "./grant.js";
+import { appGrantRecordFromWire } from "./grant.js";
 import {
   EffectIdSchema,
   RecordIdSchema,
@@ -263,7 +265,20 @@ export type SocialRecord =
   | { readonly kind: "relayed_request"; readonly record: RelayedRequest }
   | { readonly kind: "relayed_outcome"; readonly record: RelayedOutcome }
   | { readonly kind: "relay_queue_item"; readonly record: RelayQueueItem }
-  | { readonly kind: "social_policy"; readonly record: SocialPolicy };
+  | {
+    readonly kind: "unknown";
+    readonly recordKind: string;
+    readonly record: {
+      readonly id: RecordId;
+      readonly rev: number;
+      readonly updated_at: number;
+      readonly deleted_at: number | null;
+      readonly v: number;
+      readonly value: JsonValue;
+    };
+  }
+  | { readonly kind: "social_policy"; readonly record: SocialPolicy }
+  | { readonly kind: "app_grant"; readonly record: AppGrantRecord };
 
 export function socialRecordSchema(options?: SocialRecordOptions): z.ZodType<SocialRecord> {
   return z.discriminatedUnion("kind", [
@@ -273,7 +288,33 @@ export function socialRecordSchema(options?: SocialRecordOptions): z.ZodType<Soc
     z.strictObject({ kind: z.literal("relayed_request"), record: relayedRequestSchemaFor(options) }),
     z.strictObject({ kind: z.literal("relayed_outcome"), record: relayedOutcomeSchemaFor(options) }),
     z.strictObject({ kind: z.literal("relay_queue_item"), record: RelayQueueItemSchema }),
+    z.strictObject({
+      kind: z.literal("unknown"),
+      recordKind: z.string().min(1),
+      record: z.strictObject({
+        id: RecordIdSchema,
+        rev: UnixMillisSchema,
+        updated_at: UnixMillisSchema,
+        deleted_at: UnixMillisSchema.nullable(),
+        v: z.number().int().positive().safe(),
+        value: jsonValueSchema,
+      }),
+    }),
     z.strictObject({ kind: z.literal("social_policy"), record: policySchema }),
+    z.strictObject({
+      kind: z.literal("app_grant"),
+      record: z.unknown().transform((value, ctx) => {
+        try {
+          return appGrantRecordFromWire(value);
+        } catch (error) {
+          ctx.addIssue({
+            code: "custom",
+            message: error instanceof Error ? error.message : "invalid app grant record",
+          });
+          return z.NEVER;
+        }
+      }),
+    }),
   ]);
 }
 
@@ -459,6 +500,7 @@ export interface SocialSnapshot {
   readonly relayedOutcomes: readonly RelayedOutcome[];
   readonly rateWindows: readonly RateWindow[];
   readonly relayItems: readonly RelayQueueItem[];
+  readonly appGrants: readonly AppGrantRecord[];
   readonly groupMemberships: GroupMembershipSnapshot | null;
 }
 
@@ -473,6 +515,14 @@ export function socialSnapshotSchema(options?: SocialRecordOptions): z.ZodType<S
     relayedOutcomes: z.array(relayedOutcomeSchemaFor(options)),
     rateWindows: z.array(RateWindowSchema),
     relayItems: z.array(RelayQueueItemSchema),
+    appGrants: z.array(z.unknown().transform((value, ctx) => {
+      try {
+        return appGrantRecordFromWire(value);
+      } catch (error) {
+        ctx.addIssue({ code: "custom", message: error instanceof Error ? error.message : "invalid app grant" });
+        return z.NEVER;
+      }
+    })).default([]),
     groupMemberships: GroupMembershipSnapshotSchema.nullable(),
   });
 }

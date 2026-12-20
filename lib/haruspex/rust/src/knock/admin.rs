@@ -8,9 +8,9 @@ use super::managed::{
     AcceptKnock, AcceptedKnock, KnockManagementError, KnockWithPeer, ManagedKnockStore,
     MAX_KNOCK_MESSAGE_CHARS,
 };
-use super::sqlite::{
-    ensure_inbound_decision_ready_on, get_knock_on, record_decision_on, SqliteKnockStore,
-};
+use super::journal::{ensure_inbound_decision_ready_on, record_decision_on};
+use super::queries::{create_knock_with_id_on, get_knock_on};
+use super::sqlite::SqliteKnockStore;
 use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};
 use crate::account::admin::register_on;
 use crate::account::sqlite::get_on;
@@ -57,6 +57,53 @@ fn requested_username(record: &KnockRecord) -> Option<String> {
     }
 }
 
+async fn latest_account_knock_on(
+    connection: &mut SqliteConnection,
+    node_id: &str,
+) -> Result<Option<KnockRecord>, StoreError> {
+    let ids: Vec<String> = sqlx::query_scalar(
+        r#"SELECT id FROM knockz
+           WHERE node_id = ?1
+             AND direction = 'inbound'
+             AND deleted_at IS NULL
+           ORDER BY created_at DESC, id DESC"#,
+    )
+    .bind(node_id)
+    .fetch_all(&mut *connection)
+    .await?;
+    let mut denied: Option<KnockRecord> = None;
+    for id in ids {
+        let id = Uuid::parse_str(&id).map_err(|error| {
+            StoreError::Conflict(format!("invalid account knock id in history: {error}"))
+        })?;
+        let record = get_knock_on(connection, id).await?.ok_or_else(|| {
+            StoreError::Conflict("account knock history references a missing record".to_string())
+        })?;
+        if !matches!(record.scope, KnockScope::Account { .. }) {
+            continue;
+        }
+        match record.status {
+            KnockStatus::Pending | KnockStatus::Accepted => return Ok(Some(record)),
+            KnockStatus::Denied => {
+                let processed_at = record.processed_at.ok_or_else(|| {
+                    StoreError::Conflict("denied account knock lacks a processed timestamp".to_string())
+                })?;
+                if processed_at < 0 || record.processed_by.as_deref().map_or(true, str::is_empty) {
+                    return Err(StoreError::Conflict(
+                        "denied account knock has invalid processing data".to_string(),
+                    ));
+                }
+                if denied.as_ref().and_then(|item| item.processed_at)
+                    .map_or(true, |previous| processed_at > previous)
+                {
+                    denied = Some(record);
+                }
+            }
+        };
+    }
+    Ok(denied)
+}
+
 #[async_trait]
 impl ManagedKnockStore for SqliteKnockStore {
     async fn submit(
@@ -66,38 +113,74 @@ impl ManagedKnockStore for SqliteKnockStore {
         message: &str,
         now: i64,
     ) -> Result<(KnockRecord, bool), KnockManagementError> {
+        self.submit_with_retry(node_id, username, message, now, 86_400)
+            .await
+    }
+
+    async fn submit_with_retry(
+        &self,
+        node_id: &str,
+        username: &str,
+        message: &str,
+        now: i64,
+        retry_after_seconds: i64,
+    ) -> Result<(KnockRecord, bool), KnockManagementError> {
         if message.chars().count() > MAX_KNOCK_MESSAGE_CHARS {
             return Err(KnockManagementError::MessageTooLong);
         }
         if username.is_empty() {
             return Err(KnockManagementError::UsernameRequired);
         }
-        if let Some(existing) = self.find_by_node_id(node_id).await? {
-            return Ok((existing, false));
+        if retry_after_seconds < 0 {
+            return Err(KnockManagementError::Store(StoreError::Conflict(
+                "knock retry interval cannot be negative".to_string(),
+            )));
         }
         let scope = KnockScope::Account {
             requested_username: Some(username.to_string()),
         };
-        match self
-            .create_knock(
-                node_id,
-                KnockDirection::Inbound,
-                scope,
-                message.to_string(),
-                now,
-                None,
-            )
-            .await
-        {
-            Ok(record) => Ok((record, true)),
-            // a concurrent knock from the same node won the race
-            Err(StoreError::Conflict(_)) => self
-                .find_by_node_id(node_id)
-                .await?
-                .map(|record| (record, false))
-                .ok_or(KnockManagementError::Store(StoreError::NotFound)),
-            Err(error) => Err(error.into()),
+        let mut tx = begin(&self.pool).await?;
+        if let Some(existing) = latest_account_knock_on(&mut tx, node_id).await? {
+            match existing.status {
+                KnockStatus::Pending | KnockStatus::Accepted => {
+                    tx.commit().await.map_err(store)?;
+                    return Ok((existing, false));
+                }
+                KnockStatus::Denied => {
+                    let Some(processed_at) = existing.processed_at else {
+                        return Err(KnockManagementError::Store(StoreError::Conflict(
+                            "denied account knock lacks a processed timestamp".to_string(),
+                        )));
+                    };
+                    if existing.processed_by.is_none() {
+                        return Err(KnockManagementError::Store(StoreError::Conflict(
+                            "denied account knock lacks a processed actor".to_string(),
+                        )));
+                    }
+                    let ready_at = processed_at.saturating_add(retry_after_seconds);
+                    if now < ready_at {
+                        tx.commit().await.map_err(store)?;
+                        return Ok((existing, false));
+                    }
+                }
+            }
         }
+
+        let id = Uuid::new_v4();
+        let record = create_knock_with_id_on(
+            &mut tx,
+            id,
+            node_id,
+            KnockDirection::Inbound,
+            scope,
+            message.to_string(),
+            now,
+            retry_after_seconds,
+            None,
+        )
+        .await?;
+        tx.commit().await.map_err(store)?;
+        Ok((record, true))
     }
 
     async fn status_for_node(
@@ -351,6 +434,351 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn denied_account_knock_retries_only_after_one_day() {
+        let w = world().await;
+        let (first, created) = w.knocks.submit(&node('a'), "alice", "hi", 10).await.unwrap();
+        assert!(created);
+        w.knocks.reject(first.id, "admin", 100).await.unwrap();
+
+        let (early, created) = w.knocks.submit(&node('a'), "alice", "retry", 86_499).await.unwrap();
+        assert!(!created);
+        assert_eq!(early.id, first.id);
+
+        let (later, created) = w
+            .knocks
+            .submit(&node('a'), "alice", "retry", 86_500)
+            .await
+            .unwrap();
+        assert!(created);
+        assert_ne!(later.id, first.id);
+        assert_eq!(later.status, KnockStatus::Pending);
+    }
+
+    #[tokio::test]
+    async fn account_submit_ignores_unrelated_outbound_and_resource_history() {
+        let w = world().await;
+        let node_id = node('a');
+        w.knocks
+            .create_knock(
+                &node_id,
+                KnockDirection::Outbound,
+                KnockScope::Account {
+                    requested_username: Some("other".to_string()),
+                },
+                "outbound".to_string(),
+                5,
+                None,
+            )
+            .await
+            .unwrap();
+        w.knocks
+            .create_knock(
+                &node_id,
+                KnockDirection::Inbound,
+                KnockScope::Resource {
+                    resource_id: "doc-a".to_string(),
+                    requested_role: None,
+                },
+                "resource".to_string(),
+                6,
+                None,
+            )
+            .await
+            .unwrap();
+        let (record, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "account", 10, 30)
+            .await
+            .unwrap();
+        assert!(created);
+        assert_eq!(record.node_id, node_id);
+        assert_eq!(record.direction, KnockDirection::Inbound);
+    }
+
+    #[tokio::test]
+    async fn configurable_retry_is_atomic_for_second_denial_and_concurrent_submissions() {
+        let w = world().await;
+        let node_id = node('a');
+        let (first, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "first", 10, 3)
+            .await
+            .unwrap();
+        assert!(created);
+        w.knocks.reject(first.id, "admin", 20).await.unwrap();
+
+        let (early, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "early", 22, 3)
+            .await
+            .unwrap();
+        assert!(!created);
+        assert_eq!(early.id, first.id);
+
+        let (second, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "second", 23, 3)
+            .await
+            .unwrap();
+        assert!(created);
+        assert_ne!(second.id, first.id);
+        w.knocks.reject(second.id, "admin", 30).await.unwrap();
+
+        let (a, b) = tokio::join!(
+            w.knocks.submit_with_retry(&node_id, "alice", "concurrent-a", 33, 3),
+            w.knocks.submit_with_retry(&node_id, "alice", "concurrent-b", 33, 3),
+        );
+        let values = [a, b];
+        let created_count = values.iter().filter(|value| {
+            value
+                .as_ref()
+                .is_ok_and(|(_, created)| *created)
+        }).count();
+        assert_eq!(created_count, 1);
+        let records: Vec<KnockRecord> = values
+            .into_iter()
+            .filter_map(|value| value.ok())
+            .map(|(record, _)| record)
+            .collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].id, records[1].id);
+    }
+
+    #[tokio::test]
+    async fn pending_account_submission_is_node_owned_across_distinct_usernames() {
+        let w = world().await;
+        let node_id = node('a');
+        let (alice, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "first", 10, 3)
+            .await
+            .unwrap();
+        assert!(created);
+        let (same, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "bob", "different", 11, 3)
+            .await
+            .unwrap();
+        assert!(!created);
+        assert_eq!(same.id, alice.id);
+        assert_eq!(same.message, "first");
+    }
+
+    #[tokio::test]
+    async fn retry_window_error_is_not_reported_as_created() {
+        let w = world().await;
+        let node_id = node('a');
+        let (first, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "first", 10, 30)
+            .await
+            .unwrap();
+        assert!(created);
+        w.knocks.reject(first.id, "admin", 20).await.unwrap();
+        let (early, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "early", 49, 30)
+            .await
+            .unwrap();
+        assert!(!created);
+        assert_eq!(early.id, first.id);
+        assert_eq!(early.status, KnockStatus::Denied);
+    }
+
+    #[tokio::test]
+    async fn malformed_denied_account_record_fails_closed() {
+        let w = world().await;
+        let node_id = node('a');
+        let (first, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "first", 10, 30)
+            .await
+            .unwrap();
+        assert!(created);
+        w.knocks.reject(first.id, "admin", 20).await.unwrap();
+        sqlx::query("UPDATE knockz SET processed_at = NULL WHERE id = ?1")
+            .bind(first.id.to_string())
+            .execute(&w.knocks.pool)
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            w.knocks
+                .submit_with_retry(&node_id, "alice", "retry", 100, 30)
+                .await,
+            Err(KnockManagementError::Store(StoreError::Conflict(_)))
+        ));
+    }
+
+    #[tokio::test]
+    async fn invalid_account_history_uuid_fails_closed() {
+        let w = world().await;
+        let node_id = node('a');
+        let (account, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "account", 10, 30)
+            .await
+            .unwrap();
+        assert!(created);
+        sqlx::query("UPDATE knockz SET id = 'not-a-uuid' WHERE id = ?1")
+            .bind(account.id.to_string())
+            .execute(&w.knocks.pool)
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            w.knocks
+                .submit_with_retry(&node_id, "alice", "retry", 100, 30)
+                .await,
+            Err(KnockManagementError::Store(StoreError::Conflict(_)))
+        ));
+    }
+
+    #[tokio::test]
+    async fn older_pending_account_history_is_not_hidden_by_newer_denial() {
+        let w = world().await;
+        let node_id = node('a');
+        let old_id = Uuid::from_u128(1);
+        let new_id = Uuid::from_u128(2);
+        w.knocks
+            .create_knock_with_id(
+                old_id,
+                &node_id,
+                KnockDirection::Inbound,
+                KnockScope::Account {
+                    requested_username: Some("alice".to_string()),
+                },
+                "old pending".to_string(),
+                10,
+                30,
+                None,
+            )
+            .await
+            .unwrap();
+        let newer = w.knocks
+            .create_knock_with_id(
+                new_id,
+                &node_id,
+                KnockDirection::Inbound,
+                KnockScope::Account {
+                    requested_username: Some("bob".to_string()),
+                },
+                "new denied".to_string(),
+                20,
+                30,
+                None,
+            )
+            .await
+            .unwrap();
+        w.knocks.reject(newer.id, "admin", 30).await.unwrap();
+
+        let (record, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "retry", 31, 30)
+            .await
+            .unwrap();
+        assert!(!created);
+        assert_eq!(record.id, old_id);
+        assert_eq!(record.status, KnockStatus::Pending);
+    }
+
+    #[tokio::test]
+    async fn denied_account_timestamp_ties_use_id_order() {
+        let w = world().await;
+        let node_id = node('a');
+        let low_id = Uuid::from_u128(10);
+        let high_id = Uuid::from_u128(20);
+        for (id, username) in [(low_id, "low"), (high_id, "high")] {
+            w.knocks
+                .create_knock_with_id(
+                    id,
+                    &node_id,
+                    KnockDirection::Inbound,
+                    KnockScope::Account {
+                        requested_username: Some(username.to_string()),
+                    },
+                    "denied".to_string(),
+                    10,
+                    30,
+                    None,
+                )
+                .await
+                .unwrap();
+            w.knocks.reject(id, "admin", 20).await.unwrap();
+        }
+
+        let (record, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "retry", 49, 30)
+            .await
+            .unwrap();
+        assert!(!created);
+        assert_eq!(record.id, high_id);
+        assert_eq!(record.status, KnockStatus::Denied);
+    }
+
+    #[tokio::test]
+    async fn latest_account_history_is_not_hidden_by_resource_or_outbound_history() {
+        let w = world().await;
+        let node_id = node('a');
+        let (account, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "account", 10, 30)
+            .await
+            .unwrap();
+        assert!(created);
+        w.knocks.reject(account.id, "admin", 20).await.unwrap();
+        w.knocks
+            .create_knock(
+                &node_id,
+                KnockDirection::Inbound,
+                KnockScope::Resource {
+                    resource_id: "doc-a".to_string(),
+                    requested_role: None,
+                },
+                "resource".to_string(),
+                100,
+                None,
+            )
+            .await
+            .unwrap();
+        w.knocks
+            .create_knock(
+                &node_id,
+                KnockDirection::Outbound,
+                KnockScope::Browse,
+                "outbound".to_string(),
+                200,
+                None,
+            )
+            .await
+            .unwrap();
+
+        let (early, created) = w
+            .knocks
+            .submit_with_retry(&node_id, "alice", "retry", 49, 30)
+            .await
+            .unwrap();
+        assert!(!created);
+        assert_eq!(early.id, account.id);
+    }
+
+    #[tokio::test]
+    async fn database_failure_does_not_become_a_successful_submission() {
+        let pool = crate::sqlite::test_pool().await;
+        let store = SqliteKnockStore::new(pool);
+        store.pool.close().await;
+        assert!(matches!(
+            store
+                .submit_with_retry(&node('a'), "alice", "hello", 10, 30)
+                .await,
+            Err(KnockManagementError::Store(
+                StoreError::Database(_)
+            ))
+        ));
+    }
+
+    #[tokio::test]
     async fn accepting_creates_the_account_and_links_the_device_together() {
         let w = world().await;
         let (knock, _) = w.knocks.submit(&node('a'), "bob", "hi", 10).await.unwrap();
@@ -506,6 +934,7 @@ mod tests {
             knocks: &w.knocks,
             default_role: Role::Member,
             events: &events,
+            retry_after_seconds: 86_400,
         };
 
         let response = api

@@ -18,6 +18,20 @@
 
 import { z } from "zod";
 import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../record/extra.js";
+import {
+  BlobOfferSchema,
+  BlobSeekSchema,
+  ErrorMessageSchema,
+  FriendAcceptAckSchema,
+  FriendRejectSchema,
+  GossipDigestFriendRequestOutcomeSchema,
+  GossipDigestPendingFriendRequestSchema,
+  GossipDigestProfileEntrySchema,
+  HeartbeatSchema,
+  KnockAckSchema,
+  OfflineAnnouncementSchema,
+  ProfileRequestSchema,
+} from "./codegen/schema.js";
 import { FeaturesSchema } from "./features.js";
 import { ACL_KINDS } from "./kinds/acl.js";
 import { BLOB_KINDS } from "./kinds/blob.js";
@@ -27,6 +41,12 @@ import { GOSSIP_KINDS } from "./kinds/gossip.js";
 import { KNOCK_KINDS } from "./kinds/knock.js";
 import { IDENTITY_KIND, PROFILE_KINDS } from "./kinds/profile.js";
 import type { KindDefinition } from "./kinds/types.js";
+
+export {
+  GossipDigestFriendRequestOutcomeSchema,
+  GossipDigestPendingFriendRequestSchema,
+  GossipDigestProfileEntrySchema,
+};
 
 const wireVersion = () => z.number().int().nonnegative().max(1).default(1);
 
@@ -125,52 +145,17 @@ export const GossipDigestPendingKnockSchema = z.object({
 export type GossipDigestPendingKnock = z.infer<typeof GossipDigestPendingKnockSchema>;
 
 /** a profile-doc pointer entry in a gossip digest. */
-export const GossipDigestProfileEntrySchema = z.object({
-  peerNodeId: z.string(),
-  profileDocId: z.string(),
-  updatedAt: z.string(),
-});
 export type GossipDigestProfileEntry = z.infer<typeof GossipDigestProfileEntrySchema>;
 
 /** a friend request being relayed toward `toNodeId` through mutual friends or hubs. */
-export const GossipDigestPendingFriendRequestSchema = z.object({
-  fromNodeId: z.string(),
-  fromUsername: z.string(),
-  fromBio: z.string().optional(),
-  fromAvatarDataUrl: z.string().optional(),
-  fromAccentColor: z.number().optional(),
-  toNodeId: z.string(),
-  toUsername: z.string().optional(),
-  toBio: z.string().optional(),
-  toAvatarDataUrl: z.string().optional(),
-  toAccentColor: z.number().optional(),
-  requestedAt: z.string(),
-  expiresAt: z.string(),
-});
 export type GossipDigestPendingFriendRequest = z.infer<typeof GossipDigestPendingFriendRequestSchema>;
 
 /** the accept or reject of a friend request, relayed back to the original requester `fromNodeId`. */
-export const GossipDigestFriendRequestOutcomeSchema = z.object({
-  fromNodeId: z.string(),
-  resolverNodeId: z.string(),
-  outcome: z.enum(["accepted", "rejected"]),
-  resolverUsername: z.string().optional(),
-  resolverBio: z.string().optional(),
-  resolverAvatarDataUrl: z.string().optional(),
-  resolverAccentColor: z.number().optional(),
-  resolvedAt: z.string(),
-  expiresAt: z.string(),
-});
 export type GossipDigestFriendRequestOutcome = z.infer<typeof GossipDigestFriendRequestOutcomeSchema>;
 
 // ---------------------------------------------------------------------------
 // core message variants
 // ---------------------------------------------------------------------------
-
-const ProfileRequestSchema = z.object({
-  type: z.literal("profile-request"),
-  v: wireVersion(),
-});
 
 const ProfileResponseSchema = z.object({
   type: z.literal("profile-response"),
@@ -214,32 +199,6 @@ const FriendAcceptSchema = z.object({
   ext: ProfileExtSchema,
 });
 
-const FriendAcceptAckSchema = z.object({
-  type: z.literal("friend-accept-ack"),
-  v: wireVersion(),
-  fromNodeId: z.string(),
-});
-
-const FriendRejectSchema = z.object({
-  type: z.literal("friend-reject"),
-  v: wireVersion(),
-  fromNodeId: z.string(),
-});
-
-const HeartbeatSchema = z.object({
-  type: z.literal("heartbeat"),
-  v: wireVersion(),
-  nodeId: z.string(),
-  username: z.string(),
-  appPayload: z.unknown().optional(),
-});
-
-const OfflineAnnouncementSchema = z.object({
-  type: z.literal("offline-announcement"),
-  v: wireVersion(),
-  nodeId: z.string(),
-});
-
 const HelloSchema = z.object({
   type: z.literal("hello"),
   v: wireVersion(),
@@ -267,14 +226,6 @@ const KnockRequestSchema = z.object({
   message: z.string(),
   scope: WireKnockScopeSchema,
   ext: ProfileExtSchema,
-});
-
-const KnockAckSchema = z.object({
-  type: z.literal("knock-ack"),
-  v: wireVersion(),
-  knockId: z.string(),
-  ackerNodeId: z.string(),
-  resourceId: z.string().optional(),
 });
 
 const KnockOutcomeSchema = z.object({
@@ -317,25 +268,6 @@ const GossipDigestSchema = z.object({
   pendingFriendRequests: z.array(GossipDigestPendingFriendRequestSchema).optional(),
   friendRequestOutcomes: z.array(GossipDigestFriendRequestOutcomeSchema).optional(),
   appPayload: z.unknown().optional(),
-});
-
-const BlobSeekSchema = z.object({
-  type: z.literal("blob-seek"),
-  v: wireVersion(),
-  needed: z.array(z.string()).default([]),
-});
-
-const BlobOfferSchema = z.object({
-  type: z.literal("blob-offer"),
-  v: wireVersion(),
-  available: z.array(z.string()).default([]),
-});
-
-const ErrorMessageSchema = z.object({
-  type: z.literal("error"),
-  v: wireVersion(),
-  code: z.string(),
-  message: z.string(),
 });
 
 /** the discriminated union of every core (non-namespaced) friendz message. */
@@ -383,9 +315,10 @@ export type BlobSeekMessage = z.infer<typeof BlobSeekSchema>;
 export type BlobOfferMessage = z.infer<typeof BlobOfferSchema>;
 export type ErrorMessage = z.infer<typeof ErrorMessageSchema>;
 
-export type KindEntry = KindDefinition & {
-  decode: (value: unknown) => CoreMessage;
-  encode: (message: CoreMessage) => CoreMessage;
+export type KindEntry<M extends { type: string } = CoreMessage> = KindDefinition & {
+  decode(value: unknown): M;
+  encode(message: M): M;
+  handle?(message: M, fromNodeId: string): void | Promise<void>;
 };
 
 const KIND_DEFINITIONS = [
