@@ -1,11 +1,12 @@
 import { sha256 } from "@noble/hashes/sha256.js";
 
+import { hexEncode } from "./hex.js";
+export { legacyFriendRecordId, peerKeyFromLegacyIrohNodeId } from "./legacy-iroh.js";
+
 import type {
   EndpointKind,
-  IrohNodeId,
   KeyScheme,
   KnownSuiteId,
-  LegacyIrohMigrationFact,
   PeerKey,
   PeerKeyErrorCode,
   PeerKeyParseResult,
@@ -131,48 +132,6 @@ export function peerKeyFriendRecordId(peerKey: PeerKey):
   const bytes = new TextEncoder().encode(canonical.text);
   const digest = sha256(bytes);
   return { ok: true, record_id: `peer:${hexEncode(digest)}` };
-}
-
-export function peerKeyFromLegacyIrohNodeId(
-  nodeId: IrohNodeId,
-  migrationFact: LegacyIrohMigrationFact,
-):
-  | { ok: true; peer_key: PeerKey }
-  | { ok: false; error: "invalid_node_id" | "migration_fact_not_applicable" } {
-  if (migrationFact !== "legacy_ed25519_v1_verified") {
-    return { ok: false, error: "migration_fact_not_applicable" };
-  }
-  if (
-    !nodeId ||
-    typeof nodeId !== "object" ||
-    nodeId.transport !== "iroh" ||
-    typeof nodeId.node_id !== "string" ||
-    nodeId.node_id.length !== 64 ||
-    !/^[0-9a-f]{64}$/.test(nodeId.node_id)
-  ) {
-    return { ok: false, error: "invalid_node_id" };
-  }
-  const publicKey = hexDecode(nodeId.node_id);
-  if (!publicKey) {
-    return { ok: false, error: "invalid_node_id" };
-  }
-  const peerKey = `ed25519-v1:${nodeId.node_id}` as PeerKey;
-  return { ok: true, peer_key: peerKey };
-}
-
-export function legacyFriendRecordId(nodeId: IrohNodeId):
-  | { ok: true; record_id: string }
-  | { ok: false; error: "invalid_node_id" } {
-  if (
-    !nodeId ||
-    typeof nodeId !== "object" ||
-    nodeId.transport !== "iroh" ||
-    typeof nodeId.node_id !== "string"
-  ) {
-    return { ok: false, error: "invalid_node_id" };
-  }
-  const bytes = new TextEncoder().encode(nodeId.node_id);
-  return { ok: true, record_id: `legacy:${hexEncode(bytes)}` };
 }
 
 const knownSuites: ReadonlyArray<{ id: string; version: number }> = [
@@ -308,20 +267,4 @@ export function endpointKindToWire(kind: EndpointKind):
     return { ok: false, error: "known_endpoint_as_unknown" };
   }
   return { ok: true, wire_name: kind.unknown };
-}
-
-function hexEncode(bytes: Uint8Array): string {
-  let text = "";
-  for (const byte of bytes) {
-    text += byte.toString(16).padStart(2, "0");
-  }
-  return text;
-}
-
-function hexDecode(text: string): Uint8Array | null {
-  const bytes = new Uint8Array(text.length / 2);
-  for (let index = 0; index < text.length; index += 2) {
-    bytes[index / 2] = Number.parseInt(text.slice(index, index + 2), 16);
-  }
-  return bytes;
 }

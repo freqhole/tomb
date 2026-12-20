@@ -93,6 +93,19 @@ export async function mergeRelayedKnock(
   entry: GossipDigestPendingKnock,
   facts: KnockRelayFacts,
 ): Promise<RelayedKnock | null> {
+  const input = entry as {
+    username?: unknown;
+    scope?: { kind?: unknown; requestedRole?: unknown; requestedUsername?: unknown } | null;
+  } | null;
+  if (input?.username === null) {
+    throw new TypeError("invalid knock username");
+  }
+  if (input?.scope?.kind === "resource" && input.scope.requestedRole === null) {
+    throw new TypeError("invalid requested knock role");
+  }
+  if (input?.scope?.kind === "account" && input.scope.requestedUsername === null) {
+    throw new TypeError("invalid requested knock username");
+  }
   const wire = GossipDigestPendingKnockSchema.parse(entry);
   const id = canonicalUuid(wire.knockId);
   const createdAt = timestampMillis(wire.knockedAt);

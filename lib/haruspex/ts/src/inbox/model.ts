@@ -174,11 +174,16 @@ export function inboxDeterministicId(
   }
   const peer = canonicalText(from);
   if (!peer.ok) return { ok: false, error: { kind: "invalid-item" } };
-  const value = new TextDecoder().decode(canonicalJson({
-    from: peer.text,
-    kind,
-    source_item_id: sourceItemId,
-  }));
+  let value: string;
+  try {
+    value = new TextDecoder().decode(canonicalJson({
+      from: peer.text,
+      kind,
+      source_item_id: sourceItemId,
+    }));
+  } catch {
+    return { ok: false, error: { kind: "invalid-item" } };
+  }
   const digest = sha256(new TextEncoder().encode(value));
   return {
     ok: true,

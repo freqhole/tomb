@@ -1,9 +1,7 @@
 // the unified friendz protocol message set - the normative wire-message
 // shapes for peer-to-peer presence, friend requests, knocks, and identity
-// updates. every message is validated against the fixtures the rust crate's
-// message enum was generated from
-// (haruspex/rust/fixtures/protocol/), so a message accepted here parses
-// identically on both sides of the wire.
+// updates. shared fixtures exercise Rust and TypeScript wire behavior;
+// JavaScript number precision and JSON lexical forms leave some differences.
 //
 // normalization:
 //   - the wire discriminant is a `type` field, kebab-case values.
@@ -17,22 +15,30 @@
 //   - knock outcome status is `pending | accepted | denied`.
 
 import { z } from "zod";
-import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../record/extra.js";
 import {
+  AclChangeSchema,
   BlobOfferSchema,
   BlobSeekSchema,
   ErrorMessageSchema,
+  FriendAcceptSchema,
   FriendAcceptAckSchema,
   FriendRejectSchema,
+  FriendRequestSchema,
+  GossipDigestSchema,
   GossipDigestFriendRequestOutcomeSchema,
   GossipDigestPendingFriendRequestSchema,
   GossipDigestProfileEntrySchema,
   HeartbeatSchema,
+  HelloSchema,
+  HelloOkSchema,
+  IdentityUpdateSchema,
   KnockAckSchema,
+  KnockOutcomeSchema,
+  KnockRequestSchema,
   OfflineAnnouncementSchema,
   ProfileRequestSchema,
+  ProfileResponseSchema,
 } from "./codegen/schema.js";
-import { FeaturesSchema } from "./features.js";
 import { ACL_KINDS } from "./kinds/acl.js";
 import { BLOB_KINDS } from "./kinds/blob.js";
 import { CORE_KINDS, ERROR_KIND } from "./kinds/core.js";
@@ -47,102 +53,23 @@ export {
   GossipDigestPendingFriendRequestSchema,
   GossipDigestProfileEntrySchema,
 };
-
-const wireVersion = () => z.number().int().nonnegative().max(1).default(1);
-
-type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
-
-export const ProfileExtSchema = z.preprocess(
-  value => value === null ? undefined : value,
-  z.custom<Record<string, JsonValue>>(value => {
-    if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-    try {
-      const prototype = Object.getPrototypeOf(value);
-      if (prototype !== Object.prototype && prototype !== null) return false;
-      const { bytes, depth } = measureJson(value);
-      if (bytes > EXTRA_MAX_BYTES || depth > EXTRA_MAX_DEPTH) return false;
-      const pending: unknown[] = [value];
-      while (pending.length) {
-        const current = pending.pop();
-        if (typeof current === "number" && Number.isInteger(current) && !Number.isSafeInteger(current)) {
-          return false;
-        }
-        if (current !== null && typeof current === "object") pending.push(...Object.values(current));
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }, "ext must be a bounded JSON object without unsafe integers").optional(),
-);
-
-// ---------------------------------------------------------------------------
-// shared enums
-// ---------------------------------------------------------------------------
-
-/** the grantable role vocabulary carried on the wire (knock-outcome, acl-change). */
-export const WireRoleSchema = z.enum(["viewer", "member", "admin", "root"]);
-export type WireRole = z.infer<typeof WireRoleSchema>;
-
-/** resolution of a knock request. */
-export const WireKnockStatusSchema = z.enum(["pending", "accepted", "denied"]);
-export type WireKnockStatus = z.infer<typeof WireKnockStatusSchema>;
-
-/** whether a peer may browse without knocking first, or must knock. */
-export const BrowseCapabilitySchema = z.enum(["public", "knock"]);
-export type BrowseCapability = z.infer<typeof BrowseCapabilitySchema>;
-
-const TolerantBrowseSchema = z.string().transform((value) =>
-  value === "public" ? "public" : "knock",
-);
-
-/** capability bag carried on the hello/hello-ok handshake. */
-export const CapabilitiesSchema = z.object({
-  browse: TolerantBrowseSchema,
-  features: FeaturesSchema.optional(),
-});
-export type Capabilities = z.infer<typeof CapabilitiesSchema>;
-
-// ---------------------------------------------------------------------------
-// knock scope
-// ---------------------------------------------------------------------------
-
-/**
- * the wire shape of a knock's scope: what access is being requested.
- *   - account: acceptance creates or links a user identity
- *   - browse: list access, no specific resource named
- *   - resource: access to one named resource, with an optional requested role
- */
-export const WireKnockScopeSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("account"),
-    requestedUsername: z.string().optional(),
-  }),
-  z.object({
-    kind: z.literal("browse"),
-  }),
-  z.object({
-    kind: z.literal("resource"),
-    resourceId: z.string(),
-    requestedRole: WireRoleSchema.optional(),
-  }),
-]);
-export type WireKnockScope = z.infer<typeof WireKnockScopeSchema>;
-
-// ---------------------------------------------------------------------------
-// gossip digest sub-shapes
-// ---------------------------------------------------------------------------
-
-/** a pending-knock entry gossiped in a gossip-digest message. */
-export const GossipDigestPendingKnockSchema = z.object({
-  knockId: z.string(),
-  nodeId: z.string(),
-  username: z.string().optional(),
-  message: z.string(),
-  scope: WireKnockScopeSchema,
-  knockedAt: z.string(),
-});
-export type GossipDigestPendingKnock = z.infer<typeof GossipDigestPendingKnockSchema>;
+export {
+  BrowseCapabilitySchema,
+  CapabilitiesSchema,
+  GossipDigestPendingKnockSchema,
+  ProfileExtSchema,
+  WireKnockScopeSchema,
+  WireKnockStatusSchema,
+  WireRoleSchema,
+} from "./shared.js";
+export type {
+  BrowseCapability,
+  Capabilities,
+  GossipDigestPendingKnock,
+  WireKnockScope,
+  WireKnockStatus,
+  WireRole,
+} from "./shared.js";
 
 /** a profile-doc pointer entry in a gossip digest. */
 export type GossipDigestProfileEntry = z.infer<typeof GossipDigestProfileEntrySchema>;
@@ -152,123 +79,6 @@ export type GossipDigestPendingFriendRequest = z.infer<typeof GossipDigestPendin
 
 /** the accept or reject of a friend request, relayed back to the original requester `fromNodeId`. */
 export type GossipDigestFriendRequestOutcome = z.infer<typeof GossipDigestFriendRequestOutcomeSchema>;
-
-// ---------------------------------------------------------------------------
-// core message variants
-// ---------------------------------------------------------------------------
-
-const ProfileResponseSchema = z.object({
-  type: z.literal("profile-response"),
-  v: wireVersion(),
-  username: z.string(),
-  bio: z.string(),
-  avatarDataUrl: z.string(),
-  accentColor: z.number().optional(),
-  profileDocId: z.string().optional(),
-  profileUpdatedAt: z.string().optional(),
-  isHub: z.boolean().optional(),
-  ext: ProfileExtSchema,
-});
-
-const FriendRequestSchema = z.object({
-  type: z.literal("friend-request"),
-  v: wireVersion(),
-  fromNodeId: z.string(),
-  fromUsername: z.string(),
-  // identity info sent alongside a friend request regardless of the
-  // sender's own profile visibility setting - the recipient hasn't
-  // agreed to anything yet, but seeing a name/avatar/bio rather than a
-  // bare node id is expected for a request the sender is actively
-  // initiating themselves.
-  bio: z.string().optional(),
-  avatarDataUrl: z.string().optional(),
-  accentColor: z.number().optional(),
-  isHub: z.boolean().optional(),
-  ext: ProfileExtSchema,
-});
-
-const FriendAcceptSchema = z.object({
-  type: z.literal("friend-accept"),
-  v: wireVersion(),
-  fromNodeId: z.string(),
-  fromUsername: z.string(),
-  bio: z.string().optional(),
-  avatarDataUrl: z.string().optional(),
-  accentColor: z.number().optional(),
-  isHub: z.boolean().optional(),
-  ext: ProfileExtSchema,
-});
-
-const HelloSchema = z.object({
-  type: z.literal("hello"),
-  v: wireVersion(),
-  nodeId: z.string(),
-  username: z.string().optional(),
-  avatarBlobId: z.string().optional(),
-  capabilities: CapabilitiesSchema,
-});
-
-const HelloOkSchema = z.object({
-  type: z.literal("hello-ok"),
-  v: wireVersion(),
-  nodeId: z.string(),
-  username: z.string().optional(),
-  avatarBlobId: z.string().optional(),
-  capabilities: CapabilitiesSchema,
-});
-
-const KnockRequestSchema = z.object({
-  type: z.literal("knock-request"),
-  v: wireVersion(),
-  knockId: z.string(),
-  nodeId: z.string(),
-  username: z.string().optional(),
-  message: z.string(),
-  scope: WireKnockScopeSchema,
-  ext: ProfileExtSchema,
-});
-
-const KnockOutcomeSchema = z.object({
-  type: z.literal("knock-outcome"),
-  v: wireVersion(),
-  knockId: z.string().optional(),
-  status: WireKnockStatusSchema,
-  grantedRole: WireRoleSchema.optional(),
-  grantedResourceIds: z.array(z.string()).default([]),
-  byNodeId: z.string().optional(),
-});
-
-const IdentityUpdateSchema = z.object({
-  type: z.literal("identity-update"),
-  v: wireVersion(),
-  nodeId: z.string(),
-  username: z.string().optional(),
-  avatarDataUrl: z.string().optional(),
-  bio: z.string().optional(),
-  accentColor: z.number().optional(),
-  ext: ProfileExtSchema,
-});
-
-const AclChangeSchema = z.object({
-  type: z.literal("acl-change"),
-  v: wireVersion(),
-  resourceId: z.string(),
-  resourceTitle: z.string().optional(),
-  targetNodeId: z.string(),
-  newRole: WireRoleSchema.optional(),
-  changedBy: z.string(),
-  changedByUsername: z.string(),
-});
-
-const GossipDigestSchema = z.object({
-  type: z.literal("gossip-digest"),
-  v: wireVersion(),
-  pendingKnocks: z.array(GossipDigestPendingKnockSchema).default([]),
-  profiles: z.array(GossipDigestProfileEntrySchema).default([]),
-  pendingFriendRequests: z.array(GossipDigestPendingFriendRequestSchema).optional(),
-  friendRequestOutcomes: z.array(GossipDigestFriendRequestOutcomeSchema).optional(),
-  appPayload: z.unknown().optional(),
-});
 
 /** the discriminated union of every core (non-namespaced) friendz message. */
 export const CoreMessageSchema = z.discriminatedUnion("type", [

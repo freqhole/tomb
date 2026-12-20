@@ -8,8 +8,10 @@ use crate::acl::caller::Caller;
 
 use super::{handle_unsupported, FriendzEvent, FriendzResponse, FriendzService};
 use crate::protocol::codec::{self, CodecError};
+use crate::protocol::features::{negotiate, Agreed, Features};
 use crate::protocol::{
-    is_request_with_registry, FriendzMessage, KindEntry, RegisteredKind, RegisteredMessage,
+    is_request_with_registry, CoreMessage, FriendzMessage, KindEntry, RegisteredKind,
+    RegisteredMessage,
 };
 
 pub type DynamicRegisteredKind = Box<dyn RegisteredKind + Send + Sync>;
@@ -159,13 +161,18 @@ where
     R: tokio::io::AsyncRead + Unpin,
     W: tokio::io::AsyncWrite + Unpin,
 {
+    let mut agreed: Option<Agreed> = None;
     loop {
         let bytes = match codec::read_raw_payload(reader).await {
             Ok(bytes) => bytes,
             Err(CodecError::StreamClosed) => return Ok(()),
             Err(error) => return Err(error.into()),
         };
-        let (message, sidecar) = if service.gossip_sidecar_enabled.load(Ordering::Relaxed) {
+        let capture_sidecar = service.gossip_sidecar_enabled.load(Ordering::Relaxed)
+            || service
+                .gossip_stream_context_enabled
+                .load(Ordering::Relaxed);
+        let (message, sidecar) = if capture_sidecar {
             codec::decode_message_with_gossip(&bytes, router.kinds())?
         } else {
             let raw = serde_json::from_slice(&bytes).map_err(CodecError::from)?;
@@ -173,17 +180,75 @@ where
                 .map_err(CodecError::from)?;
             (message, None)
         };
+        let remote_features = match &message {
+            RegisteredMessage::Core(CoreMessage::Hello {
+                v,
+                node_id,
+                capabilities,
+                ..
+            }) => {
+                agreed = None;
+                (*v == 1 && node_id == &caller.node_id).then(|| capabilities.features.clone())
+            }
+            RegisteredMessage::Core(CoreMessage::HelloOk { .. }) => {
+                agreed = None;
+                None
+            }
+            RegisteredMessage::Unsupported(message)
+                if message.message_type == "hello" || message.message_type == "hello-ok" =>
+            {
+                agreed = None;
+                None
+            }
+            _ => None,
+        };
         let reply = service.dispatch_registered(caller, message, router).await?;
-        if let Some(sidecar) =
-            sidecar.filter(|_| service.gossip_sidecar_enabled.load(Ordering::Relaxed))
-        {
-            let _ = service.events.send(FriendzEvent::GossipDigestRaw {
-                from_node_id: caller.node_id.clone(),
-                sidecar,
-            });
+        if let Some(sidecar) = sidecar {
+            if service.gossip_sidecar_enabled.load(Ordering::Relaxed) {
+                let _ = service.events.send(FriendzEvent::GossipDigestRaw {
+                    from_node_id: caller.node_id.clone(),
+                    sidecar: sidecar.clone(),
+                });
+            }
+            if service
+                .gossip_stream_context_enabled
+                .load(Ordering::Relaxed)
+            {
+                let _ = service.events.send(FriendzEvent::GossipDigestStream {
+                    from_node_id: caller.node_id.clone(),
+                    agreed: agreed.clone(),
+                    payload_bytes: bytes.len(),
+                    sidecar,
+                });
+            }
         }
         if let Some(reply) = reply {
+            let negotiated = match (&remote_features, &reply) {
+                (
+                    Some(remote),
+                    RegisteredMessage::Core(CoreMessage::HelloOk {
+                        v: 1,
+                        node_id,
+                        capabilities,
+                        ..
+                    }),
+                ) if node_id == service.local_node_id() => {
+                    let local = capabilities
+                        .features
+                        .iter()
+                        .filter(|(name, version)| {
+                            !name.is_empty() && name.as_str() != "__proto__" && **version > 0
+                        })
+                        .map(|(name, version)| (name.clone(), *version))
+                        .collect::<Features>();
+                    Some(negotiate(Some(&local), Some(remote)))
+                }
+                _ => None,
+            };
             codec::write_message_with_registry(writer, &reply, router.kinds()).await?;
+            if negotiated.is_some() {
+                agreed = negotiated;
+            }
         }
     }
 }

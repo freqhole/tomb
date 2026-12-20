@@ -189,6 +189,19 @@ function validateNamespaceRules(value: unknown, field: string): PolicyValidation
   return undefined;
 }
 
+function validateProfileRules(value: unknown, field: string): PolicyValidationError | undefined {
+  if (!isRecord(value) ||
+      !hasOnlyKeys(value, ["displayNameMaxChars", "bioMaxChars", "bioMaxLines", "avatarMaxBytes"])) {
+    return invalid(field, "must contain valid profile limits");
+  }
+  try {
+    ProfileRules.fromLimits(value as unknown as SocialPolicy["profileRules"]);
+  } catch {
+    return invalid(field, "must not exceed shared profile limits");
+  }
+  return undefined;
+}
+
 function validatePolicy(value: unknown): PolicyValidationError | undefined {
   const normalized = normalizePolicy(value);
   if (!isRecord(normalized)) return invalid("policy", "must be an object");
@@ -232,17 +245,8 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
   if (!authorizationPolicyParts(normalized.apps)) {
     return invalid("apps", "must contain valid app authorization settings");
   }
-  if (!isRecord(normalized.profileRules) ||
-      !hasOnlyKeys(normalized.profileRules, [
-        "displayNameMaxChars", "bioMaxChars", "bioMaxLines", "avatarMaxBytes",
-      ])) {
-    return invalid("profileRules", "must contain valid profile limits");
-  }
-  try {
-    ProfileRules.fromLimits(normalized.profileRules as unknown as SocialPolicy["profileRules"]);
-  } catch {
-    return invalid("profileRules", "must not exceed shared profile limits");
-  }
+  const profileRulesError = validateProfileRules(normalized.profileRules, "profileRules");
+  if (profileRulesError) return profileRulesError;
 
   if (!isRecord(normalized.accept) ||
       !hasOnlyKeys(normalized.accept, ["rules", "digestsFrom", "relayedRequests", "gossipInvites", "sharesFrom"])) {
@@ -385,12 +389,14 @@ function validatePolicy(value: unknown): PolicyValidationError | undefined {
 function validateBounds(value: unknown, prefix: string): PolicyValidationError | undefined {
   if (!isRecord(value)) return invalid(prefix, "must be an object");
   if (!hasOnlyKeys(value, ["allowedRequestModes", "allowedRelayedRequests", "allowedGossipInvites",
-    "allowedShareAudiences", "acceptMinimumAction", "allowedAcceptConditions", "allowedProfileFields",
+    "allowedShareAudiences", "acceptMinimumAction", "allowedAcceptConditions", "allowedProfileFields", "profileRules",
     "relayScope", "allowedNamespaces", "allowedKinds", "maxItemBytes", "maxBatchBytes", "maxTtlDays",
     "maxOutcomeRetentionDays", "maxRequestsPerPeerPerHour", "minTombstoneRetainDays",
     "allowedKnockAcceptFrom", "maxKnockRetryAfterHours"])) {
     return invalid(prefix, "must contain only known fields");
   }
+  const profileRulesError = validateProfileRules(value.profileRules, `${prefix}.profileRules`);
+  if (profileRulesError) return profileRulesError;
   const enumChecks: Array<[string, readonly string[]]> = [
     ["allowedRequestModes", requestModes],
     ["allowedRelayedRequests", ["same_as_direct", "drop"]],
@@ -927,6 +933,19 @@ export function effectivePolicy(user: unknown, bounds?: unknown): PolicyResult<E
     );
   }
 
+  const profileRules = {
+    ...ProfileRules.fromLimits(policy.profileRules).intersect(ProfileRules.fromLimits(appBounds.profileRules)),
+  };
+  if (Object.keys(profileRules).some((key) =>
+    profileRules[key as keyof typeof profileRules] !== policy.profileRules[key as keyof typeof profileRules]
+  )) {
+    addTrace(trace, "profileRules", null, "app_bounds.profile_rules", {
+      display_name_max_chars: profileRules.displayNameMaxChars,
+      bio_max_chars: profileRules.bioMaxChars,
+      bio_max_lines: profileRules.bioMaxLines,
+      avatar_max_bytes: profileRules.avatarMaxBytes,
+    });
+  }
   const effective: EffectiveSocialPolicy = {
     requestMode,
     accept: {
@@ -937,7 +956,7 @@ export function effectivePolicy(user: unknown, bounds?: unknown): PolicyResult<E
       sharesFrom,
     },
     profile: toProfilePolicy(profile),
-    profileRules: policy.profileRules,
+    profileRules,
     relay: {
       ...policy.relay,
       scope,

@@ -206,4 +206,139 @@ mod tests {
         bad["ext"] = serde_json::json!({"calendar": {"v": 1, "ok": false}});
         assert!(Enveloped::<AppGrantBody>::from_value_with_policy(bad, limits, &registry).is_err());
     }
+
+    #[tokio::test]
+    async fn shared_grant_lifecycle_refreshes_from_persisted_stores() {
+        use crate::identity::PeerKey;
+        use crate::social::{
+            effective_policy, DeltaOperation, MemorySocialStore, PolicyBounds, RecordId,
+            SocialDelta, SocialPolicy, SocialRecord, SocialRecordKind, SocialScope, SocialStore,
+            SqliteSocialStore, UnixMillis,
+        };
+
+        #[derive(Deserialize)]
+        struct Lifecycle {
+            base: Value,
+            steps: Vec<Step>,
+        }
+        #[derive(Deserialize)]
+        #[serde(tag = "op", rename_all = "snake_case")]
+        enum Step {
+            Check {
+                name: String,
+                verb: Verb,
+                now: i64,
+                expected: String,
+            },
+            Grant {
+                rev: u64,
+                verb: Verb,
+                expires_at: Option<i64>,
+            },
+            Revoke {
+                rev: u64,
+                deleted_at: i64,
+            },
+            Policy {
+                rev: u64,
+                unlisted: UnlistedAppPolicy,
+            },
+        }
+
+        let fixture: Lifecycle = serde_json::from_str(include_str!(
+            "../../../fixtures/social/policy/grant-lifecycle.json"
+        ))
+        .unwrap();
+        let owner = PeerKey::parse(&format!("ed25519-v1:{}", "a".repeat(64))).unwrap();
+        let stores: Vec<Box<dyn SocialStore>> = vec![
+            Box::new(MemorySocialStore::new(owner.clone()).unwrap()),
+            Box::new(
+                SqliteSocialStore::new(crate::sqlite::test_pool().await, owner.clone()).unwrap(),
+            ),
+        ];
+        let registry = ExtRegistry::standard();
+        for store in stores {
+            for step in &fixture.steps {
+                let mut tx = store.begin().await.unwrap();
+                let operation = match step {
+                    Step::Check {
+                        name,
+                        verb,
+                        now,
+                        expected,
+                    } => {
+                        for peers in [vec![], vec![owner.clone()]] {
+                            let snapshot = tx
+                                .load(&SocialScope {
+                                    local_peer: owner.clone(),
+                                    peers,
+                                    record_kinds: vec![SocialRecordKind::AppGrant],
+                                    group_ids: vec![],
+                                })
+                                .await
+                                .unwrap();
+                            let effective =
+                                effective_policy(&snapshot.policy, &PolicyBounds::default())
+                                    .unwrap();
+                            let grants = grants_from_records(&snapshot.app_grants).unwrap();
+                            let decision = authorize(
+                                &effective.apps,
+                                &grants,
+                                &registry,
+                                &Caller::new("calendar"),
+                                &Scope::Dataset {
+                                    name: "friends".into(),
+                                },
+                                *verb,
+                                *now,
+                            );
+                            assert_eq!(
+                                serde_json::to_value(decision).unwrap(),
+                                *expected,
+                                "{name}"
+                            );
+                        }
+                        tx.rollback().await;
+                        continue;
+                    }
+                    Step::Grant {
+                        rev,
+                        verb,
+                        expires_at,
+                    } => {
+                        let mut value = fixture.base.clone();
+                        value["rev"] = serde_json::json!(rev);
+                        value["expires_at"] = serde_json::json!(expires_at);
+                        value["scopes"] = serde_json::json!([{
+                            "scope": {"kind": "dataset", "name": "friends"}, "verb": verb
+                        }]);
+                        DeltaOperation::Upsert {
+                            record: SocialRecord::AppGrant(serde_json::from_value(value).unwrap()),
+                        }
+                    }
+                    Step::Revoke { rev, deleted_at } => DeltaOperation::Tombstone {
+                        record_kind: SocialRecordKind::AppGrant,
+                        id: RecordId::new("grant-1").unwrap(),
+                        expected_rev: *rev,
+                        deleted_at: UnixMillis::new(*deleted_at).unwrap(),
+                    },
+                    Step::Policy { rev, unlisted } => {
+                        let mut policy = SocialPolicy::default();
+                        policy.envelope.rev = *rev;
+                        policy.apps.unlisted = *unlisted;
+                        DeltaOperation::Upsert {
+                            record: SocialRecord::SocialPolicy(policy),
+                        }
+                    }
+                };
+                tx.apply(SocialDelta {
+                    operations: vec![operation],
+                    ..SocialDelta::default()
+                })
+                .await
+                .unwrap();
+                tx.commit().await.unwrap();
+            }
+        }
+    }
 }

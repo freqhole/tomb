@@ -6,42 +6,23 @@ import {
   type RecordLimits,
 } from "../record/extra.js";
 import { createExtRegistry, type ExtRegistry } from "../record/ext_registry.js";
+import { canonicalJson } from "../record/canonical.js";
+import { EnvelopeSchema, ExtSchema, ExtraSchema } from "../record/codegen/schema.js";
 import type { RecordBodySpec } from "../record/types.js";
 import type { RecordId, UnixMillis } from "../social/primitives.js";
+import { InboxItemBodySchema } from "./codegen/schema.js";
 import type { InboxItem, InboxItemBody } from "./model.js";
 
 const peer = z.custom<PeerKey>(value => typeof value === "string" && parsePeerKey(value).ok);
-const safe = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const summary = z.looseObject({
-  title: z.string(),
-  subtitle: z.string().nullish(),
-  thumbnail: z.string().nullish(),
-  message: z.string().nullish(),
-});
-const offer = z.discriminatedUnion("kind", [
-  z.looseObject({ kind: z.literal("resource"), resource: z.string(), role: z.enum(["viewer", "member", "admin", "root"]) }),
-  z.looseObject({ kind: z.literal("group"), group: z.string() }),
-]);
-const bodySchema = z.object({
-  kind: z.string().min(1),
-  app: z.string().min(1),
+const bodySchema = InboxItemBodySchema.extend({
   from: peer,
   to: z.array(peer),
-  summary,
-  offer: offer.nullish(),
-  open: z.array(z.looseObject({ target: z.enum(["app", "web"]), url: z.string() })),
-  actions: z.array(z.enum(["accept", "decline", "dismiss", "open"])),
-  state: z.enum(["new", "seen", "accepted", "declined", "dismissed"]),
-  expires_at: safe,
 });
 const recordSchema = bodySchema.extend({
-  id: z.string().min(1),
-  rev: safe,
-  updated_at: safe,
-  deleted_at: safe.nullable(),
-  v: z.number().int().min(1).max(0xffffffff),
-  ext: z.record(z.string(), z.unknown()),
-  extra: z.record(z.string(), z.unknown()),
+  ...EnvelopeSchema.shape,
+  deleted_at: EnvelopeSchema.shape.deleted_at.unwrap(),
+  ext: ExtSchema,
+  extra: ExtraSchema,
 });
 const knownKeys = new Set(Object.keys(recordSchema.shape));
 
@@ -117,11 +98,16 @@ export interface InboxRecordOptions {
 }
 
 export function inboxItemFromWire(input: unknown, options: InboxRecordOptions = {}): InboxItem {
+  const limits = options.limits ?? DEFAULT_RECORD_LIMITS;
+  if (!Number.isSafeInteger(limits.maxBytes) || limits.maxBytes < 0 ||
+      !Number.isSafeInteger(limits.maxDepth) || limits.maxDepth < 0) {
+    throw new RangeError("record limits must be nonnegative safe integers");
+  }
+  canonicalJson(input);
   const parsed = recordSchema.parse(input);
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
     throw new Error("inbox record must be an object");
   }
-  const limits = options.limits ?? DEFAULT_RECORD_LIMITS;
   const raw = input as Record<string, unknown>;
   const unknownFields: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) {

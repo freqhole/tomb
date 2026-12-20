@@ -1,19 +1,138 @@
 //! portable social snapshots, deltas, and adapter ports.
 
-use std::collections::BTreeMap;
-
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::friend::FriendEdge;
 use crate::identity::PeerKey;
-use crate::record::{Enveloped, Envelope, Ext, Extra};
+use crate::record::{Envelope, Enveloped, Ext, Extra, RecordLimits};
 
 use super::{
-    DecisionClaim, OutboundRequest, PendingRequest, PolicyTrace, RateWindow, RecordId,
-    RelayedOutcome, RelayedRequest, SocialPolicy, SocialRecordKind, UnixMillis, AppGrantBody,
+    AppGrantBody, DecisionClaim, OutboundRequest, PendingRequest, PolicyTrace, RateWindow,
+    RecordId, RelayedOutcome, RelayedRequest, SocialPolicy, SocialRecordKind, UnixMillis,
 };
+
+mod store;
+pub(crate) use store::{
+    RecordMap, apply_tombstone, compare_exchange_opaque, list_opaque, load_opaque,
+    rate_windows_map, snapshot_from, upsert, upsert_loaded,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct OpaqueSocialRecord {
+    pub record_kind: String,
+    pub id: RecordId,
+    pub revision: u64,
+    pub updated_at: i64,
+    pub deleted_at: Option<i64>,
+    pub v: u32,
+    pub value: Value,
+}
+
+impl OpaqueSocialRecord {
+    pub fn new(
+        record_kind: String,
+        id: RecordId,
+        revision: u64,
+        updated_at: i64,
+        deleted_at: Option<i64>,
+        v: u32,
+        value: Value,
+    ) -> Result<Self, &'static str> {
+        let record = Self {
+            record_kind,
+            id,
+            revision,
+            updated_at,
+            deleted_at,
+            v,
+            value,
+        };
+        record.validate_envelope()?;
+        Ok(record)
+    }
+
+    pub(crate) fn validate_envelope(&self) -> Result<(), &'static str> {
+        if self.record_kind.is_empty() || self.v == 0 {
+            return Err("invalid opaque social record envelope");
+        }
+        if self.revision > super::MAX_UNIX_MILLIS as u64 {
+            return Err("record revision must be a nonnegative safe integer");
+        }
+        if !matches!(
+            SocialRecordKind::parse(&self.record_kind),
+            SocialRecordKind::Unknown(_)
+        ) {
+            return Err("opaque record kind is reserved for social records");
+        }
+        UnixMillis::new(self.updated_at)?;
+        if let Some(deleted_at) = self.deleted_at {
+            UnixMillis::new(deleted_at)?;
+        }
+        Ok(())
+    }
+
+    pub fn validate_with_limits(&self, limits: RecordLimits) -> Result<(), &'static str> {
+        self.validate_envelope()?;
+        if !limits.contains(&self.value) {
+            return Err("opaque record value exceeds configured limits");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn to_wire_json(&self) -> Result<String, serde_json::Error> {
+        self.validate_envelope()
+            .map_err(|reason| <serde_json::Error as serde::ser::Error>::custom(reason))?;
+        serde_json::to_string(&UnknownSocialRecordWire {
+            kind: "unknown",
+            record_kind: &self.record_kind,
+            id: self.id.as_str(),
+            revision: self.revision,
+            updated_at: self.updated_at,
+            deleted_at: self.deleted_at,
+            v: self.v,
+            value: &self.value,
+        })
+    }
+
+    pub(crate) fn into_social_record(self) -> SocialRecord {
+        SocialRecord::Unknown {
+            kind: self.record_kind,
+            id: self.id.into_string(),
+            revision: self.revision,
+            updated_at: self.updated_at,
+            deleted_at: self.deleted_at,
+            v: self.v,
+            value: self.value,
+        }
+    }
+
+    pub(crate) fn from_social_record(record: &SocialRecord) -> Option<Self> {
+        match record {
+            SocialRecord::Unknown {
+                kind,
+                id,
+                revision,
+                updated_at,
+                deleted_at,
+                v,
+                value,
+            } => Some(Self {
+                record_kind: kind.clone(),
+                id: RecordId::new(id.clone()).ok()?,
+                revision: *revision,
+                updated_at: *updated_at,
+                deleted_at: *deleted_at,
+                v: *v,
+                value: value.clone(),
+            }),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SocialScope {
@@ -233,7 +352,9 @@ impl Serialize for SocialRecord {
             Self::RelayQueueItem(record) => Wire::RelayQueueItem(record),
             Self::SocialPolicy(record) => Wire::SocialPolicy(record),
             Self::AppGrant(record) => Wire::AppGrant(record),
-            Self::Unknown { .. } => unreachable!("unknown social records serialize before this match"),
+            Self::Unknown { .. } => {
+                unreachable!("unknown social records serialize before this match")
+            }
         };
         wire.serialize(serializer)
     }
@@ -270,23 +391,22 @@ impl<'de> Deserialize<'de> for SocialRecord {
                 let revision = object
                     .get("revision")
                     .and_then(Value::as_u64)
-                    .ok_or_else(|| serde::de::Error::custom("unknown record revision is missing"))?;
+                    .ok_or_else(|| {
+                        serde::de::Error::custom("unknown record revision is missing")
+                    })?;
                 let updated_at = object
                     .get("updated_at")
                     .and_then(Value::as_i64)
-                    .ok_or_else(|| serde::de::Error::custom("unknown record updated time is missing"))?;
-                let deleted_at = object
-                    .get("deleted_at")
-                    .and_then(Value::as_i64);
+                    .ok_or_else(|| {
+                        serde::de::Error::custom("unknown record updated time is missing")
+                    })?;
+                let deleted_at = object.get("deleted_at").and_then(Value::as_i64);
                 let v = object
                     .get("v")
                     .and_then(Value::as_u64)
                     .and_then(|value| u32::try_from(value).ok())
                     .ok_or_else(|| serde::de::Error::custom("unknown record version is missing"))?;
-                let payload = object
-                    .get("value")
-                    .cloned()
-                    .unwrap_or(Value::Null);
+                let payload = object.get("value").cloned().unwrap_or(Value::Null);
                 let record = Self::Unknown {
                     kind,
                     id,
@@ -408,15 +528,13 @@ impl SocialRecord {
             Self::FriendEdge(record) => record.peer_key.as_ref().is_some_and(has_peer),
             Self::PendingRequest(record) => has_peer(&record.from.key),
             Self::OutboundRequest(record) => has_peer(&record.to.key),
-            Self::RelayedRequest(record) => {
-                has_peer(&record.from.key) || has_peer(&record.to.key)
-            }
+            Self::RelayedRequest(record) => has_peer(&record.from.key) || has_peer(&record.to.key),
             Self::RelayedOutcome(record) => {
                 has_peer(&record.from.key) || has_peer(&record.resolver.key)
             }
             Self::RelayQueueItem(record) => has_peer(&record.sender) || has_peer(&record.target),
             Self::SocialPolicy(_) => true,
-            Self::AppGrant(_) => false,
+            Self::AppGrant(_) => true,
             Self::Unknown { .. } => false,
         }
     }
@@ -515,8 +633,20 @@ impl SocialRecord {
                 record.validate().map_err(|_| "invalid social policy")
             }
             Self::AppGrant(record) => record.validate().map_err(|_| "invalid app grant"),
-            Self::Unknown { kind, id, revision, updated_at, deleted_at, v, value } => {
-                if kind.is_empty() || id.is_empty() || *v == 0 || *revision > super::MAX_UNIX_MILLIS as u64 {
+            Self::Unknown {
+                kind,
+                id,
+                revision,
+                updated_at,
+                deleted_at,
+                v,
+                value,
+            } => {
+                if kind.is_empty()
+                    || id.is_empty()
+                    || *v == 0
+                    || *revision > super::MAX_UNIX_MILLIS as u64
+                {
                     return Err("invalid unknown record envelope");
                 }
                 UnixMillis::new(*updated_at)?;
@@ -584,7 +714,12 @@ impl SocialRecord {
             }
             Self::SocialPolicy(record) => set_envelope(&mut record.envelope, next_rev, deleted_at),
             Self::AppGrant(record) => set_envelope(&mut record.envelope, next_rev, deleted_at),
-            Self::Unknown { revision, updated_at, deleted_at: tombstone_deleted_at, .. } => {
+            Self::Unknown {
+                revision,
+                updated_at,
+                deleted_at: tombstone_deleted_at,
+                ..
+            } => {
                 *revision = next_rev;
                 *updated_at = deleted_at.get();
                 *tombstone_deleted_at = Some(deleted_at.get());
@@ -756,6 +891,25 @@ pub trait SocialStore: Send + Sync {
 #[async_trait]
 pub trait SocialTransaction: Send {
     async fn load(&mut self, scope: &SocialScope) -> Result<SocialSnapshot, SocialStoreError>;
+    async fn load_opaque(
+        &mut self,
+        kind: &str,
+        id: &RecordId,
+        limits: RecordLimits,
+    ) -> Result<Option<OpaqueSocialRecord>, SocialStoreError>;
+    async fn list_opaque(
+        &mut self,
+        kind: &str,
+        limits: RecordLimits,
+    ) -> Result<Vec<OpaqueSocialRecord>, SocialStoreError>;
+    async fn compare_exchange_opaque(
+        &mut self,
+        kind: &str,
+        id: &RecordId,
+        expected_revision: Option<u64>,
+        next: OpaqueSocialRecord,
+        limits: RecordLimits,
+    ) -> Result<(), SocialStoreError>;
     async fn load_claim(
         &mut self,
         _claim_id: &RecordId,
@@ -780,394 +934,18 @@ pub trait SocialTransaction: Send {
             operation: "claim finalization is blocked pending its recovery contract".to_owned(),
         })
     }
+    /// returns `Conflict` only after confirming no commit occurred and cleanup succeeded.
+    /// ambiguous outcomes and cleanup failures must be reported as `Unavailable`.
     async fn commit(self: Box<Self>) -> Result<(), SocialStoreError>;
     async fn rollback(self: Box<Self>);
-}
-
-pub(crate) type RecordMap = BTreeMap<(String, String), SocialRecord>;
-
-pub(crate) fn snapshot_from(
-    local_peer: PeerKey,
-    records: &RecordMap,
-    rate_windows: &BTreeMap<String, RateWindow>,
-    scope: &SocialScope,
-) -> SocialSnapshot {
-    let mut snapshot = SocialSnapshot {
-        local_peer,
-        policy: SocialPolicy::default(),
-        edges: Vec::new(),
-        pending_requests: Vec::new(),
-        outbound_requests: Vec::new(),
-        relayed_requests: Vec::new(),
-        relayed_outcomes: Vec::new(),
-        rate_windows: Vec::new(),
-        relay_items: Vec::new(),
-        app_grants: Vec::new(),
-        group_memberships: None,
-    };
-
-    for (key, record) in records {
-        if !matches!(record, SocialRecord::SocialPolicy(_) | SocialRecord::AppGrant(_))
-            && !scope.record_kinds.iter().any(|kind| kind.as_str() == key.0)
-        {
-            continue;
-        }
-        if !matches!(record, SocialRecord::SocialPolicy(_) | SocialRecord::AppGrant(_))
-            && !record.peer_matches(&scope.peers)
-        {
-            continue;
-        }
-        match record {
-            SocialRecord::FriendEdge(value) => snapshot.edges.push(value.clone()),
-            SocialRecord::PendingRequest(value) => snapshot.pending_requests.push(value.clone()),
-            SocialRecord::OutboundRequest(value) => snapshot.outbound_requests.push(value.clone()),
-            SocialRecord::RelayedRequest(value) => snapshot.relayed_requests.push(value.clone()),
-            SocialRecord::RelayedOutcome(value) => snapshot.relayed_outcomes.push(value.clone()),
-            SocialRecord::RelayQueueItem(value) => snapshot.relay_items.push(value.clone()),
-            SocialRecord::SocialPolicy(value) if value.envelope.deleted_at.is_none() => {
-                snapshot.policy = value.clone()
-            }
-            SocialRecord::AppGrant(value) => snapshot.app_grants.push(value.clone()),
-            SocialRecord::Unknown { .. } => {}
-            _ => {}
-        }
+    /// the default is trustworthy only for adapters whose rollback cannot fail.
+    /// adapters with fallible rollback must override this method.
+    async fn rollback_checked(self: Box<Self>) -> Result<(), SocialStoreError> {
+        self.rollback().await;
+        Ok(())
     }
-
-    for peer in &scope.peers {
-        if let Ok(key) = peer.canonical_text() {
-            if let Some(window) = rate_windows.get(&key) {
-                snapshot.rate_windows.push(window.clone());
-            }
-        }
-    }
-
-    snapshot
-        .edges
-        .sort_by(|left, right| left.record_id.cmp(&right.record_id));
-    snapshot
-        .pending_requests
-        .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
-    snapshot
-        .outbound_requests
-        .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
-    snapshot
-        .relayed_requests
-        .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
-    snapshot
-        .relayed_outcomes
-        .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
-    snapshot
-        .relay_items
-        .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
-    snapshot
-        .app_grants
-        .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
-    snapshot
-}
-
-pub(crate) fn upsert(
-    records: &mut RecordMap,
-    record: SocialRecord,
-) -> Result<bool, SocialStoreError> {
-    record
-        .validate()
-        .map_err(|reason| SocialStoreError::CorruptRecord {
-            record_id: record.id().to_owned(),
-            reason: reason.to_owned(),
-        })?;
-    serde_json::to_value(&record).map_err(|error| SocialStoreError::CorruptRecord {
-        record_id: record.id().to_owned(),
-        reason: error.to_string(),
-    })?;
-    let key = (record.kind().as_str().to_owned(), record.id().to_owned());
-    if let Some(existing) = records.get(&key) {
-        if existing == &record {
-            return Ok(false);
-        }
-        if record.revision() <= existing.revision() {
-            return Err(SocialStoreError::Conflict {
-                record_id: record.id().to_owned(),
-            });
-        }
-    }
-    records.insert(key, record);
-    Ok(true)
-}
-
-pub(crate) fn apply_tombstone(
-    records: &mut RecordMap,
-    record_kind: SocialRecordKind,
-    id: RecordId,
-    expected_rev: u64,
-    deleted_at: UnixMillis,
-) -> Result<bool, SocialStoreError> {
-    if expected_rev > super::MAX_UNIX_MILLIS as u64 {
-        return Err(SocialStoreError::CorruptRecord {
-            record_id: id.as_str().to_owned(),
-            reason: "expected revision is outside the safe-integer range".to_owned(),
-        });
-    }
-    let key = (record_kind.as_str().to_owned(), id.as_str().to_owned());
-    let Some(record) = records.get_mut(&key) else {
-        return Err(SocialStoreError::Conflict {
-            record_id: id.as_str().to_owned(),
-        });
-    };
-    if record.revision() != expected_rev {
-        return Err(SocialStoreError::Conflict {
-            record_id: id.as_str().to_owned(),
-        });
-    }
-    if let Err(reason) = record.set_tombstone(expected_rev, deleted_at) {
-        return Err(SocialStoreError::CorruptRecord {
-            record_id: id.as_str().to_owned(),
-            reason: reason.to_owned(),
-        });
-    }
-    Ok(true)
-}
-
-pub(crate) fn rate_windows_map(
-    windows: impl IntoIterator<Item = RateWindow>,
-) -> Result<BTreeMap<String, RateWindow>, SocialStoreError> {
-    let mut result = BTreeMap::new();
-    for window in windows {
-        window
-            .validate()
-            .map_err(|reason| SocialStoreError::CorruptRecord {
-                record_id: format!("{:?}", window.peer),
-                reason: reason.to_owned(),
-            })?;
-        if window.attempts.len() > 5 || window.attempts.windows(2).any(|pair| pair[0] > pair[1]) {
-            return Err(SocialStoreError::CorruptRecord {
-                record_id: format!("{:?}", window.peer),
-                reason: "rate window must be ordered and contain at most five attempts".to_owned(),
-            });
-        }
-        let key = window.peer.canonical_text().expect("validated peer key");
-        if result.contains_key(&key) {
-            return Err(SocialStoreError::CorruptRecord {
-                record_id: key,
-                reason: "duplicate rate window for peer".to_owned(),
-            });
-        }
-        result.insert(key, window);
-    }
-    Ok(result)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::record::MAX_EXTRA_BYTES;
-    use serde_json::json;
-
-    fn peer_text() -> String {
-        format!("ed25519-v1:{}", "ab".repeat(32))
-    }
-
-    fn relay_queue_value() -> Value {
-        json!({
-            "id": "relay-1",
-            "rev": 0,
-            "updated_at": 1,
-            "deleted_at": null,
-            "v": 1,
-            "ext": {},
-            "extra": {},
-            "sender": peer_text(),
-            "target": peer_text(),
-            "item": {"kind": "opaque"}
-        })
-    }
-
-    #[test]
-    fn delta_uses_the_portable_tagged_operation_and_record_shapes() {
-        let value = json!({
-            "operations": [{
-                "op": "upsert",
-                "record": {
-                    "kind": "outbound_request",
-                    "record": {
-                        "id": "request-1",
-                        "rev": 0,
-                        "updated_at": 1,
-                        "deleted_at": null,
-                        "v": 1,
-                        "ext": {"future": {"v": 2}},
-                        "extra": {"future": "kept"},
-                        "to": {
-                            "key": format!("ed25519-v1:{}", "ab".repeat(32)),
-                            "card": {
-                                "display_name": "peer",
-                                "bio": "",
-                                "ext": {"presentation": {"v": 1, "accent": null}}
-                            }
-                        },
-                        "future_body": {"kept": true},
-                        "sent_at": 1,
-                        "expires_at": null,
-                        "status": "pending"
-                    }
-                }
-            }],
-            "claim": null,
-            "rate_windows": [],
-            "policy_trace": []
-        });
-        let delta: SocialDelta = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(serde_json::to_value(delta).unwrap(), value);
-    }
-
-    #[test]
-    fn tombstone_revision_is_a_safe_integer() {
-        let operation = json!({
-            "op": "tombstone",
-            "record_kind": "pending_request",
-            "id": "record-1",
-            "expected_rev": super::super::MAX_UNIX_MILLIS + 1,
-            "deleted_at": 1
-        });
-        assert!(serde_json::from_value::<DeltaOperation>(operation).is_err());
-    }
-
-    #[test]
-    fn relay_queue_scope_matches_either_explicit_endpoint() {
-        let sender = PeerKey::parse(&peer_text()).unwrap();
-        let target = PeerKey::parse(&format!("ed25519-v1:{}", "cd".repeat(32))).unwrap();
-        let mut value = relay_queue_value();
-        value["target"] = json!(target.canonical_text().unwrap());
-        let record =
-            SocialRecord::RelayQueueItem(serde_json::from_value::<RelayQueueItem>(value).unwrap());
-        assert!(record.peer_matches(std::slice::from_ref(&sender)));
-        assert!(record.peer_matches(std::slice::from_ref(&target)));
-        assert!(record.peer_matches(&[sender, target]));
-        assert!(!record.peer_matches(&[]));
-        let unrelated = PeerKey::parse(&format!("ed25519-v1:{}", "ef".repeat(32))).unwrap();
-        assert!(!record.peer_matches(&[unrelated]));
-    }
-
-    #[test]
-    fn relay_queue_rejects_dropped_bags_on_read_and_write() {
-        let mut portable = relay_queue_value();
-        portable["ext"] = json!({"app": {"kept": true}});
-        portable["extra"] = json!({"future": "kept"});
-        let record: RelayQueueItem = serde_json::from_value(portable.clone()).unwrap();
-        assert_eq!(serde_json::to_value(record).unwrap(), portable);
-
-        for field in ["ext", "extra"] {
-            let mut value = relay_queue_value();
-            value[field] = json!({"oversized": "x".repeat(MAX_EXTRA_BYTES)});
-            assert!(
-                serde_json::from_value::<RelayQueueItem>(value).is_err(),
-                "dropped {field} was accepted"
-            );
-        }
-
-        let mut record: RelayQueueItem = serde_json::from_value(relay_queue_value()).unwrap();
-        record.ext = serde_json::from_value(json!({
-            "oversized": "x".repeat(MAX_EXTRA_BYTES)
-        }))
-        .unwrap();
-        assert!(record.ext.was_dropped());
-        assert!(serde_json::to_value(&record).is_err());
-
-        record.ext = Ext::new();
-        record.extra = serde_json::from_value(json!({
-            "oversized": "x".repeat(MAX_EXTRA_BYTES)
-        }))
-        .unwrap();
-        assert!(record.extra.was_dropped());
-        assert!(serde_json::to_value(&record).is_err());
-    }
-
-    #[test]
-    fn unknown_social_record_round_trips_without_a_known_kind_match() {
-        let record = SocialRecord::Unknown {
-            kind: "future.social.kind".to_owned(),
-            id: "future-record".to_owned(),
-            revision: 2,
-            updated_at: 7,
-            deleted_at: None,
-            v: 3,
-            value: json!({"opaque": ["kept", 4]}),
-        };
-        let wire = serde_json::to_value(&record).unwrap();
-        let decoded: SocialRecord = serde_json::from_value(wire).unwrap();
-        assert_eq!(record, decoded);
-    }
-
-    #[test]
-    fn social_record_rejects_dropped_bags_on_read_and_write() {
-        let outbound = json!({
-            "id": "request-1",
-            "rev": 0,
-            "updated_at": 1,
-            "deleted_at": null,
-            "v": 1,
-            "ext": {},
-            "extra": {},
-            "to": {
-                "key": peer_text(),
-                "card": {
-                    "display_name": "peer",
-                    "bio": "",
-                    "ext": {"presentation": {"v": 1, "accent": null}}
-                }
-            },
-            "sent_at": 1,
-            "expires_at": null,
-            "status": "pending"
-        });
-        let mut outbound = outbound;
-        outbound["extra"] = json!({"future": "kept"});
-        let portable_wire = json!({
-            "kind": "outbound_request",
-            "record": outbound.clone()
-        });
-        let portable: SocialRecord = serde_json::from_value(portable_wire.clone()).unwrap();
-        assert_eq!(serde_json::to_value(portable).unwrap(), portable_wire);
-
-        for field in ["ext", "extra"] {
-            let mut wire = json!({
-                "kind": "outbound_request",
-                "record": outbound.clone()
-            });
-            wire["record"][field] = json!({"oversized": "x".repeat(MAX_EXTRA_BYTES)});
-            assert!(
-                serde_json::from_value::<SocialRecord>(wire).is_err(),
-                "dropped {field} was accepted"
-            );
-        }
-
-        let mut record: SocialRecord = serde_json::from_value(json!({
-            "kind": "outbound_request",
-            "record": outbound
-        }))
-        .unwrap();
-        {
-            let SocialRecord::OutboundRequest(request) = &mut record else {
-                unreachable!();
-            };
-            request.ext = serde_json::from_value(json!({
-                "oversized": "x".repeat(MAX_EXTRA_BYTES)
-            }))
-            .unwrap();
-            assert!(request.ext.was_dropped());
-        }
-        assert!(serde_json::to_value(&record).is_err());
-
-        {
-            let SocialRecord::OutboundRequest(request) = &mut record else {
-                unreachable!();
-            };
-            request.ext = Ext::new();
-            request.extra = serde_json::from_value(json!({
-                "oversized": "x".repeat(MAX_EXTRA_BYTES)
-            }))
-            .unwrap();
-            assert!(request.extra.was_dropped());
-        }
-        assert!(serde_json::to_value(&record).is_err());
-    }
-}
+#[path = "contract/tests.rs"]
+mod tests;

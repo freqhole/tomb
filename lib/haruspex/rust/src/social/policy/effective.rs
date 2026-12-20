@@ -244,11 +244,21 @@ pub fn effective_policy(
         "knock.retry_after_hours",
         "app_bounds.max_knock_retry_after_hours",
     );
+    let profile_rules = user.profile_rules.intersect(&bounds.profile_rules);
+    if profile_rules != user.profile_rules {
+        trace_serialized(
+            &mut trace,
+            "profile_rules",
+            None,
+            "app_bounds.profile_rules",
+            &profile_rules,
+        )?;
+    }
     Ok(EffectiveSocialPolicy {
         request_mode,
         accept,
         profile,
-        profile_rules: user.profile_rules,
+        profile_rules,
         relay,
         limits,
         blocked: user.blocked,

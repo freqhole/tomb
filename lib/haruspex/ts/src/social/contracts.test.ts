@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PeerKey } from "../identity/index.js";
+import { ExtRegistry } from "../record/ext_registry.js";
 import {
   contactSnapshotFromIntroduction,
   ContactSnapshotSchema,
@@ -10,10 +11,13 @@ import {
   SocialDeltaSchema,
   SocialScopeSchema,
   SocialRecordSchema,
+  socialRecordSchema,
+  socialSnapshotSchema,
   SocialSnapshotSchema,
   type SocialScope,
 } from "./contracts.js";
 import { createMemorySocialStore } from "./memory.js";
+import { appGrantRecordFromWire, grantsFromRecords } from "./grant.js";
 import {
   pendingRequestFromWire,
   relayedOutcomeFromWire,
@@ -70,6 +74,23 @@ function pendingRequest(rev = 0) {
     extra: { future: true },
     future_field: "preserved",
   });
+}
+
+function appGrantWire(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "grant-1",
+    rev: 0,
+    updated_at: 1,
+    deleted_at: null,
+    v: 1,
+    ext: {},
+    extra: {},
+    app: "calendar",
+    scopes: [{ scope: { kind: "dataset", name: "friends" }, verb: "write" }],
+    granted_at: 1,
+    expires_at: null,
+    ...overrides,
+  };
 }
 
 describe("portable social contracts", () => {
@@ -514,6 +535,81 @@ describe("portable social contracts", () => {
       },
       effects: [effect],
     }).effects).toEqual([effect]);
+  });
+
+  it("loads and revokes owner-scoped grants independently of peer filters", async () => {
+    const grant = appGrantRecordFromWire(appGrantWire());
+    const store = createMemorySocialStore({ ...snapshot(), appGrants: [grant] });
+    const load = async (peers: PeerKey[]) => {
+      const transaction = await store.begin();
+      const loaded = await transaction.load({
+        localPeer: peer,
+        peers,
+        recordKinds: ["app_grant"],
+        groupIds: [],
+      });
+      await transaction.rollback();
+      return loaded.appGrants;
+    };
+
+    expect(await load([])).toHaveLength(1);
+    expect(await load([peer2])).toHaveLength(1);
+    const excluded = await (async () => {
+      const transaction = await store.begin();
+      const loaded = await transaction.load({ ...scope(), recordKinds: [] });
+      await transaction.rollback();
+      return loaded.appGrants;
+    })();
+    expect(excluded).toEqual([]);
+
+    const revocation = await store.begin();
+    await revocation.apply(SocialDeltaSchema.parse({
+      operations: [{
+        op: "tombstone",
+        record_kind: "app_grant",
+        id: grant.id,
+        expected_rev: grant.rev,
+        deleted_at: 2,
+      }],
+      claim: null,
+      rateWindows: [],
+      policyTrace: [],
+    }));
+    await revocation.commit();
+
+    for (const peers of [[], [peer2]]) {
+      const revoked = await load(peers);
+      expect(revoked[0]?.deleted_at).toBe(2);
+      expect(grantsFromRecords(revoked)).toEqual([]);
+    }
+  });
+
+  it("passes extension registries and record limits to app grant validation", () => {
+    const registry = new ExtRegistry();
+    registry.register({
+      namespace: "calendar",
+      owner: "calendar",
+      version: 1,
+      carriageKinds: ["social.app_grant"],
+      maxBytes: 128,
+      validateV1: (value) => (value as Record<string, unknown>).enabled === true,
+    });
+    const valid = appGrantWire({ ext: { calendar: { v: 1, enabled: true } } });
+    const invalid = appGrantWire({ ext: { calendar: { v: 1, enabled: false } } });
+    const options = { registry };
+    expect(socialRecordSchema(options).parse({ kind: "app_grant", record: valid })).toMatchObject({
+      kind: "app_grant",
+    });
+    expect(socialRecordSchema(options).safeParse({ kind: "app_grant", record: invalid }).success)
+      .toBe(false);
+    expect(socialSnapshotSchema(options).safeParse({
+      ...snapshot(),
+      appGrants: [valid],
+    }).success).toBe(true);
+    expect(socialSnapshotSchema({ ...options, maxBytes: 4 }).safeParse({
+      ...snapshot(),
+      appGrants: [valid],
+    }).success).toBe(false);
   });
 
   it("rejects a competing target claim and stale memory transaction", async () => {

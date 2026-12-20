@@ -16,11 +16,13 @@ use InboxItemBody
 use InboxItemDelivery
 use InboxOffer
 use InboxQuery
+use InboxReadError
 use InboxRegistry
 use InboxState
 use InboxStore
 use InboxStoreError
 use InboxSummary
+use InboxWriteError
 use InsertResult
 use MemoryInboxStore
 use NO_EXPIRY_AT
@@ -35,9 +37,12 @@ use ShareError
 use SharePolicy
 use SharePolicyValidationError
 use ShareRecipient
+use SocialInboxStore
 use deliver_to_resource_admins
 use dispatch_action
+use dispatch_inbox_authorized
 use inbox_deterministic_id
+use list_inbox_authorized
 use receive_delivery
 use send_group_invite
 use send_share

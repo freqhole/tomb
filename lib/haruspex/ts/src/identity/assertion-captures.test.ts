@@ -1,11 +1,10 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import {
-  base64ToUint8Array,
-  serializeAuthenticationCredential,
-} from "../webauthn/codec.js";
+import { loginWithPasskey, type GetCredentialFn } from "../webauthn/ceremony.js";
+import { serializeAuthenticationCredential } from "../webauthn/codec.js";
+import type { WebauthnTransport } from "../webauthn/transport.js";
 
 interface CapturedAssertion {
   rp_id: string;
@@ -30,31 +29,95 @@ function bytes(value: string): Buffer {
   return Buffer.from(value, "base64url");
 }
 
+function browserBytes(value: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(bytes(value));
+}
+
+function browserCredential(fixture: CapturedAssertion): PublicKeyCredential {
+  return {
+    id: fixture.credential_id,
+    rawId: browserBytes(fixture.credential_id).buffer,
+    response: {
+      authenticatorData: browserBytes(fixture.authenticator_data).buffer,
+      clientDataJSON: browserBytes(fixture.client_data_json).buffer,
+      signature: browserBytes(fixture.signature).buffer,
+      userHandle: null,
+    },
+  } as unknown as PublicKeyCredential;
+}
+
+function wireCredential(fixture: CapturedAssertion): ReturnType<typeof serializeAuthenticationCredential> {
+  return {
+    id: fixture.credential_id,
+    rawId: fixture.credential_id,
+    type: "public-key",
+    response: {
+      authenticatorData: fixture.authenticator_data,
+      clientDataJSON: fixture.client_data_json,
+      signature: fixture.signature,
+      userHandle: undefined,
+    },
+  };
+}
+
 describe.each(["passkey", "fido-security-key"])("captured %s assertion", (name) => {
   const fixture = capture(name);
 
   it("round trips the captured browser assertion through the existing codec", () => {
-    const credential = {
-      id: fixture.credential_id,
-      rawId: base64ToUint8Array(fixture.credential_id).buffer,
-      response: {
-        authenticatorData: base64ToUint8Array(fixture.authenticator_data).buffer,
-        clientDataJSON: base64ToUint8Array(fixture.client_data_json).buffer,
-        signature: base64ToUint8Array(fixture.signature).buffer,
-        userHandle: null,
-      },
-    } as unknown as PublicKeyCredential;
+    expect(serializeAuthenticationCredential(browserCredential(fixture))).toEqual(wireCredential(fixture));
+  });
 
-    expect(serializeAuthenticationCredential(credential)).toEqual({
-      id: fixture.credential_id,
-      rawId: fixture.credential_id,
-      type: "public-key",
-      response: {
-        authenticatorData: fixture.authenticator_data,
-        clientDataJSON: fixture.client_data_json,
-        signature: fixture.signature,
-        userHandle: undefined,
+  it("passes the captured assertion through the login wrapper and preserves a transport denial", async () => {
+    const loginStart = vi.fn<WebauthnTransport["loginStart"]>().mockResolvedValue({
+      success: true,
+      data: {
+        nonce: "capture-nonce",
+        challenge: {
+          publicKey: {
+            challenge: fixture.challenge,
+            rpId: fixture.rp_id,
+            userVerification: "required",
+            allowCredentials: [{ type: "public-key", id: fixture.credential_id }],
+          },
+        },
       },
+    });
+    const loginFinish = vi.fn<WebauthnTransport["loginFinish"]>().mockResolvedValue({
+      success: false,
+      error: "fixture is not authorization",
+    });
+    const transport: WebauthnTransport = {
+      loginStart,
+      loginFinish,
+      registerStart: vi.fn<WebauthnTransport["registerStart"]>(),
+      registerFinish: vi.fn<WebauthnTransport["registerFinish"]>(),
+      whoami: vi.fn<WebauthnTransport["whoami"]>(),
+    };
+    const getCredential = vi.fn<GetCredentialFn>().mockResolvedValue(browserCredential(fixture));
+
+    expect(await loginWithPasskey(transport, { username: "alice" }, {
+      origin: fixture.origin,
+      getCredential,
+    })).toEqual({ success: false, error: "fixture is not authorization" });
+    expect(loginStart).toHaveBeenCalledExactlyOnceWith({
+      username: "alice",
+      origin: fixture.origin,
+    });
+    expect(getCredential).toHaveBeenCalledExactlyOnceWith({
+      publicKey: {
+        challenge: browserBytes(fixture.challenge),
+        rpId: fixture.rp_id,
+        userVerification: "required",
+        allowCredentials: [{
+          type: "public-key",
+          id: browserBytes(fixture.credential_id),
+        }],
+      },
+    });
+    expect(loginFinish).toHaveBeenCalledExactlyOnceWith({
+      nonce: "capture-nonce",
+      origin: fixture.origin,
+      credential: wireCredential(fixture),
     });
   });
 

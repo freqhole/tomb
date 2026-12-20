@@ -1,6 +1,15 @@
-import type { AcceptFacts } from "./accept.js";
-import type { DecisionIds, FriendRequestOutcomeEvent, IncomingFriendRequest } from "./decision.js";
+import { evaluateAccept, type AcceptAction, type AcceptFacts } from "./accept.js";
+import { calculateFriendRequestDeadline } from "./deadline.js";
+import {
+  claimIdLookupKey,
+  DecisionIdsSchema,
+  lockTargetFor,
+  type DecisionIds,
+  type FriendRequestOutcomeEvent,
+  type IncomingFriendRequest,
+} from "./decision.js";
 import type {
+  DeltaOperation,
   Decision,
   EffectiveSocialPolicy,
   Result,
@@ -9,26 +18,64 @@ import type {
   SocialSnapshot,
 } from "./contracts.js";
 import type { UnixMillis } from "./primitives.js";
-import { RecordIdSchema, UnixMillisSchema } from "./primitives.js";
+import { RecordIdSchema, UnixMillisSchema, type RecordId } from "./primitives.js";
+import { pendingRequestFromWire } from "./model.js";
 
-function notYetImplemented(operation: string): Result<Decision, SocialError> {
-  return { ok: false, error: { code: "not_yet_implemented", operation } };
+interface ClaimReference {
+  readonly id: RecordId;
+  readonly target: string;
 }
 
-function claim(ids: DecisionIds, target: string, now: UnixMillis, decision: string) {
-  return {
-    id: RecordIdSchema.parse(ids.values[target] ?? `${ids.eventKey}:${target}`),
-    target,
-    decision,
-    decidedAt: UnixMillisSchema.parse(now),
-  };
+function claimReference(
+  ids: DecisionIds,
+  eventKind: string,
+  peer: IncomingFriendRequest["from"],
+  requestId: string,
+): Result<ClaimReference, SocialError> {
+  const parsedIds = DecisionIdsSchema.safeParse({
+    event_key: ids?.eventKey,
+    values: ids?.values,
+  });
+  if (!parsedIds.success) {
+    return {
+      ok: false,
+      error: { code: "invalid_record", field: "decision_ids", reason: "invalid decision ids" },
+    };
+  }
+  let target: string;
+  try {
+    target = lockTargetFor(peer, requestId, eventKind);
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid_record",
+        field: "claim.target",
+        reason: error instanceof Error ? error.message : "invalid claim target",
+      },
+    };
+  }
+  const key = claimIdLookupKey(parsedIds.data.eventKey, eventKind, target);
+  const id = RecordIdSchema.safeParse(parsedIds.data.values[key]);
+  if (!id.success) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid_record",
+        field: "decision_ids.values",
+        reason: `missing stable claim id: ${key}`,
+      },
+    };
+  }
+  return { ok: true, value: { id: id.data, target } };
 }
 
 function sourceAllowed(
   source: IncomingFriendRequest["source"],
   policy: EffectiveSocialPolicy,
 ): boolean {
-  if (source === "direct") return policy.requestMode === "everyone";
+  if (policy.requestMode !== "everyone") return false;
+  if (source === "direct") return true;
   if (source === "relayed") {
     return policy.accept.relayedRequests !== "drop";
   }
@@ -36,6 +83,29 @@ function sourceAllowed(
     return policy.accept.gossipInvites !== "drop";
   }
   return false;
+}
+
+function claimedDecision(
+  claimReference: ClaimReference,
+  now: UnixMillis,
+  decision: string,
+  policy: EffectiveSocialPolicy,
+  operations: readonly DeltaOperation[] = [],
+): Decision {
+  return {
+    delta: {
+      operations,
+      claim: {
+        id: claimReference.id,
+        target: claimReference.target,
+        decision,
+        decidedAt: UnixMillisSchema.parse(now),
+      },
+      rateWindows: [],
+      policyTrace: policy.trace,
+    },
+    effects: [],
+  };
 }
 
 /** applies an incoming request without trusting its payload as authorization evidence. */
@@ -47,33 +117,144 @@ export function decideIncomingFriendRequest(
   now: UnixMillis,
   ids: DecisionIds,
 ): Result<Decision, SocialError> {
+  const claimInfo = claimReference(ids, "incoming_friend_request", event.from, event.requestId);
+  if (!claimInfo.ok) return claimInfo;
+  const claimRef = claimInfo.value;
   const peerEdge = snapshot.edges.find((edge) => edge.peer_key === event.from);
-  if (peerEdge?.status === "blocked") {
-    return notYetImplemented("blocked_peer_dropped");
+  if (peerEdge?.status === "blocked" || facts.friendStatus === "blocked") {
+    return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", policy) };
   }
   if (!sourceAllowed(event.source, policy)) {
-    return notYetImplemented("indirect_request_dropped");
+    return { ok: true, value: claimedDecision(claimRef, now, "drop_request_mode", policy) };
   }
-  const target = `social/request/${event.requestId}`;
-  const decision = facts.friendStatus === "blocked"
-    ? "blocked"
-    : facts.isFriend
-      ? "accept"
-      : facts.hasOutboundRequest
-        ? "accept"
-        : "pending";
-  const claimId = claim(ids, target, now, decision);
+
+  const outbound = snapshot.outboundRequests.find((request) =>
+    request.to.key === event.from &&
+    request.status === "pending" &&
+    request.deleted_at == null &&
+    (request.expires_at == null || request.expires_at > now)
+  );
+  const friendStatus = peerEdge?.status ?? null;
+  const trustedFacts: AcceptFacts = {
+    ...facts,
+    friendStatus,
+    isFriend: friendStatus === "accepted" || friendStatus === "allowed",
+    hasOutboundRequest: outbound !== undefined,
+  };
+  const evaluated = evaluateAccept(policy.accept.rules, trustedFacts);
+  if (!evaluated.ok) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid_record",
+        field: "accept.rules",
+        reason: evaluated.error.message,
+      },
+    };
+  }
+  if (evaluated.value.kind === "blocked") {
+    return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", policy) };
+  }
+  const action: AcceptAction = evaluated.value.action;
+  if (action === "ignore") {
+    return { ok: true, value: claimedDecision(claimRef, now, "ignore", policy) };
+  }
+  const status = action === "accept" ? "accepted" : action === "reject" ? "rejected" : "pending";
+  const existing = snapshot.pendingRequests.find((request) => request.id === event.requestId);
+  let expiresAt: UnixMillis;
+  try {
+    expiresAt = calculateFriendRequestDeadline({
+      now,
+      originalSentAt: event.sentAt,
+      carriedExpiresAt: event.expiresAt,
+      existingDeadline: existing?.expires_at,
+      ttlDays: policy.relay.ttlDays,
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid_record",
+        field: "incoming friend request expiry",
+        reason: error instanceof Error ? error.message : "invalid request deadline",
+      },
+    };
+  }
+  if (expiresAt <= now) {
+    return { ok: true, value: claimedDecision(claimRef, now, "drop_expired", policy) };
+  }
+  const avatar = event.introduction.avatar == null
+    ? null
+    : event.introduction.avatar.startsWith("blake3:")
+      ? { kind: "blake3" as const, value: event.introduction.avatar.slice("blake3:".length) }
+      : { kind: "data_url" as const, value: event.introduction.avatar };
+  const profileExt = event.introduction.accent == null
+    ? {}
+    : { presentation: { v: 1, accent: event.introduction.accent } };
+  let pending;
+  try {
+    pending = pendingRequestFromWire({
+      id: event.requestId,
+      rev: existing === undefined ? 0 : existing.rev + 1,
+      updated_at: now,
+      deleted_at: null,
+      v: 1,
+      ext: {},
+      extra: {},
+      request_id: event.requestId,
+      from: {
+        key: event.from,
+        card: {
+          display_name: event.introduction.name,
+          bio: event.introduction.bio,
+          avatar,
+          ext: profileExt,
+        },
+      },
+      received_at: now,
+      status,
+      relayed_by: event.relayedBy,
+      expires_at: expiresAt,
+      message: event.introduction.message,
+      via: event.introduction.via,
+      vouched_by: event.introduction.vouchedBy,
+    });
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid_record",
+        field: "incoming friend request",
+        reason: error instanceof Error ? error.message : "invalid pending request",
+      },
+    };
+  }
+  const operations: DeltaOperation[] = [{
+    op: "upsert",
+    record: { kind: "pending_request", record: pending },
+  }];
+  if (status === "accepted" && outbound !== undefined) {
+    if (outbound.rev === Number.MAX_SAFE_INTEGER) {
+      return {
+        ok: false,
+        error: {
+          code: "invalid_record",
+          field: "outbound request revision",
+          reason: "revision exceeds the safe-integer range",
+        },
+      };
+    }
+    operations.push({
+      op: "upsert",
+      record: {
+        kind: "outbound_request",
+        record: { ...outbound, rev: outbound.rev + 1, updated_at: now, status: "accepted" },
+      },
+    });
+  }
   return {
     ok: true,
-    value: {
-      delta: {
-        operations: [],
-        claim: claimId,
-        rateWindows: [],
-        policyTrace: [],
-      },
-      effects: [],
-    },
+    value: claimedDecision(claimRef, now, status, policy, operations),
   };
 }
 
@@ -85,19 +266,47 @@ export function decideFriendRequestOutcome(
   now: UnixMillis,
   ids: DecisionIds,
 ): Result<Decision, SocialError> {
-  const outbound = snapshot.outboundRequests.find((request) => request.id === event.requestId);
-  if (outbound === undefined) {
-    return notYetImplemented("friend_request_outcome_missing_outbound");
+  const claimInfo = claimReference(ids, "friend_request_outcome", event.from, event.requestId);
+  if (!claimInfo.ok) return claimInfo;
+  const claimRef = claimInfo.value;
+  if (snapshot.edges.some((edge) =>
+    edge.peer_key === event.from && edge.status === "blocked"
+  )) {
+    return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", _policy) };
   }
-  if (outbound.status !== "pending" && outbound.status !== "accepted-pending-ack") {
-    return notYetImplemented("friend_request_outcome_not_pending");
+  const outbound = snapshot.outboundRequests.find((request) =>
+    request.id === event.requestId &&
+    request.to.key === event.from &&
+    request.status === "pending" &&
+    request.deleted_at == null &&
+    (request.expires_at == null || request.expires_at > now)
+  );
+  if (outbound === undefined ||
+      (event.requestDeadline !== null && outbound.expires_at !== event.requestDeadline)) {
+    return {
+      ok: true,
+      value: claimedDecision(claimRef, now, "drop_without_pending_outbound", _policy),
+    };
   }
-  const target = `social/request/${event.requestId}`;
+  if (event.outcome !== "accepted" && event.outcome !== "rejected") {
+    return {
+      ok: true,
+      value: claimedDecision(claimRef, now, "ignore_unknown_outcome", _policy),
+    };
+  }
+  if (outbound.rev === Number.MAX_SAFE_INTEGER) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid_record",
+        field: "outbound request revision",
+        reason: "revision exceeds the safe-integer range",
+      },
+    };
+  }
   return {
     ok: true,
-    value: {
-      delta: {
-        operations: [{
+    value: claimedDecision(claimRef, now, event.outcome, _policy, [{
           op: "upsert",
           record: {
             kind: "outbound_request",
@@ -108,13 +317,7 @@ export function decideFriendRequestOutcome(
               status: event.outcome === "accepted" ? "accepted" : "rejected",
             },
           },
-        }],
-        claim: claim(ids, target, now, event.outcome),
-        rateWindows: [],
-        policyTrace: [],
-      },
-      effects: [],
-    },
+        }]),
   };
 }
 
@@ -122,26 +325,62 @@ export function decideFriendRequestOutcome(
 export function decideResolveRequest(
   snapshot: SocialSnapshot,
   event: ResolveRequestEvent,
-  _policy: EffectiveSocialPolicy,
+  policy: EffectiveSocialPolicy,
   now: UnixMillis,
   ids: DecisionIds,
 ): Result<Decision, SocialError> {
+  const claimInfo = claimReference(ids, "resolve_request", event.peer, event.requestId);
+  if (!claimInfo.ok) return claimInfo;
+  const claimRef = claimInfo.value;
   const peerEdge = snapshot.edges.find((edge) => edge.peer_key === event.peer);
   if (peerEdge?.status === "blocked") {
-    return notYetImplemented("blocked_peer_dropped");
+    return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", policy) };
   }
-  const target = `social/request/${event.requestId}`;
+  const pending = snapshot.pendingRequests.find((request) =>
+    request.id === event.requestId &&
+    request.from.key === event.peer &&
+    request.status === "pending" &&
+    request.deleted_at == null
+  );
+  if (pending === undefined) {
+    return {
+      ok: true,
+      value: claimedDecision(claimRef, now, "drop_without_pending_request", policy),
+    };
+  }
+  if (pending.expires_at != null && pending.expires_at <= now) {
+    return { ok: true, value: claimedDecision(claimRef, now, "drop_expired", policy) };
+  }
+  if (event.outcome !== "accepted" && event.outcome !== "rejected") {
+    return {
+      ok: true,
+      value: claimedDecision(claimRef, now, "ignore_unknown_outcome", policy),
+    };
+  }
+  if (pending.rev === Number.MAX_SAFE_INTEGER) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid_record",
+        field: "pending request revision",
+        reason: "revision exceeds the safe-integer range",
+      },
+    };
+  }
   return {
     ok: true,
-    value: {
-      delta: {
-        operations: [],
-        claim: claim(ids, target, now, event.outcome),
-        rateWindows: [],
-        policyTrace: [],
+    value: claimedDecision(claimRef, now, event.outcome, policy, [{
+      op: "upsert",
+      record: {
+        kind: "pending_request",
+        record: {
+          ...pending,
+          rev: pending.rev + 1,
+          updated_at: now,
+          status: event.outcome,
+        },
       },
-      effects: [],
-    },
+    }]),
   };
 }
 

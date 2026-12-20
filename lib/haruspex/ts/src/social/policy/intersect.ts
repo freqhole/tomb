@@ -1,5 +1,5 @@
 import type { AcceptAction } from "../accept.js";
-import { equivalentProfileField } from "../profile.js";
+import { equivalentProfileField, ProfileRules } from "../profile.js";
 import type { GroupIdBounds, PolicyBounds, RelayKindOverride, RelayKindRule } from "./types.js";
 
 export const actionRank: Readonly<Record<AcceptAction, number>> = {
@@ -84,6 +84,9 @@ export function intersectPolicyBounds(left: PolicyBounds, right: PolicyBounds): 
     allowedProfileFields: left.allowedProfileFields.filter((field) =>
       right.allowedProfileFields.some((candidate) => equivalentProfileField(field, candidate))
     ),
+    profileRules: {
+      ...ProfileRules.fromLimits(left.profileRules).intersect(ProfileRules.fromLimits(right.profileRules)),
+    },
     relayScope: { friends: left.relayScope.friends && right.relayScope.friends, groups },
     allowedNamespaces: {
       defaultRule: effectiveNamespaceRule(

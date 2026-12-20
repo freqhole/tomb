@@ -46,6 +46,7 @@
     "accept_minimum_action": "accept",
     "allowed_accept_conditions": ["is_friend","has_outbound_request","friend_status_is","vouched_by","known_identity","has_access_elsewhere","relayed_by","valid_invite_code"],
     "allowed_profile_fields": ["name","avatar","bio","accent","apps","ext:presentation"],
+    "profile_rules": {"display_name_max_chars":64,"bio_max_chars":500,"bio_max_lines":8,"avatar_max_bytes":524288},
     "relay_scope": {"friends":true,"groups":{"mode":"any"}},
     "allowed_namespaces": {"default_rule":"drop","overrides":{}},
     "allowed_kinds": {"default_rule":"drop","overrides":[

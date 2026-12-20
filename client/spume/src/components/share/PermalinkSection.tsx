@@ -19,6 +19,7 @@ import { buildSharePayload } from "./buildSharePayload";
 import { createPermalinkCandidates, type PermalinkCandidate } from "./permalinkCandidates";
 import type { ShareTarget } from "./types";
 import type { SendToRemotePayload } from "./SendToRemoteSection";
+import { OpenInAppButton } from "./OpenInAppButton";
 
 export interface PermalinkSectionProps {
   target: ShareTarget;
@@ -68,7 +69,7 @@ export const PermalinkSection: Component<PermalinkSectionProps> = (props) => {
     return list.find((c) => c.remote.remote_id === selectedId()) ?? list[0] ?? null;
   });
 
-  const urls = createMemo<{ ok: true; webUrl: string } | { ok: false; error: string } | null>(
+  const urls = createMemo<{ ok: true; webUrl: string; appUrl: string } | { ok: false; error: string } | null>(
     () => {
       const c = selected();
       if (!c) return null;
@@ -80,7 +81,8 @@ export const PermalinkSection: Component<PermalinkSectionProps> = (props) => {
           ? { ...props.target, id: c.resolvedTarget.id, parentId: c.resolvedTarget.parentId }
           : props.target;
         const payload = buildSharePayload(target, c.remote);
-        return { ok: true, webUrl: buildShareUrls(payload, props.webHost).webUrl };
+        const built = buildShareUrls(payload, props.webHost);
+        return { ok: true, webUrl: built.webUrl, appUrl: built.appUrl };
       } catch (e) {
         return { ok: false, error: e instanceof Error ? e.message : String(e) };
       }
@@ -118,6 +120,12 @@ export const PermalinkSection: Component<PermalinkSectionProps> = (props) => {
           >
             <div class="space-y-2">
               <PermalinkRow label="web" value={(urls() as { ok: true; webUrl: string }).webUrl} />
+              <PermalinkRow label="app" value={(urls() as { ok: true; appUrl: string }).appUrl} />
+              <OpenInAppButton
+                target={props.target}
+                source={props.source}
+                appUrl={(urls() as { ok: true; appUrl: string }).appUrl}
+              />
             </div>
           </Show>
         </Show>

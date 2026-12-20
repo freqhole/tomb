@@ -76,6 +76,7 @@ export {
   RELAY_KINDS,
 } from "./relay.js";
 export type { RelayDispatch, RelayKindEntry } from "./relay.js";
+export { decodeRequesterKnockOutcomeV1, encodeRequesterKnockOutcomeV1 } from "./requester-knock.js";
 
 export { MAX_V } from "./versions.js";
 export type { CoreMessageType } from "./versions.js";
@@ -104,6 +105,7 @@ export type {
   FriendzClient,
   FriendzClientWithRawGossip,
   FriendzClientOptions,
+  GossipStreamContext,
   MiddenNodeLike,
   UnsupportedCount,
   UnsupportedEvent,

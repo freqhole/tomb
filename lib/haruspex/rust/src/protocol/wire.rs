@@ -8,26 +8,48 @@ use super::messages::CoreMessage;
 use super::registry::{self, KindEntry};
 use super::UnsupportedReason;
 
+pub(super) const ZOD_OPTIONAL_STRING: &str =
+    "z.preprocess((value) => value === null ? undefined : value, z.string().optional())";
+pub(super) const ZOD_OPTIONAL_BOOLEAN: &str =
+    "z.preprocess((value) => value === null ? undefined : value, z.boolean().optional())";
+pub(super) const ZOD_OPTIONAL_ROLE: &str =
+    "z.preprocess((value) => value === null ? undefined : value, z.enum(['viewer', 'member', 'admin', 'root']).optional())";
+pub(super) const ZOD_OPTIONAL_I64: &str =
+    "z.preprocess((value) => value === null ? undefined : value, z.number().int().optional())";
+pub(super) const ZOD_OPTIONAL_JSON: &str =
+    "z.preprocess((value) => value === null ? undefined : value, z.unknown().optional())";
+
 /// register protocol-owned wire schemas for TypeScript generation.
 pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
     use super::messages::{
-        BlobOfferWire, BlobSeekWire, ErrorWire, FriendAcceptAckWire, FriendRejectWire,
-        GossipDigestFriendRequestOutcome, GossipDigestPendingFriendRequest,
-        GossipDigestProfileEntry, HeartbeatWire, KnockAckWire, OfflineAnnouncementWire,
-        ProfileRequestWire,
+        AclChangeWire, BlobOfferWire, BlobSeekWire, ErrorWire, FriendAcceptAckWire,
+        FriendAcceptWire, FriendRejectWire, FriendRequestWire, GossipDigestFriendRequestOutcome,
+        GossipDigestPendingFriendRequest, GossipDigestProfileEntry, GossipDigestWire,
+        HeartbeatWire, HelloOkWire, HelloWire, IdentityUpdateWire, KnockAckWire, KnockOutcomeWire,
+        KnockRequestWire, OfflineAnnouncementWire, ProfileRequestWire, ProfileResponseWire,
     };
+    generator.add_schema::<AclChangeWire>("AclChange");
     generator.add_schema::<BlobOfferWire>("BlobOffer");
     generator.add_schema::<BlobSeekWire>("BlobSeek");
     generator.add_schema::<ErrorWire>("ErrorMessage");
     generator.add_schema::<FriendAcceptAckWire>("FriendAcceptAck");
+    generator.add_schema::<FriendAcceptWire>("FriendAccept");
     generator.add_schema::<FriendRejectWire>("FriendReject");
+    generator.add_schema::<FriendRequestWire>("FriendRequest");
     generator.add_schema::<GossipDigestFriendRequestOutcome>("GossipDigestFriendRequestOutcome");
     generator.add_schema::<GossipDigestPendingFriendRequest>("GossipDigestPendingFriendRequest");
     generator.add_schema::<GossipDigestProfileEntry>("GossipDigestProfileEntry");
+    generator.add_schema::<GossipDigestWire>("GossipDigest");
     generator.add_schema::<HeartbeatWire>("Heartbeat");
+    generator.add_schema::<HelloOkWire>("HelloOk");
+    generator.add_schema::<HelloWire>("Hello");
+    generator.add_schema::<IdentityUpdateWire>("IdentityUpdate");
     generator.add_schema::<KnockAckWire>("KnockAck");
+    generator.add_schema::<KnockOutcomeWire>("KnockOutcome");
+    generator.add_schema::<KnockRequestWire>("KnockRequest");
     generator.add_schema::<OfflineAnnouncementWire>("OfflineAnnouncement");
     generator.add_schema::<ProfileRequestWire>("ProfileRequest");
+    generator.add_schema::<ProfileResponseWire>("ProfileResponse");
 }
 
 #[derive(Debug, Clone, PartialEq)]

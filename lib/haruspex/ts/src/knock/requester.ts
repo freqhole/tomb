@@ -24,6 +24,9 @@ export function requesterStatus(status: KnockStatus): Exclude<KnockStatusReply["
 
 /** build a status reply without exposing local decisions, actor, or metadata. */
 export function requesterStatusReply(record: KnockRecord) {
+  if (record.direction !== "inbound") {
+    throw new Error("cannot build a requester status reply for an outbound knock");
+  }
   return { knockId: record.id, status: requesterStatus(record.status) };
 }
 
@@ -90,6 +93,9 @@ export async function checkKnockStatus(
   const record = await store.getKnock(knockId);
   if (!record) {
     throw new Error(`knock ${knockId} not found`);
+  }
+  if (record.direction !== "outbound") {
+    throw new Error("cannot check requester status for an inbound knock");
   }
 
   const retries = options.retries ?? 0;

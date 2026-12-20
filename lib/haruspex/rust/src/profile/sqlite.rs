@@ -3,6 +3,7 @@
 //! `upsert_profile` is a coalesce-based partial upsert (a `None` field
 //! never clobbers an existing value), and `is_self`/`is_hub` are one-way
 //! ratchets - once set, a plain profile update can never flip them back off.
+//! an empty avatar string is the legacy explicit no-avatar value.
 
 use std::sync::Arc;
 
@@ -177,13 +178,15 @@ impl PeerDirectory for SqlitePeerDirectory {
                     .map_err(|error| {
                         StoreError::Conflict(format!("could not load profile policy: {error}"))
                     })?;
-                let effective =
-                    crate::social::effective_policy(&policy, bounds).map_err(|error| {
+                let mut effective_bounds = bounds.clone();
+                effective_bounds.profile_rules = effective_bounds
+                    .profile_rules
+                    .intersect(&app_rules.profile_rules(&policy)?);
+                let effective = crate::social::effective_policy(&policy, &effective_bounds)
+                    .map_err(|error| {
                         StoreError::Conflict(format!("invalid profile policy: {error}"))
                     })?;
-                effective
-                    .profile_rules
-                    .intersect(&app_rules.profile_rules(&policy)?)
+                effective.profile_rules
             }
         };
         if let Some(name) = &profile.display_name {
@@ -200,10 +203,17 @@ impl PeerDirectory for SqlitePeerDirectory {
                     .map_err(|error| StoreError::Conflict(error.to_string()))?,
             );
         }
-        if let Some(hash) = &profile.avatar_blake3 {
-            rules
-                .validate_avatar(&format!("blake3:{hash}"))
-                .map_err(|error| StoreError::Conflict(error.to_string()))?;
+        if let Some(hash) = profile
+            .avatar_blake3
+            .as_ref()
+            .filter(|value| !value.is_empty())
+        {
+            let result = if hash.starts_with("data:") {
+                rules.validate_avatar(hash)
+            } else {
+                rules.validate_avatar(&format!("blake3:{hash}"))
+            };
+            result.map_err(|error| StoreError::Conflict(error.to_string()))?;
         }
         let is_self = profile.is_self as i64;
         let is_hub = profile.is_hub as i64;
@@ -480,6 +490,24 @@ mod tests {
         assert!(store.upsert_profile(input.clone()).await.is_err());
         input.bio = Some("hello".into());
         input.avatar_blake3 = Some("a".repeat(64));
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+        input.avatar_blake3 = Some(format!("data:image/png;base64,{}", "AAAA".repeat(13)));
+        assert!(store.upsert_profile(input).await.is_err());
+        assert_eq!(store.get_profile("node-a").await.unwrap(), Some(saved));
+    }
+
+    #[tokio::test]
+    async fn empty_avatar_is_an_absence_sentinel_under_zero_byte_limit() {
+        let store = SqlitePeerDirectory::with_rules(
+            test_pool().await,
+            ProfileRules::new(64, 500, 8, 0).unwrap(),
+        );
+        let mut input = profile("node-a");
+        input.avatar_blake3 = Some(String::new());
+        let saved = store.upsert_profile(input.clone()).await.unwrap();
+        assert_eq!(saved.avatar_blake3.as_deref(), Some(""));
+
+        input.avatar_blake3 = Some("data:image/png;base64,aA==".into());
         assert!(store.upsert_profile(input).await.is_err());
         assert_eq!(store.get_profile("node-a").await.unwrap(), Some(saved));
     }
@@ -529,12 +557,22 @@ mod tests {
         policy.profile_rules = ProfileRules::new(6, 500, 8, 524_288).unwrap();
         policy.envelope.rev += 1;
         let mut tx = social.begin().await.unwrap();
+        tx.apply(apply_policy(policy.clone())).await.unwrap();
+        tx.commit().await.unwrap();
+        input.display_name = Some("Amy".into());
+        store.upsert_profile(input.clone()).await.unwrap();
+        input.display_name = Some("Alice".into());
+        assert!(store.upsert_profile(input.clone()).await.is_err());
+
+        policy.app_bounds.profile_rules = ProfileRules::new(2, 500, 8, 524_288).unwrap();
+        policy.envelope.rev += 1;
+        let mut tx = social.begin().await.unwrap();
         tx.apply(apply_policy(policy)).await.unwrap();
         tx.commit().await.unwrap();
         input.display_name = Some("Amy".into());
-        let saved = store.upsert_profile(input.clone()).await.unwrap();
-        input.display_name = Some("Alice".into());
         assert!(store.upsert_profile(input.clone()).await.is_err());
+        input.display_name = Some("Al".into());
+        let saved = store.upsert_profile(input.clone()).await.unwrap();
 
         sqlx::query(
             "UPDATE social_records SET record_json = 'invalid' WHERE record_kind = 'social_policy'",

@@ -50,6 +50,7 @@ export function cloneBounds(bounds: PolicyBounds): PolicyBounds {
     allowedShareAudiences: [...bounds.allowedShareAudiences],
     allowedAcceptConditions: [...bounds.allowedAcceptConditions],
     allowedProfileFields: [...bounds.allowedProfileFields],
+    profileRules: { ...bounds.profileRules },
     relayScope: {
       friends: bounds.relayScope.friends,
       groups: bounds.relayScope.groups.mode === "any"

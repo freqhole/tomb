@@ -260,6 +260,8 @@ mod tests {
             policy: Value,
             #[serde(default)]
             app_limits: Option<Value>,
+            #[serde(default)]
+            stored_app_limits: Option<Value>,
             field: String,
             value: String,
             expected: String,
@@ -269,16 +271,33 @@ mod tests {
                 .unwrap();
         for case in cases {
             let actual = (|| -> Result<&str, String> {
-                let policy: SocialPolicy =
+                let mut policy: SocialPolicy =
                     serde_json::from_value(case.policy).map_err(|error| error.to_string())?;
-                let effective = effective_policy(&policy, &PolicyBounds::default())
-                    .map_err(|error| error.to_string())?;
-                let app_limits = match case.app_limits {
+                if let Some(value) = case.stored_app_limits {
+                    policy.app_bounds.profile_rules =
+                        serde_json::from_value(value).map_err(|error| error.to_string())?;
+                }
+                let policy: SocialPolicy =
+                    serde_json::from_value(serde_json::to_value(policy).unwrap())
+                        .map_err(|error| error.to_string())?;
+                let mut bounds = PolicyBounds::default();
+                bounds.profile_rules = match case.app_limits {
                     Some(value) => serde_json::from_value::<ProfileRules>(value)
                         .map_err(|error| error.to_string())?,
                     None => ProfileRules::default(),
                 };
-                let rules = effective.profile_rules.intersect(&app_limits);
+                let effective =
+                    effective_policy(&policy, &bounds).map_err(|error| error.to_string())?;
+                assert_eq!(
+                    effective.trace.iter().any(|entry| {
+                        entry.field == "profile_rules"
+                            && entry.app_bound == "app_bounds.profile_rules"
+                    }),
+                    effective.profile_rules != policy.profile_rules,
+                    "{}",
+                    case.name
+                );
+                let rules = effective.profile_rules;
                 let valid = match case.field.as_str() {
                     "display_name" => rules.validate_display_name(&case.value).is_ok(),
                     "bio" => rules.validate_bio(&case.value).is_ok(),

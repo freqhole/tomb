@@ -2,6 +2,7 @@
 
 use uuid::Uuid;
 
+use super::rules::{unprocessed_inbound, validate_outbound_decision};
 use super::{KnockDecision, KnockDirection, KnockStatus};
 use crate::error::StoreError;
 
@@ -34,11 +35,7 @@ pub(super) async fn ensure_inbound_decision_ready_on(
     let Some((direction, status, processed_at, processed_by)) = row else {
         return Err(StoreError::NotFound);
     };
-    if direction != KnockDirection::Inbound.as_str()
-        || status != KnockStatus::Pending.as_str()
-        || processed_at.is_some()
-        || processed_by.is_some()
-    {
+    if !unprocessed_inbound(&direction, &status, processed_at, processed_by.as_deref()) {
         return Err(StoreError::KnockDecisionUnavailable);
     }
     let state: Option<String> =
@@ -144,20 +141,7 @@ pub(super) async fn record_outbound_decision_on(
             "outbound decision helper cannot record inbound decisions".to_string(),
         ));
     }
-    if status != KnockStatus::Pending.as_str()
-        || processed_at.is_some()
-        || processed_by.is_some()
-        || decision.outcome == KnockStatus::Pending
-    {
-        return Err(StoreError::Conflict(
-            "knock already processed or decision is invalid".to_string(),
-        ));
-    }
-    if decision.outcome == KnockStatus::Denied && decision.granted_role.is_some() {
-        return Err(StoreError::Conflict(
-            "denied decisions cannot grant a role".to_string(),
-        ));
-    }
+    validate_outbound_decision(&status, processed_at, processed_by.as_deref(), decision)?;
 
     let mut decisions: Vec<KnockDecision> = serde_json::from_str(&existing)?;
     decisions.push(decision.clone());

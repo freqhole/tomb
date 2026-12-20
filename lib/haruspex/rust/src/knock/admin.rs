@@ -113,7 +113,7 @@ impl ManagedKnockStore for SqliteKnockStore {
         message: &str,
         now: i64,
     ) -> Result<(KnockRecord, bool), KnockManagementError> {
-        self.submit_with_retry(node_id, username, message, now, 86_400)
+        self.submit_with_retry(node_id, username, message, now, self.retry_after_seconds)
             .await
     }
 

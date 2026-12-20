@@ -6,6 +6,7 @@ use super::model::{
     AppEntry, InboxQuery, InboxState, InboxStore, InboxStoreError, InboxItem,
     InsertResult, RegistryError, NO_EXPIRY_AT,
 };
+use super::state::{immutable_payload, transition, validate_time};
 
 #[derive(Default)]
 pub struct MemoryInboxStore {
@@ -21,12 +22,8 @@ impl MemoryInboxStore {
     }
 
     fn payload(item: &InboxItem) -> Result<String, InboxStoreError> {
-        let mut value = serde_json::to_value(item).map_err(|_| InboxStoreError::InvalidItem)?;
-        let fields = value.as_object_mut().ok_or(InboxStoreError::InvalidItem)?;
-        for key in ["id", "rev", "updated_at", "deleted_at", "v", "state"] {
-            fields.remove(key);
-        }
-        crate::record::canonical_json(&value).map_err(|_| InboxStoreError::InvalidItem)
+        let value = serde_json::to_value(item).map_err(|_| InboxStoreError::InvalidItem)?;
+        immutable_payload(value)
     }
 }
 
@@ -78,35 +75,24 @@ impl InboxStore for MemoryInboxStore {
         state: InboxState,
         now: i64,
     ) -> Result<InboxItem, InboxStoreError> {
+        validate_time(now)?;
         let mut items = self.items.lock().map_err(|_| InboxStoreError::Unavailable)?;
         let item = items.get_mut(id).ok_or(InboxStoreError::NotFound)?;
-        if item.envelope.deleted_at.is_some() || item.envelope.rev != expected_rev {
-            return Err(InboxStoreError::RevisionConflict);
-        }
-        if matches!(item.state, InboxState::Accepted | InboxState::Declined | InboxState::Dismissed) {
-            return Err(InboxStoreError::RevisionConflict);
-        }
-        let allowed = matches!(
-            (&item.state, &state),
-            (InboxState::New, InboxState::Seen)
-                | (InboxState::New, InboxState::Accepted)
-                | (InboxState::New, InboxState::Declined)
-                | (InboxState::New, InboxState::Dismissed)
-                | (InboxState::Seen, InboxState::Accepted)
-                | (InboxState::Seen, InboxState::Declined)
-                | (InboxState::Seen, InboxState::Dismissed)
-        );
-        if !allowed {
-            return Err(InboxStoreError::RevisionConflict);
-        }
-        item.state = state;
-        item.envelope.rev += 1;
-        item.envelope.updated_at = now;
+        transition(item, expected_rev, state, now)?;
         Ok(item.clone())
     }
 
     async fn expire_due(&self, now: i64) -> Result<Vec<String>, InboxStoreError> {
+        validate_time(now)?;
         let mut items = self.items.lock().map_err(|_| InboxStoreError::Unavailable)?;
+        if items.values().any(|item| {
+            item.envelope.deleted_at.is_none()
+                && item.expires_at != NO_EXPIRY_AT
+                && item.expires_at <= now
+                && item.envelope.rev >= NO_EXPIRY_AT as u64
+        }) {
+            return Err(InboxStoreError::InvalidItem);
+        }
         let mut ids = Vec::new();
         for item in items.values_mut() {
             if item.envelope.deleted_at.is_some()

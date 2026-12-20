@@ -14,6 +14,7 @@ import {
   type FriendzClient,
 } from "./client.js";
 import type { FriendzMessage } from "./codec.js";
+import { encodeRawGossipDigest } from "./gossip.js";
 import { handledProbes, PROBE, type Probe } from "./kinds/test-kind.js";
 
 const ALPN = "freqhole-friendz/1";
@@ -112,6 +113,149 @@ afterEach(() => {
 });
 
 describe("createFriendzClient", () => {
+  it("reports negotiation only on the stream that completed the handshake", async () => {
+    const { streamA, streamB } = createDuplexPair("node-a", "node-b");
+    const observedA = vi.fn();
+    const observedB = vi.fn();
+    const nodeA = track(createFriendzClient({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-a", localUsername: "alice", onGossipStreamContext: observedA,
+    }));
+    const nodeB = track(createFriendzClient({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-b", localUsername: "bob", onGossipStreamContext: observedB,
+    }));
+    nodeA.handleIncomingStream(streamA);
+    nodeB.handleIncomingStream(streamB);
+    const digest = { type: "gossip-digest", v: 1, future: { retained: true } };
+
+    await nodeA.sendRawGossipDigest("node-b", digest);
+    await flush();
+    expect(observedB.mock.calls[0]![0].agreed).toBeUndefined();
+    await nodeA.sendMessage("node-b", {
+      kind: "core",
+      message: { type: "hello", v: 1, nodeId: "node-a",
+        capabilities: { browse: "knock", features: { relay: 2 } } },
+    });
+    await flush();
+    await nodeB.sendMessage("node-a", {
+      kind: "core",
+      message: { type: "hello-ok", v: 1, nodeId: "node-b",
+        capabilities: { browse: "knock", features: { relay: 1 } } },
+    });
+    await flush();
+    await nodeA.sendRawGossipDigest("node-b", digest);
+    await nodeB.sendRawGossipDigest("node-a", digest);
+    await flush();
+    const context = observedB.mock.calls[1]![0];
+    expect(context.peerNodeId).toBe("node-a");
+    expect(context.agreed.supports("relay")).toBe(1);
+    expect(context.payloadBytes).toBe(encodeRawGossipDigest(digest).byteLength);
+    expect(context.digest).toEqual(digest);
+    expect(observedA.mock.calls[0]![0].agreed.supports("relay")).toBe(1);
+
+    const otherStream = createInboundStream("node-a", [encodeRawGossipDigest(digest)], []);
+    nodeB.handleIncomingStream(otherStream);
+    await flush();
+    expect(observedB.mock.calls[2]![0].agreed).toBeUndefined();
+  });
+
+  it("invalidates stream negotiation when a hello claims another node", async () => {
+    const { streamA, streamB } = createDuplexPair("node-a", "node-b");
+    const observed = vi.fn();
+    const nodeA = track(createFriendzClient({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-a", localUsername: "alice",
+    }));
+    const nodeB = track(createFriendzClient({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-b", localUsername: "bob", onGossipStreamContext: observed,
+    }));
+    nodeA.handleIncomingStream(streamA);
+    nodeB.handleIncomingStream(streamB);
+    await nodeA.sendMessage("node-b", {
+      kind: "core",
+      message: { type: "hello", v: 1, nodeId: "node-a",
+        capabilities: { browse: "knock", features: { relay: 1 } } },
+    });
+    await flush();
+    await nodeB.sendMessage("node-a", {
+      kind: "core",
+      message: { type: "hello-ok", v: 1, nodeId: "node-b",
+        capabilities: { browse: "knock", features: { relay: 1 } } },
+    });
+    await flush();
+    await nodeA.sendMessage("node-b", {
+      kind: "core",
+      message: { type: "hello", v: 1, nodeId: "someone-else",
+        capabilities: { browse: "knock", features: { relay: 1 } } },
+    });
+    await nodeA.sendRawGossipDigest("node-b", { type: "gossip-digest" });
+    await flush();
+    expect(observed).toHaveBeenCalledOnce();
+    expect(observed.mock.calls[0]![0].agreed).toBeUndefined();
+  });
+
+  it("does not report context from a replaced stream", async () => {
+    const pending = createQueue<Uint8Array>();
+    const old: BiStreamLike = {
+      peer_node_id: () => "node-a",
+      alpn: () => ALPN,
+      read_message: () => pending.pop(),
+      write_message: async () => {},
+      close: () => {},
+    };
+    const observed = vi.fn();
+    const client = track(createFriendzClient({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-b", localUsername: "bob", onGossipStreamContext: observed,
+    }));
+    client.handleIncomingStream(old);
+    client.handleIncomingStream(createInboundStream("node-a", [], []));
+    pending.push(encodeRawGossipDigest({ type: "gossip-digest" }));
+    await flush();
+    expect(observed).not.toHaveBeenCalled();
+    pending.close();
+  });
+
+  it("does not attribute context to a different outbound peer", async () => {
+    const { streamA, streamB } = createDuplexPair("node-a", "other-peer");
+    const observed = vi.fn();
+    const raw = vi.fn();
+    const client = track(createFriendzClient({
+      getNode: async () => ({
+        node_id: () => "node-a",
+        open_bi: async () => streamA,
+      }),
+      localNodeId: "node-a", localUsername: "alice",
+      onGossipStreamContext: observed, onRawGossipDigest: raw,
+    }));
+    await client.sendMessage("node-b", {
+      kind: "core",
+      message: { type: "heartbeat", v: 1, nodeId: "node-a", username: "alice" },
+    });
+    await streamB.write_message(encodeRawGossipDigest({ type: "gossip-digest" }));
+    await flush();
+    expect(raw).toHaveBeenCalledOnce();
+    expect(observed).not.toHaveBeenCalled();
+    streamB.close();
+  });
+
+  it("does not report context on a stream with another ALPN", async () => {
+    const stream = createInboundStream("node-a", [
+      encodeRawGossipDigest({ type: "gossip-digest" }),
+    ], []);
+    stream.alpn = () => "another-protocol";
+    const observed = vi.fn();
+    const client = track(createFriendzClient({
+      getNode: async () => { throw new Error("unused"); },
+      localNodeId: "node-b", localUsername: "bob", onGossipStreamContext: observed,
+    }));
+    client.handleIncomingStream(stream);
+    await flush();
+    expect(observed).not.toHaveBeenCalled();
+  });
+
   it("round-trips filtered raw gossip through transport and social record adapters", async () => {
     const fixture = JSON.parse(readFileSync(new URL(
       "../../../rust/fixtures/protocol/relay/gossip-digest-relay.json", import.meta.url,
@@ -228,23 +372,25 @@ describe("createFriendzClient", () => {
     }));
     await nodeA.sendMessage("node-b", {
       kind: "core",
-      message: { type: "registry-probe", v: 1, text: "hello" },
+      message: { type: "registry-probe", v: 1, text: "hello", future: { retained: [] } },
     });
     await flush();
     expect(onMessage).toHaveBeenCalledWith(
-      { kind: "core", message: { type: "registry-probe", v: 1, text: "hello" } },
+      { kind: "core", message: { type: "registry-probe", v: 1, text: "hello", future: { retained: [] } } },
       "node-a",
     );
     expect(handledProbes).toEqual([{
-      message: { type: "registry-probe", v: 1, text: "hello" },
+      message: { type: "registry-probe", v: 1, text: "hello", future: { retained: [] } },
       fromNodeId: "node-a",
     }]);
   });
 
-  it("reports a registered handler failure and continues processing", async () => {
+  it("does not deliver a rejected registered message and continues processing", async () => {
     const onMessage = vi.fn();
     const onHandlerError = vi.fn();
-    const handler = vi.fn().mockRejectedValueOnce(new Error("handler failed"));
+    const handler = vi.fn(async (_message: Probe, peerId: string) => {
+      if (peerId !== "allowed-peer") throw new Error("not authorized");
+    });
     const client = track(createFriendzClient<Probe>({
       getNode: async () => { throw new Error("unused"); },
       localNodeId: "node-b",
@@ -256,11 +402,16 @@ describe("createFriendzClient", () => {
     const input = new TextEncoder().encode(JSON.stringify({
       type: "registry-probe", v: 1, text: "hello",
     }));
-    client.handleIncomingStream(createInboundStream("node-a", [input, input], []));
+    client.handleIncomingStream(createInboundStream("untrusted-peer", [input], []));
+    client.handleIncomingStream(createInboundStream("allowed-peer", [input], []));
     await flush();
     expect(handler).toHaveBeenCalledTimes(2);
-    expect(onHandlerError).toHaveBeenCalledWith(expect.any(Error), "node-a");
-    expect(onMessage).toHaveBeenCalledTimes(2);
+    expect(onHandlerError).toHaveBeenCalledWith(expect.any(Error), "untrusted-peer");
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledWith(
+      { kind: "core", message: { type: "registry-probe", v: 1, text: "hello" } },
+      "allowed-peer",
+    );
   });
 
   it("replies to a registered request with an unsupported version", async () => {

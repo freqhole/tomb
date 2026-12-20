@@ -1,7 +1,5 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::types::IrohNodeId;
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PeerKey {
     pub scheme: KeyScheme,
@@ -48,16 +46,6 @@ impl std::error::Error for PeerKeyError {}
 pub enum PeerKeyStatus {
     Resolved,
     Unresolved,
-}
-
-pub enum LegacyIrohMigrationFact {
-    LegacyEd25519V1Verified,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LegacyIrohMigrationError {
-    InvalidNodeId,
-    MigrationFactNotApplicable,
 }
 
 fn valid_scheme_id(id: &str) -> bool {
@@ -217,37 +205,6 @@ impl<'de> Deserialize<'de> for PeerKey {
         let text = String::deserialize(deserializer)?;
         PeerKey::parse(&text).map_err(serde::de::Error::custom)
     }
-}
-
-pub fn peer_key_from_legacy_iroh_node_id(
-    node_id: &IrohNodeId,
-    migration_fact: &LegacyIrohMigrationFact,
-) -> Result<PeerKey, LegacyIrohMigrationError> {
-    if !matches!(
-        migration_fact,
-        LegacyIrohMigrationFact::LegacyEd25519V1Verified
-    ) {
-        return Err(LegacyIrohMigrationError::MigrationFactNotApplicable);
-    }
-    if node_id.transport != super::IrohTransport::Iroh
-        || node_id.node_id.len() != 64
-        || !node_id
-            .node_id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
-        return Err(LegacyIrohMigrationError::InvalidNodeId);
-    }
-    let public_key =
-        hex::decode(&node_id.node_id).map_err(|_| LegacyIrohMigrationError::InvalidNodeId)?;
-    Ok(PeerKey {
-        scheme: KeyScheme::Ed25519V1,
-        public_key,
-    })
-}
-
-pub fn legacy_friend_record_id(node_id: &IrohNodeId) -> String {
-    format!("legacy:{:}", hex::encode(node_id.node_id.as_bytes()))
 }
 
 pub fn peer_key_friend_record_id(peer_key: &PeerKey) -> Result<String, PeerKeyError> {

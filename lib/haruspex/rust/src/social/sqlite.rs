@@ -6,66 +6,185 @@ use async_trait::async_trait;
 use sqlx::{SqlitePool, Transaction};
 
 use super::contract::{
-    apply_tombstone, rate_windows_map, snapshot_from, upsert, DeltaOperation, RecordMap,
-    SocialDelta, SocialScope, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
+    DeltaOperation, OpaqueSocialRecord, RecordMap, SocialDelta, SocialScope, SocialSnapshot,
+    SocialStore, SocialStoreError, SocialTransaction, apply_tombstone, compare_exchange_opaque,
+    list_opaque, load_opaque, rate_windows_map, snapshot_from, upsert, upsert_loaded,
 };
 use super::{
-    Decision, DecisionClaimState, EffectReport, RecordId, SocialPolicy, SocialRecord,
+    Decision, DecisionClaimState, EffectReport, RecordId, SocialOwner, SocialPolicy, SocialRecord,
     SocialRecordKind, SocialServiceResult,
 };
 use crate::identity::PeerKey;
+use crate::record::RecordLimits;
 use serde_json::Value;
 use sqlx::SqliteConnection;
 
 pub struct SqliteSocialStore {
     pool: SqlitePool,
-    owner: crate::identity::PeerKey,
+    owner: SocialOwner,
 }
 
 type SqliteSocialRecordRow = (String, String, i64, i64, Option<i64>, i64, String);
+
+fn retryable_sqlite_busy(error: &sqlx::Error) -> bool {
+    let Some(code) = error.as_database_error().and_then(|error| error.code()) else {
+        return false;
+    };
+    let code = code.as_ref();
+    matches!(code, "5" | "6" | "517" | "262")
+        || code.starts_with("SQLITE_BUSY")
+        || code.starts_with("SQLITE_LOCKED")
+}
+
+fn record_sql_error(error: sqlx::Error, record_id: &str, operation: &str) -> SocialStoreError {
+    if retryable_sqlite_busy(&error) {
+        SocialStoreError::Conflict {
+            record_id: record_id.to_owned(),
+        }
+    } else {
+        SocialStoreError::Unavailable {
+            operation: format!("{operation}: {error}"),
+        }
+    }
+}
+
+fn decode_opaque_record_row(
+    kind: String,
+    id: String,
+    revision: i64,
+    updated_at: i64,
+    deleted_at: Option<i64>,
+    version: i64,
+    json: &str,
+) -> Result<SocialRecord, SocialStoreError> {
+    let value =
+        serde_json::from_str::<Value>(json).map_err(|error| SocialStoreError::CorruptRecord {
+            record_id: id.clone(),
+            reason: error.to_string(),
+        })?;
+    let is_wrapper = value.as_object().is_some_and(|object| {
+        object.contains_key("record_kind")
+            || object.get("kind").and_then(Value::as_str) == Some("unknown")
+    });
+    let payload = if is_wrapper {
+        let object = value.as_object().expect("wrapper must be an object");
+        if object.get("kind").and_then(Value::as_str) != Some("unknown") {
+            return Err(SocialStoreError::CorruptRecord {
+                record_id: id,
+                reason: "opaque record wrapper has an invalid kind".to_owned(),
+            });
+        }
+        let wrapper_kind = object
+            .get("record_kind")
+            .and_then(Value::as_str)
+            .ok_or_else(|| SocialStoreError::CorruptRecord {
+                record_id: id.clone(),
+                reason: "opaque record wrapper has no record kind".to_owned(),
+            })?;
+        let wrapper_id = object.get("id").and_then(Value::as_str).ok_or_else(|| {
+            SocialStoreError::CorruptRecord {
+                record_id: id.clone(),
+                reason: "opaque record wrapper has no id".to_owned(),
+            }
+        })?;
+        let wrapper_revision = object
+            .get("revision")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| SocialStoreError::CorruptRecord {
+                record_id: id.clone(),
+                reason: "opaque record wrapper has no revision".to_owned(),
+            })?;
+        let wrapper_updated_at = object
+            .get("updated_at")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| SocialStoreError::CorruptRecord {
+                record_id: id.clone(),
+                reason: "opaque record wrapper has no update time".to_owned(),
+            })?;
+        let wrapper_deleted_at = match object.get("deleted_at") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_i64()
+                    .ok_or_else(|| SocialStoreError::CorruptRecord {
+                        record_id: id.clone(),
+                        reason: "opaque record wrapper has an invalid deletion time".to_owned(),
+                    })?,
+            ),
+        };
+        let wrapper_version = object.get("v").and_then(Value::as_i64).ok_or_else(|| {
+            SocialStoreError::CorruptRecord {
+                record_id: id.clone(),
+                reason: "opaque record wrapper has no version".to_owned(),
+            }
+        })?;
+        if wrapper_kind != kind
+            || wrapper_id != id
+            || wrapper_revision != revision
+            || wrapper_updated_at != updated_at
+            || wrapper_deleted_at != deleted_at
+            || wrapper_version != version
+        {
+            return Err(SocialStoreError::CorruptRecord {
+                record_id: id,
+                reason: "opaque record wrapper does not match its stored envelope columns"
+                    .to_owned(),
+            });
+        }
+        object
+            .get("value")
+            .cloned()
+            .ok_or_else(|| SocialStoreError::CorruptRecord {
+                record_id: wrapper_id.to_owned(),
+                reason: "opaque record wrapper has no value".to_owned(),
+            })?
+    } else {
+        value
+    };
+    let revision = u64::try_from(revision).map_err(|error| SocialStoreError::CorruptRecord {
+        record_id: id.clone(),
+        reason: error.to_string(),
+    })?;
+    let version = u32::try_from(version).map_err(|error| SocialStoreError::CorruptRecord {
+        record_id: id.clone(),
+        reason: error.to_string(),
+    })?;
+    let record_id =
+        RecordId::new(id.clone()).map_err(|reason| SocialStoreError::CorruptRecord {
+            record_id: id.clone(),
+            reason: reason.to_owned(),
+        })?;
+    let record = OpaqueSocialRecord::new(
+        kind, record_id, revision, updated_at, deleted_at, version, payload,
+    )
+    .map_err(|reason| SocialStoreError::CorruptRecord {
+        record_id: id,
+        reason: reason.to_owned(),
+    })?;
+    Ok(record.into_social_record())
+}
 
 fn decode_record_row(
     (kind, id, revision, updated_at, deleted_at, version, json): SqliteSocialRecordRow,
 ) -> Result<SocialRecord, SocialStoreError> {
     let known_kind = !matches!(SocialRecordKind::parse(&kind), SocialRecordKind::Unknown(_));
-    let parsed = serde_json::from_str::<SocialRecord>(&json);
-    let record = match parsed {
-        Ok(record) => record,
-        Err(_error) if !known_kind => {
-            let value = serde_json::from_str::<Value>(&json).map_err(|error| {
-                SocialStoreError::CorruptRecord {
-                    record_id: id.clone(),
-                    reason: error.to_string(),
-                }
-            })?;
-            let opaque_revision = u64::try_from(revision).map_err(|error| {
-                SocialStoreError::CorruptRecord {
-                    record_id: id.clone(),
-                    reason: error.to_string(),
-                }
-            })?;
-            let opaque_version = u32::try_from(version).map_err(|error| {
-                SocialStoreError::CorruptRecord {
-                    record_id: id.clone(),
-                    reason: error.to_string(),
-                }
-            })?;
-            SocialRecord::Unknown {
-                kind: kind.clone(),
-                id: id.clone(),
-                revision: opaque_revision,
-                updated_at,
-                deleted_at,
-                v: opaque_version,
-                value,
-            }
-        }
-        Err(error) => {
-            return Err(SocialStoreError::CorruptRecord {
-                record_id: id,
+    let record = if known_kind {
+        serde_json::from_str::<SocialRecord>(&json).map_err(|error| {
+            SocialStoreError::CorruptRecord {
+                record_id: id.clone(),
                 reason: error.to_string(),
-            });
-        }
+            }
+        })?
+    } else {
+        decode_opaque_record_row(
+            kind.clone(),
+            id.clone(),
+            revision,
+            updated_at,
+            deleted_at,
+            version,
+            &json,
+        )?
     };
     if record.kind().as_str() != kind
         || record.id() != id
@@ -129,10 +248,19 @@ pub async fn load_policy_in_transaction(
 }
 
 impl SqliteSocialStore {
-    pub fn new(pool: SqlitePool, owner: crate::identity::PeerKey) -> Result<Self, SocialStoreError> {
-        owner.canonical_text().map_err(|_| SocialStoreError::InvalidScope {
-            reason: "sqlite store owner must be a valid peer key".to_owned(),
-        })?;
+    pub fn new(
+        pool: SqlitePool,
+        owner: crate::identity::PeerKey,
+    ) -> Result<Self, SocialStoreError> {
+        Self::with_owner(pool, SocialOwner::peer(owner))
+    }
+
+    pub fn with_owner(pool: SqlitePool, owner: SocialOwner) -> Result<Self, SocialStoreError> {
+        owner
+            .try_partition_key()
+            .map_err(|error| SocialStoreError::InvalidScope {
+                reason: error.to_string(),
+            })?;
         Ok(Self { pool, owner })
     }
 }
@@ -140,9 +268,13 @@ impl SqliteSocialStore {
 #[async_trait]
 impl SocialStore for SqliteSocialStore {
     async fn begin(&self) -> Result<Box<dyn SocialTransaction>, SocialStoreError> {
-        let tx = self.pool.begin().await.map_err(|error| SocialStoreError::Unavailable {
-            operation: format!("begin sqlite social transaction: {error}"),
-        })?;
+        let tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| SocialStoreError::Unavailable {
+                operation: format!("begin sqlite social transaction: {error}"),
+            })?;
         Ok(Box::new(SqliteSocialTransaction {
             owner: self.owner.clone(),
             tx,
@@ -157,7 +289,7 @@ impl SocialStore for SqliteSocialStore {
 }
 
 struct SqliteSocialTransaction {
-    owner: crate::identity::PeerKey,
+    owner: SocialOwner,
     tx: Transaction<'static, sqlx::Sqlite>,
     records: RecordMap,
     base_revisions: BTreeMap<(String, String), i64>,
@@ -170,9 +302,9 @@ struct SqliteSocialTransaction {
 impl SqliteSocialTransaction {
     fn owner_text(&self) -> Result<String, SocialStoreError> {
         self.owner
-            .canonical_text()
-            .map_err(|_| SocialStoreError::InvalidScope {
-                reason: "invalid owner peer key".to_owned(),
+            .try_partition_key()
+            .map_err(|error| SocialStoreError::InvalidScope {
+                reason: error.to_string(),
             })
     }
 
@@ -192,43 +324,47 @@ impl SqliteSocialTransaction {
         .map_err(|error| SocialStoreError::Unavailable {
             operation: format!("load sqlite social claim: {error}"),
         })?;
-        row.map(|(target, decision_name, decided_at, decision_json, state_json)| {
-            let saved_decision: Decision = serde_json::from_str(&decision_json).map_err(|error| {
-                SocialStoreError::CorruptRecord {
-                    record_id: claim_id.as_str().to_owned(),
-                    reason: format!("invalid stored decision: {error}"),
-                }
-            })?;
-            let state: DecisionClaimState =
-                serde_json::from_str(&state_json).map_err(|error| {
-                    SocialStoreError::CorruptRecord {
+        row.map(
+            |(target, decision_name, decided_at, decision_json, state_json)| {
+                let saved_decision: Decision =
+                    serde_json::from_str(&decision_json).map_err(|error| {
+                        SocialStoreError::CorruptRecord {
+                            record_id: claim_id.as_str().to_owned(),
+                            reason: format!("invalid stored decision: {error}"),
+                        }
+                    })?;
+                let state: DecisionClaimState =
+                    serde_json::from_str(&state_json).map_err(|error| {
+                        SocialStoreError::CorruptRecord {
+                            record_id: claim_id.as_str().to_owned(),
+                            reason: format!("invalid stored decision claim: {error}"),
+                        }
+                    })?;
+                let state_decision = match &state {
+                    DecisionClaimState::Pending { decision } => decision,
+                    DecisionClaimState::Finalized { result } => &result.decision,
+                };
+                let Some(claim) = state_decision.delta.claim.as_ref() else {
+                    return Err(SocialStoreError::CorruptRecord {
                         record_id: claim_id.as_str().to_owned(),
-                        reason: format!("invalid stored decision claim: {error}"),
-                    }
-                })?;
-            let state_decision = match &state {
-                DecisionClaimState::Pending { decision } => decision,
-                DecisionClaimState::Finalized { result } => &result.decision,
-            };
-            let Some(claim) = state_decision.delta.claim.as_ref() else {
-                return Err(SocialStoreError::CorruptRecord {
-                    record_id: claim_id.as_str().to_owned(),
-                    reason: "stored decision claim has no claim metadata".to_owned(),
-                });
-            };
-            if &saved_decision != state_decision
-                || &claim.id != claim_id
-                || claim.target != target
-                || claim.decision != decision_name
-                || claim.decided_at.get() != decided_at
-            {
-                return Err(SocialStoreError::CorruptRecord {
-                    record_id: claim_id.as_str().to_owned(),
-                    reason: "stored decision claim does not match its indexed fields".to_owned(),
-                });
-            }
-            Ok(state)
-        })
+                        reason: "stored decision claim has no claim metadata".to_owned(),
+                    });
+                };
+                if &saved_decision != state_decision
+                    || &claim.id != claim_id
+                    || claim.target != target
+                    || claim.decision != decision_name
+                    || claim.decided_at.get() != decided_at
+                {
+                    return Err(SocialStoreError::CorruptRecord {
+                        record_id: claim_id.as_str().to_owned(),
+                        reason: "stored decision claim does not match its indexed fields"
+                            .to_owned(),
+                    });
+                }
+                Ok(state)
+            },
+        )
         .transpose()
     }
 
@@ -236,9 +372,7 @@ impl SqliteSocialTransaction {
         if self.loaded {
             return Ok(());
         }
-        let owner = self.owner.canonical_text().map_err(|_| SocialStoreError::InvalidScope {
-            reason: "invalid owner peer key".to_owned(),
-        })?;
+        let owner = self.owner_text()?;
         let rows = sqlx::query_as::<_, SqliteSocialRecordRow>(
             "SELECT record_kind, record_id, rev, updated_at, deleted_at, v, record_json \
              FROM social_records WHERE owner_peer_key = ?1",
@@ -246,8 +380,8 @@ impl SqliteSocialTransaction {
         .bind(&owner)
         .fetch_all(&mut *self.tx)
         .await
-        .map_err(|error| SocialStoreError::Unavailable {
-            operation: format!("load sqlite social records: {error}"),
+        .map_err(|error| {
+            record_sql_error(error, "owner transaction", "load sqlite social records")
         })?;
         for row in rows {
             let revision = row.2;
@@ -256,7 +390,7 @@ impl SqliteSocialTransaction {
                 (record.kind().as_str().to_owned(), record.id().to_owned()),
                 revision,
             );
-            upsert(&mut self.records, record)?;
+            upsert_loaded(&mut self.records, record)?;
         }
         let windows = sqlx::query_as::<_, (String, String)>(
             "SELECT peer_key, attempts_json FROM social_rate_windows WHERE owner_peer_key = ?1",
@@ -264,8 +398,12 @@ impl SqliteSocialTransaction {
         .bind(&owner)
         .fetch_all(&mut *self.tx)
         .await
-        .map_err(|error| SocialStoreError::Unavailable {
-            operation: format!("load sqlite social rate windows: {error}"),
+        .map_err(|error| {
+            record_sql_error(
+                error,
+                "owner transaction",
+                "load sqlite social rate windows",
+            )
         })?;
         for (peer, json) in windows {
             let window: super::RateWindow =
@@ -273,22 +411,26 @@ impl SqliteSocialTransaction {
                     record_id: peer.clone(),
                     reason: error.to_string(),
                 })?;
-            let canonical_peer = window.peer.canonical_text().map_err(|_| {
-                SocialStoreError::CorruptRecord {
-                    record_id: peer.clone(),
-                    reason: "invalid rate-window peer key".to_owned(),
-                }
-            })?;
+            let canonical_peer =
+                window
+                    .peer
+                    .canonical_text()
+                    .map_err(|_| SocialStoreError::CorruptRecord {
+                        record_id: peer.clone(),
+                        reason: "invalid rate-window peer key".to_owned(),
+                    })?;
             if canonical_peer != peer {
                 return Err(SocialStoreError::CorruptRecord {
                     record_id: peer,
                     reason: "rate-window peer does not match its storage key".to_owned(),
                 });
             }
-            window.validate().map_err(|reason| SocialStoreError::CorruptRecord {
-                record_id: peer.clone(),
-                reason: reason.to_owned(),
-            })?;
+            window
+                .validate()
+                .map_err(|reason| SocialStoreError::CorruptRecord {
+                    record_id: peer.clone(),
+                    reason: reason.to_owned(),
+                })?;
             self.rate_windows.insert(peer.clone(), window);
             self.base_rate_windows.insert(peer, json);
         }
@@ -300,21 +442,60 @@ impl SqliteSocialTransaction {
 #[async_trait]
 impl SocialTransaction for SqliteSocialTransaction {
     async fn load(&mut self, scope: &SocialScope) -> Result<SocialSnapshot, SocialStoreError> {
-        scope.validate().map_err(|reason| SocialStoreError::InvalidScope {
-            reason: reason.to_owned(),
-        })?;
-        if scope.local_peer != self.owner {
+        scope
+            .validate()
+            .map_err(|reason| SocialStoreError::InvalidScope {
+                reason: reason.to_owned(),
+            })?;
+        if self
+            .owner
+            .peer_key()
+            .is_some_and(|owner_peer| scope.local_peer != *owner_peer)
+        {
             return Err(SocialStoreError::InvalidScope {
-                reason: "scope local_peer does not match the store owner".to_owned(),
+                reason: "scope local_peer does not match the peer store owner".to_owned(),
             });
         }
         self.load_state().await?;
         Ok(snapshot_from(
-            self.owner.clone(),
+            scope.local_peer.clone(),
             &self.records,
             &self.rate_windows,
             scope,
         ))
+    }
+
+    async fn load_opaque(
+        &mut self,
+        kind: &str,
+        id: &RecordId,
+        limits: RecordLimits,
+    ) -> Result<Option<OpaqueSocialRecord>, SocialStoreError> {
+        self.load_state().await?;
+        load_opaque(&self.records, kind, id, limits)
+    }
+
+    async fn list_opaque(
+        &mut self,
+        kind: &str,
+        limits: RecordLimits,
+    ) -> Result<Vec<OpaqueSocialRecord>, SocialStoreError> {
+        self.load_state().await?;
+        list_opaque(&self.records, kind, limits)
+    }
+
+    async fn compare_exchange_opaque(
+        &mut self,
+        kind: &str,
+        id: &RecordId,
+        expected_revision: Option<u64>,
+        next: OpaqueSocialRecord,
+        limits: RecordLimits,
+    ) -> Result<(), SocialStoreError> {
+        self.load_state().await?;
+        compare_exchange_opaque(&mut self.records, kind, id, expected_revision, next, limits)?;
+        self.dirty = true;
+        Ok(())
     }
 
     async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError> {
@@ -366,32 +547,32 @@ impl SocialTransaction for SqliteSocialTransaction {
         &mut self,
         decision: &Decision,
     ) -> Result<DecisionClaimState, SocialStoreError> {
-        let claim = decision.delta.claim.as_ref().ok_or_else(|| {
-            SocialStoreError::Unavailable {
+        let claim = decision
+            .delta
+            .claim
+            .as_ref()
+            .ok_or_else(|| SocialStoreError::Unavailable {
                 operation: "claim_first_wins requires a decision claim".to_owned(),
-            }
-        })?;
+            })?;
         if claim.target.is_empty() {
             return Err(SocialStoreError::Unavailable {
                 operation: "claim target must not be empty".to_owned(),
             });
         }
         let owner = self.owner_text()?;
-        let decision_json = serde_json::to_string(decision).map_err(|error| {
-            SocialStoreError::CorruptRecord {
+        let decision_json =
+            serde_json::to_string(decision).map_err(|error| SocialStoreError::CorruptRecord {
                 record_id: claim.id.as_str().to_owned(),
                 reason: format!("cannot encode decision claim: {error}"),
-            }
-        })?;
+            })?;
         let pending = DecisionClaimState::Pending {
             decision: decision.clone(),
         };
-        let state_json = serde_json::to_string(&pending).map_err(|error| {
-            SocialStoreError::CorruptRecord {
+        let state_json =
+            serde_json::to_string(&pending).map_err(|error| SocialStoreError::CorruptRecord {
                 record_id: claim.id.as_str().to_owned(),
                 reason: format!("cannot encode pending decision claim: {error}"),
-            }
-        })?;
+            })?;
         sqlx::query(
             r#"INSERT OR IGNORE INTO social_claims
                (owner_peer_key, claim_id, target, decision, decided_at, decision_json, state)
@@ -458,12 +639,15 @@ impl SocialTransaction for SqliteSocialTransaction {
             DecisionClaimState::Finalized { result } => return Ok(result),
             DecisionClaimState::Pending { decision } => decision,
         };
-        let claim = decision.delta.claim.as_ref().ok_or_else(|| {
-            SocialStoreError::CorruptRecord {
-                record_id: claim_id.as_str().to_owned(),
-                reason: "pending decision has no claim".to_owned(),
-            }
-        })?;
+        let claim =
+            decision
+                .delta
+                .claim
+                .as_ref()
+                .ok_or_else(|| SocialStoreError::CorruptRecord {
+                    record_id: claim_id.as_str().to_owned(),
+                    reason: "pending decision has no claim".to_owned(),
+                })?;
         if &claim.id != claim_id {
             return Err(SocialStoreError::CorruptRecord {
                 record_id: claim_id.as_str().to_owned(),
@@ -508,12 +692,11 @@ impl SocialTransaction for SqliteSocialTransaction {
         let state = DecisionClaimState::Finalized {
             result: result.clone(),
         };
-        let state_json = serde_json::to_string(&state).map_err(|error| {
-            SocialStoreError::CorruptRecord {
+        let state_json =
+            serde_json::to_string(&state).map_err(|error| SocialStoreError::CorruptRecord {
                 record_id: claim_id.as_str().to_owned(),
                 reason: format!("cannot encode finalized decision claim: {error}"),
-            }
-        })?;
+            })?;
         let updated = sqlx::query(
             "UPDATE social_claims SET state = ?1 \
              WHERE owner_peer_key = ?2 AND claim_id = ?3 AND state = ?4",
@@ -545,268 +728,152 @@ impl SocialTransaction for SqliteSocialTransaction {
 
     async fn commit(mut self: Box<Self>) -> Result<(), SocialStoreError> {
         if !self.dirty {
-            self.tx.commit().await.map_err(|error| SocialStoreError::Unavailable {
-                operation: format!("commit empty sqlite social transaction: {error}"),
-            })?;
-            return Ok(());
-        }
-        let owner = self.owner.canonical_text().map_err(|_| SocialStoreError::Unavailable {
-            operation: "owner peer key canonicalization".to_owned(),
-        })?;
-        for ((kind, _id), record) in &self.records {
-            let persisted_rev: Option<i64> = sqlx::query_scalar(
-                "SELECT rev FROM social_records WHERE owner_peer_key = ?1 AND record_kind = ?2 AND record_id = ?3",
-            )
-            .bind(&owner)
-            .bind(kind)
-            .bind(record.id())
-            .fetch_optional(&mut *self.tx)
-            .await
-            .map_err(|error| SocialStoreError::Unavailable {
-                operation: format!("check sqlite social revision: {error}"),
-            })?;
-            if persisted_rev != self.base_revisions.get(&(kind.clone(), _id.clone())).copied() {
-                return Err(SocialStoreError::Conflict {
-                    record_id: record.id().to_owned(),
+            return self
+                .tx
+                .commit()
+                .await
+                .map_err(|error| SocialStoreError::Unavailable {
+                    operation: format!("commit empty sqlite social transaction: {error}"),
                 });
-            }
-            let json = serde_json::to_string(record).map_err(|error| {
-                SocialStoreError::CorruptRecord {
-                    record_id: record.id().to_owned(),
-                    reason: error.to_string(),
-                }
-            })?;
-            let revision = i64::try_from(record.revision()).map_err(|error| {
-                SocialStoreError::CorruptRecord {
-                    record_id: record.id().to_owned(),
-                    reason: error.to_string(),
-                }
-            })?;
-            sqlx::query(
-                r#"INSERT INTO social_records
-                   (owner_peer_key, record_kind, record_id, rev, updated_at, deleted_at, v, record_json)
-                   VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-                   ON CONFLICT(owner_peer_key, record_kind, record_id) DO UPDATE SET
-                   rev=excluded.rev, updated_at=excluded.updated_at,
-                   deleted_at=excluded.deleted_at, v=excluded.v, record_json=excluded.record_json"#,
-            )
-            .bind(&owner)
-            .bind(kind)
-            .bind(record.id())
-            .bind(revision)
-            .bind(record.updated_at())
-            .bind(record.deleted_at())
-            .bind(record.version())
-            .bind(json)
-            .execute(&mut *self.tx)
-            .await
-            .map_err(|error| SocialStoreError::Unavailable {
-                operation: format!("write sqlite social record: {error}"),
-            })?;
         }
-        for (peer, window) in &self.rate_windows {
-            let persisted: Option<String> = sqlx::query_scalar(
-                "SELECT attempts_json FROM social_rate_windows \
-                 WHERE owner_peer_key = ?1 AND peer_key = ?2",
-            )
-            .bind(&owner)
-            .bind(peer)
-            .fetch_optional(&mut *self.tx)
-            .await
-            .map_err(|error| SocialStoreError::Unavailable {
-                operation: format!("check sqlite social rate window: {error}"),
-            })?;
-            if persisted != self.base_rate_windows.get(peer).cloned() {
-                return Err(SocialStoreError::Conflict {
-                    record_id: peer.clone(),
-                });
-            }
-            let json = serde_json::to_string(window).map_err(|error| {
-                SocialStoreError::CorruptRecord {
-                    record_id: peer.clone(),
-                    reason: error.to_string(),
+        let write_result = async {
+            let owner = self.owner_text()?;
+            for ((kind, record_id), record) in &self.records {
+                let persisted_rev: Option<i64> = sqlx::query_scalar(
+                    "SELECT rev FROM social_records WHERE owner_peer_key = ?1 AND record_kind = ?2 AND record_id = ?3",
+                )
+                .bind(&owner)
+                .bind(kind)
+                .bind(record.id())
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(|error| {
+                    record_sql_error(error, record.id(), "check sqlite social revision")
+                })?;
+                if persisted_rev
+                    != self
+                        .base_revisions
+                        .get(&(kind.clone(), record_id.clone()))
+                        .copied()
+                {
+                    return Err(SocialStoreError::Conflict {
+                        record_id: record.id().to_owned(),
+                    });
                 }
-            })?;
-            sqlx::query(
-                r#"INSERT INTO social_rate_windows (owner_peer_key, peer_key, attempts_json)
-                   VALUES (?1, ?2, ?3)
-                   ON CONFLICT(owner_peer_key, peer_key) DO UPDATE SET attempts_json=excluded.attempts_json"#,
-            )
-            .bind(&owner)
-            .bind(peer)
-            .bind(json)
-            .execute(&mut *self.tx)
+                let json = match record {
+                    SocialRecord::Unknown { .. } => OpaqueSocialRecord::from_social_record(record)
+                        .ok_or_else(|| SocialStoreError::CorruptRecord {
+                            record_id: record.id().to_owned(),
+                            reason: "invalid opaque social record".to_owned(),
+                        })?
+                        .to_wire_json()
+                        .map_err(|error| SocialStoreError::CorruptRecord {
+                            record_id: record.id().to_owned(),
+                            reason: error.to_string(),
+                        })?,
+                    _ => serde_json::to_string(record).map_err(|error| {
+                        SocialStoreError::CorruptRecord {
+                            record_id: record.id().to_owned(),
+                            reason: error.to_string(),
+                        }
+                    })?,
+                };
+                let revision = i64::try_from(record.revision()).map_err(|error| {
+                    SocialStoreError::CorruptRecord {
+                        record_id: record.id().to_owned(),
+                        reason: error.to_string(),
+                    }
+                })?;
+                sqlx::query(
+                    r#"INSERT INTO social_records
+                       (owner_peer_key, record_kind, record_id, rev, updated_at, deleted_at, v, record_json)
+                       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                       ON CONFLICT(owner_peer_key, record_kind, record_id) DO UPDATE SET
+                       rev=excluded.rev, updated_at=excluded.updated_at,
+                       deleted_at=excluded.deleted_at, v=excluded.v, record_json=excluded.record_json"#,
+                )
+                .bind(&owner)
+                .bind(kind)
+                .bind(record.id())
+                .bind(revision)
+                .bind(record.updated_at())
+                .bind(record.deleted_at())
+                .bind(record.version())
+                .bind(json)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(|error| {
+                    record_sql_error(error, record.id(), "write sqlite social record")
+                })?;
+            }
+            for (peer, window) in &self.rate_windows {
+                let persisted: Option<String> = sqlx::query_scalar(
+                    "SELECT attempts_json FROM social_rate_windows \
+                     WHERE owner_peer_key = ?1 AND peer_key = ?2",
+                )
+                .bind(&owner)
+                .bind(peer)
+                .fetch_optional(&mut *self.tx)
+                .await
+                .map_err(|error| {
+                    record_sql_error(error, peer, "check sqlite social rate window")
+                })?;
+                if persisted != self.base_rate_windows.get(peer).cloned() {
+                    return Err(SocialStoreError::Conflict {
+                        record_id: peer.clone(),
+                    });
+                }
+                let json = serde_json::to_string(window).map_err(|error| {
+                    SocialStoreError::CorruptRecord {
+                        record_id: peer.clone(),
+                        reason: error.to_string(),
+                    }
+                })?;
+                sqlx::query(
+                    r#"INSERT INTO social_rate_windows (owner_peer_key, peer_key, attempts_json)
+                       VALUES (?1, ?2, ?3)
+                       ON CONFLICT(owner_peer_key, peer_key) DO UPDATE SET attempts_json=excluded.attempts_json"#,
+                )
+                .bind(&owner)
+                .bind(peer)
+                .bind(json)
+                .execute(&mut *self.tx)
+                .await
+                .map_err(|error| {
+                    record_sql_error(error, peer, "write sqlite social rate window")
+                })?;
+            }
+            Ok::<(), SocialStoreError>(())
+        }
+        .await;
+        if let Err(error) = write_result {
+            return match self.rollback_checked().await {
+                Ok(()) => Err(error),
+                Err(rollback_error) => Err(rollback_error),
+            };
+        }
+        self.tx
+            .commit()
             .await
             .map_err(|error| SocialStoreError::Unavailable {
-                operation: format!("write sqlite social rate window: {error}"),
-            })?;
-        }
-        self.tx.commit().await.map_err(|error| SocialStoreError::Unavailable {
-            operation: format!("commit sqlite social transaction: {error}"),
-        })
+                operation: format!("commit sqlite social transaction: {error}"),
+            })
     }
 
-    async fn rollback(mut self: Box<Self>) {
-        let _ = self.tx.rollback().await;
+    async fn rollback(self: Box<Self>) {
+        let _ = self.rollback_checked().await;
+    }
+
+    async fn rollback_checked(mut self: Box<Self>) -> Result<(), SocialStoreError> {
+        self.tx
+            .rollback()
+            .await
+            .map_err(|error| SocialStoreError::Unavailable {
+                operation: format!("rollback sqlite social transaction: {error}"),
+            })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::identity::PeerKey;
-    use crate::social::{
-        DecisionClaim, DeltaOperation, SocialDelta, SocialRecordKind, UnixMillis,
-    };
-    use serde_json::json;
-
-    fn peer(seed: char) -> PeerKey {
-        PeerKey::parse(&format!("ed25519-v1:{}", seed.to_string().repeat(64))).unwrap()
-    }
-
-    fn decision(id: &str, target: &str) -> Decision {
-        Decision {
-            delta: SocialDelta {
-                operations: vec![DeltaOperation::Upsert {
-                    record: SocialRecord::Unknown {
-                        kind: "future.social.kind".to_owned(),
-                        id: "opaque-1".to_owned(),
-                        revision: 1,
-                        updated_at: 1,
-                        deleted_at: None,
-                        v: 1,
-                        value: json!({"future_field": {"kept": true}}),
-                    },
-                }],
-                claim: Some(DecisionClaim {
-                    id: RecordId::new(id).unwrap(),
-                    target: target.to_owned(),
-                    decision: "accept".to_owned(),
-                    decided_at: UnixMillis::new(1).unwrap(),
-                }),
-                ..SocialDelta::default()
-            },
-            effects: Vec::new(),
-        }
-    }
-
-    #[tokio::test]
-    async fn conforms_to_the_shared_social_store_suite() {
-        let pool = crate::testing::open_in_memory().await;
-        let owner = peer('a');
-        let store = SqliteSocialStore::new(pool, owner.clone()).unwrap();
-        crate::testing::conformance::social::run(&store, owner).await;
-    }
-
-    #[tokio::test]
-    async fn claims_are_first_wins_and_finalize_records_atomically() {
-        let pool = crate::testing::open_in_memory().await;
-        let store = SqliteSocialStore::new(pool.clone(), peer('a')).unwrap();
-        let first_decision = decision("claim-1", "social/request/opaque-1");
-
-        let mut first = store.begin().await.unwrap();
-        assert!(matches!(
-            first.claim_first_wins(&first_decision).await.unwrap(),
-            DecisionClaimState::Pending { .. }
-        ));
-        first.commit().await.unwrap();
-
-        let mut replay = store.begin().await.unwrap();
-        assert!(matches!(
-            replay.claim_first_wins(&first_decision).await.unwrap(),
-            DecisionClaimState::Pending { .. }
-        ));
-        let competing = decision("claim-2", "social/request/opaque-1");
-        assert!(matches!(
-            replay.claim_first_wins(&competing).await,
-            Err(SocialStoreError::ClaimConflict { .. })
-        ));
-        replay.rollback().await;
-
-        let claim_id = first_decision.delta.claim.as_ref().unwrap().id.clone();
-        let mut finalizer = store.begin().await.unwrap();
-        let result = finalizer
-            .apply_and_finalize(&claim_id, Vec::new())
-            .await
-            .unwrap();
-        finalizer.commit().await.unwrap();
-        assert_eq!(result.decision, first_decision);
-
-        let mut verify = store.begin().await.unwrap();
-        assert_eq!(
-            verify.load_claim(&claim_id).await.unwrap(),
-            Some(DecisionClaimState::Finalized { result })
-        );
-        verify.rollback().await;
-
-        let stored = sqlx::query_as::<_, (String, String)>(
-            "SELECT record_kind, record_json FROM social_records \
-             WHERE owner_peer_key = ?1 AND record_id = 'opaque-1'",
-        )
-        .bind(peer('a').canonical_text().unwrap())
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-        assert_eq!(stored.0, "future.social.kind");
-        let decoded: SocialRecord = serde_json::from_str(&stored.1).unwrap();
-        assert!(matches!(
-            decoded,
-            SocialRecord::Unknown { kind, value, .. }
-                if kind == "future.social.kind" && value == json!({"future_field": {"kept": true}})
-        ));
-        let mut opaque_reload = store.begin().await.unwrap();
-        opaque_reload
-            .load(&SocialScope {
-                local_peer: peer('a'),
-                peers: Vec::new(),
-                record_kinds: vec![SocialRecordKind::Unknown(
-                    "future.social.kind".to_owned(),
-                )],
-                group_ids: Vec::new(),
-            })
-            .await
-            .unwrap();
-        opaque_reload.rollback().await;
-    }
-
-    #[tokio::test]
-    async fn policy_loader_uses_the_caller_connection_and_fails_closed_on_corruption() {
-        let pool = crate::testing::open_in_memory().await;
-        let owner = peer('a');
-        let mut conn = pool.acquire().await.unwrap();
-        let default = load_policy_in_transaction(&mut conn, &owner).await.unwrap();
-        assert_eq!(default, SocialPolicy::default());
-
-        let owner_text = owner.canonical_text().unwrap();
-        sqlx::query(
-            r#"INSERT INTO social_records
-               (owner_peer_key, record_kind, record_id, rev, updated_at, deleted_at, v, record_json)
-               VALUES (?1, 'social_policy', 'corrupt', 0, 1, NULL, 1, '{')"#,
-        )
-        .bind(owner_text)
-        .execute(&mut *conn)
-        .await
-        .unwrap();
-        assert!(matches!(
-            load_policy_in_transaction(&mut conn, &owner).await,
-            Err(SocialStoreError::CorruptRecord { .. })
-        ));
-    }
-
-    #[tokio::test]
-    async fn claims_are_scoped_to_the_owner_peer() {
-        let pool = crate::testing::open_in_memory().await;
-        let first = SqliteSocialStore::new(pool.clone(), peer('a')).unwrap();
-        let second = SqliteSocialStore::new(pool, peer('b')).unwrap();
-        let first_decision = decision("claim-shared", "social/request/shared");
-        let second_decision = decision("claim-shared", "social/request/shared");
-
-        let mut first_tx = first.begin().await.unwrap();
-        first_tx.claim_first_wins(&first_decision).await.unwrap();
-        first_tx.commit().await.unwrap();
-        let mut second_tx = second.begin().await.unwrap();
-        second_tx.claim_first_wins(&second_decision).await.unwrap();
-        second_tx.commit().await.unwrap();
-    }
-}
-
+#[path = "sqlite/tests.rs"]
+mod tests;

@@ -102,6 +102,7 @@ pub(super) fn intersect_bounds(left: &PolicyBounds, right: &PolicyBounds) -> Pol
             })
             .cloned()
             .collect(),
+        profile_rules: left.profile_rules.intersect(&right.profile_rules),
         relay_scope: RelayScopeBounds {
             friends: left.relay_scope.friends && right.relay_scope.friends,
             groups: scopes_groups,

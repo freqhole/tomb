@@ -2,6 +2,8 @@ import { canonicalText, parsePeerKey, type PeerKey } from "../identity/index.js"
 import type { StrongAssertion } from "../knock/index.js";
 import type { RecordId, UnixMillis } from "../social/primitives.js";
 import { inboxDeterministicId } from "./model.js";
+import { inboxItemBodySpec, inboxItemToWire } from "./record.js";
+import { canonicalJson } from "../record/canonical.js";
 import type {
   InboxStoreError,
   InboxItemDelivery,
@@ -100,7 +102,13 @@ export interface SendShareOutput {
 }
 
 function validRecordId(value: unknown): value is RecordId {
-  return typeof value === "string" && value.length > 0;
+  if (typeof value !== "string" || value.length === 0) return false;
+  try {
+    canonicalJson(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function validPeerKey(value: unknown): value is PeerKey {
@@ -118,6 +126,22 @@ function validSharePolicy(policy: unknown): policy is SharePolicy {
     && candidate.maxRecipients <= 50
     && candidate.defaultExpiryDays >= 0
     && candidate.defaultExpiryDays <= 30;
+}
+
+function validOffer(offer: InboxOffer): boolean {
+  if (!offer || typeof offer !== "object") return false;
+  if (offer.kind === "group") return typeof offer.group === "string" && offer.group.length > 0;
+  return offer.kind === "resource" && typeof offer.resource === "string" && offer.resource.length > 0 &&
+    ["viewer", "member", "admin"].includes(offer.role);
+}
+
+function offerWithinRequest(requested: InboxOffer, prepared: InboxOffer): boolean {
+  if (requested.kind === "group" && prepared.kind === "group") return requested.group === prepared.group;
+  if (requested.kind === "resource" && prepared.kind === "resource") {
+    const rank = { viewer: 0, member: 1, admin: 2, root: 3 };
+    return requested.resource === prepared.resource && rank[prepared.role] <= rank[requested.role];
+  }
+  return false;
 }
 
 export async function sendShare(
@@ -138,7 +162,7 @@ export async function sendShare(
     || !Array.isArray(input.open)) {
     return { ok: false, error: { kind: "invalid-recipient" } };
   }
-  if (!validRecordId(sourceItemId)) {
+  if (!validRecordId(sourceItemId) || typeof app.appId !== "string" || !app.appId) {
     return { ok: false, error: { kind: "invalid-recipient" } };
   }
   if (!validPeerKey(sender)) {
@@ -154,11 +178,26 @@ export async function sendShare(
     && (!Number.isSafeInteger(input.expiresAt) || input.expiresAt < 0)) {
     return { ok: false, error: { kind: "expired" } };
   }
+  if (input.offer !== undefined) {
+    if (!validOffer(input.offer)) return { ok: false, error: { kind: "invalid-offer" } };
+    if (input.offer.kind === "resource" && input.offer.role === "admin" && assertion === undefined) {
+      return { ok: false, error: { kind: "strong-assertion-required" } };
+    }
+  }
   const expiresAt = input.expiresAt === undefined
     ? (now + sharePolicy.defaultExpiryDays * 24 * 60 * 60 * 1000) as UnixMillis
     : Math.min(input.expiresAt, now + sharePolicy.defaultExpiryDays * 24 * 60 * 60 * 1000) as UnixMillis;
   if (!Number.isSafeInteger(expiresAt) || expiresAt < now) {
     return { ok: false, error: { kind: "expired" } };
+  }
+  const body = {
+    kind: "share", app: app.appId, from: sender, to: [], summary: input.summary,
+    offer: input.offer, open: input.open, actions: [], state: "new" as const, expiresAt,
+  };
+  try {
+    inboxItemBodySpec.validate(body);
+  } catch {
+    return { ok: false, error: { kind: "invalid-offer" } };
   }
   const resolved = await app.resolveRecipients(input.recipients);
   if (!resolved.ok) return resolved;
@@ -182,6 +221,14 @@ export async function sendShare(
     const prepared = await app.prepareOffer(input.offer, recipients, now, assertion);
     if (!prepared.ok) return prepared;
     preparedOffer = prepared.value.offer;
+    if (!validOffer(preparedOffer) || !offerWithinRequest(input.offer, preparedOffer)) {
+      return { ok: false, error: { kind: "invalid-offer" } };
+    }
+    try {
+      inboxItemBodySpec.validate({ ...body, offer: preparedOffer });
+    } catch {
+      return { ok: false, error: { kind: "invalid-offer" } };
+    }
   }
   const kind = preparedOffer?.kind === "group" ? "group-invite" : "share";
   const id = inboxDeterministicId(sender, kind, sourceItemId);
@@ -194,9 +241,9 @@ export async function sendShare(
       app: app.appId,
       from: sender,
       to: [recipient],
-      summary: input.summary,
-      offer: preparedOffer,
-      open: input.open,
+      summary: structuredClone(input.summary),
+      offer: preparedOffer === undefined ? undefined : structuredClone(preparedOffer),
+      open: structuredClone(input.open),
       actions: input.offer ? ["accept", "decline", "dismiss", "open"] : ["dismiss", "open"],
       expiresAt,
       ext: {},
@@ -249,8 +296,17 @@ export async function deliverToResourceAdmins(
     || typeof item.summary.title !== "string") {
     return { ok: false, error: { kind: "invalid-item" } };
   }
-  const report: DeliveryReport = { delivered: [], deferred: [], failed: [] };
+  try {
+    const { sourceItemId, ...body } = item;
+    inboxItemToWire({
+      ...body, id: sourceItemId, rev: 1, updated_at: 0 as UnixMillis,
+      deleted_at: null, v: 1, state: "new",
+    });
+  } catch {
+    return { ok: false, error: { kind: "invalid-item" } };
+  }
   const seen = new Set<string>();
+  const recipients: PeerKey[] = [];
   for (const admin of admins) {
     if (!validPeerKey(admin)) {
       return { ok: false, error: { kind: "invalid-item" } };
@@ -260,7 +316,11 @@ export async function deliverToResourceAdmins(
     seen.add(canonical.text);
     const recipient = canonical.text as PeerKey;
     if (!recipient) continue;
-    const recipientItem = { ...item, to: [recipient] };
+    recipients.push(recipient);
+  }
+  const report: DeliveryReport = { delivered: [], deferred: [], failed: [] };
+  for (const recipient of recipients) {
+    const recipientItem = { ...structuredClone(item), to: [recipient] };
     const sent = await port.deliver(recipientItem, recipient);
     if (!sent.ok) report.failed.push({ peer: recipient, error: sent.error });
     else if (sent.value === "delivered") report.delivered.push(recipient);

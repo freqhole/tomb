@@ -8,16 +8,17 @@
 //! module removal: remove its consumers and this public surface, then remove
 //! `pub mod foundation;` from `identity/mod.rs` and delete this directory.
 
+mod legacy_iroh;
 mod peer_key;
 mod types;
 
 use sha2::{Digest, Sha256};
 
-pub use peer_key::{
-    legacy_friend_record_id, peer_key_friend_record_id, peer_key_from_legacy_iroh_node_id,
-    KeyScheme, LegacyIrohMigrationError, LegacyIrohMigrationFact, PeerKey, PeerKeyError,
-    PeerKeyStatus,
+pub use legacy_iroh::{
+    legacy_friend_record_id, peer_key_from_legacy_iroh_node_id, LegacyIrohMigrationError,
+    LegacyIrohMigrationFact,
 };
+pub use peer_key::{peer_key_friend_record_id, KeyScheme, PeerKey, PeerKeyError, PeerKeyStatus};
 pub use types::{
     Endpoint, EndpointKind, IrohKeyBinding, IrohNodeId, IrohTransport, KeyClass, KeyEntry,
     KeyStatus, SuiteError, SuiteId, SuiteRef,

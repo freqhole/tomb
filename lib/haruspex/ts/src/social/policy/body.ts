@@ -1,4 +1,5 @@
 import type { RecordBodySpec } from "../../record/types.js";
+import { SocialPolicyBodySchema } from "../codegen/schema.js";
 import type { PolicyResult, SocialPolicy } from "./types.js";
 import { isRecord } from "./json.js";
 import { convertPolicyBodyWire } from "./wire.js";
@@ -25,7 +26,8 @@ export function createSocialPolicyBodySpec(
           )) {
         throw new Error("policy body contains reserved fields or is not an object");
       }
-      convertPolicyBodyWire(body, "encode");
+      const wire = convertPolicyBodyWire(body, "encode");
+      if (!SocialPolicyBodySchema.safeParse(wire).success) throw new Error("invalid policy body");
 
       const result = validatePolicy({ ...defaults(), ...body });
       if (!result.ok) throw new Error(`invalid policy body: ${result.error.code}`);
@@ -39,6 +41,7 @@ export function createSocialPolicyBodyCodec(
   normalize: (value: unknown) => unknown,
 ) {
   function fromWire(value: unknown): SocialPolicyBody {
+    if (!SocialPolicyBodySchema.safeParse(value).success) throw new Error("invalid policy body");
     const converted = convertPolicyBodyWire(value, "decode");
     if (!isRecord(converted) || reserved.some((key) => Object.hasOwn(converted, key))) {
       throw new Error("policy body contains reserved fields or is not an object");

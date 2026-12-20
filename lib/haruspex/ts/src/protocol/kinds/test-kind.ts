@@ -5,7 +5,7 @@ const ProbeSchema = z.object({
   type: z.literal("registry-probe"),
   v: z.number().int().nonnegative().max(1).default(1),
   text: z.string(),
-});
+}).passthrough();
 
 export type Probe = z.infer<typeof ProbeSchema>;
 export const handledProbes: Array<{ message: Probe; fromNodeId: string }> = [];

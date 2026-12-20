@@ -68,6 +68,10 @@ pub trait KnockPolicy: Send + Sync {
 ///   `Resource::doc(resource_id)`.
 /// - `Browse`: accepted with no resource-specific grant - browse access is
 ///   advisory-checked elsewhere (playlistz's pattern), not a stored grant.
+///
+/// this policy does not authenticate a caller or verify strong authorization.
+/// the app must authorize the caller and exact grant before invoking it;
+/// `granted_by` and the requested role are not credentials.
 pub struct GrantOnAcceptPolicy<'a> {
     pub identities: &'a dyn IdentityStore,
     pub grants: &'a dyn GrantStore,
@@ -196,6 +200,18 @@ impl KnockPolicy for ApprovedResourceRolePolicy<'_, '_> {
 #[async_trait]
 impl<'a> KnockPolicy for GrantOnAcceptPolicy<'a> {
     async fn on_accept(&self, knock: &KnockRecord) -> Result<KnockOutcome, PolicyError> {
+        let grants_root = match &knock.scope {
+            KnockScope::Account { .. } => self.default_role == Role::Root,
+            KnockScope::Resource { requested_role, .. } => {
+                requested_role.unwrap_or(self.default_role) == Role::Root
+            }
+            KnockScope::Browse => false,
+        };
+        if grants_root {
+            return Err(PolicyError::new(
+                "root grants require an app-specific policy",
+            ));
+        }
         match &knock.scope {
             KnockScope::Account { requested_username } => {
                 let identity = Identity {
@@ -304,6 +320,61 @@ mod tests {
             processed_by: None,
             decisions: vec![],
             metadata: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn root_grants_are_rejected_before_creating_an_identity() {
+        let (identities, grants) = policy_stores().await;
+        let default_root = GrantOnAcceptPolicy {
+            identities: &identities,
+            grants: &grants,
+            default_role: Role::Root,
+            granted_by: "admin-node".to_string(),
+        };
+        let requested_root = GrantOnAcceptPolicy {
+            identities: &identities,
+            grants: &grants,
+            default_role: Role::Viewer,
+            granted_by: "admin-node".to_string(),
+        };
+        for (policy, record) in [
+            (
+                &default_root,
+                knock(
+                    "account-node",
+                    KnockScope::Account {
+                        requested_username: None,
+                    },
+                ),
+            ),
+            (
+                &default_root,
+                knock(
+                    "default-node",
+                    KnockScope::Resource {
+                        resource_id: "canvas-1".to_string(),
+                        requested_role: None,
+                    },
+                ),
+            ),
+            (
+                &requested_root,
+                knock(
+                    "requested-node",
+                    KnockScope::Resource {
+                        resource_id: "canvas-2".to_string(),
+                        requested_role: Some(Role::Root),
+                    },
+                ),
+            ),
+        ] {
+            assert!(policy.on_accept(&record).await.is_err());
+            assert!(identities
+                .resolve_device(&record.node_id)
+                .await
+                .unwrap()
+                .is_none());
         }
     }
 

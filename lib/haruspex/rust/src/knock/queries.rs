@@ -2,6 +2,7 @@
 
 use uuid::Uuid;
 
+use super::rules::{retry_ready, same_request, validate_interval};
 use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus};
 use crate::error::StoreError;
 
@@ -156,13 +157,11 @@ pub(super) async fn create_knock_with_id_on(
     retry_after_seconds: i64,
     metadata: Option<serde_json::Value>,
 ) -> Result<KnockRecord, StoreError> {
+    validate_interval(retry_after_seconds)?;
     let id_str = id.to_string();
     let existing = get_knock_on(connection, id).await?;
     if let Some(existing) = existing {
-        if existing.node_id == node_id
-            && existing.direction == direction
-            && existing.scope == scope
-        {
+        if same_request(&existing, node_id, direction, &scope) {
             return Ok(existing);
         }
         return Err(StoreError::Conflict(
@@ -200,7 +199,7 @@ pub(super) async fn create_knock_with_id_on(
     }
 
     if let Some(processed_at) = latest_denial_on(connection, node_id, &scope_key).await? {
-        if created_at < processed_at.saturating_add(retry_after_seconds) {
+        if !retry_ready(created_at, processed_at, retry_after_seconds) {
             return Err(StoreError::Conflict("knock retry is too early".to_string()));
         }
     }

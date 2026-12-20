@@ -1,6 +1,7 @@
 import { DEFAULT_RECORD_LIMITS, measureJson, type RecordLimits } from "../record/extra.js";
 import { createExtRegistry, type ExtRegistry } from "../record/ext_registry.js";
 import type { Enveloped, RecordBodySpec } from "../record/types.js";
+import { AppGrantBodySchema } from "./codegen/schema.js";
 import { isRecord, validGrantFields, validTime } from "./rules.js";
 import type { AppGrantBody } from "./scope.js";
 
@@ -31,7 +32,7 @@ function unknownFields(value: Record<string, unknown>, known: ReadonlySet<string
 }
 
 function validateBody(value: unknown, limits: RecordLimits): asserts value is AppGrantBody {
-  if (!isRecord(value) || !validGrantFields(value) ||
+  if (!isRecord(value) || !AppGrantBodySchema.safeParse(value).success || !validGrantFields(value) ||
       reservedFields.some((key) => Object.hasOwn(value, key)) ||
       !boundedBag(unknownFields(value, new Set(bodyFields)), limits)) {
     throw new Error("invalid app grant body");

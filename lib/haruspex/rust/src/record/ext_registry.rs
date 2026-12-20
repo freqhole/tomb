@@ -82,12 +82,12 @@ impl ExtRegistry {
             let version = value
                 .get("v")
                 .and_then(Value::as_u64)
-                .and_then(|value| u32::try_from(value).ok());
+                .filter(|value| *value <= 9_007_199_254_740_991);
             if let Some(version) = version {
-                if version > spec.version {
+                if version > u64::from(spec.version) {
                     continue;
                 }
-                if version != spec.version {
+                if version != u64::from(spec.version) {
                     return Err(ExtRegistryError::InvalidKnownVersion(spec.namespace));
                 }
             } else {
@@ -108,8 +108,8 @@ impl ExtRegistry {
 }
 
 fn value_within_bytes(value: &Value, max_bytes: usize) -> bool {
-    serde_json::to_vec(value)
-        .map(|bytes| bytes.len() <= max_bytes)
+    super::canonical_json(value)
+        .map(|json| json.len() <= max_bytes)
         .unwrap_or(false)
 }
 
@@ -146,5 +146,47 @@ mod tests {
             Some(&serde_json::json!({"v": 1, "opaque": {"keep": true}}))
         );
         assert_eq!(ext.get_raw("presentation").unwrap()["v"], 2);
+    }
+
+    #[test]
+    fn shared_future_version_parity_vectors() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../fixtures/record/registry-parity.json"))
+                .unwrap();
+        let registry = ExtRegistry::standard();
+        for case in cases {
+            let mut ext = Ext::new();
+            ext.set("presentation", case["value"].clone());
+            let valid = registry
+                .validate("other.kind", &ext, RecordLimits::default())
+                .is_ok();
+            assert_eq!(valid, case["valid"].as_bool().unwrap(), "{}", case["name"]);
+            assert_eq!(ext.get_raw("presentation"), Some(&case["value"]));
+        }
+    }
+
+    #[test]
+    fn known_extension_size_uses_canonical_json_bytes() {
+        static SPEC: ExtSpec = ExtSpec {
+            namespace: "number-test",
+            owner: "tests",
+            version: 1,
+            carriage_kinds: &["test.record"],
+            max_bytes: 17,
+            validate_v1: |_| true,
+        };
+        let mut registry = ExtRegistry::new();
+        registry.register(&SPEC).unwrap();
+        let mut ext = Ext::new();
+        ext.set(
+            "number-test",
+            serde_json::from_str(r#"{"v":1,"value":1.0}"#).unwrap(),
+        );
+        assert!(registry
+            .validate("test.record", &ext, RecordLimits::new(17, 8))
+            .is_ok());
+        assert!(registry
+            .validate("test.record", &ext, RecordLimits::new(16, 8))
+            .is_err());
     }
 }

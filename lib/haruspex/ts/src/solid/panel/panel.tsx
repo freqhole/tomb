@@ -1,14 +1,15 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
 import {
   createPanelViewModel,
+  isKnownInboxKind,
   type InboxPanelInput,
   type PanelTab,
-} from "../../panel/index.js";
+} from "../../panel/view-model.js";
 
 export interface InboxPanelProps {
   input: InboxPanelInput;
   initialTab?: PanelTab;
-  onAction?(id: string, action: "accept" | "decline" | "dismiss" | "open"): void;
+  onAction?(id: string, action: "accept" | "decline" | "dismiss" | "open", rev?: number): void;
 }
 
 export function InboxPanel(props: InboxPanelProps) {
@@ -40,12 +41,14 @@ export function InboxPanel(props: InboxPanelProps) {
               <li>
                 <strong>{card.title}</strong>
                 <Show when={card.subtitle}><span>{card.subtitle}</span></Show>
-                <Show when={card.safe}>
+                <Show when={card.safe && isKnownInboxKind(card.kind) && card.action === "open" && props.onAction}>
                   <button
                     type="button"
-                    onClick={() => props.onAction?.(card.id, card.action ?? "open")}
+                    onClick={() => card.rev === undefined
+                      ? props.onAction?.(card.id, card.action!)
+                      : props.onAction?.(card.id, card.action!, card.rev)}
                   >
-                    {card.action ?? "open"}
+                    {card.action}
                   </button>
                 </Show>
               </li>

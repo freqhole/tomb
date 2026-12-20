@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 use crate::acl::{caller::Caller, Role};
@@ -46,6 +47,83 @@ fn frame(value: &Value) -> Vec<u8> {
     let mut frame = (bytes.len() as u32).to_be_bytes().to_vec();
     frame.extend(bytes);
     frame
+}
+
+async fn drive_context_stream(service: Arc<FriendzService>, messages: &[Value]) {
+    let (mut client, server) = tokio::io::duplex(8192);
+    let (mut reader, mut writer) = tokio::io::split(server);
+    let task = tokio::spawn(async move {
+        serve_registered_stream(
+            &service,
+            &Caller::new("verified-peer", Role::Viewer),
+            &RegisteredRouter::default(),
+            &mut reader,
+            &mut writer,
+        )
+        .await
+    });
+    for message in messages {
+        client.write_all(&frame(message)).await.unwrap();
+    }
+    client.shutdown().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("context stream timed out")
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn gossip_context_is_scoped_to_the_stream_and_its_handshake() {
+    use crate::protocol::{BrowseCapability, Capabilities};
+
+    let (service, mut events) = FriendzService::new("local", "local");
+    let service = Arc::new(service);
+    service.set_gossip_stream_context_enabled(true);
+    let mut capabilities = Capabilities::new(BrowseCapability::Knock);
+    capabilities.features.insert("relay".into(), 1);
+    capabilities.features.insert("bad".into(), 0);
+    service.set_local_capabilities(capabilities).await;
+
+    let hello = json!({"type":"hello","v":1,"nodeId":"verified-peer",
+        "capabilities":{"browse":"knock","features":{"relay":2,"bad":1}}});
+    let digest = json!({"type":"gossip-digest","v":1,"future":{"kept":true}});
+    drive_context_stream(service.clone(), &[hello.clone(), digest.clone()]).await;
+    assert_eq!(
+        service
+            .agreed_features("verified-peer")
+            .await
+            .unwrap()
+            .supports("relay"),
+        Some(1)
+    );
+    drive_context_stream(service.clone(), &[digest.clone()]).await;
+    let mut forged = hello.clone();
+    forged["nodeId"] = json!("another-peer");
+    drive_context_stream(service.clone(), &[forged.clone(), digest.clone()]).await;
+    drive_context_stream(service, &[hello, forged, digest.clone()]).await;
+
+    let mut contexts = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let FriendzEvent::GossipDigestStream {
+            from_node_id,
+            agreed,
+            payload_bytes,
+            sidecar,
+        } = event
+        {
+            assert_eq!(from_node_id, "verified-peer");
+            assert_eq!(payload_bytes, serde_json::to_vec(&digest).unwrap().len());
+            assert_eq!(sidecar.as_value(), &digest);
+            contexts.push(agreed);
+        }
+    }
+    assert_eq!(contexts.len(), 4);
+    assert_eq!(contexts[0].as_ref().unwrap().supports("relay"), Some(1));
+    assert_eq!(contexts[0].as_ref().unwrap().supports("bad"), None);
+    assert_eq!(contexts[1], None);
+    assert_eq!(contexts[2], None);
+    assert_eq!(contexts[3], None);
 }
 
 #[tokio::test]

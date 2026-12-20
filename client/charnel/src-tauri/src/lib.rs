@@ -1148,7 +1148,7 @@ pub fn run() {
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 let pending = app.state::<PendingDeepLinks>().inner().clone();
                 for url in urls {
-                    tracing::info!(url = %url, "deep link cold start");
+                    tracing::info!("deep link cold start");
                     pending.push(url.to_string());
                 }
             }
@@ -1158,7 +1158,7 @@ pub fn run() {
                 let pending = url_handle.state::<PendingDeepLinks>().inner().clone();
                 for url in event.urls() {
                     let url_string = url.to_string();
-                    tracing::info!(url = %url_string, "deep link received");
+                    tracing::info!("deep link received");
                     // always queue so a slow main-window startup still picks it up.
                     pending.push(url_string.clone());
                     // emit immediately too — the listener may already be live.

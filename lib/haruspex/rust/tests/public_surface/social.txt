@@ -46,6 +46,7 @@ use MAX_ACCEPT_RULES
 use MAX_UNIX_MILLIS
 use MemorySocialStore
 use NamespaceBounds
+use OpaqueSocialRecord
 use OutboundRequest
 use OutboundRequestBody
 use PROFILE_AVATAR_MAX_BYTES
@@ -74,10 +75,14 @@ use ProfileRules
 use ProfileRulesError
 use RateWindow
 use RecordId
+use RelayDelivery
+use RelayEvent
 use RelayKind
 use RelayKindOverride
 use RelayKindRule
 use RelayNamespaceRule
+use RelayOriginBinding
+use RelayOriginVerifier
 use RelayPolicy
 use RelayQueueItem
 use RelayScope
@@ -96,10 +101,13 @@ use ScopedVerb
 use ShareAudience
 use SocialDelta
 use SocialError
+use SocialOwner
+use SocialOwnerError
 use SocialPolicy
 use SocialPolicyBody
 use SocialRecord
 use SocialRecordKind
+use SocialRelayEngine
 use SocialScope
 use SocialService
 use SocialServiceImpl

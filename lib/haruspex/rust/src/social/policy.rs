@@ -411,6 +411,8 @@ pub struct PolicyBounds {
     #[serde(default)]
     pub allowed_profile_fields: Vec<ProfileField>,
     #[serde(default)]
+    pub profile_rules: ProfileRules,
+    #[serde(default)]
     pub relay_scope: RelayScopeBounds,
     #[serde(default)]
     pub allowed_namespaces: NamespaceBounds,
@@ -479,6 +481,7 @@ impl Default for PolicyBounds {
                 ProfileField::Apps,
                 ProfileField::Ext(super::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned()),
             ],
+            profile_rules: ProfileRules::default(),
             relay_scope: RelayScopeBounds {
                 friends: true,
                 groups: GroupIdBounds::Any,

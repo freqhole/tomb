@@ -1,0 +1,330 @@
+//! host-bound relay orchestration; transport identity and origin verification stay with the host.
+
+use crate::identity::PeerKey;
+
+use super::{
+    effective_policy, Caller, Decision, DecisionClaimState, DecisionIds, DeltaOperation,
+    EffectiveSocialPolicy, FriendOutcome, FriendRequestOutcomeEvent, FriendRequestStatus,
+    IncomingFriendRequest, PolicyBounds, RecordId, RequestId, RequestSource, SocialError,
+    SocialRecord, SocialRecordKind, SocialScope, SocialService, SocialServiceImpl,
+    SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
+    UnixMillis, Verb,
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RelayEvent {
+    Request(IncomingFriendRequest),
+    Outcome(FriendRequestOutcomeEvent),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RelayOriginBinding {
+    pub immediate_sender: PeerKey,
+    pub target: PeerKey,
+    pub event: RelayEvent,
+}
+
+impl RelayOriginBinding {
+    pub fn new(immediate_sender: PeerKey, target: PeerKey, event: RelayEvent) -> Self {
+        Self { immediate_sender, target, event }
+    }
+}
+
+/// a trusted host verifies origin evidence against the complete binding, not just the holder.
+pub trait RelayOriginVerifier: Send + Sync {
+    fn verify(&self, evidence: &[u8], binding: &RelayOriginBinding) -> bool;
+}
+
+#[non_exhaustive]
+pub struct RelayDelivery<'a> {
+    pub target: PeerKey,
+    pub evidence: &'a [u8],
+}
+
+impl<'a> RelayDelivery<'a> {
+    pub fn new(target: PeerKey, evidence: &'a [u8]) -> Self {
+        Self { target, evidence }
+    }
+}
+
+pub struct SocialRelayEngine<'a> {
+    store: &'a dyn SocialStore,
+    decisions: SocialServiceImpl,
+    verifier: Option<&'a dyn RelayOriginVerifier>,
+}
+
+#[cfg(test)]
+#[path = "relay_engine/tests.rs"]
+mod tests;
+
+fn invalid(field: &str, reason: &str) -> SocialError {
+    SocialError::InvalidRecord {
+        field: field.to_owned(),
+        reason: reason.to_owned(),
+    }
+}
+
+fn scoped(scope: &SocialScope, peers: &[&PeerKey], kinds: &[SocialRecordKind]) -> Result<(), SocialError> {
+    scope.validate().map_err(|reason| invalid("scope", reason))?;
+    if peers.iter().any(|peer| !scope.peers.contains(peer))
+        || kinds.iter().any(|kind| !scope.record_kinds.contains(kind))
+    {
+        return Err(invalid("scope", "scope omits required peers or records"));
+    }
+    Ok(())
+}
+
+fn claim_identity(
+    ids: &DecisionIds,
+    phase: &str,
+    peer: &PeerKey,
+    request: &RequestId,
+) -> Result<(RecordId, String), SocialError> {
+    ids.validate().map_err(|reason| invalid("decision_ids", reason))?;
+    let peer = peer.canonical_text().map_err(|_| invalid("peer", "invalid peer"))?;
+    let target = serde_json::to_string(&(phase, peer, request.as_str()))
+        .map_err(|_| invalid("claim", "invalid claim target"))?;
+    let id = RecordId::new(format!("{}:{target}", ids.event_key))
+        .map_err(|reason| invalid("claim", reason))?;
+    Ok((id, target))
+}
+
+async fn finalize(
+    tx: &mut dyn SocialTransaction,
+    decision: &mut Decision,
+    id: &RecordId,
+    target: &str,
+) -> Result<SocialServiceResult, SocialError> {
+    if !decision.effects.is_empty() {
+        return Err(invalid("effects", "relay effects require a separate execution port"));
+    }
+    let claim = decision.delta.claim.as_mut().ok_or_else(|| invalid("claim", "missing claim"))?;
+    claim.id = id.clone();
+    claim.target = target.to_owned();
+    tx.claim_first_wins(decision).await?;
+    Ok(tx.apply_and_finalize(id, Vec::new()).await?)
+}
+
+impl<'a> SocialRelayEngine<'a> {
+    pub fn new(store: &'a dyn SocialStore, verifier: Option<&'a dyn RelayOriginVerifier>) -> Self {
+        Self {
+            store,
+            decisions: SocialServiceImpl::default(),
+            verifier,
+        }
+    }
+
+    fn policy(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        now: UnixMillis,
+    ) -> Result<EffectiveSocialPolicy, SocialError> {
+        let policy = effective_policy(&snapshot.policy, &PolicyBounds::default())
+            .map_err(|error| invalid("social_policy", &error.to_string()))?;
+        if !self.decisions.can_read_write(caller, Verb::Write, &policy, snapshot, now)? {
+            return Err(SocialStoreError::Unavailable {
+                operation: "social write authorization denied".to_owned(),
+            }.into());
+        }
+        Ok(policy)
+    }
+
+    /// the authenticated holder and the event origin are separate host-supplied facts.
+    pub async fn deliver(
+        &self,
+        caller: &Caller,
+        scope: &SocialScope,
+        immediate_sender: &PeerKey,
+        delivery: &RelayDelivery<'_>,
+        event: &RelayEvent,
+        now: UnixMillis,
+        ids: &DecisionIds,
+    ) -> Result<SocialServiceResult, SocialError> {
+        immediate_sender.canonical_text().map_err(|_| invalid("sender", "invalid relay sender"))?;
+        if delivery.target != scope.local_peer {
+            return Err(invalid("target", "relay target does not match local owner"));
+        }
+        let (phase, peer, request_id) = match event {
+            RelayEvent::Request(request) => {
+                request.validate().map_err(|reason| invalid("request", reason))?;
+                if !matches!(request.source, RequestSource::Relayed | RequestSource::Gossip)
+                    || request.relayed_by.as_ref() != Some(immediate_sender)
+                {
+                    return Err(invalid("sender", "request does not match relay sender"));
+                }
+                ("request", &request.from, &request.request_id)
+            }
+            RelayEvent::Outcome(outcome) => {
+                outcome.validate().map_err(|reason| invalid("outcome", reason))?;
+                if outcome.from != outcome.resolved_by {
+                    return Err(invalid("resolver", "outcome origin does not match resolver"));
+                }
+                ("outcome", &outcome.from, &outcome.request_id)
+            }
+        };
+        scoped(scope, &[peer, immediate_sender], &[
+            SocialRecordKind::SocialPolicy, SocialRecordKind::AppGrant,
+            SocialRecordKind::FriendEdge, SocialRecordKind::PendingRequest,
+            SocialRecordKind::OutboundRequest,
+        ])?;
+        let (claim_id, target) = claim_identity(ids, phase, peer, request_id)?;
+        let mut tx = self.store.begin().await?;
+        let snapshot = tx.load(scope).await?;
+        if snapshot.local_peer != scope.local_peer {
+            return Err(invalid("scope", "loaded owner does not match local peer"));
+        }
+        let policy = self.policy(caller, &snapshot, now)?;
+        if snapshot.edges.iter().any(|edge| {
+            edge.deleted_at.is_none()
+                && edge.peer_key.as_ref() == Some(peer)
+                && edge.status == crate::friend::FriendStatus::Blocked
+        }) {
+            return Err(invalid("peer", "blocked peer"));
+        }
+        if !snapshot.edges.iter().any(|edge| {
+            edge.deleted_at.is_none()
+                && edge.peer_key.as_ref() == Some(immediate_sender)
+                && matches!(edge.status, crate::friend::FriendStatus::Accepted | crate::friend::FriendStatus::Allowed)
+        }) {
+            return Err(invalid("sender", "relay sender is not an accepted friend"));
+        }
+        let binding = RelayOriginBinding {
+            immediate_sender: immediate_sender.clone(),
+            target: scope.local_peer.clone(),
+            event: event.clone(),
+        };
+        if !self.verifier.is_some_and(|verifier| verifier.verify(delivery.evidence, &binding)) {
+            return Err(invalid("origin", "relay origin could not be verified"));
+        }
+        let outbound = if let RelayEvent::Outcome(outcome) = event {
+            let request = snapshot.outbound_requests.iter().find(|request| {
+                request.envelope.deleted_at.is_none()
+                    && request.envelope.id == outcome.request_id.as_str()
+                    && request.body.to.key == outcome.from
+                    && request.body.expires_at == outcome.request_deadline
+            }).ok_or_else(|| invalid("outbound_request", "outcome does not match the outbound request and deadline"))?;
+            Some(request)
+        } else {
+            None
+        };
+        if let Some(state) = tx.load_claim(&claim_id).await? {
+            let saved = match &state {
+                DecisionClaimState::Pending { decision } => decision,
+                DecisionClaimState::Finalized { result } => &result.decision,
+            };
+            if saved.delta.claim.as_ref().map(|claim| claim.target.as_str()) != Some(target.as_str())
+                || matches!(event, RelayEvent::Outcome(outcome) if saved.delta.claim.as_ref().map(|claim| claim.decision.as_str()) != Some(outcome.outcome.as_str()))
+            {
+                return Err(invalid("claim", "relay event does not match the saved claim"));
+            }
+            let result = match state {
+                DecisionClaimState::Finalized { result } => result,
+                DecisionClaimState::Pending { decision } => {
+                    if !decision.effects.is_empty() {
+                        return Err(invalid("effects", "pending relay effects cannot be recovered"));
+                    }
+                    tx.apply_and_finalize(&claim_id, Vec::new()).await?
+                }
+            };
+            tx.commit().await?;
+            return Ok(result);
+        }
+        if outbound.is_some_and(|request| {
+            request.body.status != FriendRequestStatus::Pending
+                || request.body.expires_at.is_some_and(|deadline| deadline <= now)
+        }) {
+            return Err(invalid("outbound_request", "outcome requires a live pending request"));
+        }
+        let mut decision = match event {
+            RelayEvent::Request(request) => self.decisions.incoming_friend_request(caller, &snapshot, request, &policy, now, ids)?,
+            RelayEvent::Outcome(outcome) => self.decisions.friend_request_outcome(caller, &snapshot, outcome, &policy, now, ids)?,
+        };
+        let result = finalize(tx.as_mut(), &mut decision, &claim_id, &target).await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    pub async fn resolve_request(
+        &self,
+        caller: &Caller,
+        scope: &SocialScope,
+        peer: &PeerKey,
+        request_id: &RequestId,
+        outcome: FriendOutcome,
+        now: UnixMillis,
+        ids: &DecisionIds,
+    ) -> Result<(SocialServiceResult, FriendRequestOutcomeEvent), SocialError> {
+        scoped(scope, &[peer], &[
+            SocialRecordKind::SocialPolicy, SocialRecordKind::AppGrant,
+            SocialRecordKind::FriendEdge, SocialRecordKind::PendingRequest,
+        ])?;
+        let status = match &outcome {
+            FriendOutcome::Accepted => FriendRequestStatus::Accepted,
+            FriendOutcome::Rejected => FriendRequestStatus::Rejected,
+            FriendOutcome::Unknown(_) => return Err(invalid("outcome", "unknown outcome")),
+        };
+        let (claim_id, target) = claim_identity(ids, "resolve", peer, request_id)?;
+        let mut tx = self.store.begin().await?;
+        let snapshot = tx.load(scope).await?;
+        if snapshot.local_peer != scope.local_peer {
+            return Err(invalid("scope", "loaded owner does not match local peer"));
+        }
+        let policy = self.policy(caller, &snapshot, now)?;
+        if snapshot.edges.iter().any(|edge| edge.peer_key.as_ref() == Some(peer)
+            && edge.deleted_at.is_none() && edge.status == crate::friend::FriendStatus::Blocked)
+        {
+            return Err(invalid("peer", "blocked peer"));
+        }
+        let pending = snapshot.pending_requests.iter().find(|request| {
+            request.envelope.deleted_at.is_none()
+                && request.envelope.id == request_id.as_str()
+                && request.body.from.key == *peer
+        }).ok_or_else(|| invalid("request", "pending request not found"))?;
+        let result_event = FriendRequestOutcomeEvent {
+            request_id: request_id.clone(),
+            from: scope.local_peer.clone(),
+            resolved_by: scope.local_peer.clone(),
+            outcome: outcome.clone(),
+            resolved_at: now,
+            request_deadline: pending.body.expires_at,
+        };
+        if let Some(DecisionClaimState::Finalized { result }) = tx.load_claim(&claim_id).await? {
+            if result.decision.delta.claim.as_ref().map(|claim| (claim.target.as_str(), claim.decision.as_str()))
+                != Some((target.as_str(), outcome.as_str()))
+                || result.decision.delta.claim.as_ref().map(|claim| claim.decided_at) != Some(now)
+            {
+                return Err(invalid("claim", "resolution does not match the saved claim"));
+            }
+            tx.commit().await?;
+            return Ok((result, result_event));
+        }
+        if pending.body.status != FriendRequestStatus::Pending
+            || pending.body.expires_at.is_some_and(|deadline| deadline <= now)
+        {
+            return Err(invalid("request", "request is not live and pending"));
+        }
+        let mut updated = pending.clone();
+        updated.envelope.rev = updated.envelope.rev.checked_add(1)
+            .filter(|rev| *rev <= super::MAX_UNIX_MILLIS as u64)
+            .ok_or_else(|| invalid("revision", "revision exceeds safe integer range"))?;
+        updated.envelope.updated_at = now.get();
+        updated.body.status = status;
+        let mut decision = Decision {
+            delta: super::SocialDelta {
+                operations: vec![DeltaOperation::Upsert { record: SocialRecord::PendingRequest(updated) }],
+                claim: Some(super::DecisionClaim {
+                    id: claim_id.clone(), target: target.clone(),
+                    decision: outcome.as_str().to_owned(), decided_at: now,
+                }),
+                rate_windows: Vec::new(), policy_trace: policy.trace,
+            },
+            effects: Vec::new(),
+        };
+        let result = finalize(tx.as_mut(), &mut decision, &claim_id, &target).await?;
+        tx.commit().await?;
+        Ok((result, result_event))
+    }
+}

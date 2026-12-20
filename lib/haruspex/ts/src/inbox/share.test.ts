@@ -9,6 +9,7 @@ import {
   type OwnKeyStore,
 } from "./index.js";
 import {
+  defaultSharePolicy,
   deliverToResourceAdmins,
   sendShare,
   type DeliveryStatus,
@@ -43,6 +44,7 @@ describe("share behavior", () => {
     };
 
     expect(await sendShare(input, sender, "" as RecordId, { maxRecipients: 50, defaultExpiryDays: 30 }, now, undefined, app, port)).toMatchObject({ ok: false });
+    expect(await sendShare(input, sender, "\ud800" as RecordId, { maxRecipients: 50, defaultExpiryDays: 30 }, now, undefined, app, port)).toMatchObject({ ok: false });
     expect(await sendShare(input, "invalid-sender" as PeerKey, "source-invalid" as RecordId, { maxRecipients: 50, defaultExpiryDays: 30 }, now, undefined, app, port)).toMatchObject({ ok: false });
     expect(await sendShare(input, sender, "source-invalid" as RecordId, { maxRecipients: 51, defaultExpiryDays: 30 }, now, undefined, app, port)).toMatchObject({ ok: false });
     expect(await sendShare(input, sender, "source-invalid" as RecordId, { maxRecipients: 50, defaultExpiryDays: 31 }, now, undefined, app, port)).toMatchObject({ ok: false });
@@ -52,7 +54,7 @@ describe("share behavior", () => {
     expect(deliver).not.toHaveBeenCalled();
   });
   it("prepares an offer before sending isolated recipient copies", async () => {
-    const preparedOffer = { kind: "resource" as const, resource: "canvas-1", role: "member" as const };
+    const preparedOffer = { kind: "resource" as const, resource: "canvas-1", role: "viewer" as const };
     const prepareOffer = vi.fn().mockResolvedValue({
       ok: true,
       value: { offer: preparedOffer, receipt: { local: "secret" } },
@@ -75,7 +77,7 @@ describe("share behavior", () => {
         recipients: [{ kind: "friend", peer: recipient }],
         summary: { title: "demo", message: "hello" },
         open: [{ target: "web", url: "https://example.test/item" }],
-        offer: { kind: "resource", resource: "canvas-1", role: "viewer" },
+        offer: { kind: "resource", resource: "canvas-1", role: "member" },
       },
       sender,
       "source-1" as RecordId,
@@ -93,7 +95,7 @@ describe("share behavior", () => {
     expect(deliver.mock.calls[0][0].offer).toEqual(preparedOffer);
     expect(deliver.mock.calls[0][0].offer).not.toHaveProperty("receipt");
     expect(prepareOffer).toHaveBeenCalledWith(
-      { kind: "resource", resource: "canvas-1", role: "viewer" },
+      { kind: "resource", resource: "canvas-1", role: "member" },
       [recipient],
       now,
       { proof: "verified" },
@@ -128,6 +130,31 @@ describe("share behavior", () => {
       port,
     );
     expect(result).toEqual({ ok: false, error: { kind: "offer-creation-failed" } });
+    expect(port.deliver).not.toHaveBeenCalled();
+  });
+
+  it("rejects root and prepared offers that widen or change the request", async () => {
+    const app: ShareApp = {
+      appId: "demo",
+      resolveRecipients: vi.fn().mockResolvedValue({ ok: true, value: [recipient] }),
+      prepareOffer: vi.fn().mockResolvedValue({
+        ok: true, value: { offer: { kind: "resource", resource: "canvas-1", role: "member" }, receipt: null },
+      }),
+    };
+    const port: InboxDeliveryPort = { deliver: vi.fn() };
+    const input = {
+      recipients: [{ kind: "friend" as const, peer: recipient }],
+      summary: { title: "demo" }, open: [],
+      offer: { kind: "resource" as const, resource: "canvas-1", role: "root" as const },
+    };
+    const root = await sendShare(input, sender, "root" as RecordId, defaultSharePolicy(), now, undefined, app, port);
+    expect(root).toEqual({ ok: false, error: { kind: "invalid-offer" } });
+    expect(app.prepareOffer).not.toHaveBeenCalled();
+    const wider = await sendShare(
+      { ...input, offer: { ...input.offer, role: "viewer" } }, sender, "wider" as RecordId,
+      defaultSharePolicy(), now, undefined, app, port,
+    );
+    expect(wider).toEqual({ ok: false, error: { kind: "invalid-offer" } });
     expect(port.deliver).not.toHaveBeenCalled();
   });
 
@@ -198,6 +225,38 @@ describe("share behavior", () => {
     }
   });
 
+  it("validates nested data before preparation and isolates delivery copies", async () => {
+    const second = "ed25519-v1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" as PeerKey;
+    const app: ShareApp = {
+      appId: "demo",
+      resolveRecipients: vi.fn().mockResolvedValue({ ok: true, value: [recipient, second] }),
+      prepareOffer: vi.fn(),
+    };
+    const observed: string[] = [];
+    const port: InboxDeliveryPort = {
+      async deliver(item) {
+        observed.push(item.summary.title);
+        item.summary.title = "mutated";
+        return { ok: true, value: "delivered" };
+      },
+    };
+    const input = {
+      recipients: [], summary: { title: "demo" }, open: [],
+    };
+    const result = await sendShare(input, sender, "isolation" as RecordId, defaultSharePolicy(), now, undefined, app, port);
+    expect(result.ok).toBe(true);
+    expect(observed).toEqual(["demo", "demo"]);
+    expect(input.summary.title).toBe("demo");
+    const oversizedSummary = { title: "demo", future: "x".repeat(70_000) };
+    const invalid = await sendShare(
+      { ...input, summary: oversizedSummary },
+      sender, "invalid-body" as RecordId, defaultSharePolicy(), now, undefined, app, port,
+    );
+    expect(invalid).toEqual({ ok: false, error: { kind: "invalid-offer" } });
+    expect(app.resolveRecipients).toHaveBeenCalledOnce();
+    expect(app.prepareOffer).not.toHaveBeenCalled();
+  });
+
   it("receives once, preserves duplicate private state, and admits only own keys", async () => {
     const store = createMemoryInboxStore();
     const ownKeys: OwnKeyStore = {
@@ -248,5 +307,9 @@ describe("share behavior", () => {
     const result = await deliverToResourceAdmins("canvas-1", item, [recipient, second], port);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value.delivered).toEqual([recipient, second]);
+    vi.mocked(port.deliver).mockClear();
+    const invalid = await deliverToResourceAdmins("canvas-1", item, [recipient, "bad" as PeerKey], port);
+    expect(invalid).toEqual({ ok: false, error: { kind: "invalid-item" } });
+    expect(port.deliver).not.toHaveBeenCalled();
   });
 });

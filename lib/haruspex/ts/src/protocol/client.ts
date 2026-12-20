@@ -11,8 +11,10 @@ import {
   type RegisteredFriendzMessage,
 } from "./codec.js";
 import { decodeMessageWithGossip, encodeRawGossipDigest } from "./gossip.js";
-import type { CoreMessage, KindEntry } from "./messages.js";
+import { negotiate, type Agreed } from "./features.js";
+import { CoreMessageSchema, type CoreMessage, type KindEntry } from "./messages.js";
 import { validateAdditionalKinds } from "./registry.js";
+import { observeIncomingHandshake, type StreamNegotiation } from "./stream-context.js";
 import {
   buildUnsupportedReply,
   type UnsupportedMessage,
@@ -58,10 +60,13 @@ export interface FriendzClientOptions<M extends { type: string } = never> {
   heartbeatTimeoutMs?: number;
   /** additional non-namespaced kinds accepted on this client's streams. */
   additionalKinds?: readonly KindEntry<M>[];
-  /** called for every decoded message received from any peer. */
+  /** called for decoded messages except those rejected by an additional handler. */
   onMessage?: (message: RegisteredFriendzMessage<M>, fromNodeId: string) => void;
   /** receives validated raw digests after unsupported entries have been removed. */
   onRawGossipDigest?: (digest: Record<string, unknown>, fromNodeId: string) => void;
+  /** receives per-stream facts, not proof of a relayed origin. the host must
+   * authenticate the transport, resolve its peer key and verify origin and authorization. */
+  onGossipStreamContext?: (context: GossipStreamContext) => void;
   /** called when a peer transitions from offline/unknown to online. */
   onPeerBecameOnline?: (nodeId: string) => void;
   /** called when a peer times out or announces going offline. */
@@ -74,6 +79,14 @@ export interface FriendzClientOptions<M extends { type: string } = never> {
   onUnsupported?: (event: UnsupportedEvent) => void;
   /** called once for each decoded digest that dropped unsupported entries. */
   onDroppedEntries?: (event: DroppedEntriesEvent) => void;
+}
+
+export interface GossipStreamContext {
+  peerNodeId: string;
+  /** absent without a completed handshake on this stream; otherwise a snapshot. */
+  agreed: Agreed | undefined;
+  payloadBytes: number;
+  digest: Record<string, unknown>;
 }
 
 export interface UnsupportedEvent {
@@ -150,6 +163,7 @@ export function createFriendzClient<M extends { type: string } = never>(
   const heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
 
   const streams = new Map<string, BiStreamLike>();
+  const negotiations = new WeakMap<BiStreamLike, StreamNegotiation>();
   const pendingConnections = new Map<string, Promise<BiStreamLike>>();
   const lastSeen = new Map<string, number>();
   const unsupportedByPair = new Map<string, UnsupportedCount>();
@@ -214,17 +228,35 @@ export function createFriendzClient<M extends { type: string } = never>(
     return online;
   }
 
+  function negotiation(stream: BiStreamLike): StreamNegotiation {
+    let state = negotiations.get(stream);
+    if (!state) {
+      state = { epoch: 0 };
+      negotiations.set(stream, state);
+    }
+    return state;
+  }
+
+  function matchesStream(peerId: string, stream: BiStreamLike): boolean {
+    return peerId.length > 0 && streams.get(peerId) === stream &&
+      stream.peer_node_id() === peerId && stream.alpn() === alpn;
+  }
+
   async function readLoop(peerId: string, stream: BiStreamLike): Promise<void> {
     try {
       while (!destroyed) {
         const data = await stream.read_message();
         if (!data) break;
         try {
-          const decoded = options.onRawGossipDigest
+          const decoded = options.onRawGossipDigest || options.onGossipStreamContext
             ? decodeMessageWithGossip(data, additionalKinds)
             : { outcome: decodeMessageWithRegistry(data, additionalKinds), rawDigest: undefined };
           const { outcome, rawDigest } = decoded;
           if (outcome.kind === "unsupported") {
+            if (outcome.unsupported.messageType === "hello" ||
+                outcome.unsupported.messageType === "hello-ok") {
+              negotiations.delete(stream);
+            }
             unsupportedTotal += 1;
             const firstOccurrence = recordCount(
               unsupportedByPair,
@@ -251,6 +283,8 @@ export function createFriendzClient<M extends { type: string } = never>(
             continue;
           }
           const message = outcome.message;
+          observeIncomingHandshake(negotiation(stream), peerId, matchesStream(peerId, stream), message);
+          const streamAgreed = negotiation(stream).agreed;
           if (outcome.droppedEntries && outcome.droppedEntries > 0) {
             recordCount(droppedByPair, peerId, "gossip-digest", outcome.droppedEntries);
             options.onDroppedEntries?.({
@@ -273,10 +307,19 @@ export function createFriendzClient<M extends { type: string } = never>(
                 await handler(message.message as M, peerId);
               } catch (error) {
                 (options.onHandlerError ?? options.onDecodeError)?.(error, peerId);
+                continue;
               }
             }
           }
           options.onMessage?.(message, peerId);
+          if (rawDigest && options.onGossipStreamContext && matchesStream(peerId, stream)) {
+            options.onGossipStreamContext({
+              peerNodeId: peerId,
+              agreed: streamAgreed,
+              payloadBytes: data.byteLength,
+              digest: JSON.parse(JSON.stringify(rawDigest)) as Record<string, unknown>,
+            });
+          }
           if (rawDigest) options.onRawGossipDigest?.(rawDigest, peerId);
         } catch (err) {
           options.onDecodeError?.(err, peerId);
@@ -330,7 +373,34 @@ export function createFriendzClient<M extends { type: string } = never>(
     message: RegisteredFriendzMessage<M>,
   ): Promise<void> {
     const stream = await getOrOpenStream(peerNodeId);
-    await stream.write_message(encodeMessageWithRegistry(message, additionalKinds));
+    const bytes = encodeMessageWithRegistry(message, additionalKinds);
+    const isHello = message.kind === "core" &&
+      (message.message.type === "hello" || message.message.type === "hello-ok");
+    const decoded = isHello ? decodeMessageWithRegistry(bytes, additionalKinds) : undefined;
+    const parsed = decoded?.kind === "message" && decoded.message.kind === "core"
+      ? CoreMessageSchema.safeParse(decoded.message.message)
+      : undefined;
+    const body = parsed?.success && (parsed.data.type === "hello" || parsed.data.type === "hello-ok")
+      ? parsed.data : undefined;
+    const state = negotiation(stream);
+    const remoteOffer = state.remoteOffer;
+    let epoch = state.epoch;
+    if (isHello) {
+      epoch = ++state.epoch;
+      state.agreed = undefined;
+      state.localOffer = undefined;
+      if (body?.type !== "hello-ok") state.remoteOffer = undefined;
+    }
+    await stream.write_message(bytes);
+    if (!isHello || negotiations.get(stream) !== state || state.epoch !== epoch ||
+        !matchesStream(peerNodeId, stream) || !body ||
+        body.nodeId !== options.localNodeId || body.v !== 1) return;
+    if (body.type === "hello") {
+      state.localOffer = body.capabilities.features ?? {};
+    } else if (body.type === "hello-ok" && remoteOffer && state.remoteOffer === remoteOffer) {
+      state.remoteOffer = undefined;
+      state.agreed = negotiate(body.capabilities.features, remoteOffer);
+    }
   }
 
   async function sendRawGossipDigest(peerNodeId: string, digest: unknown): Promise<void> {

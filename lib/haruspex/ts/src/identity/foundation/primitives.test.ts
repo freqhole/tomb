@@ -18,6 +18,8 @@ import type {
   PeerKey,
   SuiteId,
 } from "./types.js";
+import * as legacyPeerKeyExports from "./peer-key.js";
+import * as identityExports from "../index.js";
 
 describe("peer key primitives", () => {
   it("round trips ed25519 keys", () => {
@@ -120,6 +122,17 @@ describe("legacy iroh primitives", () => {
       ok: true,
       record_id: `legacy:${"6e6f742d612d6c65676163792d6865782d6964"}`,
     });
+    expect(legacyFriendRecordId({ transport: "iroh", node_id: "clé" })).toEqual({
+      ok: true,
+      record_id: "legacy:636cc3a9",
+    });
+  });
+
+  it("preserves the existing identity and peer-key exports", () => {
+    expect(identityExports.legacyFriendRecordId).toBe(legacyFriendRecordId);
+    expect(identityExports.peerKeyFromLegacyIrohNodeId).toBe(peerKeyFromLegacyIrohNodeId);
+    expect(legacyPeerKeyExports.legacyFriendRecordId).toBe(legacyFriendRecordId);
+    expect(legacyPeerKeyExports.peerKeyFromLegacyIrohNodeId).toBe(peerKeyFromLegacyIrohNodeId);
   });
 
   it("rejects invalid legacy transport and node id types", () => {

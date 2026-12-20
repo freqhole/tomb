@@ -1,6 +1,9 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { GossipDigestPendingKnock } from "../protocol/messages.js";
+import {
+  GossipDigestPendingKnockSchema,
+  type GossipDigestPendingKnock,
+} from "../protocol/messages.js";
 import { isKnockRelayEligible, mergeRelayedKnock, type KnockRelayFacts } from "./relay.js";
 import { createIdbKnockStore } from "./store.js";
 
@@ -59,6 +62,48 @@ describe("resource knock relay", () => {
     expect(result?.record.metadata).toEqual({
       relayedBy: "friend", knockedAt: "1970-01-01t00:00:00z",
     });
+  });
+
+  it("accepts a null username only after protocol normalization", async () => {
+    const store = makeStore();
+    const raw = { ...entry, username: null };
+    const merge = vi.spyOn(store, "mergeKnock");
+
+    await expect(mergeRelayedKnock(store, raw as unknown as GossipDigestPendingKnock, facts))
+      .rejects.toThrow("invalid knock username");
+    expect(merge).not.toHaveBeenCalled();
+
+    const decoded = GossipDigestPendingKnockSchema.parse(raw);
+    const result = await mergeRelayedKnock(store, decoded, facts);
+    expect(result?.record.metadata).not.toHaveProperty("username");
+    expect(merge).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    {
+      scope: { kind: "resource", resourceId: "doc-1", requestedRole: null },
+      field: "requestedRole",
+      eligible: true,
+    },
+    {
+      scope: { kind: "account", requestedUsername: null },
+      field: "requestedUsername",
+      eligible: false,
+    },
+  ])("accepts null scope option $field only after protocol normalization", async ({ scope, field, eligible }) => {
+    const store = makeStore();
+    const raw = { ...entry, scope };
+    const merge = vi.spyOn(store, "mergeKnock");
+
+    await expect(mergeRelayedKnock(store, raw as unknown as GossipDigestPendingKnock, facts))
+      .rejects.toThrow();
+    expect(merge).not.toHaveBeenCalled();
+
+    const decoded = GossipDigestPendingKnockSchema.parse(raw);
+    expect(Reflect.get(decoded.scope, field)).toBeUndefined();
+    const result = await mergeRelayedKnock(store, decoded, facts);
+    expect(Boolean(result)).toBe(eligible);
+    expect(merge).toHaveBeenCalledTimes(eligible ? 1 : 0);
   });
 
   it("preserves a leap second while matching Rust's preceding-millisecond representation", async () => {

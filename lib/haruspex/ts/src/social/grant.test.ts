@@ -1,10 +1,35 @@
+import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
+import { parsePeerKey } from "../identity/index.js";
 import { createExtRegistry } from "../record/ext_registry.js";
+import { SocialDeltaSchema, SocialSnapshotSchema, type SocialStore } from "./contracts.js";
 import { appGrantBodySpec, appGrantRecordFromWire, grantsFromRecords } from "./grant.js";
+import { AppGrantBodySchema, AppGrantSchema } from "./codegen/schema.js";
+import { createIndexedDbSocialStore } from "./idb.js";
+import { createMemorySocialStore } from "./memory.js";
+import { defaultPolicyBounds, defaultSocialPolicy, effectivePolicy } from "./policy.js";
 import { authorize } from "./rules.js";
 import type { Verb } from "./scope.js";
+
+it("uses generated grant structures without authorizing unknown fields", () => {
+  const body = {
+    app: "calendar",
+    scopes: [{ scope: { kind: "dataset", name: "contacts" }, verb: "read" }],
+    granted_at: 0,
+    expires_at: null,
+    future: { v: 2 },
+  };
+  const wire = { ...body, id: "grant", rev: 0, updated_at: 0, deleted_at: null, v: 1, ext: {}, extra: {} };
+  expect(AppGrantBodySchema.safeParse(body).success).toBe(true);
+  expect(AppGrantSchema.safeParse(wire).success).toBe(true);
+  expect(appGrantRecordFromWire(wire)).toEqual(wire);
+  expect(() => grantsFromRecords([wire])).toThrow();
+  expect(AppGrantBodySchema.safeParse({
+    ...body, scopes: [{ scope: { kind: "dataset", name: "contacts", future: true }, verb: "read" }],
+  }).success).toBe(false);
+});
 
 it("matches shared stored-grant authorization and preservation cases", () => {
   const fixture = JSON.parse(readFileSync(
@@ -86,4 +111,77 @@ it("detaches authorization grants from mutable stored records", () => {
   expect(grants[0].scopes).toEqual([
     { scope: { kind: "dataset", name: "contacts" }, verb: "read" },
   ]);
+});
+
+it("refreshes persisted grants, policy, revocations and expiration across adapters", async () => {
+  const fixture = JSON.parse(readFileSync(
+    new URL("../../../rust/fixtures/social/policy/grant-lifecycle.json", import.meta.url), "utf8",
+  )) as {
+    base: Record<string, unknown>;
+    steps: Array<
+      | { op: "check"; name: string; verb: Verb; now: number; expected: string }
+      | { op: "grant"; rev: number; verb: Verb; expires_at: number | null }
+      | { op: "revoke"; rev: number; deleted_at: number }
+      | { op: "policy"; rev: number; unlisted: "deny" | "prompt" }
+    >;
+  };
+  const parsed = parsePeerKey(`ed25519-v1:${"a".repeat(64)}`);
+  if (!parsed.ok) throw new Error("invalid owner");
+  const peer = parsed.peer_key;
+  const initial = SocialSnapshotSchema.parse({
+    localPeer: peer, policy: defaultSocialPolicy(), edges: [], pendingRequests: [],
+    outboundRequests: [], relayedRequests: [], relayedOutcomes: [], rateWindows: [],
+    relayItems: [], appGrants: [], groupMemberships: null,
+  });
+  const stores: SocialStore[] = [
+    createMemorySocialStore(initial),
+    createIndexedDbSocialStore("policy-grant-lifecycle", initial),
+  ];
+  for (const store of stores) {
+    for (const step of fixture.steps) {
+      const tx = await store.begin();
+      if (step.op === "check") {
+        for (const peers of [[], [peer]]) {
+          const snapshot = await tx.load({
+            localPeer: peer, peers, recordKinds: ["app_grant"], groupIds: [],
+          });
+          const effective = effectivePolicy(snapshot.policy, defaultPolicyBounds());
+          if (!effective.ok) throw new Error("invalid stored policy");
+          expect(authorize(
+            effective.value.apps, grantsFromRecords(snapshot.appGrants), createExtRegistry(),
+            { app: "calendar" }, { kind: "dataset", name: "friends" }, step.verb, step.now,
+          ), step.name).toBe(step.expected);
+        }
+        await tx.rollback();
+        continue;
+      }
+      const operation = step.op === "grant"
+        ? {
+          op: "upsert",
+          record: {
+            kind: "app_grant",
+            record: {
+              ...fixture.base, rev: step.rev, expires_at: step.expires_at,
+              scopes: [{ scope: { kind: "dataset", name: "friends" }, verb: step.verb }],
+            },
+          },
+        }
+        : step.op === "policy"
+          ? {
+            op: "upsert",
+            record: {
+              kind: "social_policy",
+              record: { ...defaultSocialPolicy(), rev: step.rev, apps: { family_apps: [], unlisted: step.unlisted } },
+            },
+          }
+          : {
+            op: "tombstone", record_kind: "app_grant", id: fixture.base.id,
+            expected_rev: step.rev, deleted_at: step.deleted_at,
+          };
+      await tx.apply(SocialDeltaSchema.parse({
+        operations: [operation], claim: null, rateWindows: [], policyTrace: [],
+      }));
+      await tx.commit();
+    }
+  }
 });

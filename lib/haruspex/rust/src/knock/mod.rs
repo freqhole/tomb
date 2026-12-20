@@ -31,8 +31,14 @@ mod admin;
 mod authorization;
 mod journal;
 mod queries;
+mod rules;
+#[cfg(test)]
+#[path = "conformance/tests.rs"]
+mod conformance;
 pub mod decision;
 pub mod managed;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod memory;
 pub mod policy;
 pub mod relay;
 pub mod sqlite;
@@ -48,5 +54,7 @@ pub use authorization::{
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use authorization::{MemoryGrantPreview, MemoryStrongAuthorizer};
+#[cfg(any(test, feature = "test-utils"))]
+pub use memory::MemoryKnockStore;
 pub use policy::{GrantOnAcceptPolicy, KnockOutcome, KnockPolicy, PolicyError};
 pub use store::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};

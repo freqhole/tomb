@@ -88,6 +88,7 @@ export interface PolicyBounds {
   readonly acceptMinimumAction: AcceptAction;
   readonly allowedAcceptConditions: readonly AcceptConditionKind[];
   readonly allowedProfileFields: readonly ProfileField[];
+  readonly profileRules: ProfileRuleLimits;
   readonly relayScope: RelayScopeBounds;
   readonly allowedNamespaces: NamespaceBounds;
   readonly allowedKinds: KindBounds;

@@ -3,4 +3,8 @@ PanelCard
 PanelTab
 PanelViewModel
 createPanelViewModel
+loadInboxPanel
+projectFriends
+projectInboxItems
+projectProfile
 unknownKindSummary

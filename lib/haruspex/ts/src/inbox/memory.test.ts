@@ -30,6 +30,11 @@ function item(now: UnixMillis = 100 as UnixMillis): InboxItem {
 }
 
 describe("memory inbox conformance", () => {
+  it("rejects malformed unicode when deriving an id", () => {
+    expect(inboxDeterministicId(peer, "share", "\ud800" as RecordId))
+      .toEqual({ ok: false, error: { kind: "invalid-item" } });
+  });
+
   it("deduplicates, preserves state, and tombstones due items once", async () => {
     const store = createMemoryInboxStore();
     const first = await store.insertReceived(item());
@@ -67,5 +72,17 @@ describe("memory inbox conformance", () => {
 
   it("runs the shared conformance suite", async () => {
     await expect(runInboxStoreSuite(createMemoryInboxStore())).resolves.toBeUndefined();
+  });
+
+  it("rejects unsafe timestamps and revision overflow without mutation", async () => {
+    const store = createMemoryInboxStore();
+    const original = { ...item(), rev: Number.MAX_SAFE_INTEGER };
+    expect(await store.insertReceived(original)).toEqual({ ok: true, value: "inserted" });
+    const invalid = { ok: false, error: { kind: "invalid-item" } };
+    expect(await store.setState(original.id, original.rev, "seen", -1 as UnixMillis)).toEqual(invalid);
+    expect(await store.setState(original.id, original.rev, "seen", 150 as UnixMillis)).toEqual(invalid);
+    expect(await store.expireDue(-1 as UnixMillis)).toEqual(invalid);
+    expect(await store.expireDue(200 as UnixMillis)).toEqual(invalid);
+    expect(await store.get(original.id)).toEqual({ ok: true, value: original });
   });
 });

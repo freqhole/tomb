@@ -111,6 +111,8 @@ export interface SharePayloadV1 {
 export interface ShareUrls {
   /** `https://<webHost>/#?share=<token>` web mirror. */
   webUrl: string;
+  /** `freqhole://o/<token>` app deep link. */
+  appUrl: string;
 }
 
 /** query param name used inside the hash for web share urls. */
@@ -282,7 +284,60 @@ export function buildShareUrls(p: SharePayloadV1, webHost: string = getShareWebH
   const host = webHost.replace(/\/+$/, "");
   return {
     webUrl: `${host}/?${SHARE_HASH_PARAM}=${token}#`,
+    appUrl: `freqhole://o/${token}`,
   };
+}
+
+/**
+ * extract a share token from an app deep link.
+ * accepts `freqhole://o/<token>` and `freqhole://share/<token>`, with
+ * optional query or fragment suffixes. unknown hosts and extra path
+ * segments are rejected.
+ */
+export function extractShareTokenFromDeepLink(url: string): string | null {
+  if (typeof url !== "string") return null;
+  // preserve the previous parser's compatibility with query or fragment
+  // suffixes. only a slash after the token starts a new path segment and is
+  // rejected; suffix data cannot change the token itself.
+  const match = url.trim().match(/^freqhole:\/\/(?:o|share)\/([^/?#]+)(?:[?#].*)?$/i);
+  return match?.[1] ?? null;
+}
+
+/** true when a string attempted to use the freqhole app custom scheme. */
+export function isFreqholeDeepLink(url: string): boolean {
+  return typeof url === "string" && /^freqhole:\/\//i.test(url.trim());
+}
+
+export type DeepLinkRoute =
+  | { kind: "share"; token: string }
+  | { kind: "malformed" }
+  | { kind: "ignored" };
+
+/**
+ * classify a deep link once so cold-start and runtime event paths cannot
+ * disagree. malformed app-scheme links stay explicit, while unrelated urls
+ * are ignored and never persisted or opened.
+ */
+export function classifyShareDeepLink(url: string): DeepLinkRoute {
+  const token = extractShareTokenFromDeepLink(url);
+  if (token) return { kind: "share", token };
+  if (isFreqholeDeepLink(url)) return { kind: "malformed" };
+  return { kind: "ignored" };
+}
+
+export interface ShareDeepLinkHandlers {
+  onShare: (token: string) => void;
+  onMalformed: (url: string) => void;
+  onIgnored?: (url: string) => void;
+}
+
+/** shared by runtime and cold-start app deep-link handoff. */
+export function routeShareDeepLink(url: string, handlers: ShareDeepLinkHandlers): DeepLinkRoute {
+  const route = classifyShareDeepLink(url);
+  if (route.kind === "share") handlers.onShare(route.token);
+  else if (route.kind === "malformed") handlers.onMalformed(url);
+  else handlers.onIgnored?.(url);
+  return route;
 }
 
 /**

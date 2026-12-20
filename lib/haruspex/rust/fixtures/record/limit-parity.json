@@ -1,0 +1,7 @@
+[
+  {"name":"integral float","value":{"n":1.0},"canonical":"{\"n\":1}","depth":1},
+  {"name":"negative zero","value":{"n":-0.0},"canonical":"{\"n\":0}","depth":1},
+  {"name":"small exponent","value":{"n":1e-7},"canonical":"{\"n\":1e-7}","depth":1},
+  {"name":"large exponent","value":{"n":1e20},"canonical":"{\"n\":100000000000000000000}","depth":1},
+  {"name":"nested UTF-8","value":{"loam":{"v":1,"label":"é"}},"canonical":"{\"loam\":{\"label\":\"é\",\"v\":1}}","depth":2}
+]

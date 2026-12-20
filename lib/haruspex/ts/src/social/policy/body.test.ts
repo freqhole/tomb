@@ -12,12 +12,25 @@ import {
 import { authorize } from "../rules.js";
 import { ProfileRules } from "../profile.js";
 import { createExtRegistry } from "../../record/ext_registry.js";
+import { ProfileRulesSchema, SocialPolicyBodySchema, SocialPolicyRecordSchema } from "../codegen/schema.js";
 import type { AppGrantBody, Scope, Verb } from "../scope.js";
 
 const wire = JSON.parse(readFileSync(
   new URL("../../../../rust/fixtures/social/policy/body.json", import.meta.url),
   "utf8",
 )) as Record<string, unknown>;
+
+it("accepts shared and legacy policy shapes through generated schemas", () => {
+  expect(SocialPolicyBodySchema.safeParse(wire).success).toBe(true);
+  expect(SocialPolicyBodySchema.safeParse({ app_bounds: {} }).success).toBe(true);
+  expect(SocialPolicyRecordSchema.safeParse({
+    ...wire, id: "policy", rev: 1, updated_at: 0, deleted_at: null, v: 1, ext: {}, extra: {},
+  }).success).toBe(true);
+  expect(ProfileRulesSchema.safeParse({ bio_max_chars: 501 }).success).toBe(false);
+  expect(SocialPolicyBodySchema.safeParse({
+    app_bounds: { profile_rules: { bio_max_lines: 9 } },
+  }).success).toBe(false);
+});
 
 it("matches the shared policy body wire and retains unknown fields", () => {
   const { id, rev, updated_at, deleted_at, v, ext, extra, ...body } = defaultSocialPolicy();
@@ -114,6 +127,7 @@ it("matches shared persisted profile-limit cases", () => {
     name: string;
     policy: unknown;
     app_limits?: unknown;
+    stored_app_limits?: unknown;
     field: "display_name" | "bio" | "avatar";
     value: string;
     expected: string;
@@ -122,16 +136,28 @@ it("matches shared persisted profile-limit cases", () => {
     let actual = "invalid_policy";
     try {
       const body = socialPolicyBodyFromWire(testCase.policy);
-      const persisted = JSON.stringify(socialPolicyBodyToWire(body));
+      const storedRules = testCase.stored_app_limits === undefined
+        ? body.appBounds.profileRules
+        : socialPolicyBodyFromWire({ profile_rules: testCase.stored_app_limits }).profileRules;
+      const persisted = JSON.stringify(socialPolicyBodyToWire({
+        ...body, appBounds: { ...body.appBounds, profileRules: storedRules },
+      }));
       const restored = socialPolicyBodyFromWire(JSON.parse(persisted));
-      const effective = effectivePolicy({ ...defaultSocialPolicy(), ...restored }, defaultPolicyBounds());
+      const appLimits = testCase.app_limits === undefined
+        ? new ProfileRules()
+        : ProfileRules.fromLimits(
+          socialPolicyBodyFromWire({ profile_rules: testCase.app_limits }).profileRules,
+        );
+      const effective = effectivePolicy({ ...defaultSocialPolicy(), ...restored }, {
+        ...defaultPolicyBounds(), profileRules: { ...appLimits },
+      });
       if (effective.ok) {
-        const appLimits = testCase.app_limits === undefined
-          ? new ProfileRules()
-          : ProfileRules.fromLimits(
-            socialPolicyBodyFromWire({ profile_rules: testCase.app_limits }).profileRules,
-          );
-        const rules = ProfileRules.fromLimits(effective.value.profileRules).intersect(appLimits);
+        expect(effective.value.trace.some((entry) =>
+          entry.field === "profileRules" && entry.appBound === "app_bounds.profile_rules"
+        ), testCase.name).toBe(
+          JSON.stringify(effective.value.profileRules) !== JSON.stringify(restored.profileRules),
+        );
+        const rules = ProfileRules.fromLimits(effective.value.profileRules);
         const result = testCase.field === "display_name" ? rules.validateDisplayName(testCase.value) :
           testCase.field === "bio" ? rules.validateBio(testCase.value) : rules.validateAvatar(testCase.value);
         actual = result.ok ? "accepted" : "rejected";
@@ -143,6 +169,8 @@ it("matches shared persisted profile-limit cases", () => {
   }
   expect(() => socialPolicyBodyFromWire({ profile_rules: undefined })).toThrow();
   expect(() => socialPolicyBodyFromWire({ profile_rules: { bio_max_chars: undefined } })).toThrow();
+  expect(() => socialPolicyBodyFromWire({ app_bounds: { profile_rules: undefined } })).toThrow();
+  expect(() => socialPolicyBodyFromWire({ app_bounds: { profile_rules: null } })).toThrow();
 });
 
 it("matches shared policy body validation cases", () => {

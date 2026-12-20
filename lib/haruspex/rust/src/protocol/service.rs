@@ -116,6 +116,15 @@ pub enum FriendzEvent {
         from_node_id: String,
         sidecar: super::codec::GossipDigestSidecar,
     },
+    /// transport facts for one digest, not proof of any relayed origin.
+    /// the host must authenticate the caller, resolve its peer key, and
+    /// verify origin and authorization separately.
+    GossipDigestStream {
+        from_node_id: String,
+        agreed: Option<Agreed>,
+        payload_bytes: usize,
+        sidecar: super::codec::GossipDigestSidecar,
+    },
     Unsupported {
         from_node_id: String,
         message_type: String,
@@ -160,6 +169,7 @@ pub struct FriendzService {
     unsupported_seen: Mutex<HashSet<(String, String)>>,
     peer_features: Mutex<HashMap<String, Agreed>>,
     gossip_sidecar_enabled: AtomicBool,
+    gossip_stream_context_enabled: AtomicBool,
     events: mpsc::UnboundedSender<FriendzEvent>,
 }
 
@@ -191,6 +201,7 @@ impl FriendzService {
             unsupported_seen: Mutex::new(HashSet::new()),
             peer_features: Mutex::new(HashMap::new()),
             gossip_sidecar_enabled: AtomicBool::new(false),
+            gossip_stream_context_enabled: AtomicBool::new(false),
             events,
         };
         (service, event_rx)
@@ -207,6 +218,13 @@ impl FriendzService {
     /// opt in to validated raw digest events on framed transports.
     pub fn set_gossip_sidecar_enabled(&self, enabled: bool) {
         self.gossip_sidecar_enabled
+            .store(enabled, Ordering::Relaxed);
+    }
+
+    /// opt in to per-stream digest facts; `agreed` is absent without a
+    /// completed handshake on that stream and is only a handshake snapshot.
+    pub fn set_gossip_stream_context_enabled(&self, enabled: bool) {
+        self.gossip_stream_context_enabled
             .store(enabled, Ordering::Relaxed);
     }
 

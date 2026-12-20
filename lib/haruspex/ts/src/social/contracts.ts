@@ -2,7 +2,12 @@ import { z } from "zod";
 
 import { parsePeerKey, type PeerKey } from "../identity/index.js";
 import { friendEdgeSchema, type FriendEdgeRecord } from "../record/friend-edge.js";
-import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../record/extra.js";
+import {
+  EXTRA_MAX_BYTES,
+  EXTRA_MAX_DEPTH,
+  measureJson,
+  type RecordLimits,
+} from "../record/extra.js";
 import {
   FriendRequestOutcomeEventSchema,
   IncomingFriendRequestSchema,
@@ -56,8 +61,9 @@ function isJsonValue(
   value: unknown,
   ancestors: Set<object> = new Set(),
   depth = 0,
+  maxDepth = EXTRA_MAX_DEPTH,
 ): value is JsonValue {
-  if (depth > EXTRA_MAX_DEPTH) return false;
+  if (depth > maxDepth) return false;
   if (value === null || typeof value === "string" || typeof value === "boolean") return true;
   if (typeof value === "number") return Number.isFinite(value);
   if (typeof value !== "object") return false;
@@ -69,7 +75,8 @@ function isJsonValue(
   try {
     if (Array.isArray(value)) {
       for (let index = 0; index < value.length; index++) {
-        if (!Object.hasOwn(value, index) || !isJsonValue(value[index], ancestors, depth + 1)) {
+        if (!Object.hasOwn(value, index) ||
+            !isJsonValue(value[index], ancestors, depth + 1, maxDepth)) {
           return false;
         }
       }
@@ -78,7 +85,7 @@ function isJsonValue(
     for (const key of Object.keys(value)) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, "value") ||
-          !isJsonValue(descriptor.value, ancestors, depth + 1)) return false;
+          !isJsonValue(descriptor.value, ancestors, depth + 1, maxDepth)) return false;
     }
     return true;
   } finally {
@@ -86,9 +93,9 @@ function isJsonValue(
   }
 }
 
-function safeIsJsonValue(value: unknown): value is JsonValue {
+function safeIsJsonValue(value: unknown, maxDepth = EXTRA_MAX_DEPTH): value is JsonValue {
   try {
-    return isJsonValue(value);
+    return isJsonValue(value, new Set(), 0, maxDepth);
   } catch {
     return false;
   }
@@ -208,6 +215,17 @@ function validatedPolicy(value: unknown): value is SocialPolicy {
 
 const policySchema = z.custom<SocialPolicy>(validatedPolicy);
 
+function appGrantFromWire(value: unknown, options?: SocialRecordOptions): AppGrantRecord {
+  return appGrantRecordFromWire(
+    value,
+    options?.registry,
+    {
+      maxBytes: options?.maxBytes ?? EXTRA_MAX_BYTES,
+      maxDepth: options?.maxDepth ?? EXTRA_MAX_DEPTH,
+    },
+  );
+}
+
 function internalRecordSchema<T>(
   encode: (record: T, options?: SocialRecordOptions) => unknown,
   decode: (wire: unknown, options?: SocialRecordOptions) => T,
@@ -305,7 +323,7 @@ export function socialRecordSchema(options?: SocialRecordOptions): z.ZodType<Soc
       kind: z.literal("app_grant"),
       record: z.unknown().transform((value, ctx) => {
         try {
-          return appGrantRecordFromWire(value);
+          return appGrantFromWire(value, options);
         } catch (error) {
           ctx.addIssue({
             code: "custom",
@@ -478,6 +496,19 @@ export class SocialStoreError extends Error {
 
 export interface SocialTransaction {
   load(scope: SocialScope): Promise<SocialSnapshot>;
+  loadOpaque(
+    kind: string,
+    id: RecordId,
+    limits: RecordLimits,
+  ): Promise<OpaqueSocialRecord | null>;
+  listOpaque(kind: string, limits: RecordLimits): Promise<readonly OpaqueSocialRecord[]>;
+  compareExchangeOpaque(
+    kind: string,
+    id: RecordId,
+    expectedRevision: number | null,
+    next: OpaqueSocialRecord,
+    limits: RecordLimits,
+  ): Promise<void>;
   loadClaim(id: RecordId): Promise<DecisionClaimState | undefined>;
   claimFirstWins(decision: Decision): Promise<DecisionClaimState>;
   apply(delta: SocialDelta): Promise<void>;
@@ -504,6 +535,50 @@ export interface SocialSnapshot {
   readonly groupMemberships: GroupMembershipSnapshot | null;
 }
 
+export interface OpaqueSocialRecord {
+  readonly recordKind: string;
+  readonly id: RecordId;
+  readonly revision: number;
+  readonly updatedAt: number;
+  readonly deletedAt: number | null;
+  readonly version: number;
+  readonly value: JsonValue;
+}
+
+export function opaqueSocialRecordSchema(limits: RecordLimits): z.ZodType<OpaqueSocialRecord> {
+  const parsedLimits = z.strictObject({
+    maxBytes: z.number().int().nonnegative().safe(),
+    maxDepth: z.number().int().nonnegative().safe(),
+  }).parse(limits);
+  const valueSchema = z.custom<JsonValue>((value) =>
+    safeIsJsonValue(value, parsedLimits.maxDepth)
+  ).superRefine((value, ctx) => {
+    try {
+      const size = measureJson(value);
+      if (size.bytes > parsedLimits.maxBytes) {
+        ctx.addIssue({
+          code: "custom",
+          message: "opaque record value exceeds the configured byte limit",
+        });
+      }
+    } catch (error) {
+      ctx.addIssue({
+        code: "custom",
+        message: error instanceof Error ? error.message : "invalid opaque record value",
+      });
+    }
+  });
+  return z.strictObject({
+    recordKind: z.string().min(1),
+    id: RecordIdSchema,
+    revision: UnixMillisSchema,
+    updatedAt: UnixMillisSchema,
+    deletedAt: UnixMillisSchema.nullable(),
+    version: z.number().int().positive().safe(),
+    value: valueSchema,
+  });
+}
+
 export function socialSnapshotSchema(options?: SocialRecordOptions): z.ZodType<SocialSnapshot> {
   return z.strictObject({
     localPeer: peerKeySchema,
@@ -517,7 +592,7 @@ export function socialSnapshotSchema(options?: SocialRecordOptions): z.ZodType<S
     relayItems: z.array(RelayQueueItemSchema),
     appGrants: z.array(z.unknown().transform((value, ctx) => {
       try {
-        return appGrantRecordFromWire(value);
+        return appGrantFromWire(value, options);
       } catch (error) {
         ctx.addIssue({ code: "custom", message: error instanceof Error ? error.message : "invalid app grant" });
         return z.NEVER;
@@ -528,6 +603,63 @@ export function socialSnapshotSchema(options?: SocialRecordOptions): z.ZodType<S
 }
 
 export const SocialSnapshotSchema = socialSnapshotSchema();
+
+export function snapshotForScope(
+  snapshot: SocialSnapshot,
+  scope: SocialScope,
+  schema: ReturnType<typeof socialSnapshotSchema> = socialSnapshotSchema(),
+): SocialSnapshot {
+  const parsedScope = SocialScopeSchema.parse(scope);
+  const recordKinds = parsedScope.recordKinds.map((kind) =>
+    typeof kind === "string" ? kind : kind.unknown
+  );
+  const includes = (kind: string) => recordKinds.includes(kind);
+  const peers = new Set<string>(parsedScope.peers);
+  const includesPeer = (peer: string | null | undefined) =>
+    peer !== null && peer !== undefined && peers.has(peer);
+  const groups = new Set(parsedScope.groupIds);
+  const memberships = snapshot.groupMemberships === null
+    ? null
+    : {
+        ...structuredClone(snapshot.groupMemberships),
+        completeFor: snapshot.groupMemberships.completeFor.filter((group) => groups.has(group)),
+        memberships: snapshot.groupMemberships.memberships.filter((item) =>
+          groups.has(item.groupId) && includesPeer(item.peer)
+        ),
+      };
+
+  return schema.parse({
+    localPeer: snapshot.localPeer,
+    policy: snapshot.policy,
+    edges: includes("friend_edge")
+      ? snapshot.edges.filter((edge) => includesPeer(edge.peer_key))
+      : [],
+    pendingRequests: includes("pending_request")
+      ? snapshot.pendingRequests.filter((request) => includesPeer(request.from.key))
+      : [],
+    outboundRequests: includes("outbound_request")
+      ? snapshot.outboundRequests.filter((request) => includesPeer(request.to.key))
+      : [],
+    relayedRequests: includes("relayed_request")
+      ? snapshot.relayedRequests.filter((request) =>
+        includesPeer(request.from.key) || includesPeer(request.to.key)
+      )
+      : [],
+    relayedOutcomes: includes("relayed_outcome")
+      ? snapshot.relayedOutcomes.filter((outcome) =>
+        includesPeer(outcome.from.key) || includesPeer(outcome.resolver.key)
+      )
+      : [],
+    rateWindows: snapshot.rateWindows.filter((window) => includesPeer(window.peer)),
+    relayItems: includes("relay_queue_item")
+      ? snapshot.relayItems.filter((item) =>
+        includesPeer(item.sender) || includesPeer(item.target)
+      )
+      : [],
+    appGrants: includes("app_grant") ? snapshot.appGrants : [],
+    groupMemberships: memberships,
+  });
+}
 
 export type SocialDecisionEvent =
   | { readonly type: "incoming_friend_request"; readonly event: IncomingFriendRequest }

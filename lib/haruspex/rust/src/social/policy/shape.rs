@@ -19,5 +19,16 @@ macro_rules! define_policy_shapes {
             #[serde(default, flatten)]
             unknown_fields: Extra,
         }
+
+        impl zod_gen::ZodSchema for SocialPolicyBody {
+            fn zod_schema() -> String {
+                format!(
+                    "{}.passthrough()",
+                    zod_gen::zod_object(&[
+                        $((stringify!($field), &format!("{}.optional()", <$ty as zod_gen::ZodSchema>::zod_schema())),)*
+                    ])
+                )
+            }
+        }
     };
 }

@@ -24,10 +24,10 @@ impl RecordLimits {
         let Ok(value) = serde_json::to_value(value) else {
             return false;
         };
-        let Ok(bytes) = serde_json::to_vec(&value) else {
+        let Ok(json) = super::canonical_json(&value) else {
             return false;
         };
-        bytes.len() <= self.max_bytes && json_depth(&value) <= self.max_depth
+        json.len() <= self.max_bytes && json_depth(&value) <= self.max_depth
     }
 }
 
@@ -42,9 +42,45 @@ fn json_depth(value: &serde_json::Value) -> usize {
         serde_json::Value::Array(items) => {
             1 + items.iter().map(json_depth).max().unwrap_or_default()
         }
+
         serde_json::Value::Object(items) => {
             1 + items.values().map(json_depth).max().unwrap_or_default()
         }
         _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::{Ext, Extra};
+    use serde_json::Value;
+
+    #[test]
+    fn shared_limit_parity_vectors() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../../fixtures/record/limit-parity.json")).unwrap();
+        for case in cases {
+            let value = case["value"].clone();
+            let canonical = case["canonical"].as_str().unwrap();
+            let bytes = canonical.len();
+            let depth = case["depth"].as_u64().unwrap() as usize;
+            let exact = RecordLimits::new(bytes, depth);
+            assert_eq!(super::super::canonical_json(&value).unwrap(), canonical);
+            assert!(exact.contains(&value), "{}", case["name"]);
+            assert!(!RecordLimits::new(bytes - 1, depth).contains(&value));
+            assert!(!RecordLimits::new(bytes, depth - 1).contains(&value));
+            assert!(!Ext::from_value_with_limits(value.clone(), exact).was_dropped());
+            assert!(!Extra::from_value_with_limits(value.clone(), exact).was_dropped());
+            assert!(Ext::from_value_with_limits(
+                value.clone(),
+                RecordLimits::new(bytes - 1, depth)
+            )
+            .was_dropped());
+            assert!(
+                Extra::from_value_with_limits(value, RecordLimits::new(bytes, depth - 1))
+                    .was_dropped()
+            );
+        }
     }
 }

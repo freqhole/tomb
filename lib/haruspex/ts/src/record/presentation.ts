@@ -17,13 +17,18 @@ export const PRESENTATION_SPEC = Object.freeze({
   ] as const,
   maxBytes: 4096,
   validateV1(value: unknown): boolean {
-    const parsed = PresentationV1Schema.safeParse(value);
-    return parsed.success && parsed.data.v === 1 &&
-      (parsed.data.accent == null || Number.isSafeInteger(parsed.data.accent));
+    return parsePresentation(value) !== undefined;
   },
 });
 
+function parsePresentation(value: unknown): PresentationV1 | undefined {
+  const parsed = PresentationV1Schema.safeParse(value);
+  return parsed.success && parsed.data.v === 1 &&
+    (parsed.data.accent == null || Number.isSafeInteger(parsed.data.accent))
+    ? parsed.data : undefined;
+}
+
 export function presentationFromExt(ext: Ext): PresentationV1 | undefined {
-  const parsed = PresentationV1Schema.safeParse(ext[PRESENTATION_SPEC.namespace]);
-  return parsed.success && parsed.data.v === 1 ? parsed.data : undefined;
+  if (!Object.hasOwn(ext, PRESENTATION_SPEC.namespace)) return undefined;
+  return parsePresentation(ext[PRESENTATION_SPEC.namespace]);
 }

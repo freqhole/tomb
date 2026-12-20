@@ -14,7 +14,7 @@
 //! contract, then remove `pub mod record;` from the crate root and delete
 //! this module and its fixtures.
 //!
-//! compatibility: bags are limited to 65,536 compact-json bytes and depth
+//! compatibility: bags are limited to 65,536 canonical-json bytes and depth
 //! eight; over-limit bags are dropped whole, warned once, and report
 //! `was_dropped`, without a global counter. canonical json follows RFC 8785
 //! key ordering and number rules. envelopes require a nonempty id, nonzero

@@ -15,6 +15,7 @@ pub(crate) mod kinds;
 pub mod messages;
 mod registry;
 pub mod relay;
+mod requester_knock;
 pub mod service;
 mod wire;
 
@@ -43,6 +44,7 @@ pub use relay::{
     dispatch_relay_payload, RelayDispatch, RelayKindEntry, INBOX_ITEM_KIND, INBOX_NAMESPACE,
     RELAY_KINDS,
 };
+pub use requester_knock::{decode_requester_knock_outcome_v1, encode_requester_knock_outcome_v1};
 pub use service::{
     dispatch, serve_registered_stream, DynamicRegisteredKind, FriendzEvent, FriendzResponse,
     FriendzService, LocalProfile, RegisteredDispatchError, RegisteredHandler,

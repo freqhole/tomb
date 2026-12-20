@@ -51,6 +51,20 @@ const ENTRY: KindEntry<DynamicRegisteredKind> =
 
 struct Handler;
 
+struct Deny;
+
+#[async_trait::async_trait]
+impl RegisteredHandler for Deny {
+    async fn handle(
+        &self,
+        caller: &Caller,
+        _message: DynamicRegisteredKind,
+    ) -> Result<Option<RegisteredMessage<DynamicRegisteredKind>>, RegisteredHandlerError> {
+        assert_eq!(caller.node_id, "unauthorized-peer");
+        Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "not authorized").into())
+    }
+}
+
 #[async_trait::async_trait]
 impl RegisteredHandler for Handler {
     async fn handle(
@@ -62,6 +76,42 @@ impl RegisteredHandler for Handler {
         probe.text = format!("{}:{}", caller.node_id, probe.text);
         Ok(Some(RegisteredMessage::Registered(Box::new(probe))))
     }
+}
+
+#[tokio::test]
+async fn registered_transport_rejects_unauthorized_handler_without_fallback() {
+    let router = RegisteredRouter::new(vec![RegisteredRoute::new(ENTRY, Arc::new(Deny))]).unwrap();
+    let (service, mut events) = FriendzService::new("local", "local");
+    let (client, server) = tokio::io::duplex(8192);
+    let (mut client_read, mut client_write) = tokio::io::split(client);
+    let (mut server_read, mut server_write) = tokio::io::split(server);
+    let probe = RegisteredMessage::Registered(Box::new(Probe {
+        v: 1,
+        text: "hello".to_owned(),
+        extra: Map::new(),
+    }) as DynamicRegisteredKind);
+    write_message_with_registry(&mut client_write, &probe, router.kinds())
+        .await
+        .unwrap();
+    let result = serve_registered_stream(
+        &service,
+        &Caller::new("unauthorized-peer", Role::Viewer),
+        &router,
+        &mut server_read,
+        &mut server_write,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(crate::protocol::RegisteredDispatchError::Handler(_))
+    ));
+    assert!(events.try_recv().is_err());
+    drop(server_read);
+    drop(server_write);
+    assert!(matches!(
+        read_message_with_registry(&mut client_read, router.kinds()).await,
+        Err(crate::protocol::CodecError::StreamClosed)
+    ));
 }
 
 #[tokio::test]
@@ -178,7 +228,10 @@ async fn registered_kind_reaches_handler_over_iroh() {
 
     use crate::protocol::{FriendzProtocolHandler, FRIENDZ_ALPN};
 
-    struct Observe(tokio::sync::mpsc::UnboundedSender<(String, Value)>);
+    struct Observe {
+        events: tokio::sync::mpsc::UnboundedSender<(String, Value, bool)>,
+        authorized_peer: String,
+    }
 
     #[async_trait::async_trait]
     impl RegisteredHandler for Observe {
@@ -189,14 +242,24 @@ async fn registered_kind_reaches_handler_over_iroh() {
         ) -> Result<Option<RegisteredMessage<DynamicRegisteredKind>>, RegisteredHandlerError>
         {
             let probe = message.as_any().downcast_ref::<Probe>().unwrap();
-            let _ = self
-                .0
-                .send((caller.node_id.clone(), probe.extra["future"].clone()));
+            let authorized = caller.node_id == self.authorized_peer;
+            let _ = self.events.send((
+                caller.node_id.clone(),
+                probe.extra["future"].clone(),
+                authorized,
+            ));
+            if !authorized {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "not authorized",
+                )
+                .into());
+            }
             Ok(None)
         }
     }
 
-    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let endpoint_a = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .bind()
@@ -207,16 +270,24 @@ async fn registered_kind_reaches_handler_over_iroh() {
             .bind()
             .await
             .unwrap();
+        let endpoint_c = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
         let (seen_tx, mut seen_rx) = tokio::sync::mpsc::unbounded_channel();
         let routes = Arc::new(
             RegisteredRouter::new(vec![RegisteredRoute::new(
                 ENTRY,
-                Arc::new(Observe(seen_tx)),
+                Arc::new(Observe {
+                    events: seen_tx,
+                    authorized_peer: endpoint_a.id().to_string(),
+                }),
             )])
             .unwrap(),
         );
         let (service_a, _events_a) = FriendzService::new(endpoint_a.id().to_string(), "a");
-        let (service_b, _events_b) = FriendzService::new(endpoint_b.id().to_string(), "b");
+        let (service_b, mut events_b) = FriendzService::new(endpoint_b.id().to_string(), "b");
         let sender =
             FriendzProtocolHandler::new(Arc::new(service_a)).with_registered_router(routes.clone());
         let receiver =
@@ -235,8 +306,17 @@ async fn registered_kind_reaches_handler_over_iroh() {
             .unwrap();
         assert_eq!(
             seen_rx.recv().await.unwrap(),
-            (endpoint_a.id().to_string(), json!({"retained": []}))
+            (endpoint_a.id().to_string(), json!({"retained": []}), true)
         );
+        sender
+            .send_registered_message(&endpoint_c, endpoint_b.addr(), &probe)
+            .await
+            .unwrap();
+        assert_eq!(
+            seen_rx.recv().await.unwrap(),
+            (endpoint_c.id().to_string(), json!({"retained": []}), false)
+        );
+        assert!(events_b.try_recv().is_err());
         router.shutdown().await.ok();
     })
     .await

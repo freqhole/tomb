@@ -13,10 +13,12 @@ mod deadline;
 mod decision;
 mod memory;
 mod model;
+mod owner;
 mod policy;
 mod primitives;
 mod profile;
 mod rate;
+mod relay_engine;
 mod rules;
 mod scope;
 mod service;
@@ -32,7 +34,7 @@ pub use contract::{
     Decision, DecisionClaimState, DeltaOperation, Effect, EffectReceipt, EffectReport,
     EffectStatus, GroupMembership, GroupMembershipSnapshot, RelayQueueItem, SocialDelta,
     SocialError, SocialRecord, SocialScope, SocialServiceResult, SocialSnapshot, SocialStore,
-    SocialStoreError, SocialTransaction,
+    SocialStoreError, SocialTransaction, OpaqueSocialRecord,
 };
 pub use deadline::{
     calculate_friend_outcome_deadline, calculate_friend_request_deadline, DeadlineError,
@@ -46,6 +48,7 @@ pub use model::{
     FriendOutcome, FriendRequestStatus, OutboundRequest, PendingRequest, RelayedOutcome,
     RelayedRequest,
 };
+pub use owner::{SocialOwner, SocialOwnerError};
 pub use model::{
     Avatar, OutboundRequestBody, PartyRef, PendingRequestBody, ProfileCard, RelayedOutcomeBody,
     RelayedRequestBody,
@@ -68,6 +71,9 @@ pub use profile::{
     PROFILE_HANDLE_MIN_CHARS, PROFILE_PRESENTATION_NAMESPACE,
 };
 pub use rate::{record_friend_request_attempt, RequestRateDecision, RequestRateError};
+pub use relay_engine::{
+    RelayDelivery, RelayEvent, RelayOriginBinding, RelayOriginVerifier, SocialRelayEngine,
+};
 pub use rules::{authorize, AuthorizationDecision, AuthorizationPolicy, UnlistedAppPolicy};
 pub use scope::{
     grants_from_records, grants_from_records_with_policy, AppGrantBody, Caller, Scope, ScopedVerb,

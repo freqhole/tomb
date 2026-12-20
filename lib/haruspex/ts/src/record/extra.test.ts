@@ -28,6 +28,27 @@ function bagFor(vector: BoundCase): Record<string, unknown> {
 }
 
 describe("bounded record extensions", () => {
+  it("uses shared canonical bytes and depth at exact limits", () => {
+    const cases: Array<{
+      name: string;
+      value: Record<string, unknown>;
+      canonical: string;
+      depth: number;
+    }> = JSON.parse(readFileSync(
+      new URL("../../../rust/fixtures/record/limit-parity.json", import.meta.url), "utf8",
+    ));
+    for (const { value, canonical, depth } of cases) {
+      const bytes = new TextEncoder().encode(canonical).byteLength;
+      expect(measureJson(value)).toEqual({ bytes, depth });
+      expect(withExtra(z.object({}), { maxBytes: bytes, maxDepth: depth }).parse({ ext: value }).ext)
+        .toEqual(value);
+      expect(() => withExtra(z.object({}), { maxBytes: bytes - 1, maxDepth: depth })
+        .parse({ ext: value })).toThrow();
+      expect(() => withExtra(z.object({}), { maxBytes: bytes, maxDepth: depth - 1 })
+        .parse({ ext: value })).toThrow();
+    }
+  });
+
   it("measures scalars, containers, and UTF-8 bytes", () => {
     expect(measureJson(null)).toEqual({ bytes: 4, depth: 0 });
     expect(measureJson("é")).toEqual({ bytes: 4, depth: 0 });

@@ -20,6 +20,7 @@ function defaultsForMissingBounds(): PolicyBounds {
     acceptMinimumAction: "accept",
     allowedAcceptConditions: [],
     allowedProfileFields: [],
+    profileRules: defaultProfileRuleLimits(),
     relayScope: { friends: false, groups: { mode: "only", ids: [] } },
     allowedNamespaces: { defaultRule: "drop", overrides: {} },
     allowedKinds: { defaultRule: "drop", overrides: [] },
@@ -62,6 +63,7 @@ export function defaultPolicyBounds(): PolicyBounds {
     acceptMinimumAction: "accept",
     allowedAcceptConditions: [...knownConditions],
     allowedProfileFields: [...disclosureFields],
+    profileRules: defaultProfileRuleLimits(),
     relayScope: { friends: true, groups: { mode: "any" } },
     allowedNamespaces: { defaultRule: "drop", overrides: {} },
     allowedKinds: {
@@ -184,6 +186,9 @@ export function normalizeBounds(value: unknown): unknown {
     : value.relayScope;
   return {
     ...defaults, ...value, relayScope,
+    profileRules: Object.hasOwn(value, "profileRules")
+      ? isRecord(value.profileRules) ? { ...defaults.profileRules, ...value.profileRules } : value.profileRules
+      : defaults.profileRules,
     allowedNamespaces: fill(value.allowedNamespaces, defaults.allowedNamespaces),
     allowedKinds: fill(value.allowedKinds, defaults.allowedKinds),
   };

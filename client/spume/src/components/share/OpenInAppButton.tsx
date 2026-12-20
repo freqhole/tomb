@@ -8,6 +8,8 @@ import type { ShareTarget } from "./types";
 export interface OpenInAppButtonProps {
   target: ShareTarget;
   source: Remote;
+  /** optional exact app url from the resolved permalink candidate. */
+  appUrl?: string;
 }
 
 export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
@@ -18,8 +20,10 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
   const handleClick = () => {
     let appUrl: string;
     try {
-      const payload = buildSharePayload(props.target, props.source);
-      appUrl = `freqhole://o/${encodeShareToken(payload)}`;
+      appUrl = props.appUrl ?? (() => {
+        const payload = buildSharePayload(props.target, props.source);
+        return `freqhole://o/${encodeShareToken(payload)}`;
+      })();
     } catch {
       // can't build a link — silently bail; the permalink section already
       // surfaces the same error.

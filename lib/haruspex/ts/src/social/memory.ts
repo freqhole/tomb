@@ -3,16 +3,19 @@ import {
   decisionClaimStateSchema,
   decisionSchema,
   EffectReportSchema,
+  opaqueSocialRecordSchema,
   socialDeltaSchema,
   socialRecordSchema,
   socialServiceResultSchema,
   socialSnapshotSchema,
+  snapshotForScope,
   SocialScopeSchema,
   SocialStoreError,
   type Decision,
   type DecisionClaimState,
   type DeltaOperation,
   type EffectReport,
+  type OpaqueSocialRecord,
   type SocialDelta,
   type SocialRecord,
   type SocialScope,
@@ -20,13 +23,17 @@ import {
   type SocialStore,
   type SocialTransaction,
 } from "./contracts.js";
+import { SocialRecordKindSchema } from "./decision.js";
 import type { SocialRecordOptions } from "./model.js";
-import { RecordIdSchema } from "./primitives.js";
+import { UnixMillisSchema, RecordIdSchema, type RecordId } from "./primitives.js";
+import type { RecordLimits } from "../record/extra.js";
+import { parseSocialOwner, socialOwnerKey, type SocialOwner } from "./owner.js";
 
 interface MemoryState {
   snapshot: SocialSnapshot;
   claims: Map<string, DecisionClaimState>;
   claimTargets: Map<string, string>;
+  opaqueRecords: Map<string, OpaqueSocialRecord>;
   version: number;
 }
 
@@ -36,6 +43,31 @@ function clone<T>(value: T): T {
 
 function encoded(value: unknown): string {
   return new TextDecoder().decode(canonicalJson(value));
+}
+
+function opaqueKey(kind: string, id: string): string {
+  return JSON.stringify([kind, id]);
+}
+
+function parseOpaqueKind(kind: string): string {
+  const parsed = SocialRecordKindSchema.parse(kind);
+  if (typeof parsed !== "object") {
+    throw new SocialStoreError("corrupt_record", `opaque kind is reserved for social records: ${kind}`);
+  }
+  return parsed.unknown;
+}
+
+function parseOpaqueRecord(
+  value: unknown,
+  kind: string,
+  id: RecordId,
+  limits: RecordLimits,
+): OpaqueSocialRecord {
+  const parsed = opaqueSocialRecordSchema(limits).parse(value);
+  if (parsed.recordKind !== kind || parsed.id !== id) {
+    throw new SocialStoreError("corrupt_record", `opaque record key mismatch: ${id}`, id);
+  }
+  return parsed;
 }
 
 function checkedUpsert<T extends { readonly id: string; readonly rev: number }>(
@@ -166,67 +198,15 @@ function applyDelta(
   return next;
 }
 
-function filteredSnapshot(
-  snapshot: SocialSnapshot,
-  scope: SocialScope,
-  snapshotSchema: ReturnType<typeof socialSnapshotSchema>,
-): SocialSnapshot {
-  const recordKinds = scope.recordKinds.map((kind) =>
-    typeof kind === "string" ? kind : kind.unknown
-  );
-  const includes = (kind: string) => recordKinds.includes(kind);
-  const peers = new Set<string>(scope.peers);
-  const includesPeer = (peer: string | null | undefined) =>
-    peer !== null && peer !== undefined && peers.has(peer);
-  const groups = new Set(scope.groupIds);
-  const memberships = snapshot.groupMemberships === null
-    ? null
-    : {
-        ...clone(snapshot.groupMemberships),
-        completeFor: snapshot.groupMemberships.completeFor.filter((group) => groups.has(group)),
-        memberships: snapshot.groupMemberships.memberships.filter((item) =>
-          groups.has(item.groupId) && includesPeer(item.peer)
-        ),
-      };
-
-  return snapshotSchema.parse({
-    localPeer: snapshot.localPeer,
-    policy: snapshot.policy,
-    edges: includes("friend_edge")
-      ? snapshot.edges.filter((edge) => includesPeer(edge.peer_key))
-      : [],
-    pendingRequests: includes("pending_request")
-      ? snapshot.pendingRequests.filter((request) => includesPeer(request.from.key))
-      : [],
-    outboundRequests: includes("outbound_request")
-      ? snapshot.outboundRequests.filter((request) => includesPeer(request.to.key))
-      : [],
-    relayedRequests: includes("relayed_request")
-      ? snapshot.relayedRequests.filter((request) =>
-        includesPeer(request.from.key) || includesPeer(request.to.key)
-      )
-      : [],
-    relayedOutcomes: includes("relayed_outcome")
-      ? snapshot.relayedOutcomes.filter((outcome) =>
-        includesPeer(outcome.from.key) || includesPeer(outcome.resolver.key)
-      )
-      : [],
-    rateWindows: snapshot.rateWindows.filter((window) => includesPeer(window.peer)),
-    relayItems: includes("relay_queue_item")
-      ? snapshot.relayItems.filter((item) =>
-        includesPeer(item.sender) || includesPeer(item.target)
-      )
-      : [],
-    appGrants: includes("app_grant") ? (snapshot.appGrants ?? []) : [],
-    groupMemberships: memberships,
-  });
-}
-
 function cloneState(state: MemoryState): MemoryState {
   return {
     snapshot: clone(state.snapshot),
     claims: new Map([...state.claims].map(([id, claim]) => [id, clone(claim)])),
     claimTargets: new Map(state.claimTargets),
+    opaqueRecords: new Map([...state.opaqueRecords].map(([key, record]) => [
+      key,
+      clone(record),
+    ])),
     version: state.version,
   };
 }
@@ -236,6 +216,7 @@ class MemoryTransaction implements SocialTransaction {
 
   constructor(
     private readonly state: MemoryState,
+    private readonly owner: SocialOwner,
     private readonly baseVersion: number,
     private readonly commitState: (state: MemoryState, baseVersion: number) => void,
     private readonly snapshotSchema: ReturnType<typeof socialSnapshotSchema>,
@@ -253,10 +234,64 @@ class MemoryTransaction implements SocialTransaction {
   async load(scope: SocialScope): Promise<SocialSnapshot> {
     this.ensureOpen();
     const parsedScope = SocialScopeSchema.parse(scope);
-    if (parsedScope.localPeer !== this.state.snapshot.localPeer) {
+    if (this.owner.kind === "peer" && parsedScope.localPeer !== this.owner.peer) {
       throw new SocialStoreError("unavailable", "scope local peer does not match this store");
     }
-    return filteredSnapshot(this.state.snapshot, parsedScope, this.snapshotSchema);
+    if (this.owner.kind !== "peer" && this.state.snapshot.localPeer !== parsedScope.localPeer) {
+      this.state.snapshot = { ...this.state.snapshot, localPeer: parsedScope.localPeer };
+    }
+    return snapshotForScope(this.state.snapshot, parsedScope, this.snapshotSchema);
+  }
+
+  async loadOpaque(
+    kind: string,
+    id: string,
+    limits: RecordLimits,
+  ): Promise<OpaqueSocialRecord | null> {
+    this.ensureOpen();
+    const recordKind = parseOpaqueKind(kind);
+    const recordId = RecordIdSchema.parse(id);
+    const value = this.state.opaqueRecords.get(opaqueKey(recordKind, recordId));
+    return value === undefined ? null : clone(parseOpaqueRecord(value, recordKind, recordId, limits));
+  }
+
+  async listOpaque(kind: string, limits: RecordLimits): Promise<readonly OpaqueSocialRecord[]> {
+    this.ensureOpen();
+    const recordKind = parseOpaqueKind(kind);
+    return [...this.state.opaqueRecords.values()]
+      .filter((record) => record.recordKind === recordKind)
+      .sort((left, right) => left.id.localeCompare(right.id))
+      .map((record) => clone(parseOpaqueRecord(record, recordKind, record.id, limits)));
+  }
+
+  async compareExchangeOpaque(
+    kind: string,
+    id: string,
+    expectedRevision: number | null,
+    next: OpaqueSocialRecord,
+    limits: RecordLimits,
+  ): Promise<void> {
+    this.ensureOpen();
+    const recordKind = parseOpaqueKind(kind);
+    const recordId = RecordIdSchema.parse(id);
+    const parsed = parseOpaqueRecord(next, recordKind, recordId, limits);
+    const key = opaqueKey(recordKind, recordId);
+    const existing = this.state.opaqueRecords.get(key);
+    if (expectedRevision === null) {
+      if (existing !== undefined) {
+        throw new SocialStoreError("conflict", `opaque record already exists: ${recordId}`, recordId);
+      }
+    } else {
+      const expected = UnixMillisSchema.parse(expectedRevision);
+      if (expected === Number.MAX_SAFE_INTEGER) {
+        throw new SocialStoreError("corrupt_record", `opaque record revision overflow: ${recordId}`, recordId);
+      }
+      if (existing === undefined || existing.revision !== expected ||
+          parsed.revision !== expected + 1) {
+        throw new SocialStoreError("conflict", `opaque record revision changed: ${recordId}`, recordId);
+      }
+    }
+    this.state.opaqueRecords.set(key, clone(parsed));
   }
 
   async loadClaim(id: string): Promise<DecisionClaimState | undefined> {
@@ -364,6 +399,7 @@ class MemoryTransaction implements SocialTransaction {
 export function createMemorySocialStore(
   initialSnapshot: SocialSnapshot,
   options?: SocialRecordOptions,
+  owner: SocialOwner = { kind: "peer", peer: initialSnapshot.localPeer },
 ): SocialStore {
   const snapshotSchema = socialSnapshotSchema(options);
   const recordSchema = socialRecordSchema(options);
@@ -372,10 +408,16 @@ export function createMemorySocialStore(
   const claimStateSchema = decisionClaimStateSchema(options);
   const serviceResultSchema = socialServiceResultSchema(options);
   const parsed = snapshotSchema.parse(initialSnapshot);
+  const trustedOwner = parseSocialOwner(owner);
+  socialOwnerKey(trustedOwner);
+  if (trustedOwner.kind === "peer" && trustedOwner.peer !== parsed.localPeer) {
+    throw new SocialStoreError("unavailable", "peer owner does not match the initial snapshot");
+  }
   const state: MemoryState = {
     snapshot: clone(parsed),
     claims: new Map(),
     claimTargets: new Map(),
+    opaqueRecords: new Map(),
     version: 0,
   };
 
@@ -384,6 +426,7 @@ export function createMemorySocialStore(
       const baseVersion = state.version;
       return new MemoryTransaction(
         cloneState(state),
+        trustedOwner,
         baseVersion,
         (draft, expectedVersion) => {
           if (state.version !== expectedVersion) {
@@ -395,6 +438,10 @@ export function createMemorySocialStore(
             claimStateSchema.parse(claim),
           ]));
           state.claimTargets = new Map(draft.claimTargets);
+          state.opaqueRecords = new Map([...draft.opaqueRecords].map(([key, record]) => [
+            key,
+            clone(record),
+          ]));
           state.version++;
         },
         snapshotSchema,

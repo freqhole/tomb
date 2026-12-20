@@ -384,6 +384,20 @@ describe("checkKnockStatus", () => {
     await expect(checkKnockStatus(makeStore(), makeTransport(), "nope")).rejects.toThrow();
   });
 
+  it("does not poll or change an inbound knock", async () => {
+    const store = makeStore();
+    const transport = makeTransport();
+    const record = await store.createKnock({
+      id: "inbound", nodeId: NODE_ID, direction: "inbound", scope: browseScope,
+    });
+    const check = vi.spyOn(transport, "checkKnockStatus");
+
+    await expect(checkKnockStatus(store, transport, record.id))
+      .rejects.toThrow("cannot check requester status for an inbound knock");
+    expect(check).not.toHaveBeenCalled();
+    expect(await store.getKnock(record.id)).toEqual(record);
+  });
+
   it("uses the shared requester-visible status projection", () => {
     for (const { stored, requester } of requesterStatuses) {
       expect(requesterStatus(stored)).toBe(requester);
@@ -401,6 +415,17 @@ describe("checkKnockStatus", () => {
       byNodeId: "admin", outcome: "denied", at: 1,
     });
     expect(requesterStatusReply(denied)).toEqual({ knockId: "private", status: "declined" });
+  });
+
+  it("does not build requester-visible replies from outbound records", async () => {
+    const store = makeStore();
+    const { record } = await sendKnock(store, makeTransport(), NODE_ID, {
+      knockId: "outbound", scope: browseScope,
+    });
+
+    expect(() => requesterStatusReply(record))
+      .toThrow("cannot build a requester status reply for an outbound knock");
+    expect(await store.getKnock(record.id)).toEqual(record);
   });
 
   it("retries transport failures with backoff and the same request id", async () => {

@@ -38,6 +38,7 @@ use KnockSettings
 use KnockCaller
 use MemoryGrantPreview
 use MemoryStrongAuthorizer
+use OpaqueSocialRecord
 use OutboundRequest
 use PeerKey
 use PeerKeyError
@@ -61,9 +62,11 @@ use RelayPlan
 use RelayPolicy
 use RelayScope
 use RelayDigestEvent
+use RelayDeliveryContext
 use RelayedOutcome
 use RelayedRequest
 use ResolveRequestEvent
+use ResolvedFriendRequest
 use RequestSource
 use Result
 use RequestMode
@@ -72,9 +75,14 @@ use SocialDelta
 use SocialError
 use SocialEvent
 use SocialPolicy
+use SocialOriginBinding
+use SocialOriginVerifier
+use SocialOwner
 use SocialScope
 use SocialService
+use SocialServiceOptions
 use SocialServiceResult
+use VerifiedSocialOrigin
 use SocialSnapshot
 use SocialStore
 use SocialStoreError
@@ -87,3 +95,7 @@ use SharePolicy
 use SharePolicyValidationError
 use TombstonePolicy
 use UnixMillis
+use claimIdLookupKey
+use lockTargetFor
+use opaqueSocialRecordSchema
+use socialOwnerKey

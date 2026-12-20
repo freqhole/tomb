@@ -79,6 +79,8 @@ export {
   decisionIdsToWire,
   friendRequestOutcomeEventToWire,
   incomingFriendRequestToWire,
+  claimIdLookupKey,
+  lockTargetFor,
   socialRecordKindToWire,
 } from "./decision.js";
 export type {
@@ -163,6 +165,7 @@ export {
   socialSnapshotSchema,
   socialServiceResultSchema,
   validateSocialSnapshot,
+  opaqueSocialRecordSchema,
   SocialStoreError,
 } from "./contracts.js";
 export type {
@@ -178,6 +181,7 @@ export type {
   GroupMembershipProvider,
   GroupMembershipQuery,
   GroupMembershipSnapshot,
+  OpaqueSocialRecord,
   RelayQueueItem,
   RelayDigestEvent,
   ResolveRequestEvent,
@@ -202,6 +206,17 @@ export {
 } from "./decide.js";
 export { createMemorySocialStore } from "./memory.js";
 export { createIndexedDbSocialStore } from "./idb.js";
+export { socialOwnerKey } from "./owner.js";
+export type { SocialOwner } from "./owner.js";
+export { SocialService } from "./service.js";
+export type {
+  RelayDeliveryContext,
+  ResolvedFriendRequest,
+  SocialOriginBinding,
+  SocialOriginVerifier,
+  SocialServiceOptions,
+  VerifiedSocialOrigin,
+} from "./service.js";
 export {
   defaultPolicyBounds,
   defaultSocialPolicy,

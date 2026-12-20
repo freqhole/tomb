@@ -2,10 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_SHARE_WEB_HOST,
   buildShareUrls,
+  classifyShareDeepLink,
+  decodeShareToken,
   encodeShareToken,
+  extractShareTokenFromDeepLink,
   extractShareTokenFromHash,
   extractShareTokenFromSearch,
   getShareWebHost,
+  isFreqholeDeepLink,
+  routeShareDeepLink,
   type SharePayloadV1,
 } from "./permalink";
 
@@ -110,8 +115,9 @@ describe("buildShareUrls", () => {
 
   it("puts the token in a real query param, not the hash", () => {
     const token = encodeShareToken(payload);
-    const { webUrl } = buildShareUrls(payload, "https://example.com");
+    const { webUrl, appUrl } = buildShareUrls(payload, "https://example.com");
     expect(webUrl).toBe(`https://example.com/?share=${token}#`);
+    expect(appUrl).toBe(`freqhole://o/${token}`);
   });
 
   it("round-trips through extractShareTokenFromSearch", () => {
@@ -119,6 +125,78 @@ describe("buildShareUrls", () => {
     const { webUrl } = buildShareUrls(payload, "https://example.com");
     const url = new URL(webUrl);
     expect(extractShareTokenFromSearch(url.search)).toBe(token);
+  });
+});
+
+describe("extractShareTokenFromDeepLink", () => {
+  it("accepts exact supported app deep-link shapes", () => {
+    expect(extractShareTokenFromDeepLink("freqhole://o/abc-123")).toBe("abc-123");
+    expect(extractShareTokenFromDeepLink("FREQHOLE://SHARE/abc_123")).toBe("abc_123");
+  });
+
+  it("preserves prior query and fragment suffix compatibility", () => {
+    expect(extractShareTokenFromDeepLink("freqhole://o/abc-123?source=legacy")).toBe("abc-123");
+    expect(extractShareTokenFromDeepLink("freqhole://share/abc_123#legacy")).toBe("abc_123");
+  });
+
+  it("rejects unknown hosts and extra path segments", () => {
+    expect(extractShareTokenFromDeepLink("other://o/abc-123")).toBeNull();
+    expect(extractShareTokenFromDeepLink("freqhole://evil/abc-123")).toBeNull();
+    expect(extractShareTokenFromDeepLink("freqhole://o/abc-123/extra")).toBeNull();
+    expect(extractShareTokenFromDeepLink("freqhole://o/abc.123")).toBe("abc.123");
+  });
+
+  it("recognizes the app scheme for explicit malformed-link handling", () => {
+    expect(isFreqholeDeepLink("freqhole://evil/abc")).toBe(true);
+    expect(isFreqholeDeepLink("https://example.com/share/abc")).toBe(false);
+  });
+
+  it("does not turn malformed payload content into a valid share", () => {
+    expect(() => decodeShareToken("not-a-share-token")).toThrow();
+  });
+
+  it("classifies runtime and cold-start routes consistently", () => {
+    expect(classifyShareDeepLink("freqhole://o/abc-123")).toEqual({
+      kind: "share",
+      token: "abc-123",
+    });
+    expect(classifyShareDeepLink("freqhole://evil/abc-123")).toEqual({
+      kind: "malformed",
+    });
+    expect(classifyShareDeepLink("https://example.com/share/abc-123")).toEqual({
+      kind: "ignored",
+    });
+  });
+
+  it("routes runtime malformed links to the resolver and never to shared-item persistence", () => {
+    const onShare = vi.fn();
+    const onMalformed = vi.fn();
+    const onIgnored = vi.fn();
+    routeShareDeepLink("freqhole://evil/not-a-token", {
+      onShare,
+      onMalformed,
+      onIgnored,
+    });
+    expect(onMalformed).toHaveBeenCalledWith("freqhole://evil/not-a-token");
+    expect(onShare).not.toHaveBeenCalled();
+    expect(onIgnored).not.toHaveBeenCalled();
+  });
+
+  it("routes cold-start valid links once and ignores unrelated app launches", () => {
+    const onShare = vi.fn();
+    const onMalformed = vi.fn();
+    const onIgnored = vi.fn();
+    routeShareDeepLink("freqhole://o/abc-123?source=cold-start", {
+      onShare,
+      onMalformed,
+      onIgnored,
+    });
+    expect(onShare).toHaveBeenCalledWith("abc-123");
+    expect(onMalformed).not.toHaveBeenCalled();
+    expect(onIgnored).not.toHaveBeenCalled();
+
+    routeShareDeepLink("https://example.com", { onShare, onMalformed, onIgnored });
+    expect(onIgnored).toHaveBeenCalledWith("https://example.com");
   });
 });
 

@@ -43,8 +43,6 @@ it("refreshes persisted profile limits and preserves the app's lower limit", asy
     const tx = await store.begin();
     try {
       const current = await tx.load(scope);
-      const effective = effectivePolicy(current.policy, defaultPolicyBounds());
-      if (!effective.ok) throw new Error("invalid stored policy");
       registry.validate("social.policy", current.policy.ext, DEFAULT_RECORD_LIMITS);
       const config = current.policy.ext.calendar;
       if (typeof config !== "object" || config === null ||
@@ -54,12 +52,16 @@ it("refreshes persisted profile limits and preserves the app's lower limit", asy
       const appRules = ProfileRules.fromLimits(
         socialPolicyBodyFromWire({ profile_rules: config.profile_rules }).profileRules,
       );
-      return ProfileRules.fromLimits(effective.value.profileRules).intersect(appRules);
+      const effective = effectivePolicy(current.policy, {
+        ...defaultPolicyBounds(), profileRules: { ...appRules },
+      });
+      if (!effective.ok) throw new Error("invalid stored policy");
+      return ProfileRules.fromLimits(effective.value.profileRules);
     } finally {
       await tx.rollback();
     }
   };
-  const update = async (limit: number, rev: number, appLimit = 4) => {
+  const update = async (limit: number, rev: number, appLimit = 4, storedAppLimit = 64) => {
     const tx = await store.begin();
     await tx.apply(SocialDeltaSchema.parse({
       operations: [{
@@ -69,6 +71,10 @@ it("refreshes persisted profile limits and preserves the app's lower limit", asy
           record: {
             ...policy, rev,
             profileRules: { ...policy.profileRules, displayNameMaxChars: limit },
+            appBounds: {
+              ...policy.appBounds,
+              profileRules: { ...policy.appBounds.profileRules, displayNameMaxChars: storedAppLimit },
+            },
             ext: { calendar: { v: 1, profile_rules: { display_name_max_chars: appLimit } } },
           },
         },
@@ -89,6 +95,9 @@ it("refreshes persisted profile limits and preserves the app's lower limit", asy
   await update(6, 4, 2);
   expect((await readRules()).validateDisplayName("Amy").ok).toBe(false);
   expect((await readRules()).validateDisplayName("Al").ok).toBe(true);
-  await update(6, 5, 65);
+  await update(6, 5, 4, 2);
+  expect((await readRules()).validateDisplayName("Amy").ok).toBe(false);
+  expect((await readRules()).validateDisplayName("Al").ok).toBe(true);
+  await update(6, 6, 65);
   await expect(readRules()).rejects.toThrow();
 });

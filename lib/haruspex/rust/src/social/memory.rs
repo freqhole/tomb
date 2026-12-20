@@ -6,16 +6,19 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use super::contract::{
-    apply_tombstone, rate_windows_map, snapshot_from, upsert, DeltaOperation, RecordMap,
-    SocialDelta, SocialScope, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
+    DeltaOperation, OpaqueSocialRecord, RecordMap, SocialDelta, SocialScope, SocialSnapshot,
+    SocialStore, SocialStoreError, SocialTransaction, apply_tombstone, compare_exchange_opaque,
+    list_opaque, load_opaque, rate_windows_map, snapshot_from, upsert,
 };
 use super::{
-    Decision, DecisionClaimState, EffectReport, RateWindow, RecordId, SocialServiceResult,
+    Decision, DecisionClaimState, EffectReport, RateWindow, RecordId, SocialOwner,
+    SocialServiceResult,
 };
+use crate::record::RecordLimits;
 
 #[derive(Clone)]
 pub struct MemorySocialStore {
-    owner: crate::identity::PeerKey,
+    owner: SocialOwner,
     inner: Arc<Mutex<MemoryState>>,
 }
 
@@ -30,10 +33,14 @@ struct MemoryState {
 
 impl MemorySocialStore {
     pub fn new(owner: crate::identity::PeerKey) -> Result<Self, SocialStoreError> {
+        Self::with_owner(SocialOwner::peer(owner))
+    }
+
+    pub fn with_owner(owner: SocialOwner) -> Result<Self, SocialStoreError> {
         owner
-            .canonical_text()
-            .map_err(|_| SocialStoreError::InvalidScope {
-                reason: "memory store owner must be a valid peer key".to_owned(),
+            .try_partition_key()
+            .map_err(|error| SocialStoreError::InvalidScope {
+                reason: error.to_string(),
             })?;
         Ok(Self {
             owner,
@@ -69,7 +76,7 @@ impl SocialStore for MemorySocialStore {
 
 struct MemoryTransaction {
     store: Arc<Mutex<MemoryState>>,
-    owner: crate::identity::PeerKey,
+    owner: SocialOwner,
     base_version: u64,
     records: RecordMap,
     rate_windows: BTreeMap<String, RateWindow>,
@@ -86,17 +93,51 @@ impl SocialTransaction for MemoryTransaction {
             .map_err(|reason| SocialStoreError::InvalidScope {
                 reason: reason.to_owned(),
             })?;
-        if scope.local_peer != self.owner {
+        if self
+            .owner
+            .peer_key()
+            .is_some_and(|owner_peer| scope.local_peer != *owner_peer)
+        {
             return Err(SocialStoreError::InvalidScope {
-                reason: "scope local_peer does not match the store owner".to_owned(),
+                reason: "scope local_peer does not match the peer store owner".to_owned(),
             });
         }
         Ok(snapshot_from(
-            self.owner.clone(),
+            scope.local_peer.clone(),
             &self.records,
             &self.rate_windows,
             scope,
         ))
+    }
+
+    async fn load_opaque(
+        &mut self,
+        kind: &str,
+        id: &RecordId,
+        limits: RecordLimits,
+    ) -> Result<Option<OpaqueSocialRecord>, SocialStoreError> {
+        load_opaque(&self.records, kind, id, limits)
+    }
+
+    async fn list_opaque(
+        &mut self,
+        kind: &str,
+        limits: RecordLimits,
+    ) -> Result<Vec<OpaqueSocialRecord>, SocialStoreError> {
+        list_opaque(&self.records, kind, limits)
+    }
+
+    async fn compare_exchange_opaque(
+        &mut self,
+        kind: &str,
+        id: &RecordId,
+        expected_revision: Option<u64>,
+        next: OpaqueSocialRecord,
+        limits: RecordLimits,
+    ) -> Result<(), SocialStoreError> {
+        compare_exchange_opaque(&mut self.records, kind, id, expected_revision, next, limits)?;
+        self.dirty = true;
+        Ok(())
     }
 
     async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError> {
@@ -150,11 +191,13 @@ impl SocialTransaction for MemoryTransaction {
         &mut self,
         decision: &Decision,
     ) -> Result<DecisionClaimState, SocialStoreError> {
-        let claim = decision.delta.claim.as_ref().ok_or_else(|| {
-            SocialStoreError::Unavailable {
+        let claim = decision
+            .delta
+            .claim
+            .as_ref()
+            .ok_or_else(|| SocialStoreError::Unavailable {
                 operation: "claim_first_wins requires a decision claim".to_owned(),
-            }
-        })?;
+            })?;
         if claim.target.is_empty() {
             return Err(SocialStoreError::Unavailable {
                 operation: "claim target must not be empty".to_owned(),
@@ -182,7 +225,8 @@ impl SocialTransaction for MemoryTransaction {
         let state = DecisionClaimState::Pending {
             decision: decision.clone(),
         };
-        self.claims.insert(claim.id.as_str().to_owned(), state.clone());
+        self.claims
+            .insert(claim.id.as_str().to_owned(), state.clone());
         self.dirty = true;
         Ok(state)
     }
@@ -201,12 +245,15 @@ impl SocialTransaction for MemoryTransaction {
             DecisionClaimState::Finalized { result } => return Ok(result),
             DecisionClaimState::Pending { decision } => decision,
         };
-        let claim = decision.delta.claim.as_ref().ok_or_else(|| {
-            SocialStoreError::CorruptRecord {
-                record_id: claim_id.as_str().to_owned(),
-                reason: "pending decision has no claim".to_owned(),
-            }
-        })?;
+        let claim =
+            decision
+                .delta
+                .claim
+                .as_ref()
+                .ok_or_else(|| SocialStoreError::CorruptRecord {
+                    record_id: claim_id.as_str().to_owned(),
+                    reason: "pending decision has no claim".to_owned(),
+                })?;
         if &claim.id != claim_id {
             return Err(SocialStoreError::CorruptRecord {
                 record_id: claim_id.as_str().to_owned(),
@@ -283,19 +330,71 @@ impl SocialTransaction for MemoryTransaction {
 mod tests {
     use super::*;
     use crate::identity::PeerKey;
-    use crate::record::Envelope;
+    use crate::record::{Envelope, RecordLimits};
     use crate::social::{
-        DeltaOperation, EffectReport, FriendRequestStatus, OutboundRequest, OutboundRequestBody,
-        RecordId, RequestMode, SocialPolicy, SocialRecord, SocialRecordKind, UnixMillis,
-        MAX_UNIX_MILLIS,
+        DeltaOperation, EffectReport, FriendRequestStatus, MAX_UNIX_MILLIS, OutboundRequest,
+        OutboundRequestBody, RecordId, RequestMode, SocialPolicy, SocialRecord, SocialRecordKind,
+        UnixMillis,
     };
     use serde_json::json;
+    use uuid::Uuid;
 
     #[tokio::test]
     async fn conforms_to_the_shared_social_store_suite() {
         let owner = peer("l");
         let store = MemorySocialStore::new(owner.clone()).unwrap();
         crate::testing::conformance::social::run(&store, owner).await;
+    }
+
+    #[tokio::test]
+    async fn account_owner_keeps_opaque_records_across_peer_key_rotation() {
+        let owner =
+            SocialOwner::Account(Uuid::parse_str("e10b3e4c-9e2d-49a2-8ab3-8783c60c25b4").unwrap());
+        let store = MemorySocialStore::with_owner(owner).unwrap();
+        let old_peer = peer("a");
+        let new_peer = peer("b");
+        let id = RecordId::new("inbox-item").unwrap();
+        let limits = RecordLimits::new(80_000, 8);
+        let record = OpaqueSocialRecord {
+            record_kind: "inbox_item".to_owned(),
+            id: id.clone(),
+            revision: 1,
+            updated_at: 1,
+            deleted_at: None,
+            v: 1,
+            value: json!({"payload": "x".repeat(70_000)}),
+        };
+
+        let mut write = store.begin().await.unwrap();
+        write
+            .compare_exchange_opaque("inbox_item", &id, None, record.clone(), limits)
+            .await
+            .unwrap();
+        write.commit().await.unwrap();
+
+        let mut rotated = store.begin().await.unwrap();
+        let snapshot = rotated
+            .load(&scope(new_peer.clone(), vec![]))
+            .await
+            .unwrap();
+        assert_eq!(snapshot.local_peer, new_peer);
+        assert_eq!(
+            rotated
+                .load_opaque("inbox_item", &id, limits)
+                .await
+                .unwrap(),
+            Some(record)
+        );
+        rotated.rollback().await;
+
+        let mut legacy_peer_partition = store.begin().await.unwrap();
+        assert!(
+            legacy_peer_partition
+                .load(&scope(old_peer, vec![]))
+                .await
+                .is_ok()
+        );
+        legacy_peer_partition.rollback().await;
     }
 
     fn peer(seed: &str) -> PeerKey {

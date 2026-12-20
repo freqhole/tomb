@@ -1,7 +1,9 @@
 use crate::identity::PeerKey;
+use crate::record::{Envelope, Enveloped, RecordLimits};
 use crate::social::{
-    Decision, DecisionClaim, DecisionClaimState, DeltaOperation, RateWindow, RecordId, SocialDelta,
-    SocialRecord, SocialRecordKind, SocialScope, SocialStore, SocialStoreError, UnixMillis,
+    AppGrantBody, Decision, DecisionClaim, DecisionClaimState, DeltaOperation, OpaqueSocialRecord,
+    RateWindow, RecordId, Scope, ScopedVerb, SocialDelta, SocialRecord, SocialRecordKind,
+    SocialScope, SocialStore, SocialStoreError, UnixMillis, Verb,
 };
 use serde_json::json;
 
@@ -68,6 +70,110 @@ pub(crate) async fn run(store: &dyn SocialStore, owner: PeerKey) {
     ));
     transaction.rollback().await;
 
+    let opaque_id = RecordId::new("conformance-opaque").unwrap();
+    let limits = RecordLimits::default();
+    let mut transaction = store.begin().await.unwrap();
+    assert_eq!(
+        transaction
+            .load_opaque("future.social.kind", &opaque_id, limits)
+            .await
+            .unwrap()
+            .unwrap()
+            .value,
+        json!({"future":{"kept":true}})
+    );
+    assert_eq!(
+        transaction
+            .list_opaque("future.social.kind", limits)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    transaction
+        .compare_exchange_opaque(
+            "future.social.kind",
+            &opaque_id,
+            Some(0),
+            OpaqueSocialRecord::new(
+                "future.social.kind".to_owned(),
+                opaque_id.clone(),
+                1,
+                2,
+                None,
+                1,
+                json!({"future":{"changed":true}}),
+            )
+            .unwrap(),
+            limits,
+        )
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+
+    let mut transaction = store.begin().await.unwrap();
+    assert!(matches!(
+        transaction
+            .compare_exchange_opaque(
+                "future.social.kind",
+                &opaque_id,
+                Some(0),
+                OpaqueSocialRecord::new(
+                    "future.social.kind".to_owned(),
+                    opaque_id.clone(),
+                    1,
+                    2,
+                    None,
+                    1,
+                    json!({"future":{"stale":true}}),
+                )
+                .unwrap(),
+                limits,
+            )
+            .await,
+        Err(SocialStoreError::Conflict { .. })
+    ));
+    transaction.rollback().await;
+
+    let mut transaction = store.begin().await.unwrap();
+    transaction
+        .compare_exchange_opaque(
+            "future.social.kind",
+            &opaque_id,
+            Some(1),
+            OpaqueSocialRecord::new(
+                "future.social.kind".to_owned(),
+                opaque_id.clone(),
+                2,
+                3,
+                Some(3),
+                1,
+                json!({"future":{"changed":true}}),
+            )
+            .unwrap(),
+            limits,
+        )
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    let mut transaction = store.begin().await.unwrap();
+    assert_eq!(
+        transaction
+            .load_opaque("future.social.kind", &opaque_id, limits)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at,
+        Some(3)
+    );
+    assert!(matches!(
+        transaction
+            .list_opaque("future.social.kind", RecordLimits::new(1, 8))
+            .await,
+        Err(SocialStoreError::CorruptRecord { .. })
+    ));
+    transaction.rollback().await;
+
     let claim_decision = |id: &str| Decision {
         delta: SocialDelta {
             claim: Some(DecisionClaim {
@@ -121,4 +227,89 @@ pub(crate) async fn run(store: &dyn SocialStore, owner: PeerKey) {
         result
     );
     transaction.rollback().await;
+
+    let grant = SocialRecord::AppGrant(
+        Enveloped::new(
+            Envelope::new("conformance-grant", 3).unwrap(),
+            AppGrantBody::new(
+                "calendar",
+                vec![ScopedVerb::new(
+                    Scope::Dataset {
+                        name: "friends".to_owned(),
+                    },
+                    Verb::Write,
+                )],
+                3,
+                None,
+            ),
+        )
+        .unwrap(),
+    );
+    let grant_id = RecordId::new("conformance-grant").unwrap();
+    let mut transaction = store.begin().await.unwrap();
+    transaction
+        .apply(SocialDelta {
+            operations: vec![DeltaOperation::Upsert { record: grant }],
+            ..SocialDelta::default()
+        })
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+
+    for peers in [Vec::new(), vec![owner.clone()]] {
+        let mut transaction = store.begin().await.unwrap();
+        let snapshot = transaction
+            .load(&SocialScope {
+                local_peer: owner.clone(),
+                peers,
+                record_kinds: vec![SocialRecordKind::AppGrant],
+                group_ids: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(snapshot.app_grants.len(), 1);
+        assert_eq!(
+            crate::social::grants_from_records(&snapshot.app_grants)
+                .unwrap()
+                .len(),
+            1
+        );
+        transaction.rollback().await;
+    }
+
+    let mut transaction = store.begin().await.unwrap();
+    transaction
+        .apply(SocialDelta {
+            operations: vec![DeltaOperation::Tombstone {
+                record_kind: SocialRecordKind::AppGrant,
+                id: grant_id,
+                expected_rev: 0,
+                deleted_at: UnixMillis::new(4).unwrap(),
+            }],
+            ..SocialDelta::default()
+        })
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+
+    for peers in [Vec::new(), vec![owner.clone()]] {
+        let mut transaction = store.begin().await.unwrap();
+        let snapshot = transaction
+            .load(&SocialScope {
+                local_peer: owner.clone(),
+                peers,
+                record_kinds: vec![SocialRecordKind::AppGrant],
+                group_ids: Vec::new(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(snapshot.app_grants.len(), 1);
+        assert!(snapshot.app_grants[0].envelope.deleted_at.is_some());
+        assert!(
+            crate::social::grants_from_records(&snapshot.app_grants)
+                .unwrap()
+                .is_empty()
+        );
+        transaction.rollback().await;
+    }
 }

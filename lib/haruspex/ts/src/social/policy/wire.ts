@@ -55,6 +55,12 @@ const relay = object({
   maxItemBytes: "max_item_bytes",
   maxBatchBytes: "max_batch_bytes",
 }, { namespaces: relayNamespaces });
+const profileRules = object({
+  displayNameMaxChars: "display_name_max_chars",
+  bioMaxChars: "bio_max_chars",
+  bioMaxLines: "bio_max_lines",
+  avatarMaxBytes: "avatar_max_bytes",
+});
 const boundsNamespaces = object({ defaultRule: "default_rule" });
 const bounds = object({
   allowedRequestModes: "allowed_request_modes",
@@ -64,6 +70,7 @@ const bounds = object({
   acceptMinimumAction: "accept_minimum_action",
   allowedAcceptConditions: "allowed_accept_conditions",
   allowedProfileFields: "allowed_profile_fields",
+  profileRules: "profile_rules",
   relayScope: "relay_scope",
   allowedNamespaces: "allowed_namespaces",
   allowedKinds: "allowed_kinds",
@@ -75,18 +82,13 @@ const bounds = object({
   minTombstoneRetainDays: "min_tombstone_retain_days",
   allowedKnockAcceptFrom: "allowed_knock_accept_from",
   maxKnockRetryAfterHours: "max_knock_retry_after_hours",
-}, { allowedNamespaces: boundsNamespaces, allowedKinds: boundsNamespaces });
+}, { allowedNamespaces: boundsNamespaces, allowedKinds: boundsNamespaces, profileRules });
 
 export const convertPolicyBodyWire = object(
   { requestMode: "request_mode", profileRules: "profile_rules", appBounds: "app_bounds" },
   {
     accept,
-    profileRules: object({
-      displayNameMaxChars: "display_name_max_chars",
-      bioMaxChars: "bio_max_chars",
-      bioMaxLines: "bio_max_lines",
-      avatarMaxBytes: "avatar_max_bytes",
-    }),
+    profileRules,
     relay,
     limits: object({
       maxPendingPerPeer: "max_pending_per_peer",

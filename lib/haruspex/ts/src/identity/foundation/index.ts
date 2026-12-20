@@ -19,11 +19,10 @@ export {
   canonicalSuiteId,
   canonicalText,
   endpointKindToWire,
-  legacyFriendRecordId,
   parseEndpointKind,
   parsePeerKey,
   parseSuiteId,
   peerKeyFriendRecordId,
-  peerKeyFromLegacyIrohNodeId,
   suiteCanonicalRef,
 } from "./peer-key.js";
+export { legacyFriendRecordId, peerKeyFromLegacyIrohNodeId } from "./legacy-iroh.js";

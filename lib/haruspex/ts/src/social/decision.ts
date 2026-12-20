@@ -1,6 +1,9 @@
 import { z } from "zod";
+import { sha256 } from "@noble/hashes/sha256.js";
 
 import { parsePeerKey, type PeerKey } from "../identity/index.js";
+import { hexEncode } from "../identity/foundation/hex.js";
+import { canonicalJson } from "../record/canonical.js";
 import { FriendOutcomeSchema, type FriendOutcome } from "./model.js";
 import { RecordIdSchema, RequestIdSchema, UnixMillisSchema } from "./primitives.js";
 
@@ -17,6 +20,26 @@ export const DecisionIdsSchema = z.object({
   values: z.record(z.string(), z.string()),
 }).transform(({ event_key, values }) => ({ eventKey: event_key, values }));
 export type DecisionIds = z.output<typeof DecisionIdsSchema>;
+
+export function lockTargetFor(
+  peer: PeerKey,
+  requestId: string,
+  eventKind = "incoming_friend_request",
+): string {
+  const parsedPeer = parsePeerKey(peer);
+  if (!parsedPeer.ok) throw new Error("invalid lock-target peer");
+  const parsedRequestId = RequestIdSchema.parse(requestId);
+  const digest = sha256(canonicalJson({
+    peer: parsedPeer.peer_key,
+    request_id: parsedRequestId,
+    event_kind: z.string().min(1).parse(eventKind),
+  }));
+  return `social/request/${hexEncode(digest)}`;
+}
+
+export function claimIdLookupKey(eventKey: string, eventKind: string, target: string): string {
+  return `claim:${eventKey}:${eventKind}:${target}`;
+}
 
 export const DecisionClaimSchema = z.object({
   id: RecordIdSchema,

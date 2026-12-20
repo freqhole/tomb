@@ -1,7 +1,9 @@
 use super::super::registry::{decode_core, encode_core, KindEntry};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use zod_gen::{zod_number, zod_object, zod_string, ZodSchema};
+use zod_gen::{zod_object, zod_string, ZodSchema};
+
+use super::super::wire::{ZOD_OPTIONAL_I64, ZOD_OPTIONAL_STRING};
 
 pub(crate) const GOSSIP_DIGEST: KindEntry =
     KindEntry::new("gossip-digest", false, 1, decode_core, encode_core);
@@ -66,19 +68,17 @@ pub struct GossipDigestPendingFriendRequest {
 
 impl ZodSchema for GossipDigestPendingFriendRequest {
     fn zod_schema() -> String {
-        let optional_string = format!("{}.optional()", zod_string());
-        let optional_number = format!("{}.optional()", zod_number());
         zod_object(&[
             ("fromNodeId", zod_string()),
             ("fromUsername", zod_string()),
-            ("fromBio", &optional_string),
-            ("fromAvatarDataUrl", &optional_string),
-            ("fromAccentColor", &optional_number),
+            ("fromBio", ZOD_OPTIONAL_STRING),
+            ("fromAvatarDataUrl", ZOD_OPTIONAL_STRING),
+            ("fromAccentColor", ZOD_OPTIONAL_I64),
             ("toNodeId", zod_string()),
-            ("toUsername", &optional_string),
-            ("toBio", &optional_string),
-            ("toAvatarDataUrl", &optional_string),
-            ("toAccentColor", &optional_number),
+            ("toUsername", ZOD_OPTIONAL_STRING),
+            ("toBio", ZOD_OPTIONAL_STRING),
+            ("toAvatarDataUrl", ZOD_OPTIONAL_STRING),
+            ("toAccentColor", ZOD_OPTIONAL_I64),
             ("requestedAt", zod_string()),
             ("expiresAt", zod_string()),
         ])
@@ -139,16 +139,14 @@ pub struct GossipDigestFriendRequestOutcome {
 
 impl ZodSchema for GossipDigestFriendRequestOutcome {
     fn zod_schema() -> String {
-        let optional_string = format!("{}.optional()", zod_string());
-        let optional_number = format!("{}.optional()", zod_number());
         zod_object(&[
             ("fromNodeId", zod_string()),
             ("resolverNodeId", zod_string()),
             ("outcome", "z.enum(['accepted', 'rejected'])"),
-            ("resolverUsername", &optional_string),
-            ("resolverBio", &optional_string),
-            ("resolverAvatarDataUrl", &optional_string),
-            ("resolverAccentColor", &optional_number),
+            ("resolverUsername", ZOD_OPTIONAL_STRING),
+            ("resolverBio", ZOD_OPTIONAL_STRING),
+            ("resolverAvatarDataUrl", ZOD_OPTIONAL_STRING),
+            ("resolverAccentColor", ZOD_OPTIONAL_I64),
             ("resolvedAt", zod_string()),
             ("expiresAt", zod_string()),
         ])

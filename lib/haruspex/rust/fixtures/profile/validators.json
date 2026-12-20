@@ -11,6 +11,7 @@
   {"name":"bio over line bound","kind":"bio","value":"1\n2\n3\n4\n5\n6\n7\n8\n9","accepted":false,"normalized":null},
   {"name":"blake3 avatar","kind":"avatar","value":"blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","accepted":true,"normalized":null},
   {"name":"data url avatar","kind":"avatar","value":"data:image/png;base64,iVBORw0KGgo=","accepted":true,"normalized":null},
+  {"name":"empty is not a shared avatar reference","kind":"avatar","value":"","accepted":false,"normalized":null},
   {"name":"reject invalid base64 alphabet","kind":"avatar","value":"data:image/png;base64,!!!!","accepted":false,"normalized":null},
   {"name":"reject invalid base64 padding","kind":"avatar","value":"data:image/png;base64,AB==","accepted":false,"normalized":null},
   {"name":"reject non-final base64 marker","kind":"avatar","value":"data:image/png;base64;bad,AA==","accepted":false,"normalized":null},

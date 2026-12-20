@@ -6,6 +6,35 @@ use super::{
 };
 use crate::identity::PeerKey;
 use crate::knock::StrongAssertion;
+use crate::acl::Role;
+use crate::record::RecordBody;
+
+fn validate_offer(offer: &InboxOffer, assertion: Option<&StrongAssertion>) -> Result<(), ShareError> {
+    match offer {
+        InboxOffer::Resource { resource, role, .. } => {
+            if resource.is_empty() || *role == Role::Root {
+                return Err(ShareError::InvalidOffer);
+            }
+            if *role == Role::Admin && assertion.is_none() {
+                return Err(ShareError::StrongAssertionRequired);
+            }
+        }
+        InboxOffer::Group { group, .. } if group.is_empty() => return Err(ShareError::InvalidOffer),
+        InboxOffer::Group { .. } => {}
+    }
+    Ok(())
+}
+
+fn offer_within_request(requested: &InboxOffer, prepared: &InboxOffer) -> bool {
+    match (requested, prepared) {
+        (
+            InboxOffer::Resource { resource: expected, role: maximum, .. },
+            InboxOffer::Resource { resource, role, .. },
+        ) => resource == expected && role <= maximum,
+        (InboxOffer::Group { group: expected, .. }, InboxOffer::Group { group, .. }) => group == expected,
+        _ => false,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SharePolicy {
@@ -152,7 +181,7 @@ pub async fn send_share(
     app: &dyn ShareApp,
     delivery: &dyn InboxDeliveryPort,
 ) -> Result<SendShareOutput, ShareError> {
-    if source_item_id.is_empty() {
+    if source_item_id.is_empty() || app.app_id().is_empty() {
         return Err(ShareError::InvalidRecipient);
     }
     if sender.canonical_text().is_err() {
@@ -167,6 +196,9 @@ pub async fn send_share(
     if input.expires_at.is_some_and(|expires| expires < 0 || expires > 9_007_199_254_740_991) {
         return Err(ShareError::Expired);
     }
+    if let Some(offer) = &input.offer {
+        validate_offer(offer, assertion)?;
+    }
     let default_ms = i64::try_from(share_policy.default_expiry_days())
         .ok()
         .and_then(|days| days.checked_mul(24 * 60 * 60 * 1000))
@@ -179,6 +211,22 @@ pub async fn send_share(
     if expires_at < now || expires_at > 9_007_199_254_740_991 {
         return Err(ShareError::Expired);
     }
+    let mut probe = InboxItemDelivery {
+        source_item_id: source_item_id.to_owned(),
+        kind: "share".to_owned(),
+        app: app.app_id().to_owned(),
+        from: sender.clone(),
+        to: vec![],
+        summary: input.summary.clone(),
+        offer: input.offer.clone(),
+        open: input.open.clone(),
+        actions: vec![],
+        expires_at,
+        ext: crate::record::Ext::new(),
+        extra: crate::record::Extra::new(),
+    };
+    super::InboxItemBody::from_delivery(&probe).validate()
+        .map_err(|_| ShareError::InvalidOffer)?;
 
     let resolved = app
         .resolve_recipients(&input.recipients)
@@ -199,10 +247,18 @@ pub async fn send_share(
         return Err(ShareError::TooManyRecipients);
     }
     let prepared_offer = if let Some(offer) = &input.offer {
-        Some(app.prepare_offer(offer, &recipients, now, assertion).await?.offer)
+        let prepared = app.prepare_offer(offer, &recipients, now, assertion).await?.offer;
+        validate_offer(&prepared, assertion)?;
+        if !offer_within_request(offer, &prepared) {
+            return Err(ShareError::InvalidOffer);
+        }
+        Some(prepared)
     } else {
         None
     };
+    probe.offer = prepared_offer.clone();
+    super::InboxItemBody::from_delivery(&probe).validate()
+        .map_err(|_| ShareError::InvalidOffer)?;
 
     let kind = if matches!(prepared_offer, Some(InboxOffer::Group { .. })) {
         "group-invite"
@@ -296,8 +352,15 @@ pub async fn deliver_to_resource_admins(
     {
         return Err(InboxDeliveryError::InvalidItem);
     }
-    let mut report = DeliveryReport::default();
+    let envelope = crate::record::Envelope::new(item.source_item_id.clone(), 0)
+        .map_err(|_| InboxDeliveryError::InvalidItem)?;
+    let mut record = super::InboxItem::new(envelope, super::InboxItemBody::from_delivery(item))
+        .map_err(|_| InboxDeliveryError::InvalidItem)?;
+    record.ext = item.ext.clone();
+    record.extra = item.extra.clone();
+    record.validate().map_err(|_| InboxDeliveryError::InvalidItem)?;
     let mut seen = std::collections::BTreeSet::new();
+    let mut recipients = Vec::new();
     for admin in admins {
         let canonical = admin
             .canonical_text()
@@ -307,6 +370,10 @@ pub async fn deliver_to_resource_admins(
         }
         let recipient = PeerKey::parse(&canonical)
             .map_err(|_| InboxDeliveryError::InvalidItem)?;
+        recipients.push(recipient);
+    }
+    let mut report = DeliveryReport::default();
+    for recipient in recipients {
         let mut recipient_item = item.clone();
         recipient_item.to = vec![recipient.clone()];
         match port.deliver(&recipient_item, &recipient).await {
@@ -316,4 +383,21 @@ pub async fn deliver_to_resource_admins(
         }
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offer_preparation_cannot_widen_or_change_the_requested_target() {
+        let viewer = InboxOffer::resource("resource-1", Role::Viewer);
+        let member = InboxOffer::resource("resource-1", Role::Member);
+        assert!(offer_within_request(&member, &viewer));
+        assert!(!offer_within_request(&viewer, &member));
+        assert!(!offer_within_request(&viewer, &InboxOffer::resource("resource-2", Role::Viewer)));
+        assert!(!offer_within_request(&InboxOffer::group("group-1"), &InboxOffer::group("group-2")));
+        assert_eq!(validate_offer(&InboxOffer::resource("resource-1", Role::Root), None), Err(ShareError::InvalidOffer));
+        assert_eq!(validate_offer(&InboxOffer::resource("resource-1", Role::Admin), None), Err(ShareError::StrongAssertionRequired));
+    }
 }

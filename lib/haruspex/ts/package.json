@@ -87,7 +87,8 @@
         },
         "./solid/panel": {
             "types": "./dist/solid/panel/index.d.ts",
-            "import": "./dist/solid/panel/index.js"
+            "browser": "./dist/solid/panel/index.js",
+            "import": "./dist/solid/panel/index.server.js"
         },
         "./solid/views": {
             "types": "./dist/solid/views.d.ts",
@@ -102,11 +103,12 @@
         "generate:i18n": "node scripts/generate-i18n.mjs",
         "generate:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- generate",
         "check:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- check",
-        "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && tsc -p tsconfig.json",
+        "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && tsc -p tsconfig.json && node scripts/build-panel.mjs",
         "lint": "eslint .",
         "lint:circular": "madge --circular --extensions ts,tsx src/",
         "typecheck": "tsc --noEmit",
-        "test": "vitest run",
+        "test": "vitest run && npm run test:panel-package",
+        "test:panel-package": "npm run build && node --test tests/panel-consumer.server.test.mjs && node --conditions=browser --test tests/panel-consumer.browser.test.mjs",
         "test:coverage": "vitest run --coverage",
         "dev:www": "npm run generate:i18n && vite --config www/vite.config.ts",
         "preview:www": "vite preview --config www/vite.config.ts --host localhost --port 4176 --strictPort",

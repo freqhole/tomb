@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_RECORD_LIMITS } from "./extra.js";
 import { createExtRegistry } from "./ext_registry.js";
+import { presentationFromExt } from "./presentation.js";
 import { TEST_EXTENSION } from "./test-extension.fixture.js";
 
 describe("extension registry", () => {
@@ -27,6 +29,50 @@ describe("extension registry", () => {
     expect(() => registry.validate("social.outcome", {
       presentation: { v: 1, accent: 42 },
     }, DEFAULT_RECORD_LIMITS)).toThrow(/cannot be carried/);
+  });
+
+  it("preserves shared future versions without accepting unsafe versions", () => {
+    const cases: Array<{ name: string; value: Record<string, unknown>; valid: boolean }> = JSON.parse(
+      readFileSync(new URL("../../../rust/fixtures/record/registry-parity.json", import.meta.url), "utf8"),
+    );
+    const registry = createExtRegistry();
+    for (const { value, valid } of cases) {
+      const ext = { presentation: value };
+      if (valid) {
+        expect(() => registry.validate("other.kind", ext, DEFAULT_RECORD_LIMITS)).not.toThrow();
+      } else {
+        expect(() => registry.validate("other.kind", ext, DEFAULT_RECORD_LIMITS)).toThrow();
+      }
+      expect(ext.presentation).toEqual(value);
+    }
+  });
+
+  it("measures known extension sizes as canonical JSON", () => {
+    const registry = createExtRegistry();
+    registry.register({
+      namespace: "number-test",
+      owner: "tests",
+      version: 1,
+      carriageKinds: ["test.record"],
+      maxBytes: 17,
+      validateV1: () => true,
+    });
+    const ext = { "number-test": JSON.parse('{"v":1,"value":1.0}') };
+    expect(() => registry.validate("test.record", ext, { maxBytes: 17, maxDepth: 8 }))
+      .not.toThrow();
+    expect(() => registry.validate("test.record", ext, { maxBytes: 16, maxDepth: 8 }))
+      .toThrow();
+  });
+
+  it("only exposes semantically valid presentation v1", () => {
+    expect(presentationFromExt({ presentation: { v: 1, accent: 42 } }))
+      .toEqual({ v: 1, accent: 42 });
+    for (const accent of [1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(presentationFromExt({ presentation: { v: 1, accent } })).toBeUndefined();
+    }
+    expect(presentationFromExt({ presentation: { v: 2, accent: 42 } })).toBeUndefined();
+    expect(presentationFromExt(Object.create({ presentation: { v: 1, accent: 42 } })))
+      .toBeUndefined();
   });
 
   it("registers and enforces a separate extension specification", () => {

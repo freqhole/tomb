@@ -1,0 +1,14 @@
+[
+  {
+    "reply": {"knockId": "knock-1", "status": "pending"},
+    "wire": {"type": "knock-outcome", "v": 1, "knockId": "knock-1", "status": "pending"}
+  },
+  {
+    "reply": {"knockId": "knock-1", "status": "accepted"},
+    "wire": {"type": "knock-outcome", "v": 1, "knockId": "knock-1", "status": "accepted"}
+  },
+  {
+    "reply": {"knockId": "knock-1", "status": "declined"},
+    "wire": {"type": "knock-outcome", "v": 1, "knockId": "knock-1", "status": "denied"}
+  }
+]

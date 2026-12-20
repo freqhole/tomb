@@ -1,6 +1,7 @@
 # source-level surface; test-utils exports are included regardless of active features
 mod decision
 mod managed
+mod memory
 mod policy
 mod relay
 mod sqlite
@@ -25,6 +26,7 @@ use KnockWithPeer
 use MAX_KNOCK_MESSAGE_CHARS
 use ManagedKnockStore
 use MemoryGrantPreview
+use MemoryKnockStore
 use MemoryStrongAuthorizer
 use PolicyError
 use StrongAssertion

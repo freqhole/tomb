@@ -222,6 +222,26 @@ describe("social request and relay records", () => {
     expect(() => outboundRequestFromWire(outbound, options)).toThrow();
   });
 
+  it("round trips loam and future extensions in record and profile bags under custom limits", () => {
+    const records = fixture<Record<string, Record<string, unknown>>>(
+      "../../../rust/fixtures/social/party-records.json",
+    );
+    const wire = structuredClone(records.pending);
+    const ext = {
+      loam: { v: 1, opaque: { keep: true } },
+      presentation: { v: 4294967296, future: true },
+      unknown: { v: 1, kept: true },
+    };
+    wire.ext = structuredClone(ext);
+    (wire.from as { card: { ext: unknown } }).card.ext = structuredClone(ext);
+    const options = { maxBytes: 1000, maxDepth: 3 };
+    const record = pendingRequestFromWire(wire, options);
+    expect(pendingRequestToWire(record, options)).toEqual(wire);
+    expect(() => pendingRequestFromWire(wire, { ...options, maxDepth: 2 })).toThrow();
+    expect(() => pendingRequestToWire(record, { ...options, maxDepth: 2 })).toThrow();
+    expect(() => pendingRequestFromWire(wire, { ...options, maxBytes: 20 })).toThrow();
+  });
+
   it("uses the same explicit registry and limits when decoding and encoding", () => {
     const records = fixture<Record<string, Record<string, unknown>>>(
       "../../../rust/fixtures/social/party-records.json",

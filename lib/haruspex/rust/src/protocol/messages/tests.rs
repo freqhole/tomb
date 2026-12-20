@@ -1,5 +1,62 @@
 use super::*;
 
+#[test]
+fn shared_wire_value_parity() {
+    let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../fixtures/protocol/schema-parity/wire-values.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let parsed = serde_json::from_value::<FriendzMessage>(case["input"].clone());
+        if case["rust"].is_null() {
+            assert!(parsed.is_err(), "{name}: expected an error, got {parsed:?}");
+            continue;
+        }
+        let message = parsed.unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert!(
+            matches!(&message, FriendzMessage::Core(_)),
+            "{name}: expected a core message"
+        );
+        assert_eq!(
+            serde_json::to_value(message).unwrap(),
+            case["rust"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn profile_wire_extension_limits_apply_to_every_profile_body() {
+    let limits: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/protocol/schema-parity/ext-limits.json"
+    ))
+    .unwrap();
+    let mut nested = serde_json::json!("leaf");
+    for _ in 0..limits["nestedDepth"].as_u64().unwrap() {
+        nested = serde_json::json!([nested]);
+    }
+    let invalid = [
+        serde_json::json!({"future": "x".repeat(limits["oversizedStringLength"].as_u64().unwrap() as usize)}),
+        serde_json::json!({"future": nested}),
+        serde_json::json!({"future": limits["unsafeInteger"]}),
+    ];
+    let bodies = [
+        serde_json::json!({"type": "profile-response", "username": "a", "bio": "", "avatarDataUrl": ""}),
+        serde_json::json!({"type": "friend-request", "fromNodeId": "a", "fromUsername": "a"}),
+        serde_json::json!({"type": "friend-accept", "fromNodeId": "a", "fromUsername": "a"}),
+        serde_json::json!({"type": "identity-update", "nodeId": "a"}),
+        serde_json::json!({"type": "knock-request", "knockId": "k", "nodeId": "a", "message": "", "scope": {"kind": "browse"}}),
+    ];
+    for body in bodies {
+        for ext in &invalid {
+            let mut input = body.clone();
+            input["ext"] = ext.clone();
+            assert!(serde_json::from_value::<FriendzMessage>(input).is_err());
+        }
+    }
+}
+
 fn v(msg: &serde_json::Value) -> &serde_json::Value {
     msg.get("v").expect("v field must be present")
 }
