@@ -6,7 +6,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./solid/panel"] as const;
+const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./solid/panel", "./solid/ui"] as const;
 const packageJson: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8"));
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -25,11 +25,19 @@ function listFilename(subpath: string): string {
 function sourceEntryFor(subpath: string, exports: Record<string, unknown> = packageExports): string | undefined {
   if (!Object.hasOwn(exports, subpath)) return undefined;
   const entry = exports[subpath];
-  if (!isObject(entry) || typeof entry.import !== "string" ||
-      !/^\.\/dist\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.js$/.test(entry.import)) {
+  if (!isObject(entry) || typeof entry.import !== "string") {
     throw new Error(`invalid import export for ${subpath}`);
   }
-  const sourceBase = join(PACKAGE_DIR, "src", entry.import.slice("./dist/".length, -3));
+  const hasBrowser = Object.hasOwn(entry, "browser");
+  const publicEntry = hasBrowser ? entry.browser : entry.import;
+  if (typeof publicEntry !== "string" ||
+      !/^\.\/dist\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+\.js$/.test(publicEntry)) {
+    throw new Error(`invalid ${hasBrowser ? "browser" : "import"} export for ${subpath}`);
+  }
+  if (hasBrowser && entry.import !== `${publicEntry.slice(0, -3)}.server.js`) {
+    throw new Error(`invalid import export for ${subpath}`);
+  }
+  const sourceBase = join(PACKAGE_DIR, "src", publicEntry.slice("./dist/".length, -3));
   const source = [".ts", ".tsx"].map((extension) => sourceBase + extension).find(existsSync);
   if (!source) throw new Error(`missing source for ${subpath}: ${sourceBase}`);
   return source;
@@ -143,6 +151,8 @@ describe("source exports", () => {
   it("maps package exports to their actual source entries", () => {
     expect(sourceEntryFor("./protocol")).toBe(join(PACKAGE_DIR, "src/protocol/index.ts"));
     expect(sourceEntryFor("./solid/views")).toBe(join(PACKAGE_DIR, "src/solid/views.ts"));
+    expect(sourceEntryFor("./solid/panel")).toBe(join(PACKAGE_DIR, "src/solid/panel/index.ts"));
+    expect(sourceEntryFor("./solid/ui")).toBe(join(PACKAGE_DIR, "src/solid/ui/index.ts"));
     expect(sourceEntryFor("./nonexistent")).toBeUndefined();
     expect(listFilename("./solid/views")).toBe("public-surface/solid-views.txt");
   });
@@ -150,6 +160,11 @@ describe("source exports", () => {
   it("rejects malformed exports and missing source files", () => {
     expect(() => sourceEntryFor("./bad", { "./bad": { import: "../other.js" } })).toThrow("invalid import export");
     expect(() => sourceEntryFor("./bad", { "./bad": { import: "./dist/no-such-entry.js" } })).toThrow("missing source");
+    expect(() => sourceEntryFor("./bad", { "./bad": { browser: "../other.js", import: "../other.server.js" } })).toThrow("invalid browser export");
+    expect(() => sourceEntryFor("./bad", { "./bad": { browser: undefined, import: "./dist/protocol/index.js" } })).toThrow("invalid browser export");
+    expect(() => sourceEntryFor("./bad", { "./bad": { browser: "./dist/protocol/index.js", import: "./dist/solid/ui/index.server.js" } })).toThrow("invalid import export");
+    expect(() => sourceEntryFor("./bad", { "./bad": { browser: "./dist/protocol/index.js", import: "./dist/protocol/index.js" } })).toThrow("invalid import export");
+    expect(() => sourceEntryFor("./bad", { "./bad": { browser: "./dist/no-such-entry.js", import: "./dist/no-such-entry.server.js" } })).toThrow("missing source");
   });
 
   it("finds value and type exports in sorted order without duplicates", () => {

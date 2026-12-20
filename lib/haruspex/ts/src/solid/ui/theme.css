@@ -1,0 +1,54 @@
+@import "./add-friend/add-friend.css";
+
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --hx-background: #000000;
+  --hx-surface: #141414;
+  --hx-surface-raised: #1a1a1a;
+  --hx-border: #383838;
+  --hx-text: #ffffff;
+  --hx-text-muted: #b7b7b7;
+  --hx-accent: #ff4db8;
+  --hx-accent-contrast: #000000;
+  --hx-danger: #ff667f;
+  --hx-success: #00ff88;
+  --hx-warning: #ffaa00;
+  --hx-avatar-pink: #ff8fe0;
+  --hx-avatar-violet: #cfb8ff;
+  --hx-avatar-blue: #a7d6ff;
+  --hx-avatar-green: #a9e5bf;
+  --hx-avatar-orange: #ffc696;
+  --hx-avatar-yellow: #f5e59d;
+  --hx-avatar-teal: #a7e6df;
+  --hx-avatar-rose: #ffb6c4;
+  --hx-avatar-text: #101010;
+  --hx-space-1: 0.25rem;
+  --hx-space-2: 0.5rem;
+  --hx-space-3: 0.75rem;
+  --hx-space-4: 1rem;
+  --hx-space-6: 1.5rem;
+  --hx-space-8: 2rem;
+  --hx-radius-sm: 0.375rem;
+  --hx-radius-md: 0.75rem;
+  --hx-radius-full: 999px;
+  --hx-font: system-ui, sans-serif;
+  --hx-type-small: 0.8rem;
+  --hx-type-body: 0.95rem;
+  --hx-type-heading: 1.5rem;
+  --hx-motion-fast: 120ms;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --hx-background: #ffffff;
+  --hx-surface: #f4f4f4;
+  --hx-surface-raised: #ffffff;
+  --hx-border: #b8b8b8;
+  --hx-text: #171717;
+  --hx-text-muted: #555555;
+  --hx-accent: #990050;
+  --hx-accent-contrast: #ffffff;
+  --hx-danger: #ad1230;
+  --hx-success: #006d37;
+  --hx-warning: #805100;
+}

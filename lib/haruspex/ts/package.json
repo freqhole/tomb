@@ -94,7 +94,17 @@
             "types": "./dist/solid/views.d.ts",
             "import": "./dist/solid/views.js"
         },
+        "./solid/ui": {
+            "types": "./dist/solid/ui/index.d.ts",
+            "browser": "./dist/solid/ui/index.js",
+            "import": "./dist/solid/ui/index.server.js"
+        },
+        "./theme.css": "./dist/solid/ui/theme.css",
         "./testing": {
+            "browser": {
+                "types": "./dist/testing/browser.d.ts",
+                "default": "./dist/testing/browser.js"
+            },
             "types": "./dist/testing/index.d.ts",
             "import": "./dist/testing/index.js"
         }
@@ -103,16 +113,20 @@
         "generate:i18n": "node scripts/generate-i18n.mjs",
         "generate:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- generate",
         "check:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- check",
-        "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && tsc -p tsconfig.json && node scripts/build-panel.mjs",
+        "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/build-panel.mjs && node scripts/build-ui.mjs",
         "lint": "eslint .",
-        "lint:circular": "madge --circular --extensions ts,tsx src/",
-        "typecheck": "tsc --noEmit",
+        "lint:circular": "madge --circular --extensions ts,tsx src/ stories/ .storybook/",
+        "lint:colors": "node scripts/check-ui-colors.mjs",
+        "storybook": "storybook dev -p 6006",
+        "build-storybook": "storybook build",
+        "capabilities": "node scripts/capabilities.mjs",
+        "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.storybook.json",
         "test": "vitest run && npm run test:panel-package",
         "test:panel-package": "npm run build && node --test tests/panel-consumer.server.test.mjs && node --conditions=browser --test tests/panel-consumer.browser.test.mjs",
         "test:coverage": "vitest run --coverage",
         "dev:www": "npm run generate:i18n && vite --config www/vite.config.ts",
         "preview:www": "vite preview --config www/vite.config.ts --host localhost --port 4176 --strictPort",
-        "build:www": "npm run generate:i18n && tsc -p www/tsconfig.json && vite build --config www/vite.config.ts"
+        "build:www": "npm run generate:i18n && node node_modules/typescript/bin/tsc -p www/tsconfig.json && vite build --config www/vite.config.ts"
     },
     "dependencies": {
         "@fluent/bundle": "^0.19.1",
@@ -130,6 +144,10 @@
     },
     "devDependencies": {
         "@eslint/js": "^10.0.1",
+        "@storybook/addon-a11y": "10.6.10",
+        "@storybook/addon-docs": "10.6.10",
+        "@storybook/addon-links": "10.6.10",
+        "@storybook/addon-vitest": "10.6.10",
         "@types/node": "^26.6.12",
         "@typescript-eslint/eslint-plugin": "^8.76.0",
         "@typescript-eslint/parser": "^8.76.0",
@@ -140,6 +158,8 @@
         "jsdom": "^31.2.0",
         "madge": "^8.0.0",
         "solid-js": "^1.9.20",
+        "storybook": "10.6.10",
+        "storybook-solidjs-vite": "10.7.1",
         "typescript": "^5.9.3",
         "vite": "^8.4.2",
         "vite-plugin-solid": "^2.11.17",

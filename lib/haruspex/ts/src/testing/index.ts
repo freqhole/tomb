@@ -1,10 +1,25 @@
-// exported test utilities: doubles and fixtures consuming apps use in
-// their own suites instead of re-rolling mocks. no restriction on what
-// this subpath imports at runtime (it is only ever imported by test
-// files), but its exports stay framework-free - none of these doubles
-// need solid-js.
+// node test utilities include the browser-compatible fixture exports as
+// well as vitest doubles, protocol file loaders, and the indexeddb harness.
 
-export { makeIdentity, makeIdentities } from "./identity-fixtures.js";
+export {
+  makeIdentity,
+  makeIdentities,
+  makeKnockScope,
+  makeKnockRecord,
+  makeKnockDecision,
+  makeKnockRecords,
+  makeFriendDirectoryEntry,
+  makeFriendDirectoryEntries,
+  makeSavedRemote,
+  makePendingRemote,
+  type SavedRemote,
+  type PendingRemote,
+  MemoryGrantPreview,
+  MemoryStrongAuthorizer,
+  storyPeople,
+  addFriendStage,
+  addFriendStateFixtures,
+} from "./browser.js";
 export {
   createFakeWebauthnTransport,
   FAKE_CEREMONY_DEPS,
@@ -13,21 +28,6 @@ export {
   FAKE_AUTHENTICATION_CHALLENGE,
   resetFakeCeremonyDeps,
 } from "./webauthn-mocks.js";
-export {
-  makeKnockScope,
-  makeKnockRecord,
-  makeKnockDecision,
-  makeKnockRecords,
-} from "./knock-fixtures.js";
-export {
-  makeFriendDirectoryEntry,
-  makeFriendDirectoryEntries,
-  makeSavedRemote,
-  makePendingRemote,
-  createFakeEndpointAdapter,
-  type SavedRemote,
-  type PendingRemote,
-} from "./state-fixtures.js";
+export { createFakeEndpointAdapter } from "./state-fixtures.js";
 export { loadProtocolFixtures, loadProtocolFixture } from "./protocol-fixtures.js";
-export { MemoryGrantPreview, MemoryStrongAuthorizer } from "./knock-authorizer.js";
 export { setupFakeIndexedDB, teardownFakeIndexedDB } from "./idb-harness.js";
