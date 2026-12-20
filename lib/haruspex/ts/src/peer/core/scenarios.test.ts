@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "vitest";
 
-import { expectScenarioPasses, parseScenario, runScenario } from "../scenario.js";
-import { buildWorld } from "./world.fixture.js";
+import { expectScenarioPasses, parseScenario, runScenario } from "../../testing/peer/scenario.js";
+import { buildWorld } from "../../testing/peer/world.js";
 
 const scenarioDir = new URL("../../../../rust/fixtures/scenarios/", import.meta.url);
 const files = readdirSync(scenarioDir).filter((name) => name.endsWith(".json")).sort();

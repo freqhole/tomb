@@ -1,6 +1,8 @@
 // in-process peer transport with ordered delivery and deterministic settling.
-import type { PeerKey } from "../identity/index.js";
-import type { Clock, LoopbackNetwork, Stream, Transport } from "./contract.js";
+import type { PeerKey } from "../../identity/index.js";
+import type { Clock } from "../../peer/ports.js";
+import type { Stream, Transport } from "../../transport/ports.js";
+import type { LoopbackNetwork } from "./types.js";
 
 type Handler = Parameters<Transport["onStream"]>[0];
 

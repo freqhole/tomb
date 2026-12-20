@@ -8,7 +8,7 @@ import {
   FriendRequestOutcomeEventSchema,
   IncomingFriendRequestSchema,
 } from "../../social/decision.js";
-import type { Stream } from "../contract.js";
+import type { Stream } from "../../transport/ports.js";
 import type { CoreContext } from "./context.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { answerResolvedDuplicate } from "./outbound.js";

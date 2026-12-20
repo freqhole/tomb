@@ -13,7 +13,7 @@ import {
   decideRemoveFriend,
   decideSendFriendRequest,
 } from "./decide.js";
-import { edgeOperation } from "./decide-fixtures.js";
+import { edgeOperation } from "../testing/social/edge-operation.js";
 import {
   claimIdLookupKey,
   FriendRequestOutcomeEventSchema,

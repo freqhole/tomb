@@ -17,7 +17,8 @@ import type { EffectExecutor } from "../../social/service-support.js";
 import type { WireBody } from "../../social/wire-messages.js";
 import type { SenderProfile } from "../../social/wire-messages.js";
 import { RecordIdSchema } from "../../social/primitives.js";
-import type { CastName, Clock, IdSource, Transport } from "../contract.js";
+import type { Transport } from "../../transport/ports.js";
+import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
 
@@ -32,7 +33,7 @@ export interface EmergentItem {
   readonly detail: string;
 }
 
-export interface PeerCoreOptions {
+export interface CoreContextOptions {
   readonly identity: {
     readonly key: PeerKey;
     readonly card: { readonly displayName: string; readonly bio: string };
@@ -41,8 +42,6 @@ export interface PeerCoreOptions {
   readonly transport: Transport;
   readonly clock: Clock;
   readonly ids: IdSource;
-  /** the cast name this peer answers to as a ScenarioPeer; defaults to its display name. */
-  readonly name?: CastName;
   readonly directory?: PeerDirectory;
   readonly onEmergent?: (item: EmergentItem) => void;
 }
@@ -68,7 +67,7 @@ export class CoreContext {
   private readonly background = new Set<Promise<unknown>>();
   private readonly findings: EmergentItem[] = [];
 
-  constructor(readonly options: PeerCoreOptions) {
+  constructor(readonly options: CoreContextOptions) {
     this.key = options.identity.key;
     this.store = serializeStore(options.store);
     const { displayName, bio } = options.identity.card;

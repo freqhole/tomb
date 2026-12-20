@@ -1,24 +1,9 @@
-// the shared contract for the peer core: ports, test utilities and the scenario format.
-// types only, no logic. two agents build against it at the same time: one implements the
-// mechanical pieces (manual clock, loopback network, cast, scenario runner), the other the
-// engine decision and the wiring that makes a peer work. change a signature only with a note
-// in the run report, and keep the rust and ts engines in agreement.
+// the contract for peer test utilities and the shared scenario format.
 
-import type { PeerKey } from "../identity/index.js";
-import type { UnixMillis } from "../social/primitives.js";
-
-/** stops a scheduled callback; safe to call twice. */
-export type Cancel = () => void;
-
-/**
- * time, injected. peers never call Date.now or setTimeout: every timer (request expiry,
- * retry) goes through schedule so a manual clock can drive it deterministically.
- */
-export interface Clock {
-  now(): UnixMillis;
-  /** runs `run` once when now() reaches `at` (on the next advance if it is already past). */
-  schedule(at: UnixMillis, run: () => void): Cancel;
-}
+import type { PeerKey } from "../../identity/index.js";
+import type { Clock } from "../../peer/ports.js";
+import type { UnixMillis } from "../../social/primitives.js";
+import type { Transport } from "../../transport/ports.js";
 
 export interface ManualClock extends Clock {
   /** moves time forward by `ms` and runs every callback that became due, in time order. */
@@ -26,36 +11,6 @@ export interface ManualClock extends Clock {
   advanceTo(at: UnixMillis): void;
   /** number of callbacks still waiting. */
   pendingCount(): number;
-}
-
-/**
- * one bidirectional, ordered, message-oriented channel between two peers. a frame is one whole
- * encoded protocol message (the bytes from encodeMessage, not length-delimited); adapters that
- * need boundaries add their own.
- */
-export interface Stream {
-  send(frame: Uint8Array): Promise<void>;
-  frames(): AsyncIterable<Uint8Array>;
-  close(): void;
-}
-
-export interface DialError {
-  readonly kind: "unreachable" | "refused" | "timeout";
-  readonly detail?: string;
-}
-
-export type DialResult =
-  | { readonly ok: true; readonly stream: Stream }
-  | { readonly ok: false; readonly error: DialError };
-
-export interface Transport {
-  readonly self: PeerKey;
-  dial(to: PeerKey): Promise<DialResult>;
-  /**
-   * `from` is authenticated by the transport (the other end's key), never taken from a
-   * message body. the handler may be async; a network can await it to know when it is idle.
-   */
-  onStream(handler: (from: PeerKey, stream: Stream) => void | Promise<void>): Cancel;
 }
 
 /** an in-process network of transports for tests, scenarios and storybook. */
@@ -69,11 +24,6 @@ export interface LoopbackNetwork {
    * timer firing. timers do not fire during settle; the clock decides when they do.
    */
   settle(): Promise<void>;
-}
-
-/** unique ids for decisions and records; seeded and sequential in tests, random in production. */
-export interface IdSource {
-  next(purpose: string): string;
 }
 
 export type CastName =

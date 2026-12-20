@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-import { UnixMillisSchema } from "../social/primitives.js";
-import { castKey } from "../testing/cast.js";
-import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "./contract.js";
+import { UnixMillisSchema } from "../../social/primitives.js";
+import { castKey } from "../cast.js";
 import { expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./scenario.js";
+import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "./types.js";
 
 function fakeEnv(friends: ScenarioView["friends"] = []) {
   const events: unknown[] = [];
@@ -53,7 +53,7 @@ function fakeEnv(friends: ScenarioView["friends"] = []) {
 }
 
 it("loads and passes the connect fixture after settlement", async () => {
-  const fixture = new URL("../../../rust/fixtures/scenarios/connect.json", import.meta.url);
+  const fixture = new URL("../../../../rust/fixtures/scenarios/connect.json", import.meta.url);
   const scenario = parseScenario(JSON.parse(readFileSync(fixture, "utf8")));
   const { env, events } = fakeEnv();
   expectScenarioPasses(await runScenario(scenario, env));

@@ -1,11 +1,12 @@
 // builds a small world of peer cores on a loopback network and a manual clock, for tests.
 
-import { cast, castByKey, createSeqIds } from "../../testing/cast.js";
-import { createManualClock } from "../clock.js";
-import type { CastName, ScenarioEnv, ScenarioPeer, Transport } from "../contract.js";
-import { createLoopbackNetwork } from "../loopback.js";
-import { createPeerCoreStore } from "./ids.js";
-import { createPeerCore, type PeerCore } from "./index.js";
+import { createPeerCore, type PeerCore } from "../../peer/core/core.js";
+import { createPeerCoreStore } from "../../peer/core/ids.js";
+import type { Transport } from "../../transport/ports.js";
+import { cast, castByKey, createSeqIds } from "../cast.js";
+import { createManualClock } from "./clock.js";
+import { createLoopbackNetwork } from "./loopback.js";
+import type { CastName, ScenarioEnv, ScenarioPeer } from "./types.js";
 
 export const castDirectory = {
   nameOf: (key: string) => castByKey(key as never)?.name,

@@ -31,7 +31,7 @@ import {
   lockTargetFor,
 } from "./decision.js";
 import { outboundRequestFromWire } from "./model.js";
-import { edgeOperation } from "./decide-fixtures.js";
+import { edgeOperation } from "../testing/social/edge-operation.js";
 import type { UnixMillis } from "./primitives.js";
 import type { PeerKey } from "../identity/index.js";
 

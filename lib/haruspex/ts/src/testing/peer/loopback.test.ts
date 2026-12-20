@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
-import { parsePeerKey } from "../identity/index.js";
+import { parsePeerKey } from "../../identity/index.js";
+import type { Stream, Transport } from "../../transport/ports.js";
 import { createManualClock } from "./clock.js";
-import type { Stream, Transport } from "./contract.js";
 import { createLoopbackNetwork } from "./loopback.js";
 
 function key(char: string) {

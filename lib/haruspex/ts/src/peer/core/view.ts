@@ -1,5 +1,5 @@
 import type { SocialSnapshot } from "../../social/contracts.js";
-import type { ScenarioView } from "../contract.js";
+import type { ScenarioView } from "../../testing/peer/types.js";
 
 const byName = (left: { name: string }, right: { name: string }) => left.name.localeCompare(right.name);
 

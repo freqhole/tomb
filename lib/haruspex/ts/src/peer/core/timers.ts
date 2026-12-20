@@ -4,7 +4,7 @@
 import type { PeerKey } from "../../identity/index.js";
 import { UnixMillisSchema } from "../../social/primitives.js";
 import { friendRequestBody, type WireBody } from "../../social/wire-messages.js";
-import type { Cancel } from "../contract.js";
+import type { Cancel } from "../ports.js";
 import type { CoreContext, Timers } from "./context.js";
 import { scopeFor } from "./ids.js";
 

@@ -2,12 +2,17 @@
 // scenario adapter, so the same scenarios can drive it in tests, storybook and (later) rust.
 
 import type { PeerKey } from "../../identity/index.js";
-import type { CastName, ScenarioPeer } from "../contract.js";
-import { CoreContext, type EmergentItem, type PeerCoreOptions } from "./context.js";
+import type { CastName, ScenarioPeer } from "../../testing/peer/types.js";
+import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
 import { handleStream } from "./inbound.js";
 import { runCommand } from "./outbound.js";
 import { createTimers } from "./timers.js";
 import { buildView } from "./view.js";
+
+export interface PeerCoreOptions extends CoreContextOptions {
+  /** the cast name this peer answers to as a ScenarioPeer; defaults to its display name. */
+  readonly name?: CastName;
+}
 
 export interface PeerCore extends ScenarioPeer {
   readonly key: PeerKey;

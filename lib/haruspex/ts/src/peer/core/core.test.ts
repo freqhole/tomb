@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import { scopeFor } from "./ids.js";
 import { cast } from "../../testing/cast.js";
-import type { CastName } from "../contract.js";
-import { buildWorld, countingTransport } from "./world.fixture.js";
+import type { CastName } from "../../testing/peer/types.js";
+import { buildWorld, countingTransport } from "../../testing/peer/world.js";
 
 const names: CastName[] = ["nancy", "sluggo", "phil"];
 

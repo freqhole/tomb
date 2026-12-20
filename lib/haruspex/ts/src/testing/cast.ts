@@ -4,7 +4,8 @@ import { sha256 } from "@noble/hashes/sha256.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { parsePeerKey, type PeerKey } from "../identity/index.js";
-import type { CastMember, CastName, IdSource } from "../peer/contract.js";
+import type { IdSource } from "../peer/ports.js";
+import type { CastMember, CastName } from "./peer/types.js";
 
 function member(name: CastName, displayName: string, bio: string): CastMember {
   // these deterministic identifiers are not signing keys; never use them to verify signatures.
