@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use super::contract::{
-    DeltaOperation, OpaqueSocialRecord, RecordMap, SocialDelta, SocialScope, SocialSnapshot,
-    SocialStore, SocialStoreError, SocialTransaction, apply_tombstone, compare_exchange_opaque,
-    list_opaque, load_opaque, rate_windows_map, snapshot_from, upsert,
+    apply_tombstone, compare_exchange_opaque, list_opaque, load_opaque, rate_windows_map,
+    snapshot_from, upsert, DeltaOperation, OpaqueSocialRecord, RecordMap, SocialDelta, SocialScope,
+    SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
 };
 use super::{
     Decision, DecisionClaimState, EffectReport, RateWindow, RecordId, SocialOwner,
@@ -332,9 +332,9 @@ mod tests {
     use crate::identity::PeerKey;
     use crate::record::{Envelope, RecordLimits};
     use crate::social::{
-        DeltaOperation, EffectReport, FriendRequestStatus, MAX_UNIX_MILLIS, OutboundRequest,
-        OutboundRequestBody, RecordId, RequestMode, SocialPolicy, SocialRecord, SocialRecordKind,
-        UnixMillis,
+        DeltaOperation, EffectReport, FriendRequestStatus, OutboundRequest, OutboundRequestBody,
+        RecordId, RequestMode, SocialPolicy, SocialRecord, SocialRecordKind, UnixMillis,
+        MAX_UNIX_MILLIS,
     };
     use serde_json::json;
     use uuid::Uuid;
@@ -388,12 +388,10 @@ mod tests {
         rotated.rollback().await;
 
         let mut legacy_peer_partition = store.begin().await.unwrap();
-        assert!(
-            legacy_peer_partition
-                .load(&scope(old_peer, vec![]))
-                .await
-                .is_ok()
-        );
+        assert!(legacy_peer_partition
+            .load(&scope(old_peer, vec![]))
+            .await
+            .is_ok());
         legacy_peer_partition.rollback().await;
     }
 

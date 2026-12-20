@@ -1,0 +1,131 @@
+/* compact styling keeps the reference ui independent of a design system. */
+:root {
+  color: #f6f1f7;
+  background: #000;
+  color-scheme: dark;
+  --accent: #ff4dce;
+  --surface: #0c0c0c;
+  --border: #414141;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: #000;
+}
+
+main {
+  display: grid;
+  gap: 1rem;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+}
+
+header,
+section {
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--surface);
+}
+
+h1,
+h2,
+p {
+  margin-top: 0;
+}
+
+.eyebrow {
+  margin-bottom: 0;
+  color: #d7a4ce;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+button,
+input,
+textarea {
+  box-sizing: border-box;
+  margin: 0.35rem 0;
+  padding: 0.55rem 0.7rem;
+  font: inherit;
+}
+
+input,
+textarea {
+  width: 100%;
+  border: 1px solid #777;
+  border-radius: 0.35rem;
+  color: #fff;
+  background: #050505;
+}
+
+textarea {
+  resize: vertical;
+}
+
+input:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+label {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0.7rem 0;
+}
+
+button {
+  border: 0;
+  border-radius: 0.4rem;
+  color: #160010;
+  background: var(--accent);
+  cursor: pointer;
+}
+
+.copy-field {
+  min-width: 0;
+  margin: 0.75rem 0;
+}
+
+.copy-label {
+  font-weight: 600;
+}
+
+.copy-header {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.copy-value {
+  display: block;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.copy-header button {
+  margin: 0;
+  padding: 0.15rem 0.25rem;
+  background: transparent;
+  color: #d7a4ce;
+  font-size: 0.85rem;
+  text-decoration: underline;
+}
+
+.copy-feedback {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.peer-meta {
+  display: block;
+  color: #bcaeb9;
+}

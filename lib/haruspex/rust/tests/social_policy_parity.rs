@@ -1,6 +1,6 @@
 use haruspex::social::{
-    AcceptAction, AcceptConditionKind, AcceptRule, KindBounds, NamespaceBounds, PolicyBounds,
-    RelayKindOverride, RelayNamespaceRule, SocialPolicy, effective_policy,
+    effective_policy, AcceptAction, AcceptConditionKind, AcceptRule, KindBounds, NamespaceBounds,
+    PolicyBounds, RelayKindOverride, RelayNamespaceRule, SocialPolicy,
 };
 use serde::Deserialize;
 use serde_json::Value;

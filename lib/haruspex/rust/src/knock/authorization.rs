@@ -121,7 +121,9 @@ impl StrongAuthorizer for MemoryStrongAuthorizer {
             return Err(StrongAuthorizationError::MissingProof);
         };
         if assertion.proof.is_empty()
-            || !self.allowed.contains(&(caller.node_id.clone(), operation.to_string()))
+            || !self
+                .allowed
+                .contains(&(caller.node_id.clone(), operation.to_string()))
         {
             return Err(StrongAuthorizationError::InvalidProof);
         }
@@ -163,7 +165,8 @@ impl GrantPreview for MemoryGrantPreview {
         if !self.admins.contains(&caller.node_id) {
             return Err(GrantPreviewError::NotGroupAdmin);
         }
-        let preview = self.previews
+        let preview = self
+            .previews
             .get(group)
             .cloned()
             .ok_or(GrantPreviewError::GroupNotFound)?;
@@ -191,7 +194,9 @@ mod tests {
                 .require_strong(
                     &caller,
                     "accept",
-                    Some(&StrongAssertion { proof: "".to_string() }),
+                    Some(&StrongAssertion {
+                        proof: "".to_string()
+                    }),
                 )
                 .await,
             Err(StrongAuthorizationError::InvalidProof)
@@ -200,7 +205,9 @@ mod tests {
             .require_strong(
                 &caller,
                 "accept",
-                Some(&StrongAssertion { proof: "verified".to_string() }),
+                Some(&StrongAssertion {
+                    proof: "verified".to_string(),
+                }),
             )
             .await
             .unwrap();
@@ -258,9 +265,8 @@ mod tests {
 
     #[test]
     fn preview_role_checks_match_shared_fixture() {
-        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../fixtures/knock/group-preview.json"
-        )).unwrap();
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../fixtures/knock/group-preview.json")).unwrap();
         for case in cases {
             let group = case["group"].as_str().unwrap();
             let preview = serde_json::from_value::<GroupGrantPreview>(case["preview"].clone());

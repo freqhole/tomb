@@ -4,11 +4,11 @@ use async_trait::async_trait;
 use sqlx::SqliteConnection;
 use uuid::Uuid;
 
+use super::journal::{ensure_inbound_decision_ready_on, record_decision_on};
 use super::managed::{
     AcceptKnock, AcceptedKnock, KnockManagementError, KnockWithPeer, ManagedKnockStore,
     MAX_KNOCK_MESSAGE_CHARS,
 };
-use super::journal::{ensure_inbound_decision_ready_on, record_decision_on};
 use super::queries::{create_knock_with_id_on, get_knock_on};
 use super::sqlite::SqliteKnockStore;
 use super::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore};
@@ -86,14 +86,18 @@ async fn latest_account_knock_on(
             KnockStatus::Pending | KnockStatus::Accepted => return Ok(Some(record)),
             KnockStatus::Denied => {
                 let processed_at = record.processed_at.ok_or_else(|| {
-                    StoreError::Conflict("denied account knock lacks a processed timestamp".to_string())
+                    StoreError::Conflict(
+                        "denied account knock lacks a processed timestamp".to_string(),
+                    )
                 })?;
                 if processed_at < 0 || record.processed_by.as_deref().map_or(true, str::is_empty) {
                     return Err(StoreError::Conflict(
                         "denied account knock has invalid processing data".to_string(),
                     ));
                 }
-                if denied.as_ref().and_then(|item| item.processed_at)
+                if denied
+                    .as_ref()
+                    .and_then(|item| item.processed_at)
                     .map_or(true, |previous| processed_at > previous)
                 {
                     denied = Some(record);
@@ -436,11 +440,19 @@ mod tests {
     #[tokio::test]
     async fn denied_account_knock_retries_only_after_one_day() {
         let w = world().await;
-        let (first, created) = w.knocks.submit(&node('a'), "alice", "hi", 10).await.unwrap();
+        let (first, created) = w
+            .knocks
+            .submit(&node('a'), "alice", "hi", 10)
+            .await
+            .unwrap();
         assert!(created);
         w.knocks.reject(first.id, "admin", 100).await.unwrap();
 
-        let (early, created) = w.knocks.submit(&node('a'), "alice", "retry", 86_499).await.unwrap();
+        let (early, created) = w
+            .knocks
+            .submit(&node('a'), "alice", "retry", 86_499)
+            .await
+            .unwrap();
         assert!(!created);
         assert_eq!(early.id, first.id);
 
@@ -525,15 +537,16 @@ mod tests {
         w.knocks.reject(second.id, "admin", 30).await.unwrap();
 
         let (a, b) = tokio::join!(
-            w.knocks.submit_with_retry(&node_id, "alice", "concurrent-a", 33, 3),
-            w.knocks.submit_with_retry(&node_id, "alice", "concurrent-b", 33, 3),
+            w.knocks
+                .submit_with_retry(&node_id, "alice", "concurrent-a", 33, 3),
+            w.knocks
+                .submit_with_retry(&node_id, "alice", "concurrent-b", 33, 3),
         );
         let values = [a, b];
-        let created_count = values.iter().filter(|value| {
-            value
-                .as_ref()
-                .is_ok_and(|(_, created)| *created)
-        }).count();
+        let created_count = values
+            .iter()
+            .filter(|value| value.as_ref().is_ok_and(|(_, created)| *created))
+            .count();
         assert_eq!(created_count, 1);
         let records: Vec<KnockRecord> = values
             .into_iter()
@@ -655,7 +668,8 @@ mod tests {
             )
             .await
             .unwrap();
-        let newer = w.knocks
+        let newer = w
+            .knocks
             .create_knock_with_id(
                 new_id,
                 &node_id,
@@ -772,9 +786,7 @@ mod tests {
             store
                 .submit_with_retry(&node('a'), "alice", "hello", 10, 30)
                 .await,
-            Err(KnockManagementError::Store(
-                StoreError::Database(_)
-            ))
+            Err(KnockManagementError::Store(StoreError::Database(_)))
         ));
     }
 

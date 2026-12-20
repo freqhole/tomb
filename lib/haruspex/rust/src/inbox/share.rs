@@ -4,12 +4,15 @@ use super::{
     inbox_deterministic_id, InboxError, InboxItemDelivery, InboxOffer, InboxStoreError,
     ShareRecipient,
 };
+use crate::acl::Role;
 use crate::identity::PeerKey;
 use crate::knock::StrongAssertion;
-use crate::acl::Role;
 use crate::record::RecordBody;
 
-fn validate_offer(offer: &InboxOffer, assertion: Option<&StrongAssertion>) -> Result<(), ShareError> {
+fn validate_offer(
+    offer: &InboxOffer,
+    assertion: Option<&StrongAssertion>,
+) -> Result<(), ShareError> {
     match offer {
         InboxOffer::Resource { resource, role, .. } => {
             if resource.is_empty() || *role == Role::Root {
@@ -19,7 +22,9 @@ fn validate_offer(offer: &InboxOffer, assertion: Option<&StrongAssertion>) -> Re
                 return Err(ShareError::StrongAssertionRequired);
             }
         }
-        InboxOffer::Group { group, .. } if group.is_empty() => return Err(ShareError::InvalidOffer),
+        InboxOffer::Group { group, .. } if group.is_empty() => {
+            return Err(ShareError::InvalidOffer)
+        }
         InboxOffer::Group { .. } => {}
     }
     Ok(())
@@ -28,10 +33,19 @@ fn validate_offer(offer: &InboxOffer, assertion: Option<&StrongAssertion>) -> Re
 fn offer_within_request(requested: &InboxOffer, prepared: &InboxOffer) -> bool {
     match (requested, prepared) {
         (
-            InboxOffer::Resource { resource: expected, role: maximum, .. },
+            InboxOffer::Resource {
+                resource: expected,
+                role: maximum,
+                ..
+            },
             InboxOffer::Resource { resource, role, .. },
         ) => resource == expected && role <= maximum,
-        (InboxOffer::Group { group: expected, .. }, InboxOffer::Group { group, .. }) => group == expected,
+        (
+            InboxOffer::Group {
+                group: expected, ..
+            },
+            InboxOffer::Group { group, .. },
+        ) => group == expected,
         _ => false,
     }
 }
@@ -54,7 +68,10 @@ impl SharePolicy {
     }
 
     pub fn default_policy() -> Self {
-        Self { max_recipients: 50, default_expiry_days: 30 }
+        Self {
+            max_recipients: 50,
+            default_expiry_days: 30,
+        }
     }
 
     pub fn new(
@@ -67,7 +84,10 @@ impl SharePolicy {
         if default_expiry_days > 30 {
             return Err(SharePolicyValidationError::DefaultExpiryDaysAboveCeiling);
         }
-        Ok(Self { max_recipients, default_expiry_days })
+        Ok(Self {
+            max_recipients,
+            default_expiry_days,
+        })
     }
 
     pub fn max_recipients(&self) -> u32 {
@@ -193,7 +213,10 @@ pub async fn send_share(
     if now < 0 || now > 9_007_199_254_740_991 {
         return Err(ShareError::Expired);
     }
-    if input.expires_at.is_some_and(|expires| expires < 0 || expires > 9_007_199_254_740_991) {
+    if input
+        .expires_at
+        .is_some_and(|expires| expires < 0 || expires > 9_007_199_254_740_991)
+    {
         return Err(ShareError::Expired);
     }
     if let Some(offer) = &input.offer {
@@ -225,15 +248,16 @@ pub async fn send_share(
         ext: crate::record::Ext::new(),
         extra: crate::record::Extra::new(),
     };
-    super::InboxItemBody::from_delivery(&probe).validate()
+    super::InboxItemBody::from_delivery(&probe)
+        .validate()
         .map_err(|_| ShareError::InvalidOffer)?;
 
-    let resolved = app
-        .resolve_recipients(&input.recipients)
-        .await?;
+    let resolved = app.resolve_recipients(&input.recipients).await?;
     let mut recipient_pairs = Vec::<(String, PeerKey)>::new();
     for recipient in resolved {
-        let canonical = recipient.canonical_text().map_err(|_| ShareError::InvalidRecipient)?;
+        let canonical = recipient
+            .canonical_text()
+            .map_err(|_| ShareError::InvalidRecipient)?;
         let parsed = PeerKey::parse(&canonical).map_err(|_| ShareError::InvalidRecipient)?;
         recipient_pairs.push((canonical, parsed));
     }
@@ -247,7 +271,10 @@ pub async fn send_share(
         return Err(ShareError::TooManyRecipients);
     }
     let prepared_offer = if let Some(offer) = &input.offer {
-        let prepared = app.prepare_offer(offer, &recipients, now, assertion).await?.offer;
+        let prepared = app
+            .prepare_offer(offer, &recipients, now, assertion)
+            .await?
+            .offer;
         validate_offer(&prepared, assertion)?;
         if !offer_within_request(offer, &prepared) {
             return Err(ShareError::InvalidOffer);
@@ -257,7 +284,8 @@ pub async fn send_share(
         None
     };
     probe.offer = prepared_offer.clone();
-    super::InboxItemBody::from_delivery(&probe).validate()
+    super::InboxItemBody::from_delivery(&probe)
+        .validate()
         .map_err(|_| ShareError::InvalidOffer)?;
 
     let kind = if matches!(prepared_offer, Some(InboxOffer::Group { .. })) {
@@ -265,8 +293,8 @@ pub async fn send_share(
     } else {
         "share"
     };
-    let item_id = inbox_deterministic_id(sender, kind, source_item_id)
-        .map_err(|error| match error {
+    let item_id =
+        inbox_deterministic_id(sender, kind, source_item_id).map_err(|error| match error {
             InboxError::InvalidItem => ShareError::InvalidRecipient,
             _ => ShareError::InvalidRecipient,
         })?;
@@ -283,8 +311,12 @@ pub async fn send_share(
             offer: prepared_offer.clone(),
             open: input.open.clone(),
             actions: if prepared_offer.is_some() {
-                vec![super::InboxAction::Accept, super::InboxAction::Decline,
-                     super::InboxAction::Dismiss, super::InboxAction::Open]
+                vec![
+                    super::InboxAction::Accept,
+                    super::InboxAction::Decline,
+                    super::InboxAction::Dismiss,
+                    super::InboxAction::Open,
+                ]
             } else {
                 vec![super::InboxAction::Dismiss, super::InboxAction::Open]
             },
@@ -358,7 +390,9 @@ pub async fn deliver_to_resource_admins(
         .map_err(|_| InboxDeliveryError::InvalidItem)?;
     record.ext = item.ext.clone();
     record.extra = item.extra.clone();
-    record.validate().map_err(|_| InboxDeliveryError::InvalidItem)?;
+    record
+        .validate()
+        .map_err(|_| InboxDeliveryError::InvalidItem)?;
     let mut seen = std::collections::BTreeSet::new();
     let mut recipients = Vec::new();
     for admin in admins {
@@ -368,8 +402,7 @@ pub async fn deliver_to_resource_admins(
         if !seen.insert(canonical.clone()) {
             continue;
         }
-        let recipient = PeerKey::parse(&canonical)
-            .map_err(|_| InboxDeliveryError::InvalidItem)?;
+        let recipient = PeerKey::parse(&canonical).map_err(|_| InboxDeliveryError::InvalidItem)?;
         recipients.push(recipient);
     }
     let mut report = DeliveryReport::default();
@@ -395,9 +428,21 @@ mod tests {
         let member = InboxOffer::resource("resource-1", Role::Member);
         assert!(offer_within_request(&member, &viewer));
         assert!(!offer_within_request(&viewer, &member));
-        assert!(!offer_within_request(&viewer, &InboxOffer::resource("resource-2", Role::Viewer)));
-        assert!(!offer_within_request(&InboxOffer::group("group-1"), &InboxOffer::group("group-2")));
-        assert_eq!(validate_offer(&InboxOffer::resource("resource-1", Role::Root), None), Err(ShareError::InvalidOffer));
-        assert_eq!(validate_offer(&InboxOffer::resource("resource-1", Role::Admin), None), Err(ShareError::StrongAssertionRequired));
+        assert!(!offer_within_request(
+            &viewer,
+            &InboxOffer::resource("resource-2", Role::Viewer)
+        ));
+        assert!(!offer_within_request(
+            &InboxOffer::group("group-1"),
+            &InboxOffer::group("group-2")
+        ));
+        assert_eq!(
+            validate_offer(&InboxOffer::resource("resource-1", Role::Root), None),
+            Err(ShareError::InvalidOffer)
+        );
+        assert_eq!(
+            validate_offer(&InboxOffer::resource("resource-1", Role::Admin), None),
+            Err(ShareError::StrongAssertionRequired)
+        );
     }
 }

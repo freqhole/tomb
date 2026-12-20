@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use sqlx::{SqlitePool, Transaction};
 
 use super::contract::{
-    DeltaOperation, OpaqueSocialRecord, RecordMap, SocialDelta, SocialScope, SocialSnapshot,
-    SocialStore, SocialStoreError, SocialTransaction, apply_tombstone, compare_exchange_opaque,
-    list_opaque, load_opaque, rate_windows_map, snapshot_from, upsert, upsert_loaded,
+    apply_tombstone, compare_exchange_opaque, list_opaque, load_opaque, rate_windows_map,
+    snapshot_from, upsert, upsert_loaded, DeltaOperation, OpaqueSocialRecord, RecordMap,
+    SocialDelta, SocialScope, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
 };
 use super::{
     Decision, DecisionClaimState, EffectReport, RecordId, SocialOwner, SocialPolicy, SocialRecord,

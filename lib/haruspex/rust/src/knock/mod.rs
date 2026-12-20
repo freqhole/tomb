@@ -29,31 +29,31 @@
 
 mod admin;
 mod authorization;
-mod journal;
-mod queries;
-mod rules;
 #[cfg(test)]
 #[path = "conformance/tests.rs"]
 mod conformance;
 pub mod decision;
+mod journal;
 pub mod managed;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod memory;
 pub mod policy;
+mod queries;
 pub mod relay;
+mod rules;
 pub mod sqlite;
 pub mod store;
 
-pub use managed::{
-    AcceptKnock, AcceptedKnock, KnockManagementError, KnockWithPeer, ManagedKnockStore,
-    MAX_KNOCK_MESSAGE_CHARS,
-};
 pub use authorization::{
     group_grant_requires_strong, GrantPreview, GrantPreviewError, GroupGrantPreview,
     GroupResourceGrant, StrongAssertion, StrongAuthorizationError, StrongAuthorizer, StrongProof,
 };
 #[cfg(any(test, feature = "test-utils"))]
 pub use authorization::{MemoryGrantPreview, MemoryStrongAuthorizer};
+pub use managed::{
+    AcceptKnock, AcceptedKnock, KnockManagementError, KnockWithPeer, ManagedKnockStore,
+    MAX_KNOCK_MESSAGE_CHARS,
+};
 #[cfg(any(test, feature = "test-utils"))]
 pub use memory::MemoryKnockStore;
 pub use policy::{GrantOnAcceptPolicy, KnockOutcome, KnockPolicy, PolicyError};

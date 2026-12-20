@@ -15,8 +15,8 @@ use super::{
 
 mod store;
 pub(crate) use store::{
-    RecordMap, apply_tombstone, compare_exchange_opaque, list_opaque, load_opaque,
-    rate_windows_map, snapshot_from, upsert, upsert_loaded,
+    apply_tombstone, compare_exchange_opaque, list_opaque, load_opaque, rate_windows_map,
+    snapshot_from, upsert, upsert_loaded, RecordMap,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

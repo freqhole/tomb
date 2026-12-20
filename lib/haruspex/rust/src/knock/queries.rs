@@ -93,9 +93,7 @@ pub(super) async fn list_pending_on(
     rows.into_iter().map(TryInto::try_into).collect()
 }
 
-pub(super) async fn list_all_on(
-    pool: &sqlx::SqlitePool,
-) -> Result<Vec<KnockRecord>, StoreError> {
+pub(super) async fn list_all_on(pool: &sqlx::SqlitePool) -> Result<Vec<KnockRecord>, StoreError> {
     let rows: Vec<KnockRow> = sqlx::query_as(
         r#"SELECT id, node_id, direction, scope_json, message, status, created_at,
                   processed_at, processed_by, decisions_json, metadata_json
@@ -141,7 +139,9 @@ pub(super) async fn latest_denial_on(
     .fetch_one(connection)
     .await?;
     if invalid != 0 {
-        return Err(StoreError::Conflict("invalid denied knock history".to_string()));
+        return Err(StoreError::Conflict(
+            "invalid denied knock history".to_string(),
+        ));
     }
     Ok(latest)
 }
@@ -245,29 +245,54 @@ mod tests {
 
     #[tokio::test]
     async fn configurable_retry_matches_shared_fixture() {
-        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../fixtures/knock/retry-policy.json"
-        )).unwrap();
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../fixtures/knock/retry-policy.json")).unwrap();
         for case in cases {
             let store = SqliteKnockStore::new(crate::sqlite::test_pool().await);
             let interval = case["retry_hours"].as_i64().unwrap() * 3600;
-            let first = store.create_knock_with_id(
-                Uuid::new_v4(), "peer", KnockDirection::Inbound, KnockScope::Browse,
-                String::new(), 1000, interval, None,
-            ).await.unwrap();
-            store.reject_decision(first.id, KnockDecision {
-                by_node_id: "admin".to_string(),
-                outcome: KnockStatus::Denied,
-                granted_role: None,
-                at: 1000,
-            }).await.unwrap().unwrap();
-            let result = store.create_knock_with_id(
-                Uuid::new_v4(), "peer", KnockDirection::Inbound, KnockScope::Browse,
-                String::new(), 1000 + case["elapsed_seconds"].as_i64().unwrap(),
-                interval, None,
-            ).await;
+            let first = store
+                .create_knock_with_id(
+                    Uuid::new_v4(),
+                    "peer",
+                    KnockDirection::Inbound,
+                    KnockScope::Browse,
+                    String::new(),
+                    1000,
+                    interval,
+                    None,
+                )
+                .await
+                .unwrap();
+            store
+                .reject_decision(
+                    first.id,
+                    KnockDecision {
+                        by_node_id: "admin".to_string(),
+                        outcome: KnockStatus::Denied,
+                        granted_role: None,
+                        at: 1000,
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let result = store
+                .create_knock_with_id(
+                    Uuid::new_v4(),
+                    "peer",
+                    KnockDirection::Inbound,
+                    KnockScope::Browse,
+                    String::new(),
+                    1000 + case["elapsed_seconds"].as_i64().unwrap(),
+                    interval,
+                    None,
+                )
+                .await;
             assert_eq!(result.is_ok(), case["allowed"].as_bool().unwrap());
-            assert_eq!(store.get_knock(first.id).await.unwrap().unwrap().status, KnockStatus::Denied);
+            assert_eq!(
+                store.get_knock(first.id).await.unwrap().unwrap().status,
+                KnockStatus::Denied
+            );
         }
     }
 
@@ -276,69 +301,155 @@ mod tests {
         for missing_time in [true, false] {
             let pool = crate::sqlite::test_pool().await;
             let store = SqliteKnockStore::new(pool.clone());
-            let first = store.create_knock(
-                "peer", KnockDirection::Inbound, KnockScope::Browse, String::new(), 1, None,
-            ).await.unwrap();
-            store.reject_decision(first.id, KnockDecision {
-                by_node_id: "admin".to_string(),
-                outcome: KnockStatus::Denied,
-                granted_role: None,
-                at: 1,
-            }).await.unwrap().unwrap();
-            let second = store.create_knock_with_id(
-                Uuid::new_v4(), "peer", KnockDirection::Inbound, KnockScope::Browse,
-                String::new(), 100_000, 3600, None,
-            ).await.unwrap();
-            store.reject_decision(second.id, KnockDecision {
-                by_node_id: "admin".to_string(),
-                outcome: KnockStatus::Denied,
-                granted_role: None,
-                at: 100_000,
-            }).await.unwrap().unwrap();
+            let first = store
+                .create_knock(
+                    "peer",
+                    KnockDirection::Inbound,
+                    KnockScope::Browse,
+                    String::new(),
+                    1,
+                    None,
+                )
+                .await
+                .unwrap();
+            store
+                .reject_decision(
+                    first.id,
+                    KnockDecision {
+                        by_node_id: "admin".to_string(),
+                        outcome: KnockStatus::Denied,
+                        granted_role: None,
+                        at: 1,
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let second = store
+                .create_knock_with_id(
+                    Uuid::new_v4(),
+                    "peer",
+                    KnockDirection::Inbound,
+                    KnockScope::Browse,
+                    String::new(),
+                    100_000,
+                    3600,
+                    None,
+                )
+                .await
+                .unwrap();
+            store
+                .reject_decision(
+                    second.id,
+                    KnockDecision {
+                        by_node_id: "admin".to_string(),
+                        outcome: KnockStatus::Denied,
+                        granted_role: None,
+                        at: 100_000,
+                    },
+                )
+                .await
+                .unwrap()
+                .unwrap();
             let query = if missing_time {
                 sqlx::query("UPDATE knockz SET processed_at = NULL WHERE id = ?")
             } else {
                 sqlx::query("UPDATE knockz SET processed_by = NULL WHERE id = ?")
             };
-            query.bind(first.id.to_string()).execute(&pool).await.unwrap();
+            query
+                .bind(first.id.to_string())
+                .execute(&pool)
+                .await
+                .unwrap();
             assert!(matches!(
-                store.create_knock_with_id(
-                    Uuid::new_v4(), "peer", KnockDirection::Inbound, KnockScope::Browse,
-                    String::new(), 200_000, 3600, None,
-                ).await,
+                store
+                    .create_knock_with_id(
+                        Uuid::new_v4(),
+                        "peer",
+                        KnockDirection::Inbound,
+                        KnockScope::Browse,
+                        String::new(),
+                        200_000,
+                        3600,
+                        None,
+                    )
+                    .await,
                 Err(StoreError::Conflict(_))
             ));
             let mut imported = first;
             imported.id = Uuid::new_v4();
-            assert!(matches!(store.merge_knock(imported).await, Err(StoreError::Conflict(_))));
+            assert!(matches!(
+                store.merge_knock(imported).await,
+                Err(StoreError::Conflict(_))
+            ));
         }
     }
 
     #[tokio::test]
     async fn managed_retry_uses_the_most_recent_denial_time_across_account_scopes() {
-            let store = SqliteKnockStore::new(crate::sqlite::test_pool().await);
-            let first = store.create_knock_with_id(
-                Uuid::new_v4(), "peer", KnockDirection::Inbound,
-                KnockScope::Account { requested_username: Some("alice".to_string()) },
-                String::new(), 100, 3600, None,
-            ).await.unwrap();
-            store.reject_decision(first.id, KnockDecision {
-                by_node_id: "admin".to_string(), outcome: KnockStatus::Denied,
-                granted_role: None, at: 10_000,
-            }).await.unwrap().unwrap();
-            let second = store.create_knock_with_id(
-                Uuid::new_v4(), "peer", KnockDirection::Inbound,
-                KnockScope::Account { requested_username: Some("bob".to_string()) },
-                String::new(), 200, 3600, None,
-            ).await.unwrap();
-            store.reject_decision(second.id, KnockDecision {
-                by_node_id: "admin".to_string(), outcome: KnockStatus::Denied,
-                granted_role: None, at: 200,
-            }).await.unwrap().unwrap();
+        let store = SqliteKnockStore::new(crate::sqlite::test_pool().await);
+        let first = store
+            .create_knock_with_id(
+                Uuid::new_v4(),
+                "peer",
+                KnockDirection::Inbound,
+                KnockScope::Account {
+                    requested_username: Some("alice".to_string()),
+                },
+                String::new(),
+                100,
+                3600,
+                None,
+            )
+            .await
+            .unwrap();
+        store
+            .reject_decision(
+                first.id,
+                KnockDecision {
+                    by_node_id: "admin".to_string(),
+                    outcome: KnockStatus::Denied,
+                    granted_role: None,
+                    at: 10_000,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let second = store
+            .create_knock_with_id(
+                Uuid::new_v4(),
+                "peer",
+                KnockDirection::Inbound,
+                KnockScope::Account {
+                    requested_username: Some("bob".to_string()),
+                },
+                String::new(),
+                200,
+                3600,
+                None,
+            )
+            .await
+            .unwrap();
+        store
+            .reject_decision(
+                second.id,
+                KnockDecision {
+                    by_node_id: "admin".to_string(),
+                    outcome: KnockStatus::Denied,
+                    granted_role: None,
+                    at: 200,
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
 
-            let (record, created) = store.submit_with_retry("peer", "alice", "", 10_001, 3600)
-                .await.unwrap();
-            assert_eq!(record.id, first.id);
-            assert!(!created);
+        let (record, created) = store
+            .submit_with_retry("peer", "alice", "", 10_001, 3600)
+            .await
+            .unwrap();
+        assert_eq!(record.id, first.id);
+        assert!(!created);
     }
 }

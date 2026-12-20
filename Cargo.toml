@@ -6,6 +6,8 @@ members = [
     "client-codegen",
     "client/charnel/src-tauri",
     "client/rathole",
+    "lib/haruspex/examples/hello-tauri/src-tauri",
+    "lib/haruspex/examples/hello-cli",
     "lib/haruspex/rust",
     "lib/reliquary/rust",
 ]

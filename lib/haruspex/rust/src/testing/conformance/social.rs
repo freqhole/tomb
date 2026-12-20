@@ -305,11 +305,9 @@ pub(crate) async fn run(store: &dyn SocialStore, owner: PeerKey) {
             .unwrap();
         assert_eq!(snapshot.app_grants.len(), 1);
         assert!(snapshot.app_grants[0].envelope.deleted_at.is_some());
-        assert!(
-            crate::social::grants_from_records(&snapshot.app_grants)
-                .unwrap()
-                .is_empty()
-        );
+        assert!(crate::social::grants_from_records(&snapshot.app_grants)
+            .unwrap()
+            .is_empty());
         transaction.rollback().await;
     }
 }

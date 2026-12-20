@@ -131,7 +131,9 @@ impl Ext {
 
     pub fn from_value_with_limits(value: Value, limits: RecordLimits) -> Self {
         match value {
-            Value::Object(object) => bounded_map(object.into_iter().collect(), "ext", limits).into(),
+            Value::Object(object) => {
+                bounded_map(object.into_iter().collect(), "ext", limits).into()
+            }
             _ => {
                 tracing::warn!(bag = "ext", "discarded non-object extension bag");
                 Self {

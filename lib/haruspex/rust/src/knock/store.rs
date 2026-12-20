@@ -77,7 +77,6 @@ impl KnockStatus {
             KnockStatus::Accepted => "accepted",
             KnockStatus::Denied => "denied",
         }
-
     }
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -96,13 +95,15 @@ mod requester_status_tests {
 
     #[test]
     fn status_projection_matches_shared_fixture() {
-        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
-            "../../fixtures/knock/requester-status.json"
-        ))
-        .unwrap();
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../fixtures/knock/requester-status.json"))
+                .unwrap();
         for case in cases {
             let status: KnockStatus = serde_json::from_value(case["stored"].clone()).unwrap();
-            assert_eq!(status.requester_status(), case["requester"].as_str().unwrap());
+            assert_eq!(
+                status.requester_status(),
+                case["requester"].as_str().unwrap()
+            );
         }
     }
 }

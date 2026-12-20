@@ -1,0 +1,12 @@
+[package]
+name = "hello-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clap = { workspace = true }
+dialoguer = "0.12"
+getrandom = { workspace = true }
+haruspex = { path = "../../rust" }
+iroh = { workspace = true }
+tokio = { workspace = true }

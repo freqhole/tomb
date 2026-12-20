@@ -112,13 +112,11 @@ async fn account_owner_is_stable_across_rotation_and_isolated_from_peer_partitio
             .unwrap(),
         Some(account_item)
     );
-    assert!(
-        rotated_read
-            .load_opaque("inbox_item", &peer_item.id, limits)
-            .await
-            .unwrap()
-            .is_none()
-    );
+    assert!(rotated_read
+        .load_opaque("inbox_item", &peer_item.id, limits)
+        .await
+        .unwrap()
+        .is_none());
     rotated_read.rollback().await;
 
     let mut legacy_read = legacy_peer_store.begin().await.unwrap();

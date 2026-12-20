@@ -24,18 +24,23 @@ pub async fn list_inbox_authorized(
     limits: RecordLimits,
     store: &dyn InboxStore,
 ) -> Result<Vec<InboxItem>, InboxReadError> {
-    let check = |scope: &Scope| match authorize(policy, grants, registry, caller, scope, Verb::Read, now) {
-        AuthorizationDecision::Allow => Ok(()),
-        AuthorizationDecision::Deny => Err(InboxReadError::Denied),
-        AuthorizationDecision::NeedsPrompt => Err(InboxReadError::NeedsPrompt),
-    };
-    check(&Scope::Dataset { name: "inbox".to_owned() })?;
+    let check =
+        |scope: &Scope| match authorize(policy, grants, registry, caller, scope, Verb::Read, now) {
+            AuthorizationDecision::Allow => Ok(()),
+            AuthorizationDecision::Deny => Err(InboxReadError::Denied),
+            AuthorizationDecision::NeedsPrompt => Err(InboxReadError::NeedsPrompt),
+        };
+    check(&Scope::Dataset {
+        name: "inbox".to_owned(),
+    })?;
     let items = store.list(query).await.map_err(InboxReadError::Store)?;
     for item in &items {
         item.validate_with_policy(limits, registry)
             .map_err(|_| InboxReadError::Store(InboxStoreError::InvalidItem))?;
         for (namespace, _) in item.ext.namespaces() {
-            check(&Scope::ExtNamespace { namespace: namespace.clone() })?;
+            check(&Scope::ExtNamespace {
+                namespace: namespace.clone(),
+            })?;
         }
     }
     Ok(items)
@@ -49,9 +54,8 @@ mod tests {
 
     #[tokio::test]
     async fn read_requires_dataset_and_each_namespace_grant() {
-        let value: serde_json::Value = serde_json::from_str(include_str!(
-            "../../fixtures/inbox/item-record.json"
-        )).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/inbox/item-record.json")).unwrap();
         let item: InboxItem = serde_json::from_value(value).unwrap();
         let store = MemoryInboxStore::new();
         store.insert_received(&item).await.unwrap();
@@ -59,34 +63,77 @@ mod tests {
         let mut policy = AuthorizationPolicy::default();
         policy.unlisted = UnlistedAppPolicy::Deny;
         let registry = ExtRegistry::standard();
-        let query = InboxQuery { app: None, states: None, limit: 10 };
-        let dataset = Scope::Dataset { name: "inbox".into() };
-        let namespace = Scope::ExtNamespace { namespace: "app.future".into() };
+        let query = InboxQuery {
+            app: None,
+            states: None,
+            limit: 10,
+        };
+        let dataset = Scope::Dataset {
+            name: "inbox".into(),
+        };
+        let namespace = Scope::ExtNamespace {
+            namespace: "app.future".into(),
+        };
         let mut grants = vec![AppGrantBody::new(
-            "reader", vec![ScopedVerb::new(dataset, Verb::Read)], 1, None,
+            "reader",
+            vec![ScopedVerb::new(dataset, Verb::Read)],
+            1,
+            None,
         )];
         assert_eq!(
-            list_inbox_authorized(&caller, &query, 100, &policy, &grants, &registry, RecordLimits::default(), &store).await,
+            list_inbox_authorized(
+                &caller,
+                &query,
+                100,
+                &policy,
+                &grants,
+                &registry,
+                RecordLimits::default(),
+                &store
+            )
+            .await,
             Err(InboxReadError::Denied)
         );
         grants.push(AppGrantBody::new(
-            "reader", vec![ScopedVerb::new(namespace, Verb::Read)], 1, None,
+            "reader",
+            vec![ScopedVerb::new(namespace, Verb::Read)],
+            1,
+            None,
         ));
         assert_eq!(
-            list_inbox_authorized(&caller, &query, 100, &policy, &grants, &registry, RecordLimits::default(), &store).await,
+            list_inbox_authorized(
+                &caller,
+                &query,
+                100,
+                &policy,
+                &grants,
+                &registry,
+                RecordLimits::default(),
+                &store
+            )
+            .await,
             Ok(vec![item])
         );
         assert_eq!(
-            list_inbox_authorized(&Caller::new("other"), &query, 100, &policy, &grants, &registry, RecordLimits::default(), &store).await,
+            list_inbox_authorized(
+                &Caller::new("other"),
+                &query,
+                100,
+                &policy,
+                &grants,
+                &registry,
+                RecordLimits::default(),
+                &store
+            )
+            .await,
             Err(InboxReadError::Denied)
         );
     }
 
     #[tokio::test]
     async fn read_uses_caller_selected_record_limits() {
-        let mut value: serde_json::Value = serde_json::from_str(include_str!(
-            "../../fixtures/inbox/item-record.json"
-        )).unwrap();
+        let mut value: serde_json::Value =
+            serde_json::from_str(include_str!("../../fixtures/inbox/item-record.json")).unwrap();
         value["future_field"] = serde_json::json!({ "payload": "x".repeat(70_000) });
         let registry = ExtRegistry::standard();
         let allowed = RecordLimits::new(80_000, 8);
@@ -96,23 +143,64 @@ mod tests {
         let caller = Caller::new("reader");
         let mut policy = AuthorizationPolicy::default();
         policy.unlisted = UnlistedAppPolicy::Deny;
-        let grants = [AppGrantBody::new("reader", vec![
-            ScopedVerb::new(Scope::Dataset { name: "inbox".into() }, Verb::Read),
-            ScopedVerb::new(Scope::ExtNamespace { namespace: "app.future".into() }, Verb::Read),
-        ], 1, None)];
-        let query = InboxQuery { app: None, states: None, limit: 10 };
+        let grants = [AppGrantBody::new(
+            "reader",
+            vec![
+                ScopedVerb::new(
+                    Scope::Dataset {
+                        name: "inbox".into(),
+                    },
+                    Verb::Read,
+                ),
+                ScopedVerb::new(
+                    Scope::ExtNamespace {
+                        namespace: "app.future".into(),
+                    },
+                    Verb::Read,
+                ),
+            ],
+            1,
+            None,
+        )];
+        let query = InboxQuery {
+            app: None,
+            states: None,
+            limit: 10,
+        };
         assert_eq!(
-            list_inbox_authorized(&caller, &query, 100, &policy, &grants, &registry, allowed, &store).await,
+            list_inbox_authorized(
+                &caller, &query, 100, &policy, &grants, &registry, allowed, &store
+            )
+            .await,
             Ok(vec![item])
         );
         assert_eq!(
-            list_inbox_authorized(&caller, &query, 100, &policy, &grants, &registry, RecordLimits::default(), &store).await,
+            list_inbox_authorized(
+                &caller,
+                &query,
+                100,
+                &policy,
+                &grants,
+                &registry,
+                RecordLimits::default(),
+                &store
+            )
+            .await,
             Err(InboxReadError::Store(InboxStoreError::InvalidItem))
         );
         assert_eq!(
-            list_inbox_authorized(&caller, &query, 100, &policy, &grants, &registry, RecordLimits::new(69_000, 8), &store).await,
+            list_inbox_authorized(
+                &caller,
+                &query,
+                100,
+                &policy,
+                &grants,
+                &registry,
+                RecordLimits::new(69_000, 8),
+                &store
+            )
+            .await,
             Err(InboxReadError::Store(InboxStoreError::InvalidItem))
         );
     }
-
 }

@@ -32,9 +32,9 @@ pub use accept::{
 pub use contact::Contact;
 pub use contract::{
     Decision, DecisionClaimState, DeltaOperation, Effect, EffectReceipt, EffectReport,
-    EffectStatus, GroupMembership, GroupMembershipSnapshot, RelayQueueItem, SocialDelta,
-    SocialError, SocialRecord, SocialScope, SocialServiceResult, SocialSnapshot, SocialStore,
-    SocialStoreError, SocialTransaction, OpaqueSocialRecord,
+    EffectStatus, GroupMembership, GroupMembershipSnapshot, OpaqueSocialRecord, RelayQueueItem,
+    SocialDelta, SocialError, SocialRecord, SocialScope, SocialServiceResult, SocialSnapshot,
+    SocialStore, SocialStoreError, SocialTransaction,
 };
 pub use deadline::{
     calculate_friend_outcome_deadline, calculate_friend_request_deadline, DeadlineError,
@@ -45,14 +45,14 @@ pub use decision::{
 };
 pub use memory::MemorySocialStore;
 pub use model::{
+    Avatar, OutboundRequestBody, PartyRef, PendingRequestBody, ProfileCard, RelayedOutcomeBody,
+    RelayedRequestBody,
+};
+pub use model::{
     FriendOutcome, FriendRequestStatus, OutboundRequest, PendingRequest, RelayedOutcome,
     RelayedRequest,
 };
 pub use owner::{SocialOwner, SocialOwnerError};
-pub use model::{
-    Avatar, OutboundRequestBody, PartyRef, PendingRequestBody, ProfileCard, RelayedOutcomeBody,
-    RelayedRequestBody,
-};
 pub use policy::{
     effective_policy, AbuseLimits, AcceptConditionKind, AcceptSettings, BlockedHandling,
     BlockedMode, DigestSource, EffectiveSocialPolicy, GroupIdBounds, IndirectRequestMode,

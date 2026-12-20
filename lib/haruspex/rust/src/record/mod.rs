@@ -21,16 +21,16 @@
 //! version, unsigned revision, and signed update time; tombstones retain the
 //! record with `deleted_at` set.
 
-mod canonical;
 mod body;
+mod canonical;
 mod envelope;
 mod ext_registry;
 mod extra;
 mod limits;
 mod presentation;
-pub mod wire;
 #[cfg(test)]
 pub(crate) mod test_extension;
+pub mod wire;
 
 pub use body::{Enveloped, RecordBody};
 pub use canonical::canonical_json;

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use crate::acl::Role;
 use crate::identity::PeerKey;
-use crate::record::{Envelope, Enveloped, Ext, Extra, RecordBody, RecordLimits};
 use crate::record::canonical_json;
+use crate::record::{Envelope, Enveloped, Ext, Extra, RecordBody, RecordLimits};
 
 pub const NO_EXPIRY_AT: i64 = 9_007_199_254_740_991;
 
@@ -74,22 +74,33 @@ pub enum InboxOffer {
 
 impl InboxOffer {
     pub fn resource(resource: impl Into<String>, role: Role) -> Self {
-        Self::Resource { resource: resource.into(), role, unknown_fields: Extra::new() }
+        Self::Resource {
+            resource: resource.into(),
+            role,
+            unknown_fields: Extra::new(),
+        }
     }
 
     pub fn group(group: impl Into<String>) -> Self {
-        Self::Group { group: group.into(), unknown_fields: Extra::new() }
+        Self::Group {
+            group: group.into(),
+            unknown_fields: Extra::new(),
+        }
     }
 
     fn unknown_fields(&self) -> &Extra {
         match self {
-            Self::Resource { unknown_fields, .. } | Self::Group { unknown_fields, .. } => unknown_fields,
+            Self::Resource { unknown_fields, .. } | Self::Group { unknown_fields, .. } => {
+                unknown_fields
+            }
         }
     }
 
     fn unknown_fields_mut(&mut self) -> &mut Extra {
         match self {
-            Self::Resource { unknown_fields, .. } | Self::Group { unknown_fields, .. } => unknown_fields,
+            Self::Resource { unknown_fields, .. } | Self::Group { unknown_fields, .. } => {
+                unknown_fields
+            }
         }
     }
 }
@@ -98,17 +109,31 @@ impl InboxOffer {
 #[serde(tag = "target", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum OpenLink {
-    App { url: String, #[serde(default, flatten)] unknown_fields: Extra },
-    Web { url: String, #[serde(default, flatten)] unknown_fields: Extra },
+    App {
+        url: String,
+        #[serde(default, flatten)]
+        unknown_fields: Extra,
+    },
+    Web {
+        url: String,
+        #[serde(default, flatten)]
+        unknown_fields: Extra,
+    },
 }
 
 impl OpenLink {
     pub fn app(url: impl Into<String>) -> Self {
-        Self::App { url: url.into(), unknown_fields: Extra::new() }
+        Self::App {
+            url: url.into(),
+            unknown_fields: Extra::new(),
+        }
     }
 
     pub fn web(url: impl Into<String>) -> Self {
-        Self::Web { url: url.into(), unknown_fields: Extra::new() }
+        Self::Web {
+            url: url.into(),
+            unknown_fields: Extra::new(),
+        }
     }
 
     fn unknown_fields(&self) -> &Extra {
@@ -135,6 +160,21 @@ pub struct AppEntry {
     pub web_url_template: Option<String>,
     pub kinds: Vec<String>,
     pub version: u32,
+}
+
+impl AppEntry {
+    /// creates an entry with no icon, scheme, URL template, or advertised kinds.
+    pub fn new(app: impl Into<String>, name: impl Into<String>, version: u32) -> Self {
+        Self {
+            app: app.into(),
+            name: name.into(),
+            icon: None,
+            scheme: None,
+            web_url_template: None,
+            kinds: Vec::new(),
+            version,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -187,7 +227,9 @@ impl RecordBody for InboxItemBody {
         if self.kind.is_empty() || self.app.is_empty() {
             return Err("inbox kind and app must not be empty".into());
         }
-        self.from.canonical_text().map_err(|_| "invalid sender key")?;
+        self.from
+            .canonical_text()
+            .map_err(|_| "invalid sender key")?;
         for peer in &self.to {
             peer.canonical_text().map_err(|_| "invalid recipient key")?;
         }
@@ -198,29 +240,50 @@ impl RecordBody for InboxItemBody {
             return Err("unknown inbox fields exceed record limits".into());
         }
         if !self.summary.unknown_fields.is_valid_with_limits(limits)
-            || self.offer.as_ref().is_some_and(|offer| !offer.unknown_fields().is_valid_with_limits(limits))
-            || self.open.iter().any(|link| !link.unknown_fields().is_valid_with_limits(limits))
+            || self
+                .offer
+                .as_ref()
+                .is_some_and(|offer| !offer.unknown_fields().is_valid_with_limits(limits))
+            || self
+                .open
+                .iter()
+                .any(|link| !link.unknown_fields().is_valid_with_limits(limits))
         {
             return Err("unknown nested inbox fields exceed record limits".into());
         }
         Ok(())
     }
 
-    fn from_value_with_limits(value: serde_json::Value, limits: RecordLimits) -> Result<Self, String> {
-        let mut fields = value.as_object().cloned()
+    fn from_value_with_limits(
+        value: serde_json::Value,
+        limits: RecordLimits,
+    ) -> Result<Self, String> {
+        let mut fields = value
+            .as_object()
+            .cloned()
             .ok_or_else(|| "inbox body must be an object".to_owned())?;
         let known = [
-            "kind", "app", "from", "to", "summary", "offer", "open", "actions", "state",
+            "kind",
+            "app",
+            "from",
+            "to",
+            "summary",
+            "offer",
+            "open",
+            "actions",
+            "state",
             "expires_at",
         ];
-        let unknown = fields.iter()
+        let unknown = fields
+            .iter()
             .filter(|(key, _)| !known.contains(&key.as_str()))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
         fields.retain(|key, _| known.contains(&key.as_str()));
         let mut body: Self = serde_json::from_value(serde_json::Value::Object(fields))
             .map_err(|error| error.to_string())?;
-        body.unknown_fields = Extra::from_value_with_limits(serde_json::Value::Object(unknown), limits);
+        body.unknown_fields =
+            Extra::from_value_with_limits(serde_json::Value::Object(unknown), limits);
         body.summary.unknown_fields = nested_unknown(
             value.get("summary"),
             &["title", "subtitle", "thumbnail", "message"],
@@ -231,11 +294,7 @@ impl RecordBody for InboxItemBody {
                 InboxOffer::Resource { .. } => &["kind", "resource", "role"],
                 InboxOffer::Group { .. } => &["kind", "group"],
             };
-            *offer.unknown_fields_mut() = nested_unknown(
-                value.get("offer"),
-                known,
-                limits,
-            );
+            *offer.unknown_fields_mut() = nested_unknown(value.get("offer"), known, limits);
         }
         if let Some(raw_links) = value.get("open").and_then(serde_json::Value::as_array) {
             for (link, raw) in body.open.iter_mut().zip(raw_links) {
@@ -254,12 +313,20 @@ impl RecordBody for InboxItemBody {
     }
 }
 
-fn nested_unknown(value: Option<&serde_json::Value>, known: &[&str], limits: RecordLimits) -> Extra {
-    let fields = value.and_then(serde_json::Value::as_object)
-        .map(|object| object.iter()
-            .filter(|(key, _)| !known.contains(&key.as_str()))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect())
+fn nested_unknown(
+    value: Option<&serde_json::Value>,
+    known: &[&str],
+    limits: RecordLimits,
+) -> Extra {
+    let fields = value
+        .and_then(serde_json::Value::as_object)
+        .map(|object| {
+            object
+                .iter()
+                .filter(|(key, _)| !known.contains(&key.as_str()))
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
         .unwrap_or_default();
     Extra::from_value_with_limits(serde_json::Value::Object(fields), limits)
 }
@@ -380,7 +447,10 @@ pub struct InboxRegistry {
 
 impl InboxRegistry {
     pub fn new() -> Self {
-        Self { handlers: HashMap::new(), apps: HashMap::new() }
+        Self {
+            handlers: HashMap::new(),
+            apps: HashMap::new(),
+        }
     }
 
     pub fn register_handler(
@@ -403,9 +473,11 @@ impl InboxRegistry {
             return Err(RegistryError::InvalidEntry);
         }
         match self.apps.get(&entry.app) {
-            None => { self.apps.insert(entry.app.clone(), entry); Ok(()) }
-            Some(existing) if entry.version < existing.version =>
-                Err(RegistryError::StaleVersion),
+            None => {
+                self.apps.insert(entry.app.clone(), entry);
+                Ok(())
+            }
+            Some(existing) if entry.version < existing.version => Err(RegistryError::StaleVersion),
             Some(existing) if entry.version == existing.version => {
                 if existing == &entry {
                     Ok(())
@@ -413,7 +485,10 @@ impl InboxRegistry {
                     Err(RegistryError::VersionConflict)
                 }
             }
-            Some(_) => { self.apps.insert(entry.app.clone(), entry); Ok(()) }
+            Some(_) => {
+                self.apps.insert(entry.app.clone(), entry);
+                Ok(())
+            }
         }
     }
 
@@ -458,10 +533,7 @@ pub async fn receive_delivery(
     if now < 0 || now > 9_007_199_254_740_991 {
         return Err(InboxError::InvalidItem);
     }
-    let own = own_keys
-        .list()
-        .await
-        .map_err(InboxError::Store)?;
+    let own = own_keys.list().await.map_err(InboxError::Store)?;
     if !message.to.iter().any(|peer| own.contains(peer)) {
         return Err(InboxError::InvalidItem);
     }
@@ -473,7 +545,10 @@ pub async fn receive_delivery(
     item.ext = message.ext.clone();
     item.extra = message.extra.clone();
     item.validate().map_err(|_| InboxError::InvalidItem)?;
-    store.insert_received(&item).await.map_err(InboxError::Store)
+    store
+        .insert_received(&item)
+        .await
+        .map_err(InboxError::Store)
 }
 
 /// dispatch remains unavailable until caller authorization and fenced claims exist.
