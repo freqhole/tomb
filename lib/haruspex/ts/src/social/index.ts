@@ -236,11 +236,9 @@ export { createIndexedDbSocialStore } from "./store/idb.js";
 export { socialOwnerKey } from "./core/owner.js";
 export type { SocialOwner } from "./core/owner.js";
 export { SocialService } from "./service/service.js";
-export type {
-  RelayDeliveryContext,
-  ResolvedFriendRequest,
-  SocialServiceOptions,
-} from "./service/service.js";
+export type { RelayDeliveryContext } from "./service/relay.js";
+export type { ResolvedFriendRequest } from "./service/resolve.js";
+export type { SocialServiceOptions } from "./service/support.js";
 export {
   evidenceId,
   FRIEND_OUTCOME_DOMAIN,

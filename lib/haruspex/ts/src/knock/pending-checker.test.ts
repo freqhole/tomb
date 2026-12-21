@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { checkPendingKnocks } from "./pending-checker.js";
 import { sendKnock } from "./requester.js";
-import { createIdbKnockStore } from "./store.js";
+import { createIdbKnockStore } from "./idb.js";
 import type { KnockScope, KnockStore, KnockTransport } from "./types.js";
 
 beforeEach(() => {

@@ -1,7 +1,7 @@
 import { IDBDatabase, IDBFactory, IDBKeyRange, IDBObjectStore } from "fake-indexeddb";
 import { afterEach, beforeEach, vi } from "vitest";
 
-import { createIdbKnockStore } from "./store.js";
+import { createIdbKnockStore } from "./idb.js";
 import type { CreateKnockInput, KnockDecision, KnockRecord, KnockScope } from "./types.js";
 
 export const NODE_ID = "ab".repeat(32);

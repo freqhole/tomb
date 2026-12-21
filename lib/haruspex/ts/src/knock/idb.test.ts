@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createIdbKnockStore } from "./store.js";
+import { createIdbKnockStore } from "./idb.js";
 import { KnockConflictError, KnockMergeConflictError } from "./types.js";
 import {
   acceptDecision,
@@ -16,7 +16,7 @@ import {
   OTHER_NODE_ID,
   rawRow,
   setupKnockStoreTestEnvironment,
-} from "./store.test-helpers.js";
+} from "./idb.test-helpers.js";
 import type { KnockRecord, KnockScope } from "./types.js";
 
 setupKnockStoreTestEnvironment();

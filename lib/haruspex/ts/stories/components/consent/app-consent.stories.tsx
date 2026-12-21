@@ -21,7 +21,7 @@ const meta = {
     const [apps, setApps] = createSignal<readonly ConnectedAppView[]>(args.apps);
     return (
       <Stage ariaLabel="app consent and connected apps">
-        <Pane name={`${people.nancy.name} · app consent`}>
+        <Pane cast="nancy" name={`${people.nancy.name} · app consent`}>
           <AppConsent request={{ ...args.request, status: status() ?? args.request.status }} onDecision={decision => {
             args.onDecision(decision);
             setStatus(decision);
@@ -31,7 +31,7 @@ const meta = {
             ]);
           }} />
         </Pane>
-        <Pane name={`${people.nancy.name} · connected apps`}>
+        <Pane cast="nancy" name={`${people.nancy.name} · connected apps`}>
           <ConnectedApps apps={apps()} onRevoke={id => {
             args.onRevoke(id);
             setApps(list => list.filter(app => app.id !== id));

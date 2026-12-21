@@ -3,7 +3,7 @@ import { createSignal, Match, Show, Switch } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
-import { laptopPane, moveSummary, phonePane } from "../../components/devices/fixtures";
+import { moveSummary } from "../../components/devices/fixtures";
 import { firstRunFixtures } from "../../components/first-run/fixtures";
 
 const meta = {
@@ -22,7 +22,7 @@ const meta = {
     };
     return (
       <Stage ariaLabel="two-sided consent for an identity link">
-        <Pane name={laptopPane}>
+        <Pane cast="nancy" device="laptop">
           <Show when={laptopOnline()} fallback={
             <section class="hx-flow" aria-label="offline laptop">
               <p role="status">laptop is offline</p>
@@ -36,7 +36,7 @@ const meta = {
             )}</Show>
           </Show>
         </Pane>
-        <Pane name={phonePane}>
+        <Pane cast="nancy" device="phone">
           <Switch>
             <Match when={step() === "choice"}>
               <FirstRun model={firstRunFixtures.choice} onNameChange={args.onNameChange}

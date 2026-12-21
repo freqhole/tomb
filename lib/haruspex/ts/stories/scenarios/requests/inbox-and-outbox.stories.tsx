@@ -69,13 +69,13 @@ const meta = {
   args: scenarioArgs,
   render: args => (
     <Stage ariaLabel="request inboxes and outboxes">
-      <Pane name={`${people.nancy.name} · outbox`}>
+      <Pane cast="nancy" name={`${people.nancy.name} · outbox`}>
         <Requests args={args} name="nancy" requestCount={0} selected="outbox" inbox={[]} outboxGroups={nancyOutbox} showResolved={false} />
       </Pane>
-      <Pane name={`${people.sluggo.name} · inbox`}>
+      <Pane cast="sluggo" name={`${people.sluggo.name} · inbox`}>
         <Requests args={args} name="sluggo" requestCount={2} selected="inbox" inbox={sluggoInbox} outboxGroups={[]} showResolved={false} />
       </Pane>
-      <Pane name={`${people.oona.name} · resolved`}>
+      <Pane cast="oona" name={`${people.oona.name} · resolved`}>
         <Requests args={args} name="oona" requestCount={0} selected="inbox" inbox={oonaInbox} outboxGroups={[]} showResolved />
       </Pane>
     </Stage>

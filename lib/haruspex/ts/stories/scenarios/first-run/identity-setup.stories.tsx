@@ -43,9 +43,9 @@ const meta = {
   },
   render: args => (
     <Stage ariaLabel="three identity setup examples">
-      <Pane name={storyPeople.nancy.name}><FirstRun {...paneProps(args, "nancy")} /></Pane>
-      <Pane name={storyPeople.sluggo.name}><FirstRun {...paneProps(args, "sluggo")} /></Pane>
-      <Pane name={storyPeople.fritzi.name}><FirstRun {...paneProps(args, "fritzi")} /></Pane>
+      <Pane cast="nancy"><FirstRun {...paneProps(args, "nancy")} /></Pane>
+      <Pane cast="sluggo"><FirstRun {...paneProps(args, "sluggo")} /></Pane>
+      <Pane cast="fritzi"><FirstRun {...paneProps(args, "fritzi")} /></Pane>
     </Stage>
   ),
 } satisfies Meta<ScenarioArgs>;

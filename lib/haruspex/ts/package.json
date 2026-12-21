@@ -137,7 +137,7 @@
         "storybook": "storybook dev -p 6006",
         "build-storybook": "storybook build",
         "capabilities": "node scripts/capabilities.mjs",
-        "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.storybook.json",
+        "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.storybook.json && node node_modules/typescript/bin/tsc -p www/tsconfig.json",
         "test": "vitest run && npm run test:panel-package",
         "test:panel-package": "npm run build && node --test tests/panel-consumer.server.test.mjs && node --conditions=browser --test tests/panel-consumer.browser.test.mjs",
         "test:coverage": "vitest run --coverage",

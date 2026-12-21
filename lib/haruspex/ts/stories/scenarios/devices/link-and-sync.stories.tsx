@@ -6,7 +6,7 @@ import { createSignal, Match, Show, Switch } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
-import { approval, laptopPane, linkChallenge, linkCode, phonePane } from "../../components/devices/fixtures";
+import { approval, linkChallenge, linkCode } from "../../components/devices/fixtures";
 import { firstRunFixtures } from "../../components/first-run/fixtures";
 import { accentOptions, profileDrafts } from "../../components/profile/fixtures";
 
@@ -35,7 +35,7 @@ const meta = {
     };
     return (
       <Stage ariaLabel="one identity on two devices">
-        <Pane name={laptopPane}>
+        <Pane cast="nancy" device="laptop">
           <PanelPopover ariaLabel="laptop inbox" tabs={[{ id: "requests", label: t("inbox-tab-requests") }]} selected="requests" onSelect={args.onSelect}>
             <Switch>
               <Match when={step() === "choice"}><p>no device link request yet.</p></Match>
@@ -77,7 +77,7 @@ const meta = {
             <ProfileView profile={profile()} />
           </Show>
         </Pane>
-        <Pane name={phonePane}>
+        <Pane cast="nancy" device="phone">
           <Switch>
             <Match when={step() === "choice"}>
               <FirstRun model={firstRunFixtures.choice} onAction={args.onFirstRunAction} onNameChange={args.onNameChange}

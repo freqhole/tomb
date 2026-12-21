@@ -1,4 +1,6 @@
-import type { JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
+import { people, type CastName } from "../_data/cast";
+import "./cast-frame.css";
 
 export interface StageProps {
   ariaLabel: string;
@@ -17,16 +19,32 @@ export function Stage(props: StageProps) {
   );
 }
 
-export interface PaneProps {
-  name: string;
+interface FrameProps {
+  cast?: CastName;
+  name?: string;
+  device?: "laptop" | "phone";
   children: JSX.Element;
 }
 
-export function Pane(props: PaneProps) {
+export function CastFrame(props: FrameProps & { class?: string }) {
+  const person = () => props.cast ? people[props.cast] : undefined;
+  const tone = () => person()?.tone;
   return (
-    <section style={{ flex: "0 0 min(100%, 24rem)", "min-width": "0", "max-width": "100%", "font-family": "var(--hx-font)", color: "var(--hx-text)" }}>
-      <h2 style={{ margin: "0 0 var(--hx-space-2)", "font-family": "var(--hx-font)", "font-size": "var(--hx-type-body)", "font-weight": "700", color: "var(--hx-text-muted)" }}>{props.name}</h2>
+    <section class={props.class} classList={{ "sb-cast-frame": true, "sb-cast-frame--person": Boolean(person()) }}
+      data-cast={props.cast} data-tone={tone()}
+      style={tone() ? { "--sb-cast-accent": `var(--hx-avatar-${tone()})` } : undefined}>
+      <h2 class="sb-cast-frame__heading">
+        <Show when={person()}>{member => (
+          <span class={`hx-avatar hx-avatar--${member().tone}`} aria-hidden="true">{member().initials}</span>
+        )}</Show>
+        {props.name ?? person()?.name}
+        <Show when={props.device}>{device => <small class="sb-cast-frame__device">{device()}</small>}</Show>
+      </h2>
       {props.children}
     </section>
   );
+}
+
+export function Pane(props: FrameProps) {
+  return <CastFrame {...props} class="sb-stage-pane" />;
 }

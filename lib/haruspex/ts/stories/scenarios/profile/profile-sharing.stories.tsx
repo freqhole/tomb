@@ -1,8 +1,8 @@
 import { AccentSwatchRow, AvatarPicker, ProfileEditor, ProfileView, type AvatarPickerProps, type ProfileEditorProps } from "@freqhole/haruspex/solid/ui";
 import { storyTranslator } from "../../_support/pseudo";
-import { storyPeople } from "@freqhole/haruspex/testing";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
+import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
 import {
   audiencePreviews, avatarImageUrl, NancyAvatar, profileDrafts, swatchOptions,
@@ -22,7 +22,7 @@ const meta = {
   args: { "nancy.onFieldChange": fn(), "nancy.onSave": fn(), "nancy.onAvatarPick": fn(), "nancy.onAvatarSave": fn(), "nancy.onAvatarClear": fn() },
   render: args => (
     <Stage ariaLabel="editing and viewing nancy's profile">
-      <Pane name={`${storyPeople.nancy.name} · editing`}>
+      <Pane cast="nancy" name={`${people.nancy.name} · editing`}>
         <ProfileEditor
           draft={profileDrafts.filled}
           accentPicker={
@@ -33,7 +33,7 @@ const meta = {
           }
           avatarPicker={
             <AvatarPicker
-              name={storyPeople.nancy.name} initials={storyPeople.nancy.initials} tone={storyPeople.nancy.tone}
+              name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
               state="preview" value={avatarImageUrl} maxBytes={256 * 1024}
               onPick={args["nancy.onAvatarPick"]} onSave={args["nancy.onAvatarSave"]} onClear={args["nancy.onAvatarClear"]}
             />
@@ -42,11 +42,14 @@ const meta = {
           onSave={args["nancy.onSave"]}
         />
       </Pane>
-      <Pane name={`${storyPeople.sluggo.name} · friend`}>
+      <Pane cast="sluggo" name={`${people.sluggo.name} · friend`}>
         <ProfileView profile={audiencePreviews.friend.profile} avatar={<NancyAvatar />} />
       </Pane>
-      <Pane name={`${storyPeople.fritzi.name} · stranger`}>
+      <Pane cast="fritzi" name={`${people.fritzi.name} · stranger`}>
         <ProfileView profile={audiencePreviews.stranger.profile} />
+      </Pane>
+      <Pane cast="irma" name={`${people.irma.name} · requester`}>
+        <ProfileView profile={audiencePreviews.requester.profile} />
       </Pane>
     </Stage>
   ),
@@ -62,6 +65,7 @@ export const EditAndView: Story = {
     const views = canvas.getAllByRole("region", { name: t("profile-view-title") });
     await expect(within(views[0]).getByText(profileDrafts.filled.bio)).toBeVisible();
     await expect(within(views[1]).getByText(t("profile-view-empty"))).toBeVisible();
+    await expect(within(views[2]).getByText(profileDrafts.filled.name)).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: t("profile-save") }));
     await expect(args["nancy.onSave"]).toHaveBeenCalledTimes(1);
     await expect(canvas.queryByText(t("profile-saved"))).not.toBeInTheDocument();

@@ -23,6 +23,8 @@ import type { EffectiveSocialPolicy } from "../core/contracts.js";
 import type { RecordId, UnixMillis } from "../core/primitives.js";
 import { authorize } from "../access/rules.js";
 import type { Caller, Verb } from "../access/scope.js";
+import type { SenderProfile } from "../request/wire.js";
+import type { SocialOriginVerifier } from "../request/origin.js";
 
 /**
  * performs send effects outside any transaction. one report per effect, in order; a send that
@@ -30,6 +32,30 @@ import type { Caller, Verb } from "../access/scope.js";
  */
 export interface EffectExecutor {
   execute(effects: readonly Effect[]): Promise<readonly EffectReport[]>;
+}
+
+export interface SocialServiceOptions {
+  readonly store: SocialStore;
+  readonly caller: Caller;
+  readonly policyBounds?: PolicyBounds;
+  readonly registry?: ExtRegistry;
+  /** defaults to checking the origin's signed statement. */
+  readonly originVerifier?: SocialOriginVerifier;
+  /** runs send effects; without it a decision that carries effects is refused. */
+  readonly effects?: EffectExecutor;
+  /** the local card used in replies the engine sends on its own (auto-accept and auto-reject). */
+  readonly localProfile?: SenderProfile;
+}
+
+export function failure(field: string, reason: string): Result<never, SocialError> {
+  return { ok: false, error: { code: "invalid_record", field, reason } };
+}
+
+export function hasScopeKinds(scope: SocialScope, required: readonly string[]): boolean {
+  const kinds = new Set(scope.recordKinds.map((kind) =>
+    typeof kind === "string" ? kind : kind.unknown
+  ));
+  return required.every((kind) => kinds.has(kind));
 }
 
 export function storeFailure(error: unknown): SocialError {

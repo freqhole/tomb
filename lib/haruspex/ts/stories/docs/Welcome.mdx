@@ -3,6 +3,12 @@ import { castNames, castRoles, people, shortCastKey } from "../_data/cast";
 
 <Meta title="Welcome" />
 
+export const ScenarioLink = ({ id, children }) => (
+  <a href={`./?path=/story/${id}`} target="_top">
+    {children}
+  </a>
+);
+
 # welcome
 
 this storybook has two purposes.
@@ -10,15 +16,30 @@ this storybook has two purposes.
 - **component catalog** (under Components): presentational components in isolation. every state is shown through typed fixtures and args. component stories never import testing helpers or the engine.
 - **scenarios** (under Scenarios): multi-pane stages composed from catalog components plus fixtures from `@freqhole/haruspex/testing`. this is the only place with play functions.
 
-## where things live
+## key scenarios
 
-- components: `src/solid/ui/<area>/`
-- view-model types: `src/panel/view-models/`
-- fixtures: `src/testing/view-model-fixtures.ts`
-- component stories: `stories/components/<area>/`
-- scenario stories: `stories/scenarios/<area>/`
-- stage helpers: `stories/_stage/`
-- docs pages: `stories/docs/`
+- <ScenarioLink id="scenarios-panel-social-panel--three-tabs">social panel</ScenarioLink> — see the
+  whole product in one view: friends, requests, and profiles.
+- <ScenarioLink id="scenarios-network-relay-replay--offline-request-via-relay">
+    relay replay
+  </ScenarioLink>
+  — step through a signed friend request reaching a peer that was offline, through a relay.
+- <ScenarioLink id="scenarios-devices-link-and-sync--link-then-edit">link and sync</ScenarioLink> —
+  see one person link two devices and sync a profile edit.
+- <ScenarioLink id="scenarios-devices-offline-first-link-later--start-fresh-then-move">
+    offline first, link later
+  </ScenarioLink>
+  — start on a phone while the laptop is offline, then link the identities when it comes back.
+- <ScenarioLink id="scenarios-federation-join-across-instances--knock-approve-and-use">
+    join across instances
+  </ScenarioLink>
+  — preview a group accepting a member and a second instance accepting their credential.
+- <ScenarioLink id="scenarios-inbox-cross-app-inbox--static">cross-app inbox</ScenarioLink> — see
+  items from different apps together, including a generic card for an unfamiliar app.
+- <ScenarioLink id="scenarios-profile-profile-sharing--edit-and-view">profile sharing</ScenarioLink>
+  — compare what a friend, a stranger, and a requester each see.
+
+the sidebar has the other everyday scenarios: add friend, requests, chat, settings, and first run.
 
 # cast
 
@@ -55,4 +76,4 @@ the same fictional people appear in every story. data lives in `stories/_data/ca
 
 ## worlds
 
-storage switches for the scenario worlds arrive with the stage; for now every scenario uses fixed fixtures.
+storage switches for the scenario worlds are deferred. most scenarios use fixed fixtures; the network replay runs the real engine in a fresh in-memory world.

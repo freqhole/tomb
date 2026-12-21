@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { GossipDigestPendingKnock } from "../protocol/messages.js";
 import { mergeRelayedKnock } from "./relay.js";
-import { createIdbKnockStore } from "./store.js";
+import { createIdbKnockStore } from "./idb.js";
 
 interface FixtureCase {
   name: string;

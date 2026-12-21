@@ -26,7 +26,7 @@ const meta = {
     };
     return (
       <Stage ariaLabel={t("access-request-and-approval")}>
-        <Pane name={people.oona.name}>
+        <Pane cast="oona">
           <AccessRequest resource={args.resource} name={args.name} status={current()} onSubmit={(requester, text) => {
             args.onSubmit(requester, text);
             setName(requester);
@@ -34,7 +34,7 @@ const meta = {
             setStatus("pending");
           }} />
         </Pane>
-        <Pane name={t("access-admin-pane", { name: people.irma.name })}>
+        <Pane cast="irma" name={t("access-admin-pane", { name: people.irma.name })}>
           <PanelPopover ariaLabel={t("access-admin-inbox")} tabs={[{ id: "requests", label: t("inbox-tab-requests") }]} selected="requests" onSelect={args.onSelect}>
             <Show when={current() !== "draft" && current() !== "failed"} fallback={<p>{t("access-no-request")}</p>}>
               <AccessApproval

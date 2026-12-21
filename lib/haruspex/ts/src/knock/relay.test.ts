@@ -5,7 +5,7 @@ import {
   type GossipDigestPendingKnock,
 } from "../protocol/messages.js";
 import { isKnockRelayEligible, mergeRelayedKnock, type KnockRelayFacts } from "./relay.js";
-import { createIdbKnockStore } from "./store.js";
+import { createIdbKnockStore } from "./idb.js";
 
 const id = "550e8400-e29b-41d4-a716-446655440000";
 const entry: GossipDigestPendingKnock = {

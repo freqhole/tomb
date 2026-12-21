@@ -48,13 +48,13 @@ const meta = {
   },
   render: args => (
     <Stage ariaLabel="friend request examples">
-      <Pane name="nancy">
+      <Pane cast="nancy">
         <AddFriendSheet {...sheetProps(args, "nancy")} ariaLabel="add a friend for nancy" navigationAriaLabel="ways to add a friend for nancy" />
       </Pane>
-      <Pane name="sluggo">
+      <Pane cast="sluggo">
         <AddFriendSheet {...sheetProps(args, "sluggo")} ariaLabel="add a friend for sluggo" navigationAriaLabel="ways to add a friend for sluggo" />
       </Pane>
-      <Pane name="fritzi">
+      <Pane cast="fritzi">
         <AddFriendSheet {...sheetProps(args, "fritzi")} ariaLabel="add a friend for fritzi" navigationAriaLabel="ways to add a friend for fritzi" />
       </Pane>
     </Stage>

@@ -28,7 +28,7 @@ const meta = {
       t("instances-scenario-accepted", { name: requester().name, role: t(`groups-role-${rule.role}`), resource: rule.resource });
     return (
       <Stage ariaLabel={t("instances-scenario")}>
-        <Pane name={people.nancy.name}>
+        <Pane cast="nancy">
           <Show when={knock() === "approved"} fallback={
             <GroupDirectory model={{ ...directory, membership: false, entries: undefined }} onLeave={args.onLeave}
               joinRequest={<AccessRequest resource={club.name} name={people.nancy.name} scope="group" status={knock()}

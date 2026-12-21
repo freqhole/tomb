@@ -63,13 +63,13 @@ const meta = {
   args: scenarioArgs,
   render: args => (
     <Stage ariaLabel="settings and destroying an identity">
-      <Pane name={`${people.nancy.name} · settings`}>
+      <Pane cast="nancy" name={`${people.nancy.name} · settings`}>
         <Settings args={args} name="nancy" online confirmOpen={false} typed="" />
       </Pane>
-      <Pane name={`${people.rollo.name} · typing the confirmation`}>
+      <Pane cast="rollo" name={`${people.rollo.name} · typing the confirmation`}>
         <Settings args={args} name="rollo" online={false} confirmOpen typed="destr" />
       </Pane>
-      <Pane name={`${people.phil.name} · ready to destroy`}>
+      <Pane cast="phil" name={`${people.phil.name} · ready to destroy`}>
         <Settings args={args} name="phil" online confirmOpen typed={confirmationWord} />
       </Pane>
     </Stage>

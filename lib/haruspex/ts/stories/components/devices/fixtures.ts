@@ -2,7 +2,6 @@ import type { DeviceApprovalView, DeviceLinkView, DeviceListView, IdentityMoveVi
 import { people } from "../../_data/cast";
 
 export const laptopPane = `${people.nancy.name} (laptop)`;
-export const phonePane = `${people.nancy.name} (phone)`;
 export const linkChallenge = { code: "731482", expires: "in 5 minutes" };
 
 // this QR encodes only HX-DEMO:731482, not a key, address or live request.

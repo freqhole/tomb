@@ -176,10 +176,10 @@ const meta = {
     const conversation = createFakeConversation();
     return (
       <Stage ariaLabel="two views of a conversation">
-        <Pane name={people.nancy.name}>
+        <Pane cast="nancy">
           <ChatPane viewer="nancy" conversation={conversation} args={args} />
         </Pane>
-        <Pane name={people.sluggo.name}>
+        <Pane cast="sluggo">
           <ChatPane viewer="sluggo" conversation={conversation} args={args} />
         </Pane>
       </Stage>

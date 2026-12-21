@@ -24,8 +24,8 @@ export type {
 export { KnockConflictError, KnockMergeConflictError } from "./types.js";
 export { groupGrantRequiresStrong } from "./authorization.js";
 
-export type { KnockStoreOptions } from "./store.js";
-export { createIdbKnockStore } from "./store.js";
+export type { KnockStoreOptions } from "./idb.js";
+export { createIdbKnockStore } from "./idb.js";
 
 export type { CheckKnockStatusOptions } from "./requester.js";
 export { checkKnockStatus, requesterStatus, requesterStatusReply, sendKnock } from "./requester.js";

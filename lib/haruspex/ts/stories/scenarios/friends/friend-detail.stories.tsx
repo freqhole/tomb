@@ -62,13 +62,13 @@ const meta = {
   args: scenarioArgs,
   render: args => (
     <Stage ariaLabel="friend detail examples">
-      <Pane name={`${people.nancy.name} · fritzi's details`}>
+      <Pane cast="nancy" name={`${people.nancy.name} · fritzi's details`}>
         <Detail args={args} prefix="nancy.fritzi" friend="fritzi" alias="aunt fritzi" tags={["neighbors", "record club"]} removeStep="idle" />
       </Pane>
-      <Pane name={`${people.nancy.name} · editing irma's alias`}>
+      <Pane cast="nancy" name={`${people.nancy.name} · editing irma's alias`}>
         <Detail args={args} prefix="nancy.irma" friend="irma" aliasEditing aliasDraft="irma from record club" />
       </Pane>
-      <Pane name={`${people.sluggo.name} · removing butch`}>
+      <Pane cast="sluggo" name={`${people.sluggo.name} · removing butch`}>
         <Detail args={args} prefix="sluggo.butch" friend="butch" removeStep="confirming" />
       </Pane>
     </Stage>

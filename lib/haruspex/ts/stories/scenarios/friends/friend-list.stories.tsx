@@ -29,13 +29,13 @@ const meta = {
   },
   render: args => (
     <Stage ariaLabel="friend list examples">
-      <Pane name="nancy">
+      <Pane cast="nancy">
         <FriendList model={args.nancy} onAction={args["nancy.friends.onAction"]} ariaLabel="nancy's friends" />
       </Pane>
-      <Pane name="sluggo">
+      <Pane cast="sluggo">
         <FriendList model={args.sluggo} onAction={args["sluggo.friends.onAction"]} ariaLabel="sluggo's friends" />
       </Pane>
-      <Pane name="fritzi">
+      <Pane cast="fritzi">
         <FriendList model={args.fritzi} onAction={args["fritzi.friends.onAction"]} ariaLabel="fritzi's friends" />
       </Pane>
     </Stage>

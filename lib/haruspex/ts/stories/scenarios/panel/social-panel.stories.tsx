@@ -76,7 +76,7 @@ const meta = {
     const row = (name: FriendName) => <FriendRow {...friendRowArgs(name)} onSelect={args["nancy.onSelectFriend"]} />;
     return (
       <Stage ariaLabel="the social panel for three people">
-        <Pane name={`${people.nancy.name} · friends`}>
+        <Pane cast="nancy" name={`${people.nancy.name} · friends`}>
           <Panel
             args={args} name="nancy" requestCount={2} tab="friends"
             primaryAction={<button type="button" class="hx-button hx-button--primary" style={{ width: "100%" }} onClick={() => args["nancy.onAddFriend"]()}>add friend</button>}
@@ -88,7 +88,7 @@ const meta = {
             )}</For>
           </Panel>
         </Pane>
-        <Pane name={`${people.sluggo.name} · requests`}>
+        <Pane cast="sluggo" name={`${people.sluggo.name} · requests`}>
           <Panel args={args} name="sluggo" requestCount={2} tab="requests">
             <RequestBox
               selected="inbox" inbox={sluggoInbox} outboxGroups={[]} inboxCount={sluggoInbox.length} showResolved={false}
@@ -96,7 +96,7 @@ const meta = {
             />
           </Panel>
         </Pane>
-        <Pane name={`${people.fritzi.name} · profile`}>
+        <Pane cast="fritzi" name={`${people.fritzi.name} · profile`}>
           <Panel args={args} name="fritzi" requestCount={0} tab="profile">
             <ProfileView
               profile={{ name: people.fritzi.name, bio: "keeps the neighborhood tape library.", accent: people.fritzi.tone }}

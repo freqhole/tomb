@@ -2,7 +2,7 @@ import { DeviceApproval, DeviceLink, type DeviceApprovalView, type DeviceLinkVie
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
-import { approval, laptopPane, linkCode, phonePane } from "./fixtures";
+import { approval, linkCode } from "./fixtures";
 
 const meta = {
   title: "Components/Devices/Link and inbox approval",
@@ -12,8 +12,8 @@ const meta = {
   args: { model: linkCode, approval, onRetry: fn(), onAction: fn() },
   render: args => (
     <Stage ariaLabel="device link states">
-      <Pane name={phonePane}><DeviceLink model={args.model} onRetry={args.onRetry} /></Pane>
-      <Pane name={laptopPane}><DeviceApproval model={args.approval} onAction={args.onAction} /></Pane>
+      <Pane cast="nancy" device="phone"><DeviceLink model={args.model} onRetry={args.onRetry} /></Pane>
+      <Pane cast="nancy" device="laptop"><DeviceApproval model={args.approval} onAction={args.onAction} /></Pane>
     </Stage>
   ),
 } satisfies Meta<{ model: DeviceLinkView; approval: DeviceApprovalView } &

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
-import { createIdbKnockStore } from "./store.js";
+import { createIdbKnockStore } from "./idb.js";
 import { KnockConflictError } from "./types.js";
 import {
   committed,
@@ -9,7 +9,7 @@ import {
   mergeRecord,
   openDatabase,
   setupKnockStoreTestEnvironment,
-} from "./store.test-helpers.js";
+} from "./idb.test-helpers.js";
 
 setupKnockStoreTestEnvironment();
 

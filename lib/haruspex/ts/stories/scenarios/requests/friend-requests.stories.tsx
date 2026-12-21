@@ -33,13 +33,13 @@ const meta = {
   },
   render: args => (
     <Stage ariaLabel="friend request examples">
-      <Pane name="nancy">
+      <Pane cast="nancy">
         <RequestList model={args.nancy} onAction={args["nancy.requests.onAction"]} ariaLabel="nancy's incoming requests" />
       </Pane>
-      <Pane name="sluggo">
+      <Pane cast="sluggo">
         <RequestList model={args.sluggo} onAction={args["sluggo.requests.onAction"]} ariaLabel="sluggo's outgoing requests" />
       </Pane>
-      <Pane name="nancy after acceptance">
+      <Pane cast="nancy" name="nancy after acceptance">
         <RequestList model={args.accepted} onAction={args["nancy.accepted.requests.onAction"]} ariaLabel="nancy's completed requests" />
         <FriendList model={args.acceptedFriends} onAction={args["nancy.accepted.friends.onAction"]} ariaLabel="nancy's updated friends" />
       </Pane>

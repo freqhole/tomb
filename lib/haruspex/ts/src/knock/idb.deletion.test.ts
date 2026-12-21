@@ -12,7 +12,7 @@ import {
   OTHER_NODE_ID,
   rawRow,
   setupKnockStoreTestEnvironment,
-} from "./store.test-helpers.js";
+} from "./idb.test-helpers.js";
 
 setupKnockStoreTestEnvironment();
 

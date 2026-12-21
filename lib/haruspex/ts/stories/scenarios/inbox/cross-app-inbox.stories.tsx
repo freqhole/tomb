@@ -23,13 +23,13 @@ const meta = {
   },
   render: args => (
     <Stage ariaLabel="inbox and cross-app card examples">
-      <Pane name="nancy · mixed inbox">
+      <Pane cast="nancy" name="nancy · mixed inbox">
         <HxInboxPanel input={mixedInbox} initialTab="shares" onAction={args["nancy.inbox.onAction"]} />
       </Pane>
-      <Pane name="sluggo · music share">
+      <Pane cast="sluggo" name="sluggo · music share">
         <InboxAppCard {...musicShare} onAction={args["sluggo.music.onAction"]} />
       </Pane>
-      <Pane name="aunt fritzi · unknown app kind">
+      <Pane cast="fritzi" name="aunt fritzi · unknown app kind">
         <InboxAppCard {...opaqueItem} onAction={args["fritzi.opaque.onAction"]} />
       </Pane>
     </Stage>

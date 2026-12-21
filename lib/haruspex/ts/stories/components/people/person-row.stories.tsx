@@ -13,7 +13,8 @@ const meta = {
       <PersonRow {...args} />
     </main>
   ),
-  parameters: { haruspex: { flow: "F2", needs: ["peer.profileDisclosure"] }, docs: { description: { story: "a person's disclosed identity." } } },
+  parameters: { castFrame: "person", haruspex: { flow: "F2", needs: ["peer.profileDisclosure"] }, docs: { description: { story: "a person's disclosed identity." } } },
 } satisfies Meta<typeof PersonRow>;
 export default meta;
 export const Default: StoryObj<typeof meta> = {};
+export const Butch: StoryObj<typeof meta> = { args: { person: people.butch } };

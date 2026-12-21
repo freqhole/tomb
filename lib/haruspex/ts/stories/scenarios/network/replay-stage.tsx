@@ -23,13 +23,13 @@ function caption(t: ReturnType<typeof useT>, step: Step) {
   return t("network-step-settle");
 }
 
-function PeerPane(props: { name: keyof typeof people; peer: ReplayWorld["peers"][keyof typeof people] }) {
+function PeerPane(props: { name: keyof typeof people; peer: ReplayWorld["peers"][keyof typeof people]; relay: boolean }) {
   const t = useT();
   const [revision, refresh] = createSignal(0);
   const [snapshot] = createResource(revision, () => props.peer.snapshot());
   onCleanup(props.peer.subscribe(() => refresh(value => value + 1)));
   return (
-    <Pane name={people[props.name].name}>
+    <Pane cast={props.relay ? undefined : props.name} name={people[props.name].name}>
       <Show when={snapshot.error} fallback={
         <Show when={snapshot.latest} fallback={<p>{t("network-pane-loading")}</p>}>{view => (
           <><RequestList model={view().requests} /><FriendList model={view().friends} /></>
@@ -41,6 +41,7 @@ function PeerPane(props: { name: keyof typeof people; peer: ReplayWorld["peers"]
 
 export function ReplayStage(props: { scenario: DeclaredScenario; controls: Controls }) {
   const t = useT();
+  const relays = createMemo(() => new Set(Object.values(props.scenario.peers ?? {}).flatMap(setup => setup?.relays ?? [])));
   const newWorld = (scenario: DeclaredScenario) => buildWorld(scenario.cast, previousPeers(scenario), scenario.peers);
   const [world, setWorld] = createSignal(newWorld(props.scenario));
   const [revision, refresh] = createSignal(0);
@@ -108,7 +109,9 @@ export function ReplayStage(props: { scenario: DeclaredScenario; controls: Contr
         }} />
     }>
       <Show keyed when={world()}>{current => (
-        <For each={props.scenario.cast}>{name => <PeerPane name={name} peer={current.peers[name]} />}</For>
+        <For each={props.scenario.cast}>{name => (
+          <PeerPane name={name} peer={current.peers[name]} relay={relays().has(name) || Boolean(props.scenario.peers?.[name]?.alters)} />
+        )}</For>
       )}</Show>
     </Stage>
   );
