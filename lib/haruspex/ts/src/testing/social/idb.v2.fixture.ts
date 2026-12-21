@@ -171,7 +171,8 @@ export function createIndexedDbSocialStore(
 
   async function open(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(databaseName, 2);
+      // the frozen runtime opens the current database version (3); its own was 2.
+      const req = indexedDB.open(databaseName, 3);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains("social_snapshot")) {

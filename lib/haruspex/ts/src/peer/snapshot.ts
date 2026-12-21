@@ -2,7 +2,9 @@ import type { PeerKey } from "../identity/index.js";
 import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
 import type { FriendView } from "../panel/view-models/friend-list.js";
 import type { IncomingFriendRequestView, OutgoingFriendRequestView } from "../panel/view-models/friend-requests.js";
+import type { FriendEdgeRecord } from "../record/friend-edge.js";
 import type { SocialSnapshot } from "../social/contracts.js";
+import type { PresenceAudience } from "../social/presence-policy.js";
 import { outboundIntroduction } from "../social/wire-messages.js";
 import type { PeerSnapshot } from "./api.js";
 import type { CoreContextOptions } from "./core/context.js";
@@ -15,7 +17,7 @@ const TONES: readonly PersonView["tone"][] = [
   "pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose",
 ];
 
-function personView(key: PeerKey, name: string | undefined): PersonView {
+function personView(key: PeerKey, name: string | undefined, description = ""): PersonView {
   let hash = 0x811c9dc5;
   for (const char of key) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
   const label = name?.trim() || `${key.slice(0, 16)}...${key.slice(-4)}`;
@@ -24,8 +26,14 @@ function personView(key: PeerKey, name: string | undefined): PersonView {
     name: label,
     initials: label.split(/\s+/).slice(0, 2).map((word) => [...word][0] ?? "").join("").toUpperCase(),
     tone: TONES[(hash >>> 0) % TONES.length],
-    description: "",
+    description,
   };
+}
+
+function friendPresence(online: boolean, lastSeenAt: number | null): FriendView["presence"] {
+  if (online) return "online";
+  // a friend we never heard from may simply not share presence with us.
+  return lastSeenAt === null ? "unknown" : "offline";
 }
 
 function incomingStatus(status: string): "pending" | "accepted" | "declined" | undefined {
@@ -41,9 +49,16 @@ function outgoingStatus(status: string): OutgoingFriendRequestView["status"] | u
   return status === "expired" ? status : incomingStatus(status);
 }
 
+export interface SnapshotInputs extends Pick<CoreContextOptions, "identity"> {
+  readonly directory?: PeerDirectory;
+  /** the friends heard from recently; in memory only. */
+  readonly online: ReadonlySet<PeerKey>;
+  readonly audience: PresenceAudience;
+}
+
 export function projectSnapshot(
   snapshot: SocialSnapshot,
-  { identity, directory }: Pick<CoreContextOptions, "identity"> & { readonly directory?: PeerDirectory },
+  { identity, directory, online, audience }: SnapshotInputs,
   findings: PeerSnapshot["findings"],
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -56,22 +71,27 @@ export function projectSnapshot(
   }
   cards.set(identity.key, identity.card.displayName);
   const person = (key: PeerKey) => personView(key, directory?.nameOf(key)?.trim() || cards.get(key));
+  // a friend's own stored card is the best source for who they are; the alias is shown by the ui.
+  const friendPerson = (edge: FriendEdgeRecord & { peer_key: PeerKey }) => edge.card === null
+    ? person(edge.peer_key)
+    : personView(edge.peer_key, edge.card.name, edge.card.bio ?? "");
 
-  const groups = new Map<string | null, FriendView[]>();
+  const friends: FriendView[] = [];
   const blocked: { person: PersonView; at: number }[] = [];
   for (const edge of snapshot.edges) {
     if (edge.deleted_at != null || edge.peer_key === null) continue;
+    const key = edge.peer_key;
     if (edge.status === "blocked") {
-      blocked.push({ person: person(edge.peer_key), at: edge.updated_at });
+      blocked.push({ person: person(key), at: edge.updated_at });
     } else if (edge.status === "accepted" || edge.status === "allowed") {
-      const friends = groups.get(edge.group_name) ?? [];
       friends.push({
-        person: person(edge.peer_key),
-        presence: "unknown",
+        person: friendPerson({ ...edge, peer_key: key }),
+        presence: friendPresence(online.has(key), edge.last_seen_at),
+        ...(edge.last_seen_at === null ? {} : { lastSeenAt: edge.last_seen_at }),
         alias: edge.alias ?? undefined,
+        tags: edge.tags,
         addedAt: edge.created_at,
       });
-      groups.set(edge.group_name, friends);
     }
   }
 
@@ -125,13 +145,15 @@ export function projectSnapshot(
 
   return {
     self: person(identity.key),
-    friends: { groups: [...groups].map(([group, friends]) => ({
-      id: group === null ? "ungrouped" : `group:${group}`,
-      heading: group ?? "friends",
+    // sectioning by a chosen tag is a view choice; the peer hands over one list.
+    friends: { groups: [{
+      id: "ungrouped",
+      heading: "friends",
       friends: friends.sort((a, b) => a.person.name.localeCompare(b.person.name)),
-    })) },
+    }] },
     requests: { incoming, outgoing, pendingCount: incoming.filter((request) => request.status === "pending").length },
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),
+    presence: { audience },
     attempts: Object.fromEntries([...attempts].map(([id, attempt]) => [id, attempt.view])),
     findings: unmapped,
   };

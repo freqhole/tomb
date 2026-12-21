@@ -5,6 +5,7 @@ use crate::record::{Envelope, Ext, ExtRegistry, PresentationV1, RecordLimits};
 
 use super::decide_support::{claim_ref, claimed, claimless, derived_id, next_rev, send_effect};
 use super::edge::{live_edge, upsert_edge};
+use super::friend_labels::{normalize_contact_card, ContactCardInput};
 use super::local::{self, SendFriendRequestEvent};
 use super::wire_bodies::{friend_outcome_body, SenderProfile};
 use super::{
@@ -115,7 +116,7 @@ impl SocialServiceImpl {
         self
     }
 
-    fn require_write(
+    pub(super) fn require_write(
         &self,
         caller: &Caller,
         snapshot: &SocialSnapshot,
@@ -372,6 +373,16 @@ impl SocialService for SocialServiceImpl {
                 },
                 now,
                 Some(derived_id(&claim, "friend_edge")),
+                // a relayed or gossiped request is not proof of who sent the card.
+                (event.source == RequestSource::Direct)
+                    .then(|| {
+                        normalize_contact_card(&ContactCardInput {
+                            name: event.introduction.name.clone(),
+                            bio: event.introduction.bio.clone(),
+                            accent: event.introduction.accent,
+                        })
+                    })
+                    .flatten(),
             )?);
         }
         // only a direct request has a direct way back; relayed outcomes travel through the relay.
@@ -467,6 +478,13 @@ impl SocialService for SocialServiceImpl {
                 FriendDirection::Outbound,
                 now,
                 Some(derived_id(&claim, "friend_edge")),
+                event.profile.as_ref().and_then(|profile| {
+                    normalize_contact_card(&ContactCardInput {
+                        name: profile.name.clone(),
+                        bio: profile.bio.clone(),
+                        accent: profile.accent,
+                    })
+                }),
             )?);
         }
         Ok(claimed(

@@ -14,6 +14,8 @@ use super::{
 };
 use crate::identity::PeerKey;
 
+mod friend;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendRefusal {
     SelfRequest,

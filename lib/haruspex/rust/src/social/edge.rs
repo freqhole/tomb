@@ -4,7 +4,9 @@ use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
 use crate::identity::PeerKey;
 
 use super::decide_support::{invalid, next_rev};
-use super::{DeltaOperation, SocialError, SocialRecord, SocialSnapshot, UnixMillis};
+use super::{
+    ContactProfile, DeltaOperation, SocialError, SocialRecord, SocialSnapshot, UnixMillis,
+};
 
 /// an edge that has not been removed.
 pub(super) fn live_edge<'a>(
@@ -18,7 +20,9 @@ pub(super) fn live_edge<'a>(
 }
 
 /// creates or updates the single edge for a peer; an existing record keeps its id, alias and
-/// group, a new one needs `new_id`. no operation when the live edge already says what is wanted.
+/// tags, a new one needs `new_id`. no operation when the live edge already says what is wanted.
+/// `card` is stored on a new or revived edge only when the caller got it from the authenticated
+/// friend; an existing card stays when none is given.
 pub(super) fn upsert_edge(
     snapshot: &SocialSnapshot,
     peer: &PeerKey,
@@ -26,6 +30,7 @@ pub(super) fn upsert_edge(
     direction: FriendDirection,
     now: UnixMillis,
     new_id: Option<String>,
+    card: Option<ContactProfile>,
 ) -> Result<Vec<DeltaOperation>, SocialError> {
     let live = live_edge(snapshot, peer);
     // an allowed friend is already trusted more than an accepted one; never downgrade it.
@@ -45,7 +50,10 @@ pub(super) fn upsert_edge(
         None => {
             let id =
                 new_id.ok_or_else(|| invalid("decision_ids.values", "missing friend edge id"))?;
-            FriendEdge::new(id, Some(peer.clone()), None, status, direction, now.get())
+            let mut edge =
+                FriendEdge::new(id, Some(peer.clone()), None, status, direction, now.get());
+            edge.card = card;
+            edge
         }
         Some(existing) => {
             let mut edge = existing.clone();
@@ -54,6 +62,7 @@ pub(super) fn upsert_edge(
             edge.deleted_at = None;
             edge.status = status;
             edge.direction = direction;
+            edge.card = card.or(edge.card);
             edge
         }
     };

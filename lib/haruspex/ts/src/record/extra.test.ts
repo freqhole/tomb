@@ -59,7 +59,7 @@ describe("bounded record extensions", () => {
   it("includes the required fixture base and cases", () => {
     expect(Object.keys(fixture.base)).toEqual(expect.arrayContaining([
       "id", "rev", "updated_at", "deleted_at", "v", "node_id", "status",
-      "direction", "alias", "group_name", "created_at", "ext",
+      "direction", "alias", "note", "created_at", "ext",
     ]));
     expect(fixture.cases.map(vector => vector.name)).toEqual(expect.arrayContaining([
       "extra-bytes-kept", "extra-bytes-dropped", "extra-depth-kept", "extra-depth-dropped",

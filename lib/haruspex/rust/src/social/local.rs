@@ -132,6 +132,7 @@ pub(super) fn block_peer(
         FriendDirection::Inbound,
         now,
         new_id,
+        None,
     )?;
     operations.extend(settle_requests(snapshot, peer, now)?);
     Ok(claimless(operations))

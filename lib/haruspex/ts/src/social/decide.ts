@@ -23,9 +23,11 @@ import {
   sendEffect,
 } from "./decide-shared.js";
 import { liveEdge, upsertEdge } from "./edge.js";
+import { normalizeContactCard } from "./friend-labels.js";
 import type { UnixMillis } from "./primitives.js";
 import { RecordIdSchema, UnixMillisSchema } from "./primitives.js";
-import { pendingRequestFromWire } from "./model.js";
+import { pendingRequestFromWire, type PendingRequest } from "./model.js";
+import type { ContactProfile } from "./contact-profile.js";
 import { friendOutcomeBody, type SenderProfile } from "./wire-messages.js";
 
 export {
@@ -202,6 +204,8 @@ export function decideIncomingFriendRequest(
       outbound === undefined ? "inbound" : "outbound",
       now,
       derivedId(claimRef, "friend_edge"),
+      // a relayed or gossiped request is not proof of who sent the card.
+      event.source === "direct" ? normalizeContactCard(event.introduction) : null,
     );
     if (!edge.ok) return edge;
     operations.push(...edge.value);
@@ -289,6 +293,7 @@ export function decideFriendRequestOutcome(
       "outbound",
       now,
       derivedId(claimRef, "friend_edge"),
+      normalizeContactCard(event.profile),
     );
     if (!edge.ok) return edge;
     operations.push(...edge.value);
@@ -370,6 +375,7 @@ export function decideResolveRequest(
       outbound === undefined ? "inbound" : "outbound",
       now,
       derivedId(claimRef, "friend_edge"),
+      pendingCard(pending),
     );
     if (!edge.ok) return edge;
     operations.push(...edge.value);
@@ -378,6 +384,15 @@ export function decideResolveRequest(
     ok: true,
     value: claimedDecision(claimRef, now, event.outcome, policy, operations),
   };
+}
+
+/** the card a direct request carried; a relayed one is not proof of who sent it. */
+function pendingCard(pending: PendingRequest): ContactProfile | null {
+  const card = pending.from.card;
+  if (pending.relayed_by != null || card?.display_name === undefined) return null;
+  const presentation = card.ext?.presentation as { accent?: unknown } | undefined;
+  const accent = typeof presentation?.accent === "number" ? presentation.accent : null;
+  return normalizeContactCard({ name: card.display_name, bio: card.bio ?? null, accent });
 }
 
 /** tombstones every live request record past its deadline; records already removed are left alone. */

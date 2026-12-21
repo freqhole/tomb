@@ -17,7 +17,7 @@ export function projectFriends(
     return [{
       id: edge.id,
       title: edge.alias || profile?.name || edge.peer_key,
-      subtitle: edge.group_name || profile?.bio || undefined,
+      subtitle: profile?.bio || undefined,
       kind: "friend",
       safe: false,
     }];

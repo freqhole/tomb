@@ -243,7 +243,9 @@
       "status": "future-status",
       "direction": "outbound",
       "alias": "bestie",
-      "group_name": null,
+      "tags": [],
+      "card": null,
+      "last_seen_at": null,
       "created_at": 1690000000000,
       "ext": {
         "skein": {
@@ -287,7 +289,9 @@
       },
       "direction": "outbound",
       "alias": "bestie",
-      "group_name": null,
+      "tags": [],
+      "card": null,
+      "last_seen_at": null,
       "created_at": 1690000000000,
       "ext": {
         "skein": {

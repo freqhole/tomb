@@ -6,7 +6,7 @@ import { createPeerCore } from "./core/core.js";
 import type { CoreCommand } from "./core/outbound.js";
 import { projectSnapshot, type PeerDirectory } from "./snapshot.js";
 
-export type { Peer, PeerCapability, PeerResult, PeerSnapshot } from "./api.js";
+export type { Peer, PeerCapability, PeerResult, PeerSnapshot, PresenceAudience } from "./api.js";
 export { IMPLEMENTED_CAPABILITIES };
 export type PeerOptions = Omit<CoreContextOptions, "onChange"> & { readonly directory?: PeerDirectory };
 
@@ -44,7 +44,14 @@ export function createPeer(options: PeerOptions): Peer {
 
   return {
     key: core.key,
-    async snapshot() { return projectSnapshot(await core.read(), options, core.emergent()); },
+    async snapshot() {
+      return projectSnapshot(await core.read(), {
+        identity: options.identity,
+        directory: options.directory,
+        online: core.online(),
+        audience: core.presenceAudience(),
+      }, core.emergent());
+    },
     subscribe(listener) {
       const subscription = () => listener();
       listeners.add(subscription);
@@ -55,19 +62,24 @@ export function createPeer(options: PeerOptions): Peer {
       if (action === "ignore") return { ok: false, reason: "not_implemented", capability: "respondToRequest" };
       return run(() => ({ kind: "respondToRequest", requestId, action }));
     },
-    async manageFriend(personId, action) {
-      if (action === "alias" || action === "mute") {
-        return { ok: false, reason: "not_implemented", capability: "friendManagement" };
-      }
+    async manageFriend(personId, action, value) {
       return run(() => {
         const peer = parsePeerKey(personId);
-        return peer.ok ? { kind: action, peer: peer.peer_key } : undefined;
+        if (!peer.ok) return undefined;
+        switch (action) {
+          case "alias": return { kind: "setAlias", peer: peer.peer_key, alias: value ?? null };
+          case "tag": return { kind: "addTag", peer: peer.peer_key, tag: value ?? "" };
+          case "untag": return { kind: "removeTag", peer: peer.peer_key, tag: value ?? "" };
+          case "block":
+          case "remove": return { kind: action, peer: peer.peer_key };
+        }
       });
     },
     unblock: (personId) => run(() => {
       const peer = parsePeerKey(personId);
       return peer.ok ? { kind: "unblock", peer: peer.peer_key } : undefined;
     }),
+    setPresenceAudience: (audience) => run(() => ({ kind: "setPresenceAudience", audience })),
     capabilities: () => IMPLEMENTED_CAPABILITIES,
     idle: () => core.idle(),
     restart: () => core.restart(),

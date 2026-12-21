@@ -44,8 +44,8 @@ export const Offline: Story = {
 };
 export const FriendActions: Story = {
   name: "per-friend actions",
-  args: { model: { groups: [{ id: "offline", heading: "offline", friends: [{ ...rollo, alias: "rollo next door", muted: true }] }] } },
-  parameters: { docs: { description: { story: "the row shows an alias and muted status. open actions to see alias, mute, block and remove." } } },
+  args: { model: { groups: [{ id: "offline", heading: "offline", friends: [{ ...rollo, alias: "rollo next door" }] }] } },
+  parameters: { docs: { description: { story: "the row shows an alias. open actions to see alias, block and remove." } } },
 };
 export const Empty: Story = {
   name: "empty",

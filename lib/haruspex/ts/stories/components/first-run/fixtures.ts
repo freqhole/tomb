@@ -6,6 +6,8 @@ const copy = {
   "welcome.detail": "set up an identity so people can recognize you.",
   "choice.title": "set up your identity",
   "choice.detail": "create a new identity or restore one from a backup.",
+  "presence.title": "who can see you online",
+  "presence.detail": "friends can see when you are online by default. you can change this later.",
   "name.title": "name your identity",
   "name.detail": "pick a display name people will recognize.",
   "fresh.title": "your identity is ready",
@@ -38,6 +40,7 @@ const preview = { person: storyPeople.nancy, fingerprint: "4cd2:ff81:60b2:09ad" 
 export const firstRunFixtures = {
   welcome: { step: "welcome" },
   choice: { step: "choice" },
+  presence: { step: "presence", audience: "friends" },
   name: { step: "name", name: storyPeople.nancy.name, preview: { person: storyPeople.nancy } },
   fresh: { step: "fresh", preview },
   backup: { step: "backup" },

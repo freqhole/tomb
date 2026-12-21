@@ -11,6 +11,9 @@
 @import "./accounts/hub-account.css";
 @import "./chat/chat.css";
 @import "./chat/chat-extras.css";
+@import "./chat/reactions.css";
+@import "./chat/thread.css";
+@import "./people/member-avatar-stack.css";
 @import "./first-run/first-run.css";
 @import "./inbox/app-card.css";
 @import "./inbox/inbox-panel.css";
@@ -41,6 +44,7 @@
   --hx-danger: #ff667f;
   --hx-success: #00ff88;
   --hx-warning: #ffaa00;
+  --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.5);
   --hx-avatar-pink: #ff8fe0;
   --hx-avatar-violet: #cfb8ff;
   --hx-avatar-blue: #a7d6ff;
@@ -79,4 +83,5 @@
   --hx-danger: #ad1230;
   --hx-success: #006d37;
   --hx-warning: #805100;
+  --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.15);
 }

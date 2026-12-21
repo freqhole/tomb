@@ -1,6 +1,12 @@
 export { HxGroupPanel, type HxGroupPanelProps } from "./access/group-panel.jsx";
 export { HxKnockRequestFields, type HxKnockRequestFieldsProps } from "./access/knock-request-fields.jsx";
-export { ChatComposer, type ChatComposerKey, type ChatComposerProps, type ChatComposerState } from "./chat/composer.jsx";
+export {
+  ChatComposer,
+  type ChatComposerAttachment,
+  type ChatComposerKey,
+  type ChatComposerProps,
+  type ChatComposerState,
+} from "./chat/composer.jsx";
 export { ChatConversationHeader, type ChatConversationHeaderProps } from "./chat/conversation-header.jsx";
 export {
   ChatMessageList,
@@ -8,17 +14,39 @@ export {
   type ChatMessageDay,
   type ChatMessageListKey,
   type ChatMessageListProps,
+  type ChatMessagePointerEvent,
   type ChatMessageStatus,
 } from "./chat/message-list.jsx";
 export { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages, type GroupedChatMessage } from "./chat/group-messages.js";
 export {
   ChatReactionPicker,
+  DEFAULT_CUSTOM_REACTION_MAX_LENGTH,
   type ChatReactionPickerProps,
   type ChatReactionsKey,
   type ChatReactionsTranslate,
 } from "./chat/reaction-picker.jsx";
+export {
+  ChatReactionOverlay,
+  ChatReactionTrigger,
+  placeReactionOverlay,
+  type ChatReactionOverlayPlacement,
+  type ChatReactionOverlayProps,
+  type ChatReactionOverlayRect,
+  type ChatReactionTriggerProps,
+} from "./chat/reaction-overlay.jsx";
+export {
+  createMessageReaction,
+  DEFAULT_LONG_PRESS_MOVE_TOLERANCE_PX,
+  DEFAULT_LONG_PRESS_MS,
+  type MessageReactionController,
+  type MessageReactionHandlers,
+  type MessageReactionOptions,
+  type MessageReactionTarget,
+} from "./chat/message-reaction.js";
 export { ChatReactionRow, type ChatReactionRowProps } from "./chat/reaction-row.jsx";
-export type { ChatReaction, ChatReactionOption } from "./chat/types.js";
+export { ChatThread, type ChatThreadKey, type ChatThreadProps, type ChatThreadValues } from "./chat/thread.jsx";
+export { findUnreadDividerId, placeReadReceipts } from "./chat/thread-logic.js";
+export type { ChatReaction, ChatReactionOption, ChatReader } from "./chat/types.js";
 export {
   ChatScrollArea,
   DEFAULT_CHAT_BOTTOM_THRESHOLD_PX,
@@ -74,6 +102,13 @@ export {
 export { HxInboxPanel, type HxInboxPanelProps } from "./inbox/inbox-panel.jsx";
 export { InboxAppCard, type InboxAppCardAction, type InboxAppCardProps } from "./inbox/app-card.jsx";
 export { PersonRow, type PersonRowClasses, type PersonRowProps } from "./people/person-row.jsx";
+export {
+  MemberAvatarStack,
+  type MemberAvatarItem,
+  type MemberAvatarStackProps,
+  type MemberAvatarStackSize,
+  type MemberAvatarTone,
+} from "./people/member-avatar-stack.jsx";
 export { PresenceDot, type PresenceDotClasses, type PresenceDotProps } from "./people/presence-dot.jsx";
 export { ProfileCard, type ProfileCardClasses, type ProfileCardProps } from "./people/profile-card.jsx";
 export { StatusBadge, type StatusBadgeClasses, type StatusBadgeProps } from "./people/status-badge.jsx";

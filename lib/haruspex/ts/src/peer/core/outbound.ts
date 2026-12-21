@@ -3,8 +3,9 @@
 import type { PeerKey } from "../../identity/index.js";
 import { liveEdge } from "../../social/edge.js";
 import { recordIdLookupKey } from "../../social/decision.js";
-import type { SocialError } from "../../social/contracts.js";
-import { RequestIdSchema } from "../../social/primitives.js";
+import type { Decision, Result, SocialError, SocialScope } from "../../social/contracts.js";
+import { parsePresenceAudience, type PresenceAudience } from "../../social/presence-policy.js";
+import { RequestIdSchema, type UnixMillis } from "../../social/primitives.js";
 import { friendOutcomeBody } from "../../social/wire-messages.js";
 import type { CoreContext } from "./context.js";
 import { decisionIds, scopeFor } from "./ids.js";
@@ -18,7 +19,10 @@ export type CommandResult = { readonly ok: true } | {
 export type CoreCommand =
   | { kind: "addFriend"; peer: PeerKey; introduction?: string }
   | { kind: "respondToRequest"; requestId: string; action: "accept" | "decline" | "block" }
-  | { kind: "block" | "remove" | "unblock"; peer: PeerKey };
+  | { kind: "block" | "remove" | "unblock"; peer: PeerKey }
+  | { kind: "setAlias"; peer: PeerKey; alias: string | null }
+  | { kind: "addTag" | "removeTag"; peer: PeerKey; tag: string }
+  | { kind: "setPresenceAudience"; audience: PresenceAudience };
 
 const refused = (detail: string): CommandResult => ({ ok: false, reason: "refused", detail });
 
@@ -93,7 +97,26 @@ async function resolveRequest(
     // the requester learns the outcome when it resends the request and we answer the duplicate.
     ctx.emergent("outcome_unsent", `the ${outcome} outcome for ${pending.id} was not delivered`);
   }
+  if (outcome === "accepted") ctx.track(ctx.presence.beatTo(peer));
   await ctx.timers.reconcile();
+  return { ok: true };
+}
+
+/** alias and tag changes only touch a friend we already have: there is no edge to edit for a stranger. */
+async function editFriend(
+  ctx: CoreContext,
+  peer: PeerKey,
+  change: (scope: SocialScope, now: UnixMillis) => Promise<Result<Decision, SocialError>>,
+): Promise<CommandResult> {
+  const scope = scopeFor(ctx.key, [peer]);
+  const snapshot = await ctx.read([peer]);
+  if (liveEdge(snapshot, peer) === undefined) return refused("no such friend");
+  const changed = await change(scope, ctx.clock.now());
+  return changed.ok ? { ok: true } : commandError(ctx, changed.error);
+}
+
+async function setAudience(ctx: CoreContext, audience: PresenceAudience): Promise<CommandResult> {
+  await ctx.presence.setAudience(parsePresenceAudience(audience));
   return { ok: true };
 }
 
@@ -131,6 +154,13 @@ export async function runCommand(
     case "block": return blockPeer(ctx, command.peer);
     case "unblock": return unblockPeer(ctx, command.peer);
     case "remove": return removeFriend(ctx, command.peer);
+    case "setAlias":
+      return editFriend(ctx, command.peer, (scope, now) => ctx.friends.setAlias(command.peer, command.alias, scope, now));
+    case "addTag":
+      return editFriend(ctx, command.peer, (scope, now) => ctx.friends.addTag(command.peer, command.tag, scope, now));
+    case "removeTag":
+      return editFriend(ctx, command.peer, (scope, now) => ctx.friends.removeTag(command.peer, command.tag, scope, now));
+    case "setPresenceAudience": return setAudience(ctx, command.audience);
   }
 }
 

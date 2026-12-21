@@ -68,6 +68,17 @@ function matches(expected: unknown, actual: unknown): boolean {
   return expected === actual;
 }
 
+/** lets every peer finish what it started (timers, incoming streams) and the network deliver what that sent. */
+async function settleAll(env: ScenarioEnv): Promise<void> {
+  await env.network.settle();
+  const peers = Object.values(env.peers).filter((peer) => peer.idle !== undefined);
+  if (peers.length === 0) return;
+  for (let round = 0; round < 3; round++) {
+    await Promise.all(peers.map((peer) => peer.idle?.()));
+    await env.network.settle();
+  }
+}
+
 async function runStep(index: number, step: ScenarioStep, env: ScenarioEnv): Promise<ScenarioStepResult> {
   if ("do" in step) {
     const result = await env.peers[step.peer].run(step.do, step.args ?? {});
@@ -80,10 +91,10 @@ async function runStep(index: number, step: ScenarioStep, env: ScenarioEnv): Pro
       return { index, step, ok: false, expected, actual, message: `expected ${expected} but got ${actual}` };
     }
   } else if ("settle" in step) {
-    await env.network.settle();
+    await settleAll(env);
   } else if ("advance" in step) {
     env.clock.advance(parseDuration(step.advance));
-    await env.network.settle();
+    await settleAll(env);
   } else if ("offline" in step) {
     env.network.setOnline(castKey(step.offline), false);
   } else if ("online" in step) {

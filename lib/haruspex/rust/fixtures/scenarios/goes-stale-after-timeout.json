@@ -1,0 +1,19 @@
+{
+  "name": "goes-stale-after-timeout",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "presence": "online" }] } },
+    { "offline": "sluggo" },
+    { "advance": "60s" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "presence": "online" }] } },
+    { "advance": "60s" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "presence": "offline" }] } },
+    { "online": "sluggo" },
+    { "advance": "30s" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "presence": "online" }] } }
+  ]
+}

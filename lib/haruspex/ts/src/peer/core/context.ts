@@ -14,8 +14,10 @@ import type {
 import type { Introduction } from "../../social/decision.js";
 import { SocialService } from "../../social/service.js";
 import type { EffectExecutor } from "../../social/service-support.js";
+import type { PresenceAudience } from "../../social/presence-policy.js";
 import type { WireBody } from "../../social/wire-messages.js";
 import type { SenderProfile } from "../../social/wire-messages.js";
+import { FriendEdgeService } from "../../social/friend-service.js";
 import { RecordIdSchema } from "../../social/primitives.js";
 import type { Transport } from "../../transport/ports.js";
 import type { Clock, IdSource } from "../ports.js";
@@ -39,6 +41,8 @@ export interface CoreContextOptions {
   readonly ids: IdSource;
   readonly onEmergent?: (item: EmergentItem) => void;
   readonly onChange?: () => void;
+  /** heartbeat interval, stale timeout and the starting audience. */
+  readonly presence?: PresenceOptions;
 }
 
 export interface Timers {
@@ -49,15 +53,41 @@ export interface Timers {
   close(): void;
 }
 
+export interface PresenceOptions {
+  /** how often a heartbeat goes to the people allowed to see us (default 30 s). */
+  readonly intervalMs?: number;
+  /** how long after its last heartbeat a friend still counts as online (default 90 s). */
+  readonly staleAfterMs?: number;
+  /** who may see us online until the person chooses; a stored choice wins over this (default friends). */
+  readonly audience?: PresenceAudience;
+}
+
+export interface Presence {
+  /** reads the stored audience, sends a first heartbeat and starts the timer. */
+  start(): Promise<void>;
+  audience(): PresenceAudience;
+  /** takes effect for the next heartbeat; nothing is sent to say so. */
+  setAudience(audience: PresenceAudience): Promise<void>;
+  /** the friends whose heartbeat is recent enough. */
+  online(): ReadonlySet<PeerKey>;
+  /** a heartbeat arrived from the peer the transport authenticated as `from`. */
+  received(from: PeerKey): Promise<void>;
+  /** sends one heartbeat to a peer now, if its edge and our audience allow it. */
+  beatTo(peer: PeerKey): Promise<void>;
+  close(): void;
+}
+
 const PEER_KIND = "peer_core_peer";
 
 export class CoreContext {
   readonly key: PeerKey;
   readonly store: SocialStore;
   readonly service: SocialService;
+  readonly friends: FriendEdgeService;
   readonly intro: Introduction;
   readonly profile: SenderProfile;
   timers!: Timers;
+  presence!: Presence;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
 
@@ -70,6 +100,7 @@ export class CoreContext {
       name: displayName, bio, avatar: null, accent: null, message: null, via: null, vouchedBy: null,
     };
     this.service = this.createService();
+    this.friends = new FriendEdgeService({ store: this.store, caller: PEER_CORE_CALLER });
   }
 
   createService(onSendError?: (error: unknown) => void): SocialService {

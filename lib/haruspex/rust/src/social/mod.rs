@@ -13,16 +13,26 @@ mod block_resend_tests;
 mod block_tests;
 mod blocked;
 mod contact;
+#[cfg(test)]
+mod contact_card_tests;
+mod contact_profile;
 mod contract;
 mod deadline;
+mod decide_friend;
 mod decide_support;
 mod decision;
 mod edge;
+mod friend_labels;
+#[cfg(test)]
+mod friend_management_tests;
 mod local;
 mod memory;
 mod model;
 mod owner;
 mod policy;
+mod presence;
+#[cfg(test)]
+mod presence_tests;
 mod primitives;
 mod profile;
 mod rate;
@@ -33,6 +43,7 @@ mod runtime;
 mod runtime_tests;
 mod scope;
 mod service;
+mod service_friend;
 mod settle;
 mod sqlite;
 #[cfg(test)]
@@ -49,6 +60,7 @@ pub use blocked::{
     MAX_BLOCKED_LIMIT,
 };
 pub use contact::Contact;
+pub use contact_profile::ContactProfile;
 pub use contract::{
     Decision, DecisionClaimState, DeltaOperation, Effect, EffectReceipt, EffectReport,
     EffectStatus, GroupMembership, GroupMembershipSnapshot, OpaqueSocialRecord, RelayQueueItem,
@@ -58,12 +70,15 @@ pub use contract::{
 pub use deadline::{
     calculate_friend_outcome_deadline, calculate_friend_request_deadline, DeadlineError,
 };
+pub use decide_friend::{ContactCardEvent, LAST_SEEN_MIN_GAP_MS};
 pub use decision::{
     claim_id_for_target, claim_id_lookup_key, decision_ids_for, lock_target_for,
-    record_id_lookup_key, request_id_lookup_key, DecisionClaim, DecisionIds,
+    record_id_lookup_key, request_id_lookup_key, DecisionClaim, DecisionIds, FriendOutcomeProfile,
     FriendRequestOutcomeEvent, IncomingFriendRequest, Introduction, RateWindow, RequestSource,
     SocialRecordKind,
 };
+pub(crate) use friend_labels::valid_tag_list;
+pub use friend_labels::ContactCardInput;
 pub use local::SendFriendRequestEvent;
 pub use memory::MemorySocialStore;
 pub use model::{
@@ -82,6 +97,10 @@ pub use policy::{
     PolicyTraceEntry, PolicyValidationError, RelayKindOverride, RelayKindRule, RelayNamespaceRule,
     RelayPolicy, RelayScope, RelayScopeBounds, RequestMode, ShareAudience, SocialPolicy,
     SocialPolicyBody, TombstonePolicy,
+};
+pub use presence::{
+    accept_presence, may_receive_presence, parse_presence_audience, PresenceAudience,
+    DEFAULT_PRESENCE_AUDIENCE,
 };
 pub use primitives::{EffectId, RecordId, RequestId, UnixMillis, MAX_UNIX_MILLIS};
 pub use profile::{

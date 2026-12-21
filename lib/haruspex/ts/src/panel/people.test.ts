@@ -10,7 +10,7 @@ const peer = parsed.peer_key;
 const edge = friendEdgeSchema().parse({
   id: "edge-1", rev: 1, updated_at: 1, deleted_at: null, v: 1,
   peer_key: peer, peer_key_status: "resolved", iroh_node_id: null,
-  status: "accepted", direction: "inbound", alias: null, group_name: null,
+  status: "accepted", direction: "inbound", alias: null, tags: [], card: null, last_seen_at: null,
   created_at: 1, ext: {},
 });
 const contact: ContactSnapshot = {
@@ -22,8 +22,8 @@ describe("people panel projections", () => {
     expect(projectFriends([edge], [contact])).toEqual([{
       id: "edge-1", title: "friend", subtitle: "hello", kind: "friend", safe: false,
     }]);
-    expect(projectFriends([{ ...edge, alias: "local name", group_name: "group" }], [contact]))
-      .toEqual([{ id: "edge-1", title: "local name", subtitle: "group", kind: "friend", safe: false }]);
+    expect(projectFriends([{ ...edge, alias: "local name", tags: ["group"] }], [contact]))
+      .toEqual([{ id: "edge-1", title: "local name", subtitle: "hello", kind: "friend", safe: false }]);
     expect(projectFriends([edge], [])[0]?.title).toBe(peer);
   });
 

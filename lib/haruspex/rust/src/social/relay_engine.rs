@@ -6,6 +6,7 @@ use crate::identity::PeerKey;
 use super::decide_support::next_rev;
 use super::decision::{claim_id_lookup_key, lock_target_for};
 use super::edge::upsert_edge;
+use super::friend_labels::pending_card;
 use super::settle::{settle_claimless, settle_existing, settle_new, EffectExecutor};
 use super::{
     effective_policy, Caller, Decision, DecisionClaimState, DecisionIds, DeltaOperation,
@@ -378,6 +379,7 @@ impl<'a> SocialRelayEngine<'a> {
             outcome: outcome.clone(),
             resolved_at: now,
             request_deadline: pending.body.expires_at,
+            profile: None,
         };
         if let Some(DecisionClaimState::Finalized { result }) = tx.load_claim(&claim_id).await? {
             if result
@@ -453,6 +455,7 @@ impl<'a> SocialRelayEngine<'a> {
                 },
                 now,
                 Some(format!("{}/friend_edge", claim_id.as_str())),
+                pending_card(pending),
             )?);
         }
         let mut decision = Decision {

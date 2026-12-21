@@ -1,0 +1,23 @@
+{
+  "name": "tags-and-alias-survive-restart",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setAlias", "args": { "peer": "sluggo", "alias": "  slug  " } },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "sluggo", "tag": "family" } },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "sluggo", "tag": "work" } },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "sluggo", "tag": " family " } },
+    { "peer": "nancy", "do": "removeTag", "args": { "peer": "sluggo", "tag": "work" } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "alias": "slug", "tags": ["family"] }] } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted", "alias": "slug", "tags": ["family"] }] } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "alias": null, "tags": [] }] } },
+    { "peer": "nancy", "do": "setAlias", "args": { "peer": "sluggo", "alias": null } },
+    { "peer": "nancy", "do": "removeTag", "args": { "peer": "sluggo", "tag": "family" } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "alias": null, "tags": [] }] } }
+  ]
+}

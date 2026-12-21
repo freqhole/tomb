@@ -46,6 +46,7 @@ import {
   type SendFriendRequestEvent,
 } from "./decide.js";
 import {
+  applyLocalDecision,
   loadAuthorized,
   rollback,
   settleExisting,
@@ -820,34 +821,20 @@ export class SocialService {
     }
   }
 
-  private async applyLocal(
+  private applyLocal(
     scope: SocialScope,
     now: UnixMillis,
     decide: (snapshot: SocialSnapshot, policy: EffectiveSocialPolicy) => Result<Decision, SocialError>,
   ): Promise<Result<Decision, SocialError>> {
-    const loaded = await loadAuthorized(
+    return applyLocalDecision(
       this.options.store,
       this.options.caller,
       this.bounds,
       this.registry,
       scope,
       now,
+      decide,
     );
-    if (!loaded.ok) return loaded;
-    const { tx, snapshot, policy } = loaded.value;
-    try {
-      const decision = decide(snapshot, policy);
-      if (!decision.ok) {
-        await rollback(tx);
-        return decision;
-      }
-      await tx.apply(decision.value.delta);
-      await tx.commit();
-      return decision;
-    } catch (error) {
-      await rollback(tx);
-      return { ok: false, error: storeFailure(error) };
-    }
   }
 }
 

@@ -10,7 +10,6 @@ const offline: FriendView = {
   presence: "offline",
   lastSeen: "yesterday",
   alias: "rollo next door",
-  muted: true,
 };
 const online: FriendView = {
   person: { id: "sluggo", name: "sluggo", initials: "S", tone: "violet", description: "music and good company" },
@@ -32,14 +31,13 @@ it("preserves supplied group order and dispatches actions for the selected frien
   expect(Array.from(host.querySelectorAll("h4"), heading => heading.textContent)).toEqual(["offline friends", "online friends"]);
   expect(Array.from(host.querySelectorAll(".test-presence"), label => label.textContent)).toEqual(["offline", "online"]);
   expect(host.textContent).toContain("last seen yesterday");
-  expect(host.textContent).toContain("muted");
   const summary = host.querySelector<HTMLElement>('summary[aria-label="actions for rollo next door"]');
   summary?.click();
   expect(summary?.parentElement?.hasAttribute("open")).toBe(true);
   const actions = summary?.parentElement?.querySelectorAll("button");
-  expect(actions).toHaveLength(4);
+  expect(actions).toHaveLength(3);
   actions?.forEach(button => button.click());
-  expect(onAction.mock.calls).toEqual(["alias", "mute", "block", "remove"].map(action => [action, "rollo"]));
+  expect(onAction.mock.calls).toEqual(["alias", "block", "remove"].map(action => [action, "rollo"]));
   dispose();
   host.remove();
 });

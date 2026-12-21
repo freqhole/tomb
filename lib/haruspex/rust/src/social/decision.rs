@@ -200,7 +200,9 @@ impl<'de> Deserialize<'de> for RequestSource {
     }
 }
 
-fn safe_accent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>, D::Error> {
+pub(super) fn safe_accent<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<i64>, D::Error> {
     struct SafeInteger;
     impl<'de> de::Visitor<'de> for SafeInteger {
         type Value = i64;
@@ -251,7 +253,10 @@ fn safe_accent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<i64>
     deserializer.deserialize_option(OptionalSafeInteger)
 }
 
-fn serialize_accent<S: Serializer>(value: &Option<i64>, serializer: S) -> Result<S::Ok, S::Error> {
+pub(super) fn serialize_accent<S: Serializer>(
+    value: &Option<i64>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
     if value.is_some_and(|value| !(-MAX_UNIX_MILLIS..=MAX_UNIX_MILLIS).contains(&value)) {
         return Err(serde::ser::Error::custom(
             "accent must be a signed safe integer",
@@ -328,6 +333,20 @@ impl IncomingFriendRequest {
     }
 }
 
+/// the card a resolver sent with a direct outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FriendOutcomeProfile {
+    pub name: String,
+    #[serde(default)]
+    pub bio: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "safe_accent",
+        serialize_with = "serialize_accent"
+    )]
+    pub accent: Option<i64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FriendRequestOutcomeEvent {
     pub request_id: RequestId,
@@ -337,6 +356,9 @@ pub struct FriendRequestOutcomeEvent {
     pub resolved_at: UnixMillis,
     #[serde(default)]
     pub request_deadline: Option<UnixMillis>,
+    /// relayed outcomes never carry one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<FriendOutcomeProfile>,
 }
 
 impl FriendRequestOutcomeEvent {

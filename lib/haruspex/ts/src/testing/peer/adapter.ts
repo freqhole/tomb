@@ -1,5 +1,5 @@
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
-import type { Peer, PeerResult } from "../../peer/api.js";
+import type { Peer, PeerResult, PresenceAudience } from "../../peer/api.js";
 import { cast, castByKey } from "../cast.js";
 import type { CastName, ScenarioPeer, ScenarioView } from "./types.js";
 
@@ -49,14 +49,34 @@ export function createScenarioPeer(name: CastName, peer: Peer): ScenarioPeer {
           if (command === "unblock") return commandResult(await peer.unblock(target));
           return commandResult(await peer.manageFriend(target, command === "block" ? "block" : "remove"));
         }
+        case "setAlias":
+        case "addTag":
+        case "removeTag": {
+          const target = keyOf(args.peer);
+          if (target === undefined) return { ok: false, error: "unknown peer for peer" };
+          const value = command === "setAlias" ? args.alias : args.tag;
+          if (value !== undefined && value !== null && typeof value !== "string") return { ok: false, error: "expected text" };
+          const action = command === "setAlias" ? "alias" : command === "addTag" ? "tag" : "untag";
+          return commandResult(await peer.manageFriend(target, action, value ?? undefined));
+        }
+        case "setPresenceAudience":
+          return commandResult(await peer.setPresenceAudience(args.audience as PresenceAudience));
         default: return { ok: false, error: `unknown command: ${command}` };
       }
     },
     async view() {
-      const { friends, blocked, requests } = await peer.snapshot();
+      const { friends, blocked, requests, presence } = await peer.snapshot();
       const edges: ScenarioView["friends"][number][] = [
         ...friends.groups.flatMap((group) => group.friends.map(
-          (friend) => ({ peer: nameOf(friend.person.id), status: "accepted" as const }),
+          (friend) => ({
+            peer: nameOf(friend.person.id),
+            status: "accepted" as const,
+            name: friend.person.name,
+            alias: friend.alias ?? null,
+            tags: friend.tags ?? [],
+            presence: friend.presence,
+            lastSeen: friend.lastSeenAt ?? null,
+          }),
         )),
         ...blocked.map((person) => ({ peer: nameOf(person.id), status: "blocked" as const })),
       ];
@@ -70,8 +90,10 @@ export function createScenarioPeer(name: CastName, peer: Peer): ScenarioPeer {
             to: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,
           })).sort((a, b) => a.to.localeCompare(b.to)),
         },
+        audience: presence.audience,
       };
     },
     restart: () => peer.restart(),
+    idle: () => peer.idle(),
   };
 }

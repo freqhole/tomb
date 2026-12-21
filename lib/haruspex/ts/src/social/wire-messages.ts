@@ -76,3 +76,13 @@ export function friendOutcomeBody(input: FriendOutcomeBodyInput): WireBody {
   if (input.requestDeadline !== null) body.requestDeadline = input.requestDeadline;
   return body;
 }
+
+export interface HeartbeatBodyInput {
+  readonly from: PeerKey;
+  readonly username: string;
+}
+
+/** the presence ping. its node id is informational: a receiver trusts the transport's peer, never this field. */
+export function heartbeatBody(input: HeartbeatBodyInput): WireBody {
+  return { type: "heartbeat", v: 1, nodeId: input.from, username: input.username };
+}

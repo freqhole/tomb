@@ -127,6 +127,12 @@ export const IntroductionSchema = z.object({
 }).transform(({ vouched_by, ...rest }) => ({ ...rest, vouchedBy: vouched_by }));
 export type Introduction = z.output<typeof IntroductionSchema>;
 
+const outcomeProfileSchema = z.object({
+  name: z.string(),
+  bio: optionalString,
+  accent: z.number().int().safe().nullish().transform((value) => value ?? null),
+}).nullish();
+
 export const IncomingFriendRequestSchema = z.object({
   request_id: RequestIdSchema,
   from: peerKeySchema,
@@ -151,6 +157,8 @@ export const FriendRequestOutcomeEventSchema = z.object({
   outcome: FriendOutcomeSchema,
   resolved_at: UnixMillisSchema,
   request_deadline: optionalMillis,
+  /** the card the resolver sent with a direct outcome; relayed outcomes never carry one. */
+  profile: outcomeProfileSchema,
 }).transform(({ request_id, resolved_by, resolved_at, request_deadline, ...rest }) => ({
   ...rest,
   requestId: request_id,
@@ -208,6 +216,7 @@ export function friendRequestOutcomeEventToWire(value: FriendRequestOutcomeEvent
     outcome: value.outcome,
     resolved_at: value.resolvedAt,
     request_deadline: value.requestDeadline,
+    ...(value.profile === undefined ? {} : { profile: value.profile }),
   };
   FriendRequestOutcomeEventSchema.parse(wire);
   return wire;

@@ -3,7 +3,6 @@ import type { FriendAction, FriendListViewModel } from "../../../panel/view-mode
 import { joinClasses } from "../join-classes.js";
 import { PersonRow, type PersonRowClasses } from "../people/person-row.jsx";
 import { PresenceDot, type PresenceDotClasses } from "../people/presence-dot.jsx";
-import { StatusBadge } from "../people/status-badge.jsx";
 import { EmptyState, type EmptyStateClasses } from "../shared/empty-state.jsx";
 
 export interface FriendListClasses {
@@ -18,7 +17,6 @@ export interface FriendListClasses {
   status?: string;
   presence?: PresenceDotClasses;
   lastSeen?: string;
-  muted?: string;
   menu?: string;
   menuToggle?: string;
   menuActions?: string;
@@ -34,7 +32,7 @@ export interface FriendListProps {
   classes?: FriendListClasses;
 }
 
-const actions: readonly FriendAction[] = ["alias", "mute", "block", "remove"];
+const actions: readonly FriendAction[] = ["alias", "block", "remove"];
 
 export function FriendList(props: FriendListProps) {
   return (
@@ -55,7 +53,6 @@ export function FriendList(props: FriendListProps) {
                         <Show when={friend.lastSeen}>
                           <span class={joinClasses("hx-friend-list__last-seen", props.classes?.lastSeen)}>last seen {friend.lastSeen}</span>
                         </Show>
-                        <Show when={friend.muted}><StatusBadge text="muted" class={props.classes?.muted} /></Show>
                       </div>
                     </div>
                     <details class={props.classes?.menu}>

@@ -27,11 +27,12 @@ import type { SocialRecordOptions } from "./model.js";
 import { RecordIdSchema, UnixMillisSchema, type RecordId } from "./primitives.js";
 import type { FriendEdgeRecord } from "../record/friend-edge.js";
 import { SocialRecordKindSchema } from "./decision.js";
+import { upgradeSocialSnapshotRow } from "./idb-upgrade.js";
 import { parseSocialOwner, socialOwnerKey, type SocialOwner } from "./owner.js";
 
 const OPAQUE_STORAGE_VERSION = 1;
 const OPAQUE_STORAGE_MAX_DEPTH = 512;
-const SOCIAL_DATABASE_VERSION = 2;
+const SOCIAL_DATABASE_VERSION = 3;
 const OPAQUE_STORAGE_ROW_PREFIX = "\u0000freqhole:social:opaque:v1:";
 
 interface OpaqueStoragePayload {
@@ -392,7 +393,7 @@ export function createIndexedDbSocialStore(
         settled = true;
         reject(error);
       };
-      req.onupgradeneeded = () => {
+      req.onupgradeneeded = (event) => {
         const db = req.result;
         if (!db.objectStoreNames.contains("social_snapshot")) {
           db.createObjectStore("social_snapshot", { keyPath: "localPeer" });
@@ -405,6 +406,16 @@ export function createIndexedDbSocialStore(
         }
         if (!db.objectStoreNames.contains("social_claim_targets")) {
           db.createObjectStore("social_claim_targets", { keyPath: "target" });
+        }
+        // version 3 replaced the friend edge's group name with tags.
+        if (event.oldVersion > 0 && event.oldVersion < 3 && req.transaction !== null) {
+          const rows = req.transaction.objectStore("social_snapshot").openCursor();
+          rows.onsuccess = () => {
+            const cursor = rows.result;
+            if (cursor === null) return;
+            cursor.update(upgradeSocialSnapshotRow(cursor.value));
+            cursor.continue();
+          };
         }
       };
       req.onsuccess = () => {

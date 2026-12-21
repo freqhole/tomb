@@ -4,6 +4,8 @@ import type {
   PeerKey,
 } from "../identity/index.js";
 import { parsePeerKey } from "../identity/index.js";
+import { ContactProfileSchema, type ContactProfile } from "../social/contact-profile.js";
+import { validTagList } from "../social/friend-labels.js";
 import { assertSupportedRecord } from "../social/store-error.js";
 import type { Envelope } from "./envelope.js";
 import type { EnvelopeStore } from "./idb.js";
@@ -20,7 +22,12 @@ export interface FriendEdgeRecord extends Envelope {
   status: "pending" | "accepted" | "allowed" | "blocked";
   direction: "outbound" | "inbound";
   alias: string | null;
-  group_name: string | null;
+  /** local, private and never sent; see friend-labels for the bounds. */
+  tags: string[];
+  /** what the friend last told us about itself, stored only from an authenticated friend. */
+  card: ContactProfile | null;
+  /** when a heartbeat from the friend was last recorded (at most once a minute). */
+  last_seen_at: number | null;
   created_at: number;
   ext: Record<string, unknown>;
   [key: string]: unknown;
@@ -52,7 +59,9 @@ export function friendEdgeSchema(options?: WithExtraOptions): z.ZodType<FriendEd
     status: z.enum(["pending", "accepted", "allowed", "blocked"]),
     direction: z.enum(["outbound", "inbound"]),
     alias: z.string().nullable(),
-    group_name: z.string().nullable(),
+    tags: z.array(z.string()).refine(validTagList, { message: "invalid friend tags" }),
+    card: ContactProfileSchema.nullable(),
+    last_seen_at: safeInteger.nullable(),
     created_at: safeInteger,
     ext: z.record(z.string(), z.unknown()).optional().default({}),
   };

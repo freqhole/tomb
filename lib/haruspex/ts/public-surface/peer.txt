@@ -4,4 +4,5 @@ PeerCapability
 PeerOptions
 PeerResult
 PeerSnapshot
+PresenceAudience
 createPeer

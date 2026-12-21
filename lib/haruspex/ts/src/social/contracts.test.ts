@@ -115,7 +115,7 @@ describe("portable social contracts", () => {
       kind: "friend_edge",
       record: {
         ...envelope, peer_key: peer2, peer_key_status: "resolved", iroh_node_id: null,
-        status: "pending", direction: "inbound", alias: null, group_name: null, created_at: 1,
+        status: "pending", direction: "inbound", alias: null, tags: [], card: null, last_seen_at: null, created_at: 1,
       },
     },
     { kind: "pending_request", record: pendingRequest(2) },

@@ -43,7 +43,7 @@ export const friendListStage = {
     groups: [
       { id: "online", heading: "online", friends: [{ person: people.sluggo, presence: "online" }] },
       { id: "nearby", heading: "nearby", friends: [{ person: people.fritzi, presence: "nearby" }] },
-      { id: "offline", heading: "offline", friends: [{ person: people.rollo, presence: "offline", lastSeen: "yesterday", alias: "rollo next door", muted: true }] },
+      { id: "offline", heading: "offline", friends: [{ person: people.rollo, presence: "offline", lastSeen: "yesterday", alias: "rollo next door" }] },
     ],
   },
   sluggo: {

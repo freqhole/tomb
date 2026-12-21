@@ -10,7 +10,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "opened by the host through `open`. arrow keys move, escape and tab close. each action only logs; nothing changes in the preview." } },
-    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.friendManagement", "peer.mute", "peer.block"] },
+    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.friendManagement"] },
   },
   args: {
     open: true,
@@ -33,6 +33,6 @@ export const MutedAndBlocked: Story = { name: "muted and blocked", args: { muted
 export const WithoutBlockAndRemove: Story = {
   name: "without block and remove",
   args: { actions: ["dm", "alias", "mute"] },
-  parameters: { haruspex: { needs: ["peer.friendManagement", "peer.mute"] } },
+  parameters: { haruspex: { needs: ["peer.friendManagement"] } },
 };
 export const Closed: Story = { name: "closed", args: { open: false } };

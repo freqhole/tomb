@@ -9,7 +9,7 @@
         "status": "accepted",
         "direction": "outbound",
         "alias": "bestie",
-        "group_name": null,
+        "note": null,
         "created_at": 1690000000000,
         "ext": {
             "skein": {"v": 1, "color": 255},

@@ -101,7 +101,9 @@ function edge(peer: PeerKey, status: string, deleted: boolean, updatedAt = 1) {
     status,
     direction: "inbound",
     alias: null,
-    group_name: null,
+    tags: [],
+    card: null,
+    last_seen_at: null,
     created_at: 1,
     ext: {},
   });

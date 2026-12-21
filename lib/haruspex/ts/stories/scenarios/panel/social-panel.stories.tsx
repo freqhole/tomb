@@ -63,7 +63,7 @@ const swatchOptions: readonly AccentSwatchOption[] = (["pink", "violet", "blue",
 const meta = {
   title: "Scenarios/Panel/Social panel",
   parameters: {
-    haruspex: { flow: "panel", previewOnly: true, needs: ["peer.friendDirectory", "peer.presence", "peer.friendGroups", "peer.relayMarker", "peer.requestInbox", "peer.setProfile"] },
+    haruspex: { flow: "panel", previewOnly: true, needs: ["peer.friendDirectory", "peer.presence", "peer.friendTags", "peer.relayMarker", "peer.requestInbox", "peer.setProfile"] },
   },
   args: {
     "nancy.onRequests": fn(), "nancy.onProfile": fn(), "nancy.onSelectTab": fn(), "nancy.onAddFriend": fn(),

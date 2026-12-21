@@ -43,8 +43,8 @@ export interface FriendDetailProps {
   shortId: string;
   fullId: string;
   copied?: boolean;
-  groups: readonly FriendDetailGroup[]; // needs: peer.friendGroups
-  groupId?: string; // needs: peer.friendGroups
+  groups: readonly FriendDetailGroup[]; // needs: peer.friendTags
+  groupId?: string; // needs: peer.friendTags
   addedLabel: string;
   addedAt: string;
   removeStep: FriendDetailRemoveStep; // needs: peer.friendManagement
@@ -54,8 +54,8 @@ export interface FriendDetailProps {
   onAliasSave: () => void; // needs: peer.friendManagement
   onAliasCancel: () => void; // needs: peer.friendManagement
   onCopyId: (fullId: string) => void;
-  onGroupSelect: (groupId: string | undefined) => void; // needs: peer.friendGroups
-  onGroupCreate: () => void; // needs: peer.friendGroups
+  onGroupSelect: (groupId: string | undefined) => void; // needs: peer.friendTags
+  onGroupCreate: () => void; // needs: peer.friendTags
   onRemove: () => void; // needs: peer.friendManagement
   onRemoveConfirm: () => void; // needs: peer.friendManagement
   onRemoveCancel: () => void; // needs: peer.friendManagement

@@ -1,7 +1,7 @@
 //! friend edges: stable-record relationship state.
 
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize};
 
 use crate::error::StoreError;
 use crate::identity::{self, PeerKeyStatus};
@@ -9,6 +9,7 @@ use crate::record::{
     bump_rev, is_supported_record_version, tombstone as tombstone_record, Envelope, Ext, Extra,
     SUPPORTED_RECORD_V,
 };
+use crate::social::{valid_tag_list, ContactProfile};
 
 pub const FRIEND_EDGE_V: u32 = 1;
 
@@ -29,6 +30,23 @@ fn friend_edge_v() -> u32 {
 
 fn ext_is_empty(ext: &Ext) -> bool {
     ext.namespaces().next().is_none()
+}
+
+/// a field that must be present, though its value may be null.
+fn required<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
+fn checked_tags<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let tags = Vec::<String>::deserialize(deserializer)?;
+    if !valid_tag_list(&tags) {
+        return Err(de::Error::custom("invalid friend tags"));
+    }
+    Ok(tags)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -96,7 +114,15 @@ pub struct FriendEdge {
     pub status: FriendStatus,
     pub direction: FriendDirection,
     pub alias: Option<String>,
-    pub group_name: Option<String>,
+    /// local, private and never sent: at most 16 normalized, distinct tags.
+    #[serde(deserialize_with = "checked_tags")]
+    pub tags: Vec<String>,
+    /// what the friend last told us about itself, stored only from an authenticated friend.
+    #[serde(deserialize_with = "required")]
+    pub card: Option<ContactProfile>,
+    /// when a heartbeat from the friend was last recorded (at most once a minute).
+    #[serde(deserialize_with = "required")]
+    pub last_seen_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
     #[serde(default)]
@@ -132,7 +158,9 @@ impl FriendEdge {
             status,
             direction,
             alias: None,
-            group_name: None,
+            tags: Vec::new(),
+            card: None,
+            last_seen_at: None,
             created_at: now,
             updated_at: now,
             rev: 0,

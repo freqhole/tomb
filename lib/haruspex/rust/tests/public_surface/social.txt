@@ -17,6 +17,10 @@ use BlockedHandling
 use BlockedMode
 use Caller
 use Contact
+use ContactCardEvent
+use ContactCardInput
+use ContactProfile
+use DEFAULT_PRESENCE_AUDIENCE
 use DeadlineError
 use Decision
 use DecisionClaim
@@ -31,7 +35,7 @@ use EffectReport
 use EffectStatus
 use EffectiveSocialPolicy
 use FriendOutcome
-use FriendRequestOutcomeEvent
+use FriendOutcomeProfileuse FriendRequestOutcomeEvent
 use FriendRequestStatus
 use GroupIdBounds
 use GroupMembership
@@ -42,7 +46,7 @@ use Introduction
 use KindBounds
 use KnockAcceptance
 use KnockSettings
-use MAX_ACCEPT_RULES
+use LAST_SEEN_MIN_GAP_MSuse MAX_ACCEPT_RULES
 use MAX_UNIX_MILLIS
 use MemorySocialStore
 use NamespaceBounds
@@ -63,7 +67,7 @@ use PolicyBounds
 use PolicyTrace
 use PolicyTraceEntry
 use PolicyValidationError
-use ProfileAudience
+use PresenceAudienceuse ProfileAudience
 use ProfileAudienceFacts
 use ProfileCard
 use ProfileDisclosure
@@ -123,8 +127,8 @@ use TombstonePolicy
 use UnixMillis
 use UnlistedAppPolicy
 use Verb
-use authorize
-use calculate_friend_outcome_deadline
+use accept_presence
+use authorizeuse calculate_friend_outcome_deadline
 use calculate_friend_request_deadline
 use claim_id_lookup_key
 use default_accept_rules
@@ -138,6 +142,8 @@ use grants_from_records
 use grants_from_records_with_policy
 use load_policy_in_transaction
 use lock_target_for
+use may_receive_presence
+use parse_presence_audience
 use record_friend_request_attempt
 use record_id_lookup_key
 use request_id_lookup_key

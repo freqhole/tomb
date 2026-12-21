@@ -3,7 +3,12 @@
 
 import type { PeerKey } from "../../identity/index.js";
 import { decodeMessageTolerant } from "../../protocol/codec.js";
-import type { FriendAcceptMessage, FriendRejectMessage, FriendRequestMessage } from "../../protocol/messages.js";
+import type {
+  FriendAcceptMessage,
+  FriendRejectMessage,
+  FriendRequestMessage,
+  ProfileResponseMessage,
+} from "../../protocol/messages.js";
 import {
   FriendRequestOutcomeEventSchema,
   IncomingFriendRequestSchema,
@@ -68,13 +73,18 @@ async function onOutcome(
     return;
   }
   const now = ctx.clock.now();
+  const accepted = message.type === "friend-accept";
   const event = FriendRequestOutcomeEventSchema.parse({
     request_id: requestId,
     from,
     resolved_by: from,
-    outcome: message.type === "friend-accept" ? "accepted" : "rejected",
+    outcome: accepted ? "accepted" : "rejected",
     resolved_at: message.resolvedAt ?? now,
     request_deadline: message.requestDeadline ?? null,
+    // the card rides on an accept that came straight from the authenticated peer.
+    profile: accepted
+      ? { name: message.fromUsername, bio: message.bio ?? null, accent: message.accentColor ?? null }
+      : null,
   });
   const result = await ctx.service.handleFriendRelay(
     { type: "friend_request_outcome", event },
@@ -88,7 +98,25 @@ async function onOutcome(
       requestId,
     }),
   );
-  if (!result.ok) ctx.emergent("outcome_failed", ctx.describe(result.error));
+  if (!result.ok) {
+    ctx.emergent("outcome_failed", ctx.describe(result.error));
+    return;
+  }
+  // a new friend should see us online without waiting for the next heartbeat.
+  if (accepted) ctx.track(ctx.presence.beatTo(from));
+}
+
+async function onProfileResponse(ctx: CoreContext, from: PeerKey, message: ProfileResponseMessage): Promise<void> {
+  const stored = await ctx.friends.storeContactCard(
+    {
+      peer: from,
+      card: { name: message.username, bio: message.bio, accent: message.accentColor ?? null },
+      authenticated: true,
+    },
+    scopeFor(ctx.key, [from]),
+    ctx.clock.now(),
+  );
+  if (!stored.ok) ctx.emergent("profile_response_failed", ctx.describe(stored.error));
 }
 
 async function onFrame(ctx: CoreContext, from: PeerKey, frame: Uint8Array): Promise<void> {
@@ -102,6 +130,9 @@ async function onFrame(ctx: CoreContext, from: PeerKey, frame: Uint8Array): Prom
   if (message.type === "friend-accept" || message.type === "friend-reject") {
     return onOutcome(ctx, from, message);
   }
+  // the sender is the transport's peer; the node id and name inside a heartbeat are not used.
+  if (message.type === "heartbeat") return ctx.presence.received(from);
+  if (message.type === "profile-response") return onProfileResponse(ctx, from, message);
   // friend-accept-ack and every other kind have no direct-friend handling in v0.
 }
 

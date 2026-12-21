@@ -1,14 +1,21 @@
 import type { PeerKey } from "../../identity/index.js";
 import type { SocialSnapshot } from "../../social/contracts.js";
+import type { PresenceAudience } from "../../social/presence-policy.js";
+import { DEFAULT_PRESENCE_AUDIENCE } from "../../social/presence-policy.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
 import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
+import { createPresence } from "./presence.js";
 import { createTimers } from "./timers.js";
 
 export interface PeerCore {
   readonly key: PeerKey;
   run(command: CoreCommand): Promise<CommandResult>;
   read(): Promise<SocialSnapshot>;
+  /** the friends whose heartbeat is recent enough; in memory only. */
+  online(): ReadonlySet<PeerKey>;
+  /** who may see this peer online right now. */
+  presenceAudience(): PresenceAudience;
   restart(): Promise<void>;
   close(): Promise<void>;
   idle(): Promise<void>;
@@ -33,11 +40,13 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     const current = new CoreContext(settings);
     ctx = current;
     current.timers = createTimers(current);
+    current.presence = createPresence(current, options.presence);
     stop = options.transport.onStream((from, stream) =>
       current.track(handleStream(current, from, stream)));
     const startup = (async () => {
       await current.loadPeers();
       await current.timers.reconcile();
+      await current.presence.start();
     })();
     void startup.catch((error: unknown) => {
       current.emergent("startup_error", error instanceof Error ? error.message : String(error));
@@ -65,6 +74,8 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       return work;
     },
     async read() { return (await quiet()).read(); },
+    online: () => ctx?.presence.online() ?? new Set(),
+    presenceAudience: () => ctx?.presence.audience() ?? DEFAULT_PRESENCE_AUDIENCE,
     async restart() {
       await this.close();
       ready = open();
@@ -77,6 +88,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       } finally {
         stop();
         ctx.timers.close();
+        ctx.presence.close();
         await ctx.settled();
       }
     },

@@ -38,9 +38,9 @@ function snapshot(owner = localPeer): SocialSnapshot {
   };
 }
 
-function openLegacyV2Database(name: string): Promise<IDBDatabase> {
+function openLegacyV2Database(name: string, version = 2): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name, 2);
+    const request = indexedDB.open(name, version);
     request.onupgradeneeded = () => {
       const db = request.result;
       db.createObjectStore("social_snapshot", { keyPath: "localPeer" });
@@ -262,7 +262,7 @@ describe("IndexedDB social adapter", () => {
     );
     await write.commit();
 
-    const db = await openLegacyV2Database(databaseName);
+    const db = await openLegacyV2Database(databaseName, 3);
     const tx = db.transaction("social_snapshot", "readwrite");
     const key = `\u0000freqhole:social:opaque:v1:${localPeer}`;
     const row = await idbRequest(tx.objectStore("social_snapshot").get(key)) as

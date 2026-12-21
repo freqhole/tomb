@@ -90,7 +90,7 @@ describe("peer core", () => {
     world.network.setOnline(cast.nancy.key, true);
     world.clock.advance(31_000);
     await world.network.settle();
-    expect((await world.adapters.nancy.view()).friends).toEqual([{ peer: "sluggo", status: "accepted" }]);
+    expect((await world.adapters.nancy.view()).friends).toMatchObject([{ peer: "sluggo", status: "accepted" }]);
   });
 
   it("keeps pending requests and their retries across a restart", async () => {

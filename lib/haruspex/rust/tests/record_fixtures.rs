@@ -87,7 +87,7 @@ struct BoundsRecord {
     status: Value,
     direction: Value,
     alias: Value,
-    group_name: Value,
+    note: Value,
     created_at: Value,
     #[serde(default)]
     ext: Ext,
@@ -158,7 +158,7 @@ fn bounds_cases_match() {
             parsed.status,
             parsed.direction,
             parsed.alias,
-            parsed.group_name,
+            parsed.note,
             parsed.created_at,
         );
     }

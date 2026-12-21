@@ -7,24 +7,45 @@ import type { PeerKey } from "../identity/index.js";
 import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
 import type { FriendAction, FriendListViewModel } from "../panel/view-models/friend-list.js";
 import type { FriendRequestAction, FriendRequestListViewModel } from "../panel/view-models/friend-requests.js";
+import type { PresenceAudience } from "../social/presence-policy.js";
 import type { Cancel } from "./ports.js";
 
+export type { PresenceAudience };
+
 /**
- * every `needs: peer.<name>` annotation in a view-model or component names one of these. the
- * annotations are the source of the gaps list: a capability that is annotated but not in
- * IMPLEMENTED_CAPABILITIES (a constant the facade exports) is a gap.
+ * every `needs: peer.<name>` annotation in a view-model, component or story names one of these,
+ * and every one of these is either in IMPLEMENTED_CAPABILITIES or annotated somewhere: a test
+ * keeps the contract and the annotations in step. a capability that is annotated but not
+ * implemented is a gap.
  */
 export type PeerCapability =
   | "addFriend"
   | "respondToRequest"
   | "friendManagement"
   | "friendDirectory"
+  | "friendTags"
   | "requestInbox"
   | "requestOutcomes"
+  | "requestExpiry"
+  | "resendRequest"
+  | "retry"
   | "profileDisclosure"
   | "presence"
   | "lastSeen"
-  | "mutualFriends";
+  | "introductions"
+  | "relayMarker"
+  | "versionPolicy"
+  | "settings"
+  | "backupExport"
+  | "connectionControl"
+  | "destroyIdentity"
+  | "setProfile"
+  | "avatarBlob"
+  | "sendMessage"
+  | "reactions"
+  | "chatDelivery"
+  | "chatHistory"
+  | "readMarkers";
 
 export type PeerResult =
   | { readonly ok: true }
@@ -42,6 +63,8 @@ export interface PeerSnapshot {
   readonly requests: FriendRequestListViewModel;
   /** blocked people, most recently blocked first. */
   readonly blocked: readonly PersonView[];
+  /** who may see this peer online; changes take effect at the next heartbeat. */
+  readonly presence: { readonly audience: PresenceAudience };
   /** the state of this peer's add-friend attempt to each person it has asked, by person id. */
   readonly attempts: Readonly<Record<string, AddFriendViewModel>>;
   /** what was dropped, unsent or not understood since the peer opened; for logs and the gaps list. */
@@ -57,9 +80,15 @@ export interface Peer {
 
   addFriend(to: PeerKey, introduction?: string): Promise<PeerResult>;
   respondToRequest(requestId: string, action: FriendRequestAction): Promise<PeerResult>;
-  /** alias and mute carry `value`; block and remove do not. */
+  /**
+   * "alias" sets the alias (`value` blank or absent clears it), "tag" and "untag" add and remove
+   * the tag in `value`; "block" and "remove" take no value. alias and tags are local and never
+   * sent, and only a person that is already a friend (or blocked) can be edited.
+   */
   manageFriend(personId: string, action: FriendAction, value?: string): Promise<PeerResult>;
   unblock(personId: string): Promise<PeerResult>;
+  /** who may see this peer online (friends by default); an unknown value reads as nobody. */
+  setPresenceAudience(audience: PresenceAudience): Promise<PeerResult>;
 
   /** the capabilities this build can do; everything annotated in the view-models and not listed is a gap. */
   capabilities(): ReadonlySet<PeerCapability>;

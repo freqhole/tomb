@@ -218,3 +218,34 @@ export async function loadAuthorized(
     return { ok: false, error: storeFailure(error) };
   }
 }
+
+/**
+ * loads under authorization, lets `decide` produce a claimless decision from the snapshot, and
+ * applies and commits it in the same transaction. a refused decision or a failure rolls back.
+ */
+export async function applyLocalDecision(
+  store: SocialStore,
+  caller: Caller,
+  bounds: PolicyBounds,
+  registry: ExtRegistry,
+  scope: SocialScope,
+  now: UnixMillis,
+  decide: (snapshot: SocialSnapshot, policy: EffectiveSocialPolicy) => Result<Decision, SocialError>,
+): Promise<Result<Decision, SocialError>> {
+  const loaded = await loadAuthorized(store, caller, bounds, registry, scope, now);
+  if (!loaded.ok) return loaded;
+  const { tx, snapshot, policy } = loaded.value;
+  try {
+    const decision = decide(snapshot, policy);
+    if (!decision.ok) {
+      await rollback(tx);
+      return decision;
+    }
+    await tx.apply(decision.value.delta);
+    await tx.commit();
+    return decision;
+  } catch (error) {
+    await rollback(tx);
+    return { ok: false, error: storeFailure(error) };
+  }
+}

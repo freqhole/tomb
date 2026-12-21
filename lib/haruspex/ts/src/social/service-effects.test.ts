@@ -143,7 +143,7 @@ describe("send effects through the service", () => {
     const blocked = {
       id: "edge", rev: 0, updated_at: 1, deleted_at: null, v: 1, peer_key: remote,
       peer_key_status: "resolved", iroh_node_id: null, status: "blocked", direction: "inbound",
-      alias: null, group_name: null, created_at: 1, ext: {},
+      alias: null, tags: [], card: null, last_seen_at: null, created_at: 1, ext: {},
     };
     const store = createMemorySocialStore(snapshot([blocked]));
     const { calls, executor } = recorder();

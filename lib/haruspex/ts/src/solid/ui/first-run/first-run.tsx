@@ -1,4 +1,5 @@
 import { createUniqueId, For, Show } from "solid-js";
+import type { PresenceAudience } from "../../../social/presence-policy.js";
 import { joinClasses } from "../join-classes.js";
 import { PersonRow, type PersonRowProps } from "../people/person-row.jsx";
 
@@ -6,6 +7,8 @@ type IdentityPreview = { person: PersonRowProps["person"]; fingerprint?: string 
 
 export type FirstRunModel =
   | { step: "welcome" | "choice" | "restoring" }
+  /** "who can see me online", asked before the profile is created; friends unless the person picks another. */
+  | { step: "presence"; audience: PresenceAudience }
   | { step: "name"; name: string; preview?: IdentityPreview }
   | { step: "fresh" | "backup" | "done"; preview?: IdentityPreview }
   | { step: "error"; message: string };
@@ -41,6 +44,7 @@ export interface FirstRunProps {
 const actions: Record<FirstRunModel["step"], readonly FirstRunAction[]> = {
   welcome: ["start"],
   choice: ["create", "restore", "back"],
+  presence: [],
   name: [],
   fresh: ["continue-to-backup"],
   backup: ["acknowledge-backup"],

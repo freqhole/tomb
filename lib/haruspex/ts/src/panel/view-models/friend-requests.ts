@@ -12,7 +12,7 @@ interface RequestDetails {
 export type IncomingFriendRequestView = RequestDetails & {
   direction: "incoming";
   status: "pending" | "accepted" | "declined" | "blocked" | "ignored"; // needs: peer.requestInbox
-  mutualFriends?: readonly string[]; // needs: peer.mutualFriends
+  mutualFriends?: readonly string[]; // needs: peer.introductions
   relayed?: boolean;
   receivedAt?: number;
   image?: string;

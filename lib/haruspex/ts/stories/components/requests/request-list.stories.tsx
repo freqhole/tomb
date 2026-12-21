@@ -17,7 +17,7 @@ const meta = {
   args: { model, onAction: fn() },
   parameters: {
     docs: { description: { component: "puts incoming requests ahead of your outgoing outcomes and shows the supplied pending count." } },
-    haruspex: { flow: "F3", matrix: [6], needs: ["peer.requestInbox", "peer.requestOutcomes", "peer.mutualFriends", "peer.respondToRequest", "peer.profileDisclosure"] },
+    haruspex: { flow: "F3", matrix: [6], needs: ["peer.requestInbox", "peer.requestOutcomes", "peer.introductions", "peer.respondToRequest", "peer.profileDisclosure"] },
   },
 } satisfies Meta<typeof RequestList>;
 

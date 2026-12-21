@@ -40,7 +40,7 @@ describe("panel mounting demo", () => {
     const edge = friendEdgeSchema().parse({
       id: "friend-1", rev: 1, updated_at: 1, deleted_at: null, v: 1,
       peer_key: known.from, peer_key_status: "resolved", iroh_node_id: null,
-      status: "accepted", direction: "inbound", alias: null, group_name: null,
+      status: "accepted", direction: "inbound", alias: null, tags: [], card: null, last_seen_at: null,
       created_at: 1, ext: {},
     });
     const action = vi.fn();

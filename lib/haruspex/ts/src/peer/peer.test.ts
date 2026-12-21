@@ -27,7 +27,8 @@ it("projects real request details, resolves by id, and preserves person tone acr
   await network.settle();
   const snapshot = await sluggo.snapshot();
   expect(snapshot.friends.groups[0].friends[0]).toMatchObject({
-    person: request.person, presence: "unknown", addedAt: expect.any(Number),
+    // the friend's own stored card now supplies the description
+    person: { ...request.person, description: cast.nancy.card.bio }, presence: "online", addedAt: expect.any(Number),
   });
   expect(snapshot.requests).toMatchObject({ pendingCount: 0, incoming: [{ status: "accepted" }] });
   expect((await nancy.snapshot()).attempts[sluggo.key].state).toBe("accepted");
@@ -92,9 +93,9 @@ it("keeps unsupported actions explicit and blocks a request without reporting a 
   expect(await sluggo.respondToRequest(request.id, "ignore")).toEqual({
     ok: false, reason: "not_implemented", capability: "respondToRequest",
   });
-  for (const action of ["alias", "mute"] as const) {
-    expect(await sluggo.manageFriend(nancy.key, action)).toEqual({
-      ok: false, reason: "not_implemented", capability: "friendManagement",
+  for (const action of ["tag", "untag"] as const) {
+    expect(await sluggo.manageFriend(nancy.key, action, "family")).toEqual({
+      ok: false, reason: "refused", detail: "no such friend",
     });
   }
   expect(await sluggo.respondToRequest(request.id, "block")).toEqual({ ok: true });

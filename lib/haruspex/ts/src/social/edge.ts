@@ -1,6 +1,7 @@
 import type { PeerKey } from "../identity/index.js";
 import type { FriendEdgeRecord } from "../record/friend-edge.js";
 import { friendEdgeSchema } from "../record/friend-edge.js";
+import type { ContactProfile } from "./contact-profile.js";
 import type { DeltaOperation, Result, SocialError, SocialSnapshot } from "./contracts.js";
 import { invalidRecord, nextRevision } from "./decide-shared.js";
 import { UnixMillisSchema, type UnixMillis } from "./primitives.js";
@@ -18,8 +19,9 @@ type EdgeStatus = "accepted" | "blocked";
 
 /**
  * creates or updates the single edge for a peer. an existing record keeps its id, alias and
- * group and gets rev + 1; a new record needs `newId` from the host. returns no operation
- * when the live edge already says what is wanted.
+ * tags and gets rev + 1; a new record needs `newId` from the host. returns no operation
+ * when the live edge already says what is wanted. `card` is stored on a new or revived edge
+ * only when the caller got it from the authenticated friend.
  */
 export function upsertEdge(
   snapshot: SocialSnapshot,
@@ -28,6 +30,7 @@ export function upsertEdge(
   direction: "outbound" | "inbound",
   now: UnixMillis,
   newId: string | undefined,
+  card: ContactProfile | null = null,
 ): Result<readonly DeltaOperation[], SocialError> {
   const existing = anyEdge(snapshot, peer);
   const live = existing?.deleted_at == null ? existing : undefined;
@@ -51,14 +54,19 @@ export function upsertEdge(
       status,
       direction,
       alias: null,
-      group_name: null,
+      tags: [],
+      card,
+      last_seen_at: null,
       created_at: now,
       ext: {},
     });
   } else {
     const rev = nextRevision(existing.rev, "friend edge revision");
     if (!rev.ok) return rev;
-    record = { ...existing, rev: rev.value, updated_at: now, deleted_at: null, status, direction };
+    record = {
+      ...existing, rev: rev.value, updated_at: now, deleted_at: null, status, direction,
+      card: card ?? existing.card,
+    };
   }
   return { ok: true, value: [{ op: "upsert", record: { kind: "friend_edge", record } }] };
 }

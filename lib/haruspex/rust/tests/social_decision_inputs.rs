@@ -89,6 +89,7 @@ fn constructed_values_are_validated_without_serde() {
         outcome: social::FriendOutcome::Accepted,
         resolved_at: social::UnixMillis::new(0).unwrap(),
         request_deadline: None,
+        profile: None,
     }
     .validate()
     .is_err());

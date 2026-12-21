@@ -42,7 +42,7 @@ export interface CastMember {
 // ---- scenario format (shared by rust and ts; files live in lib/haruspex/rust/fixtures/scenarios) ----
 
 export type ScenarioStep =
-  /** run a command as one peer. commands in v0: addFriend {to}, acceptRequest {from}, declineRequest {from}, block {peer}, unblock {peer}, removeFriend {peer}. */
+  /** run a command as one peer. commands: addFriend {to}, acceptRequest {from}, declineRequest {from}, block {peer}, unblock {peer}, removeFriend {peer}, setAlias {peer, alias}, addTag {peer, tag}, removeTag {peer, tag}, setPresenceAudience {audience}. */
   | { readonly peer: CastName; readonly do: string; readonly args?: Readonly<Record<string, unknown>> }
   /** partial-match assertion on that peer's ScenarioView: every field named here must match, extra fields are ignored. */
   | { readonly peer: CastName; readonly expect: Readonly<Record<string, unknown>> }
@@ -61,11 +61,23 @@ export interface Scenario {
 
 /** what an assertion sees: peers are cast names where known, otherwise the key text. */
 export interface ScenarioView {
-  readonly friends: readonly { readonly peer: string; readonly status: "pending" | "accepted" | "allowed" | "blocked" }[];
+  readonly friends: readonly {
+    readonly peer: string;
+    readonly status: "pending" | "accepted" | "allowed" | "blocked";
+    /** the friend's display name (its stored card, else the directory); only on accepted friends. */
+    readonly name?: string;
+    readonly alias?: string | null;
+    readonly tags?: readonly string[];
+    readonly presence?: "online" | "offline" | "nearby" | "unknown";
+    /** when a heartbeat from the friend was last recorded, in milliseconds, or null. */
+    readonly lastSeen?: number | null;
+  }[];
   readonly requests: {
     readonly incoming: readonly { readonly from: string; readonly status: string; readonly expiresAt: number | null }[];
     readonly outgoing: readonly { readonly to: string; readonly status: string; readonly expiresAt: number | null }[];
   };
+  /** who may see this peer online. */
+  readonly audience: string;
 }
 
 /** the adapter the runner drives over the peer facade. */
@@ -75,6 +87,8 @@ export interface ScenarioPeer {
   view(): Promise<ScenarioView>;
   /** closes and reopens the peer on the same store, as an app does at launch. */
   restart(): Promise<void>;
+  /** resolves when the peer's background work (timers, incoming streams) has settled. */
+  idle?(): Promise<void>;
 }
 
 /** what the runner needs from its environment. */

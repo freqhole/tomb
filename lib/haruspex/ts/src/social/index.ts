@@ -132,12 +132,13 @@ export {
 } from "./profile.js";
 export { recordFriendRequestAttempt, RequestRateError } from "./rate.js";
 export type { RequestRateDecision } from "./rate.js";
+export { ContactProfileSchema } from "./contact-profile.js";
+export type { ContactProfile } from "./contact-profile.js";
 export {
-  ContactProfileSchema,
   ContactSnapshotSchema,
   contactSnapshotFromIntroduction,
 } from "./contact.js";
-export type { ContactProfile, ContactSnapshot } from "./contact.js";
+export type { ContactSnapshot } from "./contact.js";
 export {
   DecisionClaimStateSchema,
   DecisionSchema,
@@ -204,6 +205,32 @@ export {
   decidePruneExpired,
   decideResolveRequest,
 } from "./decide.js";
+export {
+  LAST_SEEN_MIN_GAP_MS,
+  decideContactCard,
+  decideFriendLabel,
+  decideLastSeen,
+} from "./decide-friend.js";
+export type { ContactCardEvent, FriendLabelCommand, LastSeenEvent } from "./decide-friend.js";
+export {
+  ALIAS_MAX_CHARS,
+  MAX_TAGS,
+  TAG_MAX_CHARS,
+  normalizeAlias,
+  normalizeContactCard,
+  normalizeTag,
+  validTagList,
+} from "./friend-labels.js";
+export type { ContactCardInput, Labelled } from "./friend-labels.js";
+export { FriendEdgeService } from "./friend-service.js";
+export type { FriendEdgeServiceOptions } from "./friend-service.js";
+export {
+  DEFAULT_PRESENCE_AUDIENCE,
+  acceptPresence,
+  mayReceivePresence,
+  parsePresenceAudience,
+} from "./presence-policy.js";
+export type { PresenceAudience } from "./presence-policy.js";
 export { createMemorySocialStore } from "./memory.js";
 export { createIndexedDbSocialStore } from "./idb.js";
 export { socialOwnerKey } from "./owner.js";

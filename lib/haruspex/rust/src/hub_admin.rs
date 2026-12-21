@@ -91,8 +91,12 @@ fn admin_edge(
     )
     .carry_from(existing)
     .map_err(|error| error.to_string())?;
-    edge.alias = existing.and_then(|edge| edge.alias.clone());
-    edge.group_name = existing.and_then(|edge| edge.group_name.clone());
+    if let Some(existing) = existing {
+        edge.alias = existing.alias.clone();
+        edge.tags = existing.tags.clone();
+        edge.card = existing.card.clone();
+        edge.last_seen_at = existing.last_seen_at;
+    }
     Ok(edge)
 }
 
