@@ -1,63 +1,14 @@
 import type {
-  ChatComposerKey,
   ChatMessage,
   ChatMessageDay,
-  ChatMessageListKey,
   ChatMessageStatus,
   ChatReaction,
   ChatReactionOption,
-  ChatReactionsKey,
-  ChatReactionsTranslate,
   ChatReader,
-  ChatThreadKey,
-  ChatThreadValues,
-  FriendContextMenuKey,
 } from "@freqhole/haruspex/solid/ui";
 import { people, type CastName } from "../../_data/cast";
 
 type Person = (typeof people)[CastName];
-
-const messageStrings: Record<ChatMessageListKey, string> = {
-  messages: "conversation messages",
-  "no-messages": "no messages yet",
-  you: "you",
-  pending: "queued",
-  failed: "could not send",
-  sent: "sent",
-  delivered: "delivered",
-};
-
-const composerStrings: Record<Exclude<ChatComposerKey, "remove-attachment">, string> = {
-  message: "message",
-  send: "send",
-  sending: "sending message",
-  queue: "queue message",
-  offline: "offline · outgoing messages will be queued",
-  attachments: "attachments",
-};
-
-export const translateMessages = (key: ChatMessageListKey) => messageStrings[key];
-export const translateComposer = (key: ChatComposerKey, values?: { label: string }) =>
-  key === "remove-attachment" ? `remove ${values?.label ?? "attachment"}` : composerStrings[key];
-
-const threadStrings: Record<Exclude<ChatThreadKey, ChatMessageListKey>, string> = {
-  history: "conversation history",
-  unread: "new",
-  "loading-older": "loading older messages",
-  start: "this is the start of the conversation",
-  "jump-to-latest": "back to current",
-};
-
-export const translateThread = (key: ChatThreadKey, values?: ChatThreadValues): string => {
-  if (key === "jump-to-latest" && values?.count) return `${values.count} new ${values.count === 1 ? "message" : "messages"}`;
-  return key in threadStrings ? threadStrings[key as keyof typeof threadStrings] : messageStrings[key as ChatMessageListKey];
-};
-
-export const translateReaders = (readers: readonly ChatReader[]): string => {
-  const names = readers.map(reader => reader.name);
-  if (names.length <= 2) return `read by ${names.join(" and ")}`;
-  return `read by ${names[0]}, ${names[1]} and ${names.length - 2} more`;
-};
 
 export const reader = (person: Person): ChatReader => ({ id: person.id, name: person.name, accent: person.tone });
 
@@ -200,18 +151,6 @@ export const reactionThread = byDay([
   }),
 ]);
 
-const reactionStrings: Record<Exclude<ChatReactionsKey, "reaction-count">, string> = {
-  reactions: "reactions",
-  "add-reaction": "add reaction",
-  "pick-reaction": "pick a reaction",
-  "more-reactions": "more reactions",
-  "custom-reaction": "type a reaction",
-  "cancel-custom-reaction": "cancel",
-};
-
-export const translateReactions: ChatReactionsTranslate = (key, values) =>
-  key === "reaction-count" ? `${values?.reaction ?? ""}, ${values?.count ?? 0} ${values?.count === 1 ? "reaction" : "reactions"}` : reactionStrings[key];
-
 const options = (...labels: (keyof typeof reactionKeys)[]): readonly ChatReactionOption[] =>
   labels.map(label => ({ key: reactionKeys[label], label }));
 // the prototype's quick-react bar and its small picker grid.
@@ -219,13 +158,3 @@ export const quickReactionOptions = options("fire", "heart", "thumbs up", "laugh
 export const reactionOptions = options(
   "fire", "purple heart", "eyes", "note", "sparkles", "raised hands", "skull", "mind blown", "clap", "notes", "heart", "heart eyes",
 );
-
-const friendMenuStrings: Record<FriendContextMenuKey, string> = {
-  menu: "friend actions",
-  dm: "message",
-  alias: "set alias",
-  block: "block",
-  unblock: "unblock",
-  remove: "remove friend",
-};
-export const translateFriendMenu = (key: FriendContextMenuKey) => friendMenuStrings[key];

@@ -61,7 +61,6 @@ const meta = {
   parameters: { haruspex: { flow: "F10", needs: [] } },
   args: {
     state: hubAccount(memberGroups, null, false, null),
-    translate: defaultUiTranslator,
   },
 } satisfies Meta<typeof HxGroupPanel>;
 

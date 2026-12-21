@@ -33,7 +33,6 @@ const meta = {
   parameters: { haruspex: { flow: "F7", needs: [] } },
   args: {
     input: populated,
-    translate: defaultUiTranslator,
     onAction: fn(),
   },
   render: args => (

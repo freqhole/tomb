@@ -1,7 +1,6 @@
 import { BackupRow } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
-import { translateBackup } from "./fixtures";
 
 const meta = {
   title: "Components/Settings/Backup row",
@@ -14,7 +13,6 @@ const meta = {
   args: {
     status: "idle",
     lastExportLabel: "last exported dec 1, 2026",
-    translate: translateBackup,
     onExport: fn(),
   },
 } satisfies Meta<typeof BackupRow>;

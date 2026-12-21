@@ -45,7 +45,17 @@ export type PeerCapability =
   | "reactions"
   | "chatDelivery"
   | "chatHistory"
-  | "readMarkers";
+  | "readMarkers"
+  | "appConsent"
+  | "accessRequests"
+  | "groupAccess"
+  | "extensionSupport"
+  | "devices"
+  | "deviceLink"
+  | "deviceSync"
+  | "devicePresence"
+  | "identityMove"
+  | "sealedBackup";
 
 export type PeerResult =
   | { readonly ok: true }

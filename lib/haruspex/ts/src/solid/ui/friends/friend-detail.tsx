@@ -2,12 +2,7 @@ import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
-
-export type FriendDetailTranslate = (key:
-  | "back" | "alias" | "no-alias" | "edit-alias" | "save" | "cancel"
-  | "peer-id" | "copy-id" | "copied" | "tags" | "no-tags" | "add-tag" | "new-tag" | "remove-tag"
-  | "remove" | "remove-confirm-title" | "remove-confirm-detail" | "remove-confirm" | "removing",
-) => string;
+import { useT } from "../i18n/context.jsx";
 
 export type FriendDetailRemoveStep = "idle" | "confirming" | "removing";
 
@@ -57,7 +52,6 @@ export interface FriendDetailProps {
   onRemove: () => void; // needs: peer.friendManagement
   onRemoveConfirm: () => void; // needs: peer.friendManagement
   onRemoveCancel: () => void; // needs: peer.friendManagement
-  translate: FriendDetailTranslate;
   class?: string;
   classes?: FriendDetailClasses;
 }
@@ -65,7 +59,7 @@ export interface FriendDetailProps {
 export function FriendDetail(props: FriendDetailProps) {
   const id = createUniqueId();
   const [tagDraft, setTagDraft] = createSignal<string>();
-  const t = (key: Parameters<FriendDetailTranslate>[0]) => props.translate(key);
+  const t = useT();
   const rowClass = () => joinClasses("hx-friend-detail__row", props.classes?.row);
   const labelClass = () => joinClasses("hx-friend-detail__label", props.classes?.label);
   const buttonClass = (...extra: Array<string | undefined>) => joinClasses("hx-friend-detail__button", props.classes?.button, ...extra);
@@ -77,7 +71,7 @@ export function FriendDetail(props: FriendDetailProps) {
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="m15 6-6 6 6 6" />
         </svg>
-        {t("back")}
+        {t("friends-detail-back")}
       </button>
 
       <header class={joinClasses("hx-friend-detail__header", props.classes?.header)}>
@@ -96,8 +90,8 @@ export function FriendDetail(props: FriendDetailProps) {
       <dl class="hx-friend-detail__rows">
         <div class={rowClass()}>
           <dt class={labelClass()}>
-            <Show when={props.aliasEditing} fallback={t("alias")}>
-              <label for={`${id}-alias`}>{t("alias")}</label>
+            <Show when={props.aliasEditing} fallback={t("friends-detail-alias")}>
+              <label for={`${id}-alias`}>{t("friends-detail-alias")}</label>
             </Show>
           </dt>
           <dd class="hx-friend-detail__value">
@@ -105,10 +99,10 @@ export function FriendDetail(props: FriendDetailProps) {
               when={props.aliasEditing}
               fallback={
                 <>
-                  <Show when={props.alias} fallback={<span class="hx-friend-detail__muted">{t("no-alias")}</span>}>
+                  <Show when={props.alias} fallback={<span class="hx-friend-detail__muted">{t("friends-detail-no-alias")}</span>}>
                     <span>{props.alias}</span>
                   </Show>
-                  <button type="button" class={buttonClass()} onClick={() => props.onAliasEdit()}>{t("edit-alias")}</button>
+                  <button type="button" class={buttonClass()} onClick={() => props.onAliasEdit()}>{t("friends-detail-edit-alias")}</button>
                 </>
               }
             >
@@ -125,29 +119,29 @@ export function FriendDetail(props: FriendDetailProps) {
                   value={props.aliasDraft ?? ""}
                   onInput={event => props.onAliasDraftChange(event.currentTarget.value)}
                 />
-                <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("save")}</button>
-                <button type="button" class={buttonClass()} onClick={() => props.onAliasCancel()}>{t("cancel")}</button>
+                <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("friends-detail-save")}</button>
+                <button type="button" class={buttonClass()} onClick={() => props.onAliasCancel()}>{t("friends-detail-cancel")}</button>
               </form>
             </Show>
           </dd>
         </div>
 
         <div class={rowClass()}>
-          <dt class={labelClass()}>{t("peer-id")}</dt>
+          <dt class={labelClass()}>{t("friends-detail-peer-id")}</dt>
           <dd class="hx-friend-detail__value">
             <code title={props.fullId}>{props.shortId}</code>
-            <button type="button" class={buttonClass()} onClick={() => props.onCopyId(props.fullId)}>{t("copy-id")}</button>
-            <span role="status" class="hx-friend-detail__copied">{props.copied ? t("copied") : ""}</span>
+            <button type="button" class={buttonClass()} onClick={() => props.onCopyId(props.fullId)}>{t("friends-detail-copy-id")}</button>
+            <span role="status" class="hx-friend-detail__copied">{props.copied ? t("friends-detail-copied") : ""}</span>
           </dd>
         </div>
 
         <div class={rowClass()}>
-          <dt class={labelClass()}>{t("tags")}</dt>
+          <dt class={labelClass()}>{t("friends-detail-tags")}</dt>
           <dd class="hx-friend-detail__value hx-friend-detail__chips">
-            <For each={props.tags} fallback={<span class="hx-friend-detail__muted">{t("no-tags")}</span>}>{tag => (
+            <For each={props.tags} fallback={<span class="hx-friend-detail__muted">{t("friends-detail-no-tags")}</span>}>{tag => (
               <span class={chipClass()}>
                 {tag}
-                <button type="button" class="hx-friend-detail__chip-remove" aria-label={`${t("remove-tag")}: ${tag}`} onClick={() => props.onRemoveTag(tag)}>
+                <button type="button" class="hx-friend-detail__chip-remove" aria-label={t("friends-remove-tag-label", { tag })} onClick={() => props.onRemoveTag(tag)}>
                   <span aria-hidden="true">×</span>
                 </button>
               </span>
@@ -155,14 +149,14 @@ export function FriendDetail(props: FriendDetailProps) {
             <Show when={props.availableTags.length}>
               <select
                 class={joinClasses(chipClass(), "hx-friend-detail__chip--add")}
-                aria-label={t("add-tag")}
+                aria-label={t("friends-detail-add-tag")}
                 onChange={event => {
                   const tag = event.currentTarget.value;
                   event.currentTarget.value = "";
                   if (tag) props.onAddTag(tag);
                 }}
               >
-                <option value="">{t("add-tag")}</option>
+                <option value="">{t("friends-detail-add-tag")}</option>
                 <For each={props.availableTags}>{tag => <option value={tag}>{tag}</option>}</For>
               </select>
             </Show>
@@ -170,7 +164,7 @@ export function FriendDetail(props: FriendDetailProps) {
               when={tagDraft() !== undefined}
               fallback={
                 <button type="button" class={joinClasses(chipClass(), "hx-friend-detail__chip--new")} onClick={() => setTagDraft("")}>
-                  <span aria-hidden="true">+ </span>{t("new-tag")}
+                  <span aria-hidden="true">+ </span>{t("friends-detail-new-tag")}
                 </button>
               }
             >
@@ -185,15 +179,15 @@ export function FriendDetail(props: FriendDetailProps) {
               >
                 <input
                   class={joinClasses("hx-friend-detail__input", props.classes?.input)}
-                  aria-label={t("new-tag")}
+                  aria-label={t("friends-detail-new-tag")}
                   maxLength={32}
                   value={tagDraft() ?? ""}
                   onInput={event => setTagDraft(event.currentTarget.value)}
                   onKeyDown={event => { if (event.key === "Escape") setTagDraft(undefined); }}
                   ref={input => queueMicrotask(() => input.focus())}
                 />
-                <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("save")}</button>
-                <button type="button" class={buttonClass()} onClick={() => setTagDraft(undefined)}>{t("cancel")}</button>
+                <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("friends-detail-save")}</button>
+                <button type="button" class={buttonClass()} onClick={() => setTagDraft(undefined)}>{t("friends-detail-cancel")}</button>
               </form>
             </Show>
           </dd>
@@ -205,16 +199,16 @@ export function FriendDetail(props: FriendDetailProps) {
       <div class={joinClasses("hx-friend-detail__remove", props.classes?.remove)}>
         <Switch>
           <Match when={props.removeStep === "idle"}>
-            <button type="button" class={buttonClass("hx-friend-detail__button--danger-outline")} onClick={() => props.onRemove()}>{t("remove")}</button>
+            <button type="button" class={buttonClass("hx-friend-detail__button--danger-outline")} onClick={() => props.onRemove()}>{t("friends-detail-remove")}</button>
           </Match>
           <Match when={props.removeStep !== "idle"}>
-            <div role="group" aria-label={t("remove-confirm-title")} class={joinClasses("hx-friend-detail__confirm", props.classes?.confirm)}>
-              <p>{t("remove-confirm-detail")}</p>
+            <div role="group" aria-label={t("friends-detail-remove-confirm-title")} class={joinClasses("hx-friend-detail__confirm", props.classes?.confirm)}>
+              <p>{t("friends-detail-remove-confirm-detail")}</p>
               <div class="hx-friend-detail__confirm-actions">
                 <button type="button" class={buttonClass("hx-friend-detail__button--danger")} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveConfirm()}>
-                  {props.removeStep === "removing" ? t("removing") : t("remove-confirm")}
+                  {t(props.removeStep === "removing" ? "friends-detail-removing" : "friends-detail-remove-confirm")}
                 </button>
-                <button type="button" class={buttonClass()} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveCancel()}>{t("cancel")}</button>
+                <button type="button" class={buttonClass()} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveCancel()}>{t("friends-detail-cancel")}</button>
               </div>
             </div>
           </Match>

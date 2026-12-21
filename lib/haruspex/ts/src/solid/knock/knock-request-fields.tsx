@@ -1,4 +1,5 @@
-import { defaultUiTranslator, type UiTranslator } from "../../i18n/index.js";
+import type { UiTranslator } from "../../i18n/index.js";
+import { useT } from "../ui/i18n/context.jsx";
 
 export interface KnockRequestFieldsProps {
   idPrefix: string;
@@ -13,7 +14,7 @@ export interface KnockRequestFieldsProps {
 }
 
 export function KnockRequestFields(props: KnockRequestFieldsProps) {
-  const t = props.translate ?? defaultUiTranslator;
+  const t = props.translate ?? useT();
   return (
     <div class={props.classes?.container}>
       <p class={props.classes?.description}>{t("knock-request-description")}</p>
@@ -24,6 +25,7 @@ export function KnockRequestFields(props: KnockRequestFieldsProps) {
         <input
           id={`${props.idPrefix}-username`}
           type="text"
+          name="username"
           value={props.initialUsername ?? ""}
           placeholder={t("knock-request-name-placeholder")}
           class={props.classes?.input}
@@ -35,6 +37,7 @@ export function KnockRequestFields(props: KnockRequestFieldsProps) {
         </label>
         <textarea
           id={`${props.idPrefix}-message`}
+          name="message"
           value={props.message ?? ""}
           onInput={(event) => props.onMessageChange?.(event.currentTarget.value)}
           maxLength={props.maxMessageLength}

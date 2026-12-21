@@ -3,7 +3,6 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
-import { translatePanelToolbar } from "./fixtures";
 
 const meta = {
   title: "Components/Panel shell/Toolbar",
@@ -17,7 +16,6 @@ const meta = {
     me: people.nancy,
     presence: "online",
     requestCount: 0,
-    translate: translatePanelToolbar,
     onRequests: fn(),
     onProfile: fn(),
   },

@@ -1,4 +1,5 @@
 import { addFriendStage, addFriendStateFixtures as fixtures, storyPeople } from "@freqhole/haruspex/testing";
+import { storyTranslator } from "../../_support/pseudo";
 import { AddFriendSheet, type AddFriendSheetProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
@@ -64,12 +65,13 @@ type Story = StoryObj<typeof meta>;
 
 export const Static: Story = {
   name: "static stage",
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const pending = within(canvas.getByRole("region", { name: "add a friend for sluggo" }));
-    await expect(pending.getByRole("textbox", { name: "their id" })).toHaveAttribute("readonly");
-    await expect(pending.getByRole("textbox", { name: "introduction optional" })).toHaveAttribute("readonly");
-    await expect(pending.getByRole("button", { name: "send request" })).toBeDisabled();
+    await expect(pending.getByRole("textbox", { name: t("friends-add-their-id") })).toHaveAttribute("readonly");
+    await expect(pending.getByRole("textbox", { name: `${t("friends-add-introduction")} ${t("friends-add-optional")}` })).toHaveAttribute("readonly");
+    await expect(pending.getByRole("button", { name: t("friends-add-send") })).toBeDisabled();
 
     const offline = within(canvas.getByRole("region", { name: "add a friend for fritzi" }));
     await expect(offline.getByRole("status")).toHaveTextContent("queued offline");

@@ -3,6 +3,7 @@ import type { AddFriendTab, AddFriendViewModel } from "../../../panel/view-model
 import { PersonRow } from "../people/person-row.jsx";
 import { ProfileCard } from "../people/profile-card.jsx";
 import { StatusBadge } from "../people/status-badge.jsx";
+import { useT } from "../i18n/context.jsx";
 
 export interface AddFriendSheetClasses {
   root?: string;
@@ -27,6 +28,7 @@ export interface AddFriendSheetProps {
 }
 
 export function AddFriendSheet(props: AddFriendSheetProps) {
+  const t = useT();
   const pending = () => props.model.state === "pending";
   const showsFeedback = () => {
     const state = props.model.state;
@@ -34,13 +36,13 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
   };
 
   return (
-    <section class={`hx-sheet ${props.classes?.root ?? ""}`} aria-label={props.ariaLabel ?? "add a friend"}>
+    <section class={`hx-sheet ${props.classes?.root ?? ""}`} aria-label={props.ariaLabel ?? t("friends-add-title")}>
       <header class={`hx-sheet__header ${props.classes?.header ?? ""}`}>
         <div>
-          <p class="hx-eyebrow">make a connection</p>
-          <h1>add a friend</h1>
+          <p class="hx-eyebrow">{t("friends-add-eyebrow")}</p>
+          <h1>{t("friends-add-title")}</h1>
           <Show when={!showsFeedback()}>
-            <p>find someone and choose what to say hello with.</p>
+            <p>{t("friends-add-detail")}</p>
           </Show>
         </div>
       </header>
@@ -67,38 +69,38 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
           </Show>
         </div>
       }>
-        <nav class={`hx-tabs ${props.classes?.tabs ?? ""}`} aria-label={props.navigationAriaLabel ?? "ways to add a friend"}>
-          <button type="button" aria-pressed={props.model.tab === "link"} onClick={() => props.onTabChange?.("link")} disabled={pending() || !props.onTabChange}>link or qr</button>
-          <button type="button" aria-pressed={props.model.tab === "nearby"} onClick={() => props.onTabChange?.("nearby")} disabled={pending() || !props.onTabChange}>nearby</button>
-          <button type="button" aria-pressed={props.model.tab === "id"} onClick={() => props.onTabChange?.("id")} disabled={pending() || !props.onTabChange}>paste an id</button>
+        <nav class={`hx-tabs ${props.classes?.tabs ?? ""}`} aria-label={props.navigationAriaLabel ?? t("friends-add-methods")}>
+          <For each={["link", "nearby", "id"] as const}>{tab => (
+            <button type="button" aria-pressed={props.model.tab === tab} onClick={() => props.onTabChange?.(tab)} disabled={pending() || !props.onTabChange}>{t(`friends-add-${tab}`)}</button>
+          )}</For>
         </nav>
         <div class={`hx-sheet__content ${props.classes?.content ?? ""}`}>
           <Show when={props.model.tab === "link"}>
-            <p class="hx-hint">open a shared link or scan a qr code to see their profile.</p>
-            <button type="button" class="hx-button hx-button--secondary" disabled>scan a qr code</button>
+            <p class="hx-hint">{t("friends-add-link-hint")}</p>
+            <button type="button" class="hx-button hx-button--secondary" disabled>{t("friends-add-scan")}</button>
           </Show>
           <Show when={props.model.tab === "nearby"}>
-            <p class="hx-hint">people who choose to be discoverable nearby will appear here.</p>
+            <p class="hx-hint">{t("friends-add-nearby-hint")}</p>
           </Show>
           <Show when={props.model.tab === "id"}>
             <label class="hx-label">
-              their id
-              <input value={props.model.peerId} onInput={event => !pending() && props.onPeerIdChange?.(event.currentTarget.value)} placeholder="paste an id" readOnly={pending()} disabled={!pending() && !props.onPeerIdChange} />
+              {t("friends-add-their-id")}
+              <input value={props.model.peerId} onInput={event => !pending() && props.onPeerIdChange?.(event.currentTarget.value)} placeholder={t("friends-add-id")} readOnly={pending()} disabled={!pending() && !props.onPeerIdChange} />
             </label>
           </Show>
           <ProfileCard person={props.model.person} class={props.classes?.profile} />
           <label class="hx-label">
-            introduction <span>optional</span>
-            <textarea value={props.model.introduction} onInput={event => !pending() && props.onIntroductionChange?.(event.currentTarget.value)} placeholder="say a little about yourself" readOnly={pending()} disabled={!pending() && !props.onIntroductionChange} />
+            {t("friends-add-introduction")} <span>{t("friends-add-optional")}</span>
+            <textarea value={props.model.introduction} onInput={event => !pending() && props.onIntroductionChange?.(event.currentTarget.value)} placeholder={t("friends-add-introduction-placeholder")} readOnly={pending()} disabled={!pending() && !props.onIntroductionChange} />
           </label>
           <div class={`hx-sheet__status ${props.classes?.status ?? ""}`} role="status">
             <StatusBadge text={props.model.status} />
             <p>{props.model.detail}</p>
           </div>
           <div class={`hx-sheet__actions ${props.classes?.actions ?? ""}`}>
-            <button type="button" class="hx-button hx-button--primary" disabled={pending() || !props.onSend} onClick={() => props.onSend?.()}>send request</button>
+            <button type="button" class="hx-button hx-button--primary" disabled={pending() || !props.onSend} onClick={() => props.onSend?.()}>{t("friends-add-send")}</button>
           </div>
-          <p class="hx-capability">preview only: sending needs peer.addFriend.</p>
+          <p class="hx-capability">{t("friends-add-preview")}</p>
         </div>
       </Show>
     </section>

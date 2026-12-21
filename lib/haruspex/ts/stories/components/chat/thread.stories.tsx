@@ -1,4 +1,5 @@
 import { ChatThread } from "@freqhole/haruspex/solid/ui";
+import { storyTranslator } from "../../_support/pseudo";
 import { createSignal, type JSX } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
@@ -9,8 +10,6 @@ import {
   pagedThread,
   reactionThread,
   receiptsThread,
-  translateReaders,
-  translateThread,
   unreadThread,
 } from "./fixtures";
 import { castAvatar, ReactionThread } from "./reaction-thread";
@@ -35,8 +34,7 @@ const meta = {
   args: {
     conversationId: "record-club",
     groups: groupedThread,
-    translate: translateThread,
-    translateReaders,
+    showReaderNames: true,
     avatar: castAvatar,
     hasOlder: false,
     loadingOlder: false,
@@ -149,19 +147,19 @@ export const ReactionOverlayOpen: Story = {
     haruspex: { needs: ["peer.sendMessage", "peer.reactions"] },
   },
   render: args => <ReactionThread {...args} />,
-  play: async ({ canvasElement }) => {
-    await openReactionOverlay(canvasElement);
+  play: async ({ canvasElement, globals }) => {
+    await openReactionOverlay(canvasElement, storyTranslator(globals.locale));
   },
 };
 
-async function openReactionOverlay(canvasElement: HTMLElement) {
+async function openReactionOverlay(canvasElement: HTMLElement, t: ReturnType<typeof storyTranslator>) {
   const row = await waitFor(() => {
     const found = canvasElement.querySelector<HTMLElement>('[data-message-id="x3"]');
     if (!found) throw new Error("message row missing");
     return found;
   });
-  await userEvent.click(within(row).getByRole("button", { name: "add reaction" }));
-  await expect(await within(canvasElement.ownerDocument.body).findByRole("toolbar", { name: "pick a reaction" })).toBeInTheDocument();
+  await userEvent.click(within(row).getByRole("button", { name: t("chat-add-reaction") }));
+  await expect(await within(canvasElement.ownerDocument.body).findByRole("toolbar", { name: t("chat-pick-reaction") })).toBeInTheDocument();
 }
 
 export const NarrowWidth: Story = {

@@ -6,6 +6,7 @@ export type FriendPresence = "online" | "offline" | "nearby" | "unknown";
 export interface FriendView {
   person: PersonView; // needs: peer.profileDisclosure
   presence: FriendPresence; // needs: peer.presence
+  onlineOn?: string; // needs: peer.devicePresence
   lastSeen?: string; // needs: peer.lastSeen
   /** when a heartbeat from this friend was last recorded, in milliseconds. */
   lastSeenAt?: number; // needs: peer.lastSeen

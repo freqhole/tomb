@@ -1,9 +1,20 @@
 export { HxGroupPanel, type HxGroupPanelProps } from "./access/group-panel.jsx";
+export { UiI18nProvider, useT } from "./i18n/context.jsx";
 export { HxKnockRequestFields, type HxKnockRequestFieldsProps } from "./access/knock-request-fields.jsx";
+export { AccessRequest } from "./access/access-request.jsx";
+export { AppConsent, ConnectedApps } from "./consent/app-consent.jsx";
+export { BackupRecovery } from "./devices/backup-recovery.jsx";
+export { DeviceList } from "./devices/device-list.jsx";
+export { DeviceApproval, DeviceLink } from "./devices/device-link.jsx";
+export { DeviceSyncNotice, DeviceSyncStatus } from "./devices/device-sync.jsx";
+export { IdentityMove } from "./devices/identity-move.jsx";
+export { AccessApproval } from "./groups/access-approval.jsx";
+export { GroupDetail, GroupList } from "./groups/group-access.jsx";
+export { AudiencePolicy } from "./policy/audience-policy.jsx";
+export { VersionNotice } from "./policy/version-notice.jsx";
 export {
   ChatComposer,
   type ChatComposerAttachment,
-  type ChatComposerKey,
   type ChatComposerProps,
   type ChatComposerState,
 } from "./chat/composer/composer.jsx";
@@ -12,7 +23,6 @@ export {
   ChatMessageList,
   type ChatMessage,
   type ChatMessageDay,
-  type ChatMessageListKey,
   type ChatMessageListProps,
   type ChatMessagePointerEvent,
   type ChatMessageStatus,
@@ -22,8 +32,6 @@ export {
   ChatReactionPicker,
   DEFAULT_CUSTOM_REACTION_MAX_LENGTH,
   type ChatReactionPickerProps,
-  type ChatReactionsKey,
-  type ChatReactionsTranslate,
 } from "./chat/reactions/reaction-picker.jsx";
 export {
   ChatReactionOverlay,
@@ -44,14 +52,13 @@ export {
   type MessageReactionTarget,
 } from "./chat/reactions/message-reaction.js";
 export { ChatReactionRow, type ChatReactionRowProps } from "./chat/reactions/reaction-row.jsx";
-export { ChatThread, type ChatThreadKey, type ChatThreadProps, type ChatThreadValues } from "./chat/thread/thread.jsx";
+export { ChatThread, type ChatThreadProps } from "./chat/thread/thread.jsx";
 export { findUnreadDividerId, placeReadReceipts } from "./chat/thread/thread-logic.js";
 export type { ChatReaction, ChatReactionOption, ChatReader } from "./chat/types.js";
 export {
   ChatScrollArea,
   DEFAULT_CHAT_BOTTOM_THRESHOLD_PX,
   isNearBottom,
-  type ChatScrollAreaKey,
   type ChatScrollAreaProps,
   type ChatScrollMetrics,
 } from "./chat/thread/scroll-area.jsx";
@@ -59,13 +66,12 @@ export {
   FRIEND_CONTEXT_MENU_ACTIONS,
   FriendContextMenu,
   type FriendContextMenuAction,
-  type FriendContextMenuKey,
   type FriendContextMenuProps,
 } from "./chat/friend-context-menu.jsx";
 export { HxPendingConnections, type HxPendingConnectionsProps } from "./connections/pending-connections.jsx";
 export { HxPeerServerSummary, type HxPeerServerSummaryProps } from "./connections/peer-server-summary.jsx";
-export { FirstRun, type FirstRunAction, type FirstRunClasses, type FirstRunModel, type FirstRunProps, type FirstRunTranslate } from "./first-run/first-run.jsx";
-export { FirstRunPresence, type FirstRunPresenceClasses, type FirstRunPresenceProps, type FirstRunPresenceTranslate } from "./first-run/first-run-presence.jsx";
+export { FirstRun, type FirstRunAction, type FirstRunClasses, type FirstRunModel, type FirstRunProps } from "./first-run/first-run.jsx";
+export { FirstRunPresence, type FirstRunPresenceClasses, type FirstRunPresenceProps } from "./first-run/first-run-presence.jsx";
 export { AddFriendSheet, type AddFriendSheetClasses, type AddFriendSheetProps } from "./friends/add-friend-sheet.jsx";
 export { FriendList, type FriendListClasses, type FriendListProps } from "./friends/friend-list.jsx";
 export {
@@ -73,10 +79,9 @@ export {
   type FriendDetailClasses,
   type FriendDetailProps,
   type FriendDetailRemoveStep,
-  type FriendDetailTranslate,
 } from "./friends/friend-detail.jsx";
 export { FriendTagSection, type FriendTagSectionClasses, type FriendTagSectionProps } from "./friends/friend-tag-section.jsx";
-export { FriendRow, type FriendRowClasses, type FriendRowProps, type FriendRowTranslate } from "./friends/friend-row.jsx";
+export { FriendRow, type FriendRowClasses, type FriendRowProps } from "./friends/friend-row.jsx";
 export {
   PanelPopover,
   type PanelPopoverClasses,
@@ -89,14 +94,12 @@ export {
   type PanelToolbarClasses,
   type PanelToolbarItem,
   type PanelToolbarProps,
-  type PanelToolbarTranslate,
 } from "./panel-shell/panel-toolbar.jsx";
 export {
   AccentSwatchRow,
   type AccentSwatchOption,
   type AccentSwatchRowClasses,
   type AccentSwatchRowProps,
-  type AccentSwatchRowTranslate,
   type AccentSwatchTone,
 } from "./profile/accent-swatch-row.jsx";
 export { HxInboxPanel, type HxInboxPanelProps } from "./inbox/inbox-panel.jsx";
@@ -118,9 +121,8 @@ export {
   type ProfileDraft,
   type ProfileEditorClasses,
   type ProfileEditorProps,
-  type ProfileEditorTranslate,
 } from "./profile/profile-editor.jsx";
-export { ProfileView, type ProfileViewClasses, type ProfileViewDetails, type ProfileViewProps, type ProfileViewTranslate } from "./profile/profile-view.jsx";
+export { ProfileView, type ProfileViewClasses, type ProfileViewDetails, type ProfileViewProps } from "./profile/profile-view.jsx";
 export {
   AVATAR_ACCEPT,
   AVATAR_MAX_PX,
@@ -129,52 +131,51 @@ export {
   checkAvatarFile,
   type AvatarFileCheck,
   type AvatarPickerClasses,
-  type AvatarPickerKey,
   type AvatarPickerProps,
   type AvatarPickerState,
-  type AvatarPickerTranslate,
 } from "./profile/avatar-picker.jsx";
 export { RequestCard, type RequestCardClasses, type RequestCardProps } from "./requests/request-card.jsx";
 export { RequestList, type RequestListClasses, type RequestListProps } from "./requests/request-list.jsx";
 export { EmptyState, type EmptyStateClasses, type EmptyStateProps } from "./shared/empty-state.jsx";
 export { SegmentedChoice, type SegmentedChoiceClasses, type SegmentedChoiceOption, type SegmentedChoiceProps } from "./settings/segmented-choice.jsx";
 export { ToggleRow, type ToggleRowClasses, type ToggleRowProps } from "./settings/toggle-row.jsx";
-export { ConnectionRow, type ConnectionRowClasses, type ConnectionRowProps, type ConnectionRowTranslate, type ConnectionStatus } from "./settings/connection-row.jsx";
-export { BackupRow, type BackupRowClasses, type BackupRowProps, type BackupRowTranslate, type BackupStatus } from "./settings/backup-row.jsx";
+export { ConnectionRow, type ConnectionRowClasses, type ConnectionRowProps, type ConnectionStatus } from "./settings/connection-row.jsx";
+export { BackupRow, type BackupRowClasses, type BackupRowProps, type BackupStatus } from "./settings/backup-row.jsx";
 export {
   DangerZone,
   DestroyConfirmSheet,
   type DangerZoneClasses,
   type DangerZoneProps,
-  type DangerZoneTranslate,
   type DestroyConfirmSheetClasses,
   type DestroyConfirmSheetProps,
-  type DestroyConfirmSheetTranslate,
 } from "./settings/danger-zone.jsx";
 export {
   SettingsScreen,
   type IncomingRequestsPolicy,
   type ProfileVisibility,
   type SettingsScreenClasses,
-  type SettingsScreenKey,
   type SettingsScreenProps,
-  type SettingsScreenTranslate,
   type SettingsToggleView,
 } from "./settings/settings-screen.jsx";
-export { RequestBoxHeader, type RequestBoxHeaderClasses, type RequestBoxHeaderProps, type RequestBoxHeaderTranslate, type RequestBoxName } from "./requests/request-box-header.jsx";
+export { RequestBoxHeader, type RequestBoxHeaderClasses, type RequestBoxHeaderProps, type RequestBoxName } from "./requests/request-box-header.jsx";
 export {
   RequestItem,
   type RequestItemAction,
   type RequestItemClasses,
   type RequestItemProps,
   type RequestItemStatus,
-  type RequestItemTranslate,
   type RequestItemView,
 } from "./requests/request-item.jsx";
 export { OutboxGroup, type OutboxGroupClasses, type OutboxGroupProps } from "./requests/outbox-group.jsx";
-export { RequestBox, type RequestBoxClasses, type RequestBoxOutboxGroupView, type RequestBoxProps, type RequestBoxTranslate } from "./requests/request-box.jsx";
+export { RequestBox, type RequestBoxClasses, type RequestBoxOutboxGroupView, type RequestBoxProps } from "./requests/request-box.jsx";
 export type { AddFriendState, AddFriendTab, AddFriendViewModel, PersonView } from "../../panel/view-models/add-friend.js";
 export type { FriendAction, FriendListViewModel, FriendPresence, FriendView } from "../../panel/view-models/friend-list.js";
+export type { ConnectedAppView, ConsentRequestView } from "../../panel/view-models/consent.js";
+export type {
+  BackupRecoveryView, DeviceApprovalView, DeviceLinkView, DeviceListView, DeviceSyncView, IdentityMoveView, SyncNoticeView,
+} from "../../panel/view-models/devices.js";
+export type { AccessApprovalView, GroupDetailView, GroupView } from "../../panel/view-models/groups.js";
+export type { VersionNoticeViewModel } from "../../panel/view-models/version-notice.js";
 export type {
   FriendRequestAction,
   FriendRequestListViewModel,

@@ -1,9 +1,10 @@
 import { FriendDetail } from "@freqhole/haruspex/solid/ui";
+import { storyTranslator } from "../../_support/pseudo";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn, userEvent, within } from "storybook/test";
 import { panelFriends, people } from "../../_data/cast";
-import { tagArgs, translateFriendDetail } from "./fixtures";
+import { tagArgs } from "./fixtures";
 
 const sluggo = panelFriends.sluggo;
 const fritzi = panelFriends.fritzi;
@@ -25,7 +26,6 @@ const meta = {
     addedLabel: panelFriends.rollo.addedLabel,
     addedAt: panelFriends.rollo.addedAt,
     removeStep: "idle",
-    translate: translateFriendDetail,
     onBack: fn(),
     onAliasEdit: fn(),
     onAliasDraftChange: fn(),
@@ -102,10 +102,11 @@ export const Tagged: Story = {
 export const NewTag: Story = {
   args: Tagged.args,
   parameters: { docs: { description: { story: "typing a new tag name inline; the name is trimmed and capped at 32 characters." } } },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, globals }) => {
+    const name = storyTranslator(globals.locale)("friends-detail-new-tag");
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "new" }));
-    await userEvent.type(canvas.getByRole("textbox", { name: "new" }), "swap meet");
+    await userEvent.click(canvas.getByRole("button", { name }));
+    await userEvent.type(canvas.getByRole("textbox", { name }), "swap meet");
   },
 };
 export const ConfirmingRemove: Story = {

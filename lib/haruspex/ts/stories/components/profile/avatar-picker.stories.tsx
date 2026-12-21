@@ -4,7 +4,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
-import { avatarImageUrl, translateAvatarPicker } from "./fixtures";
+import { avatarImageUrl } from "./fixtures";
 
 const meta = {
   title: "Components/Profile/Avatar picker",
@@ -20,7 +20,6 @@ const meta = {
     tone: people.nancy.tone,
     state: "empty",
     maxBytes: 256 * 1024,
-    translate: translateAvatarPicker,
     onPick: fn(),
     onSave: fn(),
     onClear: fn(),

@@ -3,8 +3,9 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
-import { createUiTranslator, ENGLISH_CATALOG } from "../../../i18n/index.js";
+import { createUiTranslator, defaultUiTranslator, ENGLISH_CATALOG } from "../../../i18n/index.js";
 import { HxInboxPanel } from "./inbox-panel.jsx";
+import { UiI18nProvider } from "../i18n/context.jsx";
 
 describe("inbox panel ui classes", () => {
   it("wraps the inbox panel in a classed root", () => {
@@ -34,18 +35,20 @@ inbox-open = ouvrir
     });
     const [loading, setLoading] = createSignal(true);
     const [error, setError] = createSignal<string | undefined>("host error");
+    const [translator, setTranslator] = createSignal(translate);
     const onAction = vi.fn();
     const host = document.createElement("div");
     document.body.appendChild(host);
     const dispose = render(() => (
-      <HxInboxPanel
-        input={{ requests: [{ id: "one", rev: 2, title: "friend request", kind: "friend-request", safe: true, action: "open" }] }}
-        initialTab="requests"
-        translate={translate}
-        loading={loading()}
-        error={error()}
-        onAction={onAction}
-      />
+      <UiI18nProvider translate={translator()}>
+        <HxInboxPanel
+          input={{ requests: [{ id: "one", rev: 2, title: "friend request", kind: "friend-request", safe: true, action: "open" }] }}
+          initialTab="requests"
+          loading={loading()}
+          error={error()}
+          onAction={onAction}
+        />
+      </UiI18nProvider>
     ), host);
     try {
       expect(host.querySelector("section")?.getAttribute("aria-label")).toBe("boîte de réception");
@@ -65,6 +68,9 @@ inbox-open = ouvrir
       expect(onAction).toHaveBeenCalledWith("one", "open", 2);
       Array.from(host.querySelectorAll<HTMLButtonElement>("nav button")).find(button => button.textContent === "shares")?.click();
       expect(host.querySelector("section > p")?.textContent).toBe("aucun partage");
+      setTranslator(() => defaultUiTranslator);
+      expect(host.querySelector("section")?.getAttribute("aria-label")).toBe("inbox panel");
+      expect(host.querySelector('[aria-current="page"]')?.textContent).toBe("shares");
     } finally {
       dispose();
       host.remove();

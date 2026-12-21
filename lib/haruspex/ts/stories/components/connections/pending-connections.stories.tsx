@@ -1,4 +1,3 @@
-import { defaultUiTranslator } from "@freqhole/haruspex/i18n";
 import { HxPendingConnections, type HxPendingConnectionsProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
@@ -37,7 +36,6 @@ const meta = {
     onSelect: fn(),
     onRetry: fn(),
     onRemove: fn(),
-    translate: defaultUiTranslator,
   },
 } satisfies Meta<typeof HxPendingConnections>;
 

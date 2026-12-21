@@ -1,16 +1,7 @@
 import { createSignal, For, onMount, Show } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
+import { useT } from "../../i18n/context.jsx";
 import type { ChatReactionOption } from "../types.js";
-
-export type ChatReactionsKey =
-  | "reactions"
-  | "add-reaction"
-  | "pick-reaction"
-  | "reaction-count"
-  | "more-reactions"
-  | "custom-reaction"
-  | "cancel-custom-reaction";
-export type ChatReactionsTranslate = (key: ChatReactionsKey, values?: { reaction: string; count: number }) => string;
 
 export const DEFAULT_CUSTOM_REACTION_MAX_LENGTH = 8;
 
@@ -18,7 +9,6 @@ export interface ChatReactionPickerProps {
   options: readonly ChatReactionOption[];
   // keys the reader already added; shown as pressed.
   selected?: readonly string[];
-  translate: ChatReactionsTranslate;
   onPick(key: string): void;
   onClose?(): void;
   // move focus to the first option when the picker opens.
@@ -34,6 +24,7 @@ export interface ChatReactionPickerProps {
 }
 
 export function ChatReactionPicker(props: ChatReactionPickerProps) {
+  const t = useT();
   const [custom, setCustom] = createSignal(false);
   let toolbar: HTMLDivElement | undefined;
   const buttons = () => Array.from(toolbar?.querySelectorAll<HTMLButtonElement>("button") ?? []);
@@ -55,7 +46,7 @@ export function ChatReactionPicker(props: ChatReactionPickerProps) {
     <div
       ref={element => (toolbar = element)}
       role="toolbar"
-      aria-label={props.translate("pick-reaction")}
+      aria-label={t("chat-pick-reaction")}
       class={joinClasses("hx-chat-reaction-picker", props.class)}
       data-variant={props.variant ?? "grid"}
       onKeyDown={event => {
@@ -85,7 +76,6 @@ export function ChatReactionPicker(props: ChatReactionPickerProps) {
         fallback={
           <CustomReactionEntry
             maxLength={props.customMaxLength ?? DEFAULT_CUSTOM_REACTION_MAX_LENGTH}
-            translate={props.translate}
             onSubmit={key => {
               setCustom(false);
               props.onPick(key);
@@ -113,8 +103,8 @@ export function ChatReactionPicker(props: ChatReactionPickerProps) {
           <button
             type="button"
             class="hx-chat-reaction-picker__custom"
-            aria-label={props.translate("custom-reaction")}
-            title={props.translate("custom-reaction")}
+            aria-label={t("chat-custom-reaction")}
+            title={t("chat-custom-reaction")}
             tabIndex={props.options.length === 0 ? 0 : -1}
             onClick={() => setCustom(true)}
           >
@@ -126,8 +116,8 @@ export function ChatReactionPicker(props: ChatReactionPickerProps) {
             <button
               type="button"
               class="hx-chat-reaction-picker__more"
-              aria-label={props.translate("more-reactions")}
-              title={props.translate("more-reactions")}
+              aria-label={t("chat-more-reactions")}
+              title={t("chat-more-reactions")}
               aria-expanded="false"
               tabIndex={props.options.length === 0 && !props.allowCustom ? 0 : -1}
               onClick={() => onMore()()}
@@ -148,10 +138,10 @@ export function ChatReactionPicker(props: ChatReactionPickerProps) {
 
 function CustomReactionEntry(props: {
   maxLength: number;
-  translate: ChatReactionsTranslate;
   onSubmit(key: string): void;
   onCancel(): void;
 }) {
+  const t = useT();
   const [value, setValue] = createSignal("");
   let input: HTMLInputElement | undefined;
   onMount(() => input?.focus());
@@ -166,8 +156,8 @@ function CustomReactionEntry(props: {
         ref={element => (input = element)}
         type="text"
         class="hx-chat-reaction-picker__input"
-        aria-label={props.translate("custom-reaction")}
-        placeholder={props.translate("custom-reaction")}
+        aria-label={t("chat-custom-reaction")}
+        placeholder={t("chat-custom-reaction")}
         maxLength={props.maxLength}
         value={value()}
         onInput={event => setValue(event.currentTarget.value)}
@@ -185,7 +175,7 @@ function CustomReactionEntry(props: {
       <button
         type="button"
         class="hx-chat-reaction-picker__cancel"
-        aria-label={props.translate("cancel-custom-reaction")}
+        aria-label={t("chat-cancel-custom-reaction")}
         onClick={() => props.onCancel()}
       >
         ×

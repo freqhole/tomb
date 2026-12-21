@@ -2,7 +2,6 @@ import { ChatComposer } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { translateComposer } from "./fixtures";
 
 const meta = {
   title: "Components/Chat/Composer",
@@ -15,7 +14,6 @@ const meta = {
   args: {
     draft: "",
     state: "ready",
-    translate: translateComposer,
     onDraftChange: fn(),
     onSend: fn(),
   },

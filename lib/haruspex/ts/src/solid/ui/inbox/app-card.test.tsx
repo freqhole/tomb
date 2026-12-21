@@ -24,7 +24,6 @@ it("only renders explicitly supplied app actions while a panel's unknown card st
         id="preview"
         app="example app"
         title="item summary"
-        translate={key => `localized ${key}`}
         actions={actions()}
         onAction={handler()}
       />
@@ -38,7 +37,7 @@ it("only renders explicitly supplied app actions while a panel's unknown card st
     expect(host.querySelector("article button")).toBeNull();
     setActions(["accept", "decline", "dismiss"]);
     const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("article button"));
-    expect(buttons.map(button => button.textContent)).toEqual(["localized accept", "localized decline", "localized dismiss"]);
+    expect(buttons.map(button => button.textContent)).toEqual(["accept", "decline", "dismiss"]);
     buttons.forEach(button => button.click());
     expect(onAppAction.mock.calls).toEqual([["accept", "preview"], ["decline", "preview"], ["dismiss", "preview"]]);
     expect(onPanelAction).not.toHaveBeenCalled();

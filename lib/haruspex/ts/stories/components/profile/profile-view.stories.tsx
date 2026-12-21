@@ -1,6 +1,6 @@
 import { ProfileView } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { audiencePreviews, NancyAvatar, translateProfileView } from "./fixtures";
+import { audiencePreviews, NancyAvatar } from "./fixtures";
 
 type PreviewArgs = { audience: keyof typeof audiencePreviews };
 
@@ -17,7 +17,6 @@ const meta = {
         <ProfileView
           profile={preview().profile}
           avatar={preview().showAvatar ? <NancyAvatar /> : undefined}
-          translate={translateProfileView}
         />
       </main>
     );

@@ -1,6 +1,7 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, splitProps, untrack } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
-import { ChatMessageList, type ChatMessageListKey, type ChatMessageListProps } from "./message-list.jsx";
+import { ChatMessageList, type ChatMessageListProps } from "./message-list.jsx";
+import { useT } from "../../i18n/context.jsx";
 import {
   anchoredScrollTop,
   countAppended,
@@ -17,23 +18,9 @@ import {
   type ChatScrollAnchor,
 } from "./thread-logic.js";
 
-export type ChatThreadKey =
-  | ChatMessageListKey
-  | "history"
-  | "unread"
-  | "loading-older"
-  | "start"
-  | "jump-to-latest";
-
-// `count` is set for "jump-to-latest": messages that arrived while the reader was scrolled up (0 when none).
-export interface ChatThreadValues {
-  count?: number;
-}
-
-export interface ChatThreadProps extends Omit<ChatMessageListProps, "translate" | "unreadBeforeId" | "unreadLabel" | "class"> {
+export interface ChatThreadProps extends Omit<ChatMessageListProps, "unreadBeforeId" | "unreadLabel" | "class"> {
   // scroll position, the "new" line and paging state reset when this changes.
   conversationId: string;
-  translate: (key: ChatThreadKey, values?: ChatThreadValues) => string;
   hasOlder: boolean;
   loadingOlder: boolean;
   // called when the reader nears the top, there is more history and nothing is loading.
@@ -68,6 +55,7 @@ export interface ChatThreadProps extends Omit<ChatMessageListProps, "translate" 
  * prepended the scroll position is moved so that message stays exactly where it was.
  */
 export function ChatThread(props: ChatThreadProps) {
+  const t = useT();
   let viewport: HTMLDivElement | undefined;
   const messages = createMemo(() => flattenMessageDays(props.groups));
   const lastId = () => messages().at(-1)?.id;
@@ -219,11 +207,11 @@ export function ChatThread(props: ChatThreadProps) {
     "groups",
     "groupWindowMs",
     "avatar",
-    "translateReactions",
+    "showReactions",
     "reactionOptions",
     "onReact",
     "onUnreact",
-    "translateReaders",
+    "showReaderNames",
     "renderExtras",
     "onMessagePointer",
   ]);
@@ -234,7 +222,7 @@ export function ChatThread(props: ChatThreadProps) {
         ref={element => (viewport = element)}
         class="hx-chat-thread__viewport"
         role="region"
-        aria-label={props.translate("history")}
+        aria-label={t("chat-history")}
         tabIndex={0}
         onScroll={event => {
           props.onScrollPositionChange?.(props.conversationId, event.currentTarget.scrollTop);
@@ -244,18 +232,17 @@ export function ChatThread(props: ChatThreadProps) {
         <Show when={messages().length > 0}>
           <Show
             when={props.hasOlder}
-            fallback={<p class="hx-chat-thread__edge" data-edge="start">{props.translate("start")}</p>}
+            fallback={<p class="hx-chat-thread__edge" data-edge="start">{t("chat-start")}</p>}
           >
             <p class="hx-chat-thread__edge" data-edge="older" aria-live="polite">
-              {props.loadingOlder ? props.translate("loading-older") : ""}
+              {props.loadingOlder ? t("chat-loading-older") : ""}
             </p>
           </Show>
         </Show>
         <ChatMessageList
           {...listProps}
-          translate={key => props.translate(key)}
           unreadBeforeId={unreadBeforeId()}
-          unreadLabel={props.translate("unread")}
+          unreadLabel={t("chat-unread")}
         />
       </div>
       <Show when={jump()}>
@@ -270,7 +257,7 @@ export function ChatThread(props: ChatThreadProps) {
             sync();
           }}
         >
-          {props.translate("jump-to-latest", { count: unseen() })}
+          {t("chat-jump-to-latest", { count: unseen() })}
         </button>
       </Show>
     </div>

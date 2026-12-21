@@ -14,12 +14,12 @@ describe("chat previews", () => {
     const dispose = render(() => (
       <>
         <ChatConversationHeader name="sluggo" presence="nearby" />
-        <ChatMessageList groups={groups()} translate={key => `localized ${key}`} />
+        <ChatMessageList groups={groups()} />
       </>
     ), host);
     try {
       expect(host.querySelector("header [data-presence]")?.textContent).toBe("nearby");
-      expect(host.querySelector("section")?.textContent).toContain("localized no-messages");
+      expect(host.querySelector("section")?.textContent).toContain("no messages yet");
       setGroups([
         {
           date: "2026-02-12", label: "first day", messages: [
@@ -41,7 +41,7 @@ describe("chat previews", () => {
       expect(host.querySelector('[data-direction="theirs"]')?.textContent).toContain("sluggo");
       expect(host.querySelector('[data-direction="theirs"] [data-status]')).toBeNull();
       expect(Array.from(host.querySelectorAll('[data-direction="own"] [data-status]'), status => status.textContent)).toEqual([
-        "localized delivered", "localized failed", "localized pending", "localized sent",
+        "delivered", "could not send", "queued", "sent",
       ]);
     } finally {
       dispose();
@@ -56,7 +56,7 @@ describe("chat previews", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const dispose = render(() => (
-      <ChatComposer draft={draft()} state={state()} translate={key => `localized ${key}`} onDraftChange={onDraftChange} onSend={onSend} />
+      <ChatComposer draft={draft()} state={state()} onDraftChange={onDraftChange} onSend={onSend} />
     ), host);
     try {
       const textarea = host.querySelector("textarea")!;
@@ -69,14 +69,14 @@ describe("chat previews", () => {
       expect(onDraftChange).toHaveBeenCalledWith(" hi ");
       expect(button.disabled).toBe(false);
       setState("sending");
-      expect(host.querySelector('[role="status"]')?.textContent).toBe("localized sending");
+      expect(host.querySelector('[role="status"]')?.textContent).toBe("sending message");
       expect(textarea.readOnly).toBe(true);
       expect(button.disabled).toBe(true);
       submit();
       expect(onSend).not.toHaveBeenCalled();
       setState("offline");
-      expect(host.querySelector('[role="status"]')?.textContent).toBe("localized offline");
-      expect(button.textContent).toBe("localized queue");
+      expect(host.querySelector('[role="status"]')?.textContent).toBe("offline · outgoing messages will be queued");
+      expect(button.textContent).toBe("queue message");
       expect(button.disabled).toBe(false);
       submit();
       expect(onSend).toHaveBeenCalledExactlyOnceWith(" hi ");

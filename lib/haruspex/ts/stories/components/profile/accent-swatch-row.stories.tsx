@@ -2,7 +2,7 @@ import { AccentSwatchRow } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { swatchOptions, translateAccentSwatchRow } from "./fixtures";
+import { swatchOptions } from "./fixtures";
 
 const meta = {
   title: "Components/Profile/Accent swatch row",
@@ -13,10 +13,8 @@ const meta = {
     haruspex: { flow: "F5", previewOnly: true, needs: ["peer.setProfile"] },
   },
   args: {
-    label: "accent",
     options: swatchOptions,
     selected: "pink",
-    translate: translateAccentSwatchRow,
     onSelect: fn(),
   },
   render: args => {

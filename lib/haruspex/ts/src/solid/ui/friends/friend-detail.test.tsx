@@ -33,7 +33,6 @@ function detailProps(overrides: Partial<FriendDetailProps> = {}): FriendDetailPr
     onRemove: vi.fn(),
     onRemoveConfirm: vi.fn(),
     onRemoveCancel: vi.fn(),
-    translate: key => key,
     ...overrides,
   };
 }
@@ -72,22 +71,22 @@ describe("friend detail", () => {
     const props = detailProps({ tags: ["neighbors", "record club"], availableTags: ["swap meet"] });
     const { host, dispose } = mount(() => <FriendDetail {...props} />);
     try {
-      host.querySelector<HTMLButtonElement>('[aria-label="remove-tag: record club"]')?.click();
+      host.querySelector<HTMLButtonElement>('[aria-label="remove tag: \u2068record club\u2069"]')?.click();
       expect(props.onRemoveTag).toHaveBeenCalledWith("record club");
       const select = host.querySelector("select")!;
       select.value = "swap meet";
       select.dispatchEvent(new Event("change", { bubbles: true }));
       expect(props.onAddTag).toHaveBeenCalledWith("swap meet");
       expect(select.value).toBe("");
-      button(host, "+ new-tag")?.click();
-      const input = host.querySelector<HTMLInputElement>('input[aria-label="new-tag"]')!;
+      button(host, "+ new")?.click();
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="new"]')!;
       expect(input.maxLength).toBe(32);
       input.value = "  porch  ";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       button(host, "save")?.click();
       expect(props.onCreateTag).toHaveBeenCalledWith("porch");
-      expect(host.querySelector('input[aria-label="new-tag"]')).toBeNull();
-      button(host, "+ new-tag")?.click();
+      expect(host.querySelector('input[aria-label="new"]')).toBeNull();
+      button(host, "+ new")?.click();
       button(host, "save")?.click();
       expect(props.onCreateTag).toHaveBeenCalledOnce();
     } finally {
@@ -98,7 +97,7 @@ describe("friend detail", () => {
   it("shows the empty copy and hides the add menu when there is nothing to add", () => {
     const { host, dispose } = mount(() => <FriendDetail {...detailProps({ tags: [], availableTags: [] })} />);
     try {
-      expect(host.textContent).toContain("no-tags");
+      expect(host.textContent).toContain("no tags");
       expect(host.querySelector("select")).toBeNull();
     } finally {
       dispose();
@@ -113,10 +112,10 @@ describe("friend detail", () => {
     const b = mount(() => <FriendDetail {...confirming} />);
     const c = mount(() => <FriendDetail {...removing} />);
     try {
-      button(a.host, "remove")?.click();
+      button(a.host, "remove friend")?.click();
       expect(idle.onRemove).toHaveBeenCalledOnce();
-      expect(b.host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("remove-confirm-title");
-      button(b.host, "remove-confirm")?.click();
+      expect(b.host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("remove this friend?");
+      button(b.host, "yes, remove")?.click();
       expect(confirming.onRemoveConfirm).toHaveBeenCalledOnce();
       expect(button(c.host, "removing")?.disabled).toBe(true);
     } finally {
@@ -131,14 +130,14 @@ describe("friend row and tag section", () => {
   it("shows the alias in italics beside the name, the marker, and selects by id", () => {
     const onSelect = vi.fn();
     const { host, dispose } = mount(() => (
-      <FriendRow person={sluggo} presence="online" alias="slug" marker="relayed" onSelect={onSelect} translate={key => `localized ${key}`} />
+      <FriendRow person={sluggo} presence="online" alias="slug" marker="relayed" onSelect={onSelect} />
     ));
     try {
       const alias = host.querySelector("strong + em");
       expect(alias?.textContent).toBe("(slug)");
-      expect(host.querySelector(".hx-friend-row__marker")?.textContent).toBe("localized relayed");
+      expect(host.querySelector(".hx-friend-row__marker")?.textContent).toBe("relayed");
       const row = host.querySelector("button")!;
-      expect(row.getAttribute("aria-label")).toBe("localized open-details: sluggo");
+      expect(row.getAttribute("aria-label")).toBe("open details: \u2068sluggo\u2069");
       row.click();
       expect(onSelect).toHaveBeenCalledWith("sluggo");
     } finally {

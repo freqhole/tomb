@@ -46,7 +46,6 @@ const meta = {
   parameters: { haruspex: { flow: "F12", needs: [] } },
   args: {
     form: authForm("login", "", "", true),
-    translate: defaultUiTranslator,
     onRetryRegistration: fn(),
   },
   render: args => {

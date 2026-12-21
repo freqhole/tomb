@@ -1,7 +1,7 @@
 import { InboxAppCard } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
-import { canvasInvitation, musicShare, opaqueItem, translateActions } from "./fixtures";
+import { canvasInvitation, musicShare, opaqueItem } from "./fixtures";
 
 const meta = {
   title: "Components/Inbox/App card",
@@ -11,7 +11,7 @@ const meta = {
     docs: { description: { component: "the host supplies badge, summary and available actions; the card never looks inside an app payload. buttons only log fixture actions." } },
     haruspex: { flow: "F7", previewOnly: true, needs: ["inbox.crossAppDelivery", "inbox.opaqueActions"] },
   },
-  args: { ...musicShare, translate: translateActions, onAction: fn() },
+  args: { ...musicShare, onAction: fn() },
 } satisfies Meta<typeof InboxAppCard>;
 
 export default meta;

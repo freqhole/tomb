@@ -7,6 +7,7 @@ import type { Verdict } from "../../version/policy.js";
 export type VersionNoticeViewModel =
   | { kind: "ok" }
   | { kind: "deprecated" }
+  | { kind: "unsupported-extension"; namespace: string } // needs: peer.extensionSupport
   | {
     kind: "update-required";
     /** the lowest release that works with this one. */

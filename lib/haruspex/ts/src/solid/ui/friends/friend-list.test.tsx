@@ -30,8 +30,8 @@ it("preserves supplied group order and dispatches actions for the selected frien
 
   expect(Array.from(host.querySelectorAll("h4"), heading => heading.textContent)).toEqual(["offline friends", "online friends"]);
   expect(Array.from(host.querySelectorAll(".test-presence"), label => label.textContent)).toEqual(["offline", "online"]);
-  expect(host.textContent).toContain("last seen yesterday");
-  const summary = host.querySelector<HTMLElement>('summary[aria-label="actions for rollo next door"]');
+  expect(host.textContent).toContain("last seen \u2068yesterday\u2069");
+  const summary = host.querySelector<HTMLElement>('summary[aria-label="actions for \u2068rollo next door\u2069"]');
   summary?.click();
   expect(summary?.parentElement?.hasAttribute("open")).toBe(true);
   const actions = summary?.parentElement?.querySelectorAll("button");

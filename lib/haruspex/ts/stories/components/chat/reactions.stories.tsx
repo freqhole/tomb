@@ -3,7 +3,7 @@ import { Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { EmojiFullPicker } from "@freqhole/haruspex/solid/ui/emoji-picker";
 import { fn } from "storybook/test";
-import { quickReactionOptions, reactionKeys, reactionOptions, translateReactions } from "./fixtures";
+import { quickReactionOptions, reactionKeys, reactionOptions } from "./fixtures";
 
 const meta = {
   title: "Components/Chat/Reactions",
@@ -16,7 +16,6 @@ const meta = {
   args: {
     messageId: "r1",
     options: reactionOptions,
-    translate: translateReactions,
     onReact: fn(),
     onUnreact: fn(),
   },
@@ -40,8 +39,8 @@ export const ReadOnly: Story = {
 };
 export const PickerOpen: Story = {
   name: "picker open",
-  render: args => (
-    <ChatReactionPicker options={reactionOptions} selected={[reactionKeys.heart]} translate={args.translate} onPick={fn()} onClose={fn()} />
+  render: () => (
+    <ChatReactionPicker options={reactionOptions} selected={[reactionKeys.heart]} onPick={fn()} onClose={fn()} />
   ),
 };
 export const FullReactionPicker: Story = {
@@ -53,7 +52,7 @@ export const FullReactionPicker: Story = {
     const reactions = createMessageReaction();
     return (
       <>
-        <ChatReactionRow messageId={args.messageId} translate={args.translate} onReact={args.onReact} onOpenPicker={reactions.open} />
+        <ChatReactionRow messageId={args.messageId} onReact={args.onReact} onOpenPicker={reactions.open} />
         <Show when={reactions.active()}>
           {active => (
             <ChatReactionOverlay
@@ -62,7 +61,6 @@ export const FullReactionPicker: Story = {
               returnFocusTo={active().trigger}
               quickOptions={quickReactionOptions}
               renderFullPicker={EmojiFullPicker}
-              translate={args.translate}
               onReact={(messageId, key) => args.onReact?.(messageId, key)}
               onClose={reactions.close}
             />

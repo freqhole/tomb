@@ -1,15 +1,14 @@
 import { createEffect, For, onCleanup, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 
 export type FriendContextMenuAction = "dm" | "alias" | "block" | "remove";
-export type FriendContextMenuKey = "menu" | "dm" | "alias" | "block" | "unblock" | "remove";
 
 export const FRIEND_CONTEXT_MENU_ACTIONS: readonly FriendContextMenuAction[] = ["dm", "alias", "block", "remove"];
 
 export interface FriendContextMenuProps {
   open: boolean;
   friendId: string;
-  translate: (key: FriendContextMenuKey) => string;
   // which actions to list, in order; defaults to all of them.
   actions?: readonly FriendContextMenuAction[];
   blocked?: boolean;
@@ -22,14 +21,13 @@ export interface FriendContextMenuProps {
 }
 
 export function FriendContextMenu(props: FriendContextMenuProps) {
+  const t = useT();
   let menu: HTMLDivElement | undefined;
   const items = () => Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
   const focusAt = (index: number) => {
     const all = items();
     if (all.length > 0) all[(index + all.length) % all.length].focus();
   };
-  const label = (action: FriendContextMenuAction): FriendContextMenuKey =>
-    action === "block" && props.blocked ? "unblock" : action;
   const handlerFor = (action: FriendContextMenuAction): (() => void) | undefined => {
     const id = props.friendId;
     switch (action) {
@@ -55,7 +53,7 @@ export function FriendContextMenu(props: FriendContextMenuProps) {
       <div
         ref={element => (menu = element)}
         role="menu"
-        aria-label={props.translate("menu")}
+        aria-label={t("chat-friend-menu")}
         class={joinClasses("hx-friend-menu", props.class)}
         onKeyDown={event => {
           const index = items().indexOf(document.activeElement as HTMLButtonElement);
@@ -91,7 +89,7 @@ export function FriendContextMenu(props: FriendContextMenuProps) {
                 props.onClose?.();
               }}
             >
-              {props.translate(label(action))}
+              {t(`chat-friend-${action === "block" && props.blocked ? "unblock" : action}`)}
             </button>
           )}
         </For>

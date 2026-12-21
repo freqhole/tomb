@@ -1,4 +1,3 @@
-import { defaultUiTranslator } from "@freqhole/haruspex/i18n";
 import { HxHubSelector, type HxHubSelectorProps } from "@freqhole/haruspex/solid/ui/accounts";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { action } from "storybook/actions";
@@ -33,7 +32,6 @@ const meta = {
   parameters: { haruspex: { flow: "F12", needs: [] } },
   args: {
     selection: hubSelection([homeHub, localHub, peerHub], homeHub, false, null),
-    translate: defaultUiTranslator,
   },
   render: args => {
     const [, updateArgs] = useArgs();

@@ -1,4 +1,3 @@
-import { defaultUiTranslator } from "@freqhole/haruspex/i18n";
 import { HxPeerServerSummary, type HxPeerServerSummaryProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 
@@ -15,7 +14,6 @@ const meta = {
   parameters: { haruspex: { flow: "F2", needs: [] } },
   args: {
     info,
-    translate: defaultUiTranslator,
   },
 } satisfies Meta<typeof HxPeerServerSummary>;
 

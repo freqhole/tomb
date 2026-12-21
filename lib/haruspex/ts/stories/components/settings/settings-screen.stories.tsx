@@ -1,8 +1,8 @@
-import { SettingsScreen } from "@freqhole/haruspex/solid/ui";
+import { SettingsScreen, useT } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { confirmationWord, consequences, toggles, translateSettings } from "./fixtures";
+import { confirmationWord, consequences, settingsToggles } from "./fixtures";
 
 const meta = {
   title: "Components/Settings/Settings screen",
@@ -16,10 +16,9 @@ const meta = {
     connection: { status: "online", address: "192.168.1.24:4747" },
     profileVisibility: "friends",
     incomingRequests: "everyone",
-    toggles,
-    backup: { status: "idle", lastExportLabel: "last exported dec 1, 2026" },
+    toggles: settingsToggles(),
+    backup: { status: "idle" },
     danger: { confirmOpen: false, typed: "", confirmationWord, consequences },
-    translate: translateSettings,
     onStart: fn(),
     onStop: fn(),
     onProfileVisibilityChange: fn(),
@@ -32,11 +31,16 @@ const meta = {
     onCancelDestroy: fn(),
   },
   render: args => {
+    const t = useT();
     const [, updateArgs] = useArgs();
     return (
       <main>
         <SettingsScreen
           {...args}
+          backup={{ lastExportLabel: t("settings-backup-last-export", { date: "dec 1, 2026" }), ...args.backup }}
+          toggles={settingsToggles(t).map(toggle => ({
+            ...toggle, checked: args.toggles.find(value => value.id === toggle.id)?.checked ?? toggle.checked,
+          }))}
           onProfileVisibilityChange={value => {
             args.onProfileVisibilityChange(value);
             updateArgs({ profileVisibility: value });

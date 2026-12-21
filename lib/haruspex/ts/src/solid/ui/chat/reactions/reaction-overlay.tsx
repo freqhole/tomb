@@ -1,7 +1,8 @@
 import { createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
 import type { ChatReactionOption } from "../types.js";
-import { ChatReactionPicker, type ChatReactionsTranslate } from "./reaction-picker.jsx";
+import { ChatReactionPicker } from "./reaction-picker.jsx";
+import { useT } from "../../i18n/context.jsx";
 
 export interface ChatReactionOverlayRect {
   top: number;
@@ -78,7 +79,6 @@ export interface ChatReactionOverlayProps {
   // replaces the expanded grid (options, allowCustom) with a host picker, for example EmojiFullPicker
   // from the emoji-picker subpath. onPick reacts (or unreacts a selected key) and closes.
   renderFullPicker?: (api: { onPick(key: string): void; onClose(): void }) => JSX.Element;
-  translate: ChatReactionsTranslate;
   onReact(messageId: string, key: string): void;
   onUnreact?(messageId: string, key: string): void;
   onClose(): void;
@@ -93,6 +93,7 @@ const animated = () => !window.matchMedia("(prefers-reduced-motion: reduce)").ma
 
 // render one per thread, only while a message is active (see createMessageReaction).
 export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
+  const t = useT();
   const [expanded, setExpanded] = createSignal(false);
   const [visible, setVisible] = createSignal(false);
   const [placement, setPlacement] = createSignal<ChatReactionOverlayPlacement | null>(null);
@@ -216,7 +217,6 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
               variant="bar"
               options={props.quickOptions}
               selected={props.selected}
-              translate={props.translate}
               autofocus
               onPick={pick}
               onMore={expand}
@@ -231,7 +231,6 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
                 variant="grid"
                 options={props.options ?? props.quickOptions}
                 selected={props.selected}
-                translate={props.translate}
                 allowCustom={props.allowCustom ?? true}
                 customMaxLength={props.customMaxLength}
                 autofocus
@@ -245,7 +244,7 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
                 ref={element => onMount(() => element.focus({ preventScroll: true }))}
                 class="hx-chat-reaction-overlay__full"
                 tabIndex={-1}
-                aria-label={props.translate("pick-reaction")}
+                aria-label={t("chat-pick-reaction")}
                 role="group"
               >
                 {untrack(() => render()({ onPick: pick, onClose: close }))}
@@ -260,7 +259,6 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
 
 export interface ChatReactionTriggerProps {
   messageId: string;
-  translate: ChatReactionsTranslate;
   // anchor is the nearest element with data-message-id, else the button's parent.
   onOpen(messageId: string, anchor: HTMLElement, trigger: HTMLElement): void;
   // set while this message's overlay is open.
@@ -270,12 +268,13 @@ export interface ChatReactionTriggerProps {
 
 // the desktop affordance: shows on row hover or focus; touch readers long-press the row instead.
 export function ChatReactionTrigger(props: ChatReactionTriggerProps) {
+  const t = useT();
   return (
     <button
       type="button"
       class={joinClasses("hx-chat-reaction-trigger", props.class)}
-      aria-label={props.translate("add-reaction")}
-      title={props.translate("add-reaction")}
+      aria-label={t("chat-add-reaction")}
+      title={t("chat-add-reaction")}
       aria-haspopup="true"
       aria-expanded={props.expanded ? "true" : "false"}
       onClick={event => {

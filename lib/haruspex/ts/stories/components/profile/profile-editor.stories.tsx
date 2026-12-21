@@ -5,7 +5,6 @@ import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
 import {
   accentOptions, avatarImageUrl, avatarReference, NancyAvatar, profileDrafts as drafts, swatchOptions,
-  translateAccentSwatchRow, translateAvatarPicker, translateProfileEditor,
 } from "./fixtures";
 
 type EditorArgs = ProfileEditorProps & {
@@ -24,7 +23,6 @@ const meta = {
   },
   args: {
     draft: drafts.empty,
-    translate: translateProfileEditor,
     onFieldChange: fn(),
     onSave: fn(),
     onAvatarPick: fn(),
@@ -44,15 +42,15 @@ const meta = {
           onFieldChange={change}
           accentPicker={
             <AccentSwatchRow
-              label={translateProfileEditor("accent")} options={swatchOptions} selected={args.draft.accent} allowNone
-              translate={translateAccentSwatchRow} onSelect={value => change("accent", value)}
+              options={swatchOptions} selected={args.draft.accent} allowNone
+              onSelect={value => change("accent", value)}
             />
           }
           avatarPicker={
             <AvatarPicker
               name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
               state={args.draft.avatar ? "preview" : "empty"} value={args.draft.avatar ? avatarImageUrl : undefined}
-              maxBytes={256 * 1024} translate={translateAvatarPicker}
+              maxBytes={256 * 1024}
               onPick={args.onAvatarPick} onSave={args.onAvatarSave}
               onClear={() => { args.onAvatarClear(); change("avatar", ""); }}
             />

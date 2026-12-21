@@ -1,24 +1,14 @@
 import { createUniqueId, For, Show, type JSX } from "solid-js";
 import { joinClasses } from "../join-classes.js";
-import { BackupRow, type BackupRowTranslate, type BackupStatus } from "./backup-row.jsx";
-import { ConnectionRow, type ConnectionRowTranslate, type ConnectionStatus } from "./connection-row.jsx";
-import { DangerZone, type DangerZoneTranslate } from "./danger-zone.jsx";
+import { useT } from "../i18n/context.jsx";
+import { BackupRow, type BackupStatus } from "./backup-row.jsx";
+import { ConnectionRow, type ConnectionStatus } from "./connection-row.jsx";
+import { DangerZone } from "./danger-zone.jsx";
 import { SegmentedChoice } from "./segmented-choice.jsx";
 import { ToggleRow } from "./toggle-row.jsx";
 
 export type ProfileVisibility = "friends" | "everyone" | "nobody";
 export type IncomingRequestsPolicy = "everyone" | "nobody";
-
-export type SettingsScreenKey =
-  | "title"
-  | "section.connection" | "section.privacy" | "section.preferences" | "section.backup"
-  | `connection.${Parameters<ConnectionRowTranslate>[0]}`
-  | "visibility.label" | `visibility.${ProfileVisibility}`
-  | "requests.label" | `requests.${IncomingRequestsPolicy}`
-  | `backup.${Parameters<BackupRowTranslate>[0]}`
-  | `danger.${Parameters<DangerZoneTranslate>[0]}`;
-
-export type SettingsScreenTranslate = (key: SettingsScreenKey) => string;
 
 export interface SettingsToggleView {
   id: string;
@@ -47,7 +37,6 @@ export interface SettingsScreenProps {
     consequences: readonly string[];
     destroying?: boolean;
   };
-  translate: SettingsScreenTranslate;
   // set when a surrounding tab already says "settings"
   hideHeading?: boolean;
   onStart: () => void; // needs: peer.connectionControl
@@ -66,10 +55,7 @@ export interface SettingsScreenProps {
 
 export function SettingsScreen(props: SettingsScreenProps) {
   const id = createUniqueId();
-  const t = (key: SettingsScreenKey) => props.translate(key);
-  const connectionT: ConnectionRowTranslate = key => t(`connection.${key}` as const);
-  const backupT: BackupRowTranslate = key => t(`backup.${key}` as const);
-  const dangerT: DangerZoneTranslate = key => t(`danger.${key}` as const);
+  const t = useT();
 
   const Section = (section: { name: "connection" | "privacy" | "preferences" | "backup"; children: JSX.Element }) => (
     <section
@@ -78,7 +64,7 @@ export function SettingsScreen(props: SettingsScreenProps) {
       aria-labelledby={`${id}-${section.name}`}
     >
       <h3 id={`${id}-${section.name}`} class={joinClasses("hx-settings__section-heading", props.classes?.sectionHeading)}>
-        {t(`section.${section.name}` as const)}
+        {t(`settings-section-${section.name}`)}
       </h3>
       {section.children}
     </section>
@@ -87,27 +73,26 @@ export function SettingsScreen(props: SettingsScreenProps) {
   return (
     <div class={joinClasses("hx-settings", props.classes?.root, props.class)}>
       <Show when={!props.hideHeading}>
-        <h2 class={joinClasses("hx-settings__heading", props.classes?.heading)}>{t("title")}</h2>
+        <h2 class={joinClasses("hx-settings__heading", props.classes?.heading)}>{t("settings-title")}</h2>
       </Show>
       <Section name="connection">
         <ConnectionRow
           status={props.connection.status}
           address={props.connection.address}
-          translate={connectionT}
           onStart={props.onStart}
           onStop={props.onStop}
         />
       </Section>
       <Section name="privacy">
         <SegmentedChoice
-          label={t("visibility.label")}
-          options={(["friends", "everyone", "nobody"] as const).map(value => ({ value, label: t(`visibility.${value}` as const) }))}
+          label={t("settings-visibility-label")}
+          options={(["friends", "everyone", "nobody"] as const).map(value => ({ value, label: t(`settings-audience-${value}`) }))}
           value={props.profileVisibility}
           onChange={props.onProfileVisibilityChange}
         />
         <SegmentedChoice
-          label={t("requests.label")}
-          options={(["everyone", "nobody"] as const).map(value => ({ value, label: t(`requests.${value}` as const) }))}
+          label={t("settings-requests-label")}
+          options={(["everyone", "nobody"] as const).map(value => ({ value, label: t(`settings-audience-${value}`) }))}
           value={props.incomingRequests}
           onChange={props.onIncomingRequestsChange}
         />
@@ -132,7 +117,6 @@ export function SettingsScreen(props: SettingsScreenProps) {
         <BackupRow
           status={props.backup.status}
           lastExportLabel={props.backup.lastExportLabel}
-          translate={backupT}
           onExport={props.onExport}
         />
       </Section>
@@ -143,7 +127,6 @@ export function SettingsScreen(props: SettingsScreenProps) {
         confirmationWord={props.danger.confirmationWord}
         consequences={props.danger.consequences}
         destroying={props.danger.destroying}
-        translate={dangerT}
         onRequestDestroy={props.onRequestDestroy}
         onTypedChange={props.onTypedChange}
         onConfirmDestroy={props.onConfirmDestroy}

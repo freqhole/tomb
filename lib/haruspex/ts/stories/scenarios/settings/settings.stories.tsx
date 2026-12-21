@@ -1,13 +1,14 @@
+import { storyTranslator } from "../../_support/pseudo";
 import {
-  PanelPopover, PanelToolbar, SettingsScreen, type PanelTab, type PersonView, type SettingsScreenProps,
+  PanelPopover, PanelToolbar, SettingsScreen, useT, type PanelTab, type PersonView, type SettingsScreenProps,
 } from "@freqhole/haruspex/solid/ui";
 import type { JSX } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { panelTabs, translatePanelToolbar } from "../../components/panel-shell/fixtures";
-import { confirmationWord, consequences, toggles, translateSettings } from "../../components/settings/fixtures";
+import { panelTabs } from "../../components/panel-shell/fixtures";
+import { confirmationWord, consequences, settingsToggles } from "../../components/settings/fixtures";
 
 const shellKeys = ["onRequests", "onProfile", "onSelectTab"] as const;
 const settingsKeys = [
@@ -29,7 +30,7 @@ function Panel(props: { me: PersonView; online: boolean; on: Handlers; children:
   return (
     <>
       <PanelToolbar
-        me={props.me} presence={props.online ? "online" : "offline"} requestCount={0} translate={translatePanelToolbar}
+        me={props.me} presence={props.online ? "online" : "offline"} requestCount={0}
         onRequests={props.on.onRequests} onProfile={props.on.onProfile}
       />
       <PanelPopover ariaLabel={`${props.me.name}'s panel`} tabs={panelTabs} selected="settings" onSelect={props.on.onSelectTab}>
@@ -40,16 +41,16 @@ function Panel(props: { me: PersonView; online: boolean; on: Handlers; children:
 }
 
 function Settings(props: { args: ScenarioArgs; name: PaneName; online: boolean; confirmOpen: boolean; typed: string }) {
+  const t = useT();
   const on = handlers(props.args, props.name);
   return (
     <Panel me={people[props.name]} online={props.online} on={on}>
       <SettingsScreen
         {...on}
         connection={props.online ? { status: "online", address: "198.51.100.24:7420" } : { status: "offline" }}
-        profileVisibility="friends" incomingRequests="everyone" toggles={toggles}
-        backup={{ lastExportLabel: "last exported nov 2, 2026" }}
+        profileVisibility="friends" incomingRequests="everyone" toggles={settingsToggles(t)}
+        backup={{ lastExportLabel: t("settings-backup-last-export", { date: "nov 2, 2026" }) }}
         danger={{ confirmOpen: props.confirmOpen, typed: props.typed, confirmationWord, consequences }}
-        translate={translateSettings}
         hideHeading
       />
     </Panel>
@@ -79,15 +80,16 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const StopAndDestroy: Story = {
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const sheet = (name: string) => within(within(canvas.getByRole("region", { name: `${name}'s panel` })).getByRole("alertdialog"));
-    await expect(sheet(people.rollo.name).getByRole("button", { name: "destroy identity and data" })).toBeDisabled();
-    const philDestroy = sheet(people.phil.name).getByRole("button", { name: "destroy identity and data" });
+    await expect(sheet(people.rollo.name).getByRole("button", { name: t("settings-danger-confirm-action") })).toBeDisabled();
+    const philDestroy = sheet(people.phil.name).getByRole("button", { name: t("settings-danger-confirm-action") });
     await expect(philDestroy).toBeEnabled();
     await userEvent.click(philDestroy);
     await expect(args["phil.onConfirmDestroy"]).toHaveBeenCalledTimes(1);
-    await userEvent.click(within(canvas.getByRole("region", { name: "nancy's panel" })).getByRole("button", { name: "stop" }));
+    await userEvent.click(within(canvas.getByRole("region", { name: "nancy's panel" })).getByRole("button", { name: t("settings-connection-stop") }));
     await expect(args["nancy.onStop"]).toHaveBeenCalledTimes(1);
   },
 };

@@ -1,0 +1,50 @@
+export interface DeviceListView {
+  currentId: string; // needs: peer.devices
+  devices: readonly { // needs: peer.devices
+    id: string;
+    name: string;
+    lastSeen: { label: string; dateTime: string } | null;
+  }[];
+  removingId?: string; // needs: peer.devices
+}
+
+interface LinkChallengeView {
+  code: string; // needs: peer.deviceLink
+  expires: string; // needs: peer.deviceLink
+}
+
+export type DeviceLinkView =
+  | (LinkChallengeView & { status: "code" | "waiting"; qr: string }) // needs: peer.deviceLink
+  | { status: "approved" | "denied" | "expired" } // needs: peer.deviceLink
+  | { status: "failed"; detail: string }; // needs: peer.deviceLink
+
+export interface DeviceApprovalView extends LinkChallengeView {
+  device: string; // needs: peer.deviceLink
+  status: "pending" | "security-key" | "approved" | "denied" | "expired"; // needs: peer.deviceLink
+  error?: string; // needs: peer.deviceLink
+}
+
+export type DeviceSyncView =
+  | { status: "syncing" | "offline" } // needs: peer.deviceSync
+  | { status: "up-to-date"; lastSync: string } // needs: peer.deviceSync
+  | { status: "failed"; detail: string }; // needs: peer.deviceSync
+
+export interface SyncNoticeView {
+  device: string; // needs: peer.deviceSync
+  field: string; // needs: peer.deviceSync
+  canUndo: boolean; // needs: peer.deviceSync
+}
+
+export interface IdentityMoveView {
+  from: string; // needs: peer.identityMove
+  to: string; // needs: peer.identityMove
+  side: "source" | "destination"; // needs: peer.identityMove
+  status: "review" | "waiting" | "linked" | "declined"; // needs: peer.identityMove
+  moves: readonly string[]; // needs: peer.identityMove
+  asksAdmin: readonly string[]; // needs: peer.identityMove
+}
+
+export type BackupRecoveryView =
+  | { status: "missing" | "creating" | "saved" | "restore" | "restoring" | "restored" } // needs: peer.sealedBackup
+  | { status: "show-code"; code: string } // needs: peer.sealedBackup
+  | { status: "create-failed" | "restore-failed"; detail: string }; // needs: peer.sealedBackup

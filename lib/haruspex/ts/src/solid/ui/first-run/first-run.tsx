@@ -1,8 +1,9 @@
-import { createUniqueId, For, Show } from "solid-js";
+import { createUniqueId, For, Show, type JSX } from "solid-js";
 import type { PresenceAudience } from "../../../social/profile/presence.js";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 import { PersonRow, type PersonRowProps } from "../people/person-row.jsx";
-import { FirstRunPresence, type FirstRunPresenceTranslate } from "./first-run-presence.jsx";
+import { FirstRunPresence } from "./first-run-presence.jsx";
 
 type IdentityPreview = { person: PersonRowProps["person"]; fingerprint?: string };
 
@@ -18,11 +19,6 @@ export type FirstRunAction =
   | "start" | "create" | "restore" | "back" | "confirm-presence" | "confirm-name"
   | "continue-to-backup" | "acknowledge-backup" | "retry" | "finish";
 
-export type FirstRunTranslate = (
-  key: `${FirstRunModel["step"]}.${"title" | "detail"}` | `action.${FirstRunAction}` | "label.name" | "label.fingerprint"
-    | Parameters<FirstRunPresenceTranslate>[0],
-) => string;
-
 export interface FirstRunClasses {
   root?: string;
   heading?: string;
@@ -36,10 +32,11 @@ export interface FirstRunClasses {
 
 export interface FirstRunProps {
   model: FirstRunModel;
-  translate: FirstRunTranslate;
   onNameChange: (value: string) => void;
   onAudienceChange?: (audience: PresenceAudience) => void;
   onAction: (action: FirstRunAction) => void;
+  onLink?: () => void; // needs: peer.deviceLink
+  backup?: JSX.Element; // needs: peer.sealedBackup
   class?: string;
   classes?: FirstRunClasses;
 }
@@ -57,6 +54,7 @@ const actions: Record<FirstRunModel["step"], readonly FirstRunAction[]> = {
 };
 
 export function FirstRun(props: FirstRunProps) {
+  const t = useT();
   const headingId = createUniqueId();
   const name = () => props.model.step === "name" && props.model;
   const validName = () => {
@@ -64,13 +62,13 @@ export function FirstRun(props: FirstRunProps) {
     return model && model.name.trim().length > 0;
   };
   const preview = () => "preview" in props.model ? props.model.preview : undefined;
-  const detail = () => props.translate(`${props.model.step}.detail`);
+  const detail = () => t(`first-run-${props.model.step}-detail`);
   const actionClass = () => joinClasses("hx-first-run__action", props.classes?.action);
   const actionGroup = () => joinClasses("hx-first-run__actions", props.classes?.actions);
 
-  return (
+  return <>{(props.model.step === "backup" && props.backup) || (
     <section class={joinClasses("hx-first-run", props.classes?.root, props.class)} aria-labelledby={headingId}>
-      <h2 id={headingId} class={props.classes?.heading}>{props.translate(`${props.model.step}.title`)}</h2>
+      <h2 id={headingId} class={props.classes?.heading}>{t(`first-run-${props.model.step}-title`)}</h2>
       <Show
         when={props.model.step === "restoring"}
         fallback={<p class={joinClasses("hx-first-run__detail", props.classes?.detail)}>{detail()}</p>}
@@ -85,7 +83,7 @@ export function FirstRun(props: FirstRunProps) {
           <div class={joinClasses("hx-first-run__preview", props.classes?.preview)}>
             <PersonRow person={identity().person} />
             <Show when={identity().fingerprint}>
-              <p>{props.translate("label.fingerprint")}: <code>{identity().fingerprint}</code></p>
+              <p>{t("first-run-label-fingerprint")} <code>{identity().fingerprint}</code></p>
             </Show>
           </div>
         )}
@@ -94,7 +92,6 @@ export function FirstRun(props: FirstRunProps) {
         {model => (
           <FirstRunPresence
             audience={model().audience}
-            translate={props.translate}
             onSelect={audience => props.onAudienceChange?.(audience)}
             onNext={() => props.onAction("confirm-presence")}
             onBack={() => props.onAction("back")}
@@ -109,12 +106,12 @@ export function FirstRun(props: FirstRunProps) {
             if (validName()) props.onAction("confirm-name");
           }}>
             <label class={props.classes?.name}>
-              {props.translate("label.name")}
+              {t("first-run-label-name")}
               <input value={model().name} onInput={event => props.onNameChange(event.currentTarget.value)} />
             </label>
             <div class={actionGroup()}>
-              <button class={actionClass()} data-primary type="submit" disabled={!validName()}>{props.translate("action.confirm-name")}</button>
-              <button class={actionClass()} type="button" onClick={() => props.onAction("back")}>{props.translate("action.back")}</button>
+              <button class={actionClass()} data-primary type="submit" disabled={!validName()}>{t("first-run-action-confirm-name")}</button>
+              <button class={actionClass()} type="button" onClick={() => props.onAction("back")}>{t("first-run-action-back")}</button>
             </div>
           </form>
         )}
@@ -124,12 +121,15 @@ export function FirstRun(props: FirstRunProps) {
           <For each={actions[props.model.step]}>
             {(action, index) => (
               <button class={actionClass()} data-primary={index() === 0 ? "" : undefined} type="button" onClick={() => props.onAction(action)}>
-                {props.translate(`action.${action}`)}
+                {t(`first-run-action-${action}`)}
               </button>
             )}
           </For>
+          <Show when={props.model.step === "choice" && props.onLink}>
+            <button class={actionClass()} type="button" onClick={() => props.onLink?.()}>{t("first-run-link-existing")}</button>
+          </Show>
         </div>
       </Show>
     </section>
-  );
+  )}</>;
 }

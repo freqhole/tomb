@@ -1,5 +1,6 @@
 import { createUniqueId, For, Show, type JSX } from "solid-js";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 
 export interface ProfileDraft {
   name: string;
@@ -12,11 +13,6 @@ export interface ProfileAccentOption {
   value: string;
   label: string;
 }
-
-export type ProfileEditorTranslate = (key:
-  | "title" | "name" | "bio" | "avatar" | "accent" | "no-accent"
-  | "save" | "saving" | "saved",
-) => string;
 
 export interface ProfileEditorClasses {
   root?: string;
@@ -41,7 +37,6 @@ export interface ProfileEditorProps {
   status?: "editing" | "saving" | "saved";
   nameError?: string;
   saveDisabled?: boolean;
-  translate: ProfileEditorTranslate;
   onFieldChange: (field: keyof ProfileDraft, value: string) => void;
   onSave: () => void;
   class?: string;
@@ -49,20 +44,21 @@ export interface ProfileEditorProps {
 }
 
 export function ProfileEditor(props: ProfileEditorProps) {
+  const t = useT();
   const id = createUniqueId();
   const disabled = () => props.status === "saving" || props.saveDisabled || Boolean(props.nameError);
   const controlClass = () => joinClasses("hx-profile-editor__control", props.classes?.control);
 
   return (
     <section class={joinClasses("hx-profile-editor", props.classes?.root, props.class)} aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`} class={props.classes?.heading}>{props.translate("title")}</h2>
+      <h2 id={`${id}-heading`} class={props.classes?.heading}>{t("profile-editor-title")}</h2>
       <form onSubmit={event => {
         event.preventDefault();
         if (!disabled()) props.onSave();
       }}>
         <fieldset disabled={props.status === "saving"} class={props.classes?.fields}>
           <label class={props.classes?.field}>
-            {props.translate("name")}
+            {t("profile-name")}
             <input
               class={controlClass()}
               value={props.draft.name}
@@ -75,7 +71,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
             <p role="alert" id={`${id}-name-error`} class={props.classes?.feedback}>{props.nameError}</p>
           </Show>
           <label class={props.classes?.field}>
-            {props.translate("bio")}
+            {t("profile-bio")}
             <textarea class={controlClass()} rows={3} value={props.draft.bio} onInput={event => props.onFieldChange("bio", event.currentTarget.value)} />
           </label>
           <Show
@@ -83,7 +79,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
             fallback={
               <>
                 <label class={props.classes?.field}>
-                  {props.translate("avatar")}
+                  {t("profile-avatar-reference")}
                   <input class={controlClass()} value={props.draft.avatar} onInput={event => props.onFieldChange("avatar", event.currentTarget.value)} />
                 </label>
                 <Show when={props.avatarPreview}>
@@ -98,9 +94,9 @@ export function ProfileEditor(props: ProfileEditorProps) {
             when={props.accentPicker}
             fallback={
               <label class={props.classes?.field}>
-                {props.translate("accent")}
+                {t("profile-accent")}
                 <select class={controlClass()} value={props.draft.accent} onChange={event => props.onFieldChange("accent", event.currentTarget.value)}>
-                  <option value="">{props.translate("no-accent")}</option>
+                  <option value="">{t("profile-no-accent")}</option>
                   <For each={props.accentOptions}>{option => <option value={option.value}>{option.label}</option>}</For>
                 </select>
               </label>
@@ -110,11 +106,11 @@ export function ProfileEditor(props: ProfileEditorProps) {
           </Show>
         </fieldset>
         <button class={joinClasses("hx-profile-editor__submit", props.classes?.submit)} type="submit" disabled={disabled()}>
-          {props.translate("save")}
+          {t("profile-save")}
         </button>
       </form>
       <p role="status" class={props.classes?.feedback}>
-        {props.status === "saving" || props.status === "saved" ? props.translate(props.status) : ""}
+        {props.status === "saving" || props.status === "saved" ? t(`profile-${props.status}`) : ""}
       </p>
     </section>
   );

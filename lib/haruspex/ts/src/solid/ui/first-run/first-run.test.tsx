@@ -10,14 +10,14 @@ describe("FirstRun", () => {
     const host = document.body.appendChild(document.createElement("div"));
     const [model, setModel] = createSignal<FirstRunModel>({ step: "choice" });
     const onAction = vi.fn();
-    const dispose = render(() => <FirstRun model={model()} translate={key => key} onAction={onAction} onNameChange={vi.fn()} />, host);
-    const restore = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "action.restore")!;
+    const dispose = render(() => <FirstRun model={model()} onAction={onAction} onNameChange={vi.fn()} />, host);
+    const restore = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "restore from a backup")!;
     restore.click();
     expect(onAction).toHaveBeenCalledExactlyOnceWith("restore");
-    expect(host.querySelector("h2")?.textContent).toBe("choice.title");
+    expect(host.querySelector("h2")?.textContent).toBe("set up your identity");
 
     setModel({ step: "restoring" });
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("restoring.detail");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("please wait while your backup is checked.");
     expect(host.querySelector("button")).toBeNull();
 
     setModel({ step: "error", message: "backup unavailable" });
@@ -34,7 +34,7 @@ describe("FirstRun", () => {
     const onAction = vi.fn();
     const onNameChange = vi.fn(setName);
     const dispose = render(() => (
-      <FirstRun model={{ step: "name", name: name() }} translate={key => key} onAction={onAction} onNameChange={onNameChange} />
+      <FirstRun model={{ step: "name", name: name() }} onAction={onAction} onNameChange={onNameChange} />
     ), host);
     const input = host.querySelector("input")!;
     const form = host.querySelector("form")!;
@@ -59,18 +59,18 @@ describe("FirstRun", () => {
     const onAction = vi.fn();
     const onAudienceChange = vi.fn();
     const dispose = render(() => (
-      <FirstRun model={{ step: "presence", audience: "friends" }} translate={key => key} onAction={onAction} onNameChange={vi.fn()} onAudienceChange={onAudienceChange} />
+      <FirstRun model={{ step: "presence", audience: "friends" }} onAction={onAction} onNameChange={vi.fn()} onAudienceChange={onAudienceChange} />
     ), host);
     const radios = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="radio"]'));
     expect(radios.map(radio => [radio.textContent, radio.getAttribute("aria-checked")])).toEqual([
-      ["audience.friends", "true"], ["audience.everyone", "false"], ["audience.nobody", "false"],
+      ["friends", "true"], ["everyone", "false"], ["nobody", "false"],
     ]);
     radios[2].click();
     expect(onAudienceChange).toHaveBeenCalledExactlyOnceWith("nobody");
     expect(radios[0].getAttribute("aria-checked")).toBe("true");
     const button = (label: string) => Array.from(host.querySelectorAll("button")).find(b => b.textContent === label)!;
-    button("action.confirm-presence").click();
-    button("action.back").click();
+    button("continue").click();
+    button("go back").click();
     expect(onAction.mock.calls).toEqual([["confirm-presence"], ["back"]]);
     dispose();
     host.remove();

@@ -5,10 +5,8 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMessageReaction, type MessageReactionController } from "./message-reaction.js";
 import { ChatReactionOverlay, ChatReactionTrigger, placeReactionOverlay } from "./reaction-overlay.jsx";
-import type { ChatReactionsTranslate } from "./reaction-picker.jsx";
 import { ChatReactionRow } from "./reaction-row.jsx";
 
-const translate: ChatReactionsTranslate = (key, values) => values ? `${key} ${values.reaction} ${values.count}` : key;
 
 function mount(view: Parameters<typeof render>[0]) {
   const host = document.createElement("div");
@@ -122,7 +120,7 @@ describe("chat reaction overlay", () => {
     vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 300, 600, 600));
     document.body.append(anchor, frame);
     const dispose = render(() => (
-      <ChatReactionOverlay messageId="m1" anchor={anchor} quickOptions={[{ key: "+1" }]} translate={translate} onReact={vi.fn()} onClose={vi.fn()} />
+      <ChatReactionOverlay messageId="m1" anchor={anchor} quickOptions={[{ key: "+1" }]} onReact={vi.fn()} onClose={vi.fn()} />
     ), frame);
     const overlay = frame.querySelector<HTMLElement>(".hx-chat-reaction-overlay")!;
     const backdrop = frame.querySelector<HTMLElement>(".hx-chat-reaction-overlay__backdrop")!;
@@ -156,7 +154,6 @@ describe("chat reaction overlay", () => {
             quickOptions={[{ key: "+1" }, { key: "<3", label: "love" }]}
             options={[{ key: "+1" }, { key: "<3", label: "love" }, { key: "?" }, { key: "!!" }]}
             selected={["<3"]}
-            translate={translate}
             onReact={onReact}
             onUnreact={onUnreact}
             onClose={onClose}
@@ -233,7 +230,6 @@ describe("chat reaction overlay", () => {
               <button type="button" onClick={() => api.onPick("<3")}>love</button>
             </div>
           )}
-          translate={translate}
           onReact={onReact}
           onUnreact={onUnreact}
           onClose={() => setOpen(false)}
@@ -271,11 +267,10 @@ describe("chat reaction overlay", () => {
     const onUnreact = vi.fn();
     const { host, dispose } = mount(() => (
       <div data-message-id="m2">
-        <ChatReactionTrigger messageId="m2" translate={translate} onOpen={onOpen} />
+        <ChatReactionTrigger messageId="m2" onOpen={onOpen} />
         <ChatReactionRow
           messageId="m2"
           reactions={[{ key: "+1", count: 2, mine: true, senders: ["nancy", "sluggo"] }, { key: "ha", count: 1, mine: false }]}
-          translate={translate}
           onReact={onReact}
           onUnreact={onUnreact}
           onOpenPicker={onOpen}

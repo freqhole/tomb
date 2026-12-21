@@ -1,7 +1,7 @@
 import { OutboxGroup, RequestItem } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
-import { requestItems, translateItem } from "./box-fixtures";
+import { requestItems } from "./box-fixtures";
 
 const onAction = fn();
 
@@ -19,8 +19,8 @@ const meta = {
   },
   render: args => (
     <OutboxGroup {...args}>
-      <RequestItem item={requestItems.outgoingWaitingIrma} translate={translateItem} onAction={onAction} />
-      <RequestItem item={requestItems.outgoingWaitingOona} translate={translateItem} onAction={onAction} />
+      <RequestItem item={requestItems.outgoingWaitingIrma} onAction={onAction} />
+      <RequestItem item={requestItems.outgoingWaitingOona} onAction={onAction} />
     </OutboxGroup>
   ),
 } satisfies Meta<typeof OutboxGroup>;

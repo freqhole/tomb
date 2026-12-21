@@ -1,3 +1,4 @@
+import { storyTranslator } from "../../_support/pseudo";
 import {
   PanelPopover, PanelToolbar, RequestBox, type PanelTab, type RequestBoxOutboxGroupView, type RequestBoxProps, type RequestItemView,
 } from "@freqhole/haruspex/solid/ui";
@@ -5,8 +6,8 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { panelTabs, translatePanelToolbar } from "../../components/panel-shell/fixtures";
-import { requestItems, translateBox } from "../../components/requests/box-fixtures";
+import { panelTabs } from "../../components/panel-shell/fixtures";
+import { requestItems } from "../../components/requests/box-fixtures";
 
 type Handlers = {
   onRequests: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void;
@@ -45,7 +46,7 @@ function Requests(props: { args: ScenarioArgs; name: PaneName; requestCount: num
   return (
     <>
       <PanelToolbar
-        me={people[props.name]} presence="online" requestCount={props.requestCount} active="requests" translate={translatePanelToolbar}
+        me={people[props.name]} presence="online" requestCount={props.requestCount} active="requests"
         onRequests={on.onRequests} onProfile={on.onProfile}
       />
       <PanelPopover
@@ -54,7 +55,7 @@ function Requests(props: { args: ScenarioArgs; name: PaneName; requestCount: num
       >
         <RequestBox
           selected={props.selected} inbox={props.inbox} outboxGroups={props.outboxGroups} showResolved={props.showResolved}
-          inboxCount={props.inbox.filter(item => item.status === "pending").length} translate={translateBox}
+          inboxCount={props.inbox.filter(item => item.status === "pending").length}
           onSelect={on.onSelectBox} onToggleResolved={on.onToggleResolved} onClearAll={on.onClearAll} onAction={on.onRequestAction}
         />
       </PanelPopover>
@@ -85,13 +86,14 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const WaitingAndExpired: Story = {
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
     const nancyPanel = within(canvasElement).getByRole("region", { name: "nancy's panel" });
     const nancy = within(nancyPanel);
     await expect(nancy.getByText("request received, waiting for a response")).toBeVisible();
-    await expect(nancy.getByText("expired (1)")).toBeVisible();
-    await expect(nancyPanel).not.toHaveTextContent("sending");
-    await userEvent.click(nancy.getByRole("button", { name: "resend" }));
+    await expect(nancy.getByRole("region", { name: /expired\s*\(1\)/ })).toBeVisible();
+    await expect(nancyPanel).not.toHaveTextContent(t("requests-status-sending"));
+    await userEvent.click(nancy.getByRole("button", { name: t("requests-action-resend") }));
     await expect(args["nancy.onRequestAction"]).toHaveBeenCalledWith("resend", requestItems.outgoingExpiredOld.id);
   },
 };

@@ -1,14 +1,8 @@
 import { createUniqueId, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 
 export type AvatarPickerState = "empty" | "preview" | "too-big" | "wrong-type" | "resized" | "saving" | "saved";
-
-export type AvatarPickerKey =
-  | "label" | "choose" | "replace" | "clear" | "save" | "hint"
-  | "preview-alt" | "too-big" | "wrong-type" | "resized" | "saving" | "saved";
-
-// maxKb is passed for "hint" and "too-big" so copy can mention the limit
-export type AvatarPickerTranslate = (key: AvatarPickerKey, values?: { maxKb: number }) => string;
 
 export type AvatarFileCheck = "ok" | "too-big" | "wrong-type";
 
@@ -75,7 +69,6 @@ export interface AvatarPickerProps {
   maxPx?: number;
   // when given, picked files are passed through it and the result reaches onPick as the second argument
   resize?: (file: File, maxPx: number) => Promise<Blob>;
-  translate: AvatarPickerTranslate;
   onPick: (file: File, resized?: Blob) => void;
   onSave: () => void;
   onClear: () => void;
@@ -84,6 +77,7 @@ export interface AvatarPickerProps {
 }
 
 export function AvatarPicker(props: AvatarPickerProps) {
+  const t = useT();
   const id = createUniqueId();
   const values = () => ({ maxKb: Math.round(props.maxBytes / 1024) });
   const showImage = () => Boolean(props.value) && props.state !== "empty";
@@ -92,12 +86,12 @@ export function AvatarPicker(props: AvatarPickerProps) {
   const message = () => {
     if (props.error) return props.error;
     switch (props.state) {
-      case "too-big": return props.translate("too-big", values());
-      case "wrong-type": return props.translate("wrong-type");
-      case "resized": return props.translate("resized");
-      case "saving": return props.translate("saving");
-      case "saved": return props.translate("saved");
-      default: return props.translate("hint", values());
+      case "too-big": return t("profile-avatar-too-big", values());
+      case "wrong-type":
+      case "resized":
+      case "saving":
+      case "saved": return t(`profile-avatar-${props.state}`);
+      default: return t("profile-avatar-hint", values());
     }
   };
 
@@ -122,7 +116,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
       aria-labelledby={`${id}-label`}
       data-state={props.state}
     >
-      <span id={`${id}-label`} class="hx-avatar-picker__label">{props.translate("label")}</span>
+      <span id={`${id}-label`} class="hx-avatar-picker__label">{t("profile-avatar-label")}</span>
       <div class={joinClasses("hx-avatar-picker__preview", props.classes?.preview)}>
         <Show
           when={showImage()}
@@ -132,7 +126,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
             </span>
           }
         >
-          <img class={joinClasses("hx-avatar-picker__image", props.classes?.image)} src={props.value} alt={`${props.translate("preview-alt")}: ${props.name}`} />
+          <img class={joinClasses("hx-avatar-picker__image", props.classes?.image)} src={props.value} alt={t("profile-avatar-preview", { name: props.name })} />
         </Show>
       </div>
       <div class={joinClasses("hx-avatar-picker__controls", props.classes?.controls)}>
@@ -145,7 +139,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
             aria-describedby={`${id}-message`}
             onChange={event => void pick(event.currentTarget)}
           />
-          {props.translate(showImage() ? "replace" : "choose")}
+          {t(showImage() ? "profile-avatar-replace" : "profile-avatar-choose")}
         </label>
         <Show when={showImage() && props.state !== "saved"}>
           <button
@@ -154,7 +148,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
             disabled={!canSave()}
             onClick={() => props.onSave()}
           >
-            {props.translate("save")}
+            {t("profile-avatar-save")}
           </button>
         </Show>
         <Show when={showImage() || invalid()}>
@@ -164,7 +158,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
             disabled={props.state === "saving"}
             onClick={() => props.onClear()}
           >
-            {props.translate("clear")}
+            {t("profile-avatar-clear")}
           </button>
         </Show>
       </div>

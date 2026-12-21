@@ -1,7 +1,7 @@
 import { RequestItem } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
-import { requestItems, translateItem } from "./box-fixtures";
+import { requestItems } from "./box-fixtures";
 
 const meta = {
   title: "Components/Requests/Request item",
@@ -17,7 +17,6 @@ const meta = {
   },
   args: {
     item: requestItems.incomingPending,
-    translate: translateItem,
     onAction: fn(),
   },
 } satisfies Meta<typeof RequestItem>;

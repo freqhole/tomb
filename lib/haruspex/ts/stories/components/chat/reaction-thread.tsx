@@ -9,7 +9,7 @@ import {
 import { EmojiFullPicker } from "@freqhole/haruspex/solid/ui/emoji-picker";
 import { createMemo, Show, splitProps } from "solid-js";
 import { people } from "../../_data/cast";
-import { quickReactionOptions, translateReactions } from "./fixtures";
+import { quickReactionOptions } from "./fixtures";
 
 // gutter avatar from the cast, so nancy's own rows show her initial instead of the one from "you".
 export const castAvatar = (message: ChatMessage) => {
@@ -30,7 +30,6 @@ export function ReactionThread(props: ChatThreadProps) {
     <ChatReactionRow
       messageId={message.id}
       reactions={message.reactions}
-      translate={translateReactions}
       onReact={own.onReact}
       onUnreact={own.onUnreact}
       onOpenPicker={reactions.open}
@@ -50,7 +49,6 @@ export function ReactionThread(props: ChatThreadProps) {
             quickOptions={quickReactionOptions}
             renderFullPicker={EmojiFullPicker}
             selected={selected(active().messageId)}
-            translate={translateReactions}
             onReact={(messageId, key) => own.onReact?.(messageId, key)}
             onUnreact={own.onUnreact}
             onClose={reactions.close}

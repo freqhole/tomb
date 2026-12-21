@@ -60,7 +60,6 @@ const meta = {
   parameters: { haruspex: { flow: "F12", needs: [] } },
   args: {
     client: hubClient(async () => signedIn, groups),
-    translate: defaultUiTranslator,
     onError: fn(),
   },
   render: args => (

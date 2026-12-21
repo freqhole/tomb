@@ -4,6 +4,7 @@ import { joinClasses } from "../join-classes.js";
 import { PersonRow, type PersonRowClasses } from "../people/person-row.jsx";
 import { PresenceDot, type PresenceDotClasses } from "../people/presence-dot.jsx";
 import { EmptyState, type EmptyStateClasses } from "../shared/empty-state.jsx";
+import { useT } from "../i18n/context.jsx";
 
 export interface FriendListClasses {
   root?: string;
@@ -34,7 +35,7 @@ export interface FriendListProps {
   classes?: FriendListClasses;
 }
 
-const actions: readonly FriendAction[] = ["alias", "block", "remove"];
+const actions = ["alias", "block", "remove"] as const;
 
 function sections(model: FriendListViewModel, tag = "none"): FriendListViewModel["groups"] {
   if (tag === "none") return model.groups;
@@ -47,10 +48,11 @@ function sections(model: FriendListViewModel, tag = "none"): FriendListViewModel
 }
 
 export function FriendList(props: FriendListProps) {
+  const t = useT();
   return (
-    <section class={joinClasses("hx-friend-list", props.classes?.root, props.class)} aria-label={props.ariaLabel ?? "friends"}>
-      <h3 class={joinClasses("hx-friend-list__heading", props.classes?.heading)}>friends</h3>
-      <Show when={props.model.groups.some(group => group.friends.length)} fallback={<EmptyState title="no friends yet" detail="accepted friend requests will appear here." classes={props.classes?.empty} />}>
+    <section class={joinClasses("hx-friend-list", props.classes?.root, props.class)} aria-label={props.ariaLabel ?? t("friends-list-title")}>
+      <h3 class={joinClasses("hx-friend-list__heading", props.classes?.heading)}>{t("friends-list-title")}</h3>
+      <Show when={props.model.groups.some(group => group.friends.length)} fallback={<EmptyState title={t("friends-list-empty")} detail={t("friends-list-empty-detail")} classes={props.classes?.empty} />}>
         <For each={sections(props.model, props.groupBy)}>{group => (
           <Show when={group.friends.length}>
             <div class={joinClasses("hx-friend-list__group", props.classes?.group)}>
@@ -62,13 +64,16 @@ export function FriendList(props: FriendListProps) {
                       <PersonRow person={friend.alias ? { ...friend.person, name: friend.alias } : friend.person} classes={props.classes?.person} />
                       <div class={joinClasses("hx-friend-list__status", props.classes?.status)}>
                         <PresenceDot presence={friend.presence} classes={props.classes?.presence} />
+                        <Show when={friend.presence === "online" && friend.onlineOn}>
+                          {device => <span>{t("friends-online-on", { device: device() })}</span>}
+                        </Show>
                         <Show when={friend.lastSeen}>
-                          <span class={joinClasses("hx-friend-list__last-seen", props.classes?.lastSeen)}>last seen {friend.lastSeen}</span>
+                          {time => <span class={joinClasses("hx-friend-list__last-seen", props.classes?.lastSeen)}>{t("friends-list-last-seen", { time: time() })}</span>}
                         </Show>
                       </div>
                     </div>
                     <details class={props.classes?.menu}>
-                      <summary class={joinClasses("hx-friend-list__menu-toggle", props.classes?.menuToggle)} aria-label={`actions for ${friend.alias || friend.person.name}`}>actions</summary>
+                      <summary class={joinClasses("hx-friend-list__menu-toggle", props.classes?.menuToggle)} aria-label={t("friends-list-actions-for", { name: friend.alias || friend.person.name })}>{t("friends-list-actions")}</summary>
                       <div class={joinClasses("hx-friend-list__menu-actions", props.classes?.menuActions)}>
                         <For each={actions}>{action => (
                           <button
@@ -76,7 +81,7 @@ export function FriendList(props: FriendListProps) {
                             class={joinClasses("hx-button", "hx-button--secondary", props.classes?.menuAction)}
                             disabled={!props.onAction}
                             onClick={() => props.onAction?.(action, friend.person.id)}
-                          >{action}</button>
+                          >{t(`friends-list-${action}`)}</button>
                         )}</For>
                       </div>
                     </details>

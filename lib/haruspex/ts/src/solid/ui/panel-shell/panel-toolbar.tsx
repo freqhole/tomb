@@ -2,8 +2,7 @@ import { Show, type JSX } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
-
-export type PanelToolbarTranslate = (key: "requests" | "requests-count" | "profile") => string;
+import { useT } from "../i18n/context.jsx";
 
 export type PanelToolbarItem = "requests" | "profile";
 
@@ -25,12 +24,12 @@ export interface PanelToolbarProps {
   onProfile: () => void;
   // host-supplied controls drawn before the avatar; nothing by default
   extra?: JSX.Element;
-  translate: PanelToolbarTranslate;
   class?: string;
   classes?: PanelToolbarClasses;
 }
 
 export function PanelToolbar(props: PanelToolbarProps) {
+  const t = useT();
   const pressed = (item: PanelToolbarItem) => (props.active === item ? "true" : "false");
   const buttonClass = (...extra: Array<string | undefined>) => joinClasses("hx-panel-toolbar__button", props.classes?.button, ...extra);
   const badge = () => (props.requestCount > 99 ? "99+" : String(props.requestCount));
@@ -40,7 +39,7 @@ export function PanelToolbar(props: PanelToolbarProps) {
       <button
         type="button"
         class={buttonClass()}
-        aria-label={props.requestCount > 0 ? `${props.translate("requests")} (${props.translate("requests-count")}: ${props.requestCount})` : props.translate("requests")}
+        aria-label={props.requestCount > 0 ? t("panel-toolbar-requests-count", { count: String(props.requestCount) }) : t("panel-toolbar-requests")}
         aria-pressed={pressed("requests")}
         onClick={() => props.onRequests()}
       >
@@ -58,7 +57,7 @@ export function PanelToolbar(props: PanelToolbarProps) {
       <button
         type="button"
         class={buttonClass("hx-panel-toolbar__profile")}
-        aria-label={`${props.translate("profile")}: ${props.me.name}`}
+        aria-label={t("panel-toolbar-profile", { name: props.me.name })}
         aria-pressed={pressed("profile")}
         onClick={() => props.onProfile()}
       >

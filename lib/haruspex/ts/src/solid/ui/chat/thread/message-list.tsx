@@ -2,28 +2,24 @@ import { createMemo, For, Show, type JSX } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
 import { MemberAvatarStack, memberInitial } from "../../people/member-avatar-stack.jsx";
 import { EmptyState } from "../../shared/empty-state.jsx";
-import type { ChatReactionsTranslate } from "../reactions/reaction-picker.jsx";
+import { useT } from "../../i18n/context.jsx";
 import { ChatReactionRow } from "../reactions/reaction-row.jsx";
-import type { ChatMessage, ChatMessageDay, ChatMessageStatus, ChatReactionOption, ChatReader } from "../types.js";
+import type { ChatMessage, ChatMessageDay, ChatReactionOption, ChatReader } from "../types.js";
 import { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages } from "./group-messages.js";
 import { flattenMessageDays, placeReadReceipts } from "./thread-logic.js";
 
 export type { ChatMessage, ChatMessageDay, ChatMessageStatus } from "../types.js";
-
-export type ChatMessageListKey = "messages" | "no-messages" | "you" | ChatMessageStatus;
 
 // pointer and context menu events on a message row, so a host overlay can anchor to the row element.
 export type ChatMessagePointerEvent = PointerEvent | MouseEvent;
 
 export interface ChatMessageListProps {
   groups: readonly ChatMessageDay[];
-  translate: (key: ChatMessageListKey) => string;
   // consecutive messages from one author within this window collapse their avatar and name; 0 turns it off.
   groupWindowMs?: number;
   // replaces the default initials avatar in the gutter of the first message of a run.
   avatar?: (message: ChatMessage) => JSX.Element;
-  // reactions show when this is set; the add button also needs reactionOptions and onReact.
-  translateReactions?: ChatReactionsTranslate;
+  showReactions?: boolean;
   reactionOptions?: readonly ChatReactionOption[];
   onReact?(messageId: string, key: string): void;
   onUnreact?(messageId: string, key: string): void;
@@ -31,7 +27,7 @@ export interface ChatMessageListProps {
   unreadBeforeId?: string;
   unreadLabel?: string;
   // text next to the read receipt avatars, for example "read by sluggo".
-  translateReaders?: (readers: readonly ChatReader[]) => string;
+  showReaderNames?: boolean;
   // host content under the message text, for example reactions.
   renderExtras?: (message: ChatMessage) => JSX.Element;
   onMessagePointer?(message: ChatMessage, row: HTMLElement, event: ChatMessagePointerEvent): void;
@@ -39,8 +35,14 @@ export interface ChatMessageListProps {
 }
 
 export function ChatMessageList(props: ChatMessageListProps) {
+  const t = useT();
+  const readerNames = ([first, second, ...more]: readonly ChatReader[]) => !second
+    ? t("chat-read-by", { name: first.name })
+    : more.length
+      ? t("chat-read-by-more", { first: first.name, second: second.name, more: more.length })
+      : t("chat-read-by-two", { first: first.name, second: second.name });
   const receipts = createMemo(() => placeReadReceipts(flattenMessageDays(props.groups)));
-  const name = (message: ChatMessage) => (message.direction === "own" ? props.translate("you") : message.sender);
+  const name = (message: ChatMessage) => (message.direction === "own" ? t("chat-you") : message.sender);
 
   const row = (message: ChatMessage, continued: () => boolean) => {
     let element: HTMLLIElement | undefined;
@@ -90,30 +92,27 @@ export function ChatMessageList(props: ChatMessageListProps) {
           <p class="hx-chat-messages__text">
             {message.text}
             <Show when={message.direction === "own" && message.status}>
-              {status => <span class="hx-chat-messages__status" data-status={status()}>{props.translate(status())}</span>}
+              {status => <span class="hx-chat-messages__status" data-status={status()}>{t(`chat-${status()}`)}</span>}
             </Show>
           </p>
           {props.renderExtras?.(message)}
-          <Show when={props.translateReactions}>
-            {translate => (
-              <ChatReactionRow
-                messageId={message.id}
-                reactions={message.reactions}
-                options={props.reactionOptions}
-                translate={translate()}
-                onReact={props.onReact}
-                onUnreact={props.onUnreact}
-              />
-            )}
+          <Show when={props.showReactions}>
+            <ChatReactionRow
+              messageId={message.id}
+              reactions={message.reactions}
+              options={props.reactionOptions}
+              onReact={props.onReact}
+              onUnreact={props.onUnreact}
+            />
           </Show>
         </div>
         <Show when={receipts().get(message.id)}>
           {readers => (
             <div class="hx-chat-messages__readers">
-              <Show when={props.translateReaders}>
-                {translate => <span>{translate()(readers())}</span>}
+              <Show when={props.showReaderNames}>
+                <span>{readerNames(readers())}</span>
               </Show>
-              <MemberAvatarStack members={readers()} size="sm" max={5} ring={false} title={props.translateReaders?.(readers())} />
+              <MemberAvatarStack members={readers()} size="sm" max={5} ring={false} title={props.showReaderNames ? readerNames(readers()) : undefined} />
             </div>
           )}
         </Show>
@@ -122,8 +121,8 @@ export function ChatMessageList(props: ChatMessageListProps) {
   };
 
   return (
-    <section class={joinClasses("hx-chat-messages", props.class)} aria-label={props.translate("messages")}>
-      <For each={props.groups} fallback={<EmptyState title={props.translate("no-messages")} />}>
+    <section class={joinClasses("hx-chat-messages", props.class)} aria-label={t("chat-messages")}>
+      <For each={props.groups} fallback={<EmptyState title={t("chat-no-messages")} />}>
         {group => {
           const grouped = createMemo(() => groupMessages(group.messages, props.groupWindowMs ?? DEFAULT_CHAT_GROUP_WINDOW_MS));
           return (

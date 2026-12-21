@@ -9,7 +9,6 @@ import { RequestBox } from "./request-box.jsx";
 import { RequestItem, type RequestItemView } from "./request-item.jsx";
 
 const sluggo: PersonView = { id: "sluggo", name: "sluggo", initials: "S", tone: "violet", description: "music" };
-const translate = (key: string) => `t:${key}`;
 
 function request(overrides: Partial<RequestItemView>): RequestItemView {
   return {
@@ -30,11 +29,11 @@ const buttonTexts = (host: HTMLElement) => Array.from(host.querySelectorAll("but
 describe("request box", () => {
   it("exposes the status for the accent bar and routes incoming answers", () => {
     const onAction = vi.fn();
-    const { host, dispose } = mount(() => <RequestItem item={request({ relayed: true })} translate={translate} onAction={onAction} />);
+    const { host, dispose } = mount(() => <RequestItem item={request({ relayed: true })} onAction={onAction} />);
     try {
       expect(host.querySelector(".hx-request-item")?.getAttribute("data-status")).toBe("pending");
       expect(host.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-18T10:00:00Z");
-      expect(host.textContent).toContain("t:relayed");
+      expect(host.textContent).toContain("relayed");
       const [accept, decline] = Array.from(host.querySelectorAll("button"));
       accept.click();
       decline.click();
@@ -47,12 +46,12 @@ describe("request box", () => {
   it("offers resend and dismiss for an expired outgoing request", () => {
     const onAction = vi.fn();
     const { host, dispose } = mount(() => (
-      <RequestItem item={request({ direction: "outgoing", status: "expired", ageLabel: "106d ago" })} translate={translate} onAction={onAction} />
+      <RequestItem item={request({ direction: "outgoing", status: "expired", ageLabel: "106d ago" })} onAction={onAction} />
     ));
     try {
-      expect(host.textContent).toContain("t:expired");
-      expect(host.textContent).not.toContain("t:sending");
-      expect(buttonTexts(host)).toEqual(["t:resend", "t:dismiss"]);
+      expect(host.textContent).toContain("expired");
+      expect(host.textContent).not.toContain("sending");
+      expect(buttonTexts(host)).toEqual(["resend", "dismiss"]);
       host.querySelector("button")!.click();
       expect(onAction).toHaveBeenCalledWith("resend", "r1");
     } finally {
@@ -81,7 +80,6 @@ describe("request box", () => {
         outboxGroups={[]}
         inboxCount={3}
         showResolved={false}
-        translate={translate}
         onSelect={vi.fn()}
         onToggleResolved={vi.fn()}
         onClearAll={vi.fn()}
@@ -90,7 +88,7 @@ describe("request box", () => {
     ));
     try {
       const tabs = Array.from(host.querySelectorAll('[role="tab"]'), tab => tab.textContent);
-      expect(tabs).toEqual(["t:inbox (3)", "t:outbox"]);
+      expect(tabs).toEqual(["inbox (3)", "outbox"]);
       expect(host.querySelectorAll(".hx-request-item")).toHaveLength(1);
     } finally {
       dispose();

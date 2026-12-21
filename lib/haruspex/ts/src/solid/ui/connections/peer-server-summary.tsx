@@ -9,7 +9,6 @@ export function HxPeerServerSummary(props: HxPeerServerSummaryProps) {
       info={props.info}
       p2p={props.p2p}
       image={props.image}
-      translate={props.translate}
       classes={{
         container: joinClasses("hx-peer-summary", props.classes?.container),
         row: joinClasses("hx-peer-summary__row", props.classes?.row),

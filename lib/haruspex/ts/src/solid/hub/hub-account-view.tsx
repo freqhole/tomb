@@ -7,14 +7,13 @@ import { AuthFormView, type AuthFormViewProps } from "../auth/auth-form-view.jsx
 import { createReauthFlow } from "../auth/reauth-flow.js";
 import { GroupPanel } from "../admin/group-panel.jsx";
 import type { GroupPanelProps } from "../admin/group-panel.jsx";
-import { defaultUiTranslator, type UiTranslator } from "../../i18n/index.js";
+import { useT } from "../ui/i18n/context.jsx";
 
 export interface HubAccountPanelProps {
   client: HubClient;
   onError(error: unknown): void;
   requireInvite?: boolean;
   authComponents?: AuthFormViewProps["components"];
-  translate?: UiTranslator;
   GroupView?: Component<GroupPanelProps>;
   class?: string;
 }
@@ -22,7 +21,7 @@ export interface HubAccountPanelProps {
 export function HubAccountPanel(props: HubAccountPanelProps) {
   const state = createHubAccount(props.client, props.onError);
   const Groups = props.GroupView ?? GroupPanel;
-  const t = props.translate ?? defaultUiTranslator;
+  const t = useT();
   const flow = createReauthFlow({
     authenticate: (data) =>
       data.mode === "register"
@@ -61,7 +60,6 @@ export function HubAccountPanel(props: HubAccountPanelProps) {
         fallback={
           <AuthFormView
             form={form}
-            translate={t}
             loading={flow.isLoading() || state.loading()}
             error={flow.error() ?? undefined}
             requireInvite={props.requireInvite}
@@ -87,7 +85,7 @@ export function HubAccountPanel(props: HubAccountPanelProps) {
             >
               {t("account-sign-out")}
             </button>
-            <Groups state={state} translate={t} showError={false} />
+            <Groups state={state} showError={false} />
           </>
         )}
       </Show>

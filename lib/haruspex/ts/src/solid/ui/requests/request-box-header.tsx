@@ -1,11 +1,8 @@
 import { createUniqueId, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 
 export type RequestBoxName = "inbox" | "outbox";
-
-export type RequestBoxHeaderTranslate = (key:
-  | "boxes" | "inbox" | "outbox" | "show-resolved" | "hide-resolved" | "clear-all",
-) => string;
 
 export interface RequestBoxHeaderClasses {
   root?: string;
@@ -21,7 +18,6 @@ export interface RequestBoxHeaderProps {
   inboxCount: number;
   showResolved: boolean;
   clearDisabled?: boolean;
-  translate: RequestBoxHeaderTranslate;
   onSelect: (box: RequestBoxName) => void;
   onToggleResolved: (showResolved: boolean) => void;
   onClearAll: () => void;
@@ -36,6 +32,7 @@ export interface RequestBoxHeaderProps {
 const boxes: readonly RequestBoxName[] = ["inbox", "outbox"];
 
 export function RequestBoxHeader(props: RequestBoxHeaderProps) {
+  const t = useT();
   const fallbackId = createUniqueId();
   const prefix = () => props.idPrefix ?? fallbackId;
   let tablist: HTMLDivElement | undefined;
@@ -50,7 +47,7 @@ export function RequestBoxHeader(props: RequestBoxHeaderProps) {
       <div
         ref={element => (tablist = element)}
         role="tablist"
-        aria-label={props.translate("boxes")}
+        aria-label={t("requests-boxes")}
         class={joinClasses("hx-request-box-header__tabs", props.classes?.tabs)}
       >
         {boxes.map(box => {
@@ -75,7 +72,7 @@ export function RequestBoxHeader(props: RequestBoxHeaderProps) {
                 }
               }}
             >
-              {props.translate(box)}
+              {t(`requests-box-${box}`)}
               <Show when={box === "inbox" && props.inboxCount > 0}>
                 {" "}<span class={joinClasses("hx-request-box-header__count", props.classes?.count)}>({props.inboxCount})</span>
               </Show>
@@ -90,7 +87,7 @@ export function RequestBoxHeader(props: RequestBoxHeaderProps) {
           aria-pressed={props.showResolved ? "true" : "false"}
           onClick={() => props.onToggleResolved(!props.showResolved)}
         >
-          {props.translate(props.showResolved ? "hide-resolved" : "show-resolved")}
+          {t(props.showResolved ? "requests-box-hide-resolved" : "requests-box-show-resolved")}
         </button>
         <button
           type="button"
@@ -98,7 +95,7 @@ export function RequestBoxHeader(props: RequestBoxHeaderProps) {
           disabled={props.clearDisabled}
           onClick={() => props.onClearAll()}
         >
-          {props.translate("clear-all")}
+          {t("requests-box-clear-all")}
         </button>
       </div>
     </div>

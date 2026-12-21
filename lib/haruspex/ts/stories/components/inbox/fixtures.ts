@@ -1,14 +1,6 @@
-import type { HxInboxPanelProps, InboxAppCardAction, InboxAppCardProps } from "@freqhole/haruspex/solid/ui";
+import type { HxInboxPanelProps, InboxAppCardProps } from "@freqhole/haruspex/solid/ui";
 
-const actionStrings: Record<InboxAppCardAction, string> = {
-  accept: "accept",
-  decline: "decline",
-  dismiss: "dismiss",
-};
-
-export const translateActions = (key: InboxAppCardAction) => actionStrings[key];
-
-type AppPreview = Omit<InboxAppCardProps, "class" | "onAction" | "translate">;
+type AppPreview = Omit<InboxAppCardProps, "class" | "onAction">;
 
 export const musicShare: AppPreview = {
   id: "music-share",

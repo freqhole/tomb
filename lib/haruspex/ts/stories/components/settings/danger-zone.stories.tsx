@@ -2,7 +2,7 @@ import { DangerZone } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { confirmationWord, consequences, translateDanger } from "./fixtures";
+import { confirmationWord, consequences } from "./fixtures";
 
 const meta = {
   title: "Components/Settings/Danger zone",
@@ -17,7 +17,6 @@ const meta = {
     typed: "",
     confirmationWord,
     consequences,
-    translate: translateDanger,
     onRequestDestroy: fn(),
     onTypedChange: fn(),
     onConfirmDestroy: fn(),

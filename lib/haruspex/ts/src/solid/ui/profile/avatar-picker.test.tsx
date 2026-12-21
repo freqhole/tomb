@@ -9,7 +9,6 @@ const base = {
   initials: "N",
   tone: "pink",
   maxBytes: 2048,
-  translate: (key: string, values?: { maxKb: number }) => (values ? `${key}:${values.maxKb}` : key),
   onSave: () => {},
   onClear: () => {},
 } satisfies Partial<AvatarPickerProps>;
@@ -43,8 +42,8 @@ describe("avatar picker", () => {
     try {
       expect(empty.host.querySelector(".hx-avatar-picker__fallback")?.textContent).toBe("N");
       expect(empty.host.querySelector("img")).toBeNull();
-      expect(empty.host.querySelector('[role="status"]')?.textContent).toBe("hint:2");
-      expect(preview.host.querySelector("img")?.getAttribute("alt")).toBe("preview-alt: nancy");
+      expect(empty.host.querySelector('[role="status"]')?.textContent).toBe("png, webp or jpeg, up to \u20682\u2069 kb");
+      expect(preview.host.querySelector("img")?.getAttribute("alt")).toBe("avatar preview: \u2068nancy\u2069");
       expect(preview.host.querySelector<HTMLButtonElement>(".hx-avatar-picker__save")?.disabled).toBe(false);
     } finally {
       empty.dispose();
@@ -56,7 +55,7 @@ describe("avatar picker", () => {
     const tooBig = mount({ state: "too-big", onPick: vi.fn() });
     const custom = mount({ state: "wrong-type", error: "that is a gif", onPick: vi.fn() });
     try {
-      expect(tooBig.host.querySelector('[role="alert"]')?.textContent).toBe("too-big:2");
+      expect(tooBig.host.querySelector('[role="alert"]')?.textContent).toBe("that image is too big; the limit is \u20682\u2069 kb");
       expect(custom.host.querySelector('[role="alert"]')?.textContent).toBe("that is a gif");
     } finally {
       tooBig.dispose();

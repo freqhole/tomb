@@ -1,9 +1,10 @@
 import { FirstRun, type FirstRunProps } from "@freqhole/haruspex/solid/ui";
+import { storyTranslator } from "../../_support/pseudo";
 import { storyPeople } from "@freqhole/haruspex/testing";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
-import { firstRunFixtures as fixtures, translateFirstRun } from "../../components/first-run/fixtures";
+import { firstRunFixtures as fixtures } from "../../components/first-run/fixtures";
 
 type PaneName = "nancy" | "sluggo" | "fritzi";
 type ScenarioArgs = Record<PaneName, FirstRunProps["model"]> & {
@@ -13,7 +14,6 @@ type ScenarioArgs = Record<PaneName, FirstRunProps["model"]> & {
 function paneProps(args: ScenarioArgs, pane: PaneName): FirstRunProps {
   return {
     model: args[pane],
-    translate: translateFirstRun,
     onAction: args[`${pane}.onAction`],
     onNameChange: args[`${pane}.onNameChange`],
     onAudienceChange: args[`${pane}.onAudienceChange`],
@@ -54,12 +54,13 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const SetupChoices: Story = {
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    const choice = within(canvas.getByRole("region", { name: "set up your identity" }));
-    const failure = within(canvas.getByRole("region", { name: "could not restore your identity" }));
-    await userEvent.click(choice.getByRole("button", { name: "restore from a backup" }));
-    await userEvent.click(failure.getByRole("button", { name: "try again" }));
+    const choice = within(canvas.getByRole("region", { name: t("first-run-choice-title") }));
+    const failure = within(canvas.getByRole("region", { name: t("first-run-error-title") }));
+    await userEvent.click(choice.getByRole("button", { name: t("first-run-action-restore") }));
+    await userEvent.click(failure.getByRole("button", { name: t("first-run-action-retry") }));
     await expect(args["nancy.onAction"]).toHaveBeenCalledTimes(1);
     await expect(args["nancy.onAction"]).toHaveBeenCalledWith("restore");
     await expect(args["fritzi.onAction"]).toHaveBeenCalledTimes(1);
@@ -75,10 +76,10 @@ export const PresenceChoices: Story = {
     fritzi: { step: "presence", audience: "nobody" },
   },
   parameters: { haruspex: { needs: ["identity.onboarding", "peer.presence"] } },
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement, args, globals }) => {
     const canvas = within(canvasElement);
     const [nancy] = canvas.getAllByRole("radiogroup", { name: "who can see me online" });
-    await userEvent.click(within(nancy).getByRole("radio", { name: "nobody" }));
+    await userEvent.click(within(nancy).getByRole("radio", { name: storyTranslator(globals.locale)("first-run-audience-nobody") }));
     await expect(args["nancy.onAudienceChange"]).toHaveBeenCalledWith("nobody");
     await userEvent.click(canvas.getAllByRole("button", { name: "continue" })[0]);
     await expect(args["nancy.onAction"]).toHaveBeenCalledWith("confirm-presence");

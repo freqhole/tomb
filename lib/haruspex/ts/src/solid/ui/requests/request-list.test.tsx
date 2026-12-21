@@ -23,7 +23,7 @@ it("renders incoming request context and forwards each action with the request i
   const dispose = render(() => <RequestCard request={incoming} onAction={onAction} />, host);
 
   expect(host.querySelector("blockquote")?.textContent).toBe(incoming.introduction);
-  expect(host.textContent).toContain("mutual friends: fritzi, rollo");
+  expect(host.textContent).toContain("mutual friends: \u2068fritzi, rollo\u2069");
   host.querySelectorAll("button").forEach(button => button.click());
   expect(onAction.mock.calls).toEqual(["accept", "decline", "block", "ignore"].map(action => [action, "request-1"]));
   expect(host.querySelector(".hx-status")?.textContent).toBe("pending");
@@ -53,9 +53,9 @@ it("shows incoming before outgoing outcomes and replaces both sections when empt
   const dispose = render(() => <RequestList model={model()} ariaLabel="nancy's requests" />, host);
 
   expect(host.querySelector("section")?.getAttribute("aria-label")).toBe("nancy's requests");
-  expect(host.querySelector("h3")?.textContent).toContain("1 pending");
+  expect(host.querySelector("h3")?.textContent).toContain("\u20681\u2069 pending");
   expect(Array.from(host.querySelectorAll("h4"), heading => heading.textContent)).toEqual(["incoming", "my requests"]);
-  const outgoing = host.querySelector('[aria-label="outgoing request: sluggo"]');
+  const outgoing = host.querySelector('[aria-label="outgoing request: \u2068sluggo\u2069"]');
   expect(outgoing?.textContent).toContain("accepted");
   expect(outgoing?.querySelector("button")).toBeNull();
 

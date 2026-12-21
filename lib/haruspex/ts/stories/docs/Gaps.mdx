@@ -8,11 +8,12 @@ import { previewGaps } from "./preview-gaps";
 these fixture previews declare the capabilities they need. the list comes from story parameters and does not check an engine registry yet.
 
 <table>
-  <thead><tr><th>capability</th><th>fixture previews</th></tr></thead>
+  <thead><tr><th>capability</th><th>examples milestone</th><th>fixture previews</th></tr></thead>
   <tbody>
-    {[...previewGaps].sort(([left], [right]) => left.localeCompare(right)).map(([capability, stories]) => (
+    {[...previewGaps].sort(([left], [right]) => left.localeCompare(right)).map(([capability, { milestones, stories }]) => (
       <tr key={capability}>
         <td><code>{capability}</code></td>
+        <td>{[...milestones].sort().join(", ") || "not tagged"}</td>
         <td><ul>{[...stories].sort().map(story => <li key={story}>{story}</li>)}</ul></td>
       </tr>
     ))}

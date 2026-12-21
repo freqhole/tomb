@@ -4,7 +4,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
 import { panelFriends } from "../../_data/cast";
-import { friendRowArgs, translateFriendRow, type FriendName } from "./fixtures";
+import { friendRowArgs, type FriendName } from "./fixtures";
 
 const membersOf = (tag: string) => (Object.keys(panelFriends) as FriendName[]).filter(name => panelFriends[name].tags?.includes(tag));
 
@@ -34,7 +34,7 @@ const meta = {
           }}
         >
           <For each={membersOf(args.heading)}>{name => (
-            <FriendRow {...friendRowArgs(name)} translate={translateFriendRow} onSelect={fn()} />
+            <FriendRow {...friendRowArgs(name)} onSelect={fn()} />
           )}</For>
         </FriendTagSection>
       </div>

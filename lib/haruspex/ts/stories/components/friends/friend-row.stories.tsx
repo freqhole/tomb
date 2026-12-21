@@ -2,7 +2,7 @@ import { FriendRow } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
-import { friendRowArgs, translateFriendRow } from "./fixtures";
+import { friendRowArgs } from "./fixtures";
 
 const meta = {
   title: "Components/Friends/Friend row",
@@ -14,7 +14,6 @@ const meta = {
   },
   args: {
     ...friendRowArgs("sluggo"),
-    translate: translateFriendRow,
     onSelect: fn(),
   },
   render: args => (
@@ -29,6 +28,10 @@ type Story = StoryObj<typeof meta>;
 
 export const Online: Story = {
   parameters: { docs: { description: { story: "an online friend with no alias or marker." } } },
+};
+export const OnlineOnPhone: Story = {
+  args: { person: people.nancy, presence: "online", onlineOn: "phone" },
+  parameters: { haruspex: { flow: "F16", needs: ["peer.devicePresence"], milestone: "DEV1" } },
 };
 export const OfflineWithAlias: Story = {
   args: friendRowArgs("fritzi"),

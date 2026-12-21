@@ -1,7 +1,6 @@
 import { ConnectionRow } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
-import { translateConnection } from "./fixtures";
 
 const meta = {
   title: "Components/Settings/Connection row",
@@ -14,7 +13,6 @@ const meta = {
   args: {
     status: "online",
     address: "192.168.1.24:4747",
-    translate: translateConnection,
     onStart: fn(),
     onStop: fn(),
   },

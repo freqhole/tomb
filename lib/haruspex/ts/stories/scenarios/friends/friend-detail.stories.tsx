@@ -1,3 +1,4 @@
+import { storyTranslator } from "../../_support/pseudo";
 import {
   FriendDetail, PanelPopover, PanelToolbar, type FriendDetailProps, type PanelTab, type PersonView,
 } from "@freqhole/haruspex/solid/ui";
@@ -6,8 +7,8 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { panelFriends, people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { tagArgs, translateFriendDetail, type FriendName } from "../../components/friends/fixtures";
-import { panelTabs, translatePanelToolbar } from "../../components/panel-shell/fixtures";
+import { tagArgs, type FriendName } from "../../components/friends/fixtures";
+import { panelTabs } from "../../components/panel-shell/fixtures";
 
 const shellKeys = ["onRequests", "onProfile", "onSelectTab"] as const;
 const detailKeys = [
@@ -29,7 +30,7 @@ function Panel(props: { me: PersonView; on: Handlers; children: JSX.Element }) {
   return (
     <>
       <PanelToolbar
-        me={props.me} presence="online" requestCount={0} translate={translatePanelToolbar}
+        me={props.me} presence="online" requestCount={0}
         onRequests={props.on.onRequests} onProfile={props.on.onProfile}
       />
       <PanelPopover ariaLabel={`${props.me.name}'s panel`} tabs={panelTabs} selected="friends" onSelect={props.on.onSelectTab}>
@@ -50,7 +51,6 @@ function Detail(props: { args: ScenarioArgs; prefix: Prefix; friend: FriendName 
         aliasEditing={props.aliasEditing} aliasDraft={props.aliasDraft}
         shortId={friend.shortId} fullId={friend.peerId} {...tagArgs(props.tags ?? friend.tags)}
         addedLabel={friend.addedLabel} addedAt={friend.addedAt} removeStep={props.removeStep ?? "idle"}
-        translate={translateFriendDetail}
       />
     </Panel>
   );
@@ -79,14 +79,15 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const ViewEditRemove: Story = {
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
     const panels = within(canvasElement).getAllByRole("region", { name: /'s panel$/ });
-    await userEvent.click(within(panels[0]).getByRole("button", { name: "copy" }));
+    await userEvent.click(within(panels[0]).getByRole("button", { name: t("friends-detail-copy-id") }));
     await expect(args["nancy.fritzi.onCopyId"]).toHaveBeenCalledWith(panelFriends.fritzi.peerId);
-    await userEvent.click(within(panels[0]).getByRole("button", { name: "remove tag: record club" }));
+    await userEvent.click(within(panels[0]).getByRole("button", { name: t("friends-remove-tag-label", { tag: "record club" }) }));
     await expect(args["nancy.fritzi.onRemoveTag"]).toHaveBeenCalledWith("record club");
-    await expect(within(panels[1]).getByLabelText("alias")).toHaveValue("irma from record club");
-    await userEvent.click(within(panels[2]).getByRole("button", { name: "yes, remove" }));
+    await expect(within(panels[1]).getByLabelText(t("friends-detail-alias"))).toHaveValue("irma from record club");
+    await userEvent.click(within(panels[2]).getByRole("button", { name: t("friends-detail-remove-confirm") }));
     await expect(args["sluggo.butch.onRemoveConfirm"]).toHaveBeenCalledTimes(1);
   },
 };

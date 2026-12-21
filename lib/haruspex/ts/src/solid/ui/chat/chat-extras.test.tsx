@@ -3,8 +3,7 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
-import { FriendContextMenu, type FriendContextMenuKey } from "./friend-context-menu.jsx";
-import type { ChatReactionsTranslate } from "./reactions/reaction-picker.jsx";
+import { FriendContextMenu } from "./friend-context-menu.jsx";
 import { ChatReactionRow } from "./reactions/reaction-row.jsx";
 import { groupMessages } from "./thread/group-messages.js";
 import { ChatMessageList } from "./thread/message-list.jsx";
@@ -15,7 +14,6 @@ const minute = 60_000;
 const theirs = (id: string, sender: string, sentAt?: number, authorId?: string): ChatMessage =>
   ({ id, direction: "theirs", sender, authorId, sentAt, text: id, timeLabel: "now" });
 const own = (id: string, sentAt?: number): ChatMessage => ({ id, direction: "own", sentAt, text: id, timeLabel: "now" });
-const translateReactions: ChatReactionsTranslate = (key, values) => values ? `${key} ${values.reaction} ${values.count}` : key;
 
 function mount(view: Parameters<typeof render>[0]) {
   const host = document.createElement("div");
@@ -61,7 +59,6 @@ describe("chat message list grouping", () => {
     const { host, dispose } = mount(() => (
       <ChatMessageList
         groups={[{ date: "2026-02-12", label: "today", messages: [theirs("a", "sluggo", 0), theirs("b", "sluggo", minute)] }]}
-        translate={key => key}
         avatar={message => <i data-avatar-for={message.id} />}
       />
     ));
@@ -91,7 +88,6 @@ describe("chat reactions", () => {
         messageId="m1"
         reactions={reactions()}
         options={[{ key: "+1" }, { key: "<3", label: "love" }, { key: "?" }]}
-        translate={translateReactions}
         onReact={onReact}
         onUnreact={onUnreact}
       />
@@ -99,7 +95,7 @@ describe("chat reactions", () => {
     try {
       const chips = host.querySelectorAll<HTMLButtonElement>(".hx-chat-reactions__chip");
       expect(chips[0].getAttribute("aria-pressed")).toBe("true");
-      expect(chips[0].getAttribute("aria-label")).toBe("reaction-count +1 2");
+      expect(chips[0].getAttribute("aria-label")?.replace(/[\u2068\u2069]/g, "")).toBe("+1, 2 reactions");
       chips[0].click();
       expect(onUnreact).toHaveBeenCalledWith("m1", "+1");
       chips[1].click();
@@ -136,7 +132,7 @@ describe("chat scroll area", () => {
     const [count, setCount] = createSignal(3);
     const onJump = vi.fn();
     const { host, dispose } = mount(() => (
-      <ChatScrollArea itemCount={count()} translate={key => key} onJumpToLatest={onJump}>
+      <ChatScrollArea itemCount={count()} onJumpToLatest={onJump}>
         <p>history</p>
       </ChatScrollArea>
     ));
@@ -153,7 +149,7 @@ describe("chat scroll area", () => {
       setCount(5);
       expect(viewport.scrollTop).toBe(100);
       const jump = host.querySelector<HTMLButtonElement>(".hx-chat-scroll__jump")!;
-      expect(jump.textContent).toBe("new-messages");
+      expect(jump.textContent).toBe("new messages");
       jump.click();
       expect(viewport.scrollTop).toBe(1000);
       expect(onJump).toHaveBeenCalledOnce();
@@ -175,7 +171,6 @@ describe("friend context menu", () => {
         open={open()}
         friendId="sluggo"
         blocked
-        translate={(key: FriendContextMenuKey) => key}
         onDm={vi.fn()}
         onBlock={onBlock}
         onRemove={onRemove}
@@ -186,7 +181,7 @@ describe("friend context menu", () => {
       await Promise.resolve();
       const items = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
       expect(items().map(item => [item.textContent, item.disabled])).toEqual([
-        ["dm", false], ["alias", true], ["unblock", false], ["remove", false],
+        ["message", false], ["set alias", true], ["unblock", false], ["remove friend", false],
       ]);
       expect(document.activeElement).toBe(items()[0]);
       const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));

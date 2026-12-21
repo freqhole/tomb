@@ -4,7 +4,7 @@ import { batch, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import { ChatMessageList } from "./message-list.jsx";
-import { ChatThread, type ChatThreadKey, type ChatThreadValues } from "./thread.jsx";
+import { ChatThread } from "./thread.jsx";
 import type { ChatMessage, ChatMessageDay } from "../types.js";
 
 const at = (minutes: number) => Date.UTC(2026, 1, 13, 18, minutes);
@@ -13,7 +13,6 @@ const from = (id: string, minutes: number, readers?: ChatMessage["readers"]): Ch
 });
 const mine = (id: string, minutes: number): ChatMessage => ({ id, direction: "own", authorId: "nancy", sentAt: at(minutes), text: `text ${id}`, timeLabel: `6:0${minutes} pm` });
 const day = (messages: ChatMessage[]): ChatMessageDay[] => [{ date: "2026-02-13", label: "february 13", messages }];
-const translate = (key: ChatThreadKey, values?: ChatThreadValues) => (values?.count ? `${key} ${values.count}` : key);
 const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 
 describe("chat thread", () => {
@@ -24,7 +23,6 @@ describe("chat thread", () => {
     const dispose = render(() => (
       <ChatMessageList
         groups={day([from("a", 0, [{ id: "nancy", name: "nancy" }]), from("b", 1), mine("c", 2), mine("d", 3)])}
-        translate={key => key}
         renderExtras={message => <i data-extra-for={message.id} />}
         onMessagePointer={onMessagePointer}
       />
@@ -58,7 +56,6 @@ describe("chat thread", () => {
       <ChatThread
         conversationId="sluggo"
         groups={day([from("a", 0), mine("b", 1), from("c", 2), from("d", 3)])}
-        translate={translate}
         hasOlder={false}
         loadingOlder={false}
         onLoadOlder={onLoadOlder}
@@ -69,10 +66,10 @@ describe("chat thread", () => {
     ), host);
     try {
       const unread = host.querySelector(".hx-chat-messages__unread");
-      expect(unread?.textContent).toBe("unread");
+      expect(unread?.textContent).toBe("new");
       expect((unread?.nextElementSibling as HTMLElement).dataset.messageId).toBe("c");
       expect((unread?.nextElementSibling as HTMLElement).dataset.continued).toBeUndefined();
-      expect(host.querySelector('[data-edge="start"]')?.textContent).toBe("start");
+      expect(host.querySelector('[data-edge="start"]')?.textContent).toBe("this is the start of the conversation");
       await flush();
       expect(onReadUpTo).toHaveBeenCalledExactlyOnceWith("d");
       expect(onLoadOlder).not.toHaveBeenCalled();
@@ -95,7 +92,6 @@ describe("chat thread", () => {
       <ChatThread
         conversationId="sluggo"
         groups={groups()}
-        translate={translate}
         hasOlder={hasOlder()}
         loadingOlder={loading()}
         onLoadOlder={onLoadOlder}
@@ -105,7 +101,7 @@ describe("chat thread", () => {
     try {
       await flush();
       expect(onLoadOlder).toHaveBeenCalledTimes(1);
-      expect(host.querySelector('[data-edge="older"]')?.textContent).toBe("loading-older");
+      expect(host.querySelector('[data-edge="older"]')?.textContent).toBe("loading older messages");
       batch(() => {
         setGroups(day([from("z", 0), from("a", 0), from("b", 1)]));
         setHasOlder(false);
@@ -113,7 +109,7 @@ describe("chat thread", () => {
       });
       await flush();
       expect(onLoadOlder).toHaveBeenCalledTimes(1);
-      expect(host.querySelector('[data-edge="start"]')?.textContent).toBe("start");
+      expect(host.querySelector('[data-edge="start"]')?.textContent).toBe("this is the start of the conversation");
 
       const viewport = host.querySelector<HTMLElement>('[role="region"]')!;
       Object.defineProperties(viewport, { scrollHeight: { value: 2000, configurable: true }, clientHeight: { value: 200, configurable: true } });
@@ -122,7 +118,7 @@ describe("chat thread", () => {
       expect(onScrollPositionChange).toHaveBeenLastCalledWith("sluggo", 900);
       setGroups(day([from("z", 0), from("a", 0), from("b", 1), from("c", 2), from("d", 3)]));
       const jump = host.querySelector<HTMLButtonElement>(".hx-chat-thread__jump")!;
-      expect(jump.textContent).toBe("jump-to-latest 2");
+      expect(jump.textContent?.replace(/[\u2068\u2069]/g, "")).toBe("2 new messages");
       jump.click();
       expect(viewport.scrollTop).toBe(2000);
       expect(host.querySelector(".hx-chat-thread__jump")).toBeNull();

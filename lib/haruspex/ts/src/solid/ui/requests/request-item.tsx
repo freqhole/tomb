@@ -1,6 +1,7 @@
 import { createUniqueId, Match, Show, Switch } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 
 export type RequestItemStatus = "pending" | "sending" | "waiting" | "expired" | "failed" | "accepted" | "declined";
 
@@ -9,7 +10,7 @@ export type RequestItemAction = "accept" | "decline" | "resend" | "dismiss";
 export interface RequestItemView {
   id: string;
   direction: "incoming" | "outgoing";
-  title: string;
+  title?: string;
   message?: string;
   tile: { initials: string; tone: PersonView["tone"] };
   person: PersonView;
@@ -20,12 +21,6 @@ export interface RequestItemView {
   // this component never derives it from `at`.
   status: RequestItemStatus;
 }
-
-export type RequestItemTranslate = (key:
-  | "from" | "to" | "relayed"
-  | "accept" | "decline" | "resend" | "dismiss"
-  | RequestItemStatus,
-) => string;
 
 export interface RequestItemClasses {
   root?: string;
@@ -42,13 +37,13 @@ export interface RequestItemClasses {
 
 export interface RequestItemProps {
   item: RequestItemView;
-  translate: RequestItemTranslate;
   onAction: (action: RequestItemAction, id: string) => void;
   class?: string;
   classes?: RequestItemClasses;
 }
 
 export function RequestItem(props: RequestItemProps) {
+  const t = useT();
   const id = createUniqueId();
   const item = () => props.item;
   const outgoing = () => item().direction === "outgoing";
@@ -61,11 +56,11 @@ export function RequestItem(props: RequestItemProps) {
       aria-describedby={`${id}-title`}
       onClick={() => props.onAction(name, item().id)}
     >
-      {props.translate(name)}
+      {t(`requests-action-${name}`)}
     </button>
   );
   const statusText = (tone: "muted" | "danger" | "success") => (
-    <span class={joinClasses("hx-request-item__status", props.classes?.status)} data-tone={tone}>{props.translate(status())}</span>
+    <span class={joinClasses("hx-request-item__status", props.classes?.status)} data-tone={tone}>{t(`requests-status-${status()}`)}</span>
   );
 
   return (
@@ -78,7 +73,7 @@ export function RequestItem(props: RequestItemProps) {
         {item().tile.initials}
       </span>
       <div class={joinClasses("hx-request-item__body", props.classes?.body)}>
-        <strong id={`${id}-title`} class={joinClasses("hx-request-item__title", props.classes?.title)}>{item().title}</strong>
+        <strong id={`${id}-title`} class={joinClasses("hx-request-item__title", props.classes?.title)}>{item().title ?? t("requests-item-title")}</strong>
         <Show when={item().message}>
           <p class={joinClasses("hx-request-item__message", props.classes?.message)}>{item().message}</p>
         </Show>
@@ -86,13 +81,13 @@ export function RequestItem(props: RequestItemProps) {
           <span class={joinClasses("hx-avatar", `hx-avatar--${item().person.tone}`, "hx-request-item__avatar", props.classes?.avatar)} aria-hidden="true">
             {item().person.initials}
           </span>
-          <span>{props.translate(outgoing() ? "to" : "from")} {item().person.name}</span>
+          <span>{t(outgoing() ? "requests-item-to" : "requests-item-from", { name: item().person.name })}</span>
           <span aria-hidden="true">·</span>
           <time dateTime={item().at}>{item().ageLabel}</time>
           {/* needs: peer.relayMarker */}
           <Show when={item().relayed}>
             <span aria-hidden="true">·</span>
-            <span class="hx-request-item__relayed">{props.translate("relayed")}</span>
+            <span class="hx-request-item__relayed">{t("requests-item-relayed")}</span>
           </Show>
         </p>
       </div>

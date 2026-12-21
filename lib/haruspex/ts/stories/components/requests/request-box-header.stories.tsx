@@ -2,7 +2,6 @@ import { RequestBoxHeader } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { translateHeader } from "./box-fixtures";
 
 const meta = {
   title: "Components/Requests/Request box header",
@@ -16,7 +15,6 @@ const meta = {
     selected: "inbox",
     inboxCount: 2,
     showResolved: false,
-    translate: translateHeader,
     onSelect: fn(),
     onToggleResolved: fn(),
     onClearAll: fn(),

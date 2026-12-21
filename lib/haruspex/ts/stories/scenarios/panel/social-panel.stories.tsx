@@ -1,3 +1,4 @@
+import { storyTranslator } from "../../_support/pseudo";
 import {
   AccentSwatchRow, FriendRow, FriendTagSection, PanelPopover, PanelToolbar, ProfileView, RequestBox,
   type PanelTab, type RequestBoxProps, type RequestItemView,
@@ -7,10 +8,9 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { panelFriends, people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { friendRowArgs, translateFriendRow, type FriendName } from "../../components/friends/fixtures";
-import { panelTabs, translatePanelToolbar } from "../../components/panel-shell/fixtures";
-import { swatchOptions, translateAccentSwatchRow, translateProfileView } from "../../components/profile/fixtures";
-import { translateBox } from "../../components/requests/box-fixtures";
+import { friendRowArgs, type FriendName } from "../../components/friends/fixtures";
+import { panelTabs } from "../../components/panel-shell/fixtures";
+import { swatchOptions } from "../../components/profile/fixtures";
 
 type PaneName = "nancy" | "sluggo" | "fritzi";
 type ShellKey = "onRequests" | "onProfile";
@@ -31,7 +31,7 @@ function Panel(props: { args: ScenarioArgs; name: PaneName; requestCount: number
   return (
     <>
       <PanelToolbar
-        me={people[props.name]} presence="online" requestCount={props.requestCount} translate={translatePanelToolbar}
+        me={people[props.name]} presence="online" requestCount={props.requestCount}
         active={props.tab === "requests" || props.tab === "profile" ? props.tab : undefined}
         onRequests={on("onRequests")} onProfile={on("onProfile")}
       />
@@ -73,7 +73,7 @@ const meta = {
     "fritzi.onAccentSelect": fn(),
   },
   render: args => {
-    const row = (name: FriendName) => <FriendRow {...friendRowArgs(name)} translate={translateFriendRow} onSelect={args["nancy.onSelectFriend"]} />;
+    const row = (name: FriendName) => <FriendRow {...friendRowArgs(name)} onSelect={args["nancy.onSelectFriend"]} />;
     return (
       <Stage ariaLabel="the social panel for three people">
         <Pane name={`${people.nancy.name} · friends`}>
@@ -91,7 +91,7 @@ const meta = {
         <Pane name={`${people.sluggo.name} · requests`}>
           <Panel args={args} name="sluggo" requestCount={2} tab="requests">
             <RequestBox
-              selected="inbox" inbox={sluggoInbox} outboxGroups={[]} inboxCount={sluggoInbox.length} showResolved={false} translate={translateBox}
+              selected="inbox" inbox={sluggoInbox} outboxGroups={[]} inboxCount={sluggoInbox.length} showResolved={false}
               onSelect={args["sluggo.onSelectBox"]} onToggleResolved={args["sluggo.onToggleResolved"]} onClearAll={args["sluggo.onClearAll"]} onAction={args["sluggo.onRequestAction"]}
             />
           </Panel>
@@ -101,9 +101,8 @@ const meta = {
             <ProfileView
               profile={{ name: people.fritzi.name, bio: "keeps the neighborhood tape library.", accent: people.fritzi.tone }}
               avatar={<span class={`hx-avatar hx-avatar--${people.fritzi.tone}`} role="img" aria-label="fritzi's avatar">{people.fritzi.initials}</span>}
-              translate={translateProfileView}
             />
-            <AccentSwatchRow label="accent" options={swatchOptions} selected={people.fritzi.tone} translate={translateAccentSwatchRow} onSelect={args["fritzi.onAccentSelect"]} />
+            <AccentSwatchRow options={swatchOptions} selected={people.fritzi.tone} onSelect={args["fritzi.onAccentSelect"]} />
           </Panel>
         </Pane>
       </Stage>
@@ -115,15 +114,16 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const ThreeTabs: Story = {
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const nancy = within(canvas.getByRole("region", { name: "nancy's panel" }));
     await expect(nancy.getByText("hub nodes")).toBeVisible();
-    await expect(nancy.getByText("relayed")).toBeVisible();
-    await userEvent.click(nancy.getByRole("button", { name: `open details: ${people.sluggo.name}` }));
+    await expect(nancy.getByText(t("friends-row-relayed"))).toBeVisible();
+    await userEvent.click(nancy.getByRole("button", { name: t("friends-open-details-for", { name: people.sluggo.name }) }));
     await expect(args["nancy.onSelectFriend"]).toHaveBeenCalledWith(people.sluggo.id);
     const sluggo = within(canvas.getByRole("region", { name: "sluggo's panel" }));
-    await userEvent.click(sluggo.getAllByRole("button", { name: "accept" })[0]);
+    await userEvent.click(sluggo.getAllByRole("button", { name: t("requests-action-accept") })[0]);
     await expect(args["sluggo.onRequestAction"]).toHaveBeenCalledWith("accept", "in-nancy");
   },
 };

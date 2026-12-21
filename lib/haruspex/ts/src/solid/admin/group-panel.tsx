@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import type { HubAccountState } from "../hub/hub-account.js";
-import { defaultUiTranslator, type UiTranslator } from "../../i18n/index.js";
+import type { UiTranslator } from "../../i18n/index.js";
+import { useT } from "../ui/i18n/context.jsx";
 
 export interface GroupPanelProps {
   state: HubAccountState;
@@ -30,7 +31,7 @@ export interface GroupPanelProps {
 }
 
 export function GroupPanel(props: GroupPanelProps) {
-  const t = props.translate ?? defaultUiTranslator;
+  const t = props.translate ?? useT();
   const [name, setName] = createSignal("");
   const [member, setMember] = createSignal("");
   return (

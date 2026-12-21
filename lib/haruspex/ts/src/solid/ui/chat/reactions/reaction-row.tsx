@@ -1,14 +1,14 @@
 import { createSignal, For, Show } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
 import type { ChatReaction, ChatReactionOption } from "../types.js";
-import { ChatReactionPicker, type ChatReactionsTranslate } from "./reaction-picker.jsx";
+import { ChatReactionPicker } from "./reaction-picker.jsx";
+import { useT } from "../../i18n/context.jsx";
 
 export interface ChatReactionRowProps {
   messageId: string;
   reactions?: readonly ChatReaction[];
   // picker choices; without options (or onOpenPicker or allowCustom) or onReact there is no add button.
   options?: readonly ChatReactionOption[];
-  translate: ChatReactionsTranslate;
   onReact?(messageId: string, key: string): void;
   onUnreact?(messageId: string, key: string): void;
   // the inline picker offers a text field for any key.
@@ -20,6 +20,7 @@ export interface ChatReactionRowProps {
 }
 
 export function ChatReactionRow(props: ChatReactionRowProps) {
+  const t = useT();
   const [picking, setPicking] = createSignal(false);
   let addButton: HTMLButtonElement | undefined;
   let group: HTMLDivElement | undefined;
@@ -41,7 +42,7 @@ export function ChatReactionRow(props: ChatReactionRowProps) {
         ref={element => (group = element)}
         class={joinClasses("hx-chat-reactions", props.class)}
         role="group"
-        aria-label={props.translate("reactions")}
+        aria-label={t("chat-reactions")}
       >
         <For each={reactions()}>
           {reaction => (
@@ -49,7 +50,7 @@ export function ChatReactionRow(props: ChatReactionRowProps) {
               type="button"
               class="hx-chat-reactions__chip"
               aria-pressed={reaction.mine ? "true" : "false"}
-              aria-label={props.translate("reaction-count", { reaction: reaction.key, count: reaction.count })}
+              aria-label={t("chat-reaction-count", { reaction: reaction.key, count: reaction.count })}
               title={reaction.senders?.length ? reaction.senders.join(", ") : undefined}
               disabled={reaction.mine ? !props.onUnreact : !props.onReact}
               onClick={() => toggle(reaction.key, reaction.mine)}
@@ -64,8 +65,8 @@ export function ChatReactionRow(props: ChatReactionRowProps) {
             ref={element => (addButton = element)}
             type="button"
             class="hx-chat-reactions__add"
-            aria-label={props.translate("add-reaction")}
-            title={props.translate("add-reaction")}
+            aria-label={t("chat-add-reaction")}
+            title={t("chat-add-reaction")}
             aria-expanded={picking() ? "true" : "false"}
             onClick={event => {
               const open = props.onOpenPicker;
@@ -84,7 +85,6 @@ export function ChatReactionRow(props: ChatReactionRowProps) {
               class="hx-chat-reactions__picker"
               options={props.options ?? []}
               selected={mineKeys()}
-              translate={props.translate}
               allowCustom={props.allowCustom}
               autofocus
               onPick={key => {

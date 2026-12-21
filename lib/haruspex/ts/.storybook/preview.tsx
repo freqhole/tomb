@@ -3,16 +3,22 @@ import addonDocs from "@storybook/addon-docs";
 import { definePreview } from "storybook-solidjs-vite";
 import { themes } from "storybook/theming";
 import "@freqhole/haruspex/theme.css";
+import { UiI18nProvider } from "@freqhole/haruspex/solid/ui";
+import { storyTranslator } from "../stories/_support/pseudo";
 
 export default definePreview({
   addons: [addonDocs(), addonA11y()],
   globalTypes: {
+    locale: {
+      description: "locale",
+      toolbar: { title: "locale", items: ["english", "pseudo"], dynamicTitle: true },
+    },
     theme: {
       description: "theme",
       toolbar: { title: "theme", items: ["dark", "light"], dynamicTitle: true },
     },
   },
-  initialGlobals: { theme: "dark" },
+  initialGlobals: { theme: "dark", locale: "english" },
   decorators: [
     (Story, context) => (
       <div data-theme={context.globals.theme} style={{ background: "var(--hx-background)", color: "var(--hx-text)", "min-height": "100vh", padding: "var(--hx-space-6)" }}>
@@ -21,7 +27,9 @@ export default definePreview({
             fixture preview only; no live actions. needs: {context.parameters.haruspex.needs.join(", ")}
           </aside>
         )}
-        <Story />
+        <UiI18nProvider translate={storyTranslator(context.globals.locale)}>
+          <Story />
+        </UiI18nProvider>
       </div>
     ),
   ],

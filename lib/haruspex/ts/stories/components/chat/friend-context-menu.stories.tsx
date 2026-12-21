@@ -2,7 +2,6 @@ import { FriendContextMenu } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
-import { translateFriendMenu } from "./fixtures";
 
 const meta = {
   title: "Components/Chat/Friend menu",
@@ -15,7 +14,6 @@ const meta = {
   args: {
     open: true,
     friendId: people.sluggo.id,
-    translate: translateFriendMenu,
     onDm: fn(),
     onAlias: fn(),
     onBlock: fn(),

@@ -1,6 +1,7 @@
 import { Show, type Component, type JSX } from "solid-js";
 import type { AuthFormState } from "./auth-form.js";
-import { defaultUiTranslator, type UiTranslator } from "../../i18n/index.js";
+import type { UiTranslator } from "../../i18n/index.js";
+import { useT } from "../ui/i18n/context.jsx";
 
 export interface AuthFieldProps {
   label: string;
@@ -86,7 +87,7 @@ export function AuthFormView(props: AuthFormViewProps) {
   const Input = props.components?.Field ?? Field;
   const Action = props.components?.Button ?? Button;
   const Error = props.components?.Error ?? ErrorMessage;
-  const t = props.translate ?? defaultUiTranslator;
+  const t = props.translate ?? useT();
   const recovering = () => props.registrationRecovery && props.form.mode() === "register";
   const fieldsDisabled = () => !!props.loading || !!recovering();
 

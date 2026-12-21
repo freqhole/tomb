@@ -1,8 +1,8 @@
 import { createEffect, For, on, Show, type JSX } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
+import { useT } from "../../i18n/context.jsx";
 
 export type ChatComposerState = "ready" | "sending" | "offline";
-export type ChatComposerKey = "message" | "send" | "sending" | "queue" | "offline" | "attachments" | "remove-attachment";
 
 // an item the host already attached to the draft; the composer only shows it and reports removal.
 export interface ChatComposerAttachment {
@@ -14,8 +14,6 @@ export interface ChatComposerAttachment {
 export interface ChatComposerProps {
   draft: string;
   state: ChatComposerState;
-  // `values.label` is set for "remove-attachment".
-  translate: (key: ChatComposerKey, values?: { label: string }) => string;
   onDraftChange?(draft: string): void;
   onSend?(draft: string): void;
   disabled?: boolean;
@@ -37,6 +35,7 @@ export interface ChatComposerProps {
 const IME_KEY_CODE = 229;
 
 export function ChatComposer(props: ChatComposerProps) {
+  const t = useT();
   let textarea: HTMLTextAreaElement | undefined;
   let composing = false;
   const sending = () => props.state === "sending";
@@ -74,7 +73,7 @@ export function ChatComposer(props: ChatComposerProps) {
         <div class="hx-chat-composer__panel">{props.panel}</div>
       </Show>
       <Show when={attachments().length > 0}>
-        <ul class="hx-chat-composer__attachments" role="list" aria-label={props.translate("attachments")}>
+        <ul class="hx-chat-composer__attachments" role="list" aria-label={t("chat-attachments")}>
           <For each={attachments()}>
             {attachment => (
               <li class="hx-chat-composer__attachment">
@@ -86,7 +85,7 @@ export function ChatComposer(props: ChatComposerProps) {
                   <button
                     type="button"
                     class="hx-chat-composer__attachment-remove"
-                    aria-label={props.translate("remove-attachment", { label: attachment.label })}
+                    aria-label={t("chat-remove-attachment", { label: attachment.label })}
                     disabled={props.disabled || sending()}
                     onClick={() => props.onRemoveAttachment?.(attachment.id)}
                   >
@@ -104,8 +103,8 @@ export function ChatComposer(props: ChatComposerProps) {
           ref={element => (textarea = element)}
           rows={1}
           value={props.draft}
-          aria-label={props.translate("message")}
-          placeholder={props.placeholder ?? props.translate("message")}
+          aria-label={t("chat-message")}
+          placeholder={props.placeholder ?? t("chat-message")}
           maxLength={props.maxLength}
           disabled={props.disabled}
           readOnly={sending() || !props.onDraftChange}
@@ -122,18 +121,18 @@ export function ChatComposer(props: ChatComposerProps) {
         <button
           type="submit"
           class="hx-chat-composer__send"
-          title={props.translate(offline() ? "queue" : "send")}
+          title={t(offline() ? "chat-queue" : "chat-send")}
           disabled={!canSend()}
         >
           <svg class="hx-chat-composer__send-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
             <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span class="hx-chat-composer__send-label">{props.translate(offline() ? "queue" : "send")}</span>
+          <span class="hx-chat-composer__send-label">{t(offline() ? "chat-queue" : "chat-send")}</span>
         </button>
       </div>
       <div role="status" class="hx-chat-composer__status">
-        <Show when={sending()}>{props.translate("sending")}</Show>
-        <Show when={offline()}>{props.translate("offline")}</Show>
+        <Show when={sending()}>{t("chat-sending")}</Show>
+        <Show when={offline()}>{t("chat-offline")}</Show>
       </div>
     </form>
   );

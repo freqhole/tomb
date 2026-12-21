@@ -2,7 +2,7 @@ import { RequestBox } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { inboxMixed, outboxGrouped, translateBox } from "./box-fixtures";
+import { inboxMixed, outboxGrouped } from "./box-fixtures";
 
 const meta = {
   title: "Components/Requests/Request box",
@@ -18,7 +18,6 @@ const meta = {
     outboxGroups: outboxGrouped,
     inboxCount: 2,
     showResolved: true,
-    translate: translateBox,
     onSelect: fn(),
     onToggleResolved: fn(),
     onClearAll: fn(),

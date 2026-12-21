@@ -1,4 +1,3 @@
-import { defaultUiTranslator } from "@freqhole/haruspex/i18n";
 import { HxKnockRequestFields } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
@@ -15,7 +14,6 @@ const meta = {
   args: {
     idPrefix: "knock",
     onMessageChange: fn(),
-    translate: defaultUiTranslator,
   },
 } satisfies Meta<typeof HxKnockRequestFields>;
 

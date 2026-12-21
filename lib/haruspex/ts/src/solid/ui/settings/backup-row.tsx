@@ -1,9 +1,8 @@
 import { Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 
 export type BackupStatus = "idle" | "exporting" | "exported" | "failed";
-
-export type BackupRowTranslate = (key: "title" | "detail" | "export" | "exporting" | "exported" | "failed") => string;
 
 export interface BackupRowClasses {
   root?: string;
@@ -18,23 +17,23 @@ export interface BackupRowClasses {
 export interface BackupRowProps {
   status?: BackupStatus;
   lastExportLabel?: string;
-  translate: BackupRowTranslate;
   onExport: () => void;
   class?: string;
   classes?: BackupRowClasses;
 }
 
 export function BackupRow(props: BackupRowProps) {
+  const t = useT();
   const status = () => props.status ?? "idle";
   const statusText = () => {
     const current = status();
-    return current === "idle" ? "" : props.translate(current);
+    return current === "idle" ? "" : t(`settings-backup-${current}`);
   };
   return (
     <div class={joinClasses("hx-backup-row", props.classes?.root, props.class)} data-status={status()}>
       <div class={joinClasses("hx-backup-row__copy", props.classes?.copy)}>
-        <strong class={joinClasses("hx-backup-row__title", props.classes?.title)}>{props.translate("title")}</strong>
-        <span class={joinClasses("hx-backup-row__detail", props.classes?.detail)}>{props.translate("detail")}</span>
+        <strong class={joinClasses("hx-backup-row__title", props.classes?.title)}>{t("settings-backup-title")}</strong>
+        <span class={joinClasses("hx-backup-row__detail", props.classes?.detail)}>{t("settings-backup-detail")}</span>
         <Show when={props.lastExportLabel}>
           <span class={joinClasses("hx-backup-row__last", props.classes?.last)}>{props.lastExportLabel}</span>
         </Show>
@@ -45,7 +44,7 @@ export function BackupRow(props: BackupRowProps) {
         disabled={status() === "exporting"}
         onClick={() => props.onExport()}
       >
-        {props.translate("export")}
+        {t("settings-backup-export")}
       </button>
       <p role="status" class={joinClasses("hx-backup-row__status", props.classes?.status)}>{statusText()}</p>
     </div>

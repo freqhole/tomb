@@ -54,11 +54,11 @@ describe("settings pieces", () => {
     const onStop = vi.fn();
     const onStart = vi.fn();
     const { host, dispose } = mount(() => (
-      <ConnectionRow status="online" address="127.0.0.1:4000" translate={key => `t:${key}`} onStart={onStart} onStop={onStop} />
+      <ConnectionRow status="online" address="127.0.0.1:4000" onStart={onStart} onStop={onStop} />
     ));
     try {
       const button = host.querySelector("button")!;
-      expect(button.textContent).toBe("t:stop");
+      expect(button.textContent).toBe("stop");
       button.click();
       expect(onStop).toHaveBeenCalledOnce();
       expect(onStart).not.toHaveBeenCalled();
@@ -74,7 +74,6 @@ describe("settings pieces", () => {
       confirmOpen: true,
       confirmationWord: "destroy",
       consequences: ["keys are deleted"],
-      translate: (key: string) => `t:${key}`,
       onRequestDestroy: vi.fn(),
       onTypedChange,
       onConfirmDestroy,
@@ -87,14 +86,14 @@ describe("settings pieces", () => {
       input.value = "destroy";
       input.dispatchEvent(new InputEvent("input", { bubbles: true }));
       expect(onTypedChange).toHaveBeenCalledWith("destroy");
-      const destroy = Array.from(wrong.host.querySelectorAll("button")).find(button => button.textContent === "t:confirm-action")!;
+      const destroy = Array.from(wrong.host.querySelectorAll("button")).find(button => button.textContent === "destroy identity and data")!;
       expect(destroy.disabled).toBe(true);
     } finally {
       wrong.dispose();
     }
     const ready = mount(() => <DangerZone {...props} typed="destroy" />);
     try {
-      const destroy = Array.from(ready.host.querySelectorAll("button")).find(button => button.textContent === "t:confirm-action")!;
+      const destroy = Array.from(ready.host.querySelectorAll("button")).find(button => button.textContent === "destroy identity and data")!;
       expect(destroy.disabled).toBe(false);
       destroy.click();
       expect(onConfirmDestroy).toHaveBeenCalledOnce();
@@ -111,14 +110,13 @@ describe("settings pieces", () => {
       toggles: [],
       backup: {},
       danger: { confirmOpen: false, typed: "", confirmationWord: "destroy", consequences: [] },
-      translate: (key: string) => `t:${key}`,
       onStart: vi.fn(), onStop: vi.fn(), onProfileVisibilityChange: vi.fn(), onIncomingRequestsChange: vi.fn(), onToggle: vi.fn(),
       onExport: vi.fn(), onRequestDestroy: vi.fn(), onTypedChange: vi.fn(), onConfirmDestroy: vi.fn(), onCancelDestroy: vi.fn(),
     };
     const shown = mount(() => <SettingsScreen {...props} />);
     const hidden = mount(() => <SettingsScreen {...props} hideHeading />);
     try {
-      expect(shown.host.querySelector(".hx-settings__heading")?.textContent).toBe("t:title");
+      expect(shown.host.querySelector(".hx-settings__heading")?.textContent).toBe("settings");
       expect(hidden.host.querySelector(".hx-settings__heading")).toBeNull();
     } finally {
       shown.dispose();

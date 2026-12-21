@@ -23,7 +23,7 @@ describe("chat composer keyboard", () => {
     const [sendOnEnter, setSendOnEnter] = createSignal(true);
     const onSend = vi.fn();
     const { host, dispose } = mount(() => (
-      <ChatComposer draft="hi" state="ready" translate={key => key} onDraftChange={vi.fn()} onSend={onSend} sendOnEnter={sendOnEnter()} />
+      <ChatComposer draft="hi" state="ready" onDraftChange={vi.fn()} onSend={onSend} sendOnEnter={sendOnEnter()} />
     ));
     try {
       const textarea = host.querySelector("textarea")!;
@@ -51,7 +51,7 @@ describe("chat composer keyboard", () => {
     const [disabled, setDisabled] = createSignal(false);
     const onSend = vi.fn();
     const { host, dispose } = mount(() => (
-      <ChatComposer draft={draft()} state={state()} disabled={disabled()} translate={key => key} onDraftChange={setDraft} onSend={onSend} />
+      <ChatComposer draft={draft()} state={state()} disabled={disabled()} onDraftChange={setDraft} onSend={onSend} />
     ));
     try {
       const textarea = host.querySelector("textarea")!;
@@ -82,7 +82,6 @@ describe("chat composer slots", () => {
       <ChatComposer
         draft=""
         state="ready"
-        translate={(key, values) => values ? `${key} ${values.label}` : key}
         onDraftChange={vi.fn()}
         onSend={onSend}
         panel={<p data-panel>search</p>}
@@ -94,7 +93,7 @@ describe("chat composer slots", () => {
       const form = host.querySelector("form")!;
       expect(form.firstElementChild?.querySelector("[data-panel]")).not.toBeNull();
       const remove = host.querySelector<HTMLButtonElement>(".hx-chat-composer__attachment-remove")!;
-      expect(remove.getAttribute("aria-label")).toBe("remove-attachment blue tape");
+      expect(remove.getAttribute("aria-label")).toBe("remove \u2068blue tape\u2069");
       remove.click();
       expect(onRemove).toHaveBeenCalledWith("a1");
       const send = host.querySelector<HTMLButtonElement>(".hx-chat-composer__send")!;
@@ -108,7 +107,7 @@ describe("chat composer slots", () => {
 
   it("grows the text field with the draft", () => {
     const [draft, setDraft] = createSignal("");
-    const { host, dispose } = mount(() => <ChatComposer draft={draft()} state="ready" translate={key => key} onDraftChange={setDraft} />);
+    const { host, dispose } = mount(() => <ChatComposer draft={draft()} state="ready" onDraftChange={setDraft} />);
     try {
       const textarea = host.querySelector("textarea")!;
       expect(textarea.style.height).toBe("");

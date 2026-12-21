@@ -1,15 +1,14 @@
 import { createSignal, For, Show } from "solid-js";
 import { hubAddress, hubKey } from "../../hub/client.js";
 import type { HubSelection } from "./hub-selection.js";
-import { defaultUiTranslator, type UiTranslator } from "../../i18n/index.js";
+import { useT } from "../ui/i18n/context.jsx";
 
 export interface HubSelectorProps {
   selection: HubSelection;
-  translate?: UiTranslator;
 }
 
 export function HubSelector(props: HubSelectorProps) {
-  const t = props.translate ?? defaultUiTranslator;
+  const t = useT();
   const [input, setInput] = createSignal("");
   const selectedKey = () => {
     const selected = props.selection.selected();

@@ -1,12 +1,4 @@
-import type { PanelPopoverTabOption, PanelToolbarTranslate } from "@freqhole/haruspex/solid/ui";
-
-const toolbarCopy = {
-  requests: "friend requests",
-  "requests-count": "waiting",
-  profile: "your profile",
-} satisfies Record<Parameters<PanelToolbarTranslate>[0], string>;
-
-export const translatePanelToolbar: PanelToolbarTranslate = key => toolbarCopy[key];
+import type { PanelPopoverTabOption } from "@freqhole/haruspex/solid/ui";
 
 export const panelTabs = [
   { id: "friends", label: "friends", count: 7 },

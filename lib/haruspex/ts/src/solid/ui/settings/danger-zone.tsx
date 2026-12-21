@@ -1,14 +1,6 @@
 import { createUniqueId, For, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
-
-export type DestroyConfirmSheetTranslate = (key:
-  | "confirm-title" | "confirm-instruction" | "confirm-action" | "cancel" | "destroying",
-) => string;
-
-export type DangerZoneTranslate = (key:
-  | "title" | "detail" | "action"
-  | Parameters<DestroyConfirmSheetTranslate>[0],
-) => string;
+import { useT } from "../i18n/context.jsx";
 
 export interface DestroyConfirmSheetClasses {
   root?: string;
@@ -26,7 +18,6 @@ export interface DestroyConfirmSheetProps {
   confirmationWord: string;
   consequences: readonly string[];
   destroying?: boolean;
-  translate: DestroyConfirmSheetTranslate;
   onTypedChange: (value: string) => void;
   onConfirmDestroy: () => void;
   onCancel: () => void;
@@ -35,6 +26,7 @@ export interface DestroyConfirmSheetProps {
 }
 
 export function DestroyConfirmSheet(props: DestroyConfirmSheetProps) {
+  const t = useT();
   const id = createUniqueId();
   const ready = () => props.typed === props.confirmationWord && !props.destroying;
   return (
@@ -45,12 +37,12 @@ export function DestroyConfirmSheet(props: DestroyConfirmSheetProps) {
       aria-describedby={`${id}-instruction`}
       class={joinClasses("hx-destroy-sheet", props.classes?.root, props.class)}
     >
-      <h4 id={`${id}-heading`} class={joinClasses("hx-destroy-sheet__heading", props.classes?.heading)}>{props.translate("confirm-title")}</h4>
+      <h4 id={`${id}-heading`} class={joinClasses("hx-destroy-sheet__heading", props.classes?.heading)}>{t("settings-danger-confirm-title")}</h4>
       <ul class={joinClasses("hx-destroy-sheet__consequences", props.classes?.consequences)}>
         <For each={props.consequences}>{consequence => <li>{consequence}</li>}</For>
       </ul>
       <p id={`${id}-instruction`} class={joinClasses("hx-destroy-sheet__instruction", props.classes?.instruction)}>
-        {props.translate("confirm-instruction")} <strong>{props.confirmationWord}</strong>
+        {t("settings-danger-confirm-instruction")} <strong>{props.confirmationWord}</strong>
       </p>
       <input
         class={joinClasses("hx-destroy-sheet__input", props.classes?.input)}
@@ -70,7 +62,7 @@ export function DestroyConfirmSheet(props: DestroyConfirmSheetProps) {
             if (ready()) props.onConfirmDestroy();
           }}
         >
-          {props.translate(props.destroying ? "destroying" : "confirm-action")}
+          {t(props.destroying ? "settings-danger-destroying" : "settings-danger-confirm-action")}
         </button>
         <button
           type="button"
@@ -78,7 +70,7 @@ export function DestroyConfirmSheet(props: DestroyConfirmSheetProps) {
           disabled={props.destroying}
           onClick={() => props.onCancel()}
         >
-          {props.translate("cancel")}
+          {t("settings-danger-cancel")}
         </button>
       </div>
     </div>
@@ -99,7 +91,6 @@ export interface DangerZoneProps {
   confirmationWord: string;
   consequences: readonly string[];
   destroying?: boolean;
-  translate: DangerZoneTranslate;
   onRequestDestroy: () => void;
   onTypedChange: (value: string) => void;
   onConfirmDestroy: () => void;
@@ -109,11 +100,12 @@ export interface DangerZoneProps {
 }
 
 export function DangerZone(props: DangerZoneProps) {
+  const t = useT();
   const id = createUniqueId();
   return (
     <section class={joinClasses("hx-danger-zone", props.classes?.root, props.class)} aria-labelledby={`${id}-heading`}>
-      <h3 id={`${id}-heading`} class={joinClasses("hx-danger-zone__heading", props.classes?.heading)}>{props.translate("title")}</h3>
-      <p class={joinClasses("hx-danger-zone__detail", props.classes?.detail)}>{props.translate("detail")}</p>
+      <h3 id={`${id}-heading`} class={joinClasses("hx-danger-zone__heading", props.classes?.heading)}>{t("settings-danger-title")}</h3>
+      <p class={joinClasses("hx-danger-zone__detail", props.classes?.detail)}>{t("settings-danger-detail")}</p>
       <Show
         when={props.confirmOpen}
         fallback={
@@ -122,7 +114,7 @@ export function DangerZone(props: DangerZoneProps) {
             class={joinClasses("hx-button", "hx-button--danger", "hx-danger-zone__action", props.classes?.action)}
             onClick={() => props.onRequestDestroy()}
           >
-            {props.translate("action")}
+            {t("settings-danger-action")}
           </button>
         }
       >
@@ -131,7 +123,6 @@ export function DangerZone(props: DangerZoneProps) {
           confirmationWord={props.confirmationWord}
           consequences={props.consequences}
           destroying={props.destroying}
-          translate={props.translate}
           onTypedChange={props.onTypedChange}
           onConfirmDestroy={props.onConfirmDestroy}
           onCancel={props.onCancel}

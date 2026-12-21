@@ -1,15 +1,10 @@
 import { createUniqueId, For, Show } from "solid-js";
 import { EmptyState } from "../shared/empty-state.jsx";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 import { OutboxGroup } from "./outbox-group.jsx";
-import { RequestBoxHeader, type RequestBoxHeaderTranslate, type RequestBoxName } from "./request-box-header.jsx";
-import { RequestItem, type RequestItemAction, type RequestItemTranslate, type RequestItemView } from "./request-item.jsx";
-
-export type RequestBoxTranslate = (key:
-  | Parameters<RequestBoxHeaderTranslate>[0]
-  | Parameters<RequestItemTranslate>[0]
-  | "empty-inbox" | "empty-outbox",
-) => string;
+import { RequestBoxHeader, type RequestBoxName } from "./request-box-header.jsx";
+import { RequestItem, type RequestItemAction, type RequestItemView } from "./request-item.jsx";
 
 export interface RequestBoxOutboxGroupView {
   id: string;
@@ -33,7 +28,6 @@ export interface RequestBoxProps {
   inboxCount: number;
   showResolved: boolean;
   clearDisabled?: boolean;
-  translate: RequestBoxTranslate;
   onSelect: (box: RequestBoxName) => void;
   onToggleResolved: (showResolved: boolean) => void;
   onClearAll: () => void;
@@ -43,9 +37,10 @@ export interface RequestBoxProps {
 }
 
 export function RequestBox(props: RequestBoxProps) {
+  const t = useT();
   const id = createUniqueId();
   const item = (view: RequestItemView) => (
-    <RequestItem item={view} translate={props.translate} onAction={props.onAction} />
+    <RequestItem item={view} onAction={props.onAction} />
   );
 
   return (
@@ -55,7 +50,6 @@ export function RequestBox(props: RequestBoxProps) {
         inboxCount={props.inboxCount}
         showResolved={props.showResolved}
         clearDisabled={props.clearDisabled}
-        translate={props.translate}
         idPrefix={id}
         panelId={`${id}-panel`}
         onSelect={props.onSelect}
@@ -71,7 +65,7 @@ export function RequestBox(props: RequestBoxProps) {
         <Show
           when={props.selected === "inbox"}
           fallback={
-            <Show when={props.outboxGroups.length > 0} fallback={<EmptyState title={props.translate("empty-outbox")} />}>
+            <Show when={props.outboxGroups.length > 0} fallback={<EmptyState title={t("requests-box-empty-outbox")} />}>
               <For each={props.outboxGroups}>
                 {group => (
                   <OutboxGroup label={group.label} count={group.items.length}>
@@ -82,7 +76,7 @@ export function RequestBox(props: RequestBoxProps) {
             </Show>
           }
         >
-          <Show when={props.inbox.length > 0} fallback={<EmptyState title={props.translate("empty-inbox")} />}>
+          <Show when={props.inbox.length > 0} fallback={<EmptyState title={t("requests-box-empty-inbox")} />}>
             <ul class={joinClasses("hx-request-box__list", props.classes?.list)}>
               <For each={props.inbox}>{view => <li class={props.classes?.item}>{item(view)}</li>}</For>
             </ul>

@@ -20,7 +20,6 @@ function mountToolbar(requestCount: number, extra?: () => JSX.Element) {
       onRequests={noop}
       onProfile={noop}
       extra={extra?.()}
-      translate={key => key}
     />
   ), host);
   return { host, dispose };
@@ -48,7 +47,7 @@ describe("panel shell", () => {
     try {
       expect(empty.host.querySelector(".hx-panel-toolbar__badge")).toBeNull();
       expect(many.host.querySelector(".hx-panel-toolbar__badge")?.textContent).toBe("99+");
-      expect(many.host.querySelector('[aria-label^="requests"]')?.getAttribute("aria-label")).toContain("150");
+      expect(many.host.querySelector('[aria-label^="friend requests"]')?.getAttribute("aria-label")).toContain("150");
     } finally {
       empty.dispose();
       many.dispose();

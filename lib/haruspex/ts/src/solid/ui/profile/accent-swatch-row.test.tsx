@@ -16,7 +16,6 @@ describe("accent swatch row", () => {
         options={[{ value: "pink", label: "pink", tone: "pink" }, { value: "blue", label: "blue", tone: "blue" }]}
         selected="pink"
         onSelect={onSelect}
-        translate={() => "no accent"}
       />
     ), host);
     try {

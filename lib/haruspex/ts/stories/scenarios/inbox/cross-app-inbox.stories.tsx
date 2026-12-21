@@ -1,9 +1,8 @@
-import { defaultUiTranslator } from "@freqhole/haruspex/i18n";
 import { HxInboxPanel, InboxAppCard, type HxInboxPanelProps, type InboxAppCardProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
-import { mixedInbox, musicShare, opaqueItem, translateActions } from "../../components/inbox/fixtures";
+import { mixedInbox, musicShare, opaqueItem } from "../../components/inbox/fixtures";
 
 interface CrossAppInboxArgs {
   "nancy.inbox.onAction": NonNullable<HxInboxPanelProps["onAction"]>;
@@ -25,13 +24,13 @@ const meta = {
   render: args => (
     <Stage ariaLabel="inbox and cross-app card examples">
       <Pane name="nancy · mixed inbox">
-        <HxInboxPanel input={mixedInbox} initialTab="shares" translate={defaultUiTranslator} onAction={args["nancy.inbox.onAction"]} />
+        <HxInboxPanel input={mixedInbox} initialTab="shares" onAction={args["nancy.inbox.onAction"]} />
       </Pane>
       <Pane name="sluggo · music share">
-        <InboxAppCard {...musicShare} translate={translateActions} onAction={args["sluggo.music.onAction"]} />
+        <InboxAppCard {...musicShare} onAction={args["sluggo.music.onAction"]} />
       </Pane>
       <Pane name="aunt fritzi · unknown app kind">
-        <InboxAppCard {...opaqueItem} translate={translateActions} onAction={args["fritzi.opaque.onAction"]} />
+        <InboxAppCard {...opaqueItem} onAction={args["fritzi.opaque.onAction"]} />
       </Pane>
     </Stage>
   ),

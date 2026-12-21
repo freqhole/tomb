@@ -1,5 +1,6 @@
 import { createEffect, createSignal, on, onMount, Show, type JSX } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
+import { useT } from "../../i18n/context.jsx";
 
 export const DEFAULT_CHAT_BOTTOM_THRESHOLD_PX = 48;
 
@@ -14,12 +15,9 @@ export function isNearBottom(metrics: ChatScrollMetrics, threshold = DEFAULT_CHA
   return metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight <= threshold;
 }
 
-export type ChatScrollAreaKey = "history" | "new-messages";
-
 export interface ChatScrollAreaProps {
   // grows when messages arrive; any change is treated as new content.
   itemCount: number;
-  translate: (key: ChatScrollAreaKey) => string;
   threshold?: number;
   onJumpToLatest?(): void;
   children: JSX.Element;
@@ -27,6 +25,7 @@ export interface ChatScrollAreaProps {
 }
 
 export function ChatScrollArea(props: ChatScrollAreaProps) {
+  const t = useT();
   let viewport: HTMLDivElement | undefined;
   const [atBottom, setAtBottom] = createSignal(true);
   const [hasNew, setHasNew] = createSignal(false);
@@ -48,7 +47,7 @@ export function ChatScrollArea(props: ChatScrollAreaProps) {
         ref={element => (viewport = element)}
         class="hx-chat-scroll__viewport"
         role="region"
-        aria-label={props.translate("history")}
+        aria-label={t("chat-history")}
         tabIndex={0}
         onScroll={event => {
           const bottom = isNearBottom(event.currentTarget, props.threshold);
@@ -69,7 +68,7 @@ export function ChatScrollArea(props: ChatScrollAreaProps) {
             props.onJumpToLatest?.();
           }}
         >
-          {props.translate("new-messages")}
+          {t("chat-new-messages")}
         </button>
       </Show>
     </div>

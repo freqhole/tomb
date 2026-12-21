@@ -1,5 +1,6 @@
-import { For, Show } from "solid-js";
+import { For, Show, type JSX } from "solid-js";
 import { joinClasses } from "../join-classes.js";
+import { useT } from "../i18n/context.jsx";
 
 export type InboxAppCardAction = "accept" | "decline" | "dismiss";
 
@@ -8,7 +9,7 @@ export interface InboxAppCardProps {
   app: string;
   title: string;
   detail?: string;
-  translate: (key: InboxAppCardAction) => string;
+  children?: JSX.Element;
   /** actions must be supplied explicitly by the host; the card does not interpret app payloads. */
   actions?: readonly InboxAppCardAction[];
   onAction?(action: InboxAppCardAction, id: string): void;
@@ -16,12 +17,14 @@ export interface InboxAppCardProps {
 }
 
 export function InboxAppCard(props: InboxAppCardProps) {
+  const t = useT();
   return (
     <article class={joinClasses("hx-inbox-app-card", props.class)}>
       <header>
         <span class="hx-inbox-app-card__badge">{props.app}</span>
         <h3>{props.title}</h3>
       </header>
+      {props.children}
       <Show when={props.detail}><p>{props.detail}</p></Show>
       <Show when={props.onAction && props.actions?.length}>
         <div class="hx-inbox-app-card__actions">
@@ -30,7 +33,7 @@ export function InboxAppCard(props: InboxAppCardProps) {
               type="button"
               class={joinClasses("hx-button", action === "accept" ? "hx-button--primary" : "hx-button--secondary")}
               onClick={() => props.onAction?.(action, props.id)}
-            >{props.translate(action)}</button>
+            >{t(`inbox-action-${action}`)}</button>
           )}</For>
         </div>
       </Show>

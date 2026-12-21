@@ -1,3 +1,4 @@
+import { storyTranslator } from "../../_support/pseudo";
 import {
   ChatComposer,
   ChatConversationHeader,
@@ -11,7 +12,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { at, byDay, reactionKeys, reader, timeLabel, translateComposer, translateReaders, translateThread } from "../../components/chat/fixtures";
+import { at, byDay, reactionKeys, reader, timeLabel } from "../../components/chat/fixtures";
 import { ReactionThread } from "../../components/chat/reaction-thread";
 
 type Viewer = "nancy" | "sluggo";
@@ -116,8 +117,7 @@ function ChatPane(props: { viewer: Viewer; conversation: FakeConversation; args:
       <ReactionThread
         conversationId={`${props.viewer}-${other().id}`}
         groups={props.conversation.view(props.viewer)}
-        translate={translateThread}
-        translateReaders={translateReaders}
+        showReaderNames
         hasOlder={false}
         loadingOlder={false}
         lastReadId={props.conversation.readUpTo()[props.viewer]}
@@ -138,7 +138,6 @@ function ChatPane(props: { viewer: Viewer; conversation: FakeConversation; args:
       <ChatComposer
         draft={draft()}
         state="ready"
-        translate={translateComposer}
         onDraftChange={value => {
           spy().draft(value);
           setDraft(value);
@@ -194,7 +193,8 @@ const TYPED = "see you at six";
 
 export const TwoSides: StoryObj<typeof meta> = {
   name: "two sides of a conversation",
-  play: async ({ canvasElement, args }) => {
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const pane = (name: string) => {
       const section = canvas.getByRole("heading", { level: 2, name }).parentElement;
@@ -204,13 +204,16 @@ export const TwoSides: StoryObj<typeof meta> = {
     const nancy = pane(people.nancy.name);
     const sluggo = pane(people.sluggo.name);
 
-    await userEvent.type(nancy.getByRole("textbox", { name: "message" }), `${TYPED}{Enter}`);
+    await userEvent.type(nancy.getByRole("textbox", { name: t("chat-message") }), `${TYPED}{Enter}`);
     await expect(args["nancy.composer.onSend"]).toHaveBeenCalledWith(TYPED);
 
-    const row = (await nancy.findByText(TYPED)).closest<HTMLElement>("[data-message-id]");
-    if (!row) throw new Error("sent row missing");
-    await waitFor(() => expect(row.querySelector("[data-status]")?.getAttribute("data-status")).toBe("sent"), { timeout: 3000 });
+    const row = () => {
+      const element = nancy.getByText(TYPED).closest<HTMLElement>("[data-message-id]");
+      if (!element) throw new Error("sent row missing");
+      return element;
+    };
+    await waitFor(() => expect(row().querySelector("[data-status]")?.getAttribute("data-status")).toBe("sent"), { timeout: 3000 });
     await waitFor(() => expect(sluggo.getByText(TYPED)).toBeInTheDocument(), { timeout: 3000 });
-    await waitFor(() => expect(within(row).getByText(`read by ${people.sluggo.name}`)).toBeInTheDocument(), { timeout: 3000 });
+    await waitFor(() => expect(within(row()).getByText(t("chat-read-by", { name: people.sluggo.name }))).toBeInTheDocument(), { timeout: 3000 });
   },
 };

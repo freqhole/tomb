@@ -3,7 +3,7 @@ import { For, type JSX } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { friendRowArgs, translateFriendRow, type FriendName } from "../friends/fixtures";
+import { friendRowArgs, type FriendName } from "../friends/fixtures";
 import { panelTabs } from "./fixtures";
 
 const friendNames: readonly FriendName[] = ["sluggo", "irma", "rollo", "fritzi", "butch"];
@@ -49,7 +49,7 @@ export const FriendsTab: Story = {
     <InteractivePopover
       args={args}
       body={() => (
-        <For each={friendNames}>{name => <FriendRow {...friendRowArgs(name)} translate={translateFriendRow} onSelect={fn()} />}</For>
+        <For each={friendNames}>{name => <FriendRow {...friendRowArgs(name)} onSelect={fn()} />}</For>
       )}
       action={() => <button type="button" class="hx-button hx-button--primary">add friend</button>}
     />

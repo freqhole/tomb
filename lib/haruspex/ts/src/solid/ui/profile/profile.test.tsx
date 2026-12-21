@@ -16,7 +16,7 @@ describe("ProfileEditor", () => {
     const onFieldChange = vi.fn((field: keyof ProfileDraft, value: string) => setDraft(before => ({ ...before, [field]: value })));
     const onSave = vi.fn();
     const dispose = render(() => (
-      <ProfileEditor draft={draft()} accentOptions={options} translate={key => key} onFieldChange={onFieldChange} onSave={onSave} />
+      <ProfileEditor draft={draft()} accentOptions={options} onFieldChange={onFieldChange} onSave={onSave} />
     ), host);
     const accent = host.querySelector("select")!;
     const bio = host.querySelector("textarea")!;
@@ -38,7 +38,7 @@ describe("ProfileEditor", () => {
     const host = document.createElement("div");
     const dispose = render(() => (
       <ProfileEditor
-        draft={initialDraft} translate={key => key} onFieldChange={vi.fn()} onSave={vi.fn()}
+        draft={initialDraft} onFieldChange={vi.fn()} onSave={vi.fn()}
         accentPicker={<div data-testid="swatches" />} avatarPicker={<div data-testid="picker" />}
       />
     ), host);
@@ -60,7 +60,6 @@ describe("ProfileEditor", () => {
         accentOptions={options}
         nameError={nameError()}
         status={status()}
-        translate={key => key}
         onFieldChange={vi.fn()}
         onSave={onSave}
       />
@@ -78,13 +77,13 @@ describe("ProfileEditor", () => {
     setStatus("saving");
     expect(name.hasAttribute("aria-describedby")).toBe(false);
     expect(host.querySelector("fieldset")?.disabled).toBe(true);
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("saving");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("saving your profile");
     submit();
     expect(onSave).not.toHaveBeenCalled();
 
     setStatus("saved");
     expect(host.querySelector("fieldset")?.disabled).toBe(false);
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("saved");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("profile saved");
     dispose();
   });
 });
@@ -95,13 +94,13 @@ describe("ProfileView", () => {
     const [profile, setProfile] = createSignal<ProfileViewDetails | undefined>({ bio: "a disclosed bio" });
     const [showAvatar, setShowAvatar] = createSignal(false);
     const dispose = render(() => (
-      <ProfileView profile={profile()} avatar={showAvatar() ? <span>avatar preview</span> : undefined} translate={key => key} />
+      <ProfileView profile={profile()} avatar={showAvatar() ? <span>avatar preview</span> : undefined} />
     ), host);
-    expect(host.textContent).toBe("titlea disclosed bio");
+    expect(host.textContent).toBe("profilea disclosed bio");
     setProfile(undefined);
-    expect(host.textContent).toBe("titleempty");
+    expect(host.textContent).toBe("profileno profile details to show");
     setShowAvatar(true);
-    expect(host.textContent).toBe("titleavatar preview");
+    expect(host.textContent).toBe("profileavatar preview");
     expect(host.querySelector("form, button, input")).toBeNull();
     dispose();
   });

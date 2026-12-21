@@ -2,14 +2,14 @@ import { FirstRun } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { firstRunFixtures as fixtures, translateFirstRun } from "./fixtures";
+import { firstRunFixtures as fixtures } from "./fixtures";
 
 const meta = {
   title: "Components/First run/Identity setup",
   component: FirstRun,
   tags: ["autodocs"],
   parameters: { haruspex: { flow: "F1", previewOnly: true, needs: ["identity.onboarding"] } },
-  args: { model: fixtures.welcome, translate: translateFirstRun, onNameChange: fn(), onAudienceChange: fn(), onAction: fn() },
+  args: { model: fixtures.welcome, onNameChange: fn(), onAudienceChange: fn(), onAction: fn() },
   render: args => {
     const [, updateArgs] = useArgs();
     return (
@@ -41,6 +41,10 @@ export const Welcome: Story = {};
 export const CreateOrRestore: Story = {
   args: { model: fixtures.choice },
   parameters: { haruspex: { needs: ["identity.onboarding", "identity.restore"] } },
+};
+export const LinkExisting: Story = {
+  args: { model: fixtures.choice, onLink: fn() },
+  parameters: { haruspex: { flow: "F14", needs: ["peer.deviceLink"], milestone: "DEV1" } },
 };
 export const NameIdentity: Story = { args: { model: fixtures.name } };
 const presenceNeeds = { haruspex: { needs: ["identity.onboarding", "peer.presence"] } };
