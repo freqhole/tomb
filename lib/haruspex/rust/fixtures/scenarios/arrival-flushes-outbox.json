@@ -1,0 +1,21 @@
+{
+  "name": "arrival-flushes-outbox",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "relays": ["sluggo"] }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "offline": "nancy" },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "findings": ["outcome_unsent"] } },
+    { "restart": "sluggo" },
+    { "settle": true },
+    { "online": "nancy" },
+    { "restart": "nancy" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }], "requests": { "outgoing": [{ "to": "sluggo", "status": "accepted" }] } } }
+  ]
+}

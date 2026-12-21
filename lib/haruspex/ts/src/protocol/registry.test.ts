@@ -85,6 +85,18 @@ describe("protocol kind registry", () => {
     expect(() => decodeWithRegistry({ type: "registry-probe", text: 3 }, EXTRA)).toThrow();
     expect(decodeWithRegistry({ type: "unknown" }, EXTRA).kind).toBe("unsupported");
     expect(decodeWithRegistry({ type: "app:message" }, EXTRA).kind).toBe("message");
+    const namespaced: KindEntry<{ type: string }> = {
+      ty: "app:probe", request: false, max_v: 1, decode: (value) => value as { type: string }, encode: (message) => message,
+    };
+    expect(decodeWithRegistry({ type: "app:probe", text: "hi" }, [namespaced])).toEqual({
+      kind: "message",
+      message: { kind: "core", message: { type: "app:probe", text: "hi" } },
+    });
+    expect(decodeWithRegistry({ type: "app:other" }, [namespaced])).toEqual({
+      kind: "message",
+      message: { kind: "app-extension", messageType: "app:other", payload: { type: "app:other" } },
+    });
+    expect(() => decodeWithRegistry({ type: "profile-request" }, [{ ...namespaced, ty: "haruspex:probe" }])).toThrow();
     expect(() => decodeWithRegistry({ type: "profile-request" }, [PROBE, PROBE])).toThrow();
     expect(() => decodeWithRegistry(
       { type: "profile-request" },

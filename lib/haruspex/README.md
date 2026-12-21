@@ -256,8 +256,8 @@ completed dispatches. the Solid owner disposes its runner and timers.
 completion reports success before closing can unmount that owner.
 target changes, close and back discard obsolete results and dismiss timers;
 cancellation does not undo storage/network operations already committed.
-pending presentation imports no stylesheet: `classes`, `Image` and
-`translate` are injected, while selection, retry and backend choice stay in the app.
+pending presentation imports no stylesheet: `classes` and `Image` are injected,
+while selection, retry and backend choice stay in the app.
 
 `AuthFormView` keeps its layout without the battery theme, accepts the same
 component slots and caller class, and uses `hx-auth-view` classes and `--hx-*`
@@ -266,8 +266,9 @@ tokens for shared presentation.
 request inputs; the host owns form submission and peer policy.
 `PeerServerSummary` presents the peer's name, description and version; the host
 supplies its image and styles.
-`InboxPanel` and `HxInboxPanel` use English panel labels by default and accept
-an optional `translate` override. hosts can set `loading` or supply a
+`InboxPanel` and `HxInboxPanel` use English panel labels by default; like every
+component, they read text through `useT()`, so a `UiI18nProvider` localizes
+them. hosts can set `loading` or supply a
 display-ready `error` string; loading takes precedence and neither state shows
 card actions. the host continues to own inbox data and action handling.
 `createPendingConnectionSchema` runs during a host-owned IndexedDB upgrade;

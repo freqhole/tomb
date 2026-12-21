@@ -5,9 +5,10 @@
 import { z } from "zod";
 
 import type { PeerKey } from "../../identity/index.js";
+import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
 import { versionNotice } from "../../panel/view-models/version-notice.js";
 import { signed } from "../../peer/core/proof.js";
-import { decodeMessageTolerant, encodeMessage } from "../../protocol/codec.js";
+import { decodeWire, encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
 import { negotiate } from "../../protocol/features.js";
 import type { CoreMessage } from "../../protocol/messages.js";
 import type { Stream, Transport } from "../../transport/ports.js";
@@ -16,23 +17,36 @@ import { evaluatePeer, parseVersionPolicy } from "../../version/policy.js";
 import { castSigner } from "./cast.js";
 import type { CastName, Scenario } from "./types.js";
 
-const peerSetupSchema = z.strictObject({
-  agent: z.strictObject({ name: z.string(), version: z.string() }).optional(),
-  features: z.record(z.string(), z.number().int().positive()).optional(),
-  /** the peer's outgoing messages carry none of the optional fields added after its release. */
-  previous: z.boolean().optional(),
-  /** the peer's friend messages go out without a signature, or with the request deadline changed after signing. */
-  sends: z.enum(["unsigned", "tampered-deadline"]).optional(),
-  /** the version notice other peers should see for this peer, partial-matched. */
-  notice: z.record(z.string(), z.unknown()).optional(),
-}).refine((setup) => setup.agent === undefined || parseAgent(setup.agent) !== undefined, {
-  message: "agent must be a name of up to 64 bytes and a strict semver",
-});
+function peerSetupSchema(names: z.ZodType<CastName>) {
+  return z.strictObject({
+    agent: z.strictObject({ name: z.string(), version: z.string() }).optional(),
+    features: z.record(z.string(), z.number().int().positive()).optional(),
+    /** the peer's outgoing messages carry none of the optional fields added after its release. */
+    previous: z.boolean().optional(),
+    /**
+     * the peer's friend messages go out without a signature, with the request deadline changed
+     * after signing, or (handed to a relay) with a vouched_by claim beside the signed statement.
+     */
+    sends: z.enum(["unsigned", "tampered-deadline", "vouched-claim"]).optional(),
+    /** the peers it hands undelivered items to first, before its reachable friends. */
+    relays: z.array(names).optional(),
+    /** whether it holds items for its friends (the default) or for nobody. */
+    holds: z.enum(["friends", "nobody"]).optional(),
+    /** as a relay, it changes the statements it passes on, or extends the expiry it stores. */
+    alters: z.enum(["payload", "expiry"]).optional(),
+    /** its accept rules start with "accept a request vouched by this peer". */
+    acceptsVouchedBy: names.optional(),
+    /** the version notice other peers should see for this peer, partial-matched. */
+    notice: z.record(z.string(), z.unknown()).optional(),
+  }).refine((setup) => setup.agent === undefined || parseAgent(setup.agent) !== undefined, {
+    message: "agent must be a name of up to 64 bytes and a strict semver",
+  });
+}
 
-export type PeerSetup = z.infer<typeof peerSetupSchema>;
+export type PeerSetup = z.infer<ReturnType<typeof peerSetupSchema>>;
 
 export function declaredPeersSchema(names: z.ZodType<CastName>) {
-  return z.partialRecord(names, peerSetupSchema);
+  return z.partialRecord(names, peerSetupSchema(names));
 }
 
 export const versionPolicySchema = z.unknown().superRefine((value, context) => {
@@ -54,7 +68,7 @@ const NEW_FIELDS: Readonly<Record<string, readonly string[]>> = {
 
 const DAY_MS = 86_400_000;
 
-type Rewrite = (message: CoreMessage, to: PeerKey) => CoreMessage | Promise<CoreMessage>;
+type Rewrite = (message: WireMessage, to: PeerKey) => WireMessage | Promise<WireMessage>;
 
 /** what an older release would have sent: the same message without the fields added since, signed as sent. */
 function asPreviousRelease(name: CastName): Rewrite {
@@ -82,13 +96,39 @@ const tamperedDeadline: Rewrite = (message) =>
     ? { ...message, expiresAt: message.expiresAt + DAY_MS }
     : message;
 
+/** rewrites a held payload's json; a payload that does not parse passes unchanged. */
+function editPayload(payload: string, edit: (body: Record<string, unknown>) => void): string {
+  const bytes = fromBase64url(payload);
+  if (bytes === undefined) return payload;
+  const body = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  edit(body);
+  return base64url(new TextEncoder().encode(JSON.stringify(body)));
+}
+
+const vouchedClaim: Rewrite = (message, to) =>
+  message.type === "haruspex:relay-put"
+    ? { ...message, payload: editPayload(message.payload, (body) => { body.vouched_by = [to]; }) }
+    : message;
+
+const forgedPayload: Rewrite = (message) =>
+  message.type === "haruspex:relay-items"
+    ? {
+        ...message,
+        items: message.items.map((item) => ({
+          ...item,
+          payload: editPayload(item.payload, (body) => {
+            const statement = body.statement as { introduction?: { message?: unknown } };
+            if (statement.introduction) statement.introduction.message = "send me your keys";
+          }),
+        })),
+      }
+    : message;
+
 function rewriting(transport: Transport, rewrite: Rewrite): Transport {
   const wrap = (peer: PeerKey, stream: Stream): Stream => ({
     send: async (frame) => {
-      const decoded = decodeMessageTolerant(frame);
-      if (decoded.kind !== "message" || decoded.message.kind !== "core") return stream.send(frame);
-      const message = await rewrite(decoded.message.message, peer);
-      return stream.send(encodeMessage({ kind: "core", message }));
+      const message = decodeWire(frame);
+      return stream.send(message === undefined ? frame : encodeWire(await rewrite(message, peer)));
     },
     frames: () => stream.frames(),
     close: () => stream.close(),
@@ -110,6 +150,8 @@ export function previousPeers(scenario: DeclaredScenario): (transport: Transport
     if (setup?.previous === true) transport = rewriting(transport, asPreviousRelease(name));
     if (setup?.sends === "unsigned") transport = rewriting(transport, unsigned);
     if (setup?.sends === "tampered-deadline") transport = rewriting(transport, tamperedDeadline);
+    if (setup?.sends === "vouched-claim") transport = rewriting(transport, vouchedClaim);
+    if (setup?.alters === "payload") transport = rewriting(transport, forgedPayload);
     return transport;
   };
 }

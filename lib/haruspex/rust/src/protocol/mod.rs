@@ -31,6 +31,10 @@ pub use features::{
     RELAY_FEATURE, RELAY_VERSION,
 };
 pub use gossip::{build_gossip_digest, merge_gossip_digest, GossipMergeResult};
+pub use kinds::relay_items::{
+    RelayAckReason, RelayAckResult, RelayMessage, RelayWireItem, MAX_RELAY_BATCH,
+    MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,
+};
 pub use kinds::requester_knock::{
     decode_requester_knock_outcome_v1, encode_requester_knock_outcome_v1,
 };

@@ -42,10 +42,15 @@ export interface SocialOriginVerifier {
 }
 
 /** RFC 8785 bytes of the statement the event's origin signs for the binding's target. */
-export function statementBytes({ kind, target, event }: SocialOriginBinding): Uint8Array {
+export function statementBytes(binding: SocialOriginBinding): Uint8Array {
+  return canonicalJson(statement(binding));
+}
+
+/** the statement the event's origin signs for the binding's target, as a json object. */
+export function statement({ kind, target, event }: SocialOriginBinding): Readonly<Record<string, unknown>> {
   if (kind === "incoming_friend_request") {
     const { name, bio, accent, message } = event.introduction;
-    return canonicalJson({
+    return {
       domain: FRIEND_REQUEST_DOMAIN,
       from: event.from,
       to: target,
@@ -53,10 +58,10 @@ export function statementBytes({ kind, target, event }: SocialOriginBinding): Ui
       sent_at: event.sent_at,
       expires_at: event.expires_at,
       introduction: { name, bio, accent, message },
-    });
+    };
   }
   const profile = event.profile ?? null;
-  return canonicalJson({
+  return {
     domain: FRIEND_OUTCOME_DOMAIN,
     from: event.from,
     to: target,
@@ -65,7 +70,7 @@ export function statementBytes({ kind, target, event }: SocialOriginBinding): Ui
     resolved_at: event.resolved_at,
     request_deadline: event.request_deadline,
     profile: profile === null ? null : { name: profile.name, bio: profile.bio, accent: profile.accent },
-  });
+  };
 }
 
 /** an opaque id for the evidence: sha256 over the canonical json of the signature. */

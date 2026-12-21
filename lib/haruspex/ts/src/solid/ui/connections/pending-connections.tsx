@@ -11,7 +11,6 @@ export function HxPendingConnections(props: HxPendingConnectionsProps) {
       onSelect={(pending) => props.onSelect(pending)}
       onRetry={(pending) => props.onRetry(pending)}
       onRemove={(pending) => props.onRemove(pending)}
-      translate={props.translate}
       Image={props.Image}
       icons={props.icons}
       classes={{

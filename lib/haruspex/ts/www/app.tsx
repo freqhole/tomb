@@ -1,6 +1,7 @@
 import { createMemo, onMount, Show } from "solid-js";
 import { createHubSelection } from "../src/solid/index.js";
 import { connectHub } from "../src/hub/index.js";
+import { UiI18nProvider } from "../src/solid/ui/i18n/context.jsx";
 import { siteConfig as config } from "./site.config.js";
 
 export function App() {
@@ -26,24 +27,21 @@ export function App() {
     void selection.load();
   });
   return (
-    <main>
-      <h1>{t("site-title")}</h1>
-      <p>{t("site-description")}</p>
-      <Selector selection={selection} translate={t} />
-      <Show when={connection()} keyed>
-        {(connection) =>
-          "client" in connection && connection.client ? (
-            <Accounts
-              {...config.account}
-              client={connection.client}
-              translate={t}
-              onError={config.onError}
-            />
-          ) : (
-            <p role="alert">{connection.error}</p>
-          )
-        }
-      </Show>
-    </main>
+    <UiI18nProvider translate={t}>
+      <main>
+        <h1>{t("site-title")}</h1>
+        <p>{t("site-description")}</p>
+        <Selector selection={selection} />
+        <Show when={connection()} keyed>
+          {(connection) =>
+            "client" in connection && connection.client ? (
+              <Accounts {...config.account} client={connection.client} onError={config.onError} />
+            ) : (
+              <p role="alert">{connection.error}</p>
+            )
+          }
+        </Show>
+      </main>
+    </UiI18nProvider>
   );
 }

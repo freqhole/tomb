@@ -1,36 +1,41 @@
 import { For, Show } from "solid-js";
 import type { ConnectedAppView, ConsentRequestView } from "../../../panel/view-models/consent.js";
+import { useT } from "../i18n/context.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 
-const outcomes = {
-  granted: "access granted",
-  "read-only": "read-only access granted",
-  declined: "request declined",
-  expired: "request expired; the app can ask again",
-};
+function Scopes(props: { read: readonly string[]; write: readonly string[]; expires: string }) {
+  const t = useT();
+  const scopes = (list: readonly string[]) => list.join(", ") || t("consent-nothing");
+  return (
+    <>
+      <p>{t("consent-read", { scopes: scopes(props.read) })}</p>
+      <p>{t("consent-change", { scopes: scopes(props.write) })}</p>
+      <p class="hx-flow__detail">{t("consent-expires", { when: props.expires })}</p>
+    </>
+  );
+}
 
 export function AppConsent(props: {
   request: ConsentRequestView;
   onDecision: (decision: "granted" | "read-only" | "declined") => void;
 }) {
+  const t = useT();
   const outcome = () => {
     const status = props.request.status;
-    return status === "pending" ? undefined : outcomes[status];
+    return status === "pending" ? undefined : t(`consent-outcome-${status}`);
   };
   return (
-    <section class="hx-flow" aria-label="app consent">
-      <h2>{props.request.app} is asking for access</h2>
+    <section class="hx-flow" aria-label={t("consent-region")}>
+      <h2>{t("consent-asking", { app: props.request.app })}</h2>
       <p>{props.request.reason}</p>
-      <p>read: {props.request.read.join(", ") || "nothing"}</p>
-      <p>change: {props.request.write.join(", ") || "nothing"}</p>
-      <p class="hx-flow__detail">expires {props.request.expires}</p>
+      <Scopes read={props.request.read} write={props.request.write} expires={props.request.expires} />
       <Show when={props.request.status === "pending"} fallback={<p role="status">{outcome()}</p>}>
         <div class="hx-flow__actions">
-          <button type="button" class="hx-button hx-button--primary" onClick={() => props.onDecision("granted")}>grant access</button>
+          <button type="button" class="hx-button hx-button--primary" onClick={() => props.onDecision("granted")}>{t("consent-grant")}</button>
           <Show when={props.request.read.length && props.request.write.length}>
-            <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("read-only")}>read only</button>
+            <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("read-only")}>{t("consent-read-only")}</button>
           </Show>
-          <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("declined")}>decline</button>
+          <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("declined")}>{t("consent-decline")}</button>
         </div>
       </Show>
     </section>
@@ -38,20 +43,19 @@ export function AppConsent(props: {
 }
 
 export function ConnectedApps(props: { apps: readonly ConnectedAppView[]; onRevoke: (id: string) => void }) {
+  const t = useT();
   return (
-    <section class="hx-flow" aria-label="connected apps">
-      <h2>connected apps</h2>
-      <Show when={props.apps.length} fallback={<EmptyState title="no connected apps" detail="apps you give access to will appear here." />}>
+    <section class="hx-flow" aria-label={t("consent-connected-apps")}>
+      <h2>{t("consent-connected-apps")}</h2>
+      <Show when={props.apps.length} fallback={<EmptyState title={t("consent-no-apps")} detail={t("consent-no-apps-detail")} />}>
         <ul class="hx-flow__list">
           <For each={props.apps}>{app => (
             <li class="hx-flow__row">
               <div>
                 <strong>{app.app}</strong>
-                <p>read: {app.read.join(", ") || "nothing"}</p>
-                <p>change: {app.write.join(", ") || "nothing"}</p>
-                <p class="hx-flow__detail">expires {app.expires}</p>
+                <Scopes read={app.read} write={app.write} expires={app.expires} />
               </div>
-              <button type="button" class="hx-button hx-button--danger" aria-label={`revoke ${app.app}`} onClick={() => props.onRevoke(app.id)}>revoke</button>
+              <button type="button" class="hx-button hx-button--danger" aria-label={t("consent-revoke-app", { app: app.app })} onClick={() => props.onRevoke(app.id)}>{t("consent-revoke")}</button>
             </li>
           )}</For>
         </ul>

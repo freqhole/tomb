@@ -84,7 +84,8 @@ export function decodeWithRegistry<M extends { type: string }>(
     throw new Error("friendz message is missing a string 'type' field");
   }
 
-  if (isAppExtensionType(type)) {
+  const registered = additional.find((kind) => kind.ty === type);
+  if (!registered && isAppExtensionType(type)) {
     return {
       kind: "message",
       message: { kind: "app-extension", messageType: type, payload: obj },
@@ -92,7 +93,7 @@ export function decodeWithRegistry<M extends { type: string }>(
   }
 
   const coreType = type as CoreMessageType;
-  const entry = getKindEntry(type) ?? additional.find((kind) => kind.ty === type);
+  const entry = getKindEntry(type) ?? registered;
   if (!entry) {
     return {
       kind: "unsupported",

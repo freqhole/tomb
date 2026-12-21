@@ -1,4 +1,3 @@
-import type { UiTranslator } from "../../i18n/index.js";
 import { useT } from "../ui/i18n/context.jsx";
 
 export interface KnockRequestFieldsProps {
@@ -9,12 +8,11 @@ export interface KnockRequestFieldsProps {
   onMessageChange?(message: string): void;
   /** optional textarea input limit; the caller still owns validation. */
   maxMessageLength?: number;
-  translate?: UiTranslator;
   classes?: Partial<Record<"container" | "description" | "label" | "input" | "message", string>>;
 }
 
 export function KnockRequestFields(props: KnockRequestFieldsProps) {
-  const t = props.translate ?? useT();
+  const t = useT();
   return (
     <div class={props.classes?.container}>
       <p class={props.classes?.description}>{t("knock-request-description")}</p>

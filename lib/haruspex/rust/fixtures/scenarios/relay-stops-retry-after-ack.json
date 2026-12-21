@@ -1,0 +1,19 @@
+{
+  "name": "relay-stops-retry-after-ack",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "nancy": { "relays": ["rollo"] }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } },
+    { "advance": "2h" },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 1 }, "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "relay-refuses-stranger",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "nancy": { "relays": ["rollo"] }
+  },
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] }, "findings": ["relay_refused"] } },
+    { "online": "sluggo" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } } } },
+    { "peer": "rollo", "expect": { "requests": { "incoming": { "$length": 0 } }, "friends": { "$length": 0 } } }
+  ]
+}

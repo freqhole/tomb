@@ -13,6 +13,8 @@ pub struct KindEntry<M = CoreMessage> {
     pub max_v: u8,
     pub decode: DecodeKind<M>,
     pub encode: EncodeKind<M>,
+    /// only haruspex's own entries may use the reserved `haruspex:` namespace.
+    reserved: bool,
 }
 
 impl<M> Copy for KindEntry<M> {}
@@ -37,7 +39,25 @@ impl<M> KindEntry<M> {
             max_v,
             decode,
             encode,
+            reserved: false,
         }
+    }
+
+    pub(crate) const fn haruspex(
+        ty: &'static str,
+        request: bool,
+        max_v: u8,
+        decode: DecodeKind<M>,
+        encode: EncodeKind<M>,
+    ) -> Self {
+        Self {
+            reserved: true,
+            ..Self::new(ty, request, max_v, decode, encode)
+        }
+    }
+
+    pub(crate) fn may_use(&self) -> bool {
+        self.reserved || !self.ty.starts_with("haruspex:")
     }
 }
 

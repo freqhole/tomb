@@ -2,9 +2,11 @@
 // background-work tracker. the other files in this directory are functions over this context.
 
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
-import type { Signer } from "../../identity/signing.js";
+import type { Signature, Signer } from "../../identity/signing.js";
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
+import type { FeatureMap } from "../../protocol/features.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
+import type { RelayPolicy, RelayStore } from "../../relay/ports.js";
 import type {
   Effect,
   EffectReport,
@@ -18,13 +20,14 @@ import type { EffectExecutor } from "../../social/service/support.js";
 import type { PresenceAudience } from "../../social/profile/presence.js";
 import type { WireBody } from "../../social/request/wire.js";
 import type { SenderProfile } from "../../social/request/wire.js";
+import { statementBytes, type SocialOriginBinding } from "../../social/request/origin.js";
 import { FriendEdgeService } from "../../social/friend/service.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { Transport } from "../../transport/ports.js";
 import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
-import { signed } from "./proof.js";
+import { bindingFor } from "./proof.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
@@ -47,6 +50,33 @@ export interface CoreContextOptions {
   readonly onChange?: () => void;
   /** heartbeat interval, stale timeout and the starting audience. */
   readonly presence?: PresenceOptions;
+  /**
+   * holding items for friends and handing ours to relays when a peer is offline; without it this
+   * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).
+   */
+  readonly relay?: {
+    readonly store: RelayStore;
+    readonly policy?: RelayPolicy;
+    readonly relays?: readonly PeerKey[];
+    readonly outbox?: RelayStore;
+  };
+}
+
+/** how a send ended: on the target's stream, held by a relay, or neither. */
+export type Delivery = "direct" | "relayed" | "failed";
+
+export interface Relay {
+  /** the features this peer offers in hello and hello-ok. */
+  readonly features: FeatureMap;
+  /** a peer proved reachable: push our outbox to it, and what we hold for it when it is a friend or a relay. */
+  arrived(peer: PeerKey): Promise<void>;
+  /** hands a signed statement its target did not take to up to three relays; true when one holds it. */
+  handOff(binding: SocialOriginBinding, signature: Signature): Promise<boolean>;
+  /** a relay holds this request, so the backstop timer does not resend it. */
+  held(requestId: string): boolean;
+  /** announces this peer and starts watching for long gaps. */
+  start(): void;
+  close(): void;
 }
 
 export interface Timers {
@@ -92,6 +122,7 @@ export class CoreContext {
   readonly profile: SenderProfile;
   timers!: Timers;
   presence!: Presence;
+  relay!: Relay;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
 
@@ -202,20 +233,27 @@ export class CoreContext {
     }
   }
 
-  /** sends one body as one stream with one frame; true when the frame was handed to the transport. */
-  async send(to: PeerKey, body: WireBody): Promise<boolean> {
+  /** sends one body as one stream with one frame; an undelivered friend statement goes to relays. */
+  async send(to: PeerKey, body: WireBody): Promise<Delivery> {
     const decoded = decodeFriendzMessage(body);
-    const message = decoded.kind === "core"
-      ? { ...decoded, message: await signed(this.options.signer, to, decoded.message, this.clock.now()) }
+    const binding = decoded.kind === "core"
+      ? bindingFor(this.options.signer.key, to, decoded.message, this.clock.now())
+      : undefined;
+    const signature = binding && await this.options.signer.sign(statementBytes(binding));
+    const message = decoded.kind === "core" && signature !== undefined
+      ? { ...decoded, message: { ...decoded.message, signature } }
       : decoded;
     const dialed = await this.options.transport.dial(to);
-    if (!dialed.ok) return false;
-    try {
-      await dialed.stream.send(encodeMessage(message));
-      return true;
-    } finally {
-      dialed.stream.close();
+    if (dialed.ok) {
+      try {
+        await dialed.stream.send(encodeMessage(message));
+        return "direct";
+      } finally {
+        dialed.stream.close();
+      }
     }
+    if (binding === undefined || signature === undefined) return "failed";
+    return await this.relay.handOff(binding, signature) ? "relayed" : "failed";
   }
 
   private async execute(
@@ -229,7 +267,7 @@ export class CoreContext {
       let sent = false;
       try {
         sent = kind.type === "send" && to?.ok === true && kind.message !== undefined &&
-          await this.send(to.peer_key, kind.message);
+          await this.send(to.peer_key, kind.message) !== "failed";
       } catch (error) {
         onSendError?.(error);
         this.emergent("send_error", error instanceof Error ? error.message : String(error));

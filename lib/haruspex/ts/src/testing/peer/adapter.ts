@@ -22,7 +22,7 @@ function commandResult(result: PeerResult) {
 
 const scenarioStatus = (status: string) => status === "declined" ? "rejected" : status;
 
-export function createScenarioPeer(name: CastName, peer: Peer): ScenarioPeer {
+export function createScenarioPeer(name: CastName, peer: Peer, dials: readonly string[] = []): ScenarioPeer {
   return {
     name,
     async run(command, args) {
@@ -92,6 +92,11 @@ export function createScenarioPeer(name: CastName, peer: Peer): ScenarioPeer {
         },
         audience: presence.audience,
         findings: findings.map((item) => item.code),
+        dials: dials.reduce<Record<string, number>>((counts, to) => {
+          const target = nameOf(to);
+          counts[target] = (counts[target] ?? 0) + 1;
+          return counts;
+        }, {}),
       };
     },
     restart: () => peer.restart(),

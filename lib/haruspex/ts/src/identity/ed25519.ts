@@ -3,22 +3,9 @@
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 
+import { base64url, fromBase64url } from "./foundation/base64url.js";
 import { parsePeerKey, type PeerKey } from "./foundation/index.js";
 import type { Signer } from "./signing.js";
-
-const ALPHABET = /^[A-Za-z0-9_-]*$/;
-
-function base64url(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-/** strict: the url-safe alphabet, no padding, and only the one text that encodes these bytes. */
-function fromBase64url(text: string): Uint8Array | undefined {
-  if (!ALPHABET.test(text) || text.length % 4 === 1) return undefined;
-  const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-  return base64url(bytes) === text ? bytes : undefined;
-}
 
 /** signs as the ed25519-v1 key whose seed this is; for tests and hosts that hold a seed. */
 export function ed25519Signer(seed: Uint8Array): Signer {

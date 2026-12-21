@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
-import { createSignal } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UiI18nProvider } from "../ui/i18n/context.jsx";
 import { createAuthForm } from "./auth-form.js";
 import { AuthFormView } from "./auth-form-view.jsx";
 
 const translate = (key: string, ..._args: unknown[]) => key;
+const keyed = (view: () => JSX.Element) => <UiI18nProvider translate={translate}>{view()}</UiI18nProvider>;
 
 let dispose: (() => void) | undefined;
 let host: HTMLDivElement;
@@ -27,10 +29,10 @@ describe("shared auth form presentation", () => {
     const submit = vi.fn();
     host = document.createElement("div");
     document.body.appendChild(host);
-    dispose = render(() => {
+    dispose = render(() => keyed(() => {
       const form = createAuthForm({ onSubmit: submit });
-      return <AuthFormView form={form} translate={translate} />;
-    }, host);
+      return <AuthFormView form={form} />;
+    }), host);
     expect(button("auth-sign-in").disabled).toBe(true);
     button("auth-create-one").click();
     const [username, invite] = Array.from(host.querySelectorAll("input"));
@@ -48,7 +50,7 @@ describe("shared auth form presentation", () => {
     const [loading, setLoading] = createSignal(false);
     host = document.createElement("div");
     document.body.appendChild(host);
-    dispose = render(() => {
+    dispose = render(() => keyed(() => {
       const form = createAuthForm({ initialMode: "register", initialUsername: "alice" });
       return (
         <AuthFormView
@@ -56,10 +58,9 @@ describe("shared auth form presentation", () => {
           registrationRecovery
           loading={loading()}
           onRetryRegistration={retry}
-          translate={translate}
         />
       );
-    }, host);
+    }), host);
     expect(Array.from(host.querySelectorAll("input")).every((input) => input.disabled)).toBe(true);
     expect(button("auth-create-account").disabled).toBe(true);
     setLoading(true);
@@ -77,7 +78,7 @@ describe("shared auth form presentation", () => {
     const [loading, setLoading] = createSignal(false);
     host = document.createElement("div");
     document.body.appendChild(host);
-    dispose = render(() => (
+    dispose = render(() => keyed(() => (
       <AuthFormView
         form={createAuthForm({ initialUsername: "alice", onPasskeyClick: passkey, loading })}
         class="host-auth"
@@ -85,12 +86,11 @@ describe("shared auth form presentation", () => {
           Button: props => <button type={props.type} class={props.class} data-variant={props.variant}
             onClick={props.onClick} disabled={props.disabled}>{props.children}</button>,
         }}
-        translate={translate}
         loading={loading()}
         hasPasskeyAction
         passkeyAvailable
       />
-    ), host);
+    )), host);
     const root = host.querySelector<HTMLElement>(".hx-auth-view.host-auth");
     expect(root?.style.display).toBe("grid");
     expect(root?.querySelector("form")?.style.display).toBe("grid");

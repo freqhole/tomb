@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+
+import { base64url } from "../../../identity/foundation/base64url.js";
+import { decodeFriendzMessage } from "../../../protocol/codec.js";
+import type { RelayMessage } from "../../../relay/messages.js";
+import { statementBytes } from "../../../social/request/origin.js";
+import { friendRequestBody } from "../../../social/request/wire.js";
+import { cast, castSigner } from "../../../testing/peer/cast.js";
+import { runScenario } from "../../../testing/peer/scenario.js";
+import type { CastName } from "../../../testing/peer/types.js";
+import { buildWorld } from "../../../testing/peer/world.js";
+import { bindingFor } from "../proof.js";
+import { friendPayload } from "./payload.js";
+import { decodeWire, encodeWire, type WireMessage } from "./session.js";
+
+const DAY_MS = 86_400_000;
+
+async function friendsWithRollo(world: ReturnType<typeof buildWorld>, name: CastName) {
+  await runScenario({
+    name: "setup",
+    cast: ["rollo", name],
+    steps: [
+      { peer: "rollo", do: "addFriend", args: { to: name } },
+      { settle: true },
+      { peer: name, do: "acceptRequest", args: { from: "rollo" } },
+      { settle: true },
+    ],
+  }, world.env);
+}
+
+/** what `from` hears back from rollo after handing it `message`, with or without agreeing on relay-items first. */
+async function toRollo(world: ReturnType<typeof buildWorld>, from: CastName, message: RelayMessage, agree = true) {
+  const dialed = await world.network.transportFor(cast[from].key).dial(cast.rollo.key);
+  if (!dialed.ok) throw new Error("rollo is unreachable");
+  const acks: WireMessage[] = [];
+  if (agree) {
+    await dialed.stream.send(encodeWire({
+      type: "hello", v: 1, nodeId: cast[from].key, capabilities: { browse: "knock", features: { "relay-items": 1 } },
+    }));
+  }
+  await dialed.stream.send(encodeWire(message));
+  if (agree) {
+    for await (const frame of dialed.stream.frames()) {
+      const reply = decodeWire(frame);
+      if (reply?.type === "haruspex:relay-ack") {
+        acks.push(reply);
+        break;
+      }
+    }
+  }
+  dialed.stream.close();
+  await world.network.settle();
+  return acks;
+}
+
+async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastName): Promise<RelayMessage> {
+  const now = world.clock.now();
+  const decoded = decodeFriendzMessage(friendRequestBody({
+    from: cast.nancy.key,
+    introduction: { name: "nancy", bio: null, accent: null, message: "hi", avatar: null, via: null, vouchedBy: null },
+    requestId: "nancy-request-1",
+    sentAt: now,
+    expiresAt: now + 30 * DAY_MS,
+  }));
+  if (decoded.kind !== "core") throw new Error("not a core message");
+  const binding = bindingFor(cast.nancy.key, cast.sluggo.key, decoded.message, now);
+  if (binding === undefined) throw new Error("not a friend message");
+  const signature = await castSigner(signer).sign(statementBytes(binding));
+  return {
+    type: "haruspex:relay-put",
+    v: 1,
+    kind: "haruspex:friend-request",
+    target: cast.sluggo.key,
+    payload: base64url(friendPayload(binding, signature)),
+  };
+}
+
+describe("holding items for friends", () => {
+  it("stores a signed request under its signed deadline and refuses a forged one", async () => {
+    const world = buildWorld(["rollo", "nancy", "sluggo"]);
+    await friendsWithRollo(world, "nancy");
+    const forged = await toRollo(world, "nancy", await signedRequest(world, "fritzi"));
+    expect(forged).toMatchObject([{ result: "refused", reason: "invalid" }]);
+    expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toHaveLength(0);
+
+    const put = await toRollo(world, "nancy", await signedRequest(world, "nancy"));
+    expect(put).toMatchObject([{ result: "stored" }]);
+    const [item] = await world.held.rollo.forTarget(cast.sluggo.key, 20);
+    expect(item).toMatchObject({ from: cast.nancy.key, handedBy: cast.nancy.key, expiresAt: world.clock.now() + 30 * DAY_MS });
+    expect(await toRollo(world, "nancy", await signedRequest(world, "nancy"))).toMatchObject([{ result: "duplicate" }]);
+  });
+
+  it("refuses strangers and holds nothing when holding is off", async () => {
+    const world = buildWorld(["rollo", "nancy", "sluggo"], undefined, { rollo: { holds: "nobody" } });
+    expect(await toRollo(world, "nancy", await signedRequest(world, "nancy"))).toMatchObject([{ reason: "policy_off" }]);
+    const open = buildWorld(["rollo", "nancy", "sluggo"]);
+    expect(await toRollo(open, "nancy", await signedRequest(open, "nancy"))).toMatchObject([{ reason: "not_a_friend" }]);
+  });
+
+  it("holds an unknown kind opaque, and serves nothing on a stream without agreement", async () => {
+    const world = buildWorld(["rollo", "nancy", "sluggo"]);
+    await friendsWithRollo(world, "nancy");
+    const opaque: RelayMessage = { type: "haruspex:relay-put", v: 1, kind: "app:note", target: cast.sluggo.key, payload: "aGk" };
+    expect(await toRollo(world, "nancy", opaque, false)).toHaveLength(0);
+    expect((await world.peers.rollo.snapshot()).findings.map((item) => item.code)).toContain("relay_not_agreed");
+    expect(await toRollo(world, "nancy", opaque)).toMatchObject([{ result: "stored" }]);
+    expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toMatchObject([{ kind: "app:note", from: cast.nancy.key }]);
+  });
+});

@@ -1,6 +1,6 @@
 import {
   DeviceApproval, DeviceLink, DeviceSyncNotice, DeviceSyncStatus, FirstRun, PanelPopover,
-  ProfileEditor, ProfileView, type ProfileDraft,
+  ProfileEditor, ProfileView, useT, type ProfileDraft,
 } from "@freqhole/haruspex/solid/ui";
 import { createSignal, Match, Show, Switch } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
@@ -27,6 +27,7 @@ const meta = {
     const [profile, setProfile] = createSignal<ProfileDraft>(profileDrafts.filled);
     const [draft, setDraft] = createSignal<ProfileDraft>(profileDrafts.filled);
     const [previous, setPrevious] = createSignal<ProfileDraft>();
+    const t = useT();
     const approvalStatus = () => {
       const current = step();
       if (current === "waiting") return "pending" as const;
@@ -35,7 +36,7 @@ const meta = {
     return (
       <Stage ariaLabel="one identity on two devices">
         <Pane name={laptopPane}>
-          <PanelPopover ariaLabel="laptop inbox" tabs={[{ id: "requests", label: "requests" }]} selected="requests" onSelect={args.onSelect}>
+          <PanelPopover ariaLabel="laptop inbox" tabs={[{ id: "requests", label: t("inbox-tab-requests") }]} selected="requests" onSelect={args.onSelect}>
             <Switch>
               <Match when={step() === "choice"}><p>no device link request yet.</p></Match>
               <Match when={step() === "code"}>

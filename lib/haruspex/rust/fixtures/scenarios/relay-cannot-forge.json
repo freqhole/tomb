@@ -1,0 +1,21 @@
+{
+  "name": "relay-cannot-forge",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "rollo": { "alters": "payload" }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } }, "findings": ["friend_proof_invalid"] } }
+  ]
+}

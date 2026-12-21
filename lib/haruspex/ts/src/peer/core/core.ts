@@ -6,6 +6,7 @@ import { CoreContext, type CoreContextOptions, type EmergentItem } from "./conte
 import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
 import { createPresence } from "./presence.js";
+import { createRelay } from "./relay/relay.js";
 import { createTimers } from "./timers.js";
 
 export interface PeerCore {
@@ -41,12 +42,14 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     ctx = current;
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
+    current.relay = createRelay(current);
     stop = options.transport.onStream((from, stream) =>
       current.track(handleStream(current, from, stream)));
     const startup = (async () => {
       await current.loadPeers();
       await current.timers.reconcile();
       await current.presence.start();
+      current.relay.start();
     })();
     void startup.catch((error: unknown) => {
       current.emergent("startup_error", error instanceof Error ? error.message : String(error));
@@ -89,6 +92,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         stop();
         ctx.timers.close();
         ctx.presence.close();
+        ctx.relay.close();
         await ctx.settled();
       }
     },

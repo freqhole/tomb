@@ -160,7 +160,7 @@ fn invalid(message: impl std::fmt::Display) -> serde_json::Error {
 fn validate_registry<M>(additional: &[KindEntry<M>]) -> Result<(), serde_json::Error> {
     for (index, kind) in additional.iter().enumerate() {
         if kind.ty.is_empty()
-            || kind.ty.contains(':')
+            || !kind.may_use()
             || registry::get_kind(kind.ty).is_some()
             || additional[..index].iter().any(|entry| entry.ty == kind.ty)
         {
@@ -265,7 +265,8 @@ pub fn decode_with_registry<M: RegisteredKind>(
         .and_then(Value::as_str)
         .ok_or_else(|| <serde_json::Error as DeError>::missing_field("type"))?
         .to_string();
-    if type_str.contains(':') {
+    let extra = additional.iter().find(|entry| entry.ty == type_str);
+    if extra.is_none() && type_str.contains(':') {
         return Ok(RegisteredMessage::AppExtension {
             message_type: type_str,
             payload: value,
@@ -273,7 +274,6 @@ pub fn decode_with_registry<M: RegisteredKind>(
     }
 
     let builtin = registry::get_kind(&type_str);
-    let extra = additional.iter().find(|entry| entry.ty == type_str);
     let max_v = match (builtin, extra) {
         (Some(kind), _) => kind.max_v,
         (None, Some(kind)) => kind.max_v,

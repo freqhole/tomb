@@ -11,7 +11,7 @@ const files = readdirSync(scenarioDir).filter((name) => name.endsWith(".json")).
 describe("shared scenarios through the peer facade", () => {
   it.each(files)("%s", async (file) => {
     const scenario = parseScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
-    const world = buildWorld(scenario.cast, previousPeers(scenario));
+    const world = buildWorld(scenario.cast, previousPeers(scenario), scenario.peers);
     expectScenarioPasses(await runScenario(scenario, world.env));
     expectDeclaredNotices(scenario);
     for (const peer of Object.values(world.peers)) await peer.close();

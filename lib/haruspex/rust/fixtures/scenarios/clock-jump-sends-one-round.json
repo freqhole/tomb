@@ -1,0 +1,12 @@
+{
+  "name": "clock-jump-sends-one-round",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } },
+    { "advance": "61d" },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 2 }, "requests": { "outgoing": { "$length": 0 } } } }
+  ]
+}

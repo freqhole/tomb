@@ -2,19 +2,17 @@
 
 import { render } from "solid-js/web";
 import { describe, expect, it } from "vitest";
+import { UiI18nProvider } from "../ui/i18n/context.jsx";
 import { KnockRequestFields } from "./knock-request-fields.jsx";
 
 describe("access request fields", () => {
-  it("uses injected labels and classes with independent form identifiers", () => {
+  it("uses provided labels and classes with independent form identifiers", () => {
     const host = document.createElement("div");
     const dispose = render(() => (
       <>
-        <KnockRequestFields
-          idPrefix="first"
-          initialUsername="alice"
-          translate={(key: string, ..._args: unknown[]) => key}
-          classes={{ input: "custom-input" }}
-        />
+        <UiI18nProvider translate={(key: string, ..._args: unknown[]) => key}>
+          <KnockRequestFields idPrefix="first" initialUsername="alice" classes={{ input: "custom-input" }} />
+        </UiI18nProvider>
         <KnockRequestFields idPrefix="second" />
       </>
     ), host);

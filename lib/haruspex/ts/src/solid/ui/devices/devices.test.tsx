@@ -22,7 +22,8 @@ it("only offers removal for another device and waits for explicit confirmation",
   });
   const onRemove = vi.fn();
   dispose = render(() => <DeviceList model={model()} onLink={vi.fn()} onRemove={onRemove} />, host);
-  expect(host.querySelector('[aria-label="remove laptop"]')).toBeNull();
+  expect(host.querySelector('[aria-label="remove \u2068laptop\u2069"]')).toBeNull();
+  expect(host.querySelector('[aria-label="remove \u2068phone\u2069"]')).not.toBeNull();
   expect(button("confirm removal")).toBeUndefined();
   button("remove")!.click();
   expect(onRemove).toHaveBeenCalledExactlyOnceWith("ask", "phone");

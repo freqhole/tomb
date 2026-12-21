@@ -1,6 +1,8 @@
 // retry and expiry timers. everything goes through the injected clock, and a timer's callback
 // does its sending from memory so a manual clock can drive a whole advance deterministically.
 
+import { sha256 } from "@noble/hashes/sha256.js";
+
 import type { PeerKey } from "../../identity/index.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { friendRequestBody, outboundIntroduction, type WireBody } from "../../social/request/wire.js";
@@ -29,7 +31,11 @@ export function createTimers(ctx: CoreContext): Timers {
   let closed = false;
 
   function arm(id: string, retry: Retry): void {
-    retry.cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + retry.delay), () => fire(id));
+    // up to a tenth earlier, fixed per request and attempt, so peers that went offline together
+    // do not all retry on the same tick.
+    const jitter = sha256(new TextEncoder().encode(`${id}:${retry.delay}`))[0] / 2560;
+    const delay = Math.round(retry.delay * (1 - jitter));
+    retry.cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + delay), () => fire(id));
   }
 
   function fire(id: string): void {
@@ -39,10 +45,12 @@ export function createTimers(ctx: CoreContext): Timers {
       retries.delete(id);
       return;
     }
-    // the next attempt is scheduled before the send so a long advance chains every attempt.
+    // the next attempt is armed from the clock once the send settles, so a jump or a long sleep
+    // costs one round, never every missed tick; a relay holding the request ends the retrying.
     retry.delay = Math.min(retry.delay * 2, MAX_RETRY_MS);
-    arm(id, retry);
-    ctx.track(ctx.send(retry.to, retry.body));
+    ctx.track(ctx.send(retry.to, retry.body).then((delivery) => {
+      if (delivery !== "relayed" && !closed && retries.get(id) === retry) arm(id, retry);
+    }));
   }
 
   async function prune(): Promise<void> {
@@ -94,7 +102,8 @@ export function createTimers(ctx: CoreContext): Timers {
         cancel: () => undefined,
       };
       retries.set(request.id, retry);
-      arm(request.id, retry);
+      // a relay already holds it: keep it for a direct flush on arrival, but stop cold calls.
+      if (!ctx.relay.held(request.id)) arm(request.id, retry);
     }
 
     const deadlines = [...snapshot.pendingRequests, ...snapshot.outboundRequests]

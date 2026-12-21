@@ -93,8 +93,8 @@ async function resolveRequest(
     resolvedAt: event.resolvedAt,
     requestDeadline: event.requestDeadline,
   }));
-  if (!delivered) {
-    // the requester learns the outcome when it resends the request and we answer the duplicate.
+  if (delivered === "failed") {
+    // the outbox keeps it for when the requester shows up, and a resent request is answered again.
     ctx.emergent("outcome_unsent", `the ${outcome} outcome for ${pending.id} was not delivered`);
   }
   if (outcome === "accepted") ctx.track(ctx.presence.beatTo(peer));

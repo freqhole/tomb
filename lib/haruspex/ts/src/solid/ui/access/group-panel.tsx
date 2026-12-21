@@ -11,7 +11,6 @@ export function HxGroupPanel(props: HxGroupPanelProps) {
     <div class={joinClasses("hx-group-panel", props.class)}>
       <GroupPanel
         state={props.state}
-        translate={props.translate}
         showError={props.showError}
         classes={{
           section: joinClasses("hx-group-panel__section", props.classes?.section),

@@ -1,26 +1,28 @@
 import { Match, Switch } from "solid-js";
 import type { VersionNoticeViewModel } from "../../../panel/view-models/version-notice.js";
+import { useT } from "../i18n/context.jsx";
+
+function Notice(props: { title: string; detail: string }) {
+  return (
+    <aside class="hx-flow-notice" aria-label={props.title}>
+      <strong>{props.title}</strong>
+      <p>{props.detail}</p>
+    </aside>
+  );
+}
 
 export function VersionNotice(props: { notice: VersionNoticeViewModel }) {
+  const t = useT();
   return (
     <Switch>
       <Match when={props.notice.kind === "update-required" && props.notice}>{notice => (
-        <aside class="hx-flow-notice" aria-label="update required">
-          <strong>update required</strong>
-          <p>update to {notice().min} or later to work with this item. you can still read its summary below.</p>
-        </aside>
+        <Notice title={t("policy-update-required")} detail={t("policy-update-required-detail", { version: notice().min })} />
       )}</Match>
       <Match when={props.notice.kind === "unsupported-extension" && props.notice}>{notice => (
-        <aside class="hx-flow-notice" aria-label="unsupported extension">
-          <strong>unsupported extension</strong>
-          <p>this app does not support <code>{notice().namespace}</code>. the item's summary is still available.</p>
-        </aside>
+        <Notice title={t("policy-unsupported")} detail={t("policy-unsupported-detail", { namespace: notice().namespace })} />
       )}</Match>
       <Match when={props.notice.kind === "deprecated"}>
-        <aside class="hx-flow-notice" aria-label="older version">
-          <strong>older version</strong>
-          <p>this item still works. update when you can.</p>
-        </aside>
+        <Notice title={t("policy-older")} detail={t("policy-older-detail")} />
       </Match>
     </Switch>
   );

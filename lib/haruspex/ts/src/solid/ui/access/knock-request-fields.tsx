@@ -11,7 +11,6 @@ export function HxKnockRequestFields(props: HxKnockRequestFieldsProps) {
       message={props.message}
       onMessageChange={props.onMessageChange}
       maxMessageLength={props.maxMessageLength}
-      translate={props.translate}
       classes={{
         container: joinClasses("hx-knock-fields", props.classes?.container),
         description: joinClasses("hx-knock-fields__description", props.classes?.description),

@@ -80,6 +80,8 @@ export interface ScenarioView {
   readonly audience: string;
   /** the codes of what the peer dropped or could not do, in the order seen. */
   readonly findings: readonly string[];
+  /** how many times this peer dialed each peer since the world was built (ts runner). */
+  readonly dials?: Readonly<Record<string, number>>;
 }
 
 /** the adapter the runner drives over the peer facade. */

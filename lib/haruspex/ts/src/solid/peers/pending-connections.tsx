@@ -1,7 +1,7 @@
 import { For, Show, type Component, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import type { PendingRemote, PendingRemoteStage } from "../../flows/add-peer/types.js";
-import type { MessageKey, UiTranslator } from "../../i18n/index.js";
+import type { MessageKey } from "../../i18n/index.js";
 import { useT } from "../ui/i18n/context.jsx";
 
 const stageKeys = {
@@ -119,7 +119,6 @@ export interface PendingConnectionsProps {
   onSelect(pending: PendingRemote): void;
   onRetry(pending: PendingRemote): void;
   onRemove(pending: PendingRemote): void;
-  translate?: UiTranslator;
   classes?: PendingConnectionsClasses;
   Image?: Component<PendingConnectionImageProps>;
   icons?: {
@@ -133,7 +132,7 @@ export interface PendingConnectionsProps {
 
 /** presentation only; selection, retry and persistence policy belong to the caller. */
 export function PendingConnections(props: PendingConnectionsProps) {
-  const t = props.translate ?? useT();
+  const t = useT();
   const Image = props.Image ?? ((imageProps: PendingConnectionImageProps) => (
     <PendingImage {...imageProps} fallbackIcon={props.icons?.fallback} />
   ));

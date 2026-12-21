@@ -134,7 +134,7 @@ fn base64url_encode(bytes: &[u8]) -> String {
 }
 
 /// strict: the url-safe alphabet only, no padding, and unused trailing bits must be zero.
-fn base64url_decode(text: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64url_decode(text: &str) -> Option<Vec<u8>> {
     if text.len() % 4 == 1 {
         return None;
     }

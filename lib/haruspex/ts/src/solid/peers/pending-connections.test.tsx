@@ -4,6 +4,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PendingRemote } from "../../flows/index.js";
+import { UiI18nProvider } from "../ui/i18n/context.jsx";
 import { PendingConnections } from "./pending-connections.jsx";
 
 const translate = (key: string, ..._args: unknown[]) => key;
@@ -36,15 +37,16 @@ describe("pending connections presentation", () => {
     host = document.createElement("div");
     document.body.appendChild(host);
     dispose = render(() => (
-      <PendingConnections
-        pending={rows()}
-        onSelect={select}
-        onRetry={retry}
-        onRemove={remove}
-        translate={translate}
-        classes={{ error: "problem" }}
-        Image={(props) => <span data-peer={props.pending.id}>custom image</span>}
-      />
+      <UiI18nProvider translate={translate}>
+        <PendingConnections
+          pending={rows()}
+          onSelect={select}
+          onRetry={retry}
+          onRemove={remove}
+          classes={{ error: "problem" }}
+          Image={(props) => <span data-peer={props.pending.id}>custom image</span>}
+        />
+      </UiI18nProvider>
     ), host);
 
     expect(host.textContent).toContain("peer-pending-failed");
