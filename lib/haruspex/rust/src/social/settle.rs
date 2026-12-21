@@ -87,6 +87,23 @@ async fn finalize_without_effects(
     }
 }
 
+/// applies a decision that takes no claim (a drop caused by the stored state, like a block), so
+/// the same request can be decided again when that state changes. owns `tx`.
+pub(super) async fn settle_claimless(
+    mut tx: Box<dyn SocialTransaction>,
+    decision: Decision,
+) -> Result<SocialServiceResult, SocialError> {
+    if let Err(error) = tx.apply(decision.delta.clone()).await {
+        tx.rollback().await;
+        return Err(error.into());
+    }
+    tx.commit().await?;
+    Ok(SocialServiceResult {
+        decision,
+        effect_reports: Vec::new(),
+    })
+}
+
 /// settles a claim that already exists. a finalized claim returns its saved result; a pending
 /// one is finished, sending its (idempotent) effects again first. owns `tx`.
 pub(super) async fn settle_existing(

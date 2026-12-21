@@ -3,7 +3,7 @@
 use crate::friend::{FriendDirection, FriendStatus};
 use crate::record::{Envelope, Ext, ExtRegistry, PresentationV1, RecordLimits};
 
-use super::decide_support::{claim_ref, claimed, derived_id, next_rev, send_effect};
+use super::decide_support::{claim_ref, claimed, claimless, derived_id, next_rev, send_effect};
 use super::edge::{live_edge, upsert_edge};
 use super::local::{self, SendFriendRequestEvent};
 use super::wire_bodies::{friend_outcome_body, SenderProfile};
@@ -192,7 +192,7 @@ impl SocialService for SocialServiceImpl {
         let drop = |reason: &str| Ok(claimed(&claim, now, reason, policy, Vec::new(), Vec::new()));
         if live_edge(snapshot, &event.from).is_some_and(|edge| edge.status == FriendStatus::Blocked)
         {
-            return drop("drop_blocked");
+            return Ok(claimless(Vec::new()));
         }
 
         let direct_enabled = policy.request_mode == super::RequestMode::Everyone;
@@ -246,7 +246,7 @@ impl SocialService for SocialServiceImpl {
         })?;
         let status = match accept {
             AcceptDecision::Blocked => {
-                return drop("drop_blocked");
+                return Ok(claimless(Vec::new()));
             }
             AcceptDecision::Action {
                 action: AcceptAction::Ignore,
@@ -429,7 +429,7 @@ impl SocialService for SocialServiceImpl {
         let drop = |reason: &str| Ok(claimed(&claim, now, reason, policy, Vec::new(), Vec::new()));
         if live_edge(snapshot, &event.from).is_some_and(|edge| edge.status == FriendStatus::Blocked)
         {
-            return drop("drop_blocked");
+            return Ok(claimless(Vec::new()));
         }
         let outbound = snapshot.outbound_requests.iter().find(|request| {
             request.envelope.deleted_at.is_none()
@@ -569,7 +569,7 @@ mod tests {
     struct RequestTransitionCase {
         name: String,
         request_id: String,
-        expected_claim_id: String,
+        expected_claim_id: Option<String>,
         source: String,
         request_mode: String,
         relayed_requests: String,
@@ -580,7 +580,7 @@ mod tests {
         sent_at: Option<i64>,
         expires_at: Option<i64>,
         ttl_days: u32,
-        expected_claim: String,
+        expected_claim: Option<String>,
         expected_status: Option<String>,
         expected_expires_at: Option<i64>,
     }
@@ -819,16 +819,25 @@ mod tests {
                 )
                 .unwrap();
 
-            let claim = decision.delta.claim.as_ref().unwrap();
-            assert_eq!(claim.id.as_str(), case.expected_claim_id, "{}", case.name);
+            match &case.expected_claim_id {
+                Some(expected_id) => {
+                    let claim = decision.delta.claim.as_ref().unwrap();
+                    assert_eq!(claim.id.as_str(), expected_id, "{}", case.name);
+                    assert_eq!(
+                        Some(claim.target.as_str()),
+                        expected_id.strip_prefix("claim/"),
+                        "{}",
+                        case.name
+                    );
+                }
+                None => assert!(decision.delta.claim.is_none(), "{}", case.name),
+            }
             assert_eq!(
-                Some(claim.target.as_str()),
-                case.expected_claim_id.strip_prefix("claim/"),
-                "{}",
-                case.name
-            );
-            assert_eq!(
-                decision.delta.claim.as_ref().unwrap().decision,
+                decision
+                    .delta
+                    .claim
+                    .as_ref()
+                    .map(|claim| claim.decision.clone()),
                 case.expected_claim,
                 "{}",
                 case.name

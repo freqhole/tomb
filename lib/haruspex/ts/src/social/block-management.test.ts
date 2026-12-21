@@ -13,10 +13,18 @@ import {
   type DeltaOperation,
   type SocialSnapshot,
 } from "./contracts.js";
-import { decideBlockPeer, decideUnblockPeer } from "./decide.js";
-import { recordIdLookupKey, type DecisionIds } from "./decision.js";
+import { decideBlockPeer, decideIncomingFriendRequest, decideUnblockPeer } from "./decide.js";
+import type { AcceptFacts } from "./accept.js";
+import {
+  claimIdForTarget,
+  claimIdLookupKey,
+  IncomingFriendRequestSchema,
+  lockTargetFor,
+  recordIdLookupKey,
+  type DecisionIds,
+} from "./decision.js";
 import { outboundRequestSchema, pendingRequestSchema } from "./model.js";
-import { defaultSocialPolicy } from "./policy.js";
+import { defaultPolicyBounds, defaultSocialPolicy, effectivePolicy } from "./policy.js";
 import type { UnixMillis } from "./primitives.js";
 import { edgeOperation } from "../testing/social/edge-operation.js";
 
@@ -48,12 +56,26 @@ interface ListCase {
   expected_next: { blocked_at: number; peer: string } | null;
 }
 
+interface ResendStep {
+  do: "block" | "unblock" | "incoming";
+  now: number;
+  expected_claim?: string | null;
+  expected_operations?: number;
+}
+
+interface ResendCase {
+  name: string;
+  request_id: string;
+  steps: ResendStep[];
+}
+
 interface Fixture {
   local_peer: PeerKey;
   remote_peer: PeerKey;
   other_peer: PeerKey;
   named_peers: Record<string, PeerKey>;
   block_cases: BlockCase[];
+  resend_cases: ResendCase[];
   blocked_list_cases: ListCase[];
 }
 
@@ -212,6 +234,50 @@ describe("shared block management cases", () => {
   it("refuses to block yourself", () => {
     const result = decideBlockPeer(snapshot(), { peer: local }, 1 as UnixMillis, blockIds());
     expect(result).toMatchObject({ ok: false, error: { code: "invalid_record" } });
+  });
+});
+
+describe("shared resend cases", () => {
+  const policy = effectivePolicy(defaultSocialPolicy(), defaultPolicyBounds());
+  if (!policy.ok) throw new Error("invalid default policy");
+  const facts: AcceptFacts = {
+    isFriend: false,
+    hasOutboundRequest: false,
+    friendStatus: null,
+    knownIdentity: false,
+    vouchedSources: [],
+    access: [],
+    relayedBy: null,
+    validInviteCode: false,
+  };
+
+  it.each(fixture.resend_cases)("$name", (testCase) => {
+    const event = IncomingFriendRequestSchema.parse({
+      request_id: testCase.request_id,
+      from: remote,
+      introduction: { name: "peer", bio: null, avatar: null, accent: null, message: null, via: null, vouched_by: null },
+      sent_at: null,
+      expires_at: null,
+      relayed_by: null,
+      source: "direct",
+    });
+    const target = lockTargetFor(remote, testCase.request_id, "incoming_friend_request");
+    const ids: DecisionIds = {
+      eventKey: "resend-event",
+      values: { [claimIdLookupKey("resend-event", "incoming_friend_request", target)]: claimIdForTarget(target) },
+    };
+    let state = snapshot();
+    for (const step of testCase.steps) {
+      if (step.do !== "incoming") {
+        state = apply(state, decide(step.do, state, step.now).delta.operations);
+        continue;
+      }
+      const result = decideIncomingFriendRequest(state, event, policy.value, facts, step.now as UnixMillis, ids);
+      if (!result.ok) throw new Error(`decision failed: ${JSON.stringify(result.error)}`);
+      expect(result.value.delta.claim?.decision ?? null).toBe(step.expected_claim);
+      expect(result.value.delta.operations).toHaveLength(step.expected_operations ?? 0);
+      state = apply(state, result.value.delta.operations);
+    }
   });
 });
 

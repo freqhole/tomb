@@ -1,0 +1,41 @@
+{
+  "name": "previous-peer",
+  "cast": ["nancy", "sluggo", "fritzi", "rollo"],
+  "policy": {
+    "onUnknown": "allow",
+    "rules": [
+      {
+        "agent": "skein",
+        "min": "1.0.0",
+        "reason": "friend requests need 1.0.0",
+        "deprecated": [{ "from": "1.0.0", "to": "1.3.0", "until": 1800000000000 }]
+      }
+    ]
+  },
+  "peers": {
+    "sluggo": {
+      "agent": { "name": "skein", "version": "1.1.0" },
+      "features": {},
+      "previous": true,
+      "notice": { "kind": "deprecated", "until": 1800000000000 }
+    },
+    "fritzi": {
+      "agent": { "name": "skein", "version": "0.9.0" },
+      "notice": { "kind": "update-required", "min": "1.0.0" }
+    },
+    "rollo": {
+      "agent": { "name": "skein", "version": "1.3.0" },
+      "features": { "relay": 1 },
+      "notice": { "kind": "ok" }
+    }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "incoming": [{ "from": "sluggo", "status": "pending" }] } } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }] } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }], "requests": { "outgoing": [{ "to": "nancy", "status": "accepted" }] } } }
+  ]
+}

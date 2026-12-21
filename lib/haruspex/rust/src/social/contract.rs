@@ -15,8 +15,8 @@ use super::{
 
 mod store;
 pub(crate) use store::{
-    apply_tombstone, compare_exchange_opaque, list_opaque, load_opaque, rate_windows_map,
-    snapshot_from, upsert, upsert_loaded, RecordMap,
+    apply_tombstone, compare_exchange_opaque, ensure_supported, list_opaque, load_opaque,
+    rate_windows_map, snapshot_from, upsert, upsert_loaded, RecordMap,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -868,6 +868,12 @@ pub enum SocialStoreError {
     Unavailable { operation: String },
     #[error("stored record {record_id} is corrupt: {reason}")]
     CorruptRecord { record_id: String, reason: String },
+    #[error("record {record_id} has version {found}; this build supports up to {supported}")]
+    UnsupportedVersion {
+        record_id: String,
+        found: u32,
+        supported: u32,
+    },
     #[error("decision target {target} is already claimed")]
     ClaimConflict { target: String },
     #[error("decision claim {claim_id} was reused with a mismatched decision")]

@@ -35,7 +35,7 @@ fn load(name: &str) -> Value {
     serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()
 }
 
-const CASES: [&str; 19] = [
+const CASES: [&str; 21] = [
     "unknown-field-heartbeat.json",
     "missing-v-profile-request.json",
     "unknown-type-notification.json",
@@ -52,6 +52,8 @@ const CASES: [&str; 19] = [
     "unknown-scope-digest-entry-keeps-others.json",
     "unknown-browse-hello.json",
     "malformed-features-hello.json",
+    "malformed-agent-hello.json",
+    "non-object-agent-hello-ok.json",
     "namespaced-extension.json",
     "non-object-input.json",
     "malformed-known-message.json",

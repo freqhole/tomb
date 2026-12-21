@@ -5,32 +5,20 @@ use crate::friend::{FriendDirection, FriendStatus};
 use crate::identity::PeerKey;
 use crate::record::{Envelope, Enveloped};
 
-use super::decide_support::{claim_ref, claimed, invalid, next_rev, send_effect};
+use super::decide_support::{claim_ref, claimed, claimless, invalid, next_rev, send_effect};
 use super::decision::{record_id_lookup_key, request_id_lookup_key};
 use super::edge::{live_edge, remove_edge, upsert_edge};
 use super::wire_bodies::friend_request_body;
 use super::{
     calculate_friend_request_deadline, Decision, DecisionIds, DeltaOperation,
     EffectiveSocialPolicy, FriendRequestStatus, Introduction, OutboundRequestBody, PartyRef,
-    RecordId, SocialDelta, SocialError, SocialRecord, SocialRecordKind, SocialSnapshot, UnixMillis,
+    RecordId, SocialError, SocialRecord, SocialRecordKind, SocialSnapshot, UnixMillis,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendFriendRequestEvent {
     pub to: PeerKey,
     pub introduction: Introduction,
-}
-
-fn local_decision(operations: Vec<DeltaOperation>) -> Decision {
-    Decision {
-        delta: SocialDelta {
-            operations,
-            claim: None,
-            rate_windows: Vec::new(),
-            policy_trace: Vec::new(),
-        },
-        effects: Vec::new(),
-    }
 }
 
 /// creates an outbound request and the send effect that delivers it. the request id comes from
@@ -146,7 +134,7 @@ pub(super) fn block_peer(
         new_id,
     )?;
     operations.extend(settle_requests(snapshot, peer, now)?);
-    Ok(local_decision(operations))
+    Ok(claimless(operations))
 }
 
 /// a pending incoming request is declined (the peer gets no outcome) and a live outgoing
@@ -197,9 +185,9 @@ pub(super) fn unblock_peer(
     now: UnixMillis,
 ) -> Result<Decision, SocialError> {
     if live_edge(snapshot, peer).map(|edge| edge.status) != Some(FriendStatus::Blocked) {
-        return Ok(local_decision(Vec::new()));
+        return Ok(claimless(Vec::new()));
     }
-    Ok(local_decision(remove_edge(snapshot, peer, now)?))
+    Ok(claimless(remove_edge(snapshot, peer, now)?))
 }
 
 /// removing a friend tombstones the edge; it does not touch requests.
@@ -208,7 +196,7 @@ pub(super) fn remove_friend(
     peer: &PeerKey,
     now: UnixMillis,
 ) -> Result<Decision, SocialError> {
-    Ok(local_decision(remove_edge(snapshot, peer, now)?))
+    Ok(claimless(remove_edge(snapshot, peer, now)?))
 }
 
 /// tombstones every live request record past its deadline; records already removed are left alone.
@@ -254,5 +242,5 @@ pub(super) fn prune_expired(
             )?;
         }
     }
-    Ok(local_decision(operations))
+    Ok(claimless(operations))
 }

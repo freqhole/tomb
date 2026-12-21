@@ -1,5 +1,6 @@
 import { canonicalJson } from "../record/canonical.js";
 import {
+  assertSupportedRecord,
   decisionClaimStateSchema,
   decisionSchema,
   EffectReportSchema,
@@ -70,11 +71,13 @@ function parseOpaqueRecord(
   return parsed;
 }
 
-function checkedUpsert<T extends { readonly id: string; readonly rev: number }>(
+function checkedUpsert<T extends { readonly id: string; readonly rev: number; readonly v: number }>(
   existing: T | undefined,
   record: T,
 ): T {
+  assertSupportedRecord(record);
   if (existing !== undefined) {
+    assertSupportedRecord(existing);
     if (encoded(existing) === encoded(record)) return existing;
     if (record.rev <= existing.rev) {
       throw new SocialStoreError(
@@ -87,7 +90,7 @@ function checkedUpsert<T extends { readonly id: string; readonly rev: number }>(
   return record;
 }
 
-function upsert<T extends { readonly id: string; readonly rev: number }>(rows: readonly T[], record: T): T[] {
+function upsert<T extends { readonly id: string; readonly rev: number; readonly v: number }>(rows: readonly T[], record: T): T[] {
   const next = checkedUpsert(rows.find((row) => row.id === record.id), record);
   return rows.some((row) => row.id === record.id)
     ? rows.map((row) => row.id === record.id ? next : row)
@@ -124,7 +127,7 @@ function replaceRecord(
 
 type TombstoneOperation = Extract<DeltaOperation, { op: "tombstone" }>;
 
-function tombstone<T extends { readonly id: string; readonly rev: number }>(
+function tombstone<T extends { readonly id: string; readonly rev: number; readonly v: number }>(
   rows: readonly T[],
   operation: TombstoneOperation,
 ): T[] {
@@ -132,6 +135,7 @@ function tombstone<T extends { readonly id: string; readonly rev: number }>(
   if (!record || record.rev !== operation.expected_rev) {
     throw new SocialStoreError("conflict", `record revision changed: ${operation.id}`, operation.id);
   }
+  assertSupportedRecord(record);
   if (record.rev === Number.MAX_SAFE_INTEGER) {
     throw new SocialStoreError("corrupt_record", `record revision would overflow: ${operation.id}`, operation.id);
   }

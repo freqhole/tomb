@@ -113,7 +113,7 @@
     {
       "name": "blocked peers are dropped before every request rule",
       "request_id": "blocked-request",
-      "expected_claim_id": "claim/social/request/f51984b1464cf2c133fc8ecf65a0f8e7107a50300c88d11525050db621bfeece",
+      "expected_claim_id": null,
       "source": "gossip",
       "request_mode": "everyone",
       "relayed_requests": "same_as_direct",
@@ -124,7 +124,7 @@
       "sent_at": 10,
       "expires_at": 86400010,
       "ttl_days": 1,
-      "expected_claim": "drop_blocked",
+      "expected_claim": null,
       "expected_status": null,
       "expected_expires_at": null
     },
@@ -185,7 +185,7 @@
     {
       "name": "a blocked peer gets no reply and no edge change",
       "request_id": "blocked-silent",
-      "expected_claim_id": "claim/social/request/33b6d3dfdea5f8d7c86b7feb1c0f170070a7c4f22beb0f984c73b072b5533dc8",
+      "expected_claim_id": null,
       "source": "direct",
       "request_mode": "everyone",
       "relayed_requests": "same_as_direct",
@@ -196,7 +196,7 @@
       "sent_at": 10,
       "expires_at": 86400010,
       "ttl_days": 1,
-      "expected_claim": "drop_blocked",
+      "expected_claim": null,
       "expected_status": null,
       "expected_expires_at": null,
       "expected_edge": null,
@@ -283,14 +283,14 @@
     {
       "name": "an accept from a blocked peer is dropped",
       "request_id": "outcome-blocked",
-      "expected_claim_id": "claim/social/request/1c08c12f4c02b01227ec155d21f7911beae8aadec49fadfb53d22a96a2cc4608",
+      "expected_claim_id": null,
       "outcome": "accepted",
       "outbound_pending": true,
       "outbound_expires_at": 2000,
       "event_deadline": 2000,
       "blocked": true,
       "now": 1000,
-      "expected_claim": "drop_blocked",
+      "expected_claim": null,
       "expected_outbound_status": null,
       "expected_edge": null
     }

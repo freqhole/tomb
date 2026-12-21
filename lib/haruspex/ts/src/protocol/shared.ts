@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../record/extra.js";
 import { FeaturesSchema } from "./features.js";
+import { agentToWire, parseAgent, type WireAgent } from "../version/agent.js";
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -52,10 +53,17 @@ const TolerantBrowseSchema = z.string().transform((value) =>
   value === "public" ? "public" : "knock",
 );
 
+/** the agent in a handshake in its canonical wire form; anything malformed reads as absent. */
+export const WireAgentSchema = z.unknown().transform((value): WireAgent | undefined => {
+  const agent = parseAgent(value);
+  return agent === undefined ? undefined : agentToWire(agent);
+});
+
 /** capability bag carried on the hello/hello-ok handshake. */
 export const CapabilitiesSchema = z.object({
   browse: TolerantBrowseSchema,
   features: FeaturesSchema.optional(),
+  agent: WireAgentSchema.optional(),
 });
 export type Capabilities = z.infer<typeof CapabilitiesSchema>;
 

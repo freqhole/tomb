@@ -16,6 +16,7 @@ import type {
 } from "./contracts.js";
 import {
   claimedDecision,
+  claimlessDecision,
   claimReference,
   derivedId,
   nextRevision,
@@ -70,7 +71,7 @@ export function decideIncomingFriendRequest(
   const claimRef = claimInfo.value;
   const peerEdge = liveEdge(snapshot, event.from);
   if (peerEdge?.status === "blocked" || facts.friendStatus === "blocked") {
-    return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", policy) };
+    return { ok: true, value: claimlessDecision() };
   }
   if (!sourceAllowed(event.source, policy)) {
     return { ok: true, value: claimedDecision(claimRef, now, "drop_request_mode", policy) };
@@ -101,7 +102,7 @@ export function decideIncomingFriendRequest(
     };
   }
   if (evaluated.value.kind === "blocked") {
-    return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", policy) };
+    return { ok: true, value: claimlessDecision() };
   }
   const action: AcceptAction = evaluated.value.action;
   if (action === "ignore") {
@@ -239,7 +240,7 @@ export function decideFriendRequestOutcome(
   if (!claimInfo.ok) return claimInfo;
   const claimRef = claimInfo.value;
   if (liveEdge(snapshot, event.from)?.status === "blocked") {
-    return { ok: true, value: claimedDecision(claimRef, now, "drop_blocked", _policy) };
+    return { ok: true, value: claimlessDecision() };
   }
   const outbound = snapshot.outboundRequests.find((request) =>
     request.id === event.requestId &&

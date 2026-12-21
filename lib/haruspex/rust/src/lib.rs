@@ -47,6 +47,7 @@ pub mod record;
 pub mod registration;
 pub mod social;
 pub mod sqlite;
+pub mod version;
 pub mod wordlist;
 
 /// webauthn ceremony handlers and provider boundary. wraps `webauthn-rs`;

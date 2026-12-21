@@ -1,0 +1,38 @@
+// static cast data shared by the panel stories. ids and dates are made up and fixed so stories stay stable.
+import { storyPeople } from "@freqhole/haruspex/testing";
+
+export const people = storyPeople;
+export type CastName = keyof typeof storyPeople;
+
+export interface PanelFriendData {
+  alias?: string;
+  presence: "online" | "offline" | "nearby";
+  relayed?: boolean;
+  hub?: boolean;
+  peerId: string;
+  shortId: string;
+  addedLabel: string;
+  addedAt: string;
+  group?: string;
+}
+
+const peerId = (hex: string) => `ed25519-v1:${hex.repeat(64 / hex.length)}`;
+
+export const panelFriends: Record<Exclude<CastName, "nancy">, PanelFriendData> = {
+  sluggo: { presence: "online", peerId: peerId("5a1d"), shortId: "5a1d…5a1d", addedLabel: "added aug 2, 2026", addedAt: "2026-08-02", group: "neighbors" },
+  fritzi: { alias: "aunt fritzi", presence: "offline", peerId: peerId("f421"), shortId: "f421…f421", addedLabel: "added mar 14, 2026", addedAt: "2026-03-14", group: "neighbors" },
+  rollo: { presence: "nearby", peerId: peerId("7011"), shortId: "7011…7011", addedLabel: "added oct 30, 2026", addedAt: "2026-10-30" },
+  butch: { presence: "offline", relayed: true, peerId: peerId("b7c4"), shortId: "b7c4…b7c4", addedLabel: "added jan 9, 2026", addedAt: "2026-01-09" },
+  irma: { alias: "club irma", presence: "online", peerId: peerId("1a2b"), shortId: "1a2b…1a2b", addedLabel: "added jun 21, 2026", addedAt: "2026-06-21", group: "record club" },
+  oona: { presence: "online", hub: true, peerId: peerId("00aa"), shortId: "00aa…00aa", addedLabel: "added feb 1, 2026", addedAt: "2026-02-01", group: "hub nodes" },
+  phil: { presence: "offline", hub: true, relayed: true, peerId: peerId("ff01"), shortId: "ff01…ff01", addedLabel: "added may 5, 2026", addedAt: "2026-05-05", group: "hub nodes" },
+};
+
+export const panelGroups = [
+  { id: "neighbors", label: "neighbors" },
+  { id: "record club", label: "record club" },
+  { id: "hub nodes", label: "hub nodes" },
+] as const;
+
+export const nancyPeerId = peerId("ace0");
+export const nancyShortId = "ace0…ace0";

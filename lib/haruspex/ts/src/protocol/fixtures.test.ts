@@ -35,8 +35,8 @@ function normalizeEmptyArrays(value: unknown): unknown {
 }
 
 describe("protocol fixture parity", () => {
-  it("found the expected 26 top-level fixture files", () => {
-    expect(fixtureFiles).toHaveLength(26);
+  it("found the expected 28 top-level fixture files", () => {
+    expect(fixtureFiles).toHaveLength(28);
     expect(fixtureFiles).toContain("hello-features.json");
   });
 
@@ -78,8 +78,8 @@ describe("protocol fixture parity", () => {
     expect(readJson(join(driftDir, "max-v.json"))).toEqual(MAX_V);
   });
 
-  it("found the expected 20 drift fixture files", () => {
-    expect(driftFiles).toHaveLength(20);
+  it("found the expected 22 drift fixture files", () => {
+    expect(driftFiles).toHaveLength(22);
   });
 
   it.each(driftFiles.filter((name) => name !== "max-v.json"))(

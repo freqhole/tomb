@@ -28,6 +28,7 @@ mod ext_registry;
 mod extra;
 mod limits;
 mod presentation;
+mod support;
 #[cfg(test)]
 pub(crate) mod test_extension;
 pub mod wire;
@@ -39,3 +40,4 @@ pub use ext_registry::{ExtRegistry, ExtRegistryError, ExtSpec};
 pub use extra::{Ext, Extra, MAX_EXTRA_BYTES, MAX_EXTRA_DEPTH};
 pub use limits::RecordLimits;
 pub use presentation::{PresentationV1, PRESENTATION_SPEC};
+pub use support::{is_supported_record_version, SUPPORTED_RECORD_V};

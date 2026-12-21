@@ -48,6 +48,19 @@ pub(super) fn claim_ref(
     })
 }
 
+/// a decision with no claim: its effect is derived from stored state, so a replay changes nothing.
+pub(super) fn claimless(operations: Vec<DeltaOperation>) -> Decision {
+    Decision {
+        delta: SocialDelta {
+            operations,
+            claim: None,
+            rate_windows: Vec::new(),
+            policy_trace: Vec::new(),
+        },
+        effects: Vec::new(),
+    }
+}
+
 pub(super) fn claimed(
     claim: &ClaimRef,
     now: UnixMillis,

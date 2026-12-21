@@ -6,9 +6,10 @@ use async_trait::async_trait;
 use sqlx::{SqlitePool, Transaction};
 
 use super::contract::{
-    apply_tombstone, compare_exchange_opaque, list_opaque, load_opaque, rate_windows_map,
-    snapshot_from, upsert, upsert_loaded, DeltaOperation, OpaqueSocialRecord, RecordMap,
-    SocialDelta, SocialScope, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
+    apply_tombstone, compare_exchange_opaque, ensure_supported, list_opaque, load_opaque,
+    rate_windows_map, snapshot_from, upsert, upsert_loaded, DeltaOperation, OpaqueSocialRecord,
+    RecordMap, SocialDelta, SocialScope, SocialSnapshot, SocialStore, SocialStoreError,
+    SocialTransaction,
 };
 use super::{
     Decision, DecisionClaimState, EffectReport, RecordId, SocialOwner, SocialPolicy, SocialRecord,
@@ -243,7 +244,7 @@ pub async fn load_policy_in_transaction(
             record_kinds: Vec::new(),
             group_ids: Vec::new(),
         },
-    );
+    )?;
     Ok(snapshot.policy)
 }
 
@@ -457,12 +458,12 @@ impl SocialTransaction for SqliteSocialTransaction {
             });
         }
         self.load_state().await?;
-        Ok(snapshot_from(
+        snapshot_from(
             scope.local_peer.clone(),
             &self.records,
             &self.rate_windows,
             scope,
-        ))
+        )
     }
 
     async fn load_opaque(
@@ -739,6 +740,10 @@ impl SocialTransaction for SqliteSocialTransaction {
         let write_result = async {
             let owner = self.owner_text()?;
             for ((kind, record_id), record) in &self.records {
+                // a record from a newer build is left exactly as stored.
+                if ensure_supported(record).is_err() {
+                    continue;
+                }
                 let persisted_rev: Option<i64> = sqlx::query_scalar(
                     "SELECT rev FROM social_records WHERE owner_peer_key = ?1 AND record_kind = ?2 AND record_id = ?3",
                 )

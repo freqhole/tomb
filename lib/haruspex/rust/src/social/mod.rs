@@ -8,6 +8,8 @@
 
 mod accept;
 #[cfg(test)]
+mod block_resend_tests;
+#[cfg(test)]
 mod block_tests;
 mod blocked;
 mod contact;

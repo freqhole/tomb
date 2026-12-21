@@ -1,0 +1,193 @@
+{
+  "parse_cases": [
+    { "input": "1.2.3", "major": 1, "minor": 2, "patch": 3, "prerelease": [], "text": "1.2.3" },
+    { "input": "0.0.0", "major": 0, "minor": 0, "patch": 0, "prerelease": [], "text": "0.0.0" },
+    { "input": "10.20.30", "major": 10, "minor": 20, "patch": 30, "prerelease": [], "text": "10.20.30" },
+    { "input": "4294967295.4294967295.4294967295", "major": 4294967295, "minor": 4294967295, "patch": 4294967295, "prerelease": [], "text": "4294967295.4294967295.4294967295" },
+    { "input": "1.0.0-rc.1", "major": 1, "minor": 0, "patch": 0, "prerelease": ["rc", "1"], "text": "1.0.0-rc.1" },
+    { "input": "1.0.0-0.3.7", "major": 1, "minor": 0, "patch": 0, "prerelease": ["0", "3", "7"], "text": "1.0.0-0.3.7" },
+    { "input": "1.0.0-x-y-z.--", "major": 1, "minor": 0, "patch": 0, "prerelease": ["x-y-z", "--"], "text": "1.0.0-x-y-z.--" },
+    { "input": "1.0.0-0a", "major": 1, "minor": 0, "patch": 0, "prerelease": ["0a"], "text": "1.0.0-0a" },
+    { "input": "1.2.3+build.5", "major": 1, "minor": 2, "patch": 3, "prerelease": [], "text": "1.2.3" },
+    { "input": "1.2.3-beta.2+001.exp", "major": 1, "minor": 2, "patch": 3, "prerelease": ["beta", "2"], "text": "1.2.3-beta.2" },
+    { "input": "1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "major": 1, "minor": 0, "patch": 0, "prerelease": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], "text": "1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+  ],
+  "reject_cases": [
+    "",
+    "1",
+    "1.2",
+    "1.2.3.4",
+    "v1.2.3",
+    " 1.2.3",
+    "1.2.3 ",
+    "01.2.3",
+    "1.02.3",
+    "1.2.03",
+    "1..3",
+    ".2.3",
+    "1.2.",
+    "1.2.-3",
+    "1.2.x",
+    "+1.2.3",
+    "4294967296.0.0",
+    "0.4294967296.0",
+    "0.0.4294967296",
+    "99999999999999999999.0.0",
+    "1.2.3-",
+    "1.2.3-.a",
+    "1.2.3-a.",
+    "1.2.3-a..b",
+    "1.2.3-01",
+    "1.2.3-a.01",
+    "1.2.3-a_b",
+    "1.2.3-é",
+    "1.2.3+",
+    "1.2.3+a..b",
+    "1.2.3+a_b",
+    "1.2.3-rc.1+",
+    "1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  ],
+  "order_chain": [
+    "1.0.0-alpha",
+    "1.0.0-alpha.1",
+    "1.0.0-alpha.beta",
+    "1.0.0-beta",
+    "1.0.0-beta.2",
+    "1.0.0-beta.11",
+    "1.0.0-rc.1",
+    "1.0.0",
+    "1.9.0",
+    "1.10.0",
+    "2.0.0"
+  ],
+  "equal_pairs": [
+    ["1.0.0", "1.0.0+build"],
+    ["1.0.0+a", "1.0.0+b"],
+    ["1.0.0-rc.1", "1.0.0-rc.1+x"]
+  ],
+  "range_cases": [
+    {
+      "from": "1.0.0",
+      "to": "2.0.0",
+      "contains": [
+        { "version": "0.9.9", "expected": false },
+        { "version": "1.0.0-rc.1", "expected": false },
+        { "version": "1.0.0", "expected": true },
+        { "version": "1.9.9", "expected": true },
+        { "version": "2.0.0-rc.1", "expected": true },
+        { "version": "2.0.0", "expected": false },
+        { "version": "2.0.1", "expected": false }
+      ]
+    },
+    {
+      "from": "1.9.0",
+      "to": "1.10.0",
+      "contains": [
+        { "version": "1.8.9", "expected": false },
+        { "version": "1.9.0", "expected": true },
+        { "version": "1.9.99", "expected": true },
+        { "version": "1.10.0", "expected": false }
+      ]
+    }
+  ],
+  "agent_cases": [
+    { "name": "a plain agent", "input": { "name": "skein", "version": "1.2.3" }, "expected": { "name": "skein", "version": "1.2.3" } },
+    { "name": "build metadata is dropped", "input": { "name": "skein", "version": "1.2.3+abc" }, "expected": { "name": "skein", "version": "1.2.3" } },
+    { "name": "a namespaced name", "input": { "name": "freqhole:spume", "version": "0.3.0-rc.1" }, "expected": { "name": "freqhole:spume", "version": "0.3.0-rc.1" } },
+    { "name": "unknown fields are dropped", "input": { "name": "skein", "version": "1.2.3", "build": "x" }, "expected": { "name": "skein", "version": "1.2.3" } },
+    { "name": "a name of exactly 64 bytes", "input": { "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "version": "1.0.0" }, "expected": { "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "version": "1.0.0" } },
+    { "name": "a multibyte name of exactly 64 bytes", "input": { "name": "éééééééééééééééééééééééééééééééé", "version": "1.0.0" }, "expected": { "name": "éééééééééééééééééééééééééééééééé", "version": "1.0.0" } },
+    { "name": "a name of 65 bytes", "input": { "name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn", "version": "1.0.0" }, "expected": null },
+    { "name": "a multibyte name of 66 bytes", "input": { "name": "ééééééééééééééééééééééééééééééééé", "version": "1.0.0" }, "expected": null },
+    { "name": "an empty name", "input": { "name": "", "version": "1.0.0" }, "expected": null },
+    { "name": "a missing name", "input": { "version": "1.0.0" }, "expected": null },
+    { "name": "a non-string name", "input": { "name": 5, "version": "1.0.0" }, "expected": null },
+    { "name": "a missing version", "input": { "name": "skein" }, "expected": null },
+    { "name": "a malformed version", "input": { "name": "skein", "version": "1.2" }, "expected": null },
+    { "name": "a leading-zero version", "input": { "name": "skein", "version": "01.2.3" }, "expected": null },
+    { "name": "a non-string version", "input": { "name": "skein", "version": 1 }, "expected": null },
+    { "name": "a string instead of an object", "input": "skein 1.2.3", "expected": null },
+    { "name": "an array", "input": ["skein", "1.2.3"], "expected": null },
+    { "name": "null", "input": null, "expected": null }
+  ],
+  "policies": {
+    "default": {
+      "onUnknown": "allow",
+      "rules": [
+        {
+          "agent": "skein",
+          "min": "1.2.0",
+          "reason": "friend requests need 1.2.0",
+          "deprecated": [
+            { "from": "1.2.0", "to": "1.4.0", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 },
+            { "from": "1.3.0", "to": "1.5.0", "reason": "never reached for 1.3.x" }
+          ]
+        },
+        {
+          "agent": "spume",
+          "deprecated": [{ "from": "1.9.0", "to": "1.10.0" }]
+        },
+        { "agent": "plain" }
+      ]
+    },
+    "strict": {
+      "onUnknown": "deny",
+      "rules": [{ "agent": "skein", "min": "1.0.0" }]
+    },
+    "min_inside_range": {
+      "onUnknown": "allow",
+      "rules": [
+        {
+          "agent": "skein",
+          "min": "1.3.0",
+          "deprecated": [{ "from": "1.2.0", "to": "1.4.0", "reason": "old line" }]
+        }
+      ]
+    },
+    "empty": { "onUnknown": "allow", "rules": [] }
+  },
+  "verdict_cases": [
+    { "name": "below the minimum", "policy": "default", "agent": { "name": "skein", "version": "1.1.9" }, "expected": { "kind": "update-required", "min": "1.2.0", "reason": "friend requests need 1.2.0" } },
+    { "name": "a prerelease of the minimum is below it", "policy": "default", "agent": { "name": "skein", "version": "1.2.0-rc.1" }, "expected": { "kind": "update-required", "min": "1.2.0", "reason": "friend requests need 1.2.0" } },
+    { "name": "exactly the minimum is in the first range", "policy": "default", "agent": { "name": "skein", "version": "1.2.0" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 } },
+    { "name": "inside the first range", "policy": "default", "agent": { "name": "skein", "version": "1.3.9" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 } },
+    { "name": "the first listed range wins on overlap", "policy": "default", "agent": { "name": "skein", "version": "1.3.5" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 } },
+    { "name": "the second range applies past the first", "policy": "default", "agent": { "name": "skein", "version": "1.4.0" }, "expected": { "kind": "deprecated", "reason": "never reached for 1.3.x" } },
+    { "name": "the end of every range is ok", "policy": "default", "agent": { "name": "skein", "version": "1.5.0" }, "expected": { "kind": "ok" } },
+    { "name": "a newer release is ok", "policy": "default", "agent": { "name": "skein", "version": "2.0.0" }, "expected": { "kind": "ok" } },
+    { "name": "a range with no reason and no until", "policy": "default", "agent": { "name": "spume", "version": "1.9.0" }, "expected": { "kind": "deprecated" } },
+    { "name": "1.10.0 is above 1.9.0 and leaves the range", "policy": "default", "agent": { "name": "spume", "version": "1.10.0" }, "expected": { "kind": "ok" } },
+    { "name": "below a range is ok", "policy": "default", "agent": { "name": "spume", "version": "1.8.0" }, "expected": { "kind": "ok" } },
+    { "name": "a rule with nothing to say is ok", "policy": "default", "agent": { "name": "plain", "version": "0.0.1" }, "expected": { "kind": "ok" } },
+    { "name": "an agent with no rule is ok", "policy": "default", "agent": { "name": "other-app", "version": "0.0.1" }, "expected": { "kind": "ok" } },
+    { "name": "a minimum without a reason", "policy": "strict", "agent": { "name": "skein", "version": "0.9.0" }, "expected": { "kind": "update-required", "min": "1.0.0" } },
+    { "name": "a build suffix does not change the verdict", "policy": "strict", "agent": { "name": "skein", "version": "1.0.0+local" }, "expected": { "kind": "ok" } },
+    { "name": "the minimum is checked before a range", "policy": "min_inside_range", "agent": { "name": "skein", "version": "1.2.5" }, "expected": { "kind": "update-required", "min": "1.3.0" } },
+    { "name": "at the minimum the range applies", "policy": "min_inside_range", "agent": { "name": "skein", "version": "1.3.0" }, "expected": { "kind": "deprecated", "reason": "old line" } },
+    { "name": "an unknown peer is allowed by an allow policy", "policy": "default", "agent": null, "expected": { "kind": "unknown", "action": "allow" } },
+    { "name": "an unknown peer is denied by a deny policy", "policy": "strict", "agent": null, "expected": { "kind": "unknown", "action": "deny" } },
+    { "name": "an empty policy allows a known agent", "policy": "empty", "agent": { "name": "skein", "version": "0.0.1" }, "expected": { "kind": "ok" } },
+    { "name": "agreed features do not change the verdict", "policy": "default", "agent": { "name": "skein", "version": "1.2.0" }, "features": { "relay": 1 }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 } },
+    { "name": "agreed features do not rescue an unknown peer", "policy": "strict", "agent": null, "features": { "relay": 1 }, "expected": { "kind": "unknown", "action": "deny" } }
+  ],
+  "invalid_policies": [
+    { "name": "a missing onUnknown", "policy": { "rules": [] } },
+    { "name": "an onUnknown that is not allow or deny", "policy": { "onUnknown": "maybe", "rules": [] } },
+    { "name": "rules that are not an array", "policy": { "onUnknown": "allow", "rules": {} } },
+    { "name": "a missing rules list", "policy": { "onUnknown": "allow" } },
+    { "name": "a non-object policy", "policy": [] },
+    { "name": "a rule with an empty agent", "policy": { "onUnknown": "allow", "rules": [{ "agent": "" }] } },
+    { "name": "a rule with a 65 byte agent", "policy": { "onUnknown": "allow", "rules": [{ "agent": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" }] } },
+    { "name": "a duplicate agent", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein" }, { "agent": "skein", "min": "1.0.0" }] } },
+    { "name": "a malformed minimum", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "min": "1.2" }] } },
+    { "name": "a non-string reason", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "min": "1.0.0", "reason": 5 }] } },
+    { "name": "a range with a malformed from", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "x", "to": "2.0.0" }] }] } },
+    { "name": "a range with a malformed to", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "2" }] }] } },
+    { "name": "an empty range", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "1.0.0" }] }] } },
+    { "name": "a backwards range", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "2.0.0", "to": "1.0.0" }] }] } },
+    { "name": "a negative until", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "2.0.0", "until": -1 }] }] } },
+    { "name": "a fractional until", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "2.0.0", "until": 1.5 }] }] } },
+    { "name": "a string until", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "2.0.0", "until": "soon" }] }] } },
+    { "name": "deprecated that is not an array", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": {} }] } }
+  ]
+}

@@ -58,6 +58,14 @@ export function claimReference(
   return { ok: true, value: { id: id.data, target } };
 }
 
+/** a decision with no claim: its effect is derived from stored state, so a replay changes nothing. */
+export function claimlessDecision(operations: readonly DeltaOperation[] = []): Decision {
+  return {
+    delta: { operations, claim: null, rateWindows: [], policyTrace: [] },
+    effects: [],
+  };
+}
+
 export function claimedDecision(
   claim: ClaimReference,
   now: UnixMillis,

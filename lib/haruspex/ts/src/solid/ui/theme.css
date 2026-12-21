@@ -15,10 +15,16 @@
 @import "./inbox/inbox-panel.css";
 @import "./people/presence-dot.css";
 @import "./friends/friend-list.css";
+@import "./friends/friend-row.css";
+@import "./friends/friend-detail.css";
+@import "./panel-shell/panel-shell.css";
+@import "./profile/accent-swatch-row.css";
 @import "./profile/profile.css";
 @import "./requests/request-card.css";
 @import "./requests/request-list.css";
 @import "./shared/empty-state.css";
+@import "./settings/settings.css";
+@import "./requests/request-box.css";
 
 :root, [data-theme="dark"] {
   color-scheme: dark;

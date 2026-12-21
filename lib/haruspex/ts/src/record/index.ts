@@ -24,3 +24,4 @@ export { PRESENTATION_SPEC, presentationFromExt } from "./presentation.js";
 export type { PresentationV1 } from "./presentation.js";
 export { createEnvelopeIdbStore } from "./idb.js";
 export type { EnvelopeIdbOptions, EnvelopeStore } from "./idb.js";
+export { SUPPORTED_RECORD_V, isSupportedRecordVersion } from "./support.js";

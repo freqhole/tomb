@@ -6,7 +6,7 @@ use crate::identity::PeerKey;
 use super::decide_support::next_rev;
 use super::decision::{claim_id_lookup_key, lock_target_for};
 use super::edge::upsert_edge;
-use super::settle::{settle_existing, settle_new, EffectExecutor};
+use super::settle::{settle_claimless, settle_existing, settle_new, EffectExecutor};
 use super::{
     effective_policy, Caller, Decision, DecisionClaimState, DecisionIds, DeltaOperation,
     EffectiveSocialPolicy, FriendOutcome, FriendRequestOutcomeEvent, FriendRequestStatus,
@@ -316,6 +316,9 @@ impl<'a> SocialRelayEngine<'a> {
                 .decisions
                 .friend_request_outcome(caller, &snapshot, outcome, &policy, now, ids)?,
         };
+        if decision.delta.claim.is_none() {
+            return settle_claimless(tx, decision).await;
+        }
         stamp_claim(&mut decision, &claim_id, &target)?;
         settle_new(self.store, self.executor, tx, &decision, &claim_id).await
     }

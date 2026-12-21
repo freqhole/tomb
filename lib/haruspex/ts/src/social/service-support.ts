@@ -146,6 +146,24 @@ export async function settleNew(
   return finalizeSends(store, executor!, claimId, decision.effects);
 }
 
+/**
+ * applies a decision that takes no claim (a drop caused by the stored state, like a block), so
+ * the same request can be decided again when that state changes. owns `tx`.
+ */
+export async function settleClaimless(
+  tx: SocialTransaction,
+  decision: Decision,
+): Promise<Result<SocialServiceResult, SocialError>> {
+  try {
+    await tx.apply(decision.delta);
+    await tx.commit();
+    return { ok: true, value: { decision, effectReports: [] } };
+  } catch (error) {
+    await rollback(tx);
+    return { ok: false, error: storeFailure(error) };
+  }
+}
+
 export interface AuthorizedLoad {
   readonly tx: SocialTransaction;
   readonly snapshot: SocialSnapshot;

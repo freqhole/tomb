@@ -1,6 +1,7 @@
 use super::super::messages::BrowseCapability;
 use super::*;
 use crate::acl::Role;
+use crate::version::Semver;
 
 fn caller(node_id: &str) -> Caller {
     Caller::new(node_id, Role::Viewer)
@@ -338,6 +339,49 @@ async fn hello_negotiates_features_and_offline_clears_them() {
         )
         .await;
     assert!(service.agreed_features("node-a").await.is_none());
+}
+
+#[tokio::test]
+async fn hello_records_the_peer_agent_and_replies_with_the_local_one() {
+    let (service, _events) = FriendzService::new("local-node", "me");
+    let local = AgentInfo::new("freqhole:local", Semver::parse("2.0.0").unwrap()).unwrap();
+    service
+        .set_local_capabilities(
+            Capabilities::new(BrowseCapability::Knock).with_agent(local.clone()),
+        )
+        .await;
+    let peer = AgentInfo::new("skein", Semver::parse("1.2.3").unwrap()).unwrap();
+    let hello = |capabilities| {
+        FriendzMessage::Core(CoreMessage::Hello {
+            v: 1,
+            node_id: "node-a".into(),
+            username: None,
+            avatar_blob_id: None,
+            capabilities,
+        })
+    };
+    let reply = service
+        .dispatch(
+            &caller("node-a"),
+            hello(Capabilities::new(BrowseCapability::Public).with_agent(peer.clone())),
+        )
+        .await;
+    let FriendzResponse::Message(FriendzMessage::Core(CoreMessage::HelloOk {
+        capabilities, ..
+    })) = reply
+    else {
+        panic!("expected hello-ok");
+    };
+    assert_eq!(capabilities.agent, Some(local));
+    assert_eq!(service.peer_agent("node-a").await, Some(peer));
+
+    service
+        .dispatch(
+            &caller("node-a"),
+            hello(Capabilities::new(BrowseCapability::Public)),
+        )
+        .await;
+    assert_eq!(service.peer_agent("node-a").await, None);
 }
 
 #[tokio::test]

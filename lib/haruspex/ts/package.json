@@ -65,6 +65,10 @@
             "types": "./dist/record/index.d.ts",
             "import": "./dist/record/index.js"
         },
+        "./version": {
+            "types": "./dist/version/index.d.ts",
+            "import": "./dist/version/index.js"
+        },
         "./state": {
             "types": "./dist/state/index.d.ts",
             "import": "./dist/state/index.js"

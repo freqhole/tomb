@@ -102,12 +102,12 @@ impl SocialTransaction for MemoryTransaction {
                 reason: "scope local_peer does not match the peer store owner".to_owned(),
             });
         }
-        Ok(snapshot_from(
+        snapshot_from(
             scope.local_peer.clone(),
             &self.records,
             &self.rate_windows,
             scope,
-        ))
+        )
     }
 
     async fn load_opaque(
@@ -344,6 +344,35 @@ mod tests {
         let owner = peer("l");
         let store = MemorySocialStore::new(owner.clone()).unwrap();
         crate::testing::conformance::social::run(&store, owner).await;
+    }
+
+    #[async_trait::async_trait]
+    impl crate::testing::conformance::social_versions::StoredRows for MemorySocialStore {
+        async fn seed(&self, edge: &crate::friend::FriendEdge) {
+            self.lock().unwrap().records.insert(
+                ("friend_edge".to_owned(), edge.record_id.clone()),
+                SocialRecord::FriendEdge(edge.clone()),
+            );
+        }
+
+        async fn stored(&self, id: &str) -> Option<(u64, Option<i64>, u32)> {
+            match self
+                .lock()
+                .unwrap()
+                .records
+                .get(&("friend_edge".to_owned(), id.to_owned()))
+            {
+                Some(SocialRecord::FriendEdge(edge)) => Some((edge.rev, edge.deleted_at, edge.v)),
+                _ => None,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn conforms_to_the_shared_record_version_suite() {
+        let owner = peer("l");
+        let store = MemorySocialStore::new(owner.clone()).unwrap();
+        crate::testing::conformance::social_versions::run(&store, &store, owner).await;
     }
 
     #[tokio::test]

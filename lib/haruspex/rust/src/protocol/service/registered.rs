@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use crate::acl::caller::Caller;
+use crate::version::AgentInfo;
 
 use super::{handle_unsupported, FriendzEvent, FriendzResponse, FriendzService};
 use crate::protocol::codec::{self, CodecError};
@@ -162,6 +163,7 @@ where
     W: tokio::io::AsyncWrite + Unpin,
 {
     let mut agreed: Option<Agreed> = None;
+    let mut agent: Option<AgentInfo> = None;
     loop {
         let bytes = match codec::read_raw_payload(reader).await {
             Ok(bytes) => bytes,
@@ -188,16 +190,21 @@ where
                 ..
             }) => {
                 agreed = None;
+                agent = (*v == 1 && node_id == &caller.node_id)
+                    .then(|| capabilities.agent.clone())
+                    .flatten();
                 (*v == 1 && node_id == &caller.node_id).then(|| capabilities.features.clone())
             }
             RegisteredMessage::Core(CoreMessage::HelloOk { .. }) => {
                 agreed = None;
+                agent = None;
                 None
             }
             RegisteredMessage::Unsupported(message)
                 if message.message_type == "hello" || message.message_type == "hello-ok" =>
             {
                 agreed = None;
+                agent = None;
                 None
             }
             _ => None,
@@ -217,6 +224,7 @@ where
                 let _ = service.events.send(FriendzEvent::GossipDigestStream {
                     from_node_id: caller.node_id.clone(),
                     agreed: agreed.clone(),
+                    agent: agent.clone(),
                     payload_bytes: bytes.len(),
                     sidecar,
                 });

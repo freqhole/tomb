@@ -41,6 +41,8 @@ export {
   buildWorld,
   countingTransport,
   castDirectory,
+  expectDeclaredNotices,
+  previousPeers,
 } from "./browser.js";
 export {
   createFakeWebauthnTransport,

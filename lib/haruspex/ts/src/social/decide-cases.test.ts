@@ -33,9 +33,9 @@ interface Fixture {
   local_peer: PeerKey;
   remote_peer: PeerKey;
   outcome_cases: {
-    name: string; request_id: string; expected_claim_id: string; outcome: string; outbound_pending: boolean;
+    name: string; request_id: string; expected_claim_id: string | null; outcome: string; outbound_pending: boolean;
     outbound_expires_at: number | null; event_deadline: number | null; blocked: boolean;
-    now: number; expected_claim: string; expected_outbound_status: string | null;
+    now: number; expected_claim: string | null; expected_outbound_status: string | null;
     expected_edge: unknown;
   }[];
   send_cases: {
@@ -166,8 +166,12 @@ describe("shared outcome cases", () => {
       ids(`event-${testCase.request_id}`, "friend_request_outcome", remote, testCase.request_id),
     );
     if (!result.ok) throw new Error("decision failed");
-    expect(result.value.delta.claim?.decision).toBe(testCase.expected_claim);
-    expectClaimId(result.value.delta.claim, testCase.expected_claim_id);
+    expect(result.value.delta.claim?.decision ?? null).toBe(testCase.expected_claim);
+    if (testCase.expected_claim_id === null) {
+      expect(result.value.delta.claim).toBeNull();
+    } else {
+      expectClaimId(result.value.delta.claim, testCase.expected_claim_id);
+    }
     expect(result.value.effects).toEqual([]);
     const updated = result.value.delta.operations.find((operation) =>
       operation.op === "upsert" && operation.record.kind === "outbound_request"

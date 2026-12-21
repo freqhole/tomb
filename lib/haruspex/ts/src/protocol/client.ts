@@ -12,6 +12,7 @@ import {
 } from "./codec.js";
 import { decodeMessageWithGossip, encodeRawGossipDigest } from "./gossip.js";
 import { negotiate, type Agreed } from "./features.js";
+import type { AgentInfo } from "../version/agent.js";
 import { CoreMessageSchema, type CoreMessage, type KindEntry } from "./messages.js";
 import { validateAdditionalKinds } from "./registry.js";
 import { observeIncomingHandshake, type StreamNegotiation } from "./stream-context.js";
@@ -85,6 +86,8 @@ export interface GossipStreamContext {
   peerNodeId: string;
   /** absent without a completed handshake on this stream; otherwise a snapshot. */
   agreed: Agreed | undefined;
+  /** the valid agent in the peer's latest handshake on this stream; self-reported, never authority. */
+  agent: AgentInfo | undefined;
   payloadBytes: number;
   digest: Record<string, unknown>;
 }
@@ -285,6 +288,7 @@ export function createFriendzClient<M extends { type: string } = never>(
           const message = outcome.message;
           observeIncomingHandshake(negotiation(stream), peerId, matchesStream(peerId, stream), message);
           const streamAgreed = negotiation(stream).agreed;
+          const streamAgent = negotiation(stream).agent;
           if (outcome.droppedEntries && outcome.droppedEntries > 0) {
             recordCount(droppedByPair, peerId, "gossip-digest", outcome.droppedEntries);
             options.onDroppedEntries?.({
@@ -316,6 +320,7 @@ export function createFriendzClient<M extends { type: string } = never>(
             options.onGossipStreamContext({
               peerNodeId: peerId,
               agreed: streamAgreed,
+              agent: streamAgent,
               payloadBytes: data.byteLength,
               digest: JSON.parse(JSON.stringify(rawDigest)) as Record<string, unknown>,
             });
@@ -389,7 +394,10 @@ export function createFriendzClient<M extends { type: string } = never>(
       epoch = ++state.epoch;
       state.agreed = undefined;
       state.localOffer = undefined;
-      if (body?.type !== "hello-ok") state.remoteOffer = undefined;
+      if (body?.type !== "hello-ok") {
+        state.remoteOffer = undefined;
+        state.agent = undefined;
+      }
     }
     await stream.write_message(bytes);
     if (!isHello || negotiations.get(stream) !== state || state.epoch !== epoch ||

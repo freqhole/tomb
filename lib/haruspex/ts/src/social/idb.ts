@@ -1,4 +1,5 @@
 import {
+  assertSupportedRecord,
   SocialStoreError,
   socialSnapshotSchema,
   opaqueSocialRecordSchema,
@@ -237,14 +238,16 @@ function transactionComplete(tx: IDBTransaction): Promise<void> {
   });
 }
 
-function checkedUpsert<T extends { readonly rev: number }>(
+function checkedUpsert<T extends { readonly rev: number; readonly v: number }>(
   rows: readonly T[],
   record: T,
   id: (value: T) => string,
 ): T[] {
   const recordId = id(record);
+  assertSupportedRecord({ id: recordId, v: record.v });
   const existing = rows.find((row) => id(row) === recordId);
   if (existing !== undefined) {
+    assertSupportedRecord({ id: recordId, v: existing.v });
     if (JSON.stringify(existing) === JSON.stringify(record)) return [...rows];
     if (record.rev <= existing.rev) {
       throw new SocialStoreError("conflict", `record revision did not advance: ${recordId}`);
@@ -255,7 +258,7 @@ function checkedUpsert<T extends { readonly rev: number }>(
     : rows.map((row) => id(row) === recordId ? record : row);
 }
 
-function tombstone<T extends { readonly id: string; readonly rev: number }>(
+function tombstone<T extends { readonly id: string; readonly rev: number; readonly v: number }>(
   rows: readonly T[],
   operation: Extract<SocialDelta["operations"][number], { readonly op: "tombstone" }>,
 ): T[] {
@@ -263,6 +266,7 @@ function tombstone<T extends { readonly id: string; readonly rev: number }>(
   if (record === undefined || record.rev !== operation.expected_rev) {
     throw new SocialStoreError("conflict", `record revision changed: ${operation.id}`, operation.id);
   }
+  assertSupportedRecord(record);
   if (record.rev === Number.MAX_SAFE_INTEGER) {
     throw new SocialStoreError("corrupt_record", `record revision would overflow: ${operation.id}`, operation.id);
   }

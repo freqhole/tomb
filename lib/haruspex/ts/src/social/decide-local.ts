@@ -20,6 +20,7 @@ import type {
 } from "./contracts.js";
 import {
   claimedDecision,
+  claimlessDecision,
   claimReference,
   invalidRecord,
   nextRevision,
@@ -141,13 +142,6 @@ function edgeId(ids: DecisionIds, peer: PeerKey): string | undefined {
   return ids?.values?.[recordIdLookupKey(ids.eventKey, "friend_edge", peer)];
 }
 
-function localDecision(operations: Decision["delta"]["operations"]): Decision {
-  return {
-    delta: { operations, claim: null, rateWindows: [], policyTrace: [] },
-    effects: [],
-  };
-}
-
 /** blocking sets the edge to blocked, creating one if needed; later traffic from the peer is dropped. */
 export function decideBlockPeer(
   snapshot: SocialSnapshot,
@@ -167,7 +161,7 @@ export function decideBlockPeer(
   if (!edge.ok) return edge;
   const requests = settleRequests(snapshot, event.peer, now);
   if (!requests.ok) return requests;
-  return { ok: true, value: localDecision([...edge.value, ...requests.value]) };
+  return { ok: true, value: claimlessDecision([...edge.value, ...requests.value]) };
 }
 
 /**
@@ -211,10 +205,10 @@ export function decideUnblockPeer(
   event: UnblockPeerEvent,
   now: UnixMillis,
 ): Result<Decision, SocialError> {
-  if (liveEdge(snapshot, event.peer)?.status !== "blocked") return { ok: true, value: localDecision([]) };
+  if (liveEdge(snapshot, event.peer)?.status !== "blocked") return { ok: true, value: claimlessDecision() };
   const operations = removeEdge(snapshot, event.peer, now);
   if (!operations.ok) return operations;
-  return { ok: true, value: localDecision(operations.value) };
+  return { ok: true, value: claimlessDecision(operations.value) };
 }
 
 /** removing a friend tombstones the edge; it does not touch requests. */
@@ -225,5 +219,5 @@ export function decideRemoveFriend(
 ): Result<Decision, SocialError> {
   const operations = removeEdge(snapshot, event.peer, now);
   if (!operations.ok) return operations;
-  return { ok: true, value: localDecision(operations.value) };
+  return { ok: true, value: claimlessDecision(operations.value) };
 }

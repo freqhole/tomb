@@ -7,9 +7,24 @@ use super::{
     OpaqueSocialRecord, PeerKey, RateWindow, RecordId, SocialRecord, SocialRecordKind, SocialScope,
     SocialSnapshot, SocialStoreError, UnixMillis,
 };
-use crate::record::RecordLimits;
+use crate::record::{is_supported_record_version, RecordLimits, SUPPORTED_RECORD_V};
 
 pub(crate) type RecordMap = BTreeMap<(String, String), SocialRecord>;
+
+/// a build must not read or rewrite a typed record whose `v` is above what it supports; records
+/// of unknown kinds are opaque and are kept exactly as they are.
+pub(crate) fn ensure_supported(record: &SocialRecord) -> Result<(), SocialStoreError> {
+    if matches!(record, SocialRecord::Unknown { .. })
+        || is_supported_record_version(record.version())
+    {
+        return Ok(());
+    }
+    Err(SocialStoreError::UnsupportedVersion {
+        record_id: record.id().to_owned(),
+        found: record.version(),
+        supported: SUPPORTED_RECORD_V,
+    })
+}
 
 fn opaque_kind(kind: &str) -> Result<String, SocialStoreError> {
     if kind.is_empty() || !matches!(SocialRecordKind::parse(kind), SocialRecordKind::Unknown(_)) {
@@ -139,7 +154,7 @@ pub(crate) fn snapshot_from(
     records: &RecordMap,
     rate_windows: &BTreeMap<String, RateWindow>,
     scope: &SocialScope,
-) -> SocialSnapshot {
+) -> Result<SocialSnapshot, SocialStoreError> {
     let mut snapshot = SocialSnapshot {
         local_peer,
         policy: SocialPolicy::default(),
@@ -166,6 +181,7 @@ pub(crate) fn snapshot_from(
         {
             continue;
         }
+        ensure_supported(record)?;
         match record {
             SocialRecord::FriendEdge(value) => snapshot.edges.push(value.clone()),
             SocialRecord::PendingRequest(value) => snapshot.pending_requests.push(value.clone()),
@@ -208,10 +224,24 @@ pub(crate) fn snapshot_from(
     snapshot
         .app_grants
         .sort_by(|left, right| left.envelope.id.cmp(&right.envelope.id));
-    snapshot
+    Ok(snapshot)
 }
 
+/// the write path: refuses a record above the supported version, and refuses to replace a stored
+/// record that is above it.
 pub(crate) fn upsert(
+    records: &mut RecordMap,
+    record: SocialRecord,
+) -> Result<bool, SocialStoreError> {
+    ensure_supported(&record)?;
+    let key = (record.kind().as_str().to_owned(), record.id().to_owned());
+    if let Some(existing) = records.get(&key) {
+        ensure_supported(existing)?;
+    }
+    insert_validated(records, record)
+}
+
+fn insert_validated(
     records: &mut RecordMap,
     record: SocialRecord,
 ) -> Result<bool, SocialStoreError> {
@@ -245,7 +275,7 @@ pub(crate) fn upsert_loaded(
     record: SocialRecord,
 ) -> Result<bool, SocialStoreError> {
     let SocialRecord::Unknown { .. } = &record else {
-        return upsert(records, record);
+        return insert_validated(records, record);
     };
     let opaque = OpaqueSocialRecord::from_social_record(&record).ok_or_else(|| {
         SocialStoreError::CorruptRecord {
@@ -298,6 +328,7 @@ pub(crate) fn apply_tombstone(
             record_id: id.as_str().to_owned(),
         });
     }
+    ensure_supported(record)?;
     record
         .set_tombstone(expected_rev, deleted_at)
         .map_err(|reason| SocialStoreError::CorruptRecord {

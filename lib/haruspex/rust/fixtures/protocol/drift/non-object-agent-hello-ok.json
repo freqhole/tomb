@@ -1,0 +1,23 @@
+{
+  "description": "an agent that is not an object decodes as absent on hello-ok",
+  "input": {
+    "type": "hello-ok",
+    "v": 1,
+    "nodeId": "node-hub",
+    "capabilities": {
+      "browse": "public",
+      "agent": "skein 1.2.3"
+    }
+  },
+  "expect": {
+    "kind": "core",
+    "message": {
+      "type": "hello-ok",
+      "v": 1,
+      "nodeId": "node-hub",
+      "capabilities": {
+        "browse": "public"
+      }
+    }
+  }
+}

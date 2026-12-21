@@ -20,6 +20,7 @@ PRESENTATION_SPEC
 PresentationV1
 RecordBodySpec
 RecordLimits
+SUPPORTED_RECORD_V
 WithExtraOptions
 bumpRev
 canonicalJson
@@ -27,5 +28,6 @@ createEnvelopeIdbStore
 createExtRegistry
 createExtraCounter
 ext
+isSupportedRecordVersion
 presentationFromExt
 withExtra

@@ -135,13 +135,13 @@ describe("createFriendzClient", () => {
     await nodeA.sendMessage("node-b", {
       kind: "core",
       message: { type: "hello", v: 1, nodeId: "node-a",
-        capabilities: { browse: "knock", features: { relay: 2 } } },
+        capabilities: { browse: "knock", features: { relay: 2 }, agent: { name: "skein", version: "1.2.3+local" } } },
     });
     await flush();
     await nodeB.sendMessage("node-a", {
       kind: "core",
       message: { type: "hello-ok", v: 1, nodeId: "node-b",
-        capabilities: { browse: "knock", features: { relay: 1 } } },
+        capabilities: { browse: "knock", features: { relay: 1 }, agent: { name: "freqhole:b", version: "2.0.0" } } },
     });
     await flush();
     await nodeA.sendRawGossipDigest("node-b", digest);
@@ -150,14 +150,17 @@ describe("createFriendzClient", () => {
     const context = observedB.mock.calls[1]![0];
     expect(context.peerNodeId).toBe("node-a");
     expect(context.agreed.supports("relay")).toBe(1);
+    expect(context.agent).toEqual({ name: "skein", version: { major: 1, minor: 2, patch: 3, prerelease: [] } });
     expect(context.payloadBytes).toBe(encodeRawGossipDigest(digest).byteLength);
     expect(context.digest).toEqual(digest);
     expect(observedA.mock.calls[0]![0].agreed.supports("relay")).toBe(1);
+    expect(observedA.mock.calls[0]![0].agent.name).toBe("freqhole:b");
 
     const otherStream = createInboundStream("node-a", [encodeRawGossipDigest(digest)], []);
     nodeB.handleIncomingStream(otherStream);
     await flush();
     expect(observedB.mock.calls[2]![0].agreed).toBeUndefined();
+    expect(observedB.mock.calls[2]![0].agent).toBeUndefined();
   });
 
   it("invalidates stream negotiation when a hello claims another node", async () => {

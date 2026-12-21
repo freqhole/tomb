@@ -49,7 +49,7 @@ function decisionIds(eventKey: string, eventKind: string, peer: PeerKey, request
 interface RequestTransitionCase {
   name: string;
   request_id: string;
-  expected_claim_id: string;
+  expected_claim_id: string | null;
   source: string;
   request_mode: "everyone" | "nobody";
   relayed_requests: "same_as_direct" | "drop";
@@ -60,7 +60,7 @@ interface RequestTransitionCase {
   sent_at: number | null;
   expires_at: number | null;
   ttl_days: number;
-  expected_claim: string;
+  expected_claim: string | null;
   expected_status: string | null;
   expected_expires_at: number | null;
   expected_edge?: ExpectedEdge | null;
@@ -112,7 +112,7 @@ describe("C0 decision contracts", () => {
       ok: true,
       value: {
         delta: {
-          claim: { decision: "drop_blocked" },
+          claim: null,
           operations: [],
         },
         effects: [],
@@ -221,9 +221,11 @@ describe("C0 decision contracts", () => {
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.value.delta.claim?.decision).toBe(testCase.expected_claim);
-    expect(result.value.delta.claim?.id).toBe(testCase.expected_claim_id);
-    expect(`claim/${result.value.delta.claim?.target}`).toBe(testCase.expected_claim_id);
+    expect(result.value.delta.claim?.decision ?? null).toBe(testCase.expected_claim);
+    expect(result.value.delta.claim?.id ?? null).toBe(testCase.expected_claim_id);
+    if (testCase.expected_claim_id !== null) {
+      expect(`claim/${result.value.delta.claim?.target}`).toBe(testCase.expected_claim_id);
+    }
     const pending = result.value.delta.operations.find((operation) =>
       operation.op === "upsert" && operation.record.kind === "pending_request"
     );

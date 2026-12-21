@@ -36,7 +36,7 @@ struct Fixture {
 struct IncomingCase {
     name: String,
     request_id: String,
-    expected_claim_id: String,
+    expected_claim_id: Option<String>,
     source: String,
     outbound_pending: bool,
     blocked: bool,
@@ -54,14 +54,14 @@ struct IncomingCase {
 struct OutcomeCase {
     name: String,
     request_id: String,
-    expected_claim_id: String,
+    expected_claim_id: Option<String>,
     outcome: String,
     outbound_pending: bool,
     outbound_expires_at: Option<i64>,
     event_deadline: Option<i64>,
     blocked: bool,
     now: i64,
-    expected_claim: String,
+    expected_claim: Option<String>,
     expected_outbound_status: Option<String>,
     expected_edge: Value,
 }
@@ -188,7 +188,7 @@ fn outbound(id: &str, to: &PeerKey, expires_at: Option<i64>) -> Enveloped<Outbou
     .unwrap()
 }
 
-fn claim_ids(
+pub(super) fn claim_ids(
     event_key: &str,
     kind: &str,
     peer: &PeerKey,
@@ -198,7 +198,11 @@ fn claim_ids(
 }
 
 /// the claim a decision took must carry the id and target the shared fixture names.
-fn assert_claim_id(decision: &crate::social::Decision, expected_id: &str, name: &str) {
+fn assert_claim_id(decision: &crate::social::Decision, expected_id: Option<&str>, name: &str) {
+    let Some(expected_id) = expected_id else {
+        assert!(decision.delta.claim.is_none(), "{name}: expected no claim");
+        return;
+    };
     let claim = decision.delta.claim.as_ref().unwrap();
     assert_eq!(claim.id.as_str(), expected_id, "{name}");
     assert_eq!(
@@ -283,7 +287,7 @@ fn incoming_edge_and_effect_expectations_match_shared_fixture() {
                 &ids,
             )
             .unwrap();
-        assert_claim_id(&decision, &case.expected_claim_id, &case.name);
+        assert_claim_id(&decision, case.expected_claim_id.as_deref(), &case.name);
         if let Some(expected) = &case.expected_edge {
             assert_eq!(
                 &edge_operation(&decision.delta.operations),
@@ -347,12 +351,16 @@ fn outcome_cases_match_shared_fixture() {
             )
             .unwrap();
         assert_eq!(
-            decision.delta.claim.as_ref().unwrap().decision,
+            decision
+                .delta
+                .claim
+                .as_ref()
+                .map(|claim| claim.decision.clone()),
             case.expected_claim,
             "{}",
             case.name
         );
-        assert_claim_id(&decision, &case.expected_claim_id, &case.name);
+        assert_claim_id(&decision, case.expected_claim_id.as_deref(), &case.name);
         assert!(decision.effects.is_empty(), "{}", case.name);
         let updated = decision
             .delta
@@ -413,7 +421,7 @@ fn send_cases_match_shared_fixture() {
                 &claim_ids(&event_key, "send_friend_request", &to, &case.request_id),
             )
             .unwrap();
-        assert_claim_id(&decision, &case.expected_claim_id, &case.name);
+        assert_claim_id(&decision, Some(&case.expected_claim_id), &case.name);
         assert_eq!(
             decision.delta.claim.as_ref().unwrap().decision,
             case.expected_claim,

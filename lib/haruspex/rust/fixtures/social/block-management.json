@@ -93,6 +93,29 @@
       "expected_requests": []
     }
   ],
+  "resend_cases": [
+    {
+      "name": "a request dropped for a block leaves no claim, so the same request id is taken after an unblock",
+      "request_id": "resent-after-unblock",
+      "steps": [
+        { "do": "block", "now": 1000 },
+        { "do": "incoming", "now": 1100, "expected_claim": null, "expected_operations": 0 },
+        { "do": "unblock", "now": 2000 },
+        { "do": "incoming", "now": 3000, "expected_claim": "pending", "expected_operations": 1 }
+      ]
+    },
+    {
+      "name": "every resend while blocked is dropped without a claim",
+      "request_id": "resent-while-blocked",
+      "steps": [
+        { "do": "block", "now": 1000 },
+        { "do": "incoming", "now": 1100, "expected_claim": null, "expected_operations": 0 },
+        { "do": "incoming", "now": 1200, "expected_claim": null, "expected_operations": 0 },
+        { "do": "unblock", "now": 2000 },
+        { "do": "incoming", "now": 3000, "expected_claim": "pending", "expected_operations": 1 }
+      ]
+    }
+  ],
   "blocked_list_cases": [
     {
       "name": "lists blocked peers newest first and skips friends and unblocked peers",

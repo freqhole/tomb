@@ -15,6 +15,38 @@ export { HxPeerServerSummary, type HxPeerServerSummaryProps } from "./connection
 export { FirstRun, type FirstRunAction, type FirstRunClasses, type FirstRunModel, type FirstRunProps, type FirstRunTranslate } from "./first-run/first-run.jsx";
 export { AddFriendSheet, type AddFriendSheetClasses, type AddFriendSheetProps } from "./friends/add-friend-sheet.jsx";
 export { FriendList, type FriendListClasses, type FriendListProps } from "./friends/friend-list.jsx";
+export {
+  FriendDetail,
+  type FriendDetailClasses,
+  type FriendDetailGroup,
+  type FriendDetailProps,
+  type FriendDetailRemoveStep,
+  type FriendDetailTranslate,
+} from "./friends/friend-detail.jsx";
+export { FriendGroupSection, type FriendGroupSectionClasses, type FriendGroupSectionProps } from "./friends/friend-group-section.jsx";
+export { FriendRow, type FriendRowClasses, type FriendRowProps, type FriendRowTranslate } from "./friends/friend-row.jsx";
+export {
+  PanelPopover,
+  type PanelPopoverClasses,
+  type PanelPopoverProps,
+  type PanelPopoverTabOption,
+  type PanelTab,
+} from "./panel-shell/panel-popover.jsx";
+export {
+  PanelToolbar,
+  type PanelToolbarClasses,
+  type PanelToolbarItem,
+  type PanelToolbarProps,
+  type PanelToolbarTranslate,
+} from "./panel-shell/panel-toolbar.jsx";
+export {
+  AccentSwatchRow,
+  type AccentSwatchOption,
+  type AccentSwatchRowClasses,
+  type AccentSwatchRowProps,
+  type AccentSwatchRowTranslate,
+  type AccentSwatchTone,
+} from "./profile/accent-swatch-row.jsx";
 export { HxInboxPanel, type HxInboxPanelProps } from "./inbox/inbox-panel.jsx";
 export { InboxAppCard, type InboxAppCardAction, type InboxAppCardProps } from "./inbox/app-card.jsx";
 export { PersonRow, type PersonRowClasses, type PersonRowProps } from "./people/person-row.jsx";
@@ -33,6 +65,42 @@ export { ProfileView, type ProfileViewClasses, type ProfileViewDetails, type Pro
 export { RequestCard, type RequestCardClasses, type RequestCardProps } from "./requests/request-card.jsx";
 export { RequestList, type RequestListClasses, type RequestListProps } from "./requests/request-list.jsx";
 export { EmptyState, type EmptyStateClasses, type EmptyStateProps } from "./shared/empty-state.jsx";
+export { SegmentedChoice, type SegmentedChoiceClasses, type SegmentedChoiceOption, type SegmentedChoiceProps } from "./settings/segmented-choice.jsx";
+export { ToggleRow, type ToggleRowClasses, type ToggleRowProps } from "./settings/toggle-row.jsx";
+export { ConnectionRow, type ConnectionRowClasses, type ConnectionRowProps, type ConnectionRowTranslate, type ConnectionStatus } from "./settings/connection-row.jsx";
+export { BackupRow, type BackupRowClasses, type BackupRowProps, type BackupRowTranslate, type BackupStatus } from "./settings/backup-row.jsx";
+export {
+  DangerZone,
+  DestroyConfirmSheet,
+  type DangerZoneClasses,
+  type DangerZoneProps,
+  type DangerZoneTranslate,
+  type DestroyConfirmSheetClasses,
+  type DestroyConfirmSheetProps,
+  type DestroyConfirmSheetTranslate,
+} from "./settings/danger-zone.jsx";
+export {
+  SettingsScreen,
+  type IncomingRequestsPolicy,
+  type ProfileVisibility,
+  type SettingsScreenClasses,
+  type SettingsScreenKey,
+  type SettingsScreenProps,
+  type SettingsScreenTranslate,
+  type SettingsToggleView,
+} from "./settings/settings-screen.jsx";
+export { RequestBoxHeader, type RequestBoxHeaderClasses, type RequestBoxHeaderProps, type RequestBoxHeaderTranslate, type RequestBoxName } from "./requests/request-box-header.jsx";
+export {
+  RequestItem,
+  type RequestItemAction,
+  type RequestItemClasses,
+  type RequestItemProps,
+  type RequestItemStatus,
+  type RequestItemTranslate,
+  type RequestItemView,
+} from "./requests/request-item.jsx";
+export { OutboxGroup, type OutboxGroupClasses, type OutboxGroupProps } from "./requests/outbox-group.jsx";
+export { RequestBox, type RequestBoxClasses, type RequestBoxOutboxGroupView, type RequestBoxProps, type RequestBoxTranslate } from "./requests/request-box.jsx";
 export type { AddFriendState, AddFriendTab, AddFriendViewModel, PersonView } from "../../panel/view-models/add-friend.js";
 export type { FriendAction, FriendListViewModel, FriendPresence, FriendView } from "../../panel/view-models/friend-list.js";
 export type {

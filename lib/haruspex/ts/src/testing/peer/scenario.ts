@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 import { cast, castKey } from "../cast.js";
+import { declaredPeersSchema, versionPolicySchema, type DeclaredScenario } from "./declared.js";
 import type { Scenario, ScenarioEnv, ScenarioReport, ScenarioStep, ScenarioStepResult } from "./types.js";
 
 const durationUnits = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
@@ -38,10 +39,12 @@ const scenarioStepSchema = z.union([
 const scenarioSchema = z.strictObject({
   name: z.string(),
   cast: z.array(castNameSchema),
+  peers: declaredPeersSchema(castNameSchema).optional(),
+  policy: versionPolicySchema.optional(),
   steps: z.array(scenarioStepSchema),
 });
 
-export function parseScenario(input: unknown): Scenario {
+export function parseScenario(input: unknown): DeclaredScenario {
   return scenarioSchema.parse(input);
 }
 

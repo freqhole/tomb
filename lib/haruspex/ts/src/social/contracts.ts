@@ -8,6 +8,7 @@ import {
   measureJson,
   type RecordLimits,
 } from "../record/extra.js";
+import { isSupportedRecordVersion, SUPPORTED_RECORD_V } from "../record/support.js";
 import {
   FriendRequestOutcomeEventSchema,
   IncomingFriendRequestSchema,
@@ -481,6 +482,7 @@ export type SocialStoreErrorCode =
   | "claim_conflict"
   | "claim_mismatch"
   | "unavailable"
+  | "unsupported_version"
   | "corrupt_record";
 
 export class SocialStoreError extends Error {
@@ -493,6 +495,19 @@ export class SocialStoreError extends Error {
     super(detail);
     this.name = "SocialStoreError";
   }
+}
+
+/**
+ * a build must not read or rewrite a typed record whose `v` is above what it supports: the
+ * record reads as unsupported and a write that would replace or soft-delete it is refused.
+ */
+export function assertSupportedRecord(record: { readonly id: string; readonly v: number }): void {
+  if (isSupportedRecordVersion(record.v)) return;
+  throw new SocialStoreError(
+    "unsupported_version",
+    `record ${record.id} has version ${record.v}; this build supports up to ${SUPPORTED_RECORD_V}`,
+    RecordIdSchema.parse(record.id),
+  );
 }
 
 export interface SocialTransaction {
@@ -629,7 +644,7 @@ export function snapshotForScope(
         ),
       };
 
-  return schema.parse({
+  const scoped = {
     localPeer: snapshot.localPeer,
     policy: snapshot.policy,
     edges: includes("friend_edge")
@@ -659,7 +674,18 @@ export function snapshotForScope(
       : [],
     appGrants: includes("app_grant") ? snapshot.appGrants : [],
     groupMemberships: memberships,
-  });
+  };
+  for (const record of [
+    scoped.policy,
+    ...scoped.edges,
+    ...scoped.pendingRequests,
+    ...scoped.outboundRequests,
+    ...scoped.relayedRequests,
+    ...scoped.relayedOutcomes,
+    ...scoped.relayItems,
+    ...(scoped.appGrants ?? []),
+  ]) assertSupportedRecord(record);
+  return schema.parse(scoped);
 }
 
 export type SocialDecisionEvent =

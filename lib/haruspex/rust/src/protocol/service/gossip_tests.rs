@@ -86,7 +86,8 @@ async fn gossip_context_is_scoped_to_the_stream_and_its_handshake() {
     service.set_local_capabilities(capabilities).await;
 
     let hello = json!({"type":"hello","v":1,"nodeId":"verified-peer",
-        "capabilities":{"browse":"knock","features":{"relay":2,"bad":1}}});
+        "capabilities":{"browse":"knock","features":{"relay":2,"bad":1},
+            "agent":{"name":"skein","version":"1.2.3+local"}}});
     let digest = json!({"type":"gossip-digest","v":1,"future":{"kept":true}});
     drive_context_stream(service.clone(), &[hello.clone(), digest.clone()]).await;
     assert_eq!(
@@ -104,10 +105,12 @@ async fn gossip_context_is_scoped_to_the_stream_and_its_handshake() {
     drive_context_stream(service, &[hello, forged, digest.clone()]).await;
 
     let mut contexts = Vec::new();
+    let mut agents = Vec::new();
     while let Ok(event) = events.try_recv() {
         if let FriendzEvent::GossipDigestStream {
             from_node_id,
             agreed,
+            agent,
             payload_bytes,
             sidecar,
         } = event
@@ -116,9 +119,17 @@ async fn gossip_context_is_scoped_to_the_stream_and_its_handshake() {
             assert_eq!(payload_bytes, serde_json::to_vec(&digest).unwrap().len());
             assert_eq!(sidecar.as_value(), &digest);
             contexts.push(agreed);
+            agents.push(agent);
         }
     }
     assert_eq!(contexts.len(), 4);
+    let first = agents[0].as_ref().unwrap();
+    assert_eq!(
+        (first.name(), first.version().to_string()),
+        ("skein", "1.2.3".to_string())
+    );
+    assert_eq!(agents[1], None);
+    assert_eq!(agents[2], None);
     assert_eq!(contexts[0].as_ref().unwrap().supports("relay"), Some(1));
     assert_eq!(contexts[0].as_ref().unwrap().supports("bad"), None);
     assert_eq!(contexts[1], None);

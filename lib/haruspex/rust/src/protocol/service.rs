@@ -47,6 +47,7 @@ use super::messages::{
     Capabilities, CoreMessage, FriendzMessage, UnsupportedMessage, UnsupportedReason,
     HEARTBEAT_TIMEOUT_MS,
 };
+use crate::version::AgentInfo;
 
 mod registered;
 pub use registered::{
@@ -122,6 +123,8 @@ pub enum FriendzEvent {
     GossipDigestStream {
         from_node_id: String,
         agreed: Option<Agreed>,
+        /// the valid agent in the peer's hello on this stream, if any.
+        agent: Option<AgentInfo>,
         payload_bytes: usize,
         sidecar: super::codec::GossipDigestSidecar,
     },
@@ -168,6 +171,7 @@ pub struct FriendzService {
     unsupported_total: AtomicUsize,
     unsupported_seen: Mutex<HashSet<(String, String)>>,
     peer_features: Mutex<HashMap<String, Agreed>>,
+    peer_agents: Mutex<HashMap<String, AgentInfo>>,
     gossip_sidecar_enabled: AtomicBool,
     gossip_stream_context_enabled: AtomicBool,
     events: mpsc::UnboundedSender<FriendzEvent>,
@@ -200,6 +204,7 @@ impl FriendzService {
             unsupported_total: AtomicUsize::new(0),
             unsupported_seen: Mutex::new(HashSet::new()),
             peer_features: Mutex::new(HashMap::new()),
+            peer_agents: Mutex::new(HashMap::new()),
             gossip_sidecar_enabled: AtomicBool::new(false),
             gossip_stream_context_enabled: AtomicBool::new(false),
             events,
@@ -230,6 +235,12 @@ impl FriendzService {
 
     pub async fn agreed_features(&self, node_id: &str) -> Option<Agreed> {
         self.peer_features.lock().await.get(node_id).cloned()
+    }
+
+    /// the agent the peer reported in its last `hello` or `hello-ok`, if it sent a valid one.
+    /// self-reported: for user experience and policy, never for authorization.
+    pub async fn peer_agent(&self, node_id: &str) -> Option<AgentInfo> {
+        self.peer_agents.lock().await.get(node_id).cloned()
     }
 
     pub async fn set_local_username(&self, username: impl Into<String>) {
@@ -288,6 +299,7 @@ impl FriendzService {
         for id in &timed_out {
             state.last_seen.remove(id);
             self.peer_features.lock().await.remove(id);
+            self.peer_agents.lock().await.remove(id);
             let _ = self.events.send(FriendzEvent::PeerOffline {
                 node_id: id.clone(),
             });
@@ -344,6 +356,11 @@ pub async fn dispatch(
                 .lock()
                 .await
                 .insert(caller.node_id.clone(), agreed);
+            let mut agents = service.peer_agents.lock().await;
+            match &capabilities.agent {
+                Some(agent) => agents.insert(caller.node_id.clone(), agent.clone()),
+                None => agents.remove(&caller.node_id),
+            };
         }
         _ => {}
     }
@@ -458,6 +475,7 @@ async fn handle_heartbeat(service: &FriendzService, caller: &Caller) -> FriendzR
 async fn handle_offline_announcement(service: &FriendzService, caller: &Caller) -> FriendzResponse {
     let mut state = service.presence.lock().await;
     service.peer_features.lock().await.remove(&caller.node_id);
+    service.peer_agents.lock().await.remove(&caller.node_id);
     if state.last_seen.remove(&caller.node_id).is_some() {
         drop(state);
         let _ = service.events.send(FriendzEvent::PeerOffline {

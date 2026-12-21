@@ -51,11 +51,49 @@ use crate::friend::FriendStore;
 use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
 use crate::identity::foundation::IrohTransport;
 use crate::identity::IdentityStore;
-use crate::identity::{legacy_friend_record_id, IrohNodeId};
+use crate::identity::{
+    peer_key_friend_record_id, peer_key_from_legacy_iroh_node_id, IrohNodeId,
+    LegacyIrohMigrationFact,
+};
 use crate::identity::{DeviceNode, Identity};
 use crate::profile::accent_color_serde;
 use crate::profile::PeerDirectory;
 use crate::profile::PeerProfile;
+
+/// the edge an admin command writes for an iroh node id. a new edge takes the current peer-key
+/// record id and resolved key the node id spells; an existing edge keeps its own id and key.
+fn admin_edge(
+    node_id: &str,
+    status: FriendStatus,
+    existing: Option<&FriendEdge>,
+    now: i64,
+) -> Result<FriendEdge, String> {
+    let iroh_node_id = IrohNodeId {
+        transport: IrohTransport::Iroh,
+        node_id: node_id.to_string(),
+    };
+    let peer_key = peer_key_from_legacy_iroh_node_id(
+        &iroh_node_id,
+        &LegacyIrohMigrationFact::LegacyEd25519V1Verified,
+    )
+    .map_err(|_| "node_id is not a valid iroh node id".to_string())?;
+    let record_id = peer_key_friend_record_id(&peer_key)
+        .map_err(|error| format!("invalid peer key: {error}"))?;
+    let mut edge = FriendEdge::new(
+        record_id,
+        Some(peer_key),
+        Some(iroh_node_id),
+        status,
+        existing
+            .map(|edge| edge.direction)
+            .unwrap_or(FriendDirection::Inbound),
+        now,
+    )
+    .carry_from(existing);
+    edge.alias = existing.and_then(|edge| edge.alias.clone());
+    edge.group_name = existing.and_then(|edge| edge.group_name.clone());
+    Ok(edge)
+}
 
 // ---------------------------------------------------------------------------
 // types
@@ -228,25 +266,10 @@ impl<'a> HubAdmin<'a> {
             };
         }
 
-        let iroh_node_id = IrohNodeId {
-            transport: IrohTransport::Iroh,
-            node_id: node_id.to_string(),
+        let edge = match admin_edge(node_id, FriendStatus::Allowed, existing.as_ref(), now) {
+            Ok(edge) => edge,
+            Err(message) => return HubAdminResponse::Error { message },
         };
-        let record_id = legacy_friend_record_id(&iroh_node_id);
-        let mut edge = FriendEdge::new(
-            record_id,
-            existing.as_ref().and_then(|edge| edge.peer_key.clone()),
-            Some(iroh_node_id),
-            FriendStatus::Allowed,
-            existing
-                .as_ref()
-                .map(|e| e.direction)
-                .unwrap_or(FriendDirection::Inbound),
-            now,
-        )
-        .carry_from(existing.as_ref());
-        edge.alias = existing.as_ref().and_then(|e| e.alias.clone());
-        edge.group_name = existing.as_ref().and_then(|e| e.group_name.clone());
         match self.friends.upsert_edge(edge).await {
             Ok(e) => match e.iroh_node_id {
                 Some(iroh_node_id) => HubAdminResponse::FriendAllowed {
@@ -323,25 +346,10 @@ impl<'a> HubAdmin<'a> {
         }
 
         let existing = self.friends.get_edge(node_id).await.ok().flatten();
-        let iroh_node_id = IrohNodeId {
-            transport: IrohTransport::Iroh,
-            node_id: node_id.to_string(),
+        let edge = match admin_edge(node_id, FriendStatus::Blocked, existing.as_ref(), now) {
+            Ok(edge) => edge,
+            Err(message) => return HubAdminResponse::Error { message },
         };
-        let record_id = legacy_friend_record_id(&iroh_node_id);
-        let mut edge = FriendEdge::new(
-            record_id,
-            existing.as_ref().and_then(|edge| edge.peer_key.clone()),
-            Some(iroh_node_id),
-            FriendStatus::Blocked,
-            existing
-                .as_ref()
-                .map(|e| e.direction)
-                .unwrap_or(FriendDirection::Inbound),
-            now,
-        )
-        .carry_from(existing.as_ref());
-        edge.alias = existing.as_ref().and_then(|e| e.alias.clone());
-        edge.group_name = existing.as_ref().and_then(|e| e.group_name.clone());
         match self.friends.upsert_edge(edge).await {
             Ok(_) => HubAdminResponse::FriendBlocked {
                 node_id: node_id.to_string(),
@@ -564,6 +572,7 @@ mod tests {
     use crate::friend::sqlite::SqliteFriendStore;
     use crate::group::sqlite::SqliteGroupStore;
     use crate::identity::sqlite::SqliteIdentityStore;
+    use crate::identity::PeerKey;
     use crate::profile::sqlite::SqlitePeerDirectory;
     use crate::sqlite::test_pool;
     use sqlx::SqlitePool;
@@ -706,6 +715,10 @@ mod tests {
         assert_eq!(response, HubAdminResponse::NotAdmin);
     }
 
+    fn peer_a() -> String {
+        "ab".repeat(32)
+    }
+
     #[tokio::test]
     async fn friend_allow_creates_an_allowed_edge() {
         let h = harness().await;
@@ -713,19 +726,57 @@ mod tests {
         let response = handler
             .handle(
                 &admin_caller(),
-                HubAdminRequest::FriendAllow {
-                    node_id: "peer-a".to_string(),
-                },
+                HubAdminRequest::FriendAllow { node_id: peer_a() },
                 100,
             )
             .await;
         assert_eq!(
             response,
             HubAdminResponse::FriendAllowed {
-                node_id: "peer-a".to_string(),
+                node_id: peer_a(),
                 status: FriendStatus::Allowed,
             }
         );
+    }
+
+    #[tokio::test]
+    async fn new_admin_edges_use_the_peer_key_record_id() {
+        let h = harness().await;
+        let handler = admin(&h);
+        let key = PeerKey::parse(&format!("ed25519-v1:{}", peer_a())).unwrap();
+        let expected_id = crate::identity::peer_key_friend_record_id(&key).unwrap();
+        for request in [
+            HubAdminRequest::FriendAllow { node_id: peer_a() },
+            HubAdminRequest::FriendBlock { node_id: peer_a() },
+        ] {
+            let _ = h.friends.remove_edge(&expected_id).await;
+            handler.handle(&admin_caller(), request, 100).await;
+            let edge = h.friends.get_edge(&peer_a()).await.unwrap().unwrap();
+            assert_eq!(edge.record_id, expected_id);
+            assert_eq!(edge.peer_key, Some(key.clone()));
+            assert_eq!(
+                edge.peer_key_status,
+                crate::identity::PeerKeyStatus::Resolved
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn admin_edges_reject_a_node_id_that_is_not_a_key() {
+        let h = harness().await;
+        let handler = admin(&h);
+        for request in [
+            HubAdminRequest::FriendAllow {
+                node_id: "peer-a".to_string(),
+            },
+            HubAdminRequest::FriendBlock {
+                node_id: "peer-a".to_string(),
+            },
+        ] {
+            let response = handler.handle(&admin_caller(), request, 100).await;
+            assert!(matches!(response, HubAdminResponse::Error { .. }));
+        }
+        assert!(h.friends.get_edge("peer-a").await.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -773,15 +824,13 @@ mod tests {
         handler
             .handle(
                 &admin_caller(),
-                HubAdminRequest::FriendAllow {
-                    node_id: "peer-a".to_string(),
-                },
+                HubAdminRequest::FriendAllow { node_id: peer_a() },
                 100,
             )
             .await;
         h.peers
             .upsert_profile(PeerProfile {
-                node_id: "peer-a".to_string(),
+                node_id: peer_a(),
                 display_name: Some("alice".to_string()),
                 alias: None,
                 bio: Some("hi".to_string()),
@@ -798,9 +847,7 @@ mod tests {
         handler
             .handle(
                 &admin_caller(),
-                HubAdminRequest::PromoteAdmin {
-                    node_id: "peer-a".to_string(),
-                },
+                HubAdminRequest::PromoteAdmin { node_id: peer_a() },
                 100,
             )
             .await;
@@ -812,7 +859,7 @@ mod tests {
             panic!("expected FriendList");
         };
         assert_eq!(friends.len(), 1);
-        assert_eq!(friends[0].node_id, "peer-a");
+        assert_eq!(friends[0].node_id, peer_a());
         assert_eq!(friends[0].display_name.as_deref(), Some("alice"));
         assert!(friends[0].is_admin);
     }
@@ -824,9 +871,7 @@ mod tests {
         handler
             .handle(
                 &admin_caller(),
-                HubAdminRequest::FriendAllow {
-                    node_id: "peer-a".to_string(),
-                },
+                HubAdminRequest::FriendAllow { node_id: peer_a() },
                 100,
             )
             .await;
@@ -846,7 +891,7 @@ mod tests {
         h.identities
             .add_device(DeviceNode {
                 identity_id: identity.id,
-                node_id: "peer-a".to_string(),
+                node_id: peer_a(),
                 instance_name: None,
                 created_at: 100,
                 last_seen_at: 100,
@@ -862,20 +907,16 @@ mod tests {
         let response = handler
             .handle(
                 &admin_caller(),
-                HubAdminRequest::FriendRemove {
-                    node_id: "peer-a".to_string(),
-                },
+                HubAdminRequest::FriendRemove { node_id: peer_a() },
                 100,
             )
             .await;
 
         assert_eq!(
             response,
-            HubAdminResponse::FriendRemoved {
-                node_id: "peer-a".to_string()
-            }
+            HubAdminResponse::FriendRemoved { node_id: peer_a() }
         );
-        assert!(h.friends.get_edge("peer-a").await.unwrap().is_none());
+        assert!(h.friends.get_edge(&peer_a()).await.unwrap().is_none());
         assert!(token.is_cancelled());
     }
 
@@ -886,19 +927,15 @@ mod tests {
         let response = handler
             .handle(
                 &admin_caller(),
-                HubAdminRequest::FriendBlock {
-                    node_id: "peer-a".to_string(),
-                },
+                HubAdminRequest::FriendBlock { node_id: peer_a() },
                 100,
             )
             .await;
         assert_eq!(
             response,
-            HubAdminResponse::FriendBlocked {
-                node_id: "peer-a".to_string()
-            }
+            HubAdminResponse::FriendBlocked { node_id: peer_a() }
         );
-        let edge = h.friends.get_edge("peer-a").await.unwrap().unwrap();
+        let edge = h.friends.get_edge(&peer_a()).await.unwrap().unwrap();
         assert_eq!(edge.status, FriendStatus::Blocked);
     }
 

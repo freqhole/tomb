@@ -50,6 +50,7 @@ import {
   rollback,
   settleExisting,
   settleNew,
+  settleClaimless,
   storeFailure,
   type EffectExecutor,
 } from "./service-support.js";
@@ -451,7 +452,11 @@ export class SocialService {
         transaction = undefined;
         return decision;
       }
-      if (decision.value.delta.claim?.id !== claimResult.value.id ||
+      if (decision.value.delta.claim === null) {
+        transaction = undefined;
+        return await settleClaimless(tx, decision.value);
+      }
+      if (decision.value.delta.claim.id !== claimResult.value.id ||
           decision.value.delta.claim.target !== claimResult.value.target) {
         throw new SocialStoreError("claim_mismatch", "decision claim does not match relay event identity");
       }

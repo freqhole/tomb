@@ -175,7 +175,7 @@ fn request_operations(operations: &[DeltaOperation]) -> Vec<Value> {
 }
 
 /// applies a delta the way a store would, for the replay check.
-fn apply(stored: &mut SocialSnapshot, operations: &[DeltaOperation]) {
+pub(super) fn apply(stored: &mut SocialSnapshot, operations: &[DeltaOperation]) {
     for operation in operations {
         match operation {
             DeltaOperation::Tombstone { id, deleted_at, .. } => {
@@ -211,7 +211,7 @@ fn apply(stored: &mut SocialSnapshot, operations: &[DeltaOperation]) {
     }
 }
 
-fn decide(
+pub(super) fn decide(
     command: &str,
     stored: &SocialSnapshot,
     remote: &PeerKey,

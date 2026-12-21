@@ -46,6 +46,57 @@ async fn conforms_to_the_shared_social_store_suite() {
     crate::testing::conformance::social::run(&store, owner).await;
 }
 
+struct Rows {
+    pool: SqlitePool,
+    owner: String,
+}
+
+#[async_trait::async_trait]
+impl crate::testing::conformance::social_versions::StoredRows for Rows {
+    async fn seed(&self, edge: &crate::friend::FriendEdge) {
+        sqlx::query(
+            r#"INSERT INTO social_records
+               (owner_peer_key, record_kind, record_id, rev, updated_at, deleted_at, v, record_json)
+               VALUES (?1, 'friend_edge', ?2, ?3, ?4, ?5, ?6, ?7)"#,
+        )
+        .bind(&self.owner)
+        .bind(&edge.record_id)
+        .bind(i64::try_from(edge.rev).unwrap())
+        .bind(edge.updated_at)
+        .bind(edge.deleted_at)
+        .bind(i64::from(edge.v))
+        .bind(serde_json::to_string(&SocialRecord::FriendEdge(edge.clone())).unwrap())
+        .execute(&self.pool)
+        .await
+        .unwrap();
+    }
+
+    async fn stored(&self, id: &str) -> Option<(u64, Option<i64>, u32)> {
+        sqlx::query_as::<_, (i64, Option<i64>, i64)>(
+            "SELECT rev, deleted_at, v FROM social_records \
+             WHERE owner_peer_key = ?1 AND record_kind = 'friend_edge' AND record_id = ?2",
+        )
+        .bind(&self.owner)
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .unwrap()
+        .map(|(rev, deleted_at, v)| (rev as u64, deleted_at, v as u32))
+    }
+}
+
+#[tokio::test]
+async fn conforms_to_the_shared_record_version_suite() {
+    let pool = crate::testing::open_in_memory().await;
+    let owner = peer('a');
+    let store = SqliteSocialStore::new(pool.clone(), owner.clone()).unwrap();
+    let rows = Rows {
+        pool,
+        owner: owner.canonical_text().unwrap(),
+    };
+    crate::testing::conformance::social_versions::run(&store, &rows, owner).await;
+}
+
 #[tokio::test]
 async fn account_owner_is_stable_across_rotation_and_isolated_from_peer_partitions() {
     let pool = crate::testing::open_in_memory().await;

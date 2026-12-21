@@ -3,6 +3,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
 
 use crate::protocol::features::{deserialize_features, Features};
+use crate::version::{deserialize_agent, AgentInfo};
 
 pub(crate) const HEARTBEAT: KindEntry =
     KindEntry::new("heartbeat", false, 1, decode_core, encode_core);
@@ -24,6 +25,14 @@ pub struct Capabilities {
         deserialize_with = "deserialize_features"
     )]
     pub features: Features,
+    /// who is on the other end, for user experience and policy; self-reported, so never for
+    /// authorization. a malformed agent reads as absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_agent"
+    )]
+    pub agent: Option<AgentInfo>,
 }
 
 impl Capabilities {
@@ -31,11 +40,17 @@ impl Capabilities {
         Self {
             browse,
             features: Features::new(),
+            agent: None,
         }
     }
 
     pub fn with_feature(mut self, name: impl Into<String>, version: u32) -> Self {
         self.features.insert(name.into(), version);
+        self
+    }
+
+    pub fn with_agent(mut self, agent: AgentInfo) -> Self {
+        self.agent = Some(agent);
         self
     }
 }
