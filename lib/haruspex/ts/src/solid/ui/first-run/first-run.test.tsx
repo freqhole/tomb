@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { describe, expect, it, vi } from "vitest";
+import { FirstRun, type FirstRunModel } from "./first-run.jsx";
+
+describe("FirstRun", () => {
+  it("reports the chosen action without transitioning until the host updates the model", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const [model, setModel] = createSignal<FirstRunModel>({ step: "choice" });
+    const onAction = vi.fn();
+    const dispose = render(() => <FirstRun model={model()} translate={key => key} onAction={onAction} onNameChange={vi.fn()} />, host);
+    const restore = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "action.restore")!;
+    restore.click();
+    expect(onAction).toHaveBeenCalledExactlyOnceWith("restore");
+    expect(host.querySelector("h2")?.textContent).toBe("choice.title");
+
+    setModel({ step: "restoring" });
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("restoring.detail");
+    expect(host.querySelector("button")).toBeNull();
+
+    setModel({ step: "error", message: "backup unavailable" });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("backup unavailable");
+    host.querySelector("button")!.click();
+    expect(onAction).toHaveBeenLastCalledWith("retry");
+    dispose();
+    host.remove();
+  });
+
+  it("forwards controlled name updates and prevents submission of a blank name", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const [name, setName] = createSignal(" ");
+    const onAction = vi.fn();
+    const onNameChange = vi.fn(setName);
+    const dispose = render(() => (
+      <FirstRun model={{ step: "name", name: name() }} translate={key => key} onAction={onAction} onNameChange={onNameChange} />
+    ), host);
+    const input = host.querySelector("input")!;
+    const form = host.querySelector("form")!;
+    const submit = () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(host.querySelector<HTMLButtonElement>('[type="submit"]')?.disabled).toBe(true);
+    submit();
+    expect(onAction).not.toHaveBeenCalled();
+
+    input.value = "nancy";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(onNameChange).toHaveBeenCalledWith("nancy");
+    submit();
+    expect(onAction).toHaveBeenCalledExactlyOnceWith("confirm-name");
+    setName("host choice");
+    expect(input.value).toBe("host choice");
+    dispose();
+    host.remove();
+  });
+});

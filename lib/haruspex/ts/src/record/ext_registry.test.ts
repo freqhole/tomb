@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_RECORD_LIMITS } from "./extra.js";
 import { createExtRegistry } from "./ext_registry.js";
 import { presentationFromExt } from "./presentation.js";
-import { TEST_EXTENSION } from "./test-extension.fixture.js";
+import { TEST_EXTENSION } from "../testing/record/test-extension.fixture.js";
 
 describe("extension registry", () => {
   it("uses one presentation spec registration and preserves unknown or future namespaces", () => {

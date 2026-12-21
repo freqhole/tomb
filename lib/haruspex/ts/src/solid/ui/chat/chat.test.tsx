@@ -1,0 +1,89 @@
+// @vitest-environment jsdom
+
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { describe, expect, it, vi } from "vitest";
+import { ChatComposer, type ChatComposerState } from "./composer.jsx";
+import { ChatConversationHeader } from "./conversation-header.jsx";
+import { ChatMessageList, type ChatMessageDay } from "./message-list.jsx";
+
+describe("chat previews", () => {
+  it("shows supplied days in order and only describes delivery for own messages", () => {
+    const [groups, setGroups] = createSignal<readonly ChatMessageDay[]>([]);
+    const host = document.createElement("div");
+    const dispose = render(() => (
+      <>
+        <ChatConversationHeader name="sluggo" presence="nearby" />
+        <ChatMessageList groups={groups()} translate={key => `localized ${key}`} />
+      </>
+    ), host);
+    try {
+      expect(host.querySelector("header [data-presence]")?.textContent).toBe("nearby");
+      expect(host.querySelector("section")?.textContent).toContain("localized no-messages");
+      setGroups([
+        {
+          date: "2026-02-12", label: "first day", messages: [
+            { id: "1", direction: "theirs", sender: "sluggo", text: "hello", timeLabel: "10:00" },
+            { id: "2", direction: "own", text: "hi", timeLabel: "10:01", status: "delivered" },
+          ],
+        },
+        {
+          date: "2026-02-13", label: "second day", messages: [
+            { id: "3", direction: "own", text: "how are you?", timeLabel: "10:00", status: "failed" },
+            { id: "4", direction: "own", text: "can you hear me?", timeLabel: "10:01", status: "pending" },
+            { id: "5", direction: "own", text: "anyone there?", timeLabel: "10:02", status: "sent" },
+          ],
+        },
+      ]);
+      expect(Array.from(host.querySelectorAll("time"), time => [time.dateTime, time.textContent])).toEqual([
+        ["2026-02-12", "first day"], ["2026-02-13", "second day"],
+      ]);
+      expect(host.querySelector('[data-direction="theirs"]')?.textContent).toContain("sluggo");
+      expect(host.querySelector('[data-direction="theirs"] [data-status]')).toBeNull();
+      expect(Array.from(host.querySelectorAll('[data-direction="own"] [data-status]'), status => status.textContent)).toEqual([
+        "localized delivered", "localized failed", "localized pending", "localized sent",
+      ]);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("guards blank and sending submissions, and passes an offline draft to the host without clearing it", () => {
+    const [draft, setDraft] = createSignal(" \n");
+    const [state, setState] = createSignal<ChatComposerState>("ready");
+    const onDraftChange = vi.fn(setDraft);
+    const onSend = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => (
+      <ChatComposer draft={draft()} state={state()} translate={key => `localized ${key}`} onDraftChange={onDraftChange} onSend={onSend} />
+    ), host);
+    try {
+      const textarea = host.querySelector("textarea")!;
+      const button = host.querySelector("button")!;
+      const submit = () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      expect(button.disabled).toBe(true);
+      submit();
+      textarea.value = " hi ";
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(onDraftChange).toHaveBeenCalledWith(" hi ");
+      expect(button.disabled).toBe(false);
+      setState("sending");
+      expect(host.querySelector('[role="status"]')?.textContent).toBe("localized sending");
+      expect(textarea.readOnly).toBe(true);
+      expect(button.disabled).toBe(true);
+      submit();
+      expect(onSend).not.toHaveBeenCalled();
+      setState("offline");
+      expect(host.querySelector('[role="status"]')?.textContent).toBe("localized offline");
+      expect(button.textContent).toBe("localized queue");
+      expect(button.disabled).toBe(false);
+      submit();
+      expect(onSend).toHaveBeenCalledExactlyOnceWith(" hi ");
+      expect(textarea.value).toBe(" hi ");
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});

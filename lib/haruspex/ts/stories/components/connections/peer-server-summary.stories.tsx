@@ -28,8 +28,8 @@ export const WithVersion: Story = {
 };
 export const WithoutVersion: Story = {
   name: "without version",
-  args: { info: { ...info, version: "" } },
-  parameters: { docs: { description: { story: "the version is empty; the label still renders without a number." } }, haruspex: { flow: "F2", needs: [] } },
+  args: { info: { name: info.name, description: info.description } },
+  parameters: { docs: { description: { story: "the peer did not send a version, so no version label is shown." } }, haruspex: { flow: "F2", needs: [] } },
 };
 export const WithoutDescription: Story = {
   name: "without description",
@@ -40,6 +40,22 @@ export const PeerToPeer: Story = {
   name: "peer to peer",
   args: { p2p: true },
   parameters: { docs: { description: { story: "reached over p2p; the version line is prefixed with a p2p marker." } }, haruspex: { flow: "F2", needs: [] } },
+};
+export const WithImage: Story = {
+  name: "with image",
+  args: { classes: { image: "record-artwork" } },
+  render: (args) => (
+    <HxPeerServerSummary
+      {...args}
+      image={
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <circle cx="12" cy="12" r="11" />
+          <circle cx="12" cy="12" r="3" fill="none" stroke="var(--hx-surface)" />
+        </svg>
+      }
+    />
+  ),
+  parameters: { docs: { description: { story: "the caller adds artwork and a class to the styled image slot." } }, haruspex: { flow: "F2", needs: [] } },
 };
 export const LongName: Story = {
   name: "long name",

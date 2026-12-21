@@ -12,15 +12,22 @@ import {
 } from "./decision.js";
 import type {
   Decision,
+  DeltaOperation,
   EffectiveSocialPolicy,
   Result,
   SocialError,
   SocialSnapshot,
 } from "./contracts.js";
-import { claimedDecision, claimReference, invalidRecord, sendEffect } from "./decide-shared.js";
+import {
+  claimedDecision,
+  claimReference,
+  invalidRecord,
+  nextRevision,
+  sendEffect,
+} from "./decide-shared.js";
 import { liveEdge, removeEdge, upsertEdge } from "./edge.js";
 import { outboundRequestFromWire } from "./model.js";
-import { RequestIdSchema, type UnixMillis } from "./primitives.js";
+import { RecordIdSchema, RequestIdSchema, UnixMillisSchema, type UnixMillis } from "./primitives.js";
 import { friendRequestBody } from "./wire-messages.js";
 
 export interface SendFriendRequestEvent {
@@ -29,6 +36,10 @@ export interface SendFriendRequestEvent {
 }
 
 export interface BlockPeerEvent {
+  readonly peer: PeerKey;
+}
+
+export interface UnblockPeerEvent {
   readonly peer: PeerKey;
 }
 
@@ -145,7 +156,7 @@ export function decideBlockPeer(
   ids: DecisionIds,
 ): Result<Decision, SocialError> {
   if (event.peer === snapshot.localPeer) return invalidRecord("peer", "cannot block yourself");
-  const operations = upsertEdge(
+  const edge = upsertEdge(
     snapshot,
     event.peer,
     "blocked",
@@ -153,6 +164,55 @@ export function decideBlockPeer(
     now,
     edgeId(ids, event.peer),
   );
+  if (!edge.ok) return edge;
+  const requests = settleRequests(snapshot, event.peer, now);
+  if (!requests.ok) return requests;
+  return { ok: true, value: localDecision([...edge.value, ...requests.value]) };
+}
+
+/**
+ * a block resolves the peer's requests locally and sends nothing: a pending incoming request
+ * is declined (the peer gets no outcome) and a live outgoing request is cancelled by soft deletion.
+ */
+function settleRequests(
+  snapshot: SocialSnapshot,
+  peer: PeerKey,
+  now: UnixMillis,
+): Result<readonly DeltaOperation[], SocialError> {
+  const operations: DeltaOperation[] = [];
+  for (const request of snapshot.pendingRequests) {
+    if (request.from.key !== peer || request.deleted_at != null || request.status !== "pending") continue;
+    const rev = nextRevision(request.rev, "pending request revision");
+    if (!rev.ok) return rev;
+    operations.push({
+      op: "upsert",
+      record: {
+        kind: "pending_request",
+        record: { ...request, rev: rev.value, updated_at: now, status: "rejected" },
+      },
+    });
+  }
+  for (const request of snapshot.outboundRequests) {
+    if (request.to.key !== peer || request.deleted_at != null || request.status !== "pending") continue;
+    operations.push({
+      op: "tombstone",
+      record_kind: "outbound_request",
+      id: RecordIdSchema.parse(request.id),
+      expected_rev: request.rev,
+      deleted_at: UnixMillisSchema.parse(now),
+    });
+  }
+  return { ok: true, value: operations };
+}
+
+/** unblocking soft-deletes a blocked edge so the peer may ask again; any other state is left as it is. */
+export function decideUnblockPeer(
+  snapshot: SocialSnapshot,
+  event: UnblockPeerEvent,
+  now: UnixMillis,
+): Result<Decision, SocialError> {
+  if (liveEdge(snapshot, event.peer)?.status !== "blocked") return { ok: true, value: localDecision([]) };
+  const operations = removeEdge(snapshot, event.peer, now);
   if (!operations.ok) return operations;
   return { ok: true, value: localDecision(operations.value) };
 }

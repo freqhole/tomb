@@ -23,7 +23,8 @@ pub(super) struct ClaimRef {
     pub target: String,
 }
 
-/// looks up the host-supplied claim id; a host that gave none gets one derived from the event key.
+/// looks up the host-supplied stable claim id for one (event kind, peer, request) lock target;
+/// a host that gave none is refused, as in the ts engine.
 pub(super) fn claim_ref(
     ids: &DecisionIds,
     event_kind: &str,
@@ -35,11 +36,12 @@ pub(super) fn claim_ref(
     let target = lock_target_for(peer, request_id, event_kind)
         .map_err(|reason| invalid("claim.target", reason))?;
     let key = claim_id_lookup_key(&ids.event_key, event_kind, &target);
-    let id = ids
-        .values
-        .get(&key)
-        .cloned()
-        .unwrap_or_else(|| format!("{}:{target}", ids.event_key));
+    let id = ids.values.get(&key).cloned().ok_or_else(|| {
+        invalid(
+            "decision_ids.values",
+            format!("missing stable claim id: {key}"),
+        )
+    })?;
     Ok(ClaimRef {
         id: RecordId::new(id).map_err(|reason| invalid("claim.id", reason))?,
         target,

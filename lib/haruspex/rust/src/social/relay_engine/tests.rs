@@ -1,6 +1,7 @@
 use super::*;
 use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
 use crate::record::{Envelope, Enveloped};
+use crate::social::{decision_ids_for, lock_target_for};
 use crate::social::{
     AppGrantBody, MemorySocialStore, OutboundRequestBody, Scope, ScopedVerb, SocialDelta,
 };
@@ -22,13 +23,6 @@ fn peer(byte: &str) -> PeerKey {
 
 fn time(value: i64) -> UnixMillis {
     UnixMillis::new(value).unwrap()
-}
-
-fn ids(event: &str) -> DecisionIds {
-    DecisionIds {
-        event_key: event.into(),
-        values: Default::default(),
-    }
 }
 
 fn scope(local: &PeerKey, other: &PeerKey, holder: &PeerKey) -> SocialScope {
@@ -146,7 +140,14 @@ async fn offline_two_owner_relay_and_outcome_require_host_verified_origin() {
     };
     let engine = SocialRelayEngine::new(&recipient_store, Some(&verifier));
     let caller = Caller::new("calendar");
-    let request_ids = ids("delivery");
+    let request_ids = decision_ids_for(
+        "delivery",
+        "incoming_friend_request",
+        &requester,
+        request_id.as_str(),
+        None,
+    )
+    .unwrap();
     let delivery = RelayDelivery::new(recipient.clone(), b"request-proof");
     assert!(SocialRelayEngine::new(&recipient_store, None)
         .deliver(
@@ -251,10 +252,13 @@ async fn offline_two_owner_relay_and_outcome_require_host_verified_origin() {
         )
         .await
         .unwrap();
+    let claim = first.decision.delta.claim.as_ref().unwrap();
+    assert_eq!(claim.id.as_str(), format!("claim/{}", claim.target));
     assert_eq!(
-        first.decision.delta.claim.as_ref().unwrap().decision,
-        "pending"
+        claim.target,
+        lock_target_for(&requester, request_id.as_str(), "incoming_friend_request").unwrap()
     );
+    assert_eq!(claim.decision, "pending");
     assert_eq!(
         engine
             .deliver(
@@ -278,7 +282,14 @@ async fn offline_two_owner_relay_and_outcome_require_host_verified_origin() {
             &request_id,
             FriendOutcome::Accepted,
             time(30),
-            &ids("resolve"),
+            &decision_ids_for(
+                "resolve",
+                "resolve_request",
+                &requester,
+                request_id.as_str(),
+                None,
+            )
+            .unwrap(),
         )
         .await
         .unwrap();
@@ -317,7 +328,14 @@ async fn offline_two_owner_relay_and_outcome_require_host_verified_origin() {
     };
     let sender_engine = SocialRelayEngine::new(&requester_store, Some(&outcome_verifier));
     let outcome_delivery = RelayDelivery::new(requester.clone(), b"outcome-proof");
-    let outcome_ids = ids("outcome");
+    let outcome_ids = decision_ids_for(
+        "outcome",
+        "friend_request_outcome",
+        &recipient,
+        request_id.as_str(),
+        None,
+    )
+    .unwrap();
     assert!(SocialRelayEngine::new(&requester_store, None)
         .deliver(
             &caller,

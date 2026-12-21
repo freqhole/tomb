@@ -1,0 +1,116 @@
+import { createUniqueId, For, Show } from "solid-js";
+import { joinClasses } from "../join-classes.js";
+import { PersonRow, type PersonRowProps } from "../people/person-row.jsx";
+
+type IdentityPreview = { person: PersonRowProps["person"]; fingerprint?: string };
+
+export type FirstRunModel =
+  | { step: "welcome" | "choice" | "restoring" }
+  | { step: "name"; name: string; preview?: IdentityPreview }
+  | { step: "fresh" | "backup" | "done"; preview?: IdentityPreview }
+  | { step: "error"; message: string };
+
+export type FirstRunAction =
+  | "start" | "create" | "restore" | "back" | "confirm-name"
+  | "continue-to-backup" | "acknowledge-backup" | "retry" | "finish";
+
+export type FirstRunTranslate = (
+  key: `${FirstRunModel["step"]}.${"title" | "detail"}` | `action.${FirstRunAction}` | "label.name" | "label.fingerprint",
+) => string;
+
+export interface FirstRunClasses {
+  root?: string;
+  heading?: string;
+  detail?: string;
+  actions?: string;
+  action?: string;
+  name?: string;
+  preview?: string;
+  feedback?: string;
+}
+
+export interface FirstRunProps {
+  model: FirstRunModel;
+  translate: FirstRunTranslate;
+  onNameChange: (value: string) => void;
+  onAction: (action: FirstRunAction) => void;
+  class?: string;
+  classes?: FirstRunClasses;
+}
+
+const actions: Record<FirstRunModel["step"], readonly FirstRunAction[]> = {
+  welcome: ["start"],
+  choice: ["create", "restore", "back"],
+  name: [],
+  fresh: ["continue-to-backup"],
+  backup: ["acknowledge-backup"],
+  restoring: [],
+  error: ["retry", "back"],
+  done: ["finish"],
+};
+
+export function FirstRun(props: FirstRunProps) {
+  const headingId = createUniqueId();
+  const name = () => props.model.step === "name" && props.model;
+  const validName = () => {
+    const model = name();
+    return model && model.name.trim().length > 0;
+  };
+  const preview = () => "preview" in props.model ? props.model.preview : undefined;
+  const detail = () => props.translate(`${props.model.step}.detail`);
+  const actionClass = () => joinClasses("hx-first-run__action", props.classes?.action);
+  const actionGroup = () => joinClasses("hx-first-run__actions", props.classes?.actions);
+
+  return (
+    <section class={joinClasses("hx-first-run", props.classes?.root, props.class)} aria-labelledby={headingId}>
+      <h2 id={headingId} class={props.classes?.heading}>{props.translate(`${props.model.step}.title`)}</h2>
+      <Show
+        when={props.model.step === "restoring"}
+        fallback={<p class={joinClasses("hx-first-run__detail", props.classes?.detail)}>{detail()}</p>}
+      >
+        <p role="status" class={joinClasses("hx-first-run__detail", props.classes?.detail, props.classes?.feedback)}>{detail()}</p>
+      </Show>
+      <Show when={props.model.step === "error" && props.model}>
+        {model => <p role="alert" class={props.classes?.feedback}>{model().message}</p>}
+      </Show>
+      <Show when={preview()}>
+        {identity => (
+          <div class={joinClasses("hx-first-run__preview", props.classes?.preview)}>
+            <PersonRow person={identity().person} />
+            <Show when={identity().fingerprint}>
+              <p>{props.translate("label.fingerprint")}: <code>{identity().fingerprint}</code></p>
+            </Show>
+          </div>
+        )}
+      </Show>
+      <Show when={name()}>
+        {model => (
+          <form onSubmit={event => {
+            event.preventDefault();
+            if (validName()) props.onAction("confirm-name");
+          }}>
+            <label class={props.classes?.name}>
+              {props.translate("label.name")}
+              <input value={model().name} onInput={event => props.onNameChange(event.currentTarget.value)} />
+            </label>
+            <div class={actionGroup()}>
+              <button class={actionClass()} data-primary type="submit" disabled={!validName()}>{props.translate("action.confirm-name")}</button>
+              <button class={actionClass()} type="button" onClick={() => props.onAction("back")}>{props.translate("action.back")}</button>
+            </div>
+          </form>
+        )}
+      </Show>
+      <Show when={actions[props.model.step].length}>
+        <div class={actionGroup()}>
+          <For each={actions[props.model.step]}>
+            {(action, index) => (
+              <button class={actionClass()} data-primary={index() === 0 ? "" : undefined} type="button" onClick={() => props.onAction(action)}>
+                {props.translate(`action.${action}`)}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+    </section>
+  );
+}

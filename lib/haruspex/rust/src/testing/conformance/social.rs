@@ -310,4 +310,6 @@ pub(crate) async fn run(store: &dyn SocialStore, owner: PeerKey) {
             .is_empty());
         transaction.rollback().await;
     }
+
+    super::social_edges::run(store, owner).await;
 }

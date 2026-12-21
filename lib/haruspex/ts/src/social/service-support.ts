@@ -22,7 +22,7 @@ import { effectivePolicy, type PolicyBounds } from "./policy.js";
 import type { EffectiveSocialPolicy } from "./contracts.js";
 import type { RecordId, UnixMillis } from "./primitives.js";
 import { authorize } from "./rules.js";
-import type { Caller } from "./scope.js";
+import type { Caller, Verb } from "./scope.js";
 
 /**
  * performs send effects outside any transaction. one report per effect, in order; a send that
@@ -152,7 +152,7 @@ export interface AuthorizedLoad {
   readonly policy: EffectiveSocialPolicy;
 }
 
-/** opens a transaction, loads the scope and requires write access to the friends dataset for the caller. */
+/** opens a transaction, loads the scope and requires the verb on the friends dataset for the caller. */
 export async function loadAuthorized(
   store: SocialStore,
   caller: Caller,
@@ -160,6 +160,7 @@ export async function loadAuthorized(
   registry: ExtRegistry,
   scope: SocialScope,
   now: UnixMillis,
+  verb: Verb = "write",
 ): Promise<Result<AuthorizedLoad, SocialError>> {
   let tx: SocialTransaction | undefined;
   try {
@@ -187,11 +188,11 @@ export async function loadAuthorized(
       registry,
       caller,
       { kind: "dataset", name: "friends" },
-      "write",
+      verb,
       now,
     );
     if (decision !== "allow") {
-      throw new SocialStoreError("unavailable", "social write authorization denied");
+      throw new SocialStoreError("unavailable", `social ${verb} authorization denied`);
     }
     return { ok: true, value: { tx, snapshot, policy: effective.value } };
   } catch (error) {

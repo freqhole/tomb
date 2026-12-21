@@ -2,8 +2,10 @@
 // scenario adapter, so the same scenarios can drive it in tests, storybook and (later) rust.
 
 import type { PeerKey } from "../../identity/index.js";
+import type { BlockedPage, BlockedQuery } from "../../social/blocked.js";
 import type { CastName, ScenarioPeer } from "../../testing/peer/types.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
+import { scopeFor } from "./ids.js";
 import { handleStream } from "./inbound.js";
 import { runCommand } from "./outbound.js";
 import { createTimers } from "./timers.js";
@@ -16,6 +18,8 @@ export interface PeerCoreOptions extends CoreContextOptions {
 
 export interface PeerCore extends ScenarioPeer {
   readonly key: PeerKey;
+  /** one page of blocked peers, newest first; an empty page when nobody is blocked. */
+  blocked(query?: BlockedQuery): Promise<BlockedPage>;
   /** stops handling streams and cancels timers; the store is left as it is. */
   close(): Promise<void>;
   /** waits for work started by timers or streams that nobody else awaits. */
@@ -68,6 +72,16 @@ export function createPeerCore(options: PeerCoreOptions): PeerCore {
     async view() {
       const current = await quiet();
       return buildView(await current.read(), (key: PeerKey) => current.nameOf(key));
+    },
+    async blocked(query) {
+      const current = await quiet();
+      const page = await current.service.listBlocked(
+        scopeFor(current.key, current.peers()),
+        current.clock.now(),
+        query,
+      );
+      if (!page.ok) throw new Error(current.describe(page.error));
+      return page.value;
     },
     async restart() {
       await this.close();

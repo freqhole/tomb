@@ -1,4 +1,5 @@
-import { For, Show, type Component } from "solid-js";
+import { For, Show, type Component, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import type { PendingRemote, PendingRemoteStage } from "../flows/add-peer/types.js";
 import { defaultUiTranslator, type MessageKey, type UiTranslator } from "../i18n/index.js";
 
@@ -39,21 +40,62 @@ export interface PendingConnectionImageProps {
   imageClass?: string;
 }
 
-function PendingImage(props: PendingConnectionImageProps) {
+interface PendingConnectionIconProps {
+  pending: PendingRemote;
+}
+
+interface PendingConnectionRetryIconProps extends PendingConnectionIconProps {
+  class?: string;
+  style: JSX.CSSProperties;
+}
+
+function FallbackIcon() {
+  return (
+    <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M5 12h14M12 5l7 7-7 7" />
+    </svg>
+  );
+}
+
+function RetryIcon(props: PendingConnectionRetryIconProps) {
+  return (
+    <svg
+      width="16"
+      height="16"
+      class={props.class}
+      style={props.style}
+      fill="none"
+      stroke="currentColor"
+      viewBox="0 0 24 24"
+    >
+      <path
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        stroke-width="2"
+        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+      />
+    </svg>
+  );
+}
+
+function RemoveIcon() {
+  return (
+    <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+    </svg>
+  );
+}
+
+function PendingImage(props: PendingConnectionImageProps & {
+  fallbackIcon?: Component<PendingConnectionIconProps>;
+}) {
   return (
     <div class={props.class}>
       <Show
         when={props.pending.server_image_data}
         fallback={
           <div class={props.fallbackClass}>
-            <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                stroke-width="1.5"
-                d="M5 12h14M12 5l7 7-7 7"
-              />
-            </svg>
+            <Dynamic component={props.fallbackIcon ?? FallbackIcon} pending={props.pending} />
           </div>
         }
       >
@@ -79,12 +121,21 @@ export interface PendingConnectionsProps {
   translate?: UiTranslator;
   classes?: PendingConnectionsClasses;
   Image?: Component<PendingConnectionImageProps>;
+  icons?: {
+    /** placeholder in the default image slot when a connection has no image. */
+    fallback?: Component<PendingConnectionIconProps>;
+    /** forward class and style to preserve the testing animation. */
+    retry?: Component<PendingConnectionRetryIconProps>;
+    remove?: Component<PendingConnectionIconProps>;
+  };
 }
 
 /** presentation only; selection, retry and persistence policy belong to the caller. */
 export function PendingConnections(props: PendingConnectionsProps) {
   const t = props.translate ?? defaultUiTranslator;
-  const Image = props.Image ?? PendingImage;
+  const Image = props.Image ?? ((imageProps: PendingConnectionImageProps) => (
+    <PendingImage {...imageProps} fallbackIcon={props.icons?.fallback} />
+  ));
   return (
     <Show when={props.pending.length > 0 || props.emptyText}>
       <section class={props.classes?.section}>
@@ -134,22 +185,12 @@ export function PendingConnections(props: PendingConnectionsProps) {
                     )}
                     disabled={pending.stage === "testing"}
                   >
-                    <svg
-                      width="16"
-                      height="16"
-                      classList={{ "animate-spin": pending.stage === "testing" }}
+                    <Dynamic
+                      component={props.icons?.retry ?? RetryIcon}
+                      pending={pending}
+                      class={pending.stage === "testing" ? "animate-spin" : undefined}
                       style={{ "animation-direction": "reverse" }}
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-                      />
-                    </svg>
+                    />
                   </button>
                   <button
                     type="button"
@@ -157,20 +198,7 @@ export function PendingConnections(props: PendingConnectionsProps) {
                     onClick={() => props.onRemove(pending)}
                     title={t("peer-pending-remove")}
                   >
-                    <svg
-                      width="16"
-                      height="16"
-                      fill="none"
-                      stroke="currentColor"
-                      viewBox="0 0 24 24"
-                    >
-                      <path
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        stroke-width="2"
-                        d="M6 18L18 6M6 6l12 12"
-                      />
-                    </svg>
+                    <Dynamic component={props.icons?.remove ?? RemoveIcon} pending={pending} />
                   </button>
                 </div>
               </div>

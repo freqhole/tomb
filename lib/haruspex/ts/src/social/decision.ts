@@ -41,6 +41,14 @@ export function claimIdLookupKey(eventKey: string, eventKind: string, target: st
   return `claim:${eventKey}:${eventKind}:${target}`;
 }
 
+/**
+ * the stable claim id a host supplies for a lock target: a resend of the same request hits
+ * the same claim, so it is deduplicated.
+ */
+export function claimIdForTarget(target: string): string {
+  return `claim/${target}`;
+}
+
 /** the host-supplied id of the outbound request a send decision creates. */
 export function requestIdLookupKey(eventKey: string): string {
   return `request:${eventKey}`;

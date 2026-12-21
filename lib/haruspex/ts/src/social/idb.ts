@@ -345,7 +345,7 @@ function applyDelta(
       case "app_grant": draft = { ...draft, appGrants: tombstone(draft.appGrants ?? [], operation) }; break;
       case "relayed_request": draft = { ...draft, relayedRequests: tombstone(draft.relayedRequests, operation) }; break;
       case "relayed_outcome": draft = { ...draft, relayedOutcomes: tombstone(draft.relayedOutcomes, operation) }; break;
-      case "friend_edge": throw new SocialStoreError("corrupt_record", "friend edge tombstones are not owned by the social adapter");
+      case "friend_edge": draft = { ...draft, edges: tombstone(draft.edges, operation) }; break;
       case "social_policy": draft = { ...draft, policy: tombstone([draft.policy], operation)[0] }; break;
       default: throw new SocialStoreError("corrupt_record", `unsupported tombstone record kind: ${kind}`);
     }

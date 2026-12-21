@@ -121,6 +121,7 @@
         "lint:circular": "madge --circular --extensions ts,tsx src/ stories/ .storybook/ && npm run lint:layers",
         "lint:layers": "node scripts/check-layers.mjs",
         "lint:colors": "node scripts/check-ui-colors.mjs",
+        "check-ui-colors": "npm run lint:colors",
         "storybook": "storybook dev -p 6006",
         "build-storybook": "storybook build",
         "capabilities": "node scripts/capabilities.mjs",

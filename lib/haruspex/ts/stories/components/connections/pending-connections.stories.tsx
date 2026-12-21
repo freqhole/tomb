@@ -63,6 +63,18 @@ export const Testing: Story = {
   args: { pending: [testing] },
   parameters: { docs: { description: { story: "the connection is being tested; retry is disabled and its icon spins." } }, haruspex: { flow: "F2", needs: [] } },
 };
+export const CustomIcons: Story = {
+  name: "custom icons",
+  args: {
+    pending: [testing, failed],
+    icons: {
+      fallback: () => <span aria-hidden="true">?</span>,
+      retry: (props) => <span aria-hidden="true" class={props.class} style={props.style}>↻</span>,
+      remove: () => <span aria-hidden="true">×</span>,
+    } satisfies NonNullable<HxPendingConnectionsProps["icons"]>,
+  },
+  parameters: { docs: { description: { story: "the caller replaces the image placeholder and action icons, keeping the testing animation and disabled retry." } }, haruspex: { flow: "F2", needs: [] } },
+};
 export const Ready: Story = {
   name: "ready",
   args: { pending: [connected] },

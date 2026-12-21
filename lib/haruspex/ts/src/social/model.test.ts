@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { decodeFriendzMessageTolerant } from "../protocol/index.js";
 import { createExtRegistry, ExtRegistry } from "../record/ext_registry.js";
-import { TEST_EXTENSION } from "../record/test-extension.fixture.js";
+import { TEST_EXTENSION } from "../testing/record/test-extension.fixture.js";
 import {
   ProfileRules,
   normalizeProfileCardWithRules,

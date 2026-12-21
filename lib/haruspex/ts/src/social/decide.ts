@@ -31,8 +31,14 @@ export {
   decideBlockPeer,
   decideRemoveFriend,
   decideSendFriendRequest,
+  decideUnblockPeer,
 } from "./decide-local.js";
-export type { BlockPeerEvent, RemoveFriendEvent, SendFriendRequestEvent } from "./decide-local.js";
+export type {
+  BlockPeerEvent,
+  RemoveFriendEvent,
+  SendFriendRequestEvent,
+  UnblockPeerEvent,
+} from "./decide-local.js";
 
 function sourceAllowed(
   source: IncomingFriendRequest["source"],

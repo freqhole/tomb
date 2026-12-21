@@ -25,6 +25,7 @@ import type {
 } from "./contracts.js";
 import { ResolveRequestEventSchema, SocialSnapshotSchema } from "./contracts.js";
 import {
+  claimIdForTarget,
   claimIdLookupKey,
   FriendRequestOutcomeEventSchema,
   IncomingFriendRequestSchema,
@@ -40,7 +41,7 @@ function decisionIds(eventKey: string, eventKind: string, peer: PeerKey, request
   return {
     eventKey,
     values: {
-      [claimIdLookupKey(eventKey, eventKind, target)]: `claim-${eventKey}`,
+      [claimIdLookupKey(eventKey, eventKind, target)]: claimIdForTarget(target),
     },
   } as DecisionIds;
 }
@@ -48,6 +49,7 @@ function decisionIds(eventKey: string, eventKind: string, peer: PeerKey, request
 interface RequestTransitionCase {
   name: string;
   request_id: string;
+  expected_claim_id: string;
   source: string;
   request_mode: "everyone" | "nobody";
   relayed_requests: "same_as_direct" | "drop";
@@ -220,6 +222,8 @@ describe("C0 decision contracts", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.delta.claim?.decision).toBe(testCase.expected_claim);
+    expect(result.value.delta.claim?.id).toBe(testCase.expected_claim_id);
+    expect(`claim/${result.value.delta.claim?.target}`).toBe(testCase.expected_claim_id);
     const pending = result.value.delta.operations.find((operation) =>
       operation.op === "upsert" && operation.record.kind === "pending_request"
     );
@@ -322,7 +326,7 @@ describe("C0 decision contracts", () => {
             record: {
               kind: "friend_edge",
               record: {
-                id: "claim-outcome-event/friend_edge",
+                id: `${claimIdForTarget(lockTargetFor(transitions.remote_peer as PeerKey, requestId, "friend_request_outcome"))}/friend_edge`,
                 peer_key: transitions.remote_peer,
                 status: "accepted",
                 direction: "outbound",

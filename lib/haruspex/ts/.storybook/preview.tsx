@@ -16,6 +16,11 @@ export default definePreview({
   decorators: [
     (Story, context) => (
       <div data-theme={context.globals.theme} style={{ background: "var(--hx-background)", color: "var(--hx-text)", "min-height": "100vh", padding: "var(--hx-space-6)" }}>
+        {context.parameters.haruspex?.previewOnly && context.parameters.haruspex.needs?.length > 0 && (
+          <aside aria-label="capability gaps" style={{ border: "1px solid var(--hx-border)", background: "var(--hx-surface)", color: "var(--hx-text)", padding: "var(--hx-space-3)", "margin-bottom": "var(--hx-space-4)" }}>
+            fixture preview only; no live actions. needs: {context.parameters.haruspex.needs.join(", ")}
+          </aside>
+        )}
         <Story />
       </div>
     ),

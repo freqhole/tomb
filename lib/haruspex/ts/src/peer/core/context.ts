@@ -126,6 +126,9 @@ export class CoreContext {
     return this.options.directory?.nameOf(key) ?? key;
   }
 
+  /** every peer the store has a record about. */
+  peers(): readonly PeerKey[] { return [...this.known]; }
+
   /** every peer the store has a record about, plus any named here. */
   async read(extra: readonly PeerKey[] = []): Promise<SocialSnapshot> {
     const tx = await this.store.begin();

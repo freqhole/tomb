@@ -7,6 +7,9 @@
 //! contract before removing `pub mod social;` and this module.
 
 mod accept;
+#[cfg(test)]
+mod block_tests;
+mod blocked;
 mod contact;
 mod contract;
 mod deadline;
@@ -23,8 +26,12 @@ mod profile;
 mod rate;
 mod relay_engine;
 mod rules;
+mod runtime;
+#[cfg(test)]
+mod runtime_tests;
 mod scope;
 mod service;
+mod settle;
 mod sqlite;
 #[cfg(test)]
 mod transition_tests;
@@ -34,6 +41,10 @@ mod wire_bodies;
 pub use accept::{
     default_accept_rules, evaluate_accept_rules, AcceptAccess, AcceptAction, AcceptCondition,
     AcceptDecision, AcceptError, AcceptFacts, AcceptRule, RelayKind, MAX_ACCEPT_RULES,
+};
+pub use blocked::{
+    list_blocked, BlockedCursor, BlockedPage, BlockedPeer, BlockedQuery, DEFAULT_BLOCKED_LIMIT,
+    MAX_BLOCKED_LIMIT,
 };
 pub use contact::Contact;
 pub use contract::{
@@ -46,9 +57,10 @@ pub use deadline::{
     calculate_friend_outcome_deadline, calculate_friend_request_deadline, DeadlineError,
 };
 pub use decision::{
-    claim_id_lookup_key, lock_target_for, record_id_lookup_key, request_id_lookup_key,
-    DecisionClaim, DecisionIds, FriendRequestOutcomeEvent, IncomingFriendRequest, Introduction,
-    RateWindow, RequestSource, SocialRecordKind,
+    claim_id_for_target, claim_id_lookup_key, decision_ids_for, lock_target_for,
+    record_id_lookup_key, request_id_lookup_key, DecisionClaim, DecisionIds,
+    FriendRequestOutcomeEvent, IncomingFriendRequest, Introduction, RateWindow, RequestSource,
+    SocialRecordKind,
 };
 pub use local::SendFriendRequestEvent;
 pub use memory::MemorySocialStore;
@@ -83,10 +95,12 @@ pub use relay_engine::{
     RelayDelivery, RelayEvent, RelayOriginBinding, RelayOriginVerifier, SocialRelayEngine,
 };
 pub use rules::{authorize, AuthorizationDecision, AuthorizationPolicy, UnlistedAppPolicy};
+pub use runtime::{SendFriendRequestOutcome, SendRefusal, SentFriendRequest, SocialRuntime};
 pub use scope::{
     grants_from_records, grants_from_records_with_policy, AppGrantBody, Caller, Scope, ScopedVerb,
     Verb,
 };
 pub use service::{SocialService, SocialServiceImpl};
+pub use settle::EffectExecutor;
 pub use sqlite::{load_policy_in_transaction, SqliteSocialStore};
 pub use wire_bodies::{friend_outcome_body, friend_request_body, SenderProfile};

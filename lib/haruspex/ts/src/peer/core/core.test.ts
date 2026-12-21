@@ -24,11 +24,31 @@ async function sendFrame(world: ReturnType<typeof buildWorld>, from: CastName, t
 }
 
 describe("peer core", () => {
+  it("blocking declines a pending request without telling the requester, and lists the block", async () => {
+    const dials: string[] = [];
+    const world = buildWorld(names, (transport, name) =>
+      name === "sluggo" ? countingTransport(transport, dials) : transport);
+    await world.cores.nancy.run("addFriend", { to: "sluggo" });
+    await world.network.settle();
+    dials.length = 0;
+    expect(await world.cores.sluggo.run("block", { peer: "nancy" })).toEqual({ ok: true });
+    await world.network.settle();
+    expect(dials).toEqual([]);
+    expect((await world.cores.sluggo.view()).requests.incoming).toMatchObject([{ status: "rejected" }]);
+    expect((await world.cores.nancy.view()).requests.outgoing).toMatchObject([{ status: "pending" }]);
+    expect((await world.cores.sluggo.blocked()).items).toMatchObject([{ peer: cast.nancy.key }]);
+
+    expect(await world.cores.sluggo.run("unblock", { peer: "nancy" })).toEqual({ ok: true });
+    expect((await world.cores.sluggo.blocked()).items).toEqual([]);
+    expect(await world.cores.sluggo.run("unblock", { peer: "nancy" })).toEqual({ ok: true });
+    expect(await world.cores.sluggo.run("unblock", { peer: "phil" })).toEqual({ ok: true });
+  });
+
   it("a blocked peer's request leaves no row and gets no reply", async () => {
     const dials: string[] = [];
     const world = buildWorld(names, (transport, name) =>
       name === "sluggo" ? countingTransport(transport, dials) : transport);
-    await world.cores.sluggo.run("blockPeer", { peer: "nancy" });
+    await world.cores.sluggo.run("block", { peer: "nancy" });
     await world.cores.nancy.run("addFriend", { to: "sluggo" });
     await world.network.settle();
     expect(dials).toEqual([]);

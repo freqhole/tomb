@@ -42,7 +42,7 @@ export interface CastMember {
 // ---- scenario format (shared by rust and ts; files live in lib/haruspex/rust/fixtures/scenarios) ----
 
 export type ScenarioStep =
-  /** run a command as one peer. commands in v0: addFriend {to}, acceptRequest {from}, declineRequest {from}, blockPeer {peer}. */
+  /** run a command as one peer. commands in v0: addFriend {to}, acceptRequest {from}, declineRequest {from}, block {peer}, unblock {peer}, removeFriend {peer}. */
   | { readonly peer: CastName; readonly do: string; readonly args?: Readonly<Record<string, unknown>> }
   /** partial-match assertion on that peer's ScenarioView: every field named here must match, extra fields are ignored. */
   | { readonly peer: CastName; readonly expect: Readonly<Record<string, unknown>> }

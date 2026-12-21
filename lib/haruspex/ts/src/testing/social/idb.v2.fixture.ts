@@ -14,10 +14,10 @@ import {
   type DecisionClaimState,
   type EffectReport,
   type SocialServiceResult,
-} from "./contracts.js";
-import { canonicalJson } from "../record/canonical.js";
-import { RecordIdSchema } from "./primitives.js";
-import type { FriendEdgeRecord } from "../record/friend-edge.js";
+} from "../../social/contracts.js";
+import { canonicalJson } from "../../record/canonical.js";
+import { RecordIdSchema } from "../../social/primitives.js";
+import type { FriendEdgeRecord } from "../../record/friend-edge.js";
 
 type PreviousReleaseSocialTransaction = Omit<
   SocialTransaction,

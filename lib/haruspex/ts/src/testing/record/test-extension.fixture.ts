@@ -1,4 +1,4 @@
-import type { ExtSpec } from "./ext_registry.js";
+import type { ExtSpec } from "../../record/ext_registry.js";
 
 export const TEST_EXTENSION: ExtSpec = {
   namespace: "test-extension",

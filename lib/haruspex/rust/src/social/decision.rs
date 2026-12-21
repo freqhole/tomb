@@ -91,6 +91,43 @@ pub fn claim_id_lookup_key(event_key: &str, event_kind: &str, target: &str) -> S
     format!("claim:{event_key}:{event_kind}:{target}")
 }
 
+/// the stable claim id a host supplies for a lock target: a resend of the same request hits
+/// the same claim, so it is deduplicated. mirrors the ts `claimIdForTarget`.
+pub fn claim_id_for_target(target: &str) -> String {
+    format!("claim/{target}")
+}
+
+/// the decision ids a host supplies for one request event: the stable claim id, the request
+/// id and, when the decision may create a friend edge, the edge id. mirrors the ts `decisionIds`.
+pub fn decision_ids_for(
+    event_key: &str,
+    event_kind: &str,
+    peer: &PeerKey,
+    request_id: &str,
+    edge_id: Option<&str>,
+) -> Result<DecisionIds, &'static str> {
+    let target = lock_target_for(peer, request_id, event_kind)?;
+    let mut values = BTreeMap::new();
+    values.insert(
+        claim_id_lookup_key(event_key, event_kind, &target),
+        claim_id_for_target(&target),
+    );
+    values.insert(request_id_lookup_key(event_key), request_id.to_owned());
+    if let Some(edge_id) = edge_id {
+        let peer = peer.canonical_text().map_err(|_| "invalid peer")?;
+        values.insert(
+            record_id_lookup_key(event_key, "friend_edge", &peer),
+            edge_id.to_owned(),
+        );
+    }
+    let ids = DecisionIds {
+        event_key: event_key.to_owned(),
+        values,
+    };
+    ids.validate()?;
+    Ok(ids)
+}
+
 /// the key under which a host supplies the id of the outbound request a send creates.
 pub fn request_id_lookup_key(event_key: &str) -> String {
     format!("request:{event_key}")

@@ -1,0 +1,39 @@
+import { For, Show } from "solid-js";
+import { joinClasses } from "../join-classes.js";
+
+export type InboxAppCardAction = "accept" | "decline" | "dismiss";
+
+export interface InboxAppCardProps {
+  id: string;
+  app: string;
+  title: string;
+  detail?: string;
+  translate: (key: InboxAppCardAction) => string;
+  /** actions must be supplied explicitly by the host; the card does not interpret app payloads. */
+  actions?: readonly InboxAppCardAction[];
+  onAction?(action: InboxAppCardAction, id: string): void;
+  class?: string;
+}
+
+export function InboxAppCard(props: InboxAppCardProps) {
+  return (
+    <article class={joinClasses("hx-inbox-app-card", props.class)}>
+      <header>
+        <span class="hx-inbox-app-card__badge">{props.app}</span>
+        <h3>{props.title}</h3>
+      </header>
+      <Show when={props.detail}><p>{props.detail}</p></Show>
+      <Show when={props.onAction && props.actions?.length}>
+        <div class="hx-inbox-app-card__actions">
+          <For each={props.actions}>{action => (
+            <button
+              type="button"
+              class={joinClasses("hx-button", action === "accept" ? "hx-button--primary" : "hx-button--secondary")}
+              onClick={() => props.onAction?.(action, props.id)}
+            >{props.translate(action)}</button>
+          )}</For>
+        </div>
+      </Show>
+    </article>
+  );
+}

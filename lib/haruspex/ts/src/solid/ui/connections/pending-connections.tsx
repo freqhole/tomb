@@ -13,6 +13,7 @@ export function HxPendingConnections(props: HxPendingConnectionsProps) {
       onRemove={(pending) => props.onRemove(pending)}
       translate={props.translate}
       Image={props.Image}
+      icons={props.icons}
       classes={{
         section: joinClasses("hx-pending-connections", props.classes?.section),
         title: joinClasses("hx-pending-connections__title", props.classes?.title),

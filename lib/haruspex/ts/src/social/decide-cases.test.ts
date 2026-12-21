@@ -15,6 +15,7 @@ import {
 } from "./decide.js";
 import { edgeOperation } from "../testing/social/edge-operation.js";
 import {
+  claimIdForTarget,
   claimIdLookupKey,
   FriendRequestOutcomeEventSchema,
   IncomingFriendRequestSchema,
@@ -32,13 +33,13 @@ interface Fixture {
   local_peer: PeerKey;
   remote_peer: PeerKey;
   outcome_cases: {
-    name: string; request_id: string; outcome: string; outbound_pending: boolean;
+    name: string; request_id: string; expected_claim_id: string; outcome: string; outbound_pending: boolean;
     outbound_expires_at: number | null; event_deadline: number | null; blocked: boolean;
     now: number; expected_claim: string; expected_outbound_status: string | null;
     expected_edge: unknown;
   }[];
   send_cases: {
-    name: string; request_id: string; to: "local" | "remote"; blocked: boolean;
+    name: string; request_id: string; expected_claim_id: string; to: "local" | "remote"; blocked: boolean;
     already_friend: boolean; pending_outbound: boolean; now: number; ttl_days: number;
     introduction: {
       name: string; bio: string | null; avatar: string | null; accent: number | null;
@@ -129,10 +130,18 @@ function ids(eventKey: string, kind: string, peer: PeerKey, requestId: string): 
   return {
     eventKey,
     values: {
-      [claimIdLookupKey(eventKey, kind, target)]: `claim-${eventKey}`,
+      [claimIdLookupKey(eventKey, kind, target)]: claimIdForTarget(target),
       [requestIdLookupKey(eventKey)]: requestId,
     },
   };
+}
+
+function expectClaimId(
+  claim: { readonly id: string; readonly target: string } | null | undefined,
+  expectedId: string,
+): void {
+  expect(claim?.id).toBe(expectedId);
+  expect(`claim/${claim?.target}`).toBe(expectedId);
 }
 
 describe("shared outcome cases", () => {
@@ -158,6 +167,7 @@ describe("shared outcome cases", () => {
     );
     if (!result.ok) throw new Error("decision failed");
     expect(result.value.delta.claim?.decision).toBe(testCase.expected_claim);
+    expectClaimId(result.value.delta.claim, testCase.expected_claim_id);
     expect(result.value.effects).toEqual([]);
     const updated = result.value.delta.operations.find((operation) =>
       operation.op === "upsert" && operation.record.kind === "outbound_request"
@@ -190,6 +200,7 @@ describe("shared send cases", () => {
     );
     if (!result.ok) throw new Error("decision failed");
     expect(result.value.delta.claim?.decision).toBe(testCase.expected_claim);
+    expectClaimId(result.value.delta.claim, testCase.expected_claim_id);
     expect(result.value.effects.map((effect) => effect.kind)).toEqual(testCase.expected_effects);
     const created = result.value.delta.operations.find((operation) =>
       operation.op === "upsert" && operation.record.kind === "outbound_request"
@@ -209,7 +220,7 @@ describe("shared send cases", () => {
           },
         },
       });
-      expect(result.value.effects[0]?.id).toBe(`claim-event-${testCase.request_id}/effect/0`);
+      expect(result.value.effects[0]?.id).toBe(`${testCase.expected_claim_id}/effect/0`);
     }
   });
 

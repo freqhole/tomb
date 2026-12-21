@@ -11,6 +11,7 @@ import {
 import {
   FriendRequestOutcomeEventSchema,
   IncomingFriendRequestSchema,
+  claimIdForTarget,
   claimIdLookupKey,
   friendRequestOutcomeEventToWire,
   incomingFriendRequestToWire,
@@ -119,7 +120,7 @@ function ids(eventKey: string, eventKind: string, peer: PeerKey, requestId: stri
   return {
     eventKey,
     values: {
-      [claimIdLookupKey(eventKey, eventKind, target)]: `claim-${eventKey}`,
+      [claimIdLookupKey(eventKey, eventKind, target)]: claimIdForTarget(target),
     },
   };
 }
@@ -332,6 +333,9 @@ describe("social service composition", () => {
     expect(acceptedAtRecipient.ok).toBe(true);
     if (!acceptedAtRecipient.ok) return;
     expect(acceptedAtRecipient.value.decision.delta.claim?.decision).toBe("pending");
+    expect(acceptedAtRecipient.value.decision.delta.claim?.id).toBe(
+      claimIdForTarget(lockTargetFor(incoming.from, incoming.requestId, "incoming_friend_request")),
+    );
 
     const redeliveryAtRecipient = await recipientService.handleFriendRelay(
       { type: "incoming_friend_request", event: incoming },

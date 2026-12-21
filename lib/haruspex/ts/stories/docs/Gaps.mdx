@@ -1,7 +1,20 @@
 import { Meta } from "@storybook/addon-docs/blocks";
+import { previewGaps } from "./preview-gaps";
 
 <Meta title="Gaps" />
 
 # gaps
 
-the capability registry and the derived list will arrive with the peer facade.
+these fixture previews declare the capabilities they need. the list comes from story parameters and does not check an engine registry yet.
+
+<table>
+  <thead><tr><th>capability</th><th>fixture previews</th></tr></thead>
+  <tbody>
+    {[...previewGaps].sort(([left], [right]) => left.localeCompare(right)).map(([capability, stories]) => (
+      <tr key={capability}>
+        <td><code>{capability}</code></td>
+        <td><ul>{[...stories].sort().map(story => <li key={story}>{story}</li>)}</ul></td>
+      </tr>
+    ))}
+  </tbody>
+</table>

@@ -33,6 +33,7 @@ import {
   type SocialTransaction,
 } from "./contracts.js";
 import { claimReference } from "./decide-shared.js";
+import { listBlocked, type BlockedPage, type BlockedQuery } from "./blocked.js";
 import {
   decideBlockPeer,
   decideFriendRequestOutcome,
@@ -41,6 +42,7 @@ import {
   decideRemoveFriend,
   decideResolveRequest,
   decideSendFriendRequest,
+  decideUnblockPeer,
   type SendFriendRequestEvent,
 } from "./decide.js";
 import {
@@ -716,6 +718,52 @@ export class SocialService {
     if (!input.ok) return input;
     const { peer, scope, now } = input.value;
     return this.applyLocal(scope, now, (snapshot) => decideRemoveFriend(snapshot, { peer }, now));
+  }
+
+  /** unblocking soft-deletes the blocked edge so the peer may ask again; a peer that is not blocked is left alone. */
+  async unblockPeer(
+    peerInput: PeerKey,
+    scopeInput: SocialScope,
+    nowInput: UnixMillis,
+  ): Promise<Result<Decision, SocialError>> {
+    const input = this.parseLocal(peerInput, scopeInput, nowInput, undefined);
+    if (!input.ok) return input;
+    const { peer, scope, now } = input.value;
+    return this.applyLocal(scope, now, (snapshot) => decideUnblockPeer(snapshot, { peer }, now));
+  }
+
+  /** one page of blocked peers, newest first; the scope must name the peers to look at. */
+  async listBlocked(
+    scopeInput: SocialScope,
+    nowInput: UnixMillis,
+    query: BlockedQuery = {},
+  ): Promise<Result<BlockedPage, SocialError>> {
+    let scope: SocialScope;
+    let now: UnixMillis;
+    try {
+      scope = SocialScopeSchema.parse(scopeInput);
+      now = UnixMillisSchema.parse(nowInput);
+    } catch (error) {
+      return failure(
+        "social service input",
+        error instanceof Error ? error.message : "invalid social service input",
+      );
+    }
+    if (!hasScopeKinds(scope, ["social_policy", "app_grant", "friend_edge"])) {
+      return failure("scope.record_kinds", "scope omits records required for the blocked list");
+    }
+    const loaded = await loadAuthorized(
+      this.options.store,
+      this.options.caller,
+      this.bounds,
+      this.registry,
+      scope,
+      now,
+      "read",
+    );
+    if (!loaded.ok) return loaded;
+    await rollback(loaded.value.tx);
+    return { ok: true, value: listBlocked(loaded.value.snapshot, query) };
   }
 
   /** tombstones requests past their deadline. */

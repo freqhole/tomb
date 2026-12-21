@@ -4,14 +4,15 @@ use crate::friend::{FriendDirection, FriendStatus};
 use crate::identity::PeerKey;
 
 use super::decide_support::next_rev;
+use super::decision::{claim_id_lookup_key, lock_target_for};
 use super::edge::upsert_edge;
+use super::settle::{settle_existing, settle_new, EffectExecutor};
 use super::{
     effective_policy, Caller, Decision, DecisionClaimState, DecisionIds, DeltaOperation,
     EffectiveSocialPolicy, FriendOutcome, FriendRequestOutcomeEvent, FriendRequestStatus,
     IncomingFriendRequest, PolicyBounds, RecordId, RequestId, RequestSource, SocialError,
     SocialRecord, SocialRecordKind, SocialScope, SocialService, SocialServiceImpl,
-    SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
-    UnixMillis, Verb,
+    SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError, UnixMillis, Verb,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +61,7 @@ pub struct SocialRelayEngine<'a> {
     store: &'a dyn SocialStore,
     decisions: SocialServiceImpl,
     verifier: Option<&'a dyn RelayOriginVerifier>,
+    executor: Option<&'a dyn EffectExecutor>,
 }
 
 #[cfg(test)]
@@ -89,36 +91,30 @@ fn scoped(
     Ok(())
 }
 
+/// the stable claim id and lock target of one relay event; the kind is the ts event type.
 fn claim_identity(
     ids: &DecisionIds,
-    phase: &str,
+    event_kind: &str,
     peer: &PeerKey,
     request: &RequestId,
 ) -> Result<(RecordId, String), SocialError> {
     ids.validate()
         .map_err(|reason| invalid("decision_ids", reason))?;
-    let peer = peer
-        .canonical_text()
-        .map_err(|_| invalid("peer", "invalid peer"))?;
-    let target = serde_json::to_string(&(phase, peer, request.as_str()))
-        .map_err(|_| invalid("claim", "invalid claim target"))?;
-    let id = RecordId::new(format!("{}:{target}", ids.event_key))
-        .map_err(|reason| invalid("claim", reason))?;
+    let target = lock_target_for(peer, request.as_str(), event_kind)
+        .map_err(|reason| invalid("claim.target", reason))?;
+    let key = claim_id_lookup_key(&ids.event_key, event_kind, &target);
+    let id = ids.values.get(&key).ok_or_else(|| {
+        invalid(
+            "decision_ids.values",
+            &format!("missing stable claim id: {key}"),
+        )
+    })?;
+    let id = RecordId::new(id.clone()).map_err(|reason| invalid("claim", reason))?;
     Ok((id, target))
 }
 
-async fn finalize(
-    tx: &mut dyn SocialTransaction,
-    decision: &mut Decision,
-    id: &RecordId,
-    target: &str,
-) -> Result<SocialServiceResult, SocialError> {
-    if !decision.effects.is_empty() {
-        return Err(invalid(
-            "effects",
-            "relay effects require a separate execution port",
-        ));
-    }
+/// the claim a relay decision takes: the stable id and the lock target the host's ids name.
+fn stamp_claim(decision: &mut Decision, id: &RecordId, target: &str) -> Result<(), SocialError> {
     let claim = decision
         .delta
         .claim
@@ -126,8 +122,7 @@ async fn finalize(
         .ok_or_else(|| invalid("claim", "missing claim"))?;
     claim.id = id.clone();
     claim.target = target.to_owned();
-    tx.claim_first_wins(decision).await?;
-    Ok(tx.apply_and_finalize(id, Vec::new()).await?)
+    Ok(())
 }
 
 impl<'a> SocialRelayEngine<'a> {
@@ -136,7 +131,15 @@ impl<'a> SocialRelayEngine<'a> {
             store,
             decisions: SocialServiceImpl::default(),
             verifier,
+            executor: None,
         }
+    }
+
+    /// the host's port for the send effects a decision carries; without it a decision with
+    /// effects is refused and leaves no claim.
+    pub fn with_executor(mut self, executor: &'a dyn EffectExecutor) -> Self {
+        self.executor = Some(executor);
+        self
     }
 
     fn policy(
@@ -188,7 +191,11 @@ impl<'a> SocialRelayEngine<'a> {
                 {
                     return Err(invalid("sender", "request does not match relay sender"));
                 }
-                ("request", &request.from, &request.request_id)
+                (
+                    "incoming_friend_request",
+                    &request.from,
+                    &request.request_id,
+                )
             }
             RelayEvent::Outcome(outcome) => {
                 outcome
@@ -200,7 +207,7 @@ impl<'a> SocialRelayEngine<'a> {
                         "outcome origin does not match resolver",
                     ));
                 }
-                ("outcome", &outcome.from, &outcome.request_id)
+                ("friend_request_outcome", &outcome.from, &outcome.request_id)
             }
         };
         scoped(
@@ -287,20 +294,7 @@ impl<'a> SocialRelayEngine<'a> {
                     "relay event does not match the saved claim",
                 ));
             }
-            let result = match state {
-                DecisionClaimState::Finalized { result } => result,
-                DecisionClaimState::Pending { decision } => {
-                    if !decision.effects.is_empty() {
-                        return Err(invalid(
-                            "effects",
-                            "pending relay effects cannot be recovered",
-                        ));
-                    }
-                    tx.apply_and_finalize(&claim_id, Vec::new()).await?
-                }
-            };
-            tx.commit().await?;
-            return Ok(result);
+            return settle_existing(self.store, self.executor, tx, &claim_id, state).await;
         }
         if outbound.is_some_and(|request| {
             request.body.status != FriendRequestStatus::Pending
@@ -322,9 +316,8 @@ impl<'a> SocialRelayEngine<'a> {
                 .decisions
                 .friend_request_outcome(caller, &snapshot, outcome, &policy, now, ids)?,
         };
-        let result = finalize(tx.as_mut(), &mut decision, &claim_id, &target).await?;
-        tx.commit().await?;
-        Ok(result)
+        stamp_claim(&mut decision, &claim_id, &target)?;
+        settle_new(self.store, self.executor, tx, &decision, &claim_id).await
     }
 
     pub async fn resolve_request(
@@ -352,7 +345,7 @@ impl<'a> SocialRelayEngine<'a> {
             FriendOutcome::Rejected => FriendRequestStatus::Rejected,
             FriendOutcome::Unknown(_) => return Err(invalid("outcome", "unknown outcome")),
         };
-        let (claim_id, target) = claim_identity(ids, "resolve", peer, request_id)?;
+        let (claim_id, target) = claim_identity(ids, "resolve_request", peer, request_id)?;
         let mut tx = self.store.begin().await?;
         let snapshot = tx.load(scope).await?;
         if snapshot.local_peer != scope.local_peer {
@@ -473,8 +466,8 @@ impl<'a> SocialRelayEngine<'a> {
             },
             effects: Vec::new(),
         };
-        let result = finalize(tx.as_mut(), &mut decision, &claim_id, &target).await?;
-        tx.commit().await?;
+        stamp_claim(&mut decision, &claim_id, &target)?;
+        let result = settle_new(self.store, self.executor, tx, &decision, &claim_id).await?;
         Ok((result, result_event))
     }
 }

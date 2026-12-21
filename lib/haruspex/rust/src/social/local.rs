@@ -1,11 +1,11 @@
-//! decisions for commands the local user gives: send a request, block, remove, and pruning.
-//! block, remove and prune are claimless: they are idempotent by the stored state itself.
+//! decisions for commands the local user gives: send a request, block, unblock, remove, and
+//! pruning. all but send are claimless: they are idempotent by the stored state itself.
 
 use crate::friend::{FriendDirection, FriendStatus};
 use crate::identity::PeerKey;
 use crate::record::{Envelope, Enveloped};
 
-use super::decide_support::{claim_ref, claimed, invalid, send_effect};
+use super::decide_support::{claim_ref, claimed, invalid, next_rev, send_effect};
 use super::decision::{record_id_lookup_key, request_id_lookup_key};
 use super::edge::{live_edge, remove_edge, upsert_edge};
 use super::wire_bodies::friend_request_body;
@@ -115,7 +115,8 @@ pub(super) fn send_friend_request(
     ))
 }
 
-/// blocking sets the edge to blocked, creating one if needed.
+/// blocking sets the edge to blocked, creating one if needed, and settles the peer's requests
+/// locally: nothing is sent to the blocked peer.
 pub(super) fn block_peer(
     snapshot: &SocialSnapshot,
     peer: &PeerKey,
@@ -136,14 +137,69 @@ pub(super) fn block_peer(
             &peer_text,
         ))
         .cloned();
-    Ok(local_decision(upsert_edge(
+    let mut operations = upsert_edge(
         snapshot,
         peer,
         FriendStatus::Blocked,
         FriendDirection::Inbound,
         now,
         new_id,
-    )?))
+    )?;
+    operations.extend(settle_requests(snapshot, peer, now)?);
+    Ok(local_decision(operations))
+}
+
+/// a pending incoming request is declined (the peer gets no outcome) and a live outgoing
+/// request is cancelled by soft deletion.
+fn settle_requests(
+    snapshot: &SocialSnapshot,
+    peer: &PeerKey,
+    now: UnixMillis,
+) -> Result<Vec<DeltaOperation>, SocialError> {
+    let mut operations = Vec::new();
+    for request in &snapshot.pending_requests {
+        if request.body.from.key != *peer
+            || request.envelope.deleted_at.is_some()
+            || request.body.status != FriendRequestStatus::Pending
+        {
+            continue;
+        }
+        let mut declined = request.clone();
+        declined.envelope.rev = next_rev(declined.envelope.rev, "pending request revision")?;
+        declined.envelope.updated_at = now.get();
+        declined.body.status = FriendRequestStatus::Rejected;
+        operations.push(DeltaOperation::Upsert {
+            record: SocialRecord::PendingRequest(declined),
+        });
+    }
+    for request in &snapshot.outbound_requests {
+        if request.body.to.key != *peer
+            || request.envelope.deleted_at.is_some()
+            || request.body.status != FriendRequestStatus::Pending
+        {
+            continue;
+        }
+        operations.push(DeltaOperation::Tombstone {
+            record_kind: SocialRecordKind::OutboundRequest,
+            id: RecordId::new(request.envelope.id.as_str())
+                .map_err(|reason| invalid("record id", reason))?,
+            expected_rev: request.envelope.rev,
+            deleted_at: now,
+        });
+    }
+    Ok(operations)
+}
+
+/// unblocking soft-deletes a blocked edge so the peer may ask again; any other state is left as it is.
+pub(super) fn unblock_peer(
+    snapshot: &SocialSnapshot,
+    peer: &PeerKey,
+    now: UnixMillis,
+) -> Result<Decision, SocialError> {
+    if live_edge(snapshot, peer).map(|edge| edge.status) != Some(FriendStatus::Blocked) {
+        return Ok(local_decision(Vec::new()));
+    }
+    Ok(local_decision(remove_edge(snapshot, peer, now)?))
 }
 
 /// removing a friend tombstones the edge; it does not touch requests.

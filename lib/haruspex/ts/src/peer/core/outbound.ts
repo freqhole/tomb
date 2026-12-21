@@ -92,18 +92,23 @@ async function removeFriend(ctx: CoreContext, peer: PeerKey): Promise<CommandRes
   return removed.ok ? { ok: true } : fail(ctx.describe(removed.error));
 }
 
+async function unblockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {
+  const unblocked = await ctx.service.unblockPeer(peer, scopeFor(ctx.key, [peer]), ctx.clock.now());
+  return unblocked.ok ? { ok: true } : fail(ctx.describe(unblocked.error));
+}
+
+const COMMANDS = ["addFriend", "acceptRequest", "declineRequest", "block", "unblock", "removeFriend"];
+
 /** runs one scenario command; `to`, `from` and `peer` accept a cast name or a key. */
 export async function runCommand(
   ctx: CoreContext,
   command: string,
   args: Readonly<Record<string, unknown>>,
 ): Promise<CommandResult> {
-  const argument = command === "addFriend" ? "to" : command === "blockPeer" || command === "removeFriend"
-    ? "peer"
-    : "from";
-  if (!["addFriend", "acceptRequest", "declineRequest", "blockPeer", "removeFriend"].includes(command)) {
-    return fail(`unknown command: ${command}`);
-  }
+  if (!COMMANDS.includes(command)) return fail(`unknown command: ${command}`);
+  const argument = command === "addFriend"
+    ? "to"
+    : command === "block" || command === "unblock" || command === "removeFriend" ? "peer" : "from";
   const peer = ctx.resolvePeer(args[argument]);
   if (peer === undefined) return fail(`unknown peer for ${argument}`);
   try {
@@ -111,7 +116,8 @@ export async function runCommand(
       case "addFriend": return await addFriend(ctx, peer);
       case "acceptRequest": return await resolveRequest(ctx, peer, "accepted");
       case "declineRequest": return await resolveRequest(ctx, peer, "rejected");
-      case "blockPeer": return await blockPeer(ctx, peer);
+      case "block": return await blockPeer(ctx, peer);
+      case "unblock": return await unblockPeer(ctx, peer);
       default: return await removeFriend(ctx, peer);
     }
   } catch (error) {

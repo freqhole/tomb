@@ -59,6 +59,16 @@ pub trait SocialService: Send + Sync {
         ids: &DecisionIds,
     ) -> Result<Decision, SocialError>;
 
+    /// soft-deletes a blocked edge so the peer may ask again; any other state is left alone.
+    fn unblock_peer(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        peer: &crate::identity::PeerKey,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+    ) -> Result<Decision, SocialError>;
+
     /// tombstones the peer's edge.
     fn remove_friend(
         &self,
@@ -502,6 +512,18 @@ impl SocialService for SocialServiceImpl {
         local::block_peer(snapshot, peer, now, ids)
     }
 
+    fn unblock_peer(
+        &self,
+        caller: &Caller,
+        snapshot: &SocialSnapshot,
+        peer: &crate::identity::PeerKey,
+        policy: &EffectiveSocialPolicy,
+        now: UnixMillis,
+    ) -> Result<Decision, SocialError> {
+        self.require_write(caller, snapshot, policy, now, "unblock peer")?;
+        local::unblock_peer(snapshot, peer, now)
+    }
+
     fn remove_friend(
         &self,
         caller: &Caller,
@@ -531,8 +553,8 @@ mod tests {
     use super::*;
     use crate::record::{Envelope, Enveloped};
     use crate::social::{
-        AppGrantBody, AuthorizationPolicy, IndirectRequestMode, OutboundRequestBody, PolicyBounds,
-        RequestMode, Scope, ScopedVerb, SocialPolicy, Verb,
+        decision_ids_for, AppGrantBody, AuthorizationPolicy, IndirectRequestMode,
+        OutboundRequestBody, PolicyBounds, RequestMode, Scope, ScopedVerb, SocialPolicy, Verb,
     };
     use serde::Deserialize;
 
@@ -547,6 +569,7 @@ mod tests {
     struct RequestTransitionCase {
         name: String,
         request_id: String,
+        expected_claim_id: String,
         source: String,
         request_mode: String,
         relayed_requests: String,
@@ -645,10 +668,14 @@ mod tests {
                 &event,
                 &policy,
                 now,
-                &DecisionIds {
-                    event_key: "outcome-event".to_owned(),
-                    values: Default::default(),
-                },
+                &decision_ids_for(
+                    "outcome-event",
+                    "friend_request_outcome",
+                    &remote_peer,
+                    "outcome-request",
+                    None,
+                )
+                .unwrap(),
             )
             .unwrap();
         assert_eq!(decision.delta.claim.as_ref().unwrap().decision, "accepted");
@@ -677,10 +704,14 @@ mod tests {
                 &event,
                 &policy,
                 now,
-                &DecisionIds {
-                    event_key: "outcome-no-pending".to_owned(),
-                    values: Default::default(),
-                },
+                &decision_ids_for(
+                    "outcome-no-pending",
+                    "friend_request_outcome",
+                    &remote_peer,
+                    "outcome-request",
+                    None,
+                )
+                .unwrap(),
             )
             .unwrap();
         assert_eq!(
@@ -777,13 +808,25 @@ mod tests {
                     &event,
                     &policy,
                     now,
-                    &DecisionIds {
-                        event_key: format!("event-{}", case.request_id),
-                        values: Default::default(),
-                    },
+                    &decision_ids_for(
+                        &format!("event-{}", case.request_id),
+                        "incoming_friend_request",
+                        &remote_peer,
+                        &case.request_id,
+                        None,
+                    )
+                    .unwrap(),
                 )
                 .unwrap();
 
+            let claim = decision.delta.claim.as_ref().unwrap();
+            assert_eq!(claim.id.as_str(), case.expected_claim_id, "{}", case.name);
+            assert_eq!(
+                Some(claim.target.as_str()),
+                case.expected_claim_id.strip_prefix("claim/"),
+                "{}",
+                case.name
+            );
             assert_eq!(
                 decision.delta.claim.as_ref().unwrap().decision,
                 case.expected_claim,

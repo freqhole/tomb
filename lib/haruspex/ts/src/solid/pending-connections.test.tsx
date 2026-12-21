@@ -52,6 +52,8 @@ describe("pending connections presentation", () => {
     expect(host.querySelector(".problem")?.textContent).toBe("peer-pending-failed");
     expect(host.querySelector('[data-peer="failed"]')?.textContent).toBe("custom image");
     const buttons = host.querySelectorAll("button");
+    expect(buttons[1].querySelector("svg.animate-spin")).toBeNull();
+    expect(buttons[4].querySelector("svg.animate-spin")).not.toBeNull();
     buttons[0].click();
     buttons[1].click();
     buttons[2].click();

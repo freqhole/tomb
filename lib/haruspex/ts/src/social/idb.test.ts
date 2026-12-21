@@ -14,7 +14,7 @@ import {
 } from "./contracts.js";
 import {
   createIndexedDbSocialStore as createPreviousReleaseSocialStore,
-} from "./idb.v2.fixture.js";
+} from "../testing/social/idb.v2.fixture.js";
 import { appGrantRecordFromWire, grantsFromRecords } from "./grant.js";
 import type { SocialOwner } from "./owner.js";
 

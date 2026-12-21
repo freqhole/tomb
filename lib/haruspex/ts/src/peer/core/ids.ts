@@ -4,6 +4,7 @@
 import type { PeerKey } from "../../identity/index.js";
 import type { SocialScope, SocialSnapshot, SocialStore } from "../../social/contracts.js";
 import {
+  claimIdForTarget,
   claimIdLookupKey,
   lockTargetFor,
   recordIdLookupKey,
@@ -15,7 +16,7 @@ import { createMemorySocialStore } from "../../social/memory.js";
 import { defaultSocialPolicy } from "../../social/policy.js";
 import type { Caller } from "../../social/scope.js";
 
-/** the app name the peer core acts as; the store must grant it write access to the friends dataset. */
+/** the app name the peer core acts as; the store must grant it read and write access to the friends dataset. */
 export const PEER_CORE_CALLER: Caller = { app: "haruspex.peer-core" };
 
 const ALL_KINDS = [
@@ -43,7 +44,7 @@ export interface DecisionRequest {
 export function decisionIds(request: DecisionRequest): DecisionIds {
   const target = lockTargetFor(request.peer, request.requestId, request.kind);
   const values: Record<string, string> = {
-    [claimIdLookupKey(request.eventKey, request.kind, target)]: `claim/${target}`,
+    [claimIdLookupKey(request.eventKey, request.kind, target)]: claimIdForTarget(target),
     [requestIdLookupKey(request.eventKey)]: request.requestId,
   };
   if (request.edgeId !== undefined) {
@@ -73,7 +74,10 @@ export function peerCoreSnapshot(local: PeerKey): SocialSnapshot {
       ext: {},
       extra: {},
       app: PEER_CORE_CALLER.app,
-      scopes: [{ scope: { kind: "dataset", name: "friends" }, verb: "write" }],
+      scopes: [
+        { scope: { kind: "dataset", name: "friends" }, verb: "write" },
+        { scope: { kind: "dataset", name: "friends" }, verb: "read" },
+      ],
       granted_at: 1,
       expires_at: null,
     })],

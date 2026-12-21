@@ -11,12 +11,11 @@ use crate::identity::PeerKey;
 use crate::protocol::FriendzMessage;
 use crate::record::{Envelope, Enveloped};
 use crate::social::{
-    claim_id_lookup_key, effective_policy, lock_target_for, record_id_lookup_key,
-    request_id_lookup_key, AcceptAction, AcceptCondition, AcceptRule, AppGrantBody,
-    AuthorizationPolicy, Caller, DeltaOperation, EffectiveSocialPolicy, FriendRequestOutcomeEvent,
-    FriendRequestStatus, IncomingFriendRequest, Introduction, OutboundRequestBody, PolicyBounds,
-    Scope, ScopedVerb, SendFriendRequestEvent, SocialPolicy, SocialRecord, SocialService,
-    SocialServiceImpl, SocialSnapshot, UnixMillis, Verb,
+    decision_ids_for, effective_policy, record_id_lookup_key, AcceptAction, AcceptCondition,
+    AcceptRule, AppGrantBody, AuthorizationPolicy, Caller, DeltaOperation, EffectiveSocialPolicy,
+    FriendRequestOutcomeEvent, FriendRequestStatus, IncomingFriendRequest, Introduction,
+    OutboundRequestBody, PolicyBounds, Scope, ScopedVerb, SendFriendRequestEvent, SocialPolicy,
+    SocialRecord, SocialService, SocialServiceImpl, SocialSnapshot, UnixMillis, Verb,
 };
 
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
@@ -37,6 +36,7 @@ struct Fixture {
 struct IncomingCase {
     name: String,
     request_id: String,
+    expected_claim_id: String,
     source: String,
     outbound_pending: bool,
     blocked: bool,
@@ -54,6 +54,7 @@ struct IncomingCase {
 struct OutcomeCase {
     name: String,
     request_id: String,
+    expected_claim_id: String,
     outcome: String,
     outbound_pending: bool,
     outbound_expires_at: Option<i64>,
@@ -69,6 +70,7 @@ struct OutcomeCase {
 struct SendCase {
     name: String,
     request_id: String,
+    expected_claim_id: String,
     to: String,
     blocked: bool,
     already_friend: bool,
@@ -110,7 +112,7 @@ fn fixture() -> Fixture {
     .unwrap()
 }
 
-fn key(text: &str) -> PeerKey {
+pub(super) fn key(text: &str) -> PeerKey {
     PeerKey::parse(text).unwrap()
 }
 
@@ -132,7 +134,7 @@ fn grant() -> Enveloped<AppGrantBody> {
     .unwrap()
 }
 
-fn snapshot(local: &str) -> SocialSnapshot {
+pub(super) fn snapshot(local: &str) -> SocialSnapshot {
     SocialSnapshot {
         local_peer: key(local),
         policy: SocialPolicy::default(),
@@ -148,7 +150,7 @@ fn snapshot(local: &str) -> SocialSnapshot {
     }
 }
 
-fn policy(ttl_days: u32, rules: Option<Vec<AcceptRule>>) -> EffectiveSocialPolicy {
+pub(super) fn policy(ttl_days: u32, rules: Option<Vec<AcceptRule>>) -> EffectiveSocialPolicy {
     let mut persisted = SocialPolicy::default();
     persisted.apps = AuthorizationPolicy::default();
     persisted.relay.ttl_days = ttl_days;
@@ -192,21 +194,22 @@ fn claim_ids(
     peer: &PeerKey,
     request_id: &str,
 ) -> crate::social::DecisionIds {
-    let target = lock_target_for(peer, request_id, kind).unwrap();
-    let mut values = BTreeMap::new();
-    values.insert(
-        claim_id_lookup_key(event_key, kind, &target),
-        format!("claim-{event_key}"),
+    decision_ids_for(event_key, kind, peer, request_id, None).unwrap()
+}
+
+/// the claim a decision took must carry the id and target the shared fixture names.
+fn assert_claim_id(decision: &crate::social::Decision, expected_id: &str, name: &str) {
+    let claim = decision.delta.claim.as_ref().unwrap();
+    assert_eq!(claim.id.as_str(), expected_id, "{name}");
+    assert_eq!(
+        Some(claim.target.as_str()),
+        expected_id.strip_prefix("claim/"),
+        "{name}"
     );
-    values.insert(request_id_lookup_key(event_key), request_id.to_owned());
-    crate::social::DecisionIds {
-        event_key: event_key.to_owned(),
-        values,
-    }
 }
 
 /// the edge shape the shared fixture uses for a delta's friend-edge upsert.
-fn edge_operation(operations: &[DeltaOperation]) -> Value {
+pub(super) fn edge_operation(operations: &[DeltaOperation]) -> Value {
     operations
         .iter()
         .find_map(|operation| match operation {
@@ -223,11 +226,11 @@ fn edge_operation(operations: &[DeltaOperation]) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn service() -> SocialServiceImpl {
+pub(super) fn service() -> SocialServiceImpl {
     SocialServiceImpl::default()
 }
 
-fn caller() -> Caller {
+pub(super) fn caller() -> Caller {
     Caller::new("tester")
 }
 
@@ -280,6 +283,7 @@ fn incoming_edge_and_effect_expectations_match_shared_fixture() {
                 &ids,
             )
             .unwrap();
+        assert_claim_id(&decision, &case.expected_claim_id, &case.name);
         if let Some(expected) = &case.expected_edge {
             assert_eq!(
                 &edge_operation(&decision.delta.operations),
@@ -348,6 +352,7 @@ fn outcome_cases_match_shared_fixture() {
             "{}",
             case.name
         );
+        assert_claim_id(&decision, &case.expected_claim_id, &case.name);
         assert!(decision.effects.is_empty(), "{}", case.name);
         let updated = decision
             .delta
@@ -408,6 +413,7 @@ fn send_cases_match_shared_fixture() {
                 &claim_ids(&event_key, "send_friend_request", &to, &case.request_id),
             )
             .unwrap();
+        assert_claim_id(&decision, &case.expected_claim_id, &case.name);
         assert_eq!(
             decision.delta.claim.as_ref().unwrap().decision,
             case.expected_claim,
@@ -456,7 +462,7 @@ fn send_cases_match_shared_fixture() {
                 assert_eq!(request.body.to.key, to, "{}", case.name);
                 assert_eq!(
                     decision.effects[0].id.as_str(),
-                    format!("claim-{event_key}/effect/0"),
+                    format!("{}/effect/0", case.expected_claim_id),
                     "{}",
                     case.name
                 );
