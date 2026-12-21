@@ -7,6 +7,7 @@ export interface EnvelopeIdbOptions<T extends Envelope> {
   storeName: string;
   schema: z.ZodType<T>;
   peerKeyPath?: string;
+  checkVersion?: (record: { id: string; v: number }) => void;
 }
 
 export interface EnvelopeStore<T extends Envelope> {
@@ -224,7 +225,11 @@ async function openDb(
 export function createEnvelopeIdbStore<T extends Envelope>(
   options: EnvelopeIdbOptions<T>,
 ): EnvelopeStore<T> {
-  const { databaseName, storeName, schema, peerKeyPath } = options;
+  const { databaseName, storeName, schema, peerKeyPath, checkVersion } = options;
+  const versionHeader = z.object({ id: z.string(), v: z.number() });
+  function checkStoredVersion(value: unknown): void {
+    if (checkVersion) checkVersion(versionHeader.parse(value));
+  }
 
   return {
     async get(id: string): Promise<T | null> {
@@ -241,6 +246,7 @@ export function createEnvelopeIdbStore<T extends Envelope>(
               return;
             }
             try {
+              checkStoredVersion(request.result);
               resolve(schema.parse(request.result));
             } catch (error) {
               reject(error);
@@ -255,6 +261,7 @@ export function createEnvelopeIdbStore<T extends Envelope>(
     },
 
     async put(record: T): Promise<void> {
+      checkVersion?.(record);
       const parsed = schema.parse(record);
       const db = await openDb(databaseName, storeName, peerKeyPath);
       try {
@@ -263,8 +270,23 @@ export function createEnvelopeIdbStore<T extends Envelope>(
           tx.onabort = () => reject(tx.error ?? new Error("record transaction aborted"));
           tx.onerror = () => reject(tx.error ?? new Error("record transaction failed"));
           tx.oncomplete = () => resolve();
-          const request = tx.objectStore(storeName).put(parsed);
-          request.onerror = () => tx.abort();
+          const store = tx.objectStore(storeName);
+          const write = () => { store.put(parsed).onerror = () => tx.abort(); };
+          if (!checkVersion) {
+            write();
+            return;
+          }
+          const existing = store.get(parsed.id);
+          existing.onerror = () => tx.abort();
+          existing.onsuccess = () => {
+            try {
+              if (existing.result !== undefined) checkStoredVersion(existing.result);
+              write();
+            } catch (error) {
+              reject(error);
+              tx.abort();
+            }
+          };
         });
       } finally {
         db.close();
@@ -287,6 +309,7 @@ export function createEnvelopeIdbStore<T extends Envelope>(
               return;
             }
             try {
+              checkStoredVersion(cursor.value);
               const parsed = schema.parse(cursor.value);
               if (listOptions?.includeDeleted || parsed.deleted_at === null) rows.push(parsed);
               cursor.continue();

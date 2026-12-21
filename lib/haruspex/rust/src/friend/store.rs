@@ -5,9 +5,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::StoreError;
 use crate::identity::{self, PeerKeyStatus};
-use crate::record::{bump_rev, tombstone as tombstone_record, Envelope, Ext, Extra};
+use crate::record::{
+    bump_rev, is_supported_record_version, tombstone as tombstone_record, Envelope, Ext, Extra,
+    SUPPORTED_RECORD_V,
+};
 
 pub const FRIEND_EDGE_V: u32 = 1;
+
+pub(crate) fn ensure_supported(record_id: &str, v: u32) -> Result<(), StoreError> {
+    if is_supported_record_version(v) {
+        return Ok(());
+    }
+    Err(StoreError::UnsupportedVersion {
+        record_id: record_id.to_owned(),
+        found: v,
+        supported: SUPPORTED_RECORD_V,
+    })
+}
 
 fn friend_edge_v() -> u32 {
     FRIEND_EDGE_V
@@ -129,8 +143,10 @@ impl FriendEdge {
         }
     }
 
-    pub fn carry_from(mut self, existing: Option<&FriendEdge>) -> Self {
+    pub fn carry_from(mut self, existing: Option<&FriendEdge>) -> Result<Self, StoreError> {
+        ensure_supported(&self.record_id, self.v)?;
         if let Some(existing) = existing {
+            ensure_supported(&existing.record_id, existing.v)?;
             self.record_id = existing.record_id.clone();
             self.peer_key = existing.peer_key.clone();
             self.peer_key_status = existing.peer_key_status;
@@ -142,7 +158,7 @@ impl FriendEdge {
             self.ext = existing.ext.clone();
             self.extra = existing.extra.clone();
         }
-        self
+        Ok(self)
     }
 
     pub fn envelope(&self) -> Envelope {
@@ -244,7 +260,6 @@ mod tests {
         old.alias = Some("old".to_string());
         old.rev = 3;
         old.deleted_at = Some(1700000004000);
-        old.v = 5;
         old.ext.set("existing", serde_json::json!({"keep": true}));
         old.extra
             .insert("nested_future", serde_json::json!({"a": 1}));
@@ -257,7 +272,7 @@ mod tests {
         replacement.deleted_at = None;
         replacement.v = FRIEND_EDGE_V;
 
-        let carried = replacement.carry_from(Some(&old));
+        let carried = replacement.clone().carry_from(Some(&old)).unwrap();
         assert_eq!(carried.record_id, "legacy:6e6f64652d616263");
         assert_eq!(carried.peer_key, old.peer_key);
         assert_eq!(carried.peer_key_status, old.peer_key_status);
@@ -272,8 +287,14 @@ mod tests {
             Some(&serde_json::json!({"a": 1}))
         );
         assert_eq!(carried.rev, 4);
-        assert_eq!(carried.v, 5);
+        assert_eq!(carried.v, FRIEND_EDGE_V);
         assert_eq!(carried.deleted_at, None);
+
+        old.v = SUPPORTED_RECORD_V + 1;
+        assert!(matches!(
+            replacement.carry_from(Some(&old)),
+            Err(StoreError::UnsupportedVersion { record_id, .. }) if record_id == old.record_id
+        ));
     }
 
     #[test]

@@ -14,7 +14,6 @@
 //! ```
 
 pub mod api_key;
-pub mod attestation;
 pub mod foundation;
 pub mod lifecycle;
 pub mod lookup;
@@ -26,9 +25,6 @@ mod strong_authorizer;
 #[cfg(test)]
 mod authority_migration_tests;
 
-pub use attestation::{
-    attestation_message, verify_device_attestation, AttestationError, DeviceAttestation,
-};
 pub use foundation::{
     legacy_friend_record_id, peer_key_friend_record_id, peer_key_from_legacy_iroh_node_id,
     IrohNodeId, LegacyIrohMigrationFact, PeerKey, PeerKeyError, PeerKeyStatus,

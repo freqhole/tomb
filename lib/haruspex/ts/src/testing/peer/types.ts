@@ -68,7 +68,7 @@ export interface ScenarioView {
   };
 }
 
-/** the adapter the runner drives; the peer core implements it (the facade comes later). */
+/** the adapter the runner drives over the peer facade. */
 export interface ScenarioPeer {
   readonly name: CastName;
   run(command: string, args: Readonly<Record<string, unknown>>): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;

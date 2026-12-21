@@ -1,8 +1,9 @@
-import { RequestCard, type FriendRequestView, type PersonView } from "@freqhole/haruspex/solid/ui";
+import { RequestCard, type FriendRequestView } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
+import { people } from "../../_data/cast";
 
-const person: PersonView = { id: "sluggo", name: "sluggo", initials: "S", tone: "violet", description: "music and good company" };
+const person = people.sluggo;
 const incoming = { id: "request-1", direction: "incoming", status: "pending", person, introduction: "hello, fritzi suggested we connect.", mutualFriends: ["fritzi", "rollo"] } satisfies FriendRequestView;
 const outgoing = { id: "request-2", direction: "outgoing", status: "pending", person } satisfies FriendRequestView;
 

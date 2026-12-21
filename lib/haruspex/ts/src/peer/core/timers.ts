@@ -3,7 +3,7 @@
 
 import type { PeerKey } from "../../identity/index.js";
 import { UnixMillisSchema } from "../../social/primitives.js";
-import { friendRequestBody, type WireBody } from "../../social/wire-messages.js";
+import { friendRequestBody, outboundIntroduction, type WireBody } from "../../social/wire-messages.js";
 import type { Cancel } from "../ports.js";
 import type { CoreContext, Timers } from "./context.js";
 import { scopeFor } from "./ids.js";
@@ -84,7 +84,7 @@ export function createTimers(ctx: CoreContext): Timers {
         to: request.to.key,
         body: friendRequestBody({
           from: ctx.key,
-          introduction: ctx.intro,
+          introduction: { ...ctx.intro, message: outboundIntroduction(request) ?? null },
           requestId: request.id,
           sentAt: request.sent_at,
           expiresAt: request.expires_at,

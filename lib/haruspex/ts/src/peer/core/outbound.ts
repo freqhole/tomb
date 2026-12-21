@@ -3,51 +3,75 @@
 import type { PeerKey } from "../../identity/index.js";
 import { liveEdge } from "../../social/edge.js";
 import { recordIdLookupKey } from "../../social/decision.js";
+import type { SocialError } from "../../social/contracts.js";
+import { RequestIdSchema } from "../../social/primitives.js";
 import { friendOutcomeBody } from "../../social/wire-messages.js";
 import type { CoreContext } from "./context.js";
 import { decisionIds, scopeFor } from "./ids.js";
 
-type CommandResult = { readonly ok: true } | { readonly ok: false; readonly error: string };
+export type CommandResult = { readonly ok: true } | {
+  readonly ok: false;
+  readonly reason: "refused" | "failed";
+  readonly detail: string;
+};
 
-const fail = (error: string): CommandResult => ({ ok: false, error });
+export type CoreCommand =
+  | { kind: "addFriend"; peer: PeerKey; introduction?: string }
+  | { kind: "respondToRequest"; requestId: string; action: "accept" | "decline" | "block" }
+  | { kind: "block" | "remove" | "unblock"; peer: PeerKey };
 
-async function addFriend(ctx: CoreContext, to: PeerKey): Promise<CommandResult> {
+const refused = (detail: string): CommandResult => ({ ok: false, reason: "refused", detail });
+
+function commandError(ctx: CoreContext, error: SocialError): CommandResult {
+  return { ok: false, reason: error.code === "store" ? "failed" : "refused", detail: ctx.describe(error) };
+}
+
+async function addFriend(ctx: CoreContext, to: PeerKey, introduction?: string): Promise<CommandResult> {
   const requestId = ctx.ids.next("request");
   const eventKey = ctx.ids.next("event");
-  const sent = await ctx.service.sendFriendRequest(
-    { to, introduction: ctx.intro },
+  let sendFailure: string | undefined;
+  const service = ctx.createService((error) => {
+    sendFailure = error instanceof Error ? error.message : String(error);
+  });
+  const sent = await service.sendFriendRequest(
+    { to, introduction: { ...ctx.intro, message: introduction ?? null } },
     scopeFor(ctx.key, [to]),
     ctx.clock.now(),
     decisionIds({ eventKey, kind: "send_friend_request", peer: to, requestId }),
   );
-  if (!sent.ok) return fail(ctx.describe(sent.error));
+  if (!sent.ok) return commandError(ctx, sent.error);
   if (sent.value.outcome.kind === "refused") {
-    return fail(`cannot add this peer: ${sent.value.outcome.reason}`);
+    return refused(`cannot add this peer: ${sent.value.outcome.reason}`);
   }
   await ctx.remember(to);
   await ctx.timers.reconcile();
-  return { ok: true };
+  return sendFailure === undefined ? { ok: true } : { ok: false, reason: "failed", detail: sendFailure };
 }
 
 async function resolveRequest(
   ctx: CoreContext,
-  peer: PeerKey,
-  outcome: "accepted" | "rejected",
+  requestId: string,
+  action: "accept" | "decline" | "block",
 ): Promise<CommandResult> {
-  const snapshot = await ctx.read([peer]);
+  const snapshot = await ctx.read();
+  const now = ctx.clock.now();
   const pending = snapshot.pendingRequests.find((request) =>
-    request.from.key === peer && request.status === "pending" && request.deleted_at == null
+    request.id === requestId && request.status === "pending" && request.deleted_at == null &&
+    (request.expires_at == null || request.expires_at > now)
   );
-  if (pending === undefined) return fail("no pending request from that peer");
+  if (pending === undefined) return refused("no such pending request");
+  const peer = pending.from.key;
+  if (action === "block") return blockPeer(ctx, peer);
+  const outcome = action === "accept" ? "accepted" : "rejected";
   const resolved = await ctx.service.resolveFriendRequest(
     {
-      requestId: pending.id as never,
+      requestId: RequestIdSchema.parse(pending.id),
       peer,
       outcome,
       resolverProfile: { name: ctx.profile.name, bio: ctx.profile.bio ?? undefined },
     },
     scopeFor(ctx.key, [peer]),
-    ctx.clock.now(),
+    now,
     decisionIds({
       eventKey: ctx.ids.next("event"),
       kind: "resolve_request",
@@ -55,7 +79,7 @@ async function resolveRequest(
       requestId: pending.id,
     }),
   );
-  if (!resolved.ok) return fail(ctx.describe(resolved.error));
+  if (!resolved.ok) return commandError(ctx, resolved.error);
   const event = resolved.value.outcome;
   const delivered = await ctx.send(peer, friendOutcomeBody({
     from: ctx.key,
@@ -81,7 +105,7 @@ async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult
     ctx.clock.now(),
     { eventKey, values: { [recordIdLookupKey(eventKey, "friend_edge", peer)]: ctx.ids.next("edge") } },
   );
-  if (!blocked.ok) return fail(ctx.describe(blocked.error));
+  if (!blocked.ok) return commandError(ctx, blocked.error);
   await ctx.remember(peer);
   await ctx.timers.reconcile();
   return { ok: true };
@@ -89,39 +113,24 @@ async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult
 
 async function removeFriend(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {
   const removed = await ctx.service.removeFriend(peer, scopeFor(ctx.key, [peer]), ctx.clock.now());
-  return removed.ok ? { ok: true } : fail(ctx.describe(removed.error));
+  return removed.ok ? { ok: true } : commandError(ctx, removed.error);
 }
 
 async function unblockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {
   const unblocked = await ctx.service.unblockPeer(peer, scopeFor(ctx.key, [peer]), ctx.clock.now());
-  return unblocked.ok ? { ok: true } : fail(ctx.describe(unblocked.error));
+  return unblocked.ok ? { ok: true } : commandError(ctx, unblocked.error);
 }
 
-const COMMANDS = ["addFriend", "acceptRequest", "declineRequest", "block", "unblock", "removeFriend"];
-
-/** runs one scenario command; `to`, `from` and `peer` accept a cast name or a key. */
 export async function runCommand(
   ctx: CoreContext,
-  command: string,
-  args: Readonly<Record<string, unknown>>,
+  command: CoreCommand,
 ): Promise<CommandResult> {
-  if (!COMMANDS.includes(command)) return fail(`unknown command: ${command}`);
-  const argument = command === "addFriend"
-    ? "to"
-    : command === "block" || command === "unblock" || command === "removeFriend" ? "peer" : "from";
-  const peer = ctx.resolvePeer(args[argument]);
-  if (peer === undefined) return fail(`unknown peer for ${argument}`);
-  try {
-    switch (command) {
-      case "addFriend": return await addFriend(ctx, peer);
-      case "acceptRequest": return await resolveRequest(ctx, peer, "accepted");
-      case "declineRequest": return await resolveRequest(ctx, peer, "rejected");
-      case "block": return await blockPeer(ctx, peer);
-      case "unblock": return await unblockPeer(ctx, peer);
-      default: return await removeFriend(ctx, peer);
-    }
-  } catch (error) {
-    return fail(error instanceof Error ? error.message : String(error));
+  switch (command.kind) {
+    case "addFriend": return addFriend(ctx, command.peer, command.introduction);
+    case "respondToRequest": return resolveRequest(ctx, command.requestId, command.action);
+    case "block": return blockPeer(ctx, command.peer);
+    case "unblock": return unblockPeer(ctx, command.peer);
+    case "remove": return removeFriend(ctx, command.peer);
   }
 }
 

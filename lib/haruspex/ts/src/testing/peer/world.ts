@@ -1,16 +1,17 @@
-// builds a small world of peer cores on a loopback network and a manual clock, for tests.
+// builds a small world of peers on a loopback network and a manual clock, for tests.
 
-import { createPeerCore, type PeerCore } from "../../peer/core/core.js";
+import type { PeerKey } from "../../identity/index.js";
+import { createPeer, type Peer } from "../../peer/peer.js";
 import { createPeerCoreStore } from "../../peer/core/ids.js";
 import type { Transport } from "../../transport/ports.js";
 import { cast, castByKey, createSeqIds } from "../cast.js";
+import { createScenarioPeer } from "./adapter.js";
 import { createManualClock } from "./clock.js";
 import { createLoopbackNetwork } from "./loopback.js";
 import type { CastName, ScenarioEnv, ScenarioPeer } from "./types.js";
 
 export const castDirectory = {
-  nameOf: (key: string) => castByKey(key as never)?.name,
-  keyOf: (name: string) => cast[name as CastName]?.key,
+  nameOf: (key: PeerKey) => castByKey(key)?.name,
 };
 
 export function buildWorld(
@@ -20,21 +21,21 @@ export function buildWorld(
   const clock = createManualClock();
   const network = createLoopbackNetwork({ clock });
   const stores = Object.fromEntries(names.map((name) => [name, createPeerCoreStore(cast[name].key)]));
-  const cores = Object.fromEntries(names.map((name) => {
+  const peers = Object.fromEntries(names.map((name) => {
     const member = cast[name];
     const base = network.transportFor(member.key);
-    return [name, createPeerCore({
+    return [name, createPeer({
       identity: { key: member.key, card: member.card },
       store: stores[name],
       transport: wrap ? wrap(base, name) : base,
       clock,
       ids: createSeqIds(name),
-      name,
       directory: castDirectory,
     })];
-  })) as Record<CastName, PeerCore>;
-  const env: ScenarioEnv = { peers: cores as Record<CastName, ScenarioPeer>, clock, network };
-  return { clock, network, cores, env, stores };
+  })) as Record<CastName, Peer>;
+  const adapters = Object.fromEntries(names.map((name) => [name, createScenarioPeer(name, peers[name])])) as Record<CastName, ScenarioPeer>;
+  const env: ScenarioEnv = { peers: adapters, clock, network };
+  return { clock, network, peers, adapters, env, stores };
 }
 
 /** counts the dials a transport makes, to prove a peer stayed silent. */

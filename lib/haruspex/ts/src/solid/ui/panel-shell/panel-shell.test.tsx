@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
@@ -9,17 +10,16 @@ import { PanelToolbar } from "./panel-toolbar.jsx";
 const me: PersonView = { id: "nancy", name: "nancy", initials: "N", tone: "pink", description: "" };
 const noop = () => {};
 
-function mountToolbar(requestCount: number) {
+function mountToolbar(requestCount: number, extra?: () => JSX.Element) {
   const host = document.createElement("div");
   const dispose = render(() => (
     <PanelToolbar
       me={me}
       presence="online"
       requestCount={requestCount}
-      onAdd={noop}
       onRequests={noop}
-      onTransfers={noop}
       onProfile={noop}
+      extra={extra?.()}
       translate={key => key}
     />
   ), host);
@@ -27,6 +27,21 @@ function mountToolbar(requestCount: number) {
 }
 
 describe("panel shell", () => {
+  it("draws only requests and profile by default and renders the extra slot when given", () => {
+    const plain = mountToolbar(0);
+    const withExtra = mountToolbar(0, () => <button type="button">notes</button>);
+    try {
+      expect(plain.host.querySelectorAll("button")).toHaveLength(2);
+      expect(plain.host.querySelector(".hx-panel-toolbar__extra")).toBeNull();
+      const buttons = withExtra.host.querySelectorAll("button");
+      expect(buttons).toHaveLength(3);
+      expect(buttons[1]?.textContent).toBe("notes");
+    } finally {
+      plain.dispose();
+      withExtra.dispose();
+    }
+  });
+
   it("hides the request badge at zero and caps it above 99", () => {
     const empty = mountToolbar(0);
     const many = mountToolbar(150);

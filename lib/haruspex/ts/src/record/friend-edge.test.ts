@@ -98,6 +98,34 @@ describe("friend edge proof record", () => {
     expect(await store.list({ includeDeleted: true })).toEqual([tombstoneFixture.expected]);
   });
 
+  it("refuses unsupported new, existing and tombstoned versions without changing the row", async () => {
+    const databaseName = "future-edge-db";
+    const store = createFriendEdgeStore({ databaseName, storeName: "friends" });
+    const current = friendEdgeSchema().parse(extraFixture.input);
+    const future = { ...current, v: 2, rev: 3 };
+    const unsupported = { code: "unsupported_version", recordId: current.id };
+    await expect(store.put(future)).rejects.toMatchObject(unsupported);
+    expect(await store.get(current.id)).toBeNull();
+    await store.put(current);
+
+    const db = await openTestDb(databaseName);
+    try {
+      const seed = db.transaction("friends", "readwrite");
+      seed.objectStore("friends").put(future);
+      await transactionDone(seed);
+      await expect(store.get(current.id)).rejects.toMatchObject(unsupported);
+      await expect(store.list()).rejects.toMatchObject(unsupported);
+      await expect(store.put({ ...current, rev: 4 })).rejects.toMatchObject(unsupported);
+      await expect(store.put({ ...current, rev: 4, deleted_at: 9 })).rejects.toMatchObject(unsupported);
+      const read = db.transaction("friends", "readonly");
+      const row = read.objectStore("friends").get(current.id);
+      await transactionDone(read);
+      expect(row.result).toEqual(future);
+    } finally {
+      db.close();
+    }
+  });
+
   it("rejects mismatched peer status and accepts unknown key schemes", () => {
     const base = cloneInput(extraFixture.input);
     expect(friendEdgeSchema().safeParse({

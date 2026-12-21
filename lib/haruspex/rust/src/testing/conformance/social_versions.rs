@@ -4,7 +4,8 @@
 
 use async_trait::async_trait;
 
-use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
+use crate::error::StoreError;
+use crate::friend::{FriendDirection, FriendEdge, FriendStatus, FriendStore};
 use crate::identity::PeerKey;
 use crate::social::{
     DeltaOperation, RecordId, SocialDelta, SocialRecord, SocialRecordKind, SocialScope,
@@ -81,6 +82,43 @@ fn is_unsupported(result: &Result<(), SocialStoreError>) -> bool {
             ..
         })
     )
+}
+
+pub(crate) async fn run_friend_versions(store: &dyn FriendStore, rows: &dyn StoredRows) {
+    fn unsupported<T>(result: Result<T, StoreError>, id: &str) {
+        assert!(matches!(
+            result,
+            Err(StoreError::UnsupportedVersion { record_id, found: 2, supported: 1 })
+                if record_id == id
+        ));
+    }
+
+    let peer = remote("f2");
+    let mut future = edge("conformance-future-edge", &peer);
+    future.v = 2;
+    future.rev = 3;
+    let id = future.record_id.as_str();
+    unsupported(store.upsert_edge(future.clone()).await, id);
+    assert_eq!(rows.stored(id).await, None);
+
+    rows.seed(&future).await;
+    unsupported(store.get_edge(id).await, id);
+    unsupported(store.list_edges(None).await, id);
+    let mut rewrite = future.clone();
+    rewrite.v = 1;
+    rewrite.rev += 1;
+    unsupported(store.upsert_edge(rewrite.clone()).await, id);
+    rewrite.deleted_at = Some(9);
+    unsupported(store.upsert_edge(rewrite).await, id);
+    unsupported(store.remove_edge(id).await, id);
+
+    let current = edge("conformance-current-edge", &remote("f1"));
+    store.upsert_edge(current.clone()).await.unwrap();
+    assert_eq!(
+        store.get_edge(&current.record_id).await.unwrap(),
+        Some(current)
+    );
+    assert_eq!(rows.stored(id).await, Some((3, None, 2)));
 }
 
 pub(crate) async fn run(store: &dyn SocialStore, rows: &dyn StoredRows, owner: PeerKey) {

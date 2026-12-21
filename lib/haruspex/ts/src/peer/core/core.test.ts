@@ -9,9 +9,9 @@ import { buildWorld, countingTransport } from "../../testing/peer/world.js";
 const names: CastName[] = ["nancy", "sluggo", "phil"];
 
 async function befriend(world: ReturnType<typeof buildWorld>) {
-  await world.cores.nancy.run("addFriend", { to: "sluggo" });
+  await world.adapters.nancy.run("addFriend", { to: "sluggo" });
   await world.network.settle();
-  await world.cores.sluggo.run("acceptRequest", { from: "nancy" });
+  await world.adapters.sluggo.run("acceptRequest", { from: "nancy" });
   await world.network.settle();
 }
 
@@ -28,51 +28,51 @@ describe("peer core", () => {
     const dials: string[] = [];
     const world = buildWorld(names, (transport, name) =>
       name === "sluggo" ? countingTransport(transport, dials) : transport);
-    await world.cores.nancy.run("addFriend", { to: "sluggo" });
+    await world.adapters.nancy.run("addFriend", { to: "sluggo" });
     await world.network.settle();
     dials.length = 0;
-    expect(await world.cores.sluggo.run("block", { peer: "nancy" })).toEqual({ ok: true });
+    expect(await world.adapters.sluggo.run("block", { peer: "nancy" })).toEqual({ ok: true });
     await world.network.settle();
     expect(dials).toEqual([]);
-    expect((await world.cores.sluggo.view()).requests.incoming).toMatchObject([{ status: "rejected" }]);
-    expect((await world.cores.nancy.view()).requests.outgoing).toMatchObject([{ status: "pending" }]);
-    expect((await world.cores.sluggo.blocked()).items).toMatchObject([{ peer: cast.nancy.key }]);
+    expect((await world.adapters.sluggo.view()).requests.incoming).toMatchObject([{ status: "rejected" }]);
+    expect((await world.adapters.nancy.view()).requests.outgoing).toMatchObject([{ status: "pending" }]);
+    expect((await world.peers.sluggo.snapshot()).blocked).toMatchObject([{ id: cast.nancy.key }]);
 
-    expect(await world.cores.sluggo.run("unblock", { peer: "nancy" })).toEqual({ ok: true });
-    expect((await world.cores.sluggo.blocked()).items).toEqual([]);
-    expect(await world.cores.sluggo.run("unblock", { peer: "nancy" })).toEqual({ ok: true });
-    expect(await world.cores.sluggo.run("unblock", { peer: "phil" })).toEqual({ ok: true });
+    expect(await world.adapters.sluggo.run("unblock", { peer: "nancy" })).toEqual({ ok: true });
+    expect((await world.peers.sluggo.snapshot()).blocked).toEqual([]);
+    expect(await world.adapters.sluggo.run("unblock", { peer: "nancy" })).toEqual({ ok: true });
+    expect(await world.adapters.sluggo.run("unblock", { peer: "phil" })).toEqual({ ok: true });
   });
 
   it("a blocked peer's request leaves no row and gets no reply", async () => {
     const dials: string[] = [];
     const world = buildWorld(names, (transport, name) =>
       name === "sluggo" ? countingTransport(transport, dials) : transport);
-    await world.cores.sluggo.run("block", { peer: "nancy" });
-    await world.cores.nancy.run("addFriend", { to: "sluggo" });
+    await world.adapters.sluggo.run("block", { peer: "nancy" });
+    await world.adapters.nancy.run("addFriend", { to: "sluggo" });
     await world.network.settle();
     expect(dials).toEqual([]);
-    expect((await world.cores.sluggo.view()).requests.incoming).toEqual([]);
-    expect((await world.cores.nancy.view()).requests.outgoing).toMatchObject([{ status: "pending" }]);
+    expect((await world.adapters.sluggo.view()).requests.incoming).toEqual([]);
+    expect((await world.adapters.nancy.view()).requests.outgoing).toMatchObject([{ status: "pending" }]);
   });
 
   it("adding a peer twice keeps one request and one send", async () => {
     const dials: string[] = [];
     const world = buildWorld(names, (transport, name) =>
       name === "nancy" ? countingTransport(transport, dials) : transport);
-    expect(await world.cores.nancy.run("addFriend", { to: "sluggo" })).toEqual({ ok: true });
-    expect(await world.cores.nancy.run("addFriend", { to: "sluggo" })).toEqual({ ok: true });
+    expect(await world.adapters.nancy.run("addFriend", { to: "sluggo" })).toEqual({ ok: true });
+    expect(await world.adapters.nancy.run("addFriend", { to: "sluggo" })).toEqual({ ok: true });
     await world.network.settle();
     expect(dials).toHaveLength(1);
-    expect((await world.cores.nancy.view()).requests.outgoing).toHaveLength(1);
-    expect((await world.cores.sluggo.view()).requests.incoming).toHaveLength(1);
+    expect((await world.adapters.nancy.view()).requests.outgoing).toHaveLength(1);
+    expect((await world.adapters.sluggo.view()).requests.incoming).toHaveLength(1);
   });
 
   it("refuses to add yourself or a friend", async () => {
     const world = buildWorld(names);
-    expect(await world.cores.nancy.run("addFriend", { to: "nancy" })).toMatchObject({ ok: false });
+    expect(await world.adapters.nancy.run("addFriend", { to: "nancy" })).toMatchObject({ ok: false });
     await befriend(world);
-    expect(await world.cores.nancy.run("addFriend", { to: "sluggo" })).toMatchObject({
+    expect(await world.adapters.nancy.run("addFriend", { to: "sluggo" })).toMatchObject({
       ok: false,
       error: expect.stringContaining("already_friend"),
     });
@@ -80,29 +80,29 @@ describe("peer core", () => {
 
   it("a requester learns a missed outcome by resending, and the answer is the recorded outcome", async () => {
     const world = buildWorld(names);
-    await world.cores.nancy.run("addFriend", { to: "sluggo" });
+    await world.adapters.nancy.run("addFriend", { to: "sluggo" });
     await world.network.settle();
     world.network.setOnline(cast.nancy.key, false);
-    await world.cores.sluggo.run("acceptRequest", { from: "nancy" });
+    await world.adapters.sluggo.run("acceptRequest", { from: "nancy" });
     await world.network.settle();
-    expect(world.cores.sluggo.emergent().map((item) => item.code)).toContain("outcome_unsent");
-    expect((await world.cores.nancy.view()).friends).toEqual([]);
+    expect((await world.peers.sluggo.snapshot()).findings.map((item) => item.code)).toContain("outcome_unsent");
+    expect((await world.adapters.nancy.view()).friends).toEqual([]);
     world.network.setOnline(cast.nancy.key, true);
     world.clock.advance(31_000);
     await world.network.settle();
-    expect((await world.cores.nancy.view()).friends).toEqual([{ peer: "sluggo", status: "accepted" }]);
+    expect((await world.adapters.nancy.view()).friends).toEqual([{ peer: "sluggo", status: "accepted" }]);
   });
 
   it("keeps pending requests and their retries across a restart", async () => {
     const world = buildWorld(names);
     world.network.setOnline(cast.sluggo.key, false);
-    await world.cores.nancy.run("addFriend", { to: "sluggo" });
-    await world.cores.nancy.restart();
-    expect((await world.cores.nancy.view()).requests.outgoing).toMatchObject([{ to: "sluggo", status: "pending" }]);
+    await world.adapters.nancy.run("addFriend", { to: "sluggo" });
+    await world.adapters.nancy.restart();
+    expect((await world.adapters.nancy.view()).requests.outgoing).toMatchObject([{ to: "sluggo", status: "pending" }]);
     world.network.setOnline(cast.sluggo.key, true);
     world.clock.advance(31_000);
     await world.network.settle();
-    expect((await world.cores.sluggo.view()).requests.incoming).toMatchObject([{ from: "nancy" }]);
+    expect((await world.adapters.sluggo.view()).requests.incoming).toMatchObject([{ from: "nancy" }]);
   });
 
   it("takes the sender from the transport, not the message body", async () => {
@@ -114,7 +114,7 @@ describe("peer core", () => {
       fromUsername: "nancy",
       requestId: "spoofed",
     });
-    expect((await world.cores.sluggo.view()).requests.incoming).toMatchObject([{ from: "phil" }]);
+    expect((await world.adapters.sluggo.view()).requests.incoming).toMatchObject([{ from: "phil" }]);
   });
 
   it("drops an accept nobody asked for and a request without an id", async () => {
@@ -125,10 +125,10 @@ describe("peer core", () => {
     await sendFrame(world, "phil", "sluggo", {
       type: "friend-request", v: 1, fromNodeId: cast.phil.key, fromUsername: "phil",
     });
-    const view = await world.cores.sluggo.view();
+    const view = await world.adapters.sluggo.view();
     expect(view.friends).toEqual([]);
     expect(view.requests.incoming).toEqual([]);
-    expect(world.cores.sluggo.emergent().map((item) => item.code)).toContain("friend_request_without_id");
+    expect((await world.peers.sluggo.snapshot()).findings.map((item) => item.code)).toContain("friend_request_without_id");
   });
 
   it("friendship grants no access", async () => {
@@ -144,7 +144,7 @@ describe("peer core", () => {
   it("removing a friend leaves no edge in the view", async () => {
     const world = buildWorld(names);
     await befriend(world);
-    expect(await world.cores.nancy.run("removeFriend", { peer: "sluggo" })).toEqual({ ok: true });
-    expect((await world.cores.nancy.view()).friends).toEqual([]);
+    expect(await world.adapters.nancy.run("removeFriend", { peer: "sluggo" })).toEqual({ ok: true });
+    expect((await world.adapters.nancy.view()).friends).toEqual([]);
   });
 });

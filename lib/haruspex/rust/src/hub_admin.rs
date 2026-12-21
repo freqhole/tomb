@@ -89,7 +89,8 @@ fn admin_edge(
             .unwrap_or(FriendDirection::Inbound),
         now,
     )
-    .carry_from(existing);
+    .carry_from(existing)
+    .map_err(|error| error.to_string())?;
     edge.alias = existing.and_then(|edge| edge.alias.clone());
     edge.group_name = existing.and_then(|edge| edge.group_name.clone());
     Ok(edge)

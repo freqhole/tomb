@@ -9,12 +9,12 @@ import { Pane, Stage } from "../../_stage/stage";
 import { panelTabs, translatePanelToolbar } from "../../components/panel-shell/fixtures";
 import { confirmationWord, consequences, toggles, translateSettings } from "../../components/settings/fixtures";
 
-const shellKeys = ["onAdd", "onRequests", "onTransfers", "onProfile", "onSelectTab"] as const;
+const shellKeys = ["onRequests", "onProfile", "onSelectTab"] as const;
 const settingsKeys = [
   "onStart", "onStop", "onProfileVisibilityChange", "onIncomingRequestsChange", "onToggle",
   "onExport", "onRequestDestroy", "onTypedChange", "onConfirmDestroy", "onCancelDestroy",
 ] as const;
-type Shell = { onAdd: () => void; onRequests: () => void; onTransfers: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void };
+type Shell = { onRequests: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void };
 type Handlers = Shell & Pick<SettingsScreenProps, (typeof settingsKeys)[number]>;
 type HandlerKey = keyof Handlers;
 const panes = ["nancy", "rollo", "phil"] as const;
@@ -30,7 +30,7 @@ function Panel(props: { me: PersonView; online: boolean; on: Handlers; children:
     <>
       <PanelToolbar
         me={props.me} presence={props.online ? "online" : "offline"} requestCount={0} translate={translatePanelToolbar}
-        onAdd={props.on.onAdd} onRequests={props.on.onRequests} onTransfers={props.on.onTransfers} onProfile={props.on.onProfile}
+        onRequests={props.on.onRequests} onProfile={props.on.onProfile}
       />
       <PanelPopover ariaLabel={`${props.me.name}'s panel`} tabs={panelTabs} selected="settings" onSelect={props.on.onSelectTab}>
         {props.children}
@@ -50,6 +50,7 @@ function Settings(props: { args: ScenarioArgs; name: PaneName; online: boolean; 
         backup={{ lastExportLabel: "last exported nov 2, 2026" }}
         danger={{ confirmOpen: props.confirmOpen, typed: props.typed, confirmationWord, consequences }}
         translate={translateSettings}
+        hideHeading
       />
     </Panel>
   );

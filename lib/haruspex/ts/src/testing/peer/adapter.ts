@@ -1,0 +1,77 @@
+import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import type { Peer, PeerResult } from "../../peer/api.js";
+import { cast, castByKey } from "../cast.js";
+import type { CastName, ScenarioPeer, ScenarioView } from "./types.js";
+
+function keyOf(value: unknown): PeerKey | undefined {
+  if (typeof value !== "string") return undefined;
+  if (Object.hasOwn(cast, value)) return cast[value as CastName].key;
+  const parsed = parsePeerKey(value);
+  return parsed.ok ? parsed.peer_key : undefined;
+}
+
+function nameOf(id: string): string {
+  const parsed = parsePeerKey(id);
+  return (parsed.ok ? castByKey(parsed.peer_key)?.name : undefined) ?? id;
+}
+
+function commandResult(result: PeerResult) {
+  if (result.ok) return result;
+  return { ok: false as const, error: result.reason === "not_implemented" ? result.capability : result.detail };
+}
+
+const scenarioStatus = (status: string) => status === "declined" ? "rejected" : status;
+
+export function createScenarioPeer(name: CastName, peer: Peer): ScenarioPeer {
+  return {
+    name,
+    async run(command, args) {
+      switch (command) {
+        case "addFriend": {
+          const to = keyOf(args.to);
+          if (to === undefined) return { ok: false, error: "unknown peer for to" };
+          return commandResult(await peer.addFriend(to, typeof args.introduction === "string" ? args.introduction : undefined));
+        }
+        case "acceptRequest":
+        case "declineRequest": {
+          const from = keyOf(args.from);
+          const request = (await peer.snapshot()).requests.incoming.find(
+            (item) => item.person.id === from && item.status === "pending",
+          );
+          if (!request) return { ok: false, error: "no pending request from that peer" };
+          return commandResult(await peer.respondToRequest(request.id, command === "acceptRequest" ? "accept" : "decline"));
+        }
+        case "block":
+        case "removeFriend":
+        case "unblock": {
+          const target = keyOf(args.peer);
+          if (target === undefined) return { ok: false, error: "unknown peer for peer" };
+          if (command === "unblock") return commandResult(await peer.unblock(target));
+          return commandResult(await peer.manageFriend(target, command === "block" ? "block" : "remove"));
+        }
+        default: return { ok: false, error: `unknown command: ${command}` };
+      }
+    },
+    async view() {
+      const { friends, blocked, requests } = await peer.snapshot();
+      const edges: ScenarioView["friends"][number][] = [
+        ...friends.groups.flatMap((group) => group.friends.map(
+          (friend) => ({ peer: nameOf(friend.person.id), status: "accepted" as const }),
+        )),
+        ...blocked.map((person) => ({ peer: nameOf(person.id), status: "blocked" as const })),
+      ];
+      return {
+        friends: edges.sort((a, b) => a.peer.localeCompare(b.peer)),
+        requests: {
+          incoming: requests.incoming.map((request) => ({
+            from: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,
+          })).sort((a, b) => a.from.localeCompare(b.from)),
+          outgoing: requests.outgoing.map((request) => ({
+            to: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,
+          })).sort((a, b) => a.to.localeCompare(b.to)),
+        },
+      };
+    },
+    restart: () => peer.restart(),
+  };
+}

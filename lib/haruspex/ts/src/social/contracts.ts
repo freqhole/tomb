@@ -8,7 +8,7 @@ import {
   measureJson,
   type RecordLimits,
 } from "../record/extra.js";
-import { isSupportedRecordVersion, SUPPORTED_RECORD_V } from "../record/support.js";
+import { assertSupportedRecord, type SocialStoreError } from "./store-error.js";
 import {
   FriendRequestOutcomeEventSchema,
   IncomingFriendRequestSchema,
@@ -477,38 +477,7 @@ export function decisionClaimStateSchema(options?: SocialRecordOptions): z.ZodTy
 
 export const DecisionClaimStateSchema = decisionClaimStateSchema();
 
-export type SocialStoreErrorCode =
-  | "conflict"
-  | "claim_conflict"
-  | "claim_mismatch"
-  | "unavailable"
-  | "unsupported_version"
-  | "corrupt_record";
-
-export class SocialStoreError extends Error {
-  constructor(
-    readonly code: SocialStoreErrorCode,
-    readonly detail: string,
-    readonly recordId?: RecordId,
-    readonly target?: string,
-  ) {
-    super(detail);
-    this.name = "SocialStoreError";
-  }
-}
-
-/**
- * a build must not read or rewrite a typed record whose `v` is above what it supports: the
- * record reads as unsupported and a write that would replace or soft-delete it is refused.
- */
-export function assertSupportedRecord(record: { readonly id: string; readonly v: number }): void {
-  if (isSupportedRecordVersion(record.v)) return;
-  throw new SocialStoreError(
-    "unsupported_version",
-    `record ${record.id} has version ${record.v}; this build supports up to ${SUPPORTED_RECORD_V}`,
-    RecordIdSchema.parse(record.id),
-  );
-}
+export { assertSupportedRecord, SocialStoreError, type SocialStoreErrorCode } from "./store-error.js";
 
 export interface SocialTransaction {
   load(scope: SocialScope): Promise<SocialSnapshot>;

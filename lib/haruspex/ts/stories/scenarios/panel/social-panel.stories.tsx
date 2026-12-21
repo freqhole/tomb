@@ -13,9 +13,10 @@ import { translateProfileView } from "../../components/profile/fixtures";
 import { translateBox } from "../../components/requests/box-fixtures";
 
 type PaneName = "nancy" | "sluggo" | "fritzi";
-type ShellKey = "onAdd" | "onRequests" | "onTransfers" | "onProfile";
+type ShellKey = "onRequests" | "onProfile";
 type ShellArgs = { [K in `${PaneName}.${ShellKey}`]: () => void } & { [K in `${PaneName}.onSelectTab`]: (tab: PanelTab) => void };
 type ScenarioArgs = ShellArgs & {
+  "nancy.onAddFriend": () => void;
   "nancy.onSelectFriend": (personId: string) => void;
   "nancy.onToggleGroup": (open: boolean) => void;
   "sluggo.onRequestAction": RequestBoxProps["onAction"];
@@ -32,7 +33,7 @@ function Panel(props: { args: ScenarioArgs; name: PaneName; requestCount: number
       <PanelToolbar
         me={people[props.name]} presence="online" requestCount={props.requestCount} translate={translatePanelToolbar}
         active={props.tab === "requests" || props.tab === "profile" ? props.tab : undefined}
-        onAdd={on("onAdd")} onRequests={on("onRequests")} onTransfers={on("onTransfers")} onProfile={on("onProfile")}
+        onRequests={on("onRequests")} onProfile={on("onProfile")}
       />
       <PanelPopover
         ariaLabel={`${props.name}'s panel`} selected={props.tab} primaryAction={props.primaryAction}
@@ -62,12 +63,12 @@ const swatchOptions: readonly AccentSwatchOption[] = (["pink", "violet", "blue",
 const meta = {
   title: "Scenarios/Panel/Social panel",
   parameters: {
-    haruspex: { flow: "panel", previewOnly: true, needs: ["peer.friendDirectory", "peer.presence", "peer.friendGroups", "peer.relayMarker", "peer.requestInbox", "peer.transfers", "peer.setProfile"] },
+    haruspex: { flow: "panel", previewOnly: true, needs: ["peer.friendDirectory", "peer.presence", "peer.friendGroups", "peer.relayMarker", "peer.requestInbox", "peer.setProfile"] },
   },
   args: {
-    "nancy.onAdd": fn(), "nancy.onRequests": fn(), "nancy.onTransfers": fn(), "nancy.onProfile": fn(), "nancy.onSelectTab": fn(),
-    "sluggo.onAdd": fn(), "sluggo.onRequests": fn(), "sluggo.onTransfers": fn(), "sluggo.onProfile": fn(), "sluggo.onSelectTab": fn(),
-    "fritzi.onAdd": fn(), "fritzi.onRequests": fn(), "fritzi.onTransfers": fn(), "fritzi.onProfile": fn(), "fritzi.onSelectTab": fn(),
+    "nancy.onRequests": fn(), "nancy.onProfile": fn(), "nancy.onSelectTab": fn(), "nancy.onAddFriend": fn(),
+    "sluggo.onRequests": fn(), "sluggo.onProfile": fn(), "sluggo.onSelectTab": fn(),
+    "fritzi.onRequests": fn(), "fritzi.onProfile": fn(), "fritzi.onSelectTab": fn(),
     "nancy.onSelectFriend": fn(), "nancy.onToggleGroup": fn(),
     "sluggo.onRequestAction": fn(), "sluggo.onSelectBox": fn(), "sluggo.onToggleResolved": fn(), "sluggo.onClearAll": fn(),
     "fritzi.onAccentSelect": fn(),
@@ -79,7 +80,7 @@ const meta = {
         <Pane name={`${people.nancy.name} · friends`}>
           <Panel
             args={args} name="nancy" requestCount={2} tab="friends"
-            primaryAction={<button type="button" class="hx-button hx-button--primary" style={{ width: "100%" }} onClick={() => args["nancy.onAdd"]()}>add friend</button>}
+            primaryAction={<button type="button" class="hx-button hx-button--primary" style={{ width: "100%" }} onClick={() => args["nancy.onAddFriend"]()}>add friend</button>}
           >
             <For each={ungrouped}>{row}</For>
             <For each={grouped}>{group => (

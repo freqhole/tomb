@@ -1,31 +1,30 @@
-import { Show } from "solid-js";
+import { Show, type JSX } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
 
-export type PanelToolbarTranslate = (key: "add" | "requests" | "requests-count" | "transfers" | "profile") => string;
+export type PanelToolbarTranslate = (key: "requests" | "requests-count" | "profile") => string;
 
-export type PanelToolbarItem = "add" | "requests" | "transfers" | "profile";
+export type PanelToolbarItem = "requests" | "profile";
 
 export interface PanelToolbarClasses {
   root?: string;
   button?: string;
-  add?: string;
   badge?: string;
   avatar?: string;
   presence?: string;
+  extra?: string;
 }
 
 export interface PanelToolbarProps {
   me: PersonView;
   presence: FriendPresence; // needs: peer.presence
   requestCount: number; // needs: peer.requestInbox
-  transfersActive?: boolean; // needs: peer.transfers
   active?: PanelToolbarItem;
-  onAdd: () => void;
   onRequests: () => void;
-  onTransfers: () => void;
   onProfile: () => void;
+  // host-supplied controls drawn before the avatar; nothing by default
+  extra?: JSX.Element;
   translate: PanelToolbarTranslate;
   class?: string;
   classes?: PanelToolbarClasses;
@@ -38,15 +37,6 @@ export function PanelToolbar(props: PanelToolbarProps) {
 
   return (
     <div class={joinClasses("hx-panel-toolbar", props.classes?.root, props.class)}>
-      <button
-        type="button"
-        class={buttonClass("hx-panel-toolbar__add", props.classes?.add)}
-        aria-label={props.translate("add")}
-        aria-pressed={pressed("add")}
-        onClick={() => props.onAdd()}
-      >
-        <span aria-hidden="true">+</span>
-      </button>
       <button
         type="button"
         class={buttonClass()}
@@ -62,19 +52,9 @@ export function PanelToolbar(props: PanelToolbarProps) {
           <span class={joinClasses("hx-panel-toolbar__badge", props.classes?.badge)} aria-hidden="true">{badge()}</span>
         </Show>
       </button>
-      <button
-        type="button"
-        class={buttonClass()}
-        aria-label={props.translate("transfers")}
-        aria-pressed={pressed("transfers")}
-        data-active={props.transfersActive ? "true" : undefined}
-        onClick={() => props.onTransfers()}
-      >
-        <svg class="hx-panel-toolbar__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M8 20V4m0 0L4 8m4-4 4 4" />
-          <path d="M16 4v16m0 0 4-4m-4 4-4-4" />
-        </svg>
-      </button>
+      <Show when={props.extra}>
+        <div class={joinClasses("hx-panel-toolbar__extra", props.classes?.extra)}>{props.extra}</div>
+      </Show>
       <button
         type="button"
         class={buttonClass("hx-panel-toolbar__profile")}

@@ -1,8 +1,9 @@
-import { ProfileEditor } from "@freqhole/haruspex/solid/ui";
+import { AvatarPicker, ProfileEditor } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { accentOptions, avatarReference, NancyAvatar, profileDrafts as drafts, translateProfileEditor } from "./fixtures";
+import { people } from "../../_data/cast";
+import { accentOptions, avatarImageUrl, avatarReference, NancyAvatar, profileDrafts as drafts, translateAvatarPicker, translateProfileEditor } from "./fixtures";
 
 const meta = {
   title: "Components/Profile/Profile editor",
@@ -46,3 +47,27 @@ export const NameTooLong: Story = {
 };
 export const Saving: Story = { args: { draft: drafts.filled, status: "saving" } };
 export const Saved: Story = { args: { draft: drafts.filled, status: "saved" } };
+
+const picker = { onPick: fn(), onSave: fn(), onClear: fn() };
+
+export const WithAvatarPicker: Story = {
+  args: { draft: drafts.filled },
+  render: args => (
+    <main>
+      <ProfileEditor
+        {...args}
+        avatarPreview={
+          <AvatarPicker
+            name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
+            state="preview" value={avatarImageUrl} maxBytes={256 * 1024} translate={translateAvatarPicker}
+            onPick={picker.onPick} onSave={picker.onSave} onClear={picker.onClear}
+          />
+        }
+      />
+    </main>
+  ),
+  parameters: {
+    docs: { description: { story: "the avatar picker composed into the editor's avatar preview slot." } },
+    haruspex: { flow: "F5", previewOnly: true, needs: ["peer.setProfile", "peer.avatarBlob"] },
+  },
+};

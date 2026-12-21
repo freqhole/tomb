@@ -119,7 +119,7 @@
           "min": "1.2.0",
           "reason": "friend requests need 1.2.0",
           "deprecated": [
-            { "from": "1.2.0", "to": "1.4.0", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 },
+            { "from": "1.2.0", "to": "1.4.0", "reason": "the 1.2 and 1.3 lines end soon" },
             { "from": "1.3.0", "to": "1.5.0", "reason": "never reached for 1.3.x" }
           ]
         },
@@ -149,13 +149,13 @@
   "verdict_cases": [
     { "name": "below the minimum", "policy": "default", "agent": { "name": "skein", "version": "1.1.9" }, "expected": { "kind": "update-required", "min": "1.2.0", "reason": "friend requests need 1.2.0" } },
     { "name": "a prerelease of the minimum is below it", "policy": "default", "agent": { "name": "skein", "version": "1.2.0-rc.1" }, "expected": { "kind": "update-required", "min": "1.2.0", "reason": "friend requests need 1.2.0" } },
-    { "name": "exactly the minimum is in the first range", "policy": "default", "agent": { "name": "skein", "version": "1.2.0" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 } },
-    { "name": "inside the first range", "policy": "default", "agent": { "name": "skein", "version": "1.3.9" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 } },
-    { "name": "the first listed range wins on overlap", "policy": "default", "agent": { "name": "skein", "version": "1.3.5" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 } },
+    { "name": "exactly the minimum is in the first range", "policy": "default", "agent": { "name": "skein", "version": "1.2.0" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon" } },
+    { "name": "inside the first range", "policy": "default", "agent": { "name": "skein", "version": "1.3.9" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon" } },
+    { "name": "the first listed range wins on overlap", "policy": "default", "agent": { "name": "skein", "version": "1.3.5" }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon" } },
     { "name": "the second range applies past the first", "policy": "default", "agent": { "name": "skein", "version": "1.4.0" }, "expected": { "kind": "deprecated", "reason": "never reached for 1.3.x" } },
     { "name": "the end of every range is ok", "policy": "default", "agent": { "name": "skein", "version": "1.5.0" }, "expected": { "kind": "ok" } },
     { "name": "a newer release is ok", "policy": "default", "agent": { "name": "skein", "version": "2.0.0" }, "expected": { "kind": "ok" } },
-    { "name": "a range with no reason and no until", "policy": "default", "agent": { "name": "spume", "version": "1.9.0" }, "expected": { "kind": "deprecated" } },
+    { "name": "a range with no reason", "policy": "default", "agent": { "name": "spume", "version": "1.9.0" }, "expected": { "kind": "deprecated" } },
     { "name": "1.10.0 is above 1.9.0 and leaves the range", "policy": "default", "agent": { "name": "spume", "version": "1.10.0" }, "expected": { "kind": "ok" } },
     { "name": "below a range is ok", "policy": "default", "agent": { "name": "spume", "version": "1.8.0" }, "expected": { "kind": "ok" } },
     { "name": "a rule with nothing to say is ok", "policy": "default", "agent": { "name": "plain", "version": "0.0.1" }, "expected": { "kind": "ok" } },
@@ -167,7 +167,7 @@
     { "name": "an unknown peer is allowed by an allow policy", "policy": "default", "agent": null, "expected": { "kind": "unknown", "action": "allow" } },
     { "name": "an unknown peer is denied by a deny policy", "policy": "strict", "agent": null, "expected": { "kind": "unknown", "action": "deny" } },
     { "name": "an empty policy allows a known agent", "policy": "empty", "agent": { "name": "skein", "version": "0.0.1" }, "expected": { "kind": "ok" } },
-    { "name": "agreed features do not change the verdict", "policy": "default", "agent": { "name": "skein", "version": "1.2.0" }, "features": { "relay": 1 }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon", "until": 1800000000000 } },
+    { "name": "agreed features do not change the verdict", "policy": "default", "agent": { "name": "skein", "version": "1.2.0" }, "features": { "relay": 1 }, "expected": { "kind": "deprecated", "reason": "the 1.2 and 1.3 lines end soon" } },
     { "name": "agreed features do not rescue an unknown peer", "policy": "strict", "agent": null, "features": { "relay": 1 }, "expected": { "kind": "unknown", "action": "deny" } }
   ],
   "invalid_policies": [
@@ -185,9 +185,6 @@
     { "name": "a range with a malformed to", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "2" }] }] } },
     { "name": "an empty range", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "1.0.0" }] }] } },
     { "name": "a backwards range", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "2.0.0", "to": "1.0.0" }] }] } },
-    { "name": "a negative until", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "2.0.0", "until": -1 }] }] } },
-    { "name": "a fractional until", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "2.0.0", "until": 1.5 }] }] } },
-    { "name": "a string until", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "2.0.0", "until": "soon" }] }] } },
     { "name": "deprecated that is not an array", "policy": { "onUnknown": "allow", "rules": [{ "agent": "skein", "deprecated": {} }] } }
   ]
 }

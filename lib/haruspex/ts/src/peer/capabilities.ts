@@ -1,0 +1,5 @@
+import type { PeerCapability } from "./api.js";
+
+export const IMPLEMENTED_CAPABILITIES: ReadonlySet<PeerCapability> = new Set([
+  "addFriend", "respondToRequest", "requestInbox", "requestOutcomes", "friendDirectory",
+]);

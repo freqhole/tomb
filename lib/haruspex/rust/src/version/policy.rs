@@ -1,8 +1,8 @@
 //! the version policy and the pure function that judges a peer against it.
 //!
 //! a policy is data owned by the app or the user. haruspex evaluates it and reports a verdict;
-//! it never cuts anyone off on its own. there is no clock here: `until` is returned as given and
-//! the caller compares it with the time.
+//! it never cuts anyone off on its own. there is no clock here and no time-based window: a
+//! release is deprecated only when the owner lists it.
 
 use std::collections::HashSet;
 
@@ -14,9 +14,6 @@ use crate::protocol::Agreed;
 
 use super::agent::{AgentInfo, MAX_AGENT_NAME_BYTES};
 use super::semver::{Semver, VersionRange};
-
-/// the largest time value a policy may carry, the same bound as other millisecond timestamps.
-const MAX_UNTIL: u64 = (1 << 53) - 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[error("invalid version policy: {0}")]
@@ -38,8 +35,6 @@ pub enum OnUnknown {
 pub struct DeprecatedRange {
     pub range: VersionRange,
     pub reason: Option<String>,
-    /// when the policy owner expects to raise the minimum; returned as given.
-    pub until: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,8 +58,6 @@ pub enum Verdict {
     Deprecated {
         #[serde(skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        until: Option<u64>,
     },
     UpdateRequired {
         min: Semver,
@@ -98,19 +91,9 @@ fn parse_range(value: &Value) -> Result<DeprecatedRange, PolicyError> {
         .ok_or_else(|| invalid("a deprecated range must be an object"))?;
     let range = VersionRange::new(version_field(object, "from")?, version_field(object, "to")?)
         .map_err(|error| invalid(error.to_string()))?;
-    let until = match object.get("until") {
-        None => None,
-        Some(value) => Some(
-            value
-                .as_u64()
-                .filter(|until| *until <= MAX_UNTIL)
-                .ok_or_else(|| invalid("until must be a non-negative integer time"))?,
-        ),
-    };
     Ok(DeprecatedRange {
         range,
         reason: optional_text(object, "reason")?,
-        until,
     })
 }
 
@@ -195,7 +178,6 @@ pub fn evaluate_peer(
     {
         Some(entry) => Verdict::Deprecated {
             reason: entry.reason.clone(),
-            until: entry.until,
         },
         None => Verdict::Ok,
     }

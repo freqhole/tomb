@@ -1,8 +1,27 @@
 // static cast data shared by the panel stories. ids and dates are made up and fixed so stories stay stable.
-import { storyPeople } from "@freqhole/haruspex/testing";
+import { castKey, storyPeople } from "@freqhole/haruspex/testing";
 
 export const people = storyPeople;
 export type CastName = keyof typeof storyPeople;
+
+export const castRoles: Record<CastName, string> = {
+  nancy: "you, the main viewpoint",
+  sluggo: "the close friend with requests waiting",
+  fritzi: "the aunt who is often offline",
+  rollo: "the nearby friend",
+  butch: "the friend reached through a relay",
+  irma: "the record club organizer",
+  oona: "a hub node",
+  phil: "an offline hub node behind a relay",
+};
+
+// first and last few hex digits of the deterministic cast key from the testing export
+export function shortCastKey(name: CastName): string {
+  const hex = castKey(name).slice(castKey(name).indexOf(":") + 1);
+  return `${hex.slice(0, 4)}…${hex.slice(-4)}`;
+}
+
+export const castNames = Object.keys(storyPeople) as CastName[];
 
 export interface PanelFriendData {
   alias?: string;

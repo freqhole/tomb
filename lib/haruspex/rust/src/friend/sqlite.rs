@@ -3,6 +3,7 @@
 use async_trait::async_trait;
 use sqlx::SqlitePool;
 
+use super::store::ensure_supported;
 use super::{FriendDirection, FriendEdge, FriendStatus, FriendStore, FRIEND_EDGE_V};
 use crate::error::StoreError;
 use crate::identity::foundation::IrohTransport;
@@ -38,10 +39,21 @@ struct FriendRow {
     extra: String,
 }
 
+fn checked_version(record_id: &str, raw: i64) -> Result<u32, StoreError> {
+    let version = u32::try_from(raw.max(0))
+        .map_err(|_| StoreError::Conflict(format!("invalid friend record version: {raw}")))?;
+    if raw < 0 {
+        return Ok(FRIEND_EDGE_V);
+    }
+    ensure_supported(record_id, version)?;
+    Ok(version)
+}
+
 impl TryFrom<FriendRow> for FriendEdge {
     type Error = StoreError;
 
     fn try_from(row: FriendRow) -> Result<Self, Self::Error> {
+        let v = checked_version(&row.record_id, row.v)?;
         let peer_key = match row.peer_key.as_deref() {
             Some(text) => Some(PeerKey::parse(text).map_err(|error| {
                 StoreError::Conflict(format!("invalid persisted peer key: {error}"))
@@ -104,7 +116,7 @@ impl TryFrom<FriendRow> for FriendEdge {
             updated_at: row.updated_at,
             rev: u64::try_from(row.rev).unwrap_or(0),
             deleted_at: row.deleted_at,
-            v: u32::try_from(row.v).unwrap_or(FRIEND_EDGE_V),
+            v,
             ext,
             extra,
         })
@@ -114,6 +126,7 @@ impl TryFrom<FriendRow> for FriendEdge {
 #[async_trait]
 impl FriendStore for SqliteFriendStore {
     async fn upsert_edge(&self, edge: FriendEdge) -> Result<FriendEdge, StoreError> {
+        ensure_supported(&edge.record_id, edge.v)?;
         let status = edge.status.as_str();
         let direction = edge.direction.as_str();
         if !edge.ext.is_valid() {
@@ -153,6 +166,14 @@ impl FriendStore for SqliteFriendStore {
             ));
         }
 
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(version) = sqlx::query_scalar("SELECT v FROM friendz WHERE record_id = ?1")
+            .bind(&edge.record_id)
+            .fetch_optional(&mut *tx)
+            .await?
+        {
+            checked_version(&edge.record_id, version)?;
+        }
         let row = sqlx::query_as::<_, FriendRow>(
             r#"
             INSERT INTO friendz
@@ -190,11 +211,13 @@ impl FriendStore for SqliteFriendStore {
         .bind(i64::from(edge.v))
         .bind(ext)
         .bind(extra)
-        .fetch_one(&self.pool)
+        .fetch_one(&mut *tx)
         .await
         .map_err(friend_upsert_error)?;
 
-        row.try_into()
+        let edge = row.try_into()?;
+        tx.commit().await?;
+        Ok(edge)
     }
 
     async fn get_edge(&self, query: &str) -> Result<Option<FriendEdge>, StoreError> {
@@ -249,23 +272,33 @@ impl FriendStore for SqliteFriendStore {
     }
 
     async fn remove_edge(&self, query: &str) -> Result<(), StoreError> {
-        sqlx::query(
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row: Option<(String, i64)> = sqlx::query_as(
             r#"
-            DELETE FROM friendz
-            WHERE record_id = (
-                SELECT record_id FROM friendz
-                WHERE record_id = ?1 OR iroh_node_id = ?1
-                ORDER BY CASE WHEN record_id = ?1 THEN 0 ELSE 1 END
-                LIMIT 1
-            )
+            SELECT record_id, v FROM friendz
+            WHERE record_id = ?1 OR iroh_node_id = ?1
+            ORDER BY CASE WHEN record_id = ?1 THEN 0 ELSE 1 END
+            LIMIT 1
             "#,
         )
         .bind(query)
-        .execute(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
+        if let Some((id, version)) = row {
+            checked_version(&id, version)?;
+            sqlx::query("DELETE FROM friendz WHERE record_id = ?1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "sqlite_version_tests.rs"]
+mod version_tests;
 
 fn friend_upsert_error(error: sqlx::Error) -> StoreError {
     if let Some(database_error) = error.as_database_error() {

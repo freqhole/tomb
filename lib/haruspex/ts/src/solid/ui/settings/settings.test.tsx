@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ConnectionRow } from "./connection-row.jsx";
 import { DangerZone } from "./danger-zone.jsx";
 import { SegmentedChoice } from "./segmented-choice.jsx";
+import { SettingsScreen } from "./settings-screen.jsx";
 import { ToggleRow } from "./toggle-row.jsx";
 
 function mount(view: () => JSX.Element) {
@@ -99,6 +100,29 @@ describe("settings pieces", () => {
       expect(onConfirmDestroy).toHaveBeenCalledOnce();
     } finally {
       ready.dispose();
+    }
+  });
+
+  it("drops the screen heading when the host already labels it", () => {
+    const props = {
+      connection: { status: "offline" as const },
+      profileVisibility: "friends" as const,
+      incomingRequests: "everyone" as const,
+      toggles: [],
+      backup: {},
+      danger: { confirmOpen: false, typed: "", confirmationWord: "destroy", consequences: [] },
+      translate: (key: string) => `t:${key}`,
+      onStart: vi.fn(), onStop: vi.fn(), onProfileVisibilityChange: vi.fn(), onIncomingRequestsChange: vi.fn(), onToggle: vi.fn(),
+      onExport: vi.fn(), onRequestDestroy: vi.fn(), onTypedChange: vi.fn(), onConfirmDestroy: vi.fn(), onCancelDestroy: vi.fn(),
+    };
+    const shown = mount(() => <SettingsScreen {...props} />);
+    const hidden = mount(() => <SettingsScreen {...props} hideHeading />);
+    try {
+      expect(shown.host.querySelector(".hx-settings__heading")?.textContent).toBe("t:title");
+      expect(hidden.host.querySelector(".hx-settings__heading")).toBeNull();
+    } finally {
+      shown.dispose();
+      hidden.dispose();
     }
   });
 });

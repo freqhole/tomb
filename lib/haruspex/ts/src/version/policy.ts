@@ -1,6 +1,7 @@
 // the version policy and the pure function that judges a peer against it. a policy is data owned
 // by the app or the user. haruspex evaluates it and reports a verdict; it never cuts anyone off on
-// its own. there is no clock here: `until` is returned as given and the caller compares it.
+// its own. there is no clock here and no time-based window: a release is deprecated only when the
+// owner lists it.
 
 import type { Agreed } from "../protocol/features.js";
 import { isAgentName, type AgentInfo } from "./agent.js";
@@ -14,17 +15,12 @@ import {
   type VersionRange,
 } from "./semver.js";
 
-/** the largest time value a policy may carry, the same bound as other millisecond timestamps. */
-const MAX_UNTIL = Number.MAX_SAFE_INTEGER;
-
 /** what to do with a peer that reports no usable agent. */
 export type OnUnknown = "allow" | "deny";
 
 export interface DeprecatedRange {
   readonly range: VersionRange;
   readonly reason?: string;
-  /** when the policy owner expects to raise the minimum; returned as given. */
-  readonly until?: number;
 }
 
 export interface PolicyRule {
@@ -41,7 +37,7 @@ export interface VersionPolicy {
 
 export type Verdict =
   | { readonly kind: "ok" }
-  | { readonly kind: "deprecated"; readonly reason?: string; readonly until?: number }
+  | { readonly kind: "deprecated"; readonly reason?: string }
   | { readonly kind: "update-required"; readonly min: string; readonly reason?: string }
   | { readonly kind: "unknown"; readonly action: OnUnknown };
 
@@ -76,17 +72,8 @@ function parseRange(value: unknown): DeprecatedRange {
   if (!isObject(value)) invalid("a deprecated range must be an object");
   const range = versionRange(versionField(value, "from"), versionField(value, "to"));
   if (!range.ok) invalid(range.error);
-  const until = value.until;
-  if (until !== undefined &&
-      !(typeof until === "number" && Number.isInteger(until) && until >= 0 && until <= MAX_UNTIL)) {
-    invalid("until must be a non-negative integer time");
-  }
   const reason = optionalText(value, "reason");
-  return {
-    range: range.value,
-    ...(reason === undefined ? {} : { reason }),
-    ...(until === undefined ? {} : { until }),
-  };
+  return { range: range.value, ...(reason === undefined ? {} : { reason }) };
 }
 
 function parseRule(value: unknown): PolicyRule {
@@ -144,9 +131,5 @@ export function evaluatePeer(
   }
   const entry = rule.deprecated.find((candidate) => rangeContains(candidate.range, agent.version));
   if (entry === undefined) return { kind: "ok" };
-  return {
-    kind: "deprecated",
-    ...(entry.reason === undefined ? {} : { reason: entry.reason }),
-    ...(entry.until === undefined ? {} : { until: entry.until }),
-  };
+  return { kind: "deprecated", ...(entry.reason === undefined ? {} : { reason: entry.reason }) };
 }

@@ -9,12 +9,12 @@ import { Pane, Stage } from "../../_stage/stage";
 import { translateFriendDetail, type FriendName } from "../../components/friends/fixtures";
 import { panelTabs, translatePanelToolbar } from "../../components/panel-shell/fixtures";
 
-const shellKeys = ["onAdd", "onRequests", "onTransfers", "onProfile", "onSelectTab"] as const;
+const shellKeys = ["onRequests", "onProfile", "onSelectTab"] as const;
 const detailKeys = [
   "onBack", "onAliasEdit", "onAliasDraftChange", "onAliasSave", "onAliasCancel", "onCopyId",
   "onGroupSelect", "onGroupCreate", "onRemove", "onRemoveConfirm", "onRemoveCancel",
 ] as const;
-type Shell = { onAdd: () => void; onRequests: () => void; onTransfers: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void };
+type Shell = { onRequests: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void };
 type Handlers = Shell & Pick<FriendDetailProps, (typeof detailKeys)[number]>;
 type HandlerKey = keyof Handlers;
 const prefixes = ["nancy.fritzi", "nancy.irma", "sluggo.butch"] as const;
@@ -30,7 +30,7 @@ function Panel(props: { me: PersonView; on: Handlers; children: JSX.Element }) {
     <>
       <PanelToolbar
         me={props.me} presence="online" requestCount={0} translate={translatePanelToolbar}
-        onAdd={props.on.onAdd} onRequests={props.on.onRequests} onTransfers={props.on.onTransfers} onProfile={props.on.onProfile}
+        onRequests={props.on.onRequests} onProfile={props.on.onProfile}
       />
       <PanelPopover ariaLabel={`${props.me.name}'s panel`} tabs={panelTabs} selected="friends" onSelect={props.on.onSelectTab}>
         {props.children}

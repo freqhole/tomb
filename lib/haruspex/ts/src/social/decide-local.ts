@@ -29,7 +29,7 @@ import {
 import { liveEdge, removeEdge, upsertEdge } from "./edge.js";
 import { outboundRequestFromWire } from "./model.js";
 import { RecordIdSchema, RequestIdSchema, UnixMillisSchema, type UnixMillis } from "./primitives.js";
-import { friendRequestBody } from "./wire-messages.js";
+import { friendRequestBody, REQUEST_INTRODUCTION_KEY } from "./wire-messages.js";
 
 export interface SendFriendRequestEvent {
   readonly to: PeerKey;
@@ -102,7 +102,9 @@ export function decideSendFriendRequest(
       deleted_at: null,
       v: 1,
       ext: {},
-      extra: {},
+      extra: event.introduction.message == null ? {} : {
+        [REQUEST_INTRODUCTION_KEY]: event.introduction.message,
+      },
       to: { key: event.to, card: null },
       sent_at: now,
       expires_at: expiresAt,

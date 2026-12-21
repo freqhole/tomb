@@ -6,11 +6,7 @@ import type { Verdict } from "../../version/policy.js";
  */
 export type VersionNoticeViewModel =
   | { kind: "ok" }
-  | {
-    kind: "deprecated";
-    /** when the policy owner expects to require an update, as a unix time in milliseconds. */
-    until?: number; // needs: peer.versionPolicy
-  }
+  | { kind: "deprecated" }
   | {
     kind: "update-required";
     /** the lowest release that works with this one. */
@@ -20,7 +16,7 @@ export type VersionNoticeViewModel =
 export function versionNotice(verdict: Verdict): VersionNoticeViewModel {
   switch (verdict.kind) {
     case "deprecated":
-      return verdict.until === undefined ? { kind: "deprecated" } : { kind: "deprecated", until: verdict.until };
+      return { kind: "deprecated" };
     case "update-required":
       return { kind: "update-required", min: verdict.min };
     case "ok":

@@ -9,12 +9,12 @@ import { panelTabs, translatePanelToolbar } from "../../components/panel-shell/f
 import { requestItems, translateBox } from "../../components/requests/box-fixtures";
 
 type Handlers = {
-  onAdd: () => void; onRequests: () => void; onTransfers: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void;
+  onRequests: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void;
   onSelectBox: RequestBoxProps["onSelect"]; onToggleResolved: RequestBoxProps["onToggleResolved"];
   onClearAll: RequestBoxProps["onClearAll"]; onRequestAction: RequestBoxProps["onAction"];
 };
 type HandlerKey = keyof Handlers;
-const handlerKeys: readonly HandlerKey[] = ["onAdd", "onRequests", "onTransfers", "onProfile", "onSelectTab", "onSelectBox", "onToggleResolved", "onClearAll", "onRequestAction"];
+const handlerKeys: readonly HandlerKey[] = ["onRequests", "onProfile", "onSelectTab", "onSelectBox", "onToggleResolved", "onClearAll", "onRequestAction"];
 const panes = ["nancy", "sluggo", "oona"] as const;
 type PaneName = (typeof panes)[number];
 type ScenarioArgs = { [K in `${PaneName}.${HandlerKey}`]: K extends `${PaneName}.${infer H extends HandlerKey}` ? Handlers[H] : never };
@@ -46,7 +46,7 @@ function Requests(props: { args: ScenarioArgs; name: PaneName; requestCount: num
     <>
       <PanelToolbar
         me={people[props.name]} presence="online" requestCount={props.requestCount} active="requests" translate={translatePanelToolbar}
-        onAdd={on.onAdd} onRequests={on.onRequests} onTransfers={on.onTransfers} onProfile={on.onProfile}
+        onRequests={on.onRequests} onProfile={on.onProfile}
       />
       <PanelPopover
         ariaLabel={`${props.name}'s panel`} selected="requests" onSelect={on.onSelectTab}

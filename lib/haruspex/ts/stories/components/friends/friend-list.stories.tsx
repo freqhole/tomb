@@ -1,10 +1,11 @@
 import { FriendList, type FriendListViewModel, type FriendView } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
+import { people } from "../../_data/cast";
 
-const sluggo: FriendView = { person: { id: "sluggo", name: "sluggo", initials: "S", tone: "violet", description: "music and good company" }, presence: "online" };
-const fritzi: FriendView = { person: { id: "fritzi", name: "fritzi", initials: "F", tone: "blue", description: "a friend of a friend" }, presence: "nearby" };
-const rollo: FriendView = { person: { id: "rollo", name: "rollo", initials: "R", tone: "green", description: "here for a chat" }, presence: "offline", lastSeen: "yesterday" };
+const sluggo: FriendView = { person: people.sluggo, presence: "online" };
+const fritzi: FriendView = { person: people.fritzi, presence: "nearby" };
+const rollo: FriendView = { person: people.rollo, presence: "offline", lastSeen: "yesterday" };
 const onlineFirst: FriendListViewModel = {
   groups: [
     { id: "online", heading: "online", friends: [sluggo] },

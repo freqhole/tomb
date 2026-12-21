@@ -1,0 +1,180 @@
+import { createUniqueId, Show } from "solid-js";
+import { joinClasses } from "../join-classes.js";
+
+export type AvatarPickerState = "empty" | "preview" | "too-big" | "wrong-type" | "resized" | "saving" | "saved";
+
+export type AvatarPickerKey =
+  | "label" | "choose" | "replace" | "clear" | "save" | "hint"
+  | "preview-alt" | "too-big" | "wrong-type" | "resized" | "saving" | "saved";
+
+// maxKb is passed for "hint" and "too-big" so copy can mention the limit
+export type AvatarPickerTranslate = (key: AvatarPickerKey, values?: { maxKb: number }) => string;
+
+export type AvatarFileCheck = "ok" | "too-big" | "wrong-type";
+
+export const AVATAR_ACCEPT: readonly string[] = ["image/png", "image/webp", "image/jpeg"];
+export const AVATAR_MAX_PX = 256;
+
+export function checkAvatarFile(
+  file: { size: number; type: string },
+  options: { maxBytes: number; accept?: readonly string[] },
+): AvatarFileCheck {
+  if (!(options.accept ?? AVATAR_ACCEPT).includes(file.type)) return "wrong-type";
+  if (file.size > options.maxBytes) return "too-big";
+  return "ok";
+}
+
+// scales an image down so its longest side is at most maxPx and encodes it as webp
+export async function canvasResize(file: Blob, maxPx: number = AVATAR_MAX_PX): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, maxPx / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    if (typeof OffscreenCanvas !== "undefined") {
+      const canvas = new OffscreenCanvas(width, height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("canvas 2d context unavailable");
+      context.drawImage(bitmap, 0, 0, width, height);
+      return await canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("canvas 2d context unavailable");
+    context.drawImage(bitmap, 0, 0, width, height);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error("canvas encode failed"))), "image/webp", 0.9);
+    });
+  } finally {
+    bitmap.close();
+  }
+}
+
+export interface AvatarPickerClasses {
+  root?: string;
+  preview?: string;
+  image?: string;
+  fallback?: string;
+  controls?: string;
+  choose?: string;
+  button?: string;
+  message?: string;
+}
+
+export interface AvatarPickerProps {
+  value?: string;
+  name: string;
+  initials: string;
+  tone?: string;
+  state: AvatarPickerState;
+  error?: string;
+  maxBytes: number;
+  accept?: readonly string[];
+  maxPx?: number;
+  // when given, picked files are passed through it and the result reaches onPick as the second argument
+  resize?: (file: File, maxPx: number) => Promise<Blob>;
+  translate: AvatarPickerTranslate;
+  onPick: (file: File, resized?: Blob) => void;
+  onSave: () => void;
+  onClear: () => void;
+  class?: string;
+  classes?: AvatarPickerClasses;
+}
+
+export function AvatarPicker(props: AvatarPickerProps) {
+  const id = createUniqueId();
+  const values = () => ({ maxKb: Math.round(props.maxBytes / 1024) });
+  const showImage = () => Boolean(props.value) && props.state !== "empty";
+  const invalid = () => props.state === "too-big" || props.state === "wrong-type";
+  const canSave = () => showImage() && (props.state === "preview" || props.state === "resized");
+  const message = () => {
+    if (props.error) return props.error;
+    switch (props.state) {
+      case "too-big": return props.translate("too-big", values());
+      case "wrong-type": return props.translate("wrong-type");
+      case "resized": return props.translate("resized");
+      case "saving": return props.translate("saving");
+      case "saved": return props.translate("saved");
+      default: return props.translate("hint", values());
+    }
+  };
+
+  const pick = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
+    if (!props.resize) return props.onPick(file);
+    let resized: Blob | undefined;
+    try {
+      resized = await props.resize(file, props.maxPx ?? AVATAR_MAX_PX);
+    } catch {
+      resized = undefined;
+    }
+    props.onPick(file, resized);
+  };
+
+  return (
+    <div
+      class={joinClasses("hx-avatar-picker", props.classes?.root, props.class)}
+      role="group"
+      aria-labelledby={`${id}-label`}
+      data-state={props.state}
+    >
+      <span id={`${id}-label`} class="hx-avatar-picker__label">{props.translate("label")}</span>
+      <div class={joinClasses("hx-avatar-picker__preview", props.classes?.preview)}>
+        <Show
+          when={showImage()}
+          fallback={
+            <span class={joinClasses("hx-avatar", props.tone && `hx-avatar--${props.tone}`, "hx-avatar-picker__fallback", props.classes?.fallback)} aria-hidden="true">
+              {props.initials}
+            </span>
+          }
+        >
+          <img class={joinClasses("hx-avatar-picker__image", props.classes?.image)} src={props.value} alt={`${props.translate("preview-alt")}: ${props.name}`} />
+        </Show>
+      </div>
+      <div class={joinClasses("hx-avatar-picker__controls", props.classes?.controls)}>
+        <label class={joinClasses("hx-avatar-picker__choose", props.classes?.choose)} aria-disabled={props.state === "saving" ? "true" : undefined}>
+          <input
+            class="hx-avatar-picker__input"
+            type="file"
+            accept={(props.accept ?? AVATAR_ACCEPT).join(",")}
+            disabled={props.state === "saving"}
+            aria-describedby={`${id}-message`}
+            onChange={event => void pick(event.currentTarget)}
+          />
+          {props.translate(showImage() ? "replace" : "choose")}
+        </label>
+        <Show when={showImage() && props.state !== "saved"}>
+          <button
+            type="button"
+            class={joinClasses("hx-avatar-picker__button", "hx-avatar-picker__save", props.classes?.button)}
+            disabled={!canSave()}
+            onClick={() => props.onSave()}
+          >
+            {props.translate("save")}
+          </button>
+        </Show>
+        <Show when={showImage() || invalid()}>
+          <button
+            type="button"
+            class={joinClasses("hx-avatar-picker__button", props.classes?.button)}
+            disabled={props.state === "saving"}
+            onClick={() => props.onClear()}
+          >
+            {props.translate("clear")}
+          </button>
+        </Show>
+      </div>
+      <p
+        id={`${id}-message`}
+        class={joinClasses("hx-avatar-picker__message", props.classes?.message)}
+        role={invalid() || props.error ? "alert" : "status"}
+      >
+        {message()}
+      </p>
+    </div>
+  );
+}

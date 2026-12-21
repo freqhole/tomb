@@ -22,11 +22,6 @@ import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
 
-export interface PeerDirectory {
-  nameOf(key: PeerKey): string | undefined;
-  keyOf(name: string): PeerKey | undefined;
-}
-
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
   readonly code: string;
@@ -42,8 +37,8 @@ export interface CoreContextOptions {
   readonly transport: Transport;
   readonly clock: Clock;
   readonly ids: IdSource;
-  readonly directory?: PeerDirectory;
   readonly onEmergent?: (item: EmergentItem) => void;
+  readonly onChange?: () => void;
 }
 
 export interface Timers {
@@ -65,18 +60,21 @@ export class CoreContext {
   timers!: Timers;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
-  private readonly findings: EmergentItem[] = [];
 
   constructor(readonly options: CoreContextOptions) {
     this.key = options.identity.key;
-    this.store = serializeStore(options.store);
+    this.store = serializeStore(options.store, options.onChange);
     const { displayName, bio } = options.identity.card;
     this.profile = { name: displayName, bio };
     this.intro = {
       name: displayName, bio, avatar: null, accent: null, message: null, via: null, vouchedBy: null,
     };
-    const executor: EffectExecutor = { execute: (effects) => this.execute(effects) };
-    this.service = new SocialService({
+    this.service = this.createService();
+  }
+
+  createService(onSendError?: (error: unknown) => void): SocialService {
+    const executor: EffectExecutor = { execute: (effects) => this.execute(effects, onSendError) };
+    return new SocialService({
       store: this.store,
       caller: PEER_CORE_CALLER,
       effects: executor,
@@ -89,11 +87,8 @@ export class CoreContext {
 
   emergent(code: string, detail: string): void {
     const item = { code, detail };
-    this.findings.push(item);
     this.options.onEmergent?.(item);
   }
-
-  emergentItems(): readonly EmergentItem[] { return this.findings; }
 
   describe(error: SocialError): string {
     if (error.code === "invalid_record") return `${error.field}: ${error.reason}`;
@@ -102,28 +97,16 @@ export class CoreContext {
   }
 
   /** runs work whose end nobody awaits; `settled` lets a caller wait for all of it. */
-  track(work: Promise<unknown>): void {
+  track(work: Promise<unknown>): Promise<void> {
     const done = work.catch((error: unknown) => {
       this.emergent("background_error", error instanceof Error ? error.message : String(error));
     }).finally(() => { this.background.delete(done); });
     this.background.add(done);
+    return done.then(() => undefined);
   }
 
   async settled(): Promise<void> {
     while (this.background.size > 0) await Promise.allSettled([...this.background]);
-  }
-
-  /** the peer a command argument names: a cast name through the directory, or a key. */
-  resolvePeer(value: unknown): PeerKey | undefined {
-    if (typeof value !== "string") return undefined;
-    const named = this.options.directory?.keyOf(value);
-    if (named !== undefined) return named;
-    const parsed = parsePeerKey(value);
-    return parsed.ok ? parsed.peer_key : undefined;
-  }
-
-  nameOf(key: PeerKey): string {
-    return this.options.directory?.nameOf(key) ?? key;
   }
 
   /** every peer the store has a record about. */
@@ -173,7 +156,10 @@ export class CoreContext {
       } else {
         await tx.rollback();
       }
-      this.known.add(peer);
+      if (!this.known.has(peer)) {
+        this.known.add(peer);
+        this.options.onChange?.();
+      }
     } catch (error) {
       await tx.rollback().catch(() => undefined);
       throw error;
@@ -187,20 +173,27 @@ export class CoreContext {
     try {
       await dialed.stream.send(encodeMessage(decodeFriendzMessage(body)));
       return true;
-    } catch {
-      return false;
     } finally {
       dialed.stream.close();
     }
   }
 
-  private async execute(effects: readonly Effect[]): Promise<readonly EffectReport[]> {
+  private async execute(
+    effects: readonly Effect[],
+    onSendError?: (error: unknown) => void,
+  ): Promise<readonly EffectReport[]> {
     const reports: EffectReport[] = [];
     for (const effect of effects) {
       const kind = effect.kind as { type?: string; to?: string; message?: WireBody };
-      const to = kind.to === undefined ? undefined : this.resolvePeer(kind.to);
-      const sent = kind.type === "send" && to !== undefined && kind.message !== undefined &&
-        await this.send(to, kind.message);
+      const to = kind.to === undefined ? undefined : parsePeerKey(kind.to);
+      let sent = false;
+      try {
+        sent = kind.type === "send" && to?.ok === true && kind.message !== undefined &&
+          await this.send(to.peer_key, kind.message);
+      } catch (error) {
+        onSendError?.(error);
+        this.emergent("send_error", error instanceof Error ? error.message : String(error));
+      }
       if (!sent) this.emergent("send_failed", `effect ${effect.id} was not delivered`);
       reports.push({
         type: "executed",

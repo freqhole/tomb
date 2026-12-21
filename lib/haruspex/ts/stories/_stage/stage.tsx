@@ -22,8 +22,8 @@ export interface PaneProps {
 
 export function Pane(props: PaneProps) {
   return (
-    <section style={{ flex: "0 0 min(100%, 24rem)", "min-width": "0", "max-width": "100%" }}>
-      <h2>{props.name}</h2>
+    <section style={{ flex: "0 0 min(100%, 24rem)", "min-width": "0", "max-width": "100%", "font-family": "var(--hx-font)", color: "var(--hx-text)" }}>
+      <h2 style={{ margin: "0 0 var(--hx-space-2)", "font-family": "var(--hx-font)", "font-size": "var(--hx-type-body)", "font-weight": "700", color: "var(--hx-text-muted)" }}>{props.name}</h2>
       {props.children}
     </section>
   );

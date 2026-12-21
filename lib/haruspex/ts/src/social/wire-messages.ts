@@ -36,6 +36,13 @@ export interface FriendRequestBodyInput {
   readonly expiresAt: number;
 }
 
+export const REQUEST_INTRODUCTION_KEY = "haruspex.request_introduction";
+
+export function outboundIntroduction(request: { readonly extra: Record<string, unknown> }): string | undefined {
+  const message = request.extra[REQUEST_INTRODUCTION_KEY];
+  return typeof message === "string" ? message : undefined;
+}
+
 export function friendRequestBody(input: FriendRequestBodyInput): WireBody {
   const body: WireBody = {
     type: "friend-request",

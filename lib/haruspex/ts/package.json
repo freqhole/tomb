@@ -89,6 +89,10 @@
             "types": "./dist/panel/index.d.ts",
             "import": "./dist/panel/index.js"
         },
+        "./peer": {
+            "types": "./dist/peer/peer.d.ts",
+            "import": "./dist/peer/peer.js"
+        },
         "./solid/panel": {
             "types": "./dist/solid/panel/index.d.ts",
             "browser": "./dist/solid/panel/index.js",

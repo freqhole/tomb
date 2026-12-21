@@ -32,9 +32,7 @@ zod_gen_derive = "=1.3.0"
 # every store trait is `#[async_trait] pub trait X: Send + Sync`, matching
 # the style used across the freqhole crates.
 async-trait = "0.1"
-# device attestation verification: an iroh node id IS an ed25519 public key
-# (hex-encoded), so verifying a signature chain link needs nothing beyond
-# the node id strings themselves.
+# ed25519 keys: an iroh node id IS an ed25519 public key (hex-encoded).
 ed25519-dalek = "3"
 hex = "0.4"
 # invite-code + api-key generation (see invite and

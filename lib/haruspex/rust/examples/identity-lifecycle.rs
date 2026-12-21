@@ -1,14 +1,11 @@
-//! identity-lifecycle: create an identity and demonstrate the limits of
-//! an existing device's signed statement about a proposed second device
+//! identity-lifecycle: create an identity, register a device, and show
+//! that a second device stays unlinked until it is registered
 //!
 //! run with: `cargo run --example identity-lifecycle --features test-utils`
 
-use ed25519_dalek::{Signer, SigningKey};
+use ed25519_dalek::SigningKey;
 use uuid::Uuid;
 
-use haruspex::identity::attestation::{
-    attestation_message, verify_device_attestation, DeviceAttestation,
-};
 use haruspex::identity::IdentityStore;
 use haruspex::identity::{DeviceNode, Identity};
 use haruspex::testing::{identity_store, open_in_memory};
@@ -49,32 +46,10 @@ async fn main() {
         .expect("register laptop device");
     println!("registered device: {laptop_node_id} (alice's laptop)");
 
-    // the laptop signs a statement about a proposed phone. this is not
-    // proof that the phone controls its key or authority to add the phone.
+    // a proposed phone key that was never registered does not resolve.
     let phone_key = SigningKey::from_bytes(&[2u8; 32]);
     let phone_node_id = hex::encode(phone_key.verifying_key().to_bytes());
 
-    let message = attestation_message(identity.id, &phone_node_id);
-    let signature = hex::encode(laptop_key.sign(&message).to_bytes());
-    let attestation = DeviceAttestation {
-        identity_id: identity.id,
-        new_node_id: phone_node_id.clone(),
-        signing_node_id: laptop_node_id.clone(),
-        signature,
-        signed_at: 1_700_000_100,
-    };
-
-    verify_device_attestation(&attestation).expect("attestation signature verifies");
-    println!("verified the laptop's signature, not the phone's ownership");
-    let mut tampered = attestation.clone();
-    tampered.new_node_id = hex::encode(
-        SigningKey::from_bytes(&[3u8; 32])
-            .verifying_key()
-            .to_bytes(),
-    );
-    assert!(verify_device_attestation(&tampered).is_err());
-
-    // signature verification does not enroll the proposed device.
     let resolved = identities
         .identities_for(&[laptop_node_id.clone(), phone_node_id.clone()])
         .await

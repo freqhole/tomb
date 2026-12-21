@@ -10,6 +10,30 @@ export {
   type ChatMessageListProps,
   type ChatMessageStatus,
 } from "./chat/message-list.jsx";
+export { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages, type GroupedChatMessage } from "./chat/group-messages.js";
+export {
+  ChatReactionPicker,
+  type ChatReactionPickerProps,
+  type ChatReactionsKey,
+  type ChatReactionsTranslate,
+} from "./chat/reaction-picker.jsx";
+export { ChatReactionRow, type ChatReactionRowProps } from "./chat/reaction-row.jsx";
+export type { ChatReaction, ChatReactionOption } from "./chat/types.js";
+export {
+  ChatScrollArea,
+  DEFAULT_CHAT_BOTTOM_THRESHOLD_PX,
+  isNearBottom,
+  type ChatScrollAreaKey,
+  type ChatScrollAreaProps,
+  type ChatScrollMetrics,
+} from "./chat/scroll-area.jsx";
+export {
+  FRIEND_CONTEXT_MENU_ACTIONS,
+  FriendContextMenu,
+  type FriendContextMenuAction,
+  type FriendContextMenuKey,
+  type FriendContextMenuProps,
+} from "./chat/friend-context-menu.jsx";
 export { HxPendingConnections, type HxPendingConnectionsProps } from "./connections/pending-connections.jsx";
 export { HxPeerServerSummary, type HxPeerServerSummaryProps } from "./connections/peer-server-summary.jsx";
 export { FirstRun, type FirstRunAction, type FirstRunClasses, type FirstRunModel, type FirstRunProps, type FirstRunTranslate } from "./first-run/first-run.jsx";
@@ -62,6 +86,19 @@ export {
   type ProfileEditorTranslate,
 } from "./profile/profile-editor.jsx";
 export { ProfileView, type ProfileViewClasses, type ProfileViewDetails, type ProfileViewProps, type ProfileViewTranslate } from "./profile/profile-view.jsx";
+export {
+  AVATAR_ACCEPT,
+  AVATAR_MAX_PX,
+  AvatarPicker,
+  canvasResize,
+  checkAvatarFile,
+  type AvatarFileCheck,
+  type AvatarPickerClasses,
+  type AvatarPickerKey,
+  type AvatarPickerProps,
+  type AvatarPickerState,
+  type AvatarPickerTranslate,
+} from "./profile/avatar-picker.jsx";
 export { RequestCard, type RequestCardClasses, type RequestCardProps } from "./requests/request-card.jsx";
 export { RequestList, type RequestListClasses, type RequestListProps } from "./requests/request-list.jsx";
 export { EmptyState, type EmptyStateClasses, type EmptyStateProps } from "./shared/empty-state.jsx";

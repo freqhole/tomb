@@ -6,7 +6,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./solid/panel", "./solid/ui", "./solid/ui/accounts"] as const;
+const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./solid/panel", "./solid/ui", "./solid/ui/accounts"] as const;
 const packageJson: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8"));
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -150,6 +150,7 @@ describe("compareSurface", () => {
 describe("source exports", () => {
   it("maps package exports to their actual source entries", () => {
     expect(sourceEntryFor("./protocol")).toBe(join(PACKAGE_DIR, "src/protocol/index.ts"));
+    expect(sourceEntryFor("./peer")).toBe(join(PACKAGE_DIR, "src/peer/peer.ts"));
     expect(sourceEntryFor("./solid/views")).toBe(join(PACKAGE_DIR, "src/solid/views.ts"));
     expect(sourceEntryFor("./solid/panel")).toBe(join(PACKAGE_DIR, "src/solid/panel/index.ts"));
     expect(sourceEntryFor("./solid/ui")).toBe(join(PACKAGE_DIR, "src/solid/ui/index.ts"));

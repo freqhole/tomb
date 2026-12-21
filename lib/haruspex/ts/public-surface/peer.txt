@@ -1,0 +1,7 @@
+IMPLEMENTED_CAPABILITIES
+Peer
+PeerCapability
+PeerOptions
+PeerResult
+PeerSnapshot
+createPeer

@@ -1,11 +1,12 @@
 import { ProfileCard } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { people } from "../../_data/cast";
 
 const meta = {
   title: "Components/People/Profile card",
   component: ProfileCard,
   tags: ["autodocs"],
-  args: { person: { id: "fritzi", name: "fritzi", initials: "F", tone: "blue", description: "a friend of a friend" } },
+  args: { person: people.fritzi },
   render: args => (
     <main>
       <h1>profile card</h1>

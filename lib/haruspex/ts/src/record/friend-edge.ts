@@ -4,6 +4,7 @@ import type {
   PeerKey,
 } from "../identity/index.js";
 import { parsePeerKey } from "../identity/index.js";
+import { assertSupportedRecord } from "../social/store-error.js";
 import type { Envelope } from "./envelope.js";
 import type { EnvelopeStore } from "./idb.js";
 import { createEnvelopeIdbStore } from "./idb.js";
@@ -77,6 +78,7 @@ export function createFriendEdgeStore(options: {
     databaseName: options.databaseName,
     storeName: options.storeName,
     peerKeyPath: "peer_key",
+    checkVersion: assertSupportedRecord,
     schema: options.schema ?? friendEdgeSchema({ maxBytes: EXTRA_MAX_BYTES }),
   });
 }

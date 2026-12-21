@@ -1,4 +1,4 @@
-import { createUniqueId, For, type JSX } from "solid-js";
+import { createUniqueId, For, Show, type JSX } from "solid-js";
 import { joinClasses } from "../join-classes.js";
 import { BackupRow, type BackupRowTranslate, type BackupStatus } from "./backup-row.jsx";
 import { ConnectionRow, type ConnectionRowTranslate, type ConnectionStatus } from "./connection-row.jsx";
@@ -48,6 +48,8 @@ export interface SettingsScreenProps {
     destroying?: boolean;
   };
   translate: SettingsScreenTranslate;
+  // set when a surrounding tab already says "settings"
+  hideHeading?: boolean;
   onStart: () => void; // needs: peer.connectionControl
   onStop: () => void; // needs: peer.connectionControl
   onProfileVisibilityChange: (value: ProfileVisibility) => void; // needs: peer.settings
@@ -84,7 +86,9 @@ export function SettingsScreen(props: SettingsScreenProps) {
 
   return (
     <div class={joinClasses("hx-settings", props.classes?.root, props.class)}>
-      <h2 class={joinClasses("hx-settings__heading", props.classes?.heading)}>{t("title")}</h2>
+      <Show when={!props.hideHeading}>
+        <h2 class={joinClasses("hx-settings__heading", props.classes?.heading)}>{t("title")}</h2>
+      </Show>
       <Section name="connection">
         <ConnectionRow
           status={props.connection.status}

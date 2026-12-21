@@ -1,9 +1,9 @@
-import { RequestList, type FriendRequestListViewModel, type PersonView } from "@freqhole/haruspex/solid/ui";
+import { RequestList, type FriendRequestListViewModel } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
+import { people } from "../../_data/cast";
 
-const sluggo: PersonView = { id: "sluggo", name: "sluggo", initials: "S", tone: "violet", description: "music and good company" };
-const fritzi: PersonView = { id: "fritzi", name: "fritzi", initials: "F", tone: "blue", description: "a friend of a friend" };
+const { sluggo, fritzi } = people;
 const model: FriendRequestListViewModel = {
   pendingCount: 1,
   incoming: [{ id: "incoming-1", direction: "incoming", status: "pending", person: sluggo, introduction: "let's connect!", mutualFriends: ["rollo"] }],

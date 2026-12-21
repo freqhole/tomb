@@ -1,0 +1,79 @@
+import { createSignal, For, Show } from "solid-js";
+import { joinClasses } from "../join-classes.js";
+import { ChatReactionPicker, type ChatReactionsTranslate } from "./reaction-picker.jsx";
+import type { ChatReaction, ChatReactionOption } from "./types.js";
+
+export interface ChatReactionRowProps {
+  messageId: string;
+  reactions?: readonly ChatReaction[];
+  // picker choices; without options or onReact there is no add button.
+  options?: readonly ChatReactionOption[];
+  translate: ChatReactionsTranslate;
+  onReact?(messageId: string, key: string): void;
+  onUnreact?(messageId: string, key: string): void;
+  class?: string;
+}
+
+export function ChatReactionRow(props: ChatReactionRowProps) {
+  const [picking, setPicking] = createSignal(false);
+  let addButton: HTMLButtonElement | undefined;
+  const reactions = () => props.reactions?.filter(reaction => reaction.count > 0) ?? [];
+  const mineKeys = () => reactions().filter(reaction => reaction.mine).map(reaction => reaction.key);
+  const canAdd = () => !!props.onReact && (props.options?.length ?? 0) > 0;
+  const toggle = (key: string, mine: boolean) => {
+    if (mine) props.onUnreact?.(props.messageId, key);
+    else props.onReact?.(props.messageId, key);
+  };
+  const closePicker = () => {
+    setPicking(false);
+    addButton?.focus();
+  };
+
+  return (
+    <Show when={reactions().length > 0 || canAdd()}>
+      <div class={joinClasses("hx-chat-reactions", props.class)} role="group" aria-label={props.translate("reactions")}>
+        <For each={reactions()}>
+          {reaction => (
+            <button
+              type="button"
+              class="hx-chat-reactions__chip"
+              aria-pressed={reaction.mine ? "true" : "false"}
+              aria-label={props.translate("reaction-count", { reaction: reaction.key, count: reaction.count })}
+              disabled={reaction.mine ? !props.onUnreact : !props.onReact}
+              onClick={() => toggle(reaction.key, reaction.mine)}
+            >
+              <span>{reaction.key}</span>
+              <span class="hx-chat-reactions__count">{reaction.count}</span>
+            </button>
+          )}
+        </For>
+        <Show when={canAdd()}>
+          <button
+            ref={element => (addButton = element)}
+            type="button"
+            class="hx-chat-reactions__add"
+            aria-label={props.translate("add-reaction")}
+            aria-expanded={picking() ? "true" : "false"}
+            onClick={() => setPicking(open => !open)}
+          >
+            +
+          </button>
+          <Show when={picking()}>
+            <ChatReactionPicker
+              class="hx-chat-reactions__picker"
+              options={props.options ?? []}
+              selected={mineKeys()}
+              translate={props.translate}
+              autofocus
+              onPick={key => {
+                toggle(key, mineKeys().includes(key));
+                closePicker();
+              }}
+              onClose={closePicker}
+            />
+          </Show>
+        </Show>
+      </div>
+    </Show>
+  );
+}
