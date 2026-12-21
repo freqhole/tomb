@@ -88,7 +88,7 @@ export const WaitingAndExpired: Story = {
   play: async ({ canvasElement, args }) => {
     const nancyPanel = within(canvasElement).getByRole("region", { name: "nancy's panel" });
     const nancy = within(nancyPanel);
-    await expect(nancy.getByText("request received, waiting for a response (2)")).toBeVisible();
+    await expect(nancy.getByText("request received, waiting for a response")).toBeVisible();
     await expect(nancy.getByText("expired (1)")).toBeVisible();
     await expect(nancyPanel).not.toHaveTextContent("sending");
     await userEvent.click(nancy.getByRole("button", { name: "resend" }));

@@ -34,6 +34,21 @@ describe("ProfileEditor", () => {
     dispose();
   });
 
+  it("lets slotted pickers replace the accent select and the avatar field", () => {
+    const host = document.createElement("div");
+    const dispose = render(() => (
+      <ProfileEditor
+        draft={initialDraft} translate={key => key} onFieldChange={vi.fn()} onSave={vi.fn()}
+        accentPicker={<div data-testid="swatches" />} avatarPicker={<div data-testid="picker" />}
+      />
+    ), host);
+    expect(host.querySelector("select")).toBeNull();
+    expect(host.querySelectorAll("input")).toHaveLength(1);
+    expect(host.querySelector('[data-testid="swatches"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="picker"]')).not.toBeNull();
+    dispose();
+  });
+
   it("links host validation to the name field and blocks submissions while invalid or saving", () => {
     const host = document.createElement("div");
     const [nameError, setNameError] = createSignal<string | undefined>("name is too long");

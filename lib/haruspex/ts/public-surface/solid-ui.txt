@@ -87,6 +87,10 @@ FirstRun
 FirstRunAction
 FirstRunClasses
 FirstRunModel
+FirstRunPresence
+FirstRunPresenceClasses
+FirstRunPresenceProps
+FirstRunPresenceTranslate
 FirstRunProps
 FirstRunTranslate
 FriendAction
@@ -96,13 +100,9 @@ FriendContextMenuKey
 FriendContextMenuProps
 FriendDetail
 FriendDetailClasses
-FriendDetailGroup
 FriendDetailProps
 FriendDetailRemoveStep
 FriendDetailTranslate
-FriendGroupSection
-FriendGroupSectionClasses
-FriendGroupSectionProps
 FriendList
 FriendListClasses
 FriendListProps
@@ -115,6 +115,9 @@ FriendRow
 FriendRowClasses
 FriendRowProps
 FriendRowTranslate
+FriendTagSection
+FriendTagSectionClasses
+FriendTagSectionProps
 FriendView
 GroupedChatMessage
 HxGroupPanel

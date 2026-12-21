@@ -1,10 +1,10 @@
 import { createEffect, For, onCleanup, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
 
-export type FriendContextMenuAction = "dm" | "alias" | "mute" | "block" | "remove";
-export type FriendContextMenuKey = "menu" | "dm" | "alias" | "mute" | "unmute" | "block" | "unblock" | "remove";
+export type FriendContextMenuAction = "dm" | "alias" | "block" | "remove";
+export type FriendContextMenuKey = "menu" | "dm" | "alias" | "block" | "unblock" | "remove";
 
-export const FRIEND_CONTEXT_MENU_ACTIONS: readonly FriendContextMenuAction[] = ["dm", "alias", "mute", "block", "remove"];
+export const FRIEND_CONTEXT_MENU_ACTIONS: readonly FriendContextMenuAction[] = ["dm", "alias", "block", "remove"];
 
 export interface FriendContextMenuProps {
   open: boolean;
@@ -12,11 +12,9 @@ export interface FriendContextMenuProps {
   translate: (key: FriendContextMenuKey) => string;
   // which actions to list, in order; defaults to all of them.
   actions?: readonly FriendContextMenuAction[];
-  muted?: boolean;
   blocked?: boolean;
   onDm?(friendId: string): void;
   onAlias?(friendId: string): void;
-  onMute?(friendId: string, muted: boolean): void;
   onBlock?(friendId: string, blocked: boolean): void;
   onRemove?(friendId: string): void;
   onClose?(): void;
@@ -30,17 +28,13 @@ export function FriendContextMenu(props: FriendContextMenuProps) {
     const all = items();
     if (all.length > 0) all[(index + all.length) % all.length].focus();
   };
-  const label = (action: FriendContextMenuAction): FriendContextMenuKey => {
-    if (action === "mute") return props.muted ? "unmute" : "mute";
-    if (action === "block") return props.blocked ? "unblock" : "block";
-    return action;
-  };
+  const label = (action: FriendContextMenuAction): FriendContextMenuKey =>
+    action === "block" && props.blocked ? "unblock" : action;
   const handlerFor = (action: FriendContextMenuAction): (() => void) | undefined => {
     const id = props.friendId;
     switch (action) {
       case "dm": return props.onDm && (() => props.onDm?.(id));
       case "alias": return props.onAlias && (() => props.onAlias?.(id));
-      case "mute": return props.onMute && (() => props.onMute?.(id, !props.muted));
       case "block": return props.onBlock && (() => props.onBlock?.(id, !props.blocked));
       case "remove": return props.onRemove && (() => props.onRemove?.(id));
     }

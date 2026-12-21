@@ -4,6 +4,8 @@ import { joinClasses } from "../join-classes.js";
 export interface OutboxGroupClasses {
   root?: string;
   status?: string;
+  label?: string;
+  count?: string;
   list?: string;
   item?: string;
 }
@@ -25,7 +27,8 @@ export function OutboxGroup(props: OutboxGroupProps) {
         <svg class="hx-outbox-group__glyph" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
           <path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <span>{`${props.label} (${props.count})`}</span>
+        <span class={props.classes?.label}>{props.label}</span>
+        <span class={joinClasses("hx-outbox-group__count", props.classes?.count)}>({props.count})</span>
       </p>
       <ul class={joinClasses("hx-outbox-group__list", props.classes?.list)}>
         <For each={items.toArray()}>{child => <li class={props.classes?.item}>{child}</li>}</For>

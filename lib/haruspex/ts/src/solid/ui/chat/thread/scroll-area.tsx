@@ -1,5 +1,5 @@
 import { createEffect, createSignal, on, onMount, Show, type JSX } from "solid-js";
-import { joinClasses } from "../join-classes.js";
+import { joinClasses } from "../../join-classes.js";
 
 export const DEFAULT_CHAT_BOTTOM_THRESHOLD_PX = 48;
 

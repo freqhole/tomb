@@ -6,7 +6,7 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./solid/panel", "./solid/ui", "./solid/ui/accounts"] as const;
+const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker"] as const;
 const packageJson: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8"));
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -155,12 +155,13 @@ describe("source exports", () => {
     expect(sourceEntryFor("./solid/panel")).toBe(join(PACKAGE_DIR, "src/solid/panel/index.ts"));
     expect(sourceEntryFor("./solid/ui")).toBe(join(PACKAGE_DIR, "src/solid/ui/index.ts"));
     expect(sourceEntryFor("./solid/ui/accounts")).toBe(join(PACKAGE_DIR, "src/solid/ui/accounts/index.ts"));
+    expect(sourceEntryFor("./solid/ui/emoji-picker")).toBe(join(PACKAGE_DIR, "src/solid/ui/emoji-picker/index.ts"));
     expect(sourceEntryFor("./nonexistent")).toBeUndefined();
     expect(listFilename("./solid/views")).toBe("public-surface/solid-views.txt");
   });
 
   it("publishes client-only styled Solid entrypoints", () => {
-    for (const subpath of ["./solid/ui", "./solid/ui/accounts"]) {
+    for (const subpath of ["./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker"]) {
       const output = `./dist/${subpath.slice(2)}/index`;
       expect(packageExports[subpath]).toEqual({ types: `${output}.d.ts`, import: `${output}.js` });
     }

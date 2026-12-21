@@ -1,5 +1,5 @@
 import { createEffect, For, on, Show, type JSX } from "solid-js";
-import { joinClasses } from "../join-classes.js";
+import { joinClasses } from "../../join-classes.js";
 
 export type ChatComposerState = "ready" | "sending" | "offline";
 export type ChatComposerKey = "message" | "send" | "sending" | "queue" | "offline" | "attachments" | "remove-attachment";

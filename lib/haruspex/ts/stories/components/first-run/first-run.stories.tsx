@@ -9,12 +9,15 @@ const meta = {
   component: FirstRun,
   tags: ["autodocs"],
   parameters: { haruspex: { flow: "F1", previewOnly: true, needs: ["identity.onboarding"] } },
-  args: { model: fixtures.welcome, translate: translateFirstRun, onNameChange: fn(), onAction: fn() },
+  args: { model: fixtures.welcome, translate: translateFirstRun, onNameChange: fn(), onAudienceChange: fn(), onAction: fn() },
   render: args => {
     const [, updateArgs] = useArgs();
     return (
       <main>
-        <FirstRun {...args} onNameChange={name => {
+        <FirstRun {...args} onAudienceChange={audience => {
+          args.onAudienceChange?.(audience);
+          if (args.model.step === "presence") updateArgs({ model: { ...args.model, audience } });
+        }} onNameChange={name => {
           args.onNameChange(name);
           if (args.model.step === "name") updateArgs({
             model: {
@@ -40,6 +43,16 @@ export const CreateOrRestore: Story = {
   parameters: { haruspex: { needs: ["identity.onboarding", "identity.restore"] } },
 };
 export const NameIdentity: Story = { args: { model: fixtures.name } };
+const presenceNeeds = { haruspex: { needs: ["identity.onboarding", "peer.presence"] } };
+export const PresenceFriends: Story = { args: { model: fixtures.presence }, parameters: presenceNeeds };
+export const PresenceEveryone: Story = {
+  args: { model: { step: "presence", audience: "everyone" } },
+  parameters: presenceNeeds,
+};
+export const PresenceNobody: Story = {
+  args: { model: { step: "presence", audience: "nobody" } },
+  parameters: presenceNeeds,
+};
 export const Fresh: Story = { args: { model: fixtures.fresh } };
 export const BackupReminder: Story = { args: { model: fixtures.backup } };
 export const Restoring: Story = {

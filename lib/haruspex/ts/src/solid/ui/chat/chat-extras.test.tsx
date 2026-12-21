@@ -4,11 +4,11 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import { FriendContextMenu, type FriendContextMenuKey } from "./friend-context-menu.jsx";
-import { groupMessages } from "./group-messages.js";
-import { ChatMessageList } from "./message-list.jsx";
-import type { ChatReactionsTranslate } from "./reaction-picker.jsx";
-import { ChatReactionRow } from "./reaction-row.jsx";
-import { ChatScrollArea, isNearBottom } from "./scroll-area.jsx";
+import type { ChatReactionsTranslate } from "./reactions/reaction-picker.jsx";
+import { ChatReactionRow } from "./reactions/reaction-row.jsx";
+import { groupMessages } from "./thread/group-messages.js";
+import { ChatMessageList } from "./thread/message-list.jsx";
+import { ChatScrollArea, isNearBottom } from "./thread/scroll-area.jsx";
 import type { ChatMessage, ChatReaction } from "./types.js";
 
 const minute = 60_000;
@@ -168,16 +168,16 @@ describe("friend context menu", () => {
   it("focuses the first action, moves with arrows, closes on escape and calls the chosen action", async () => {
     const [open, setOpen] = createSignal(true);
     const onClose = vi.fn(() => setOpen(false));
-    const onMute = vi.fn();
+    const onBlock = vi.fn();
     const onRemove = vi.fn();
     const { host, dispose } = mount(() => (
       <FriendContextMenu
         open={open()}
         friendId="sluggo"
-        muted
+        blocked
         translate={(key: FriendContextMenuKey) => key}
         onDm={vi.fn()}
-        onMute={onMute}
+        onBlock={onBlock}
         onRemove={onRemove}
         onClose={onClose}
       />
@@ -186,7 +186,7 @@ describe("friend context menu", () => {
       await Promise.resolve();
       const items = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
       expect(items().map(item => [item.textContent, item.disabled])).toEqual([
-        ["dm", false], ["alias", true], ["unmute", false], ["block", true], ["remove", false],
+        ["dm", false], ["alias", true], ["unblock", false], ["remove", false],
       ]);
       expect(document.activeElement).toBe(items()[0]);
       const press = (key: string) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
@@ -194,14 +194,14 @@ describe("friend context menu", () => {
       expect(document.activeElement).toBe(items()[2]);
       press("ArrowUp");
       press("ArrowUp");
-      expect(document.activeElement).toBe(items()[4]);
+      expect(document.activeElement).toBe(items()[3]);
       press("Escape");
       expect(onClose).toHaveBeenCalledOnce();
       expect(host.querySelector('[role="menu"]')).toBeNull();
 
       setOpen(true);
       items()[2].click();
-      expect(onMute).toHaveBeenCalledWith("sluggo", false);
+      expect(onBlock).toHaveBeenCalledWith("sluggo", false);
       expect(onClose).toHaveBeenCalledTimes(2);
     } finally {
       dispose();

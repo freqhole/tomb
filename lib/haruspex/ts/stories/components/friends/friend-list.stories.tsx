@@ -3,8 +3,8 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
 
-const sluggo: FriendView = { person: people.sluggo, presence: "online" };
-const fritzi: FriendView = { person: people.fritzi, presence: "nearby" };
+const sluggo: FriendView = { person: people.sluggo, presence: "online", tags: ["neighbors", "record club"] };
+const fritzi: FriendView = { person: people.fritzi, presence: "nearby", tags: ["neighbors"] };
 const rollo: FriendView = { person: people.rollo, presence: "offline", lastSeen: "yesterday" };
 const onlineFirst: FriendListViewModel = {
   groups: [
@@ -20,8 +20,8 @@ const meta = {
   tags: ["autodocs"],
   args: { model: onlineFirst, onAction: fn() },
   parameters: {
-    docs: { description: { component: "renders already-grouped friends in supplied order without computing presence or changing relationships." } },
-    haruspex: { flow: "F4", matrix: [6, 9], needs: ["peer.friendDirectory", "peer.profileDisclosure", "peer.presence", "peer.lastSeen", "peer.friendManagement"] },
+    docs: { description: { component: "renders friends in the supplied sections and order without computing presence or changing relationships; groupBy can section by one of the person's tags instead." } },
+    haruspex: { flow: "F4", matrix: [6, 9], needs: ["peer.friendDirectory", "peer.profileDisclosure", "peer.presence", "peer.lastSeen", "peer.friendManagement", "peer.friendTags"] },
   },
 } satisfies Meta<typeof FriendList>;
 
@@ -46,6 +46,11 @@ export const FriendActions: Story = {
   name: "per-friend actions",
   args: { model: { groups: [{ id: "offline", heading: "offline", friends: [{ ...rollo, alias: "rollo next door" }] }] } },
   parameters: { docs: { description: { story: "the row shows an alias. open actions to see alias, block and remove." } } },
+};
+export const ByTag: Story = {
+  name: "sectioned by a tag",
+  args: { groupBy: "neighbors" },
+  parameters: { docs: { description: { story: "with a chosen tag, friends with that tag come first and everyone else is listed under other. a friend with several tags is listed once." } } },
 };
 export const Empty: Story = {
   name: "empty",

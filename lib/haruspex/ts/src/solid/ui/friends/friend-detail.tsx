@@ -1,20 +1,15 @@
-import { createUniqueId, For, Match, Show, Switch } from "solid-js";
+import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
 
 export type FriendDetailTranslate = (key:
   | "back" | "alias" | "no-alias" | "edit-alias" | "save" | "cancel"
-  | "peer-id" | "copy-id" | "copied" | "groups" | "no-group" | "new-group"
+  | "peer-id" | "copy-id" | "copied" | "tags" | "no-tags" | "add-tag" | "new-tag" | "remove-tag"
   | "remove" | "remove-confirm-title" | "remove-confirm-detail" | "remove-confirm" | "removing",
 ) => string;
 
 export type FriendDetailRemoveStep = "idle" | "confirming" | "removing";
-
-export interface FriendDetailGroup {
-  id: string;
-  label: string;
-}
 
 export interface FriendDetailClasses {
   root?: string;
@@ -43,8 +38,9 @@ export interface FriendDetailProps {
   shortId: string;
   fullId: string;
   copied?: boolean;
-  groups: readonly FriendDetailGroup[]; // needs: peer.friendTags
-  groupId?: string; // needs: peer.friendTags
+  tags: readonly string[]; // needs: peer.friendTags
+  /** existing tags this friend does not have yet; the host also enforces the tag limits. */
+  availableTags: readonly string[]; // needs: peer.friendTags
   addedLabel: string;
   addedAt: string;
   removeStep: FriendDetailRemoveStep; // needs: peer.friendManagement
@@ -54,8 +50,10 @@ export interface FriendDetailProps {
   onAliasSave: () => void; // needs: peer.friendManagement
   onAliasCancel: () => void; // needs: peer.friendManagement
   onCopyId: (fullId: string) => void;
-  onGroupSelect: (groupId: string | undefined) => void; // needs: peer.friendTags
-  onGroupCreate: () => void; // needs: peer.friendTags
+  onAddTag: (tag: string) => void; // needs: peer.friendTags
+  onRemoveTag: (tag: string) => void; // needs: peer.friendTags
+  /** called with the trimmed, non-empty name typed into the "+ new" field. */
+  onCreateTag: (tag: string) => void; // needs: peer.friendTags
   onRemove: () => void; // needs: peer.friendManagement
   onRemoveConfirm: () => void; // needs: peer.friendManagement
   onRemoveCancel: () => void; // needs: peer.friendManagement
@@ -66,6 +64,7 @@ export interface FriendDetailProps {
 
 export function FriendDetail(props: FriendDetailProps) {
   const id = createUniqueId();
+  const [tagDraft, setTagDraft] = createSignal<string>();
   const t = (key: Parameters<FriendDetailTranslate>[0]) => props.translate(key);
   const rowClass = () => joinClasses("hx-friend-detail__row", props.classes?.row);
   const labelClass = () => joinClasses("hx-friend-detail__label", props.classes?.label);
@@ -143,19 +142,60 @@ export function FriendDetail(props: FriendDetailProps) {
         </div>
 
         <div class={rowClass()}>
-          <dt class={labelClass()}>{t("groups")}</dt>
+          <dt class={labelClass()}>{t("tags")}</dt>
           <dd class="hx-friend-detail__value hx-friend-detail__chips">
-            <button type="button" class={chipClass()} aria-pressed={props.groupId === undefined ? "true" : "false"} onClick={() => props.onGroupSelect(undefined)}>
-              {t("no-group")}
-            </button>
-            <For each={props.groups}>{group => (
-              <button type="button" class={chipClass()} aria-pressed={props.groupId === group.id ? "true" : "false"} onClick={() => props.onGroupSelect(group.id)}>
-                {group.label}
-              </button>
+            <For each={props.tags} fallback={<span class="hx-friend-detail__muted">{t("no-tags")}</span>}>{tag => (
+              <span class={chipClass()}>
+                {tag}
+                <button type="button" class="hx-friend-detail__chip-remove" aria-label={`${t("remove-tag")}: ${tag}`} onClick={() => props.onRemoveTag(tag)}>
+                  <span aria-hidden="true">×</span>
+                </button>
+              </span>
             )}</For>
-            <button type="button" class={joinClasses(chipClass(), "hx-friend-detail__chip--new")} onClick={() => props.onGroupCreate()}>
-              <span aria-hidden="true">+ </span>{t("new-group")}
-            </button>
+            <Show when={props.availableTags.length}>
+              <select
+                class={joinClasses(chipClass(), "hx-friend-detail__chip--add")}
+                aria-label={t("add-tag")}
+                onChange={event => {
+                  const tag = event.currentTarget.value;
+                  event.currentTarget.value = "";
+                  if (tag) props.onAddTag(tag);
+                }}
+              >
+                <option value="">{t("add-tag")}</option>
+                <For each={props.availableTags}>{tag => <option value={tag}>{tag}</option>}</For>
+              </select>
+            </Show>
+            <Show
+              when={tagDraft() !== undefined}
+              fallback={
+                <button type="button" class={joinClasses(chipClass(), "hx-friend-detail__chip--new")} onClick={() => setTagDraft("")}>
+                  <span aria-hidden="true">+ </span>{t("new-tag")}
+                </button>
+              }
+            >
+              <form
+                class="hx-friend-detail__alias-form"
+                onSubmit={event => {
+                  event.preventDefault();
+                  const tag = tagDraft()?.trim();
+                  if (tag) props.onCreateTag(tag);
+                  setTagDraft(undefined);
+                }}
+              >
+                <input
+                  class={joinClasses("hx-friend-detail__input", props.classes?.input)}
+                  aria-label={t("new-tag")}
+                  maxLength={32}
+                  value={tagDraft() ?? ""}
+                  onInput={event => setTagDraft(event.currentTarget.value)}
+                  onKeyDown={event => { if (event.key === "Escape") setTagDraft(undefined); }}
+                  ref={input => queueMicrotask(() => input.focus())}
+                />
+                <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("save")}</button>
+                <button type="button" class={buttonClass()} onClick={() => setTagDraft(undefined)}>{t("cancel")}</button>
+              </form>
+            </Show>
           </dd>
         </div>
       </dl>

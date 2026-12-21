@@ -46,3 +46,4 @@
 .hx-outbox-group { display: grid; gap: var(--hx-space-2); }
 .hx-outbox-group__status { display: flex; align-items: center; gap: var(--hx-space-2); margin: 0; color: var(--hx-accent); font-size: var(--hx-type-small); font-weight: 600; }
 .hx-outbox-group__glyph { flex: none; }
+.hx-outbox-group__count { font-weight: 400; }

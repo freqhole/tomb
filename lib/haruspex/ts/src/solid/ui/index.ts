@@ -6,7 +6,7 @@ export {
   type ChatComposerKey,
   type ChatComposerProps,
   type ChatComposerState,
-} from "./chat/composer.jsx";
+} from "./chat/composer/composer.jsx";
 export { ChatConversationHeader, type ChatConversationHeaderProps } from "./chat/conversation-header.jsx";
 export {
   ChatMessageList,
@@ -16,15 +16,15 @@ export {
   type ChatMessageListProps,
   type ChatMessagePointerEvent,
   type ChatMessageStatus,
-} from "./chat/message-list.jsx";
-export { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages, type GroupedChatMessage } from "./chat/group-messages.js";
+} from "./chat/thread/message-list.jsx";
+export { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages, type GroupedChatMessage } from "./chat/thread/group-messages.js";
 export {
   ChatReactionPicker,
   DEFAULT_CUSTOM_REACTION_MAX_LENGTH,
   type ChatReactionPickerProps,
   type ChatReactionsKey,
   type ChatReactionsTranslate,
-} from "./chat/reaction-picker.jsx";
+} from "./chat/reactions/reaction-picker.jsx";
 export {
   ChatReactionOverlay,
   ChatReactionTrigger,
@@ -33,7 +33,7 @@ export {
   type ChatReactionOverlayProps,
   type ChatReactionOverlayRect,
   type ChatReactionTriggerProps,
-} from "./chat/reaction-overlay.jsx";
+} from "./chat/reactions/reaction-overlay.jsx";
 export {
   createMessageReaction,
   DEFAULT_LONG_PRESS_MOVE_TOLERANCE_PX,
@@ -42,10 +42,10 @@ export {
   type MessageReactionHandlers,
   type MessageReactionOptions,
   type MessageReactionTarget,
-} from "./chat/message-reaction.js";
-export { ChatReactionRow, type ChatReactionRowProps } from "./chat/reaction-row.jsx";
-export { ChatThread, type ChatThreadKey, type ChatThreadProps, type ChatThreadValues } from "./chat/thread.jsx";
-export { findUnreadDividerId, placeReadReceipts } from "./chat/thread-logic.js";
+} from "./chat/reactions/message-reaction.js";
+export { ChatReactionRow, type ChatReactionRowProps } from "./chat/reactions/reaction-row.jsx";
+export { ChatThread, type ChatThreadKey, type ChatThreadProps, type ChatThreadValues } from "./chat/thread/thread.jsx";
+export { findUnreadDividerId, placeReadReceipts } from "./chat/thread/thread-logic.js";
 export type { ChatReaction, ChatReactionOption, ChatReader } from "./chat/types.js";
 export {
   ChatScrollArea,
@@ -54,7 +54,7 @@ export {
   type ChatScrollAreaKey,
   type ChatScrollAreaProps,
   type ChatScrollMetrics,
-} from "./chat/scroll-area.jsx";
+} from "./chat/thread/scroll-area.jsx";
 export {
   FRIEND_CONTEXT_MENU_ACTIONS,
   FriendContextMenu,
@@ -65,17 +65,17 @@ export {
 export { HxPendingConnections, type HxPendingConnectionsProps } from "./connections/pending-connections.jsx";
 export { HxPeerServerSummary, type HxPeerServerSummaryProps } from "./connections/peer-server-summary.jsx";
 export { FirstRun, type FirstRunAction, type FirstRunClasses, type FirstRunModel, type FirstRunProps, type FirstRunTranslate } from "./first-run/first-run.jsx";
+export { FirstRunPresence, type FirstRunPresenceClasses, type FirstRunPresenceProps, type FirstRunPresenceTranslate } from "./first-run/first-run-presence.jsx";
 export { AddFriendSheet, type AddFriendSheetClasses, type AddFriendSheetProps } from "./friends/add-friend-sheet.jsx";
 export { FriendList, type FriendListClasses, type FriendListProps } from "./friends/friend-list.jsx";
 export {
   FriendDetail,
   type FriendDetailClasses,
-  type FriendDetailGroup,
   type FriendDetailProps,
   type FriendDetailRemoveStep,
   type FriendDetailTranslate,
 } from "./friends/friend-detail.jsx";
-export { FriendGroupSection, type FriendGroupSectionClasses, type FriendGroupSectionProps } from "./friends/friend-group-section.jsx";
+export { FriendTagSection, type FriendTagSectionClasses, type FriendTagSectionProps } from "./friends/friend-tag-section.jsx";
 export { FriendRow, type FriendRowClasses, type FriendRowProps, type FriendRowTranslate } from "./friends/friend-row.jsx";
 export {
   PanelPopover,

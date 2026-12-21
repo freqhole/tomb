@@ -1,14 +1,14 @@
 import { createMemo, For, Show, type JSX } from "solid-js";
-import { joinClasses } from "../join-classes.js";
-import { MemberAvatarStack, memberInitial } from "../people/member-avatar-stack.jsx";
-import { EmptyState } from "../shared/empty-state.jsx";
+import { joinClasses } from "../../join-classes.js";
+import { MemberAvatarStack, memberInitial } from "../../people/member-avatar-stack.jsx";
+import { EmptyState } from "../../shared/empty-state.jsx";
+import type { ChatReactionsTranslate } from "../reactions/reaction-picker.jsx";
+import { ChatReactionRow } from "../reactions/reaction-row.jsx";
+import type { ChatMessage, ChatMessageDay, ChatMessageStatus, ChatReactionOption, ChatReader } from "../types.js";
 import { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages } from "./group-messages.js";
-import type { ChatReactionsTranslate } from "./reaction-picker.jsx";
-import { ChatReactionRow } from "./reaction-row.jsx";
 import { flattenMessageDays, placeReadReceipts } from "./thread-logic.js";
-import type { ChatMessage, ChatMessageDay, ChatMessageStatus, ChatReactionOption, ChatReader } from "./types.js";
 
-export type { ChatMessage, ChatMessageDay, ChatMessageStatus } from "./types.js";
+export type { ChatMessage, ChatMessageDay, ChatMessageStatus } from "../types.js";
 
 export type ChatMessageListKey = "messages" | "no-messages" | "you" | ChatMessageStatus;
 

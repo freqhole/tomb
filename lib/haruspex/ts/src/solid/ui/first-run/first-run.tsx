@@ -2,6 +2,7 @@ import { createUniqueId, For, Show } from "solid-js";
 import type { PresenceAudience } from "../../../social/presence-policy.js";
 import { joinClasses } from "../join-classes.js";
 import { PersonRow, type PersonRowProps } from "../people/person-row.jsx";
+import { FirstRunPresence, type FirstRunPresenceTranslate } from "./first-run-presence.jsx";
 
 type IdentityPreview = { person: PersonRowProps["person"]; fingerprint?: string };
 
@@ -14,11 +15,12 @@ export type FirstRunModel =
   | { step: "error"; message: string };
 
 export type FirstRunAction =
-  | "start" | "create" | "restore" | "back" | "confirm-name"
+  | "start" | "create" | "restore" | "back" | "confirm-presence" | "confirm-name"
   | "continue-to-backup" | "acknowledge-backup" | "retry" | "finish";
 
 export type FirstRunTranslate = (
-  key: `${FirstRunModel["step"]}.${"title" | "detail"}` | `action.${FirstRunAction}` | "label.name" | "label.fingerprint",
+  key: `${FirstRunModel["step"]}.${"title" | "detail"}` | `action.${FirstRunAction}` | "label.name" | "label.fingerprint"
+    | Parameters<FirstRunPresenceTranslate>[0],
 ) => string;
 
 export interface FirstRunClasses {
@@ -36,6 +38,7 @@ export interface FirstRunProps {
   model: FirstRunModel;
   translate: FirstRunTranslate;
   onNameChange: (value: string) => void;
+  onAudienceChange?: (audience: PresenceAudience) => void;
   onAction: (action: FirstRunAction) => void;
   class?: string;
   classes?: FirstRunClasses;
@@ -85,6 +88,18 @@ export function FirstRun(props: FirstRunProps) {
               <p>{props.translate("label.fingerprint")}: <code>{identity().fingerprint}</code></p>
             </Show>
           </div>
+        )}
+      </Show>
+      <Show when={props.model.step === "presence" && props.model}>
+        {model => (
+          <FirstRunPresence
+            audience={model().audience}
+            translate={props.translate}
+            onSelect={audience => props.onAudienceChange?.(audience)}
+            onNext={() => props.onAction("confirm-presence")}
+            onBack={() => props.onAction("back")}
+            classes={props.classes}
+          />
         )}
       </Show>
       <Show when={name()}>

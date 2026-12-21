@@ -25,6 +25,7 @@
 .hx-first-run form, .hx-first-run label { display: grid; gap: var(--hx-space-2); }
 .hx-first-run form { gap: var(--hx-space-4); }
 .hx-first-run__actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }
+.hx-first-run__presence { display: grid; gap: var(--hx-space-4); }
 .hx-first-run input, .hx-first-run__action {
   box-sizing: border-box;
   min-width: 0;

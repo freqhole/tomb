@@ -1,4 +1,4 @@
-import type { ChatMessage } from "./types.js";
+import type { ChatMessage } from "../types.js";
 
 export const DEFAULT_CHAT_GROUP_WINDOW_MS = 5 * 60 * 1000;
 

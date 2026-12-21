@@ -108,7 +108,36 @@ describe("placeReactionOverlay", () => {
 });
 
 describe("chat reaction overlay", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("offsets its fixed position by a transformed ancestor's origin", () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+    const anchor = document.createElement("div");
+    vi.spyOn(anchor, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 400, 200, 50));
+    const frame = document.createElement("div");
+    frame.style.transform = "scale(1)";
+    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 300, 600, 600));
+    document.body.append(anchor, frame);
+    const dispose = render(() => (
+      <ChatReactionOverlay messageId="m1" anchor={anchor} quickOptions={[{ key: "+1" }]} translate={translate} onReact={vi.fn()} onClose={vi.fn()} />
+    ), frame);
+    const overlay = frame.querySelector<HTMLElement>(".hx-chat-reaction-overlay")!;
+    const backdrop = frame.querySelector<HTMLElement>(".hx-chat-reaction-overlay__backdrop")!;
+    // window placement is top 450 (zero-height overlay on the anchor bottom), left 200 (centered).
+    expect(overlay.style.top).toBe("150px");
+    expect(overlay.style.left).toBe("160px");
+    expect(backdrop.style.top).toBe("-300px");
+    expect(backdrop.style.left).toBe("-40px");
+    dispose();
+    anchor.remove();
+    frame.remove();
+  });
+
   it("reacts or unreacts from the quick bar, expands to the grid with a custom key, and closes with escape back to the trigger", () => {
+    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
     const [open, setOpen] = createSignal(false);
     const onReact = vi.fn();
     const onUnreact = vi.fn();
@@ -180,6 +209,57 @@ describe("chat reaction overlay", () => {
       reopen();
       document.dispatchEvent(new Event("scroll"));
       expect(host.querySelector(".hx-chat-reaction-overlay")).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("fades into renderFullPicker, keeps scrolls inside the overlay open and toggles the picked key", () => {
+    vi.useFakeTimers();
+    const [open, setOpen] = createSignal(true);
+    const onReact = vi.fn();
+    const onUnreact = vi.fn();
+    const anchor = document.createElement("div");
+    const { host, dispose } = mount(() => (
+      <Show when={open()}>
+        <ChatReactionOverlay
+          messageId="m1"
+          anchor={anchor}
+          quickOptions={[{ key: "+1" }]}
+          selected={["<3"]}
+          renderFullPicker={api => (
+            <div class="full">
+              <button type="button" onClick={() => api.onPick("ok")}>ok</button>
+              <button type="button" onClick={() => api.onPick("<3")}>love</button>
+            </div>
+          )}
+          translate={translate}
+          onReact={onReact}
+          onUnreact={onUnreact}
+          onClose={() => setOpen(false)}
+        />
+      </Show>
+    ));
+    const expand = () => {
+      host.querySelector<HTMLButtonElement>(".hx-chat-reaction-picker__more")!.click();
+      expect(host.querySelector(".full")).toBeNull();
+      vi.advanceTimersByTime(120);
+    };
+    try {
+      expand();
+      const full = host.querySelector<HTMLElement>(".hx-chat-reaction-overlay__full")!;
+      expect(document.activeElement).toBe(full);
+      expect(host.querySelector(".hx-chat-reaction-picker__option")).toBeNull();
+      full.querySelector(".full")!.dispatchEvent(new Event("scroll", { bubbles: true }));
+      expect(host.querySelector(".full")).not.toBeNull();
+      host.querySelector<HTMLButtonElement>(".full button")!.click();
+      expect(onReact).toHaveBeenCalledWith("m1", "ok");
+      expect(host.querySelector(".hx-chat-reaction-overlay")).toBeNull();
+
+      setOpen(true);
+      expand();
+      host.querySelectorAll<HTMLButtonElement>(".full button")[1].click();
+      expect(onUnreact).toHaveBeenCalledWith("m1", "<3");
     } finally {
       dispose();
     }

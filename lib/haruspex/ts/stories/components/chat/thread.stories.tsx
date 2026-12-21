@@ -52,10 +52,12 @@ type Story = StoryObj<typeof meta>;
 export const Grouped: Story = {
   name: "grouped thread",
   decorators: [fullHeight],
+  args: { onReact: fn(), onUnreact: fn() },
   parameters: {
-    ...about("several senders over two days. runs from one author within five minutes share one avatar and name; fritzi's later message starts a new run. covers a long display name, a long unbroken word, a url and every outgoing status."),
-    haruspex: { needs: ["peer.sendMessage", "peer.chatDelivery"] },
+    ...about("several senders over two days. runs from one author within five minutes share one avatar and name; fritzi's later message starts a new run. covers a long display name, a long unbroken word, a url and every outgoing status. the add chip or a long press opens the reaction overlay, and \"more reactions\" opens the full emoji picker."),
+    haruspex: { needs: ["peer.sendMessage", "peer.chatDelivery", "peer.reactions"] },
   },
+  render: args => <ReactionThread {...args} />,
 };
 
 export const Empty: Story = {
@@ -143,20 +145,24 @@ export const ReactionOverlayOpen: Story = {
   decorators: [fullHeight],
   args: { conversationId: "sluggo-reactions", groups: reactionThread, onReact: fn(), onUnreact: fn() },
   parameters: {
-    ...about("chips show counts and highlight the ones nancy added. the play step opens the shared overlay on one of her messages; hover a row (or long-press on touch) for its trigger. reacting only logs an action."),
+    ...about("chips show counts and highlight the ones nancy added. the play step opens the shared overlay from the add chip on one of her messages; a long press on a message opens it too. reacting only logs an action."),
     haruspex: { needs: ["peer.sendMessage", "peer.reactions"] },
   },
   render: args => <ReactionThread {...args} />,
   play: async ({ canvasElement }) => {
-    const row = await waitFor(() => {
-      const found = canvasElement.querySelector<HTMLElement>('[data-message-id="x3"]');
-      if (!found) throw new Error("message row missing");
-      return found;
-    });
-    await userEvent.click(within(row).getByRole("button", { name: "add reaction" }));
-    await expect(await within(canvasElement.ownerDocument.body).findByRole("toolbar", { name: "pick a reaction" })).toBeInTheDocument();
+    await openReactionOverlay(canvasElement);
   },
 };
+
+async function openReactionOverlay(canvasElement: HTMLElement) {
+  const row = await waitFor(() => {
+    const found = canvasElement.querySelector<HTMLElement>('[data-message-id="x3"]');
+    if (!found) throw new Error("message row missing");
+    return found;
+  });
+  await userEvent.click(within(row).getByRole("button", { name: "add reaction" }));
+  await expect(await within(canvasElement.ownerDocument.body).findByRole("toolbar", { name: "pick a reaction" })).toBeInTheDocument();
+}
 
 export const NarrowWidth: Story = {
   name: "narrow width",

@@ -110,6 +110,10 @@
             "types": "./dist/solid/ui/accounts/index.d.ts",
             "import": "./dist/solid/ui/accounts/index.js"
         },
+        "./solid/ui/emoji-picker": {
+            "types": "./dist/solid/ui/emoji-picker/index.d.ts",
+            "import": "./dist/solid/ui/emoji-picker/index.js"
+        },
         "./theme.css": "./dist/solid/ui/theme.css",
         "./testing": {
             "browser": {
@@ -147,10 +151,14 @@
         "@noble/hashes": "^1.8.2"
     },
     "peerDependencies": {
+        "emoji-picker-element": "^1.30.2",
         "solid-js": "^1.9.20",
         "zod": "^4.6.7"
     },
     "peerDependenciesMeta": {
+        "emoji-picker-element": {
+            "optional": true
+        },
         "solid-js": {
             "optional": true
         }
@@ -165,6 +173,7 @@
         "@typescript-eslint/eslint-plugin": "^8.76.0",
         "@typescript-eslint/parser": "^8.76.0",
         "@vitest/coverage-v8": "^5.1.2",
+        "emoji-picker-element": "^1.30.2",
         "eslint": "^10.17.0",
         "fake-indexeddb": "^6.2.9",
         "globals": "^17.15.0",

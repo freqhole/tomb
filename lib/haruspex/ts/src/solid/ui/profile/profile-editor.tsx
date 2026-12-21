@@ -31,8 +31,13 @@ export interface ProfileEditorClasses {
 
 export interface ProfileEditorProps {
   draft: ProfileDraft;
-  accentOptions: readonly ProfileAccentOption[];
+  /** options for the default accent select; unused when accentPicker is given. */
+  accentOptions?: readonly ProfileAccentOption[];
+  /** replaces the accent select, for example with an AccentSwatchRow. */
+  accentPicker?: JSX.Element;
   avatarPreview?: JSX.Element;
+  /** replaces the avatar reference field and its preview, for example with an AvatarPicker. */
+  avatarPicker?: JSX.Element;
   status?: "editing" | "saving" | "saved";
   nameError?: string;
   saveDisabled?: boolean;
@@ -73,20 +78,36 @@ export function ProfileEditor(props: ProfileEditorProps) {
             {props.translate("bio")}
             <textarea class={controlClass()} rows={3} value={props.draft.bio} onInput={event => props.onFieldChange("bio", event.currentTarget.value)} />
           </label>
-          <label class={props.classes?.field}>
-            {props.translate("avatar")}
-            <input class={controlClass()} value={props.draft.avatar} onInput={event => props.onFieldChange("avatar", event.currentTarget.value)} />
-          </label>
-          <Show when={props.avatarPreview}>
-            <div class={props.classes?.preview}>{props.avatarPreview}</div>
+          <Show
+            when={props.avatarPicker}
+            fallback={
+              <>
+                <label class={props.classes?.field}>
+                  {props.translate("avatar")}
+                  <input class={controlClass()} value={props.draft.avatar} onInput={event => props.onFieldChange("avatar", event.currentTarget.value)} />
+                </label>
+                <Show when={props.avatarPreview}>
+                  <div class={props.classes?.preview}>{props.avatarPreview}</div>
+                </Show>
+              </>
+            }
+          >
+            <div class={props.classes?.preview}>{props.avatarPicker}</div>
           </Show>
-          <label class={props.classes?.field}>
-            {props.translate("accent")}
-            <select class={controlClass()} value={props.draft.accent} onChange={event => props.onFieldChange("accent", event.currentTarget.value)}>
-              <option value="">{props.translate("no-accent")}</option>
-              <For each={props.accentOptions}>{option => <option value={option.value}>{option.label}</option>}</For>
-            </select>
-          </label>
+          <Show
+            when={props.accentPicker}
+            fallback={
+              <label class={props.classes?.field}>
+                {props.translate("accent")}
+                <select class={controlClass()} value={props.draft.accent} onChange={event => props.onFieldChange("accent", event.currentTarget.value)}>
+                  <option value="">{props.translate("no-accent")}</option>
+                  <For each={props.accentOptions}>{option => <option value={option.value}>{option.label}</option>}</For>
+                </select>
+              </label>
+            }
+          >
+            <div class={props.classes?.field}>{props.accentPicker}</div>
+          </Show>
         </fieldset>
         <button class={joinClasses("hx-profile-editor__submit", props.classes?.submit)} type="submit" disabled={disabled()}>
           {props.translate("save")}

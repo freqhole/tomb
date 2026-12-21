@@ -11,7 +11,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { at, byDay, reader, timeLabel, translateComposer, translateReaders, translateThread } from "../../components/chat/fixtures";
+import { at, byDay, reactionKeys, reader, timeLabel, translateComposer, translateReaders, translateThread } from "../../components/chat/fixtures";
 import { ReactionThread } from "../../components/chat/reaction-thread";
 
 type Viewer = "nancy" | "sluggo";
@@ -43,8 +43,8 @@ interface Entry {
 
 const seed: Entry[] = [
   { id: "c1", author: "sluggo", text: "did you find the blue tape?", sentAt: at(13, 16, 12), state: "sent", reactions: {} },
-  { id: "c2", author: "nancy", text: "the one with the handwritten label? yep.", sentAt: at(13, 16, 15), state: "sent", reactions: { "<3": ["sluggo"] } },
-  { id: "c3", author: "sluggo", text: "bring it saturday, the swap starts at six", sentAt: at(13, 16, 20), state: "sent", reactions: { "+1": ["nancy"] } },
+  { id: "c2", author: "nancy", text: "the one with the handwritten label? yep.", sentAt: at(13, 16, 15), state: "sent", reactions: { [reactionKeys.heart]: ["sluggo"] } },
+  { id: "c3", author: "sluggo", text: "bring it saturday, the swap starts at six", sentAt: at(13, 16, 20), state: "sent", reactions: { [reactionKeys["thumbs up"]]: ["nancy"] } },
   { id: "c4", author: "nancy", text: "and the label maker", sentAt: at(13, 16, 21), state: "sent", reactions: {} },
 ];
 

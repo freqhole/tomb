@@ -1,7 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
-import { joinClasses } from "../join-classes.js";
+import { joinClasses } from "../../join-classes.js";
+import type { ChatReaction, ChatReactionOption } from "../types.js";
 import { ChatReactionPicker, type ChatReactionsTranslate } from "./reaction-picker.jsx";
-import type { ChatReaction, ChatReactionOption } from "./types.js";
 
 export interface ChatReactionRowProps {
   messageId: string;

@@ -16,7 +16,7 @@ interface FriendListScenarioArgs {
 const meta = {
   title: "Scenarios/Friends/Friend list",
   parameters: {
-    docs: { description: { story: "compare nancy's online-first view, sluggo's offline friend, and fritzi's empty list. the fixtures supply grouping, presence and last-seen labels." } },
+    docs: { description: { story: "compare nancy's online-first view, sluggo's offline friend, and fritzi's empty list. the fixtures supply sections, presence and last-seen labels." } },
     haruspex: { flow: "F4", matrix: [6, 9], needs: ["peer.friendDirectory", "peer.profileDisclosure", "peer.presence", "peer.lastSeen", "peer.friendManagement"] },
   },
   args: {

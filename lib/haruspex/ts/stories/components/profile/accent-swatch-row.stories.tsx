@@ -1,21 +1,8 @@
-import { AccentSwatchRow, type AccentSwatchOption, type AccentSwatchRowTranslate } from "@freqhole/haruspex/solid/ui";
+import { AccentSwatchRow } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-
-const swatchCopy = { none: "no accent" } satisfies Record<Parameters<AccentSwatchRowTranslate>[0], string>;
-const translateAccentSwatchRow: AccentSwatchRowTranslate = key => swatchCopy[key];
-
-const swatchOptions = [
-  { value: "pink", label: "pink", tone: "pink" },
-  { value: "violet", label: "violet", tone: "violet" },
-  { value: "blue", label: "blue", tone: "blue" },
-  { value: "green", label: "green", tone: "green" },
-  { value: "orange", label: "orange", tone: "orange" },
-  { value: "yellow", label: "yellow", tone: "yellow" },
-  { value: "teal", label: "teal", tone: "teal" },
-  { value: "rose", label: "rose", tone: "rose" },
-] satisfies readonly AccentSwatchOption[];
+import { swatchOptions, translateAccentSwatchRow } from "./fixtures";
 
 const meta = {
   title: "Components/Profile/Accent swatch row",

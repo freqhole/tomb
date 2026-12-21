@@ -1,5 +1,5 @@
 import type { FriendDetailTranslate, FriendRowTranslate, PersonView } from "@freqhole/haruspex/solid/ui";
-import { panelFriends, people, type CastName } from "../../_data/cast";
+import { panelFriends, panelTags, people, type CastName } from "../../_data/cast";
 
 const rowCopy = {
   relayed: "relayed",
@@ -17,9 +17,11 @@ const detailCopy = {
   "peer-id": "peer id",
   "copy-id": "copy",
   copied: "copied",
-  groups: "group",
-  "no-group": "none",
-  "new-group": "new",
+  tags: "tags",
+  "no-tags": "no tags",
+  "add-tag": "add",
+  "new-tag": "new",
+  "remove-tag": "remove tag",
   remove: "remove friend",
   "remove-confirm-title": "remove this friend?",
   "remove-confirm-detail": "they will no longer see your presence or reach you directly. you can add them again later.",
@@ -31,6 +33,8 @@ export const translateFriendRow: FriendRowTranslate = key => rowCopy[key];
 export const translateFriendDetail: FriendDetailTranslate = key => detailCopy[key];
 
 export type FriendName = Exclude<CastName, "nancy">;
+
+export const tagArgs = (tags: readonly string[] = []) => ({ tags, availableTags: panelTags.filter(tag => !tags.includes(tag)) });
 
 export function friendRowArgs(name: FriendName) {
   const friend = panelFriends[name];

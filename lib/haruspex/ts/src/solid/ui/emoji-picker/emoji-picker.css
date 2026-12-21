@@ -1,0 +1,23 @@
+/* the element reads these custom properties; values set on the host win over its own defaults */
+.hx-emoji-picker {
+  --background: var(--hx-surface-raised);
+  --border-color: color-mix(in srgb, var(--hx-border) 30%, transparent);
+  --border-size: 0;
+  --indicator-color: var(--hx-accent);
+  --input-border-color: var(--hx-border);
+  --input-font-color: var(--hx-text);
+  --input-placeholder-color: var(--hx-text-muted);
+  --outline-color: var(--hx-accent);
+  --category-font-color: var(--hx-text-muted);
+  --button-hover-background: var(--hx-surface);
+  --button-active-background: color-mix(in srgb, var(--hx-accent) 15%, var(--hx-surface));
+  --num-columns: 8;
+  --emoji-size: 1.4rem;
+  inline-size: 100%;
+  block-size: 100%;
+  font-family: var(--hx-font);
+}
+/* keep the grid inside a narrow overlay */
+@media (max-width: 30rem) {
+  .hx-emoji-picker { --num-columns: 5; }
+}

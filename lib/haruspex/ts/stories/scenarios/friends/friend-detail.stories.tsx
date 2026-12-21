@@ -4,15 +4,15 @@ import {
 import type { JSX } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
-import { panelFriends, panelGroups, people } from "../../_data/cast";
+import { panelFriends, people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { translateFriendDetail, type FriendName } from "../../components/friends/fixtures";
+import { tagArgs, translateFriendDetail, type FriendName } from "../../components/friends/fixtures";
 import { panelTabs, translatePanelToolbar } from "../../components/panel-shell/fixtures";
 
 const shellKeys = ["onRequests", "onProfile", "onSelectTab"] as const;
 const detailKeys = [
   "onBack", "onAliasEdit", "onAliasDraftChange", "onAliasSave", "onAliasCancel", "onCopyId",
-  "onGroupSelect", "onGroupCreate", "onRemove", "onRemoveConfirm", "onRemoveCancel",
+  "onAddTag", "onRemoveTag", "onCreateTag", "onRemove", "onRemoveConfirm", "onRemoveCancel",
 ] as const;
 type Shell = { onRequests: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void };
 type Handlers = Shell & Pick<FriendDetailProps, (typeof detailKeys)[number]>;
@@ -48,7 +48,7 @@ function Detail(props: { args: ScenarioArgs; prefix: Prefix; friend: FriendName 
         {...on}
         person={people[props.friend]} presence={friend.presence} alias={props.alias ?? friend.alias}
         aliasEditing={props.aliasEditing} aliasDraft={props.aliasDraft}
-        shortId={friend.shortId} fullId={friend.peerId} groups={panelGroups} groupId={props.groupId ?? friend.group}
+        shortId={friend.shortId} fullId={friend.peerId} {...tagArgs(props.tags ?? friend.tags)}
         addedLabel={friend.addedLabel} addedAt={friend.addedAt} removeStep={props.removeStep ?? "idle"}
         translate={translateFriendDetail}
       />
@@ -63,7 +63,7 @@ const meta = {
   render: args => (
     <Stage ariaLabel="friend detail examples">
       <Pane name={`${people.nancy.name} · fritzi's details`}>
-        <Detail args={args} prefix="nancy.fritzi" friend="fritzi" alias="aunt fritzi" groupId="neighbors" removeStep="idle" />
+        <Detail args={args} prefix="nancy.fritzi" friend="fritzi" alias="aunt fritzi" tags={["neighbors", "record club"]} removeStep="idle" />
       </Pane>
       <Pane name={`${people.nancy.name} · editing irma's alias`}>
         <Detail args={args} prefix="nancy.irma" friend="irma" aliasEditing aliasDraft="irma from record club" />
@@ -83,6 +83,8 @@ export const ViewEditRemove: Story = {
     const panels = within(canvasElement).getAllByRole("region", { name: /'s panel$/ });
     await userEvent.click(within(panels[0]).getByRole("button", { name: "copy" }));
     await expect(args["nancy.fritzi.onCopyId"]).toHaveBeenCalledWith(panelFriends.fritzi.peerId);
+    await userEvent.click(within(panels[0]).getByRole("button", { name: "remove tag: record club" }));
+    await expect(args["nancy.fritzi.onRemoveTag"]).toHaveBeenCalledWith("record club");
     await expect(within(panels[1]).getByLabelText("alias")).toHaveValue("irma from record club");
     await userEvent.click(within(panels[2]).getByRole("button", { name: "yes, remove" }));
     await expect(args["sluggo.butch.onRemoveConfirm"]).toHaveBeenCalledTimes(1);

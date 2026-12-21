@@ -27,9 +27,11 @@
 .hx-friend-detail__button--danger-outline { border-color: var(--hx-danger); background: transparent; color: var(--hx-danger); font-weight: 700; }
 .hx-friend-detail__button--danger { border-color: var(--hx-danger); background: var(--hx-danger); color: var(--hx-accent-contrast); font-weight: 700; }
 .hx-friend-detail__chips { gap: var(--hx-space-1); }
-.hx-friend-detail__chip { border-radius: var(--hx-radius-full); }
-.hx-friend-detail__chip[aria-pressed="true"] { border-color: var(--hx-accent); background: color-mix(in srgb, var(--hx-accent) 20%, transparent); color: var(--hx-text); font-weight: 700; }
-.hx-friend-detail__chip--new { border-style: dashed; background: transparent; color: var(--hx-text-muted); }
+.hx-friend-detail__chip { display: inline-flex; align-items: center; gap: var(--hx-space-1); border-radius: var(--hx-radius-full); }
+.hx-friend-detail__chip-remove { padding: 0 var(--hx-space-1); border: 0; border-radius: var(--hx-radius-full); background: transparent; color: var(--hx-text-muted); font: inherit; cursor: pointer; }
+.hx-friend-detail__chip-remove:hover { color: var(--hx-text); }
+.hx-friend-detail__chip-remove:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 1px; }
+.hx-friend-detail__chip--add, .hx-friend-detail__chip--new { border-style: dashed; background: transparent; color: var(--hx-text-muted); }
 .hx-friend-detail__remove { padding-block-start: var(--hx-space-3); border-block-start: 1px solid var(--hx-border); }
 .hx-friend-detail__confirm { display: grid; gap: var(--hx-space-2); padding: var(--hx-space-3); border: 1px solid var(--hx-danger); border-radius: var(--hx-radius-md); background: color-mix(in srgb, var(--hx-danger) 10%, transparent); }
 .hx-friend-detail__confirm p { margin: 0; }

@@ -1,4 +1,4 @@
-import type { ChatMessage, ChatMessageDay, ChatReader } from "./types.js";
+import type { ChatMessage, ChatMessageDay, ChatReader } from "../types.js";
 
 // paging starts when the reader is this close to the top of the thread.
 export const DEFAULT_CHAT_TOP_THRESHOLD_PX = 100;

@@ -1,5 +1,5 @@
 import type {
-  AvatarPickerKey, AvatarPickerTranslate, ProfileAccentOption, ProfileDraft, ProfileEditorTranslate, ProfileViewDetails, ProfileViewTranslate,
+  AccentSwatchOption, AccentSwatchRowTranslate, AvatarPickerKey, AvatarPickerTranslate, ProfileAccentOption, ProfileDraft, ProfileEditorTranslate, ProfileViewDetails, ProfileViewTranslate,
 } from "@freqhole/haruspex/solid/ui";
 import { storyPeople } from "@freqhole/haruspex/testing";
 
@@ -29,6 +29,12 @@ export const accentOptions = [
   { value: "violet", label: "violet" },
   { value: "blue", label: "blue" },
 ] satisfies readonly ProfileAccentOption[];
+
+const swatchCopy = { none: "no accent" } satisfies Record<Parameters<AccentSwatchRowTranslate>[0], string>;
+export const translateAccentSwatchRow: AccentSwatchRowTranslate = key => swatchCopy[key];
+
+export const swatchOptions: readonly AccentSwatchOption[] = (["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"] as const)
+  .map(tone => ({ value: tone, label: tone, tone }));
 
 export const profileDrafts = {
   empty: { name: "", bio: "", avatar: "", accent: "" },

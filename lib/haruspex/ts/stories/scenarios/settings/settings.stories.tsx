@@ -82,8 +82,8 @@ export const StopAndDestroy: Story = {
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
     const sheet = (name: string) => within(within(canvas.getByRole("region", { name: `${name}'s panel` })).getByRole("alertdialog"));
-    await expect(sheet(people.rollo.name).getByRole("button", { name: "destroy identity" })).toBeDisabled();
-    const philDestroy = sheet(people.phil.name).getByRole("button", { name: "destroy identity" });
+    await expect(sheet(people.rollo.name).getByRole("button", { name: "destroy identity and data" })).toBeDisabled();
+    const philDestroy = sheet(people.phil.name).getByRole("button", { name: "destroy identity and data" });
     await expect(philDestroy).toBeEnabled();
     await userEvent.click(philDestroy);
     await expect(args["phil.onConfirmDestroy"]).toHaveBeenCalledTimes(1);

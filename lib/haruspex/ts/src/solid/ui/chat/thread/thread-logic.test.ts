@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 import { describe, expect, it } from "vitest";
-import { splitAvatarStack } from "../people/member-avatar-stack.jsx";
+import { splitAvatarStack } from "../../people/member-avatar-stack.jsx";
+import type { ChatMessage } from "../types.js";
 import { anchoredScrollTop, countAppended, findUnreadDividerId, isNearTop, pickScrollAnchor, placeReadReceipts, showsJumpToLatest } from "./thread-logic.js";
-import type { ChatMessage } from "./types.js";
 
 const theirs = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "theirs", sender: "sluggo", text: id, timeLabel: "6:00 pm", readers });
 const own = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "own", text: id, timeLabel: "6:00 pm", readers });

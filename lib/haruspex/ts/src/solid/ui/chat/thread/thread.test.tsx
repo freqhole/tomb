@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import { ChatMessageList } from "./message-list.jsx";
 import { ChatThread, type ChatThreadKey, type ChatThreadValues } from "./thread.jsx";
-import type { ChatMessage, ChatMessageDay } from "./types.js";
+import type { ChatMessage, ChatMessageDay } from "../types.js";
 
 const at = (minutes: number) => Date.UTC(2026, 1, 13, 18, minutes);
 const from = (id: string, minutes: number, readers?: ChatMessage["readers"]): ChatMessage => ({

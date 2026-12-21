@@ -1,7 +1,7 @@
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
-import { joinClasses } from "../join-classes.js";
+import { createSignal, onCleanup, onMount, Show, untrack, type JSX } from "solid-js";
+import { joinClasses } from "../../join-classes.js";
+import type { ChatReactionOption } from "../types.js";
 import { ChatReactionPicker, type ChatReactionsTranslate } from "./reaction-picker.jsx";
-import type { ChatReactionOption } from "./types.js";
 
 export interface ChatReactionOverlayRect {
   top: number;
@@ -43,6 +43,23 @@ export function placeReactionOverlay(
   return { top, left, maxWidth, side };
 }
 
+// a transformed, filtered or contained ancestor becomes the containing block of a fixed element
+// (storybook's docs blocks and many app shells do this); placement is in window coordinates, so
+// subtract that block's origin.
+function fixedOrigin(element: HTMLElement): { top: number; left: number } {
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    const contained = /paint|layout|strict|content/.test(style.contain) || /size/.test(style.containerType);
+    const changing = /transform|perspective|filter/.test(style.willChange);
+    if (style.transform !== "none" || style.perspective !== "none" || style.filter !== "none"
+      || (style.backdropFilter && style.backdropFilter !== "none") || contained || changing) {
+      const rect = node.getBoundingClientRect();
+      return { top: rect.top + node.clientTop, left: rect.left + node.clientLeft };
+    }
+  }
+  return { top: 0, left: 0 };
+}
+
 export interface ChatReactionOverlayProps {
   messageId: string;
   // the message row; usually the element carrying data-message-id.
@@ -58,6 +75,9 @@ export interface ChatReactionOverlayProps {
   // the expanded grid offers a text field for any key; defaults to true.
   allowCustom?: boolean;
   customMaxLength?: number;
+  // replaces the expanded grid (options, allowCustom) with a host picker, for example EmojiFullPicker
+  // from the emoji-picker subpath. onPick reacts (or unreacts a selected key) and closes.
+  renderFullPicker?: (api: { onPick(key: string): void; onClose(): void }) => JSX.Element;
   translate: ChatReactionsTranslate;
   onReact(messageId: string, key: string): void;
   onUnreact?(messageId: string, key: string): void;
@@ -67,14 +87,19 @@ export interface ChatReactionOverlayProps {
   class?: string;
 }
 
-const toRect = (rect: DOMRect | ChatReactionOverlayRect): ChatReactionOverlayRect =>
-  ({ top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom });
+// keep in step with the overlay transition (--hx-motion-fast).
+const EXIT_MS = 120;
+const animated = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // render one per thread, only while a message is active (see createMessageReaction).
 export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
   const [expanded, setExpanded] = createSignal(false);
+  const [visible, setVisible] = createSignal(false);
   const [placement, setPlacement] = createSignal<ChatReactionOverlayPlacement | null>(null);
+  const [origin, setOrigin] = createSignal({ top: 0, left: 0 });
   const previous = typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+  // read once at setup: a host's keyed accessor may already be stale by cleanup time.
+  const returnFocusTo = untrack(() => props.returnFocusTo) ?? previous;
   let overlay: HTMLDivElement | undefined;
 
   const bounds = (): ChatReactionOverlayRect => {
@@ -92,12 +117,41 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
   };
   const reposition = () => {
     if (!overlay) return;
-    setPlacement(placeReactionOverlay(
-      toRect(props.anchor.getBoundingClientRect()),
+    const placement = placeReactionOverlay(
+      props.anchor.getBoundingClientRect(),
       { width: overlay.offsetWidth, height: overlay.offsetHeight },
       bounds(),
-    ));
+    );
+    const origin = fixedOrigin(overlay);
+    setOrigin(origin);
+    setPlacement({ ...placement, top: placement.top - origin.top, left: placement.left - origin.left });
   };
+  // timers outlive the overlay when the host unmounts it mid-fade; cancel them on cleanup.
+  let frame: number | undefined;
+  let exitTimer: ReturnType<typeof setTimeout> | undefined;
+  const show = () => {
+    frame = requestAnimationFrame(() => setVisible(true));
+  };
+  // fade out first, then run the change; without motion it runs at once.
+  let leaving = false;
+  const fadeOut = (then: () => void) => {
+    if (leaving) return;
+    leaving = true;
+    setVisible(false);
+    const done = () => {
+      exitTimer = undefined;
+      leaving = false;
+      then();
+    };
+    if (animated()) exitTimer = setTimeout(done, EXIT_MS);
+    else done();
+  };
+  const close = () => fadeOut(() => props.onClose());
+  const expand = () => fadeOut(() => {
+    setExpanded(true);
+    reposition();
+    show();
+  });
 
   const pick = (key: string) => {
     if (typeof navigator !== "undefined") navigator.vibrate?.(10);
@@ -108,13 +162,14 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
 
   onMount(() => {
     reposition();
+    show();
     const onScroll = (event: Event) => {
-      // scrolling the thread drops the overlay; scrolling inside it does not.
-      if (overlay && event.target instanceof Node && overlay.contains(event.target)) return;
-      props.onClose();
+      // scrolling the thread drops the overlay; scrolling inside it (or inside a picker's shadow root) does not.
+      if (overlay && event.composedPath().includes(overlay)) return;
+      close();
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") props.onClose();
+      if (event.key === "Escape") close();
     };
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("keydown", onKey);
@@ -130,18 +185,24 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
   });
 
   onCleanup(() => {
-    const target = props.returnFocusTo ?? previous;
-    if (target?.isConnected) target.focus({ preventScroll: true });
+    if (frame !== undefined) cancelAnimationFrame(frame);
+    if (exitTimer !== undefined) clearTimeout(exitTimer);
+    if (returnFocusTo?.isConnected) returnFocusTo.focus({ preventScroll: true });
   });
 
   return (
     <>
-      <div class="hx-chat-reaction-overlay__backdrop" onClick={() => props.onClose()} />
+      <div
+        class="hx-chat-reaction-overlay__backdrop"
+        style={{ top: `${-origin().top}px`, left: `${-origin().left}px` }}
+        onClick={close}
+      />
       <div
         ref={element => (overlay = element)}
         class={joinClasses("hx-chat-reaction-overlay", props.class)}
         data-side={placement()?.side}
         data-expanded={expanded() ? "true" : undefined}
+        data-visible={visible() ? "true" : undefined}
         style={{
           top: `${placement()?.top ?? 0}px`,
           left: `${placement()?.left ?? 0}px`,
@@ -158,25 +219,39 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
               translate={props.translate}
               autofocus
               onPick={pick}
-              onMore={() => {
-                setExpanded(true);
-                reposition();
-              }}
-              onClose={() => props.onClose()}
+              onMore={expand}
+              onClose={close}
             />
           }
         >
-          <ChatReactionPicker
-            variant="grid"
-            options={props.options ?? props.quickOptions}
-            selected={props.selected}
-            translate={props.translate}
-            allowCustom={props.allowCustom ?? true}
-            customMaxLength={props.customMaxLength}
-            autofocus
-            onPick={pick}
-            onClose={() => props.onClose()}
-          />
+          <Show
+            when={props.renderFullPicker}
+            fallback={
+              <ChatReactionPicker
+                variant="grid"
+                options={props.options ?? props.quickOptions}
+                selected={props.selected}
+                translate={props.translate}
+                allowCustom={props.allowCustom ?? true}
+                customMaxLength={props.customMaxLength}
+                autofocus
+                onPick={pick}
+                onClose={close}
+              />
+            }
+          >
+            {render => (
+              <div
+                ref={element => onMount(() => element.focus({ preventScroll: true }))}
+                class="hx-chat-reaction-overlay__full"
+                tabIndex={-1}
+                aria-label={props.translate("pick-reaction")}
+                role="group"
+              >
+                {untrack(() => render()({ onPick: pick, onClose: close }))}
+              </div>
+            )}
+          </Show>
         </Show>
       </div>
     </>

@@ -1,5 +1,5 @@
 import { For, Show } from "solid-js";
-import type { FriendAction, FriendListViewModel } from "../../../panel/view-models/friend-list.js";
+import type { FriendAction, FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
 import { PersonRow, type PersonRowClasses } from "../people/person-row.jsx";
 import { PresenceDot, type PresenceDotClasses } from "../people/presence-dot.jsx";
@@ -26,6 +26,8 @@ export interface FriendListClasses {
 
 export interface FriendListProps {
   model: FriendListViewModel;
+  /** a tag name to section by (that tag first, everyone else under "other"), or "none" to keep the model's sections. */
+  groupBy?: string; // needs: peer.friendTags
   ariaLabel?: string;
   onAction?(action: FriendAction, personId: string): void; // needs: peer.friendManagement
   class?: string;
@@ -34,12 +36,22 @@ export interface FriendListProps {
 
 const actions: readonly FriendAction[] = ["alias", "block", "remove"];
 
+function sections(model: FriendListViewModel, tag = "none"): FriendListViewModel["groups"] {
+  if (tag === "none") return model.groups;
+  const friends = model.groups.flatMap(group => group.friends);
+  const tagged = (friend: FriendView) => friend.tags?.includes(tag) ?? false;
+  return [
+    { id: `tag:${tag}`, heading: tag, friends: friends.filter(tagged) },
+    { id: "other", heading: "other", friends: friends.filter(friend => !tagged(friend)) },
+  ];
+}
+
 export function FriendList(props: FriendListProps) {
   return (
     <section class={joinClasses("hx-friend-list", props.classes?.root, props.class)} aria-label={props.ariaLabel ?? "friends"}>
       <h3 class={joinClasses("hx-friend-list__heading", props.classes?.heading)}>friends</h3>
       <Show when={props.model.groups.some(group => group.friends.length)} fallback={<EmptyState title="no friends yet" detail="accepted friend requests will appear here." classes={props.classes?.empty} />}>
-        <For each={props.model.groups}>{group => (
+        <For each={sections(props.model, props.groupBy)}>{group => (
           <Show when={group.friends.length}>
             <div class={joinClasses("hx-friend-list__group", props.classes?.group)}>
               <h4 class={joinClasses("hx-friend-list__heading", props.classes?.groupHeading)}>{group.heading}</h4>

@@ -42,6 +42,26 @@ it("preserves supplied group order and dispatches actions for the selected frien
   host.remove();
 });
 
+it("sections by a chosen tag, puts everyone else under other and hides empty sections", () => {
+  const model: FriendListViewModel = {
+    groups: [
+      { id: "offline", heading: "offline friends", friends: [{ ...offline, tags: ["neighbors"] }] },
+      { id: "online", heading: "online friends", friends: [{ ...online, tags: ["record club"] }] },
+    ],
+  };
+  const headings = (groupBy: string) => {
+    const host = document.createElement("div");
+    const dispose = render(() => <FriendList model={model} groupBy={groupBy} />, host);
+    const result = Array.from(host.querySelectorAll(".hx-friend-list__group"), group => `${group.querySelector("h4")?.textContent} ${group.querySelectorAll("li").length}`);
+    dispose();
+    return result;
+  };
+
+  expect(headings("neighbors")).toEqual(["neighbors 1", "other 1"]);
+  expect(headings("swap meet")).toEqual(["other 2"]);
+  expect(headings("none")).toEqual(["offline friends 1", "online friends 1"]);
+});
+
 it("shows the empty state instead of empty groups", () => {
   const host = document.createElement("div");
   const dispose = render(() => <FriendList model={{ groups: [{ id: "online", heading: "online", friends: [] }] }} />, host);

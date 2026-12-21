@@ -1,6 +1,6 @@
 import { createSignal, For, onMount, Show } from "solid-js";
-import { joinClasses } from "../join-classes.js";
-import type { ChatReactionOption } from "./types.js";
+import { joinClasses } from "../../join-classes.js";
+import type { ChatReactionOption } from "../types.js";
 
 export type ChatReactionsKey =
   | "reactions"

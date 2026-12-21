@@ -1,38 +1,67 @@
-import { AvatarPicker, ProfileEditor } from "@freqhole/haruspex/solid/ui";
+import { AccentSwatchRow, AvatarPicker, ProfileEditor, type AvatarPickerProps, type ProfileDraft, type ProfileEditorProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
-import { accentOptions, avatarImageUrl, avatarReference, NancyAvatar, profileDrafts as drafts, translateAvatarPicker, translateProfileEditor } from "./fixtures";
+import {
+  accentOptions, avatarImageUrl, avatarReference, NancyAvatar, profileDrafts as drafts, swatchOptions,
+  translateAccentSwatchRow, translateAvatarPicker, translateProfileEditor,
+} from "./fixtures";
+
+type EditorArgs = ProfileEditorProps & {
+  onAvatarPick: AvatarPickerProps["onPick"];
+  onAvatarSave: AvatarPickerProps["onSave"];
+  onAvatarClear: AvatarPickerProps["onClear"];
+};
 
 const meta = {
   title: "Components/Profile/Profile editor",
   component: ProfileEditor,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F5", previewOnly: true, needs: ["peer.setProfile"] } },
+  parameters: {
+    docs: { description: { component: "the editor with the accent swatch row and the avatar picker in its accentPicker and avatarPicker slots. without the slots it falls back to a select and a reference field." } },
+    haruspex: { flow: "F5", previewOnly: true, needs: ["peer.setProfile", "peer.avatarBlob"] },
+  },
   args: {
     draft: drafts.empty,
-    accentOptions,
     translate: translateProfileEditor,
     onFieldChange: fn(),
     onSave: fn(),
+    onAvatarPick: fn(),
+    onAvatarSave: fn(),
+    onAvatarClear: fn(),
   },
   render: args => {
     const [, updateArgs] = useArgs();
+    const change = (field: keyof ProfileDraft, value: string) => {
+      args.onFieldChange(field, value);
+      updateArgs({ draft: { ...args.draft, [field]: value } });
+    };
     return (
       <main>
         <ProfileEditor
           {...args}
-          avatarPreview={args.draft.avatar === avatarReference ? <NancyAvatar /> : undefined}
-          onFieldChange={(field, value) => {
-            args.onFieldChange(field, value);
-            updateArgs({ draft: { ...args.draft, [field]: value } });
-          }}
+          onFieldChange={change}
+          accentPicker={
+            <AccentSwatchRow
+              label={translateProfileEditor("accent")} options={swatchOptions} selected={args.draft.accent} allowNone
+              translate={translateAccentSwatchRow} onSelect={value => change("accent", value)}
+            />
+          }
+          avatarPicker={
+            <AvatarPicker
+              name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
+              state={args.draft.avatar ? "preview" : "empty"} value={args.draft.avatar ? avatarImageUrl : undefined}
+              maxBytes={256 * 1024} translate={translateAvatarPicker}
+              onPick={args.onAvatarPick} onSave={args.onAvatarSave}
+              onClear={() => { args.onAvatarClear(); change("avatar", ""); }}
+            />
+          }
         />
       </main>
     );
   },
-} satisfies Meta<typeof ProfileEditor>;
+} satisfies Meta<EditorArgs>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -48,26 +77,12 @@ export const NameTooLong: Story = {
 export const Saving: Story = { args: { draft: drafts.filled, status: "saving" } };
 export const Saved: Story = { args: { draft: drafts.filled, status: "saved" } };
 
-const picker = { onPick: fn(), onSave: fn(), onClear: fn() };
-
-export const WithAvatarPicker: Story = {
-  args: { draft: drafts.filled },
+export const WithoutPickers: Story = {
+  args: { draft: drafts.filled, accentOptions },
   render: args => (
     <main>
-      <ProfileEditor
-        {...args}
-        avatarPreview={
-          <AvatarPicker
-            name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
-            state="preview" value={avatarImageUrl} maxBytes={256 * 1024} translate={translateAvatarPicker}
-            onPick={picker.onPick} onSave={picker.onSave} onClear={picker.onClear}
-          />
-        }
-      />
+      <ProfileEditor {...args} avatarPreview={args.draft.avatar === avatarReference ? <NancyAvatar /> : undefined} />
     </main>
   ),
-  parameters: {
-    docs: { description: { story: "the avatar picker composed into the editor's avatar preview slot." } },
-    haruspex: { flow: "F5", previewOnly: true, needs: ["peer.setProfile", "peer.avatarBlob"] },
-  },
+  parameters: { docs: { description: { story: "with no slots the editor falls back to an accent select and an avatar reference field with a preview." } } },
 };

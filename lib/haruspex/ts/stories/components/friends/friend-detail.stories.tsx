@@ -1,9 +1,9 @@
 import { FriendDetail } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
-import { fn } from "storybook/test";
-import { panelFriends, panelGroups, people } from "../../_data/cast";
-import { translateFriendDetail } from "./fixtures";
+import { fn, userEvent, within } from "storybook/test";
+import { panelFriends, people } from "../../_data/cast";
+import { tagArgs, translateFriendDetail } from "./fixtures";
 
 const sluggo = panelFriends.sluggo;
 const fritzi = panelFriends.fritzi;
@@ -13,7 +13,7 @@ const meta = {
   component: FriendDetail,
   tags: ["autodocs"],
   parameters: {
-    docs: { description: { component: "the details page for one friend: alias, peer id, group, when they were added and a two-step remove. every edit is reported to the host; nothing is saved here." } },
+    docs: { description: { component: "the details page for one friend: alias, peer id, tags, when they were added and a two-step remove. tags are the person's own private labels; a friend can have many. every edit is reported to the host; nothing is saved here." } },
     haruspex: { flow: "F4", previewOnly: true, needs: ["peer.friendManagement", "peer.friendTags"] },
   },
   args: {
@@ -21,7 +21,7 @@ const meta = {
     presence: panelFriends.rollo.presence,
     shortId: panelFriends.rollo.shortId,
     fullId: panelFriends.rollo.peerId,
-    groups: panelGroups,
+    ...tagArgs(),
     addedLabel: panelFriends.rollo.addedLabel,
     addedAt: panelFriends.rollo.addedAt,
     removeStep: "idle",
@@ -32,8 +32,9 @@ const meta = {
     onAliasSave: fn(),
     onAliasCancel: fn(),
     onCopyId: fn(),
-    onGroupSelect: fn(),
-    onGroupCreate: fn(),
+    onAddTag: fn(),
+    onRemoveTag: fn(),
+    onCreateTag: fn(),
     onRemove: fn(),
     onRemoveConfirm: fn(),
     onRemoveCancel: fn(),
@@ -49,7 +50,9 @@ const meta = {
           onAliasSave={() => { args.onAliasSave(); updateArgs({ aliasEditing: false, alias: args.aliasDraft || undefined }); }}
           onAliasCancel={() => { args.onAliasCancel(); updateArgs({ aliasEditing: false }); }}
           onCopyId={id => { args.onCopyId(id); updateArgs({ copied: true }); }}
-          onGroupSelect={id => { args.onGroupSelect(id); updateArgs({ groupId: id }); }}
+          onAddTag={tag => { args.onAddTag(tag); updateArgs(tagArgs([...args.tags, tag])); }}
+          onRemoveTag={tag => { args.onRemoveTag(tag); updateArgs(tagArgs(args.tags.filter(item => item !== tag))); }}
+          onCreateTag={tag => { args.onCreateTag(tag); updateArgs({ tags: [...args.tags, tag] }); }}
           onRemove={() => { args.onRemove(); updateArgs({ removeStep: "confirming" }); }}
           onRemoveConfirm={() => { args.onRemoveConfirm(); updateArgs({ removeStep: "removing" }); }}
           onRemoveCancel={() => { args.onRemoveCancel(); updateArgs({ removeStep: "idle" }); }}
@@ -63,7 +66,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
-  parameters: { docs: { description: { story: "a nearby friend with no alias and no group." } } },
+  parameters: { docs: { description: { story: "a nearby friend with no alias and no tags." } } },
 };
 export const EditingAlias: Story = {
   args: {
@@ -74,7 +77,7 @@ export const EditingAlias: Story = {
     aliasDraft: fritzi.alias,
     shortId: fritzi.shortId,
     fullId: fritzi.peerId,
-    groupId: fritzi.group,
+    ...tagArgs(fritzi.tags),
     addedLabel: fritzi.addedLabel,
     addedAt: fritzi.addedAt,
   },
@@ -84,17 +87,26 @@ export const Copied: Story = {
   args: { copied: true },
   parameters: { docs: { description: { story: "after copying, a status message confirms the full peer id was copied." } } },
 };
-export const InGroup: Story = {
+export const Tagged: Story = {
   args: {
     person: people.sluggo,
     presence: sluggo.presence,
     shortId: sluggo.shortId,
     fullId: sluggo.peerId,
-    groupId: sluggo.group,
+    ...tagArgs(sluggo.tags),
     addedLabel: sluggo.addedLabel,
     addedAt: sluggo.addedAt,
   },
-  parameters: { docs: { description: { story: "a friend in the neighbors group; that chip is pressed." } } },
+  parameters: { docs: { description: { story: "a friend with two tags; each chip can be removed, the add menu offers the remaining tags and \"+ new\" opens an inline field." } } },
+};
+export const NewTag: Story = {
+  args: Tagged.args,
+  parameters: { docs: { description: { story: "typing a new tag name inline; the name is trimmed and capped at 32 characters." } } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: "new" }));
+    await userEvent.type(canvas.getByRole("textbox", { name: "new" }), "swap meet");
+  },
 };
 export const ConfirmingRemove: Story = {
   args: { removeStep: "confirming" },

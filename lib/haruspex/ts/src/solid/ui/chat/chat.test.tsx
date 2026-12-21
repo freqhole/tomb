@@ -3,9 +3,9 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
-import { ChatComposer, type ChatComposerState } from "./composer.jsx";
+import { ChatComposer, type ChatComposerState } from "./composer/composer.jsx";
 import { ChatConversationHeader } from "./conversation-header.jsx";
-import { ChatMessageList, type ChatMessageDay } from "./message-list.jsx";
+import { ChatMessageList, type ChatMessageDay } from "./thread/message-list.jsx";
 
 describe("chat previews", () => {
   it("shows supplied days in order and only describes delivery for own messages", () => {

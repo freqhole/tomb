@@ -167,16 +167,36 @@ export const receiptsThread = byDay([
   }),
 ]);
 
+// hosts pass their own reaction keys; stories build emoji from code points.
+const emoji = (...codePoints: number[]) => String.fromCodePoint(...codePoints);
+export const reactionKeys = {
+  fire: emoji(0x1f525),
+  heart: emoji(0x2764, 0xfe0f),
+  "thumbs up": emoji(0x1f44d),
+  laughing: emoji(0x1f602),
+  crying: emoji(0x1f62d),
+  sparkles: emoji(0x2728),
+  "purple heart": emoji(0x1f49c),
+  eyes: emoji(0x1f440),
+  note: emoji(0x1f3b5),
+  "raised hands": emoji(0x1f64c),
+  skull: emoji(0x1f480),
+  "mind blown": emoji(0x1f92f),
+  clap: emoji(0x1f44f),
+  notes: emoji(0x1f3b6),
+  "heart eyes": emoji(0x1f60d),
+};
+
 // as nancy sees it: the reactions she added herself are marked as hers.
 export const reactionThread = byDay([
   theirs("x0", people.sluggo, at(16, 18, 0), "the swap moved to saturday", {
-    reactions: [{ key: "+1", count: 2, mine: true, senders: ["nancy", "fritzi"] }, { key: "?", count: 1, mine: false, senders: ["rollo"] }],
+    reactions: [{ key: reactionKeys["thumbs up"], count: 2, mine: true, senders: ["nancy", "fritzi"] }, { key: reactionKeys.eyes, count: 1, mine: false, senders: ["rollo"] }],
   }),
-  own("x1", at(16, 18, 2), "saturday works", { reactions: [{ key: "<3", count: 1, mine: false, senders: ["sluggo"] }] }),
+  own("x1", at(16, 18, 2), "saturday works", { reactions: [{ key: reactionKeys.heart, count: 1, mine: false, senders: ["sluggo"] }] }),
   theirs("x2", people.sluggo, at(16, 18, 5), "bring the label maker"),
   own("x3", at(16, 18, 6), "it is already in the bag"),
   theirs("x4", people.sluggo, at(16, 18, 9), "and the long extension cord, the outlets are all by the door", {
-    reactions: [{ key: "ha", count: 3, mine: true, senders: ["nancy", "rollo", "irma"] }, { key: "!!", count: 1, mine: false, senders: ["fritzi"] }],
+    reactions: [{ key: reactionKeys.laughing, count: 3, mine: true, senders: ["nancy", "rollo", "irma"] }, { key: reactionKeys.fire, count: 1, mine: false, senders: ["fritzi"] }],
   }),
 ]);
 
@@ -192,22 +212,18 @@ const reactionStrings: Record<Exclude<ChatReactionsKey, "reaction-count">, strin
 export const translateReactions: ChatReactionsTranslate = (key, values) =>
   key === "reaction-count" ? `${values?.reaction ?? ""}, ${values?.count ?? 0} ${values?.count === 1 ? "reaction" : "reactions"}` : reactionStrings[key];
 
-// hosts pass their own reaction keys; stories use short words and symbols.
-export const reactionOptions: readonly ChatReactionOption[] = [
-  { key: "+1", label: "agree" },
-  { key: "ha", label: "laugh" },
-  { key: "<3", label: "love" },
-  { key: "?", label: "question" },
-];
-export const quickReactionOptions = reactionOptions.slice(0, 3);
-export const moreReactionOptions: readonly ChatReactionOption[] = [...reactionOptions, { key: "!!", label: "wow" }, { key: "ok", label: "okay" }];
+const options = (...labels: (keyof typeof reactionKeys)[]): readonly ChatReactionOption[] =>
+  labels.map(label => ({ key: reactionKeys[label], label }));
+// the prototype's quick-react bar and its small picker grid.
+export const quickReactionOptions = options("fire", "heart", "thumbs up", "laughing", "crying", "sparkles");
+export const reactionOptions = options(
+  "fire", "purple heart", "eyes", "note", "sparkles", "raised hands", "skull", "mind blown", "clap", "notes", "heart", "heart eyes",
+);
 
 const friendMenuStrings: Record<FriendContextMenuKey, string> = {
   menu: "friend actions",
   dm: "message",
   alias: "set alias",
-  mute: "mute",
-  unmute: "unmute",
   block: "block",
   unblock: "unblock",
   remove: "remove friend",

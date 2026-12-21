@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, on, onCleanup, Show, splitProps, untrack } from "solid-js";
-import { joinClasses } from "../join-classes.js";
+import { joinClasses } from "../../join-classes.js";
 import { ChatMessageList, type ChatMessageListKey, type ChatMessageListProps } from "./message-list.jsx";
 import {
   anchoredScrollTop,

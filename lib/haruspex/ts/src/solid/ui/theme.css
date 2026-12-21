@@ -11,8 +11,9 @@
 @import "./accounts/hub-account.css";
 @import "./chat/chat.css";
 @import "./chat/chat-extras.css";
-@import "./chat/reactions.css";
-@import "./chat/thread.css";
+@import "./chat/reactions/reactions.css";
+@import "./chat/thread/thread.css";
+@import "./emoji-picker/emoji-picker.css";
 @import "./people/member-avatar-stack.css";
 @import "./first-run/first-run.css";
 @import "./inbox/app-card.css";
@@ -78,7 +79,8 @@
   --hx-border: #b8b8b8;
   --hx-text: #171717;
   --hx-text-muted: #555555;
-  --hx-accent: #990050;
+  /* the accent is magenta, 5.5:1 on white and 5.0:1 on the surface; tints mix from var(--hx-accent). */
+  --hx-accent: #c0139a;
   --hx-accent-contrast: #ffffff;
   --hx-danger: #ad1230;
   --hx-success: #006d37;

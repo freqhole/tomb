@@ -1,9 +1,9 @@
-.hx-friend-group { border-inline-start: 3px solid transparent; color: var(--hx-text); font-family: var(--hx-font); }
-.hx-friend-group[data-tone="hub"] { border-inline-start-color: var(--hx-warning); }
-.hx-friend-group__summary { display: flex; align-items: baseline; gap: var(--hx-space-2); padding: var(--hx-space-2) var(--hx-space-3); border-radius: var(--hx-radius-sm); font-size: var(--hx-type-small); font-weight: 700; text-transform: lowercase; cursor: pointer; }
-.hx-friend-group__summary:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: -2px; }
-.hx-friend-group__count { color: var(--hx-text-muted); font-weight: 400; }
-.hx-friend-group__body { display: grid; gap: var(--hx-space-1); padding-block-end: var(--hx-space-2); }
+.hx-friend-tag-section { border-inline-start: 3px solid transparent; color: var(--hx-text); font-family: var(--hx-font); }
+.hx-friend-tag-section[data-tone="hub"] { border-inline-start-color: var(--hx-warning); }
+.hx-friend-tag-section__summary { display: flex; align-items: baseline; gap: var(--hx-space-2); padding: var(--hx-space-2) var(--hx-space-3); border-radius: var(--hx-radius-sm); font-size: var(--hx-type-small); font-weight: 700; text-transform: lowercase; cursor: pointer; }
+.hx-friend-tag-section__summary:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: -2px; }
+.hx-friend-tag-section__count { color: var(--hx-text-muted); font-weight: 400; }
+.hx-friend-tag-section__body { display: grid; gap: var(--hx-space-1); padding-block-end: var(--hx-space-2); }
 
 .hx-friend-row { display: flex; align-items: center; gap: var(--hx-space-3); inline-size: 100%; min-inline-size: 0; padding: var(--hx-space-2) var(--hx-space-3); border: 0; border-inline-start: 3px solid transparent; border-radius: var(--hx-radius-sm); background: transparent; color: var(--hx-text); font: inherit; font-family: var(--hx-font); text-align: start; cursor: pointer; transition: background var(--hx-motion-fast); }
 .hx-friend-row:hover { background: var(--hx-surface-raised); }

@@ -18,7 +18,6 @@ const meta = {
     translate: translateFriendMenu,
     onDm: fn(),
     onAlias: fn(),
-    onMute: fn(),
     onBlock: fn(),
     onRemove: fn(),
     onClose: fn(),
@@ -29,10 +28,10 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Open: Story = { name: "open" };
-export const MutedAndBlocked: Story = { name: "muted and blocked", args: { muted: true, blocked: true } };
+export const Blocked: Story = { name: "blocked", args: { blocked: true } };
 export const WithoutBlockAndRemove: Story = {
   name: "without block and remove",
-  args: { actions: ["dm", "alias", "mute"] },
+  args: { actions: ["dm", "alias"] },
   parameters: { haruspex: { needs: ["peer.friendManagement"] } },
 };
 export const Closed: Story = { name: "closed", args: { open: false } };

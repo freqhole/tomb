@@ -32,10 +32,10 @@ const backupCopy = {
 const dangerCopy = {
   title: "danger zone",
   detail: "destroying your identity removes it from this device for good.",
-  action: "destroy identity",
+  action: "destroy identity…",
   "confirm-title": "destroy this identity?",
   "confirm-instruction": "to confirm, type",
-  "confirm-action": "destroy identity",
+  "confirm-action": "destroy identity and data",
   cancel: "keep my identity",
   destroying: "destroying identity",
 } satisfies Record<Parameters<DangerZoneTranslate>[0], string>;

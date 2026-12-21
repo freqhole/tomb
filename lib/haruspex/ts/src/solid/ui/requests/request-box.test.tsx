@@ -60,10 +60,13 @@ describe("request box", () => {
     }
   });
 
-  it("shows the outbox group count", () => {
-    const { host, dispose } = mount(() => <OutboxGroup label="waiting for a response" count={2}><span>a</span><span>b</span></OutboxGroup>);
+  it("shows the outbox group label and count as separate elements", () => {
+    const { host, dispose } = mount(() => (
+      <OutboxGroup label="waiting for a response" count={2} classes={{ label: "test-label", count: "test-count" }}><span>a</span><span>b</span></OutboxGroup>
+    ));
     try {
-      expect(host.querySelector(".hx-outbox-group__status")?.textContent).toBe("waiting for a response (2)");
+      expect(host.querySelector(".test-label")?.textContent).toBe("waiting for a response");
+      expect(host.querySelector(".hx-outbox-group__count.test-count")?.textContent).toBe("(2)");
       expect(host.querySelectorAll("li")).toHaveLength(2);
     } finally {
       dispose();

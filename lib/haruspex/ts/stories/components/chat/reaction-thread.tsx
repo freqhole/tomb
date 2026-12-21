@@ -1,15 +1,15 @@
 import {
   ChatReactionOverlay,
   ChatReactionRow,
-  ChatReactionTrigger,
   ChatThread,
   createMessageReaction,
   type ChatMessage,
   type ChatThreadProps,
 } from "@freqhole/haruspex/solid/ui";
+import { EmojiFullPicker } from "@freqhole/haruspex/solid/ui/emoji-picker";
 import { createMemo, Show, splitProps } from "solid-js";
 import { people } from "../../_data/cast";
-import { moreReactionOptions, quickReactionOptions, translateReactions } from "./fixtures";
+import { quickReactionOptions, translateReactions } from "./fixtures";
 
 // gutter avatar from the cast, so nancy's own rows show her initial instead of the one from "you".
 export const castAvatar = (message: ChatMessage) => {
@@ -17,7 +17,8 @@ export const castAvatar = (message: ChatMessage) => {
   return person && <span class={`hx-avatar hx-avatar--${person.tone}`} aria-hidden="true">{person.initials}</span>;
 };
 
-// story composition: a thread whose rows carry reaction chips and a hover trigger, sharing one overlay.
+// story composition: a thread whose rows carry reaction chips and an add chip, sharing one overlay
+// (also opened by a long press on a message) with the emoji-picker subpath as the full picker.
 export function ReactionThread(props: ChatThreadProps) {
   const [own, threadProps] = splitProps(props, ["onReact", "onUnreact"]);
   const reactions = createMessageReaction();
@@ -26,23 +27,14 @@ export function ReactionThread(props: ChatThreadProps) {
     messages().find(message => message.id === messageId)?.reactions?.filter(reaction => reaction.mine).map(reaction => reaction.key);
 
   const extras = (message: ChatMessage) => (
-    <>
-      <span style={{ position: "absolute", "inset-block-start": "var(--hx-space-1)", "inset-inline-end": "var(--hx-space-1)" }}>
-        <ChatReactionTrigger
-          messageId={message.id}
-          translate={translateReactions}
-          expanded={reactions.activeMessageId() === message.id}
-          onOpen={reactions.open}
-        />
-      </span>
-      <ChatReactionRow
-        messageId={message.id}
-        reactions={message.reactions}
-        translate={translateReactions}
-        onReact={own.onReact}
-        onUnreact={own.onUnreact}
-      />
-    </>
+    <ChatReactionRow
+      messageId={message.id}
+      reactions={message.reactions}
+      translate={translateReactions}
+      onReact={own.onReact}
+      onUnreact={own.onUnreact}
+      onOpenPicker={reactions.open}
+    />
   );
 
   return (
@@ -56,7 +48,7 @@ export function ReactionThread(props: ChatThreadProps) {
             boundary={active().anchor.closest<HTMLElement>(".hx-chat-thread__viewport") ?? undefined}
             returnFocusTo={active().trigger}
             quickOptions={quickReactionOptions}
-            options={moreReactionOptions}
+            renderFullPicker={EmojiFullPicker}
             selected={selected(active().messageId)}
             translate={translateReactions}
             onReact={(messageId, key) => own.onReact?.(messageId, key)}

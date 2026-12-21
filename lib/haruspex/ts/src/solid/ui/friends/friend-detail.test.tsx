@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { FriendDetail, type FriendDetailProps } from "./friend-detail.jsx";
-import { FriendGroupSection } from "./friend-group-section.jsx";
+import { FriendTagSection } from "./friend-tag-section.jsx";
 import { FriendRow } from "./friend-row.jsx";
 
 const sluggo: PersonView = { id: "sluggo", name: "sluggo", initials: "S", tone: "violet", description: "music and good company" };
@@ -16,7 +16,8 @@ function detailProps(overrides: Partial<FriendDetailProps> = {}): FriendDetailPr
     presence: "online",
     shortId: "5a1d…5a1d",
     fullId: "ed25519-v1:5a1d",
-    groups: [{ id: "neighbors", label: "neighbors" }],
+    tags: ["neighbors"],
+    availableTags: [],
     addedLabel: "added aug 2, 2026",
     addedAt: "2026-08-02",
     removeStep: "idle",
@@ -26,8 +27,9 @@ function detailProps(overrides: Partial<FriendDetailProps> = {}): FriendDetailPr
     onAliasSave: vi.fn(),
     onAliasCancel: vi.fn(),
     onCopyId: vi.fn(),
-    onGroupSelect: vi.fn(),
-    onGroupCreate: vi.fn(),
+    onAddTag: vi.fn(),
+    onRemoveTag: vi.fn(),
+    onCreateTag: vi.fn(),
     onRemove: vi.fn(),
     onRemoveConfirm: vi.fn(),
     onRemoveCancel: vi.fn(),
@@ -66,16 +68,38 @@ describe("friend detail", () => {
     }
   });
 
-  it("selects a group or none, and marks the current group", () => {
-    const props = detailProps({ groupId: "neighbors" });
+  it("adds, removes and creates tags through callbacks", () => {
+    const props = detailProps({ tags: ["neighbors", "record club"], availableTags: ["swap meet"] });
     const { host, dispose } = mount(() => <FriendDetail {...props} />);
     try {
-      expect(button(host, "neighbors")?.getAttribute("aria-pressed")).toBe("true");
-      expect(button(host, "no-group")?.getAttribute("aria-pressed")).toBe("false");
-      button(host, "neighbors")?.click();
-      button(host, "no-group")?.click();
-      expect(props.onGroupSelect).toHaveBeenNthCalledWith(1, "neighbors");
-      expect(props.onGroupSelect).toHaveBeenNthCalledWith(2, undefined);
+      host.querySelector<HTMLButtonElement>('[aria-label="remove-tag: record club"]')?.click();
+      expect(props.onRemoveTag).toHaveBeenCalledWith("record club");
+      const select = host.querySelector("select")!;
+      select.value = "swap meet";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(props.onAddTag).toHaveBeenCalledWith("swap meet");
+      expect(select.value).toBe("");
+      button(host, "+ new-tag")?.click();
+      const input = host.querySelector<HTMLInputElement>('input[aria-label="new-tag"]')!;
+      expect(input.maxLength).toBe(32);
+      input.value = "  porch  ";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      button(host, "save")?.click();
+      expect(props.onCreateTag).toHaveBeenCalledWith("porch");
+      expect(host.querySelector('input[aria-label="new-tag"]')).toBeNull();
+      button(host, "+ new-tag")?.click();
+      button(host, "save")?.click();
+      expect(props.onCreateTag).toHaveBeenCalledOnce();
+    } finally {
+      dispose();
+    }
+  });
+
+  it("shows the empty copy and hides the add menu when there is nothing to add", () => {
+    const { host, dispose } = mount(() => <FriendDetail {...detailProps({ tags: [], availableTags: [] })} />);
+    try {
+      expect(host.textContent).toContain("no-tags");
+      expect(host.querySelector("select")).toBeNull();
     } finally {
       dispose();
     }
@@ -103,7 +127,7 @@ describe("friend detail", () => {
   });
 });
 
-describe("friend row and group section", () => {
+describe("friend row and tag section", () => {
   it("shows the alias in italics beside the name, the marker, and selects by id", () => {
     const onSelect = vi.fn();
     const { host, dispose } = mount(() => (
@@ -122,9 +146,9 @@ describe("friend row and group section", () => {
     }
   });
 
-  it("renders the heading, count and open state of a group", () => {
+  it("renders the heading, count and open state of a tag section", () => {
     const { host, dispose } = mount(() => (
-      <FriendGroupSection heading="neighbors" count={3} open tone="hub" onToggle={vi.fn()}><p>row</p></FriendGroupSection>
+      <FriendTagSection heading="neighbors" count={3} open tone="hub" onToggle={vi.fn()}><p>row</p></FriendTagSection>
     ));
     try {
       const details = host.querySelector("details")!;

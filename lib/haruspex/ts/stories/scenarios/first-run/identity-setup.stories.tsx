@@ -7,7 +7,7 @@ import { firstRunFixtures as fixtures, translateFirstRun } from "../../component
 
 type PaneName = "nancy" | "sluggo" | "fritzi";
 type ScenarioArgs = Record<PaneName, FirstRunProps["model"]> & {
-  [Callback in "onAction" | "onNameChange" as `${PaneName}.${Callback}`]: FirstRunProps[Callback];
+  [Callback in "onAction" | "onNameChange" | "onAudienceChange" as `${PaneName}.${Callback}`]: FirstRunProps[Callback];
 };
 
 function paneProps(args: ScenarioArgs, pane: PaneName): FirstRunProps {
@@ -16,6 +16,7 @@ function paneProps(args: ScenarioArgs, pane: PaneName): FirstRunProps {
     translate: translateFirstRun,
     onAction: args[`${pane}.onAction`],
     onNameChange: args[`${pane}.onNameChange`],
+    onAudienceChange: args[`${pane}.onAudienceChange`],
   };
 }
 
@@ -32,10 +33,13 @@ const meta = {
     fritzi: fixtures.error,
     "nancy.onAction": fn(),
     "nancy.onNameChange": fn(),
+    "nancy.onAudienceChange": fn(),
     "sluggo.onAction": fn(),
     "sluggo.onNameChange": fn(),
+    "sluggo.onAudienceChange": fn(),
     "fritzi.onAction": fn(),
     "fritzi.onNameChange": fn(),
+    "fritzi.onAudienceChange": fn(),
   },
   render: args => (
     <Stage ariaLabel="three identity setup examples">
@@ -61,5 +65,22 @@ export const SetupChoices: Story = {
     await expect(args["fritzi.onAction"]).toHaveBeenCalledTimes(1);
     await expect(args["fritzi.onAction"]).toHaveBeenCalledWith("retry");
     await expect(args["sluggo.onAction"]).not.toHaveBeenCalled();
+  },
+};
+
+export const PresenceChoices: Story = {
+  args: {
+    nancy: fixtures.presence,
+    sluggo: { step: "presence", audience: "everyone" },
+    fritzi: { step: "presence", audience: "nobody" },
+  },
+  parameters: { haruspex: { needs: ["identity.onboarding", "peer.presence"] } },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const [nancy] = canvas.getAllByRole("radiogroup", { name: "who can see me online" });
+    await userEvent.click(within(nancy).getByRole("radio", { name: "nobody" }));
+    await expect(args["nancy.onAudienceChange"]).toHaveBeenCalledWith("nobody");
+    await userEvent.click(canvas.getAllByRole("button", { name: "continue" })[0]);
+    await expect(args["nancy.onAction"]).toHaveBeenCalledWith("confirm-presence");
   },
 };
