@@ -1,0 +1,23 @@
+[
+  {"reachability":"open","edge":"none","message":"hello","hasOutboundPending":false,"expected":"answer"},
+  {"reachability":"open","edge":"pending","message":"profile","hasOutboundPending":false,"expected":"answer"},
+  {"reachability":"open","edge":"none","message":"relay_put","hasOutboundPending":false,"expected":"answer"},
+  {"reachability":"open","edge":"blocked","message":"friend_request","hasOutboundPending":true,"expected":"drop"},
+  {"reachability":"friends","edge":"accepted","message":"hello","hasOutboundPending":false,"expected":"answer"},
+  {"reachability":"friends","edge":"allowed","message":"relay_items","hasOutboundPending":false,"expected":"answer"},
+  {"reachability":"friends","edge":"pending","message":"heartbeat","hasOutboundPending":false,"expected":"drop"},
+  {"reachability":"friends","edge":"none","message":"hello","hasOutboundPending":true,"expected":"drop"},
+  {"reachability":"friends","edge":"none","message":"friend_request","hasOutboundPending":false,"expected":"process_silently"},
+  {"reachability":"friends","edge":"pending","message":"friend_request","hasOutboundPending":true,"expected":"process_silently"},
+  {"reachability":"friends","edge":"none","message":"friend_outcome","hasOutboundPending":true,"expected":"process_silently"},
+  {"reachability":"friends","edge":"none","message":"friend_outcome","hasOutboundPending":false,"expected":"drop"},
+  {"reachability":"friends","edge":"pending","message":"friend_outcome","hasOutboundPending":false,"expected":"drop"},
+  {"reachability":"friends","edge":"blocked","message":"friend_outcome","hasOutboundPending":true,"expected":"drop"},
+  {"reachability":"friends","edge":"none","message":"relay_put","hasOutboundPending":false,"expected":"drop"},
+  {"reachability":"friends","edge":"none","message":"relay_items","hasOutboundPending":true,"expected":"drop"},
+  {"reachability":"friends","edge":"none","message":"other","hasOutboundPending":false,"expected":"drop"},
+  {"reachability":"nobody","edge":"accepted","message":"hello","hasOutboundPending":false,"expected":"drop"},
+  {"reachability":"nobody","edge":"allowed","message":"friend_outcome","hasOutboundPending":true,"expected":"drop"},
+  {"reachability":"nobody","edge":"accepted","message":"relay_items","hasOutboundPending":true,"expected":"drop"},
+  {"reachability":"nobody","edge":"pending","message":"friend_request","hasOutboundPending":false,"expected":"drop"}
+]

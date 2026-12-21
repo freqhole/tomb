@@ -11,6 +11,7 @@ import { signed } from "../../peer/core/proof.js";
 import { decodeWire, encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
 import { negotiate } from "../../protocol/features.js";
 import type { CoreMessage } from "../../protocol/messages.js";
+import { REACHABILITY } from "../../social/profile/reachability.js";
 import type { Stream, Transport } from "../../transport/ports.js";
 import { parseAgent } from "../../version/agent.js";
 import { evaluatePeer, parseVersionPolicy } from "../../version/policy.js";
@@ -30,6 +31,7 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
     sends: z.enum(["unsigned", "tampered-deadline", "vouched-claim"]).optional(),
     /** the peers it hands undelivered items to first, before its reachable friends. */
     relays: z.array(names).optional(),
+    reachability: z.enum([...REACHABILITY, "default"]).optional(),
     /** whether it holds items for its friends (the default) or for nobody. */
     holds: z.enum(["friends", "nobody"]).optional(),
     /** as a relay, it changes the statements it passes on, or extends the expiry it stores. */

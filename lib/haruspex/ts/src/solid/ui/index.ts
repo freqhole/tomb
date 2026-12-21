@@ -15,6 +15,10 @@ export { GroupDetail, GroupList } from "./groups/group-access.jsx";
 export { MembershipCredential } from "./groups/membership-credential.jsx";
 export { ConnectedInstances } from "./instances/connected-instances.jsx";
 export { InstanceTrust } from "./instances/instance-trust.jsx";
+export { NetworkMap } from "./network/network-map.jsx";
+export { NetworkPlayer } from "./network/network-player.jsx";
+export { TraceTimeline } from "./network/trace-timeline.jsx";
+export type { NetworkTraceEntry, NetworkTraceView } from "./network/trace-view.js";
 export { AudiencePolicy } from "./policy/audience-policy.jsx";
 export { VersionNotice } from "./policy/version-notice.jsx";
 export {

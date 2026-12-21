@@ -34,7 +34,7 @@ export { storyPeople, addFriendStage, addFriendStateFixtures } from "./fixtures/
 export { friendListStage, friendRequestsStage } from "./fixtures/friends-requests-fixtures.js";
 export { createManualClock } from "./peer/clock.js";
 export { createLoopbackNetwork } from "./peer/loopback.js";
-export { expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./peer/scenario.js";
+export { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario, settleScenario } from "./peer/scenario.js";
 export { buildWorld, countingTransport, castDirectory } from "./peer/world.js";
 export { expectDeclaredNotices, previousPeers, type DeclaredScenario } from "./peer/declared.js";
 export { cast, castByKey, castKey, castSigner, createSeqIds } from "./peer/cast.js";

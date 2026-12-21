@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { castKey } from "./cast.js";
-import { expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./scenario.js";
+import { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./scenario.js";
 import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "./types.js";
 
 function fakeEnv(friends: ScenarioView["friends"] = []) {
@@ -145,4 +145,25 @@ it("does not swallow unexpected adapter errors", async () => {
     name: "crash", cast: ["nancy"], steps: [{ peer: "nancy", do: "crash" }],
   });
   await expect(runScenario(scenario, env)).rejects.toThrow("unexpected peer error");
+});
+
+it("steps on demand, preserves failed results, and rewinds without mutating the environment", async () => {
+  const { env, events } = fakeEnv();
+  const scenario = parseScenario({
+    name: "stepper", cast: ["nancy"], steps: [{ peer: "nancy", do: "deny" }, { advance: "1m" }],
+  });
+  const cursor = createScenarioStepper(scenario, env);
+  const first = cursor.next();
+  expect(() => cursor.reset()).toThrow("already running");
+  await expect(cursor.next()).rejects.toThrow("already running");
+  await expect(first).resolves.toMatchObject({ index: 0, ok: false, message: "command denied" });
+  expect(cursor.index).toBe(1);
+  expect(events).toEqual([["nancy", "deny", {}]]);
+  await expect(cursor.next()).resolves.toMatchObject({ index: 1, ok: true });
+  expect(cursor.done).toBe(true);
+  await expect(cursor.next()).resolves.toBeUndefined();
+  cursor.reset();
+  expect(cursor.index).toBe(0);
+  expect(cursor.done).toBe(false);
+  expect(events).toEqual([["nancy", "deny", {}], ["advance", 60_000], "settle"]);
 });

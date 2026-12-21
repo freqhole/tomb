@@ -5,10 +5,12 @@ import { liveEdge } from "../../social/friend/edge.js";
 import { recordIdLookupKey } from "../../social/core/decision.js";
 import type { Decision, Result, SocialError, SocialScope } from "../../social/core/contracts.js";
 import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
+import { parseReachability, type Reachability } from "../../social/profile/reachability.js";
 import { RequestIdSchema, type UnixMillis } from "../../social/core/primitives.js";
 import { friendOutcomeBody } from "../../social/request/wire.js";
 import type { CoreContext } from "./context.js";
 import { decisionIds, scopeFor } from "./ids.js";
+import { saveSettings } from "./presence/settings.js";
 
 export type CommandResult = { readonly ok: true } | {
   readonly ok: false;
@@ -22,7 +24,8 @@ export type CoreCommand =
   | { kind: "block" | "remove" | "unblock"; peer: PeerKey }
   | { kind: "setAlias"; peer: PeerKey; alias: string | null }
   | { kind: "addTag" | "removeTag"; peer: PeerKey; tag: string }
-  | { kind: "setPresenceAudience"; audience: PresenceAudience };
+  | { kind: "setPresenceAudience"; audience: PresenceAudience }
+  | { kind: "setReachability"; reachability: Reachability };
 
 const refused = (detail: string): CommandResult => ({ ok: false, reason: "refused", detail });
 
@@ -92,7 +95,7 @@ async function resolveRequest(
     requestId: pending.id,
     resolvedAt: event.resolvedAt,
     requestDeadline: event.requestDeadline,
-  }));
+  }), true);
   if (delivered === "failed") {
     // the outbox keeps it for when the requester shows up, and a resent request is answered again.
     ctx.emergent("outcome_unsent", `the ${outcome} outcome for ${pending.id} was not delivered`);
@@ -113,11 +116,6 @@ async function editFriend(
   if (liveEdge(snapshot, peer) === undefined) return refused("no such friend");
   const changed = await change(scope, ctx.clock.now());
   return changed.ok ? { ok: true } : commandError(ctx, changed.error);
-}
-
-async function setAudience(ctx: CoreContext, audience: PresenceAudience): Promise<CommandResult> {
-  await ctx.presence.setAudience(parsePresenceAudience(audience));
-  return { ok: true };
 }
 
 async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {
@@ -160,7 +158,18 @@ export async function runCommand(
       return editFriend(ctx, command.peer, (scope, now) => ctx.friends.addTag(command.peer, command.tag, scope, now));
     case "removeTag":
       return editFriend(ctx, command.peer, (scope, now) => ctx.friends.removeTag(command.peer, command.tag, scope, now));
-    case "setPresenceAudience": return setAudience(ctx, command.audience);
+    case "setPresenceAudience":
+    case "setReachability": {
+      const change = command.kind === "setPresenceAudience"
+        ? { audience: parsePresenceAudience(command.audience) }
+        : { reachability: parseReachability(command.reachability) };
+      await saveSettings(ctx, change);
+      Object.assign(ctx, change);
+      if (command.kind === "setReachability") await ctx.timers.reconcile();
+      ctx.presence.ensureTicking();
+      ctx.options.onChange?.();
+      return { ok: true };
+    }
   }
 }
 

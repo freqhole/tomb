@@ -4,6 +4,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import * as browserTesting from "./testing/browser.js";
+import * as nodeTesting from "./testing/index.js";
 
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker"] as const;
@@ -148,6 +150,13 @@ describe("compareSurface", () => {
 });
 
 describe("source exports", () => {
+  it("exposes scenario stepping and settlement from both testing entries", () => {
+    expect(browserTesting.createScenarioStepper).toBeTypeOf("function");
+    expect(browserTesting.settleScenario).toBeTypeOf("function");
+    expect(nodeTesting.createScenarioStepper).toBe(browserTesting.createScenarioStepper);
+    expect(nodeTesting.settleScenario).toBe(browserTesting.settleScenario);
+  });
+
   it("maps package exports to their actual source entries", () => {
     expect(sourceEntryFor("./protocol")).toBe(join(PACKAGE_DIR, "src/protocol/index.ts"));
     expect(sourceEntryFor("./peer")).toBe(join(PACKAGE_DIR, "src/peer/peer.ts"));

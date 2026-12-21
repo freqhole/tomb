@@ -2,12 +2,14 @@ import type { JSX } from "solid-js";
 
 export interface StageProps {
   ariaLabel: string;
+  controls?: JSX.Element;
   children: JSX.Element;
 }
 
 export function Stage(props: StageProps) {
   return (
     <main style={{ "min-width": "0", "max-width": "100%" }}>
+      {props.controls}
       <div role="region" aria-label={props.ariaLabel} tabIndex={0} style={{ display: "flex", "flex-wrap": "wrap", "align-items": "flex-start", gap: "var(--hx-space-6)", "overflow-x": "auto" }}>
         {props.children}
       </div>

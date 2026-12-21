@@ -160,6 +160,10 @@ MessageReactionController
 MessageReactionHandlers
 MessageReactionOptions
 MessageReactionTarget
+NetworkMap
+NetworkPlayer
+NetworkTraceEntry
+NetworkTraceView
 OutboxGroup
 OutboxGroupClasses
 OutboxGroupProps
@@ -228,6 +232,7 @@ SyncNoticeView
 ToggleRow
 ToggleRowClasses
 ToggleRowProps
+TraceTimeline
 TrustedGroupGrant
 UiI18nProvider
 VersionNotice

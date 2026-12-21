@@ -3,11 +3,9 @@ import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-fr
 import type { FriendView } from "../panel/view-models/friend-list.js";
 import type { IncomingFriendRequestView, OutgoingFriendRequestView } from "../panel/view-models/friend-requests.js";
 import type { FriendEdgeRecord } from "../record/friend-edge.js";
-import type { SocialSnapshot } from "../social/core/contracts.js";
-import type { PresenceAudience } from "../social/profile/presence.js";
 import { outboundIntroduction } from "../social/request/wire.js";
 import type { PeerSnapshot } from "./api.js";
-import type { CoreContextOptions } from "./core/context.js";
+import type { CoreSnapshot } from "./core/core.js";
 
 export interface PeerDirectory {
   nameOf(key: PeerKey): string | undefined;
@@ -49,17 +47,9 @@ function outgoingStatus(status: string): OutgoingFriendRequestView["status"] | u
   return status === "expired" ? status : incomingStatus(status);
 }
 
-export interface SnapshotInputs extends Pick<CoreContextOptions, "identity"> {
-  readonly directory?: PeerDirectory;
-  /** the friends heard from recently; in memory only. */
-  readonly online: ReadonlySet<PeerKey>;
-  readonly audience: PresenceAudience;
-}
-
 export function projectSnapshot(
-  snapshot: SocialSnapshot,
-  { identity, directory, online, audience }: SnapshotInputs,
-  findings: PeerSnapshot["findings"],
+  { snapshot, identity, online, audience, reachability, findings }: CoreSnapshot,
+  directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
   const requestsByUpdate = [...snapshot.pendingRequests, ...snapshot.outboundRequests]
@@ -154,6 +144,7 @@ export function projectSnapshot(
     requests: { incoming, outgoing, pendingCount: incoming.filter((request) => request.status === "pending").length },
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),
     presence: { audience },
+    reachability,
     attempts: Object.fromEntries([...attempts].map(([id, attempt]) => [id, attempt.view])),
     findings: unmapped,
   };

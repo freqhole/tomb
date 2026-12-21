@@ -42,7 +42,7 @@ export function createTimers(ctx: CoreContext): Timers {
   function fire(id: string): void {
     const retry = retries.get(id);
     if (retry === undefined || closed) return;
-    if (ctx.clock.now() >= retry.deadline) {
+    if (ctx.reachability === "nobody" || ctx.clock.now() >= retry.deadline) {
       retries.delete(id);
       return;
     }
@@ -83,7 +83,7 @@ export function createTimers(ctx: CoreContext): Timers {
     const blocked = new Set(snapshot.edges
       .filter((edge) => edge.deleted_at == null && edge.status === "blocked")
       .map((edge) => edge.peer_key));
-    const live = snapshot.outboundRequests.filter((request) =>
+    const live = ctx.reachability === "nobody" ? [] : snapshot.outboundRequests.filter((request) =>
       request.status === "pending" && request.deleted_at == null &&
       request.expires_at != null && request.expires_at > now &&
       !blocked.has(request.to.key)

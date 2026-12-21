@@ -1,0 +1,51 @@
+import type { PeerKey } from "../../identity/index.js";
+import { decodeWire, encodeWire, RELAY_PULL_FEATURE, type WireMessage } from "../../peer/core/relay/session.js";
+import { RELAY_ITEMS_FEATURE } from "../../relay/messages.js";
+import type { Transport } from "../../transport/ports.js";
+
+export function createProbe(transport: Transport) {
+  let last: { replies: number; closed: number; pullAdvertised: boolean } | undefined;
+  return {
+    read: () => last,
+    async send(to: PeerKey, kind: unknown, frames: unknown) {
+      if (kind !== "hello" && kind !== "relay-put" && kind !== "pull") {
+        return { ok: false as const, error: "unknown probe message" };
+      }
+      const count = frames ?? 1;
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 250) {
+        return { ok: false as const, error: "expected 1 to 250 probe frames" };
+      }
+      const message: WireMessage = kind === "relay-put"
+        ? { type: "haruspex:relay-put", v: 1, kind: "app:probe", target: to, payload: "YQ" }
+        : {
+            type: "hello", v: 1, nodeId: transport.self,
+            capabilities: { browse: "knock", features: {
+              [RELAY_ITEMS_FEATURE]: 1, ...(kind === "pull" && { [RELAY_PULL_FEATURE]: 1 }),
+            } },
+          };
+      const frame = encodeWire(message);
+      last = { replies: 0, closed: 0, pullAdvertised: false };
+      for (let index = 0; index < count; index++) {
+        const dial = await transport.dial(to);
+        if (!dial.ok) return { ok: false as const, error: `probe dial failed: ${dial.error.kind}` };
+        try {
+          await dial.stream.send(frame);
+          let answered = false;
+          for await (const response of dial.stream.frames()) {
+            answered = true;
+            last.replies++;
+            const decoded = decodeWire(response);
+            if (decoded?.type === "hello-ok" && decoded.capabilities.features?.[RELAY_PULL_FEATURE] !== undefined) {
+              last.pullAdvertised = true;
+            }
+            if (kind !== "pull") break;
+          }
+          if (kind === "pull" || !answered) last.closed++;
+        } finally {
+          dial.stream.close();
+        }
+      }
+      return { ok: true as const };
+    },
+  };
+}

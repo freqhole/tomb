@@ -6,15 +6,15 @@ import { decodeMessageWithRegistry, encodeMessageWithRegistry } from "../../../p
 import { negotiate, type FeatureMap } from "../../../protocol/features.js";
 import type { CoreMessage } from "../../../protocol/messages.js";
 import { RELAY_ITEM_KINDS, RELAY_ITEMS_FEATURE, type RelayMessage } from "../../../relay/messages.js";
+import type { UnixMillis } from "../../../social/core/primitives.js";
 import type { Stream } from "../../../transport/ports.js";
-import type { CoreContext } from "../context.js";
+import type { CoreContext, RelayExchange } from "../context.js";
 
 export type WireMessage = CoreMessage | RelayMessage;
+export const RELAY_PULL_FEATURE = "relay-pull";
+export const PULL_TIMEOUT_MS = 10_000;
 
-export interface Session {
-  send(message: RelayMessage): Promise<void>;
-  /** the next relay message the other side sent, or undefined once the stream ends. */
-  reply(): Promise<RelayMessage | undefined>;
+interface Session extends RelayExchange {
   close(): void;
 }
 
@@ -32,16 +32,18 @@ export function isRelayMessage(message: WireMessage): message is RelayMessage {
   return message.type.startsWith("haruspex:relay-");
 }
 
-export function hello(ctx: CoreContext, type: "hello" | "hello-ok"): CoreMessage {
-  return { type, v: 1, nodeId: ctx.key, capabilities: { browse: "knock", features: ctx.relay.features } };
+export function hello(ctx: CoreContext, type: "hello" | "hello-ok", pull = false): CoreMessage {
+  const features = pull ? { ...ctx.relay.features, [RELAY_PULL_FEATURE]: 1 } : ctx.relay.features;
+  return { type, v: 1, nodeId: ctx.key, capabilities: { browse: "knock", features } };
 }
 
 export function agrees(ctx: CoreContext, remote: FeatureMap | undefined): boolean {
   return negotiate(ctx.relay.features, remote).supports(RELAY_ITEMS_FEATURE) !== undefined;
 }
 
-async function* messages(stream: Stream): AsyncGenerator<WireMessage> {
+async function* messages(stream: Stream, allow?: () => boolean): AsyncGenerator<WireMessage> {
   for await (const frame of stream.frames()) {
+    if (allow !== undefined && !allow()) return;
     let message: WireMessage | undefined;
     try {
       message = decodeWire(frame);
@@ -56,6 +58,7 @@ async function* messages(stream: Stream): AsyncGenerator<WireMessage> {
 export async function openSession(
   ctx: CoreContext,
   to: PeerKey,
+  pulls?: Set<() => void>,
 ): Promise<Session | "unreachable" | "silent"> {
   const dialed = await ctx.options.transport.dial(to);
   if (!dialed.ok) {
@@ -63,17 +66,28 @@ export async function openSession(
     return "unreachable";
   }
   const { stream } = dialed;
-  const incoming = messages(stream);
+  const timeout = pulls && ctx.clock.schedule((ctx.clock.now() + PULL_TIMEOUT_MS) as UnixMillis, () => close());
+  pulls?.add(close);
+  function close() {
+    timeout?.();
+    pulls?.delete(close);
+    stream.close();
+  }
+  const incoming = messages(stream, pulls && (() => {
+    if (ctx.inboundBudget.allow(to)) return true;
+    ctx.inboundBudget.drop(to, "unclassified");
+    return false;
+  }));
   const next = async () => (await incoming.next()).value as WireMessage | undefined;
   try {
-    await stream.send(encodeWire(hello(ctx, "hello")));
+    await stream.send(encodeWire(hello(ctx, "hello", pulls !== undefined)));
     const answer = await next();
     if (answer?.type !== "hello-ok" || !agrees(ctx, answer.capabilities.features)) {
-      stream.close();
-      return "silent";
+      close();
+      return answer === undefined ? "unreachable" : "silent";
     }
   } catch (error) {
-    stream.close();
+    close();
     throw error;
   }
   return {
@@ -84,6 +98,6 @@ export async function openSession(
       }
       return undefined;
     },
-    close: () => stream.close(),
+    close,
   };
 }

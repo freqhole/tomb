@@ -6,18 +6,21 @@ import type { Signature, Signer } from "../../identity/signing.js";
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import type { FeatureMap } from "../../protocol/features.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
+import type { RelayMessage } from "../../relay/messages.js";
 import type { RelayPolicy, RelayStore } from "../../relay/ports.js";
 import type {
   Effect,
   EffectReport,
   SocialError,
+  SocialScope,
   SocialSnapshot,
   SocialStore,
 } from "../../social/core/contracts.js";
 import type { Introduction } from "../../social/core/decision.js";
 import { SocialService } from "../../social/service/service.js";
 import type { EffectExecutor } from "../../social/service/support.js";
-import type { PresenceAudience } from "../../social/profile/presence.js";
+import { DEFAULT_PRESENCE_AUDIENCE, type PresenceAudience } from "../../social/profile/presence.js";
+import type { Reachability } from "../../social/profile/reachability.js";
 import type { WireBody } from "../../social/request/wire.js";
 import type { SenderProfile } from "../../social/request/wire.js";
 import { statementBytes, type SocialOriginBinding } from "../../social/request/origin.js";
@@ -29,6 +32,7 @@ import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
 import { bindingFor } from "./proof.js";
 import type { createTrace } from "./trace.js";
+import { createInboundBudget, type InboundBudgetOptions } from "./reachability/budget.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
@@ -51,6 +55,8 @@ export interface CoreContextOptions {
   readonly onChange?: () => void;
   /** heartbeat interval, stale timeout and the starting audience. */
   readonly presence?: PresenceOptions;
+  readonly reachability?: Reachability;
+  readonly inboundBudget?: InboundBudgetOptions;
   /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
    * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).
@@ -66,11 +72,18 @@ export interface CoreContextOptions {
 /** how a send ended: on the target's stream, held by a relay, or neither. */
 export type Delivery = "direct" | "relayed" | "failed";
 
+export interface RelayExchange {
+  send(message: RelayMessage): Promise<void>;
+  reply(): Promise<RelayMessage | undefined>;
+}
+
 export interface Relay {
   /** the features this peer offers in hello and hello-ok. */
   readonly features: FeatureMap;
   /** a peer proved reachable: push our outbox to it, and what we hold for it when it is a friend or a relay. */
   arrived(peer: PeerKey): Promise<void>;
+  servePull(peer: PeerKey, session: RelayExchange): Promise<void>;
+  refresh(): Promise<void>;
   /** hands a signed statement its target did not take to up to three relays; true when one holds it. */
   handOff(binding: SocialOriginBinding, signature: Signature): Promise<boolean>;
   /** a relay holds this request, so the backstop timer does not resend it. */
@@ -98,11 +111,8 @@ export interface PresenceOptions {
 }
 
 export interface Presence {
-  /** reads the stored audience, sends a first heartbeat and starts the timer. */
-  start(): Promise<void>;
-  audience(): PresenceAudience;
-  /** takes effect for the next heartbeat; nothing is sent to say so. */
-  setAudience(audience: PresenceAudience): Promise<void>;
+  start(): void;
+  ensureTicking(): void;
   /** the friends whose heartbeat is recent enough. */
   online(): ReadonlySet<PeerKey>;
   /** a heartbeat arrived from the peer the transport authenticated as `from`. */
@@ -118,17 +128,22 @@ export class CoreContext {
   readonly key: PeerKey;
   readonly store: SocialStore;
   readonly service: SocialService;
+  readonly silentService: SocialService;
+  readonly inboundBudget: ReturnType<typeof createInboundBudget>;
   readonly friends: FriendEdgeService;
   readonly intro: Introduction;
   readonly profile: SenderProfile;
   timers!: Timers;
   presence!: Presence;
   relay!: Relay;
+  audience: PresenceAudience;
+  reachability: Reachability = "nobody";
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
 
   constructor(readonly options: CoreContextOptions, readonly trace: ReturnType<typeof createTrace>) {
     this.key = options.identity.key;
+    this.audience = options.presence?.audience ?? DEFAULT_PRESENCE_AUDIENCE;
     this.store = serializeStore(options.store, options.onChange);
     const { displayName, bio } = options.identity.card;
     this.profile = { name: displayName, bio };
@@ -136,11 +151,19 @@ export class CoreContext {
       name: displayName, bio, avatar: null, accent: null, message: null, via: null, vouchedBy: null,
     };
     this.service = this.createService();
+    this.silentService = this.createService(undefined, true);
+    this.inboundBudget = createInboundBudget(options.clock, options.inboundBudget);
     this.friends = new FriendEdgeService({ store: this.store, caller: PEER_CORE_CALLER });
   }
 
-  createService(onSendError?: (error: unknown) => void): SocialService {
-    const executor: EffectExecutor = { execute: (effects) => this.execute(effects, onSendError) };
+  createService(onSendError?: (error: unknown) => void, silent = false): SocialService {
+    const executor: EffectExecutor = {
+      execute: (effects) => silent
+        ? Promise.resolve(effects.map(({ id }) => ({
+            type: "executed", receipt: { effectId: id, status: "failed" },
+          })))
+        : this.execute(effects, onSendError),
+    };
     return new SocialService({
       store: this.store,
       caller: PEER_CORE_CALLER,
@@ -181,13 +204,22 @@ export class CoreContext {
   peers(): readonly PeerKey[] { return [...this.known]; }
 
   /** every peer the store has a record about, plus any named here. */
-  async read(extra: readonly PeerKey[] = []): Promise<SocialSnapshot> {
+  read(extra: readonly PeerKey[] = []): Promise<SocialSnapshot> {
+    return this.readScope(scopeFor(this.key, [...this.known, ...extra]));
+  }
+
+  private async readScope(scope: SocialScope): Promise<SocialSnapshot> {
     const tx = await this.store.begin();
     try {
-      return await tx.load(scopeFor(this.key, [...this.known, ...extra]));
+      return await tx.load(scope);
     } finally {
       await tx.rollback();
     }
+  }
+
+  readSender(peer: PeerKey, includeOutbound = false): Promise<SocialSnapshot> {
+    return this.readScope(scopeFor(this.key, [peer], includeOutbound
+      ? ["friend_edge", "outbound_request"] : ["friend_edge"]));
   }
 
   async loadPeers(): Promise<void> {
@@ -235,7 +267,9 @@ export class CoreContext {
   }
 
   /** sends one body as one stream with one frame; an undelivered friend statement goes to relays. */
-  async send(to: PeerKey, body: WireBody): Promise<Delivery> {
+  async send(to: PeerKey, body: WireBody, explicit = false): Promise<Delivery> {
+    const mayDial = () => explicit || this.reachability !== "nobody";
+    if (!mayDial()) return "failed";
     const decoded = decodeFriendzMessage(body);
     const binding = decoded.kind === "core"
       ? bindingFor(this.options.signer.key, to, decoded.message, this.clock.now())
@@ -244,9 +278,11 @@ export class CoreContext {
     const message = decoded.kind === "core" && signature !== undefined
       ? { ...decoded, message: { ...decoded.message, signature } }
       : decoded;
+    if (!mayDial()) return "failed";
     const dialed = await this.options.transport.dial(to);
     if (dialed.ok) {
       try {
+        if (!mayDial()) return "failed";
         await dialed.stream.send(encodeMessage(message));
         if (this.trace.active && binding !== undefined && signature !== undefined) {
           const what = binding.kind === "incoming_friend_request" ? "friend-request"
@@ -274,7 +310,7 @@ export class CoreContext {
       let sent = false;
       try {
         sent = kind.type === "send" && to?.ok === true && kind.message !== undefined &&
-          await this.send(to.peer_key, kind.message) !== "failed";
+          await this.send(to.peer_key, kind.message, onSendError !== undefined) !== "failed";
       } catch (error) {
         onSendError?.(error);
         this.emergent("send_error", error instanceof Error ? error.message : String(error));

@@ -69,7 +69,7 @@ function matches(expected: unknown, actual: unknown): boolean {
 }
 
 /** lets every peer finish what it started (timers, incoming streams) and the network deliver what that sent. */
-async function settleAll(env: ScenarioEnv): Promise<void> {
+export async function settleScenario(env: ScenarioEnv): Promise<void> {
   await env.network.settle();
   const peers = Object.values(env.peers).filter((peer) => peer.idle !== undefined);
   if (peers.length === 0) return;
@@ -91,10 +91,10 @@ async function runStep(index: number, step: ScenarioStep, env: ScenarioEnv): Pro
       return { index, step, ok: false, expected, actual, message: `expected ${expected} but got ${actual}` };
     }
   } else if ("settle" in step) {
-    await settleAll(env);
+    await settleScenario(env);
   } else if ("advance" in step) {
     env.clock.advance(parseDuration(step.advance));
-    await settleAll(env);
+    await settleScenario(env);
   } else if ("offline" in step) {
     env.network.setOnline(castKey(step.offline), false);
   } else if ("online" in step) {
@@ -105,11 +105,37 @@ async function runStep(index: number, step: ScenarioStep, env: ScenarioEnv): Pro
   return { index, step, ok: true };
 }
 
+export function createScenarioStepper(scenario: Scenario, env: ScenarioEnv) {
+  let index = 0;
+  let busy = false;
+  return {
+    get index() { return index; },
+    get done() { return index >= scenario.steps.length; },
+    async next(): Promise<ScenarioStepResult | undefined> {
+      if (busy) throw new Error("scenario step is already running");
+      const step = scenario.steps[index];
+      if (step === undefined) return undefined;
+      busy = true;
+      try {
+        const result = await runStep(index, step, env);
+        index++;
+        return result;
+      } finally {
+        busy = false;
+      }
+    },
+    /** rewinds the cursor, not the environment; build a fresh world to replay side effects. */
+    reset() {
+      if (busy) throw new Error("scenario step is already running");
+      index = 0;
+    },
+  };
+}
+
 export async function runScenario(scenario: Scenario, env: ScenarioEnv): Promise<ScenarioReport> {
   const steps: ScenarioStepResult[] = [];
-  for (const [index, step] of scenario.steps.entries()) {
-    steps.push(await runStep(index, step, env));
-  }
+  const stepper = createScenarioStepper(scenario, env);
+  for (let result = await stepper.next(); result; result = await stepper.next()) steps.push(result);
   return { name: scenario.name, ok: steps.every(({ ok }) => ok), steps };
 }
 

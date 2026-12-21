@@ -1,0 +1,14 @@
+{
+  "name": "nobody-drops-pushed-outcome-for-own-request",
+  "cast": ["nancy", "sluggo"],
+  "peers": { "nancy": { "reachability": "nobody" } },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] }, "findings": ["reachability_dropped"], "dials": { "sluggo": 1 } } },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } }
+  ]
+}

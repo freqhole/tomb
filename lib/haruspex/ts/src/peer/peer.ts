@@ -6,7 +6,7 @@ import { createPeerCore } from "./core/core.js";
 import type { CoreCommand } from "./core/outbound.js";
 import { projectSnapshot, type PeerDirectory } from "./snapshot.js";
 
-export type { Peer, PeerCapability, PeerResult, PeerSnapshot, PresenceAudience } from "./api.js";
+export type { Peer, PeerCapability, PeerResult, PeerSnapshot, PresenceAudience, Reachability } from "./api.js";
 export { IMPLEMENTED_CAPABILITIES };
 export type PeerOptions = Omit<CoreContextOptions, "onChange"> & { readonly directory?: PeerDirectory };
 
@@ -46,12 +46,7 @@ export function createPeer(options: PeerOptions): Peer {
     key: core.key,
     trace: core.trace,
     async snapshot() {
-      return projectSnapshot(await core.read(), {
-        identity: options.identity,
-        directory: options.directory,
-        online: core.online(),
-        audience: core.presenceAudience(),
-      }, core.emergent());
+      return projectSnapshot(await core.read(), options.directory);
     },
     subscribe(listener) {
       const subscription = () => listener();
@@ -81,6 +76,7 @@ export function createPeer(options: PeerOptions): Peer {
       return peer.ok ? { kind: "unblock", peer: peer.peer_key } : undefined;
     }),
     setPresenceAudience: (audience) => run(() => ({ kind: "setPresenceAudience", audience })),
+    setReachability: (reachability) => run(() => ({ kind: "setReachability", reachability })),
     capabilities: () => IMPLEMENTED_CAPABILITIES,
     idle: () => core.idle(),
     restart: () => core.restart(),

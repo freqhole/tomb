@@ -1,28 +1,34 @@
 import type { PeerKey } from "../../identity/index.js";
 import type { SocialSnapshot } from "../../social/core/contracts.js";
-import type { PresenceAudience } from "../../social/profile/presence.js";
-import { DEFAULT_PRESENCE_AUDIENCE } from "../../social/profile/presence.js";
+import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
+import { DEFAULT_REACHABILITY, parseReachability, type Reachability } from "../../social/profile/reachability.js";
+import type { TraceFeed } from "../trace.js";
+import type { Stream } from "../../transport/ports.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
 import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
 import { createPresence } from "./presence/presence.js";
+import { loadSettings } from "./presence/settings.js";
 import { createRelay } from "./relay/relay.js";
 import { createTimers } from "./timers.js";
 import { createTrace } from "./trace.js";
-import type { TraceFeed } from "../trace.js";
+
+export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
+  readonly snapshot: SocialSnapshot;
+  readonly online: ReadonlySet<PeerKey>;
+  readonly audience: PresenceAudience;
+  readonly reachability: Reachability;
+  readonly findings: readonly EmergentItem[];
+}
 
 export interface PeerCore {
   readonly key: PeerKey;
   run(command: CoreCommand): Promise<CommandResult>;
-  read(): Promise<SocialSnapshot>;
-  /** the friends whose heartbeat is recent enough; in memory only. */
-  online(): ReadonlySet<PeerKey>;
-  /** who may see this peer online right now. */
-  presenceAudience(): PresenceAudience;
+  read(): Promise<CoreSnapshot>;
+  refresh(): Promise<void>;
   restart(): Promise<void>;
   close(): Promise<void>;
   idle(): Promise<void>;
-  emergent(): readonly EmergentItem[];
   trace: TraceFeed;
 }
 
@@ -47,12 +53,27 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
     current.relay = createRelay(current);
-    stop = options.transport.onStream((from, stream) =>
-      current.track(handleStream(current, from, stream)));
+    const loaded = loadSettings(current).then((saved) => {
+      current.reachability = parseReachability(Object.hasOwn(saved, "reachability")
+        ? saved.reachability : options.reachability ?? DEFAULT_REACHABILITY);
+      if (Object.hasOwn(saved, "audience")) current.audience = parsePresenceAudience(saved.audience);
+    });
+    const streams = new Set<Stream>();
+    const unsubscribe = options.transport.onStream((from, stream) => {
+      streams.add(stream);
+      return current.track(loaded.then(() => handleStream(current, from, stream), () => {
+        stream.close();
+      }).finally(() => { streams.delete(stream); }));
+    });
+    stop = () => {
+      unsubscribe();
+      for (const stream of streams) stream.close();
+    };
     const startup = (async () => {
       await current.loadPeers();
       await current.timers.reconcile();
-      await current.presence.start();
+      await loaded;
+      current.presence.start();
       current.relay.start();
     })();
     void startup.catch((error: unknown) => {
@@ -81,9 +102,19 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       commandTail = work.then(() => undefined, () => undefined);
       return work;
     },
-    async read() { return (await quiet()).read(); },
-    online: () => ctx?.presence.online() ?? new Set(),
-    presenceAudience: () => ctx?.presence.audience() ?? DEFAULT_PRESENCE_AUDIENCE,
+    async read() {
+      const current = await quiet();
+      const snapshot = await current.read();
+      return {
+        snapshot, identity: options.identity, online: current.presence.online(),
+        audience: current.audience, reachability: current.reachability,
+        findings: [...findings, ...current.inboundBudget.summary()],
+      };
+    },
+    async refresh() {
+      await ready;
+      await ctx.relay.refresh();
+    },
     async restart() {
       await this.close();
       ready = open();
@@ -102,6 +133,5 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       }
     },
     idle: async () => { await quiet(); },
-    emergent: () => findings,
   };
 }

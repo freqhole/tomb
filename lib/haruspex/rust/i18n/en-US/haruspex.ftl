@@ -561,6 +561,70 @@ instances-scenario-confirm-revoke = revoke membership credential
 instances-scenario-expire = show expired credential
 instances-scenario-renewal = renewal requested in this preview.
 
+network-player = network player
+network-stage = peer replay stage
+network-map = network map
+network-timeline = trace timeline
+network-no-events = no network events yet.
+network-relay-items = items held for delivery
+network-online = online
+network-offline = offline
+network-item-ref = item { $id }
+network-highlight-item = highlight item { $id }
+network-play = play
+network-pause = pause
+network-step = step
+network-reset = reset world
+network-clock = manual clock
+network-time = { $date } { $time } UTC
+network-jump-60000 = +1 minute
+network-jump-3600000 = +1 hour
+network-jump-86400000 = +1 day
+network-progress = step { $index } of { $total }: { $caption }
+network-ready = ready to step
+network-failed = replay stopped: { $error }
+network-step-send = { $actor } sends a friend request to { $target }
+network-step-accept = { $actor } accepts the request from { $source }
+network-step-command = { $actor } runs { $command }
+network-step-expect = check { $actor }'s view
+network-step-offline = take { $actor } offline
+network-step-online = bring { $actor } online
+network-step-restart = restart { $actor }
+network-step-settle = let peers finish processing
+network-step-advance = advance the manual clock by { $duration }
+network-pane-loading = loading peer state
+network-step-assertion = the scenario did not reach its expected state.
+network-event-dial-failed = { $reason ->
+    [timeout] { $actor } timed out reaching { $target }
+    [refused] { $target } refused a connection from { $actor }
+   *[unreachable] { $actor } could not reach { $target }
+    }
+network-event-sent = { $what ->
+    [friend-request] { $actor } sent a friend request to { $target }
+    [friend-accept] { $actor } sent an acceptance to { $target }
+    [friend-reject] { $actor } sent a decline to { $target }
+   *[other] { $actor } sent an item to { $target } ({ $what })
+    }
+network-event-handed-to-relay = { $result ->
+    [stored] { $actor } handed an item to { $relay }
+    [duplicate] { $relay } already had the item from { $actor }
+   *[refused] { $relay } refused an item from { $actor }
+    }
+network-event-held = { $actor } is holding an item from { $source } for { $target }
+network-event-delivered = { $direction ->
+    [out] { $actor } delivered { $count } item(s) to { $other }
+   *[in] { $actor } received { $count } item(s) from { $other }
+    }
+network-event-taken = { $target } confirmed taking { $count } item(s) from { $actor }
+network-event-retried = { $actor } retried reaching { $target } (attempt { $attempt })
+network-event-expired = { $actor } discarded an expired item
+network-event-dropped = { $actor } dropped an item from { $source } ({ $code })
+network-event-presence = { $online ->
+    [online] { $actor } saw { $subject } come online
+   *[offline] { $actor } saw { $subject } go offline
+    }
+network-event-unknown = { $actor } reported an unknown network event
+
 # devices, linking, sync and backup
 devices-my-devices = my devices
 devices-this-device = this device

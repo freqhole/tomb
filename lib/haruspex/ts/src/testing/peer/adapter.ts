@@ -1,6 +1,8 @@
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import type { Peer, PeerResult, PresenceAudience } from "../../peer/api.js";
+import { parseReachability } from "../../social/profile/reachability.js";
 import { cast, castByKey } from "./cast.js";
+import type { createProbe } from "./probe.js";
 import type { CastName, ScenarioPeer, ScenarioView } from "./types.js";
 
 function keyOf(value: unknown): PeerKey | undefined {
@@ -22,11 +24,18 @@ function commandResult(result: PeerResult) {
 
 const scenarioStatus = (status: string) => status === "declined" ? "rejected" : status;
 
-export function createScenarioPeer(name: CastName, peer: Peer, dials: readonly string[] = []): ScenarioPeer {
+export function createScenarioPeer(
+  name: CastName, peer: Peer, dials: readonly string[] = [], probe?: ReturnType<typeof createProbe>,
+): ScenarioPeer {
   return {
     name,
     async run(command, args) {
       switch (command) {
+        case "probe": {
+          const to = keyOf(args.to);
+          if (probe === undefined || to === undefined) return { ok: false, error: "probe requires a known target" };
+          return probe.send(to, args.message, args.frames);
+        }
         case "addFriend": {
           const to = keyOf(args.to);
           if (to === undefined) return { ok: false, error: "unknown peer for to" };
@@ -61,11 +70,13 @@ export function createScenarioPeer(name: CastName, peer: Peer, dials: readonly s
         }
         case "setPresenceAudience":
           return commandResult(await peer.setPresenceAudience(args.audience as PresenceAudience));
+        case "setReachability":
+          return commandResult(await peer.setReachability(parseReachability(args.reachability)));
         default: return { ok: false, error: `unknown command: ${command}` };
       }
     },
     async view() {
-      const { friends, blocked, requests, presence, findings } = await peer.snapshot();
+      const { friends, blocked, requests, presence, reachability, findings } = await peer.snapshot();
       const edges: ScenarioView["friends"][number][] = [
         ...friends.groups.flatMap((group) => group.friends.map(
           (friend) => ({
@@ -91,6 +102,8 @@ export function createScenarioPeer(name: CastName, peer: Peer, dials: readonly s
           })).sort((a, b) => a.to.localeCompare(b.to)),
         },
         audience: presence.audience,
+        reachability,
+        probe: probe?.read(),
         findings: findings.map((item) => item.code),
         dials: dials.reduce<Record<string, number>>((counts, to) => {
           const target = nameOf(to);

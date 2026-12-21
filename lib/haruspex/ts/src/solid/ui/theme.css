@@ -30,6 +30,7 @@
 @import "./requests/request-list.css";
 @import "./shared/empty-state.css";
 @import "./shared/flow.css";
+@import "./network/network.css";
 @import "./devices/devices.css";
 @import "./settings/settings.css";
 @import "./requests/request-box.css";

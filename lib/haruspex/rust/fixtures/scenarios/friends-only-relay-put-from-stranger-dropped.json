@@ -1,0 +1,11 @@
+{
+  "name": "friends-only-relay-put-from-stranger-dropped",
+  "cast": ["nancy", "rollo"],
+  "peers": { "rollo": { "reachability": "friends" } },
+  "steps": [
+    { "peer": "nancy", "do": "probe", "args": { "to": "rollo", "message": "relay-put" } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "rollo", "expect": { "findings": ["reachability_dropped"] } },
+    { "peer": "rollo", "expect": { "findings": { "$length": 1 } } }
+  ]
+}

@@ -8,10 +8,11 @@ import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-fr
 import type { FriendAction, FriendListViewModel } from "../panel/view-models/friend-list.js";
 import type { FriendRequestAction, FriendRequestListViewModel } from "../panel/view-models/friend-requests.js";
 import type { PresenceAudience } from "../social/profile/presence.js";
+import type { Reachability } from "../social/profile/reachability.js";
 import type { Cancel } from "./ports.js";
 import type { TraceFeed } from "./trace.js";
 
-export type { PresenceAudience };
+export type { PresenceAudience, Reachability };
 
 /**
  * every `needs: peer.<name>` annotation in a view-model, component or story names one of these,
@@ -80,6 +81,7 @@ export interface PeerSnapshot {
   readonly blocked: readonly PersonView[];
   /** who may see this peer online; changes take effect at the next heartbeat. */
   readonly presence: { readonly audience: PresenceAudience };
+  readonly reachability: Reachability;
   /** the state of this peer's add-friend attempt to each person it has asked, by person id. */
   readonly attempts: Readonly<Record<string, AddFriendViewModel>>;
   /** what was dropped, unsent or not understood since the peer opened; for logs and the gaps list. */
@@ -106,6 +108,7 @@ export interface Peer {
   unblock(personId: string): Promise<PeerResult>;
   /** who may see this peer online (friends by default); an unknown value reads as nobody. */
   setPresenceAudience(audience: PresenceAudience): Promise<PeerResult>;
+  setReachability(reachability: Reachability): Promise<PeerResult>;
 
   /** the capabilities this build can do; everything annotated in the view-models and not listed is a gap. */
   capabilities(): ReadonlySet<PeerCapability>;

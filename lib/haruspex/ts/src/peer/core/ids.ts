@@ -23,11 +23,13 @@ const ALL_KINDS = [
   "social_policy", "app_grant", "friend_edge", "pending_request", "outbound_request",
 ] as const;
 
-export function scopeFor(local: PeerKey, peers: readonly PeerKey[]): SocialScope {
+export function scopeFor(
+  local: PeerKey, peers: readonly PeerKey[], recordKinds: readonly SocialScope["recordKinds"][number][] = ALL_KINDS,
+): SocialScope {
   return {
     localPeer: local,
     peers: [...new Set([...peers, local])],
-    recordKinds: [...ALL_KINDS],
+    recordKinds: [...recordKinds],
     groupIds: [],
   };
 }

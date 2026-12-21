@@ -14,6 +14,7 @@ import { createScenarioPeer } from "./adapter.js";
 import { createManualClock } from "./clock.js";
 import type { PeerSetup } from "./declared.js";
 import { createLoopbackNetwork } from "./loopback.js";
+import { createProbe } from "./probe.js";
 import type { CastName, ScenarioEnv, ScenarioPeer } from "./types.js";
 
 export const castDirectory = {
@@ -67,6 +68,7 @@ export function buildWorld(
       clock,
       ids: createSeqIds(name),
       directory: castDirectory,
+      reachability: setup?.reachability === "default" ? undefined : setup?.reachability ?? "open",
       relay: {
         store: setup?.alters === "expiry" ? extendingExpiry(held[name]) : held[name],
         policy: setup?.holds === "nobody" ? { ...DEFAULT_RELAY_POLICY, holdFor: "nobody" } : DEFAULT_RELAY_POLICY,
@@ -75,14 +77,18 @@ export function buildWorld(
       },
     })];
   })) as Record<CastName, Peer>;
-  const adapters = Object.fromEntries(names.map((name) => [name, createScenarioPeer(name, peers[name], dials[name])])) as Record<CastName, ScenarioPeer>;
+  const adapters = Object.fromEntries(names.map((name) => [
+    name, createScenarioPeer(name, peers[name], dials[name], createProbe(network.transportFor(cast[name].key))),
+  ])) as Record<CastName, ScenarioPeer>;
+  const orderedTrace: { peer: PeerKey; event: TraceEvent }[] = [];
   const trace = Object.fromEntries(names.map((name) => {
     const events: TraceEvent[] = [];
-    peers[name].trace((event) => events.push(event));
+    const peer = peers[name];
+    peer.trace(event => { events.push(event); orderedTrace.push({ peer: peer.key, event }); });
     return [name, events];
   })) as Record<CastName, TraceEvent[]>;
   const env: ScenarioEnv = { peers: adapters, clock, network };
-  return { clock, network, peers, adapters, env, stores, held, trace };
+  return { clock, network, peers, adapters, env, stores, held, trace, orderedTrace };
 }
 
 /** counts the dials a transport makes, to prove a peer stayed silent. */

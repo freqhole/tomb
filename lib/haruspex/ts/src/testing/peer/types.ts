@@ -42,7 +42,7 @@ export interface CastMember {
 // ---- scenario format (shared by rust and ts; files live in lib/haruspex/rust/fixtures/scenarios) ----
 
 export type ScenarioStep =
-  /** run a command as one peer. commands: addFriend {to}, acceptRequest {from}, declineRequest {from}, block {peer}, unblock {peer}, removeFriend {peer}, setAlias {peer, alias}, addTag {peer, tag}, removeTag {peer, tag}, setPresenceAudience {audience}. */
+  /** run a command as one peer, including settings changes and network probes. */
   | { readonly peer: CastName; readonly do: string; readonly args?: Readonly<Record<string, unknown>> }
   /** partial-match assertion on that peer's ScenarioView: every field named here must match, extra fields are ignored. */
   | { readonly peer: CastName; readonly expect: Readonly<Record<string, unknown>> }
@@ -78,6 +78,8 @@ export interface ScenarioView {
   };
   /** who may see this peer online. */
   readonly audience: string;
+  readonly reachability?: string;
+  readonly probe?: { readonly replies: number; readonly closed: number; readonly pullAdvertised: boolean };
   /** the codes of what the peer dropped or could not do, in the order seen. */
   readonly findings: readonly string[];
   /** how many times this peer dialed each peer since the world was built (ts runner). */
