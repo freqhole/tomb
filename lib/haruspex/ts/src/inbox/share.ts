@@ -1,6 +1,6 @@
 import { canonicalText, parsePeerKey, type PeerKey } from "../identity/index.js";
 import type { StrongAssertion } from "../knock/index.js";
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import { inboxDeterministicId } from "./model.js";
 import { inboxItemBodySpec, inboxItemToWire } from "./record.js";
 import { canonicalJson } from "../record/canonical.js";

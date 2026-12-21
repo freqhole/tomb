@@ -1,6 +1,6 @@
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import type { Peer, PeerResult, PresenceAudience } from "../../peer/api.js";
-import { cast, castByKey } from "../cast.js";
+import { cast, castByKey } from "./cast.js";
 import type { CastName, ScenarioPeer, ScenarioView } from "./types.js";
 
 function keyOf(value: unknown): PeerKey | undefined {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
-import { cast, createSeqIds } from "../../testing/cast.js";
+import { cast, createSeqIds } from "../../testing/peer/cast.js";
 import { createManualClock } from "../../testing/peer/clock.js";
 import { createLoopbackNetwork } from "../../testing/peer/loopback.js";
 import type { CastName } from "../../testing/peer/types.js";

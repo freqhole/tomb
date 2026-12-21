@@ -1,5 +1,5 @@
 import type { IdentityStore, P2PIdentity } from "./types.js";
-import { openOrCreateDatabase } from "../storage/indexeddb.js";
+import { openOrCreateDatabase } from "../storage/idb.js";
 
 /** record key used within an identity object store, unless overridden. */
 const DEFAULT_KEY = "p2p_identity";

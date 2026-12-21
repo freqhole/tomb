@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 
-import { cast, castKey } from "../cast.js";
+import { cast, castKey } from "./cast.js";
 import { declaredPeersSchema, versionPolicySchema, type DeclaredScenario } from "./declared.js";
 import type { Scenario, ScenarioEnv, ScenarioReport, ScenarioStep, ScenarioStepResult } from "./types.js";
 

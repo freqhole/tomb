@@ -8,7 +8,7 @@ use super::store::{
     AllowDevice, AllowTarget, AllowedDevice, DeviceManagementError, DeviceWithAccount,
     ManagedDeviceStore,
 };
-use crate::account::admin::register_on;
+use crate::account::sqlite::admin::register_on;
 use crate::account::sqlite::get_on;
 use crate::account::Account;
 use crate::acl::Role;

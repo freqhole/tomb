@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
-import { createAddPeer } from "../../solid/add-peer.js";
+import { createAddPeer } from "../../solid/peers/add-peer.js";
 
 import { createAddPeerFlow } from "./runner.js";
 import { RegistrationAttemptError } from "../../webauthn/transport.js";

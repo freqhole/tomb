@@ -10,9 +10,9 @@ export {
   RecordIdSchema,
   RequestIdSchema,
   UnixMillisSchema,
-} from "./primitives.js";
-export type { EffectId, RecordId, RequestId, UnixMillis } from "./primitives.js";
-export { normalizeProfileCardWithRules } from "./model.js";
+} from "./core/primitives.js";
+export type { EffectId, RecordId, RequestId, UnixMillis } from "./core/primitives.js";
+export { normalizeProfileCardWithRules } from "./core/model.js";
 export {
   FriendRequestStatusSchema,
   FriendOutcomeSchema,
@@ -28,7 +28,7 @@ export {
   outboundRequestToWire,
   relayedRequestToWire,
   relayedOutcomeToWire,
-} from "./model.js";
+} from "./core/model.js";
 export type {
   KnownFriendRequestStatus,
   FriendRequestStatus,
@@ -39,12 +39,12 @@ export type {
   OutboundRequest,
   RelayedRequest,
   RelayedOutcome,
-} from "./model.js";
+} from "./core/model.js";
 export {
   MAX_ACCEPT_RULES,
   defaultAcceptRules,
   evaluateAccept,
-} from "./accept.js";
+} from "./request/accept.js";
 export type {
   AcceptAction,
   AcceptCondition,
@@ -55,17 +55,17 @@ export type {
   AcceptFacts,
   AcceptRule,
   FriendStatus,
-} from "./accept.js";
+} from "./request/accept.js";
 export {
   calculateFriendOutcomeDeadline,
   calculateFriendRequestDeadline,
   DeadlineError,
-} from "./deadline.js";
+} from "./request/deadline.js";
 export type {
   DeadlineErrorCode,
   FriendOutcomeDeadlineInput,
   FriendRequestDeadlineInput,
-} from "./deadline.js";
+} from "./request/deadline.js";
 export {
   DecisionClaimSchema,
   DecisionIdsSchema,
@@ -82,7 +82,7 @@ export {
   claimIdLookupKey,
   lockTargetFor,
   socialRecordKindToWire,
-} from "./decision.js";
+} from "./core/decision.js";
 export type {
   DecisionClaim,
   DecisionIds,
@@ -92,7 +92,7 @@ export type {
   RateWindow,
   RequestSource,
   SocialRecordKind,
-} from "./decision.js";
+} from "./core/decision.js";
 export {
   ProfileAudienceFactsSchema,
   ProfileAudienceSchema,
@@ -101,7 +101,7 @@ export {
   ProfilePolicySchema,
   defaultProfilePolicy,
   evaluateProfileDisclosure,
-} from "./profile.js";
+} from "./profile/profile.js";
 export type {
   ProfileAudience,
   ProfileAudienceFacts,
@@ -114,7 +114,7 @@ export type {
   ProfileRulesError,
   ProfileRuleLimits,
   ProfileRulesResult,
-} from "./profile.js";
+} from "./profile/profile.js";
 export {
   PROFILE_AVATAR_MAX_BYTES,
   PROFILE_BIO_MAX_CHARS,
@@ -129,16 +129,16 @@ export {
   validateBio,
   validateDisplayName,
   validateHandle,
-} from "./profile.js";
-export { recordFriendRequestAttempt, RequestRateError } from "./rate.js";
-export type { RequestRateDecision } from "./rate.js";
-export { ContactProfileSchema } from "./contact-profile.js";
-export type { ContactProfile } from "./contact-profile.js";
+} from "./profile/profile.js";
+export { recordFriendRequestAttempt, RequestRateError } from "./request/rate.js";
+export type { RequestRateDecision } from "./request/rate.js";
+export { ContactProfileSchema } from "./profile/contact-profile.js";
+export type { ContactProfile } from "./profile/contact-profile.js";
 export {
   ContactSnapshotSchema,
   contactSnapshotFromIntroduction,
-} from "./contact.js";
-export type { ContactSnapshot } from "./contact.js";
+} from "./profile/contact.js";
+export type { ContactSnapshot } from "./profile/contact.js";
 export {
   DecisionClaimStateSchema,
   DecisionSchema,
@@ -168,7 +168,7 @@ export {
   validateSocialSnapshot,
   opaqueSocialRecordSchema,
   SocialStoreError,
-} from "./contracts.js";
+} from "./core/contracts.js";
 export type {
   Decision,
   DecisionClaimState,
@@ -198,20 +198,20 @@ export type {
   SocialStore,
   SocialStoreErrorCode,
   SocialTransaction,
-} from "./contracts.js";
+} from "./core/contracts.js";
 export {
   decideFriendRequestOutcome,
   decideIncomingFriendRequest,
   decidePruneExpired,
   decideResolveRequest,
-} from "./decide.js";
+} from "./request/decide.js";
 export {
   LAST_SEEN_MIN_GAP_MS,
   decideContactCard,
   decideFriendLabel,
   decideLastSeen,
-} from "./decide-friend.js";
-export type { ContactCardEvent, FriendLabelCommand, LastSeenEvent } from "./decide-friend.js";
+} from "./friend/decide.js";
+export type { ContactCardEvent, FriendLabelCommand, LastSeenEvent } from "./friend/decide.js";
 export {
   ALIAS_MAX_CHARS,
   MAX_TAGS,
@@ -220,22 +220,22 @@ export {
   normalizeContactCard,
   normalizeTag,
   validTagList,
-} from "./friend-labels.js";
-export type { ContactCardInput, Labelled } from "./friend-labels.js";
-export { FriendEdgeService } from "./friend-service.js";
-export type { FriendEdgeServiceOptions } from "./friend-service.js";
+} from "./friend/labels.js";
+export type { ContactCardInput, Labelled } from "./friend/labels.js";
+export { FriendEdgeService } from "./friend/service.js";
+export type { FriendEdgeServiceOptions } from "./friend/service.js";
 export {
   DEFAULT_PRESENCE_AUDIENCE,
   acceptPresence,
   mayReceivePresence,
   parsePresenceAudience,
-} from "./presence-policy.js";
-export type { PresenceAudience } from "./presence-policy.js";
-export { createMemorySocialStore } from "./memory.js";
-export { createIndexedDbSocialStore } from "./idb.js";
-export { socialOwnerKey } from "./owner.js";
-export type { SocialOwner } from "./owner.js";
-export { SocialService } from "./service.js";
+} from "./profile/presence.js";
+export type { PresenceAudience } from "./profile/presence.js";
+export { createMemorySocialStore } from "./store/memory.js";
+export { createIndexedDbSocialStore } from "./store/idb.js";
+export { socialOwnerKey } from "./core/owner.js";
+export type { SocialOwner } from "./core/owner.js";
+export { SocialService } from "./service/service.js";
 export type {
   RelayDeliveryContext,
   ResolvedFriendRequest,
@@ -243,7 +243,7 @@ export type {
   SocialOriginVerifier,
   SocialServiceOptions,
   VerifiedSocialOrigin,
-} from "./service.js";
+} from "./service/service.js";
 export {
   defaultPolicyBounds,
   defaultSocialPolicy,
@@ -252,7 +252,7 @@ export {
   socialPolicyBodySpec,
   socialPolicyBodyFromWire,
   socialPolicyBodyToWire,
-} from "./policy.js";
+} from "./policy/validate.js";
 export type {
   AbuseLimits,
   AcceptConditionKind,
@@ -280,10 +280,10 @@ export type {
   SocialPolicy,
   SocialPolicyBody,
   TombstonePolicy,
-} from "./policy.js";
-export { authorize } from "./rules.js";
-export { appGrantBodySpec, appGrantRecordFromWire, grantsFromRecords } from "./grant.js";
-export type { AppGrantRecord } from "./grant.js";
+} from "./policy/validate.js";
+export { authorize } from "./access/rules.js";
+export { appGrantBodySpec, appGrantRecordFromWire, grantsFromRecords } from "./access/grant.js";
+export type { AppGrantRecord } from "./access/grant.js";
 export type {
   AppGrantBody,
   AuthorizationDecision,
@@ -293,6 +293,6 @@ export type {
   ScopedVerb,
   UnlistedAppPolicy,
   Verb,
-} from "./scope.js";
-export { AvatarSchema, PartyRefSchema, ProfileCardSchema } from "./model.js";
-export type { Avatar, PartyRef, ProfileCard } from "./model.js";
+} from "./access/scope.js";
+export { AvatarSchema, PartyRefSchema, ProfileCardSchema } from "./core/model.js";
+export type { Avatar, PartyRef, ProfileCard } from "./core/model.js";

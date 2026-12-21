@@ -111,7 +111,7 @@ fn validate_profile(policy: &ProfilePolicy) -> Result<(), PolicyValidationError>
         if rule
             .fields
             .iter()
-            .any(super::super::profile::invalid_profile_field)
+            .any(super::super::profile::profile::invalid_profile_field)
         {
             return Err(invalid(
                 format!("profile.disclosure[{index}].fields"),
@@ -133,7 +133,7 @@ fn validate_relay(policy: &RelayPolicy) -> Result<(), PolicyValidationError> {
         || policy
             .carries
             .iter()
-            .any(super::super::profile::invalid_profile_field)
+            .any(super::super::profile::profile::invalid_profile_field)
     {
         return Err(invalid("relay.carries", "fields must be unique"));
     }
@@ -193,7 +193,7 @@ pub(super) fn validate_bounds(bounds: &PolicyBounds) -> Result<(), PolicyValidat
         || bounds
             .allowed_profile_fields
             .iter()
-            .any(super::super::profile::invalid_profile_field)
+            .any(super::super::profile::profile::invalid_profile_field)
     {
         return Err(invalid("app_bounds", "invalid or duplicate allowed values"));
     }

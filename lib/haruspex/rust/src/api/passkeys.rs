@@ -6,9 +6,9 @@
 //! transport drives the same code: http carries the ceremony nonce in a
 //! session, p2p echoes it in the finish body.
 
-use super::caller::{wire_id, Caller};
-use super::helpers::{bad_request, decode, to_value, JsonResponse};
-use super::response::{ApiResponse, ErrorDetail};
+use super::support::caller::{wire_id, Caller};
+use super::support::helpers::{bad_request, decode, to_value, JsonResponse};
+use super::support::response::{ApiResponse, ErrorDetail};
 use crate::credential::PasskeyManagement;
 use crate::device::ManagedDeviceStore;
 use serde::{Deserialize, Serialize};

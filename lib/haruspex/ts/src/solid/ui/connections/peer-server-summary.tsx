@@ -1,4 +1,4 @@
-import { PeerServerSummary, type PeerServerSummaryProps } from "../../peer-server-summary.jsx";
+import { PeerServerSummary, type PeerServerSummaryProps } from "../../peers/peer-server-summary.jsx";
 import { joinClasses } from "../join-classes.js";
 
 export type HxPeerServerSummaryProps = PeerServerSummaryProps;

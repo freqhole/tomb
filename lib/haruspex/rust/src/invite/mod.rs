@@ -1,6 +1,5 @@
 //! invitation contracts and storage.
 
-mod admin;
 pub mod code;
 pub mod pairing;
 pub mod policy;

@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-import { UnixMillisSchema } from "../../social/primitives.js";
-import { castKey } from "../cast.js";
+import { UnixMillisSchema } from "../../social/core/primitives.js";
+import { castKey } from "./cast.js";
 import { expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./scenario.js";
 import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "./types.js";
 

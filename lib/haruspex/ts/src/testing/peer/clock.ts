@@ -1,5 +1,5 @@
 // deterministic time for peer tests.
-import { UnixMillisSchema, type UnixMillis } from "../../social/primitives.js";
+import { UnixMillisSchema, type UnixMillis } from "../../social/core/primitives.js";
 import type { ManualClock } from "./types.js";
 
 const defaultStart = UnixMillisSchema.parse(1700000000000);

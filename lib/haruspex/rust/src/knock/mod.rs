@@ -27,18 +27,15 @@
 //! `Resource` ancestry, see `crate::acl::Resource`'s doc comment), so it
 //! stays app-side.
 
-mod admin;
 mod authorization;
 #[cfg(test)]
 #[path = "conformance/tests.rs"]
 mod conformance;
 pub mod decision;
-mod journal;
 pub mod managed;
 #[cfg(any(test, feature = "test-utils"))]
 pub mod memory;
 pub mod policy;
-mod queries;
 pub mod relay;
 mod rules;
 pub mod sqlite;

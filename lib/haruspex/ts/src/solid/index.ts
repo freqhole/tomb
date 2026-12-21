@@ -1,8 +1,8 @@
 // optional SolidJS state and presentation; transports stay in consuming apps.
-export { createAddPeer } from "./add-peer.js";
-export { createHubSelection, type HubSelection } from "./hub-selection.js";
-export { createHubAccount, type HubAccountState } from "./hub-account.js";
-export { createUserAdmin, type UserAdminClient } from "./user-admin.js";
+export { createAddPeer } from "./peers/add-peer.js";
+export { createHubSelection, type HubSelection } from "./hub/hub-selection.js";
+export { createHubAccount, type HubAccountState } from "./hub/hub-account.js";
+export { createUserAdmin, type UserAdminClient } from "./admin/user-admin.js";
 export { createBusyActions, type BusyActions, type BusyActionsOptions } from "./busy-actions.js";
 
 export {
@@ -11,14 +11,14 @@ export {
   type AuthFormData,
   type AuthFormDeps,
   type AuthFormState,
-} from "./auth-form.js";
+} from "./auth/auth-form.js";
 export {
   createReauthFlow,
   type AuthenticationAttempt,
   type ReauthFlowDeps,
   type ReauthFlowState,
-} from "./reauth-flow.js";
-export { createAuthStatus, type AuthStatusStore } from "./auth-status.js";
+} from "./auth/reauth-flow.js";
+export { createAuthStatus, type AuthStatusStore } from "./auth/auth-status.js";
 export {
   createProfile,
   createAddPasskey,
@@ -37,7 +37,7 @@ export {
   type UserAutocompleteOptions,
   type UserAutocompleteUser,
   type UserSelection,
-} from "./user-autocomplete.js";
+} from "./admin/user-autocomplete.js";
 export {
   createKnockInbox,
   adminRemotesOf,
@@ -45,4 +45,4 @@ export {
   type KnockRowError,
   type KnockInboxDeps,
   type KnockInboxState,
-} from "./knock-inbox.js";
+} from "./knock/knock-inbox.js";

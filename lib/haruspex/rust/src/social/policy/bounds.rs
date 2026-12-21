@@ -95,10 +95,9 @@ pub(super) fn intersect_bounds(left: &PolicyBounds, right: &PolicyBounds) -> Pol
             .allowed_profile_fields
             .iter()
             .filter(|field| {
-                right
-                    .allowed_profile_fields
-                    .iter()
-                    .any(|candidate| super::super::profile::equivalent_field(field, candidate))
+                right.allowed_profile_fields.iter().any(|candidate| {
+                    super::super::profile::profile::equivalent_field(field, candidate)
+                })
             })
             .cloned()
             .collect(),

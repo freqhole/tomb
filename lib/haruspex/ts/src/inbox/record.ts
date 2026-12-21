@@ -9,7 +9,7 @@ import { createExtRegistry, type ExtRegistry } from "../record/ext_registry.js";
 import { canonicalJson } from "../record/canonical.js";
 import { EnvelopeSchema, ExtSchema, ExtraSchema } from "../record/codegen/schema.js";
 import type { RecordBodySpec } from "../record/types.js";
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import { InboxItemBodySchema } from "./codegen/schema.js";
 import type { InboxItem, InboxItemBody } from "./model.js";
 

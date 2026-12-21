@@ -4,7 +4,7 @@ import type { PeerKey } from "../../identity/index.js";
 import { createPeer, type Peer } from "../../peer/peer.js";
 import { createPeerCoreStore } from "../../peer/core/ids.js";
 import type { Transport } from "../../transport/ports.js";
-import { cast, castByKey, createSeqIds } from "../cast.js";
+import { cast, castByKey, createSeqIds } from "./cast.js";
 import { createScenarioPeer } from "./adapter.js";
 import { createManualClock } from "./clock.js";
 import { createLoopbackNetwork } from "./loopback.js";

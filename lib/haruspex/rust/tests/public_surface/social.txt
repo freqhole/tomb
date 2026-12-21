@@ -13,13 +13,18 @@ use AppGrantBody
 use AuthorizationDecision
 use AuthorizationPolicy
 use Avatar
+use BlockedCursor
 use BlockedHandling
 use BlockedMode
+use BlockedPage
+use BlockedPeer
+use BlockedQuery
 use Caller
 use Contact
 use ContactCardEvent
 use ContactCardInput
 use ContactProfile
+use DEFAULT_BLOCKED_LIMIT
 use DEFAULT_PRESENCE_AUDIENCE
 use DeadlineError
 use Decision
@@ -29,13 +34,15 @@ use DecisionIds
 use DeltaOperation
 use DigestSource
 use Effect
+use EffectExecutor
 use EffectId
 use EffectReceipt
 use EffectReport
 use EffectStatus
 use EffectiveSocialPolicy
 use FriendOutcome
-use FriendOutcomeProfileuse FriendRequestOutcomeEvent
+use FriendOutcomeProfile
+use FriendRequestOutcomeEvent
 use FriendRequestStatus
 use GroupIdBounds
 use GroupMembership
@@ -46,7 +53,9 @@ use Introduction
 use KindBounds
 use KnockAcceptance
 use KnockSettings
-use LAST_SEEN_MIN_GAP_MSuse MAX_ACCEPT_RULES
+use LAST_SEEN_MIN_GAP_MS
+use MAX_ACCEPT_RULES
+use MAX_BLOCKED_LIMIT
 use MAX_UNIX_MILLIS
 use MemorySocialStore
 use NamespaceBounds
@@ -67,7 +76,8 @@ use PolicyBounds
 use PolicyTrace
 use PolicyTraceEntry
 use PolicyValidationError
-use PresenceAudienceuse ProfileAudience
+use PresenceAudience
+use ProfileAudience
 use ProfileAudienceFacts
 use ProfileCard
 use ProfileDisclosure
@@ -103,7 +113,10 @@ use RequestSource
 use Scope
 use ScopedVerb
 use SendFriendRequestEvent
+use SendFriendRequestOutcome
+use SendRefusal
 use SenderProfile
+use SentFriendRequest
 use ShareAudience
 use SocialDelta
 use SocialError
@@ -114,6 +127,7 @@ use SocialPolicyBody
 use SocialRecord
 use SocialRecordKind
 use SocialRelayEngine
+use SocialRuntime
 use SocialScope
 use SocialService
 use SocialServiceImpl
@@ -128,9 +142,12 @@ use UnixMillis
 use UnlistedAppPolicy
 use Verb
 use accept_presence
-use authorizeuse calculate_friend_outcome_deadline
+use authorize
+use calculate_friend_outcome_deadline
 use calculate_friend_request_deadline
+use claim_id_for_target
 use claim_id_lookup_key
+use decision_ids_for
 use default_accept_rules
 use default_profile_policy
 use effective_policy
@@ -140,6 +157,7 @@ use friend_outcome_body
 use friend_request_body
 use grants_from_records
 use grants_from_records_with_policy
+use list_blocked
 use load_policy_in_transaction
 use lock_target_for
 use may_receive_presence

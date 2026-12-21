@@ -1,4 +1,4 @@
-import type { PresenceAudience } from "../../../social/presence-policy.js";
+import type { PresenceAudience } from "../../../social/profile/presence.js";
 import { joinClasses } from "../join-classes.js";
 import { SegmentedChoice, type SegmentedChoiceClasses } from "../settings/segmented-choice.jsx";
 

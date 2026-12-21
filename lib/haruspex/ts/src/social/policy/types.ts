@@ -1,6 +1,6 @@
-import type { AcceptAction, AcceptRule } from "../accept.js";
-import type { ProfileField, ProfilePolicy, ProfileRuleLimits } from "../profile.js";
-import type { AuthorizationPolicy } from "../scope.js";
+import type { AcceptAction, AcceptRule } from "../request/accept.js";
+import type { ProfileField, ProfilePolicy, ProfileRuleLimits } from "../profile/profile.js";
+import type { AuthorizationPolicy } from "../access/scope.js";
 
 export type RequestMode = "everyone" | "nobody";
 export type ShareAudience = "friends" | "groups" | "everyone" | "nobody";

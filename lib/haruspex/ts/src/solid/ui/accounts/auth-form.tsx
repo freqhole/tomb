@@ -1,4 +1,4 @@
-import { AuthFormView, type AuthButtonProps, type AuthFormViewProps } from "../../auth-form-view.jsx";
+import { AuthFormView, type AuthButtonProps, type AuthFormViewProps } from "../../auth/auth-form-view.jsx";
 import { joinClasses } from "../join-classes.js";
 
 export type HxAuthFormProps = AuthFormViewProps;

@@ -2,8 +2,8 @@
 // record, so it survives a restart and needs no schema of its own.
 
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
-import { parsePresenceAudience, type PresenceAudience } from "../../social/presence-policy.js";
-import { RecordIdSchema } from "../../social/primitives.js";
+import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
+import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { CoreContext } from "./context.js";
 
 const SETTING_KIND = "peer_core_setting";

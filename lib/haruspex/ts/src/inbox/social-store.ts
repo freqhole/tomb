@@ -5,9 +5,9 @@ import {
   type OpaqueSocialRecord,
   type SocialStore,
   type SocialTransaction,
-} from "../social/contracts.js";
+} from "../social/core/contracts.js";
 import type { JsonValue } from "../social/policy/types.js";
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import {
   immutablePayload,
   NO_EXPIRY_AT,

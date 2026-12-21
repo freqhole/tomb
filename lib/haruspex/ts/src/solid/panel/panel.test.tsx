@@ -9,8 +9,8 @@ import { inboxItemFromWire } from "../../inbox/record.js";
 import { loadInboxPanel } from "../../panel/store.js";
 import { createExtRegistry } from "../../record/ext_registry.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
-import type { RecordId, UnixMillis } from "../../social/primitives.js";
-import type { AppGrantBody } from "../../social/scope.js";
+import type { RecordId, UnixMillis } from "../../social/core/primitives.js";
+import type { AppGrantBody } from "../../social/access/scope.js";
 import { InboxPanel } from "./panel.js";
 
 describe("InboxPanel", () => {

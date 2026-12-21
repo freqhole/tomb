@@ -1,5 +1,5 @@
 import { splitProps } from "solid-js";
-import { HubSelector, type HubSelectorProps } from "../../hub-selector.jsx";
+import { HubSelector, type HubSelectorProps } from "../../hub/hub-selector.jsx";
 import { joinClasses } from "../join-classes.js";
 
 export interface HxHubSelectorProps extends HubSelectorProps {

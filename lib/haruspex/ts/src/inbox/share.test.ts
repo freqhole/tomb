@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PeerKey } from "../identity/index.js";
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import type { StrongAssertion } from "../knock/index.js";
 import {
   createMemoryInboxStore,

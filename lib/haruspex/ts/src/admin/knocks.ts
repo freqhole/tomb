@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { KnockRequestSchema, type KnockRequest } from "../api/index.js";
-import type { KnockAcceptDecision, KnockInboxDeps, KnockRowError } from "../solid/knock-inbox.js";
+import type { KnockAcceptDecision, KnockInboxDeps, KnockRowError } from "../solid/knock/knock-inbox.js";
 import { adminErrorDetails, adminErrorMessage, type AdminDispatch } from "./dispatch.js";
 
 export type KnockRow = KnockRequest;

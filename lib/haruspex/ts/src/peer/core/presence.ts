@@ -7,15 +7,15 @@
 // decides how a friend edge names the person before that is built.
 
 import type { PeerKey } from "../../identity/index.js";
-import { liveEdge } from "../../social/edge.js";
+import { liveEdge } from "../../social/friend/edge.js";
 import {
   DEFAULT_PRESENCE_AUDIENCE,
   acceptPresence,
   mayReceivePresence,
   type PresenceAudience,
-} from "../../social/presence-policy.js";
-import type { UnixMillis } from "../../social/primitives.js";
-import { heartbeatBody } from "../../social/wire-messages.js";
+} from "../../social/profile/presence.js";
+import type { UnixMillis } from "../../social/core/primitives.js";
+import { heartbeatBody } from "../../social/request/wire.js";
 import type { Cancel } from "../ports.js";
 import type { CoreContext, Presence, PresenceOptions } from "./context.js";
 import { scopeFor } from "./ids.js";

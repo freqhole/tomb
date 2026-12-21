@@ -1,4 +1,4 @@
-import type { UnixMillis } from "../social/primitives.js";
+import type { UnixMillis } from "../social/core/primitives.js";
 import type { InboxItem, InboxState, InboxStoreError, Result } from "./model.js";
 
 export function compareInboxIds(left: string, right: string): number {

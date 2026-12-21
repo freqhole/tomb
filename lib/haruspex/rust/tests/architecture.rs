@@ -1,51 +1,43 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use syn::visit::{self, Visit};
-use syn::{Item, ItemMod, ItemUse, UseTree, Visibility};
+use syn::{Attribute, Item, ItemMod, ItemUse, UseTree, Visibility};
 
 const COMPOSITION_ROOTS: &[&str] = &[];
+const MAX_FILES_PER_DIRECTORY: usize = 10;
+const DIR_BASELINE: &[(&str, usize)] = &[("record", 11)];
+const SQLX_BASELINE: &[(&str, &str)] = &[
+    (
+        "error.rs",
+        "`StoreError::Database` carries the driver error for every store trait",
+    ),
+    (
+        "webauthn/passkey.rs",
+        "the passkey service holds a pool and builds its sqlite stores (a composition root)",
+    ),
+];
 const BASELINE: &[(&str, &str, &str)] = &[
     (
-        "account/admin.rs",
-        "account::sqlite",
-        "the admin workflow runs its sql in one transaction through the adapter's `*_on` helpers",
-    ),
-    (
-        "knock/admin.rs",
-        "knock::sqlite",
-        "the accept workflow uses the knock adapter's transaction helpers",
-    ),
-    (
-        "knock/admin.rs",
+        "knock/sqlite/admin.rs",
         "account::sqlite",
         "the accept workflow reads the account row through the account adapter",
     ),
     (
-        "knock/admin.rs",
+        "knock/sqlite/admin.rs",
         "device::sqlite",
         "the accept workflow links the device through the device adapter's helpers",
     ),
     (
-        "invite/admin.rs",
-        "invite::sqlite",
-        "the invite workflow uses the invite adapter's transaction helpers",
-    ),
-    (
-        "invite/admin.rs",
+        "invite/sqlite/admin.rs",
         "account::sqlite",
         "the invite workflow reads the account row through the account adapter",
     ),
     (
-        "invite/admin.rs",
+        "invite/sqlite/admin.rs",
         "device::sqlite",
         "the invite workflow builds a device store from the adapter",
-    ),
-    (
-        "group/admin.rs",
-        "group::sqlite",
-        "the group workflow uses the group adapter's transaction helpers",
     ),
     (
         "credential/manage.rs",
@@ -53,12 +45,12 @@ const BASELINE: &[(&str, &str, &str)] = &[
         "credential management builds the concrete sqlite credential store",
     ),
     (
-        "registration/accounts.rs",
+        "registration/sqlite/accounts.rs",
         "account::sqlite",
         "registration builds the concrete sqlite account store",
     ),
     (
-        "registration/accounts.rs",
+        "registration/sqlite/accounts.rs",
         "identity::sqlite",
         "registration builds the concrete sqlite identity store",
     ),
@@ -68,8 +60,13 @@ const BASELINE: &[(&str, &str, &str)] = &[
         "identity-only registration builds the concrete sqlite identity store",
     ),
     (
+        "registration/mod.rs",
+        "registration::sqlite",
+        "the registration facade re-exports `sqlite::accounts` to keep the public `registration::accounts` path",
+    ),
+    (
         "social/mod.rs",
-        "social::sqlite",
+        "social::store::sqlite",
         "the social facade exposes the concrete sqlite store as its adapter assembly boundary",
     ),
     (
@@ -128,17 +125,17 @@ const BASELINE: &[(&str, &str, &str)] = &[
         "adapter to adapter: allowing a device adds the device through the identity adapter",
     ),
     (
-        "registration/sqlite.rs",
+        "registration/sqlite/mod.rs",
         "credential::sqlite",
         "adapter to adapter: one transaction across credential, identity and invite tables",
     ),
     (
-        "registration/sqlite.rs",
+        "registration/sqlite/mod.rs",
         "identity::sqlite",
         "adapter to adapter: one transaction across credential, identity and invite tables",
     ),
     (
-        "registration/sqlite.rs",
+        "registration/sqlite/mod.rs",
         "invite::sqlite",
         "adapter to adapter: one transaction across credential, identity and invite tables",
     ),
@@ -179,6 +176,94 @@ fn module_path(rel: &str) -> Vec<String> {
     parts
 }
 
+fn relative(path: &Path, base: &Path) -> String {
+    path.strip_prefix(base)
+        .unwrap()
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+// a test file by name: `tests.rs`, `*_tests.rs`, or any file under a `tests/` directory
+fn is_test_file(rel: &str) -> bool {
+    let (dirs, name) = rel.rsplit_once('/').unwrap_or(("", rel));
+    name == "tests.rs" || name.ends_with("_tests.rs") || dirs.split('/').any(|d| d == "tests")
+}
+
+fn is_cfg_test(attrs: &[Attribute]) -> bool {
+    attrs.iter().any(|a| {
+        a.path().is_ident("cfg") && a.parse_args::<syn::Ident>().is_ok_and(|arg| arg == "test")
+    })
+}
+
+fn path_attr(attrs: &[Attribute]) -> Option<String> {
+    attrs.iter().find(|a| a.path().is_ident("path")).map(|a| {
+        let syn::Meta::NameValue(nv) = &a.meta else {
+            panic!("malformed #[path] attribute");
+        };
+        let syn::Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(s),
+            ..
+        }) = &nv.value
+        else {
+            panic!("malformed #[path] attribute");
+        };
+        s.value()
+    })
+}
+
+// maps every file reachable from lib.rs to the module it is declared as, so a file attached
+// with `#[path]` resolves to its declared module rather than to its location on disk
+fn declared_modules(src: &Path) -> BTreeMap<PathBuf, Vec<String>> {
+    fn load(
+        file: PathBuf,
+        module: Vec<String>,
+        mod_rs: bool,
+        out: &mut BTreeMap<PathBuf, Vec<String>>,
+    ) {
+        let parsed = parse(&file);
+        let dir = file.parent().unwrap().to_path_buf();
+        let children = if mod_rs {
+            dir.clone()
+        } else {
+            dir.join(file.file_stem().unwrap())
+        };
+        declare(&parsed.items, &module, &dir, &children, out);
+        out.insert(file, module);
+    }
+    fn declare(
+        items: &[Item],
+        module: &[String],
+        path_base: &Path,
+        children: &Path,
+        out: &mut BTreeMap<PathBuf, Vec<String>>,
+    ) {
+        for item in items {
+            let Item::Mod(m) = item else { continue };
+            let name = m.ident.to_string();
+            let mut child = module.to_vec();
+            child.push(name.clone());
+            match (&m.content, path_attr(&m.attrs)) {
+                (Some((_, items)), _) => {
+                    let dir = children.join(&name);
+                    declare(items, &child, &dir, &dir, out);
+                }
+                (None, Some(path)) => load(path_base.join(path), child, true, out),
+                (None, None) => {
+                    let file = children.join(format!("{name}.rs"));
+                    if file.exists() {
+                        load(file, child, false, out);
+                    } else {
+                        load(children.join(&name).join("mod.rs"), child, true, out);
+                    }
+                }
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    load(src.join("lib.rs"), Vec::new(), true, &mut out);
+    out
+}
+
 fn flatten(tree: &UseTree, prefix: &[String], out: &mut Vec<Vec<String>>) {
     match tree {
         UseTree::Path(p) => {
@@ -213,6 +298,16 @@ fn flatten(tree: &UseTree, prefix: &[String], out: &mut Vec<Vec<String>>) {
     }
 }
 
+// a bare leading segment is a relative path when it names a child module file,
+// so `store::sqlite` in social/mod.rs resolves while `sqlx::sqlite` does not
+fn is_child_module(module: &[String], name: &str) -> bool {
+    let dir = module.iter().fold(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        |dir, m| dir.join(m),
+    );
+    dir.join(format!("{name}.rs")).is_file() || dir.join(name).join("mod.rs").is_file()
+}
+
 fn adapter(path: &[String], module: &[String]) -> Option<String> {
     let first = path.first()?.as_str();
     let (mut resolved, mut i) = match first {
@@ -220,6 +315,7 @@ fn adapter(path: &[String], module: &[String]) -> Option<String> {
         "self" => (module.to_vec(), 1),
         "super" => (module.to_vec(), 0),
         "sqlite" | "testing" => (module.to_vec(), 0),
+        _ if is_child_module(module, first) => (module.to_vec(), 0),
         _ => return None,
     };
     while path.get(i).is_some_and(|p| p == "super") {
@@ -244,12 +340,7 @@ struct ImportVisitor {
 
 impl<'ast> Visit<'ast> for ImportVisitor {
     fn visit_item_mod(&mut self, node: &'ast ItemMod) {
-        if self.skip_test_modules
-            && node.attrs.iter().any(|a| {
-                a.path().is_ident("cfg")
-                    && a.parse_args::<syn::Ident>().is_ok_and(|arg| arg == "test")
-            })
-        {
+        if self.skip_test_modules && is_cfg_test(&node.attrs) {
             return;
         }
         self.module.push(node.ident.to_string());
@@ -283,9 +374,9 @@ fn is_app(name: &str) -> bool {
     matches!(name, "grimoire" | "skein" | "tumulus" | "cli")
 }
 
-fn imports(file: &syn::File, rel: &str, skip_test_modules: bool) -> ImportVisitor {
+fn imports(file: &syn::File, module: Vec<String>, skip_test_modules: bool) -> ImportVisitor {
     let mut visitor = ImportVisitor {
-        module: module_path(rel),
+        module,
         skip_test_modules,
         adapters: BTreeSet::new(),
         apps: BTreeSet::new(),
@@ -294,18 +385,21 @@ fn imports(file: &syn::File, rel: &str, skip_test_modules: bool) -> ImportVisito
     visitor
 }
 
+// an importer whose own module lies inside the adapter is part of that adapter
+fn inside(module: &[String], key: &str) -> bool {
+    let key: Vec<_> = key.split("::").collect();
+    module.len() >= key.len() && module.iter().zip(&key).all(|(m, k)| m == k)
+}
+
 fn adapter_pairs() -> BTreeSet<(String, String)> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let declared = declared_modules(&src);
     let mut pairs = BTreeSet::new();
     for path in rust_files(&src) {
-        if path.file_name().is_some_and(|name| name == "tests.rs") {
+        let rel = relative(&path, &src);
+        if is_test_file(&rel) {
             continue;
         }
-        let rel = path
-            .strip_prefix(&src)
-            .unwrap()
-            .to_string_lossy()
-            .replace('\\', "/");
         if rel == "lib.rs"
             || rel.starts_with("testing/")
             || rel.starts_with("sqlite/")
@@ -313,8 +407,14 @@ fn adapter_pairs() -> BTreeSet<(String, String)> {
         {
             continue;
         }
-        for key in imports(&parse(&path), &rel, true).adapters {
-            pairs.insert((rel.clone(), key));
+        let module = declared
+            .get(&path)
+            .cloned()
+            .unwrap_or_else(|| module_path(&rel));
+        for key in imports(&parse(&path), module.clone(), true).adapters {
+            if !inside(&module, &key) {
+                pairs.insert((rel.clone(), key));
+            }
         }
     }
     pairs
@@ -354,12 +454,8 @@ fn no_app_crate_imports() {
     for dir in ["src", "tests", "examples"] {
         let base = root.join(dir);
         for path in rust_files(&base) {
-            let rel = path
-                .strip_prefix(&base)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            for app in imports(&parse(&path), &rel, false).apps {
+            let rel = relative(&path, &base);
+            for app in imports(&parse(&path), module_path(&rel), false).apps {
                 violations.push(format!("{dir}/{rel}: {app}"));
             }
         }
@@ -368,6 +464,156 @@ fn no_app_crate_imports() {
         violations.is_empty(),
         "app crate imports:\n{}",
         violations.join("\n")
+    );
+}
+
+fn names_driver(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|word| word == "sqlx" || word == "rusqlite")
+}
+
+// finds `sqlx` or `rusqlite` in a use, path, attribute or macro, skipping `#[cfg(test)]` items
+#[derive(Default)]
+struct SqlxVisitor {
+    found: bool,
+}
+
+impl<'ast> Visit<'ast> for SqlxVisitor {
+    fn visit_item(&mut self, node: &'ast Item) {
+        let attrs: &[Attribute] = match node {
+            Item::Const(i) => &i.attrs,
+            Item::Enum(i) => &i.attrs,
+            Item::Fn(i) => &i.attrs,
+            Item::Impl(i) => &i.attrs,
+            Item::Macro(i) => &i.attrs,
+            Item::Mod(i) => &i.attrs,
+            Item::Static(i) => &i.attrs,
+            Item::Struct(i) => &i.attrs,
+            Item::Trait(i) => &i.attrs,
+            Item::Type(i) => &i.attrs,
+            Item::Use(i) => &i.attrs,
+            _ => &[],
+        };
+        if !is_cfg_test(attrs) {
+            visit::visit_item(self, node);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        if !is_cfg_test(&node.attrs) {
+            visit::visit_impl_item_fn(self, node);
+        }
+    }
+
+    fn visit_item_use(&mut self, node: &'ast ItemUse) {
+        let mut leaves = Vec::new();
+        flatten(&node.tree, &[], &mut leaves);
+        self.found |= leaves.iter().flatten().any(|s| names_driver(s));
+        visit::visit_item_use(self, node);
+    }
+
+    fn visit_path(&mut self, node: &'ast syn::Path) {
+        self.found |= node
+            .segments
+            .iter()
+            .any(|s| names_driver(&s.ident.to_string()));
+        visit::visit_path(self, node);
+    }
+
+    fn visit_attribute(&mut self, node: &'ast Attribute) {
+        if let syn::Meta::List(list) = &node.meta {
+            self.found |= names_driver(&list.tokens.to_string());
+        }
+        visit::visit_attribute(self, node);
+    }
+
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        self.found |= names_driver(&node.tokens.to_string());
+        visit::visit_macro(self, node);
+    }
+}
+
+fn names_sqlx(file: &syn::File) -> bool {
+    let mut visitor = SqlxVisitor::default();
+    visitor.visit_file(file);
+    visitor.found
+}
+
+fn in_sqlite_module(rel: &str) -> bool {
+    rel == "sqlite.rs"
+        || rel.ends_with("/sqlite.rs")
+        || rel.starts_with("sqlite/")
+        || rel.contains("/sqlite/")
+        || rel.starts_with("testing/")
+}
+
+#[test]
+fn sqlx_only_in_sqlite_modules() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let found: BTreeSet<String> = rust_files(&src)
+        .into_iter()
+        .filter_map(|path| {
+            let rel = relative(&path, &src);
+            (!is_test_file(&rel) && !in_sqlite_module(&rel) && names_sqlx(&parse(&path)))
+                .then_some(rel)
+        })
+        .collect();
+    let baseline: BTreeSet<String> = SQLX_BASELINE.iter().map(|(f, _)| (*f).into()).collect();
+    assert_eq!(
+        baseline.len(),
+        SQLX_BASELINE.len(),
+        "duplicate sqlx baseline entries"
+    );
+    let new: Vec<_> = found.difference(&baseline).collect();
+    assert!(new.is_empty(), "sqlx outside sqlite modules: {new:?}");
+    let stale: Vec<_> = baseline.difference(&found).collect();
+    assert!(stale.is_empty(), "stale sqlx baseline entries: {stale:?}");
+}
+
+fn directory_counts() -> BTreeMap<String, usize> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut counts = BTreeMap::new();
+    for path in rust_files(&src) {
+        let rel = relative(&path, &src);
+        if !is_test_file(&rel) {
+            let dir = rel.rsplit_once('/').map_or("", |(dir, _)| dir);
+            *counts.entry(dir.to_owned()).or_insert(0) += 1;
+        }
+    }
+    counts
+}
+
+#[test]
+fn files_per_directory() {
+    let counts = directory_counts();
+    let baseline: BTreeMap<&str, usize> = DIR_BASELINE.iter().copied().collect();
+    assert_eq!(
+        baseline.len(),
+        DIR_BASELINE.len(),
+        "duplicate directory baseline entries"
+    );
+    let over: Vec<_> = counts
+        .iter()
+        .filter(|(dir, count)| {
+            **count
+                > baseline
+                    .get(dir.as_str())
+                    .copied()
+                    .unwrap_or(MAX_FILES_PER_DIRECTORY)
+        })
+        .map(|(dir, count)| format!("src/{dir}: {count}"))
+        .collect();
+    assert!(
+        over.is_empty(),
+        "directories over their file limit: {over:?}"
+    );
+    let stale: Vec<_> = baseline
+        .keys()
+        .filter(|dir| counts.get(**dir).copied().unwrap_or(0) <= MAX_FILES_PER_DIRECTORY)
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "stale directory baseline entries: {stale:?}"
     );
 }
 
@@ -491,7 +737,7 @@ fn scanner_self_checks() {
         #[cfg(any(test, feature = "x"))] mod other { use crate::included::sqlite::Store; }
     "#;
     let file = syn::parse_file(source).unwrap();
-    let actual = imports(&file, "knock/admin.rs", true).adapters;
+    let actual = imports(&file, module_path("knock/admin.rs"), true).adapters;
     let expected: BTreeSet<_> = [
         "account::testing",
         "device::sqlite",
@@ -505,15 +751,55 @@ fn scanner_self_checks() {
     assert_eq!(actual, expected);
     let file = syn::parse_file("use super::sqlite::Store;").unwrap();
     assert_eq!(
-        imports(&file, "knock/mod.rs", true).adapters,
+        imports(&file, module_path("knock/mod.rs"), true).adapters,
         BTreeSet::from(["sqlite".to_owned()])
     );
     let file =
         syn::parse_file("#[cfg(test)] mod tests { use skein::Thing; extern crate cli; }").unwrap();
     assert_eq!(
-        imports(&file, "lib.rs", false).apps,
+        imports(&file, module_path("lib.rs"), false).apps,
         BTreeSet::from(["cli".to_owned(), "skein::Thing".to_owned()])
     );
+    let module = module_path("knock/sqlite/tests.rs");
+    assert!(inside(&module, "knock::sqlite"));
+    assert!(!inside(&module, "sqlite"));
+    assert!(!inside(
+        &module_path("knock/sqlite_tests.rs"),
+        "knock::sqlite"
+    ));
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    assert_eq!(
+        declared_modules(&src)[&src.join("knock/conformance/races/decisions/tests.rs")],
+        ["knock", "conformance", "races", "decisions"]
+    );
+}
+
+#[test]
+fn sqlx_rules_self_checks() {
+    for source in [
+        "use sqlx::SqlitePool;",
+        "fn f(e: sqlx::Error) {}",
+        "#[derive(sqlx::FromRow)] struct Row;",
+        "fn f() { sqlx::query!(\"select 1\"); }",
+        "fn f() { vec![rusqlite::Connection::open_in_memory()]; }",
+    ] {
+        assert!(names_sqlx(&syn::parse_file(source).unwrap()), "{source}");
+    }
+    for source in [
+        "#[cfg(test)] mod tests { use sqlx::SqlitePool; }",
+        "#[cfg(test)] fn f(e: sqlx::Error) {}",
+        "impl A { #[cfg(test)] fn f(e: sqlx::Error) {} }",
+        "use crate::sqlite::Store;",
+    ] {
+        assert!(!names_sqlx(&syn::parse_file(source).unwrap()), "{source}");
+    }
+    assert!(is_test_file("knock/sqlite_tests.rs"));
+    assert!(is_test_file("social/policy/tests/defaults.rs"));
+    assert!(is_test_file("tests.rs"));
+    assert!(!is_test_file("knock/sqlite.rs"));
+    assert!(in_sqlite_module("knock/sqlite/admin.rs"));
+    assert!(in_sqlite_module("sqlite/mod.rs"));
+    assert!(!in_sqlite_module("knock/sqlite_reconciliation.rs"));
 }
 
 #[test]

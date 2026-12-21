@@ -4,9 +4,9 @@ import type {
   PeerKey,
 } from "../identity/index.js";
 import { parsePeerKey } from "../identity/index.js";
-import { ContactProfileSchema, type ContactProfile } from "../social/contact-profile.js";
-import { validTagList } from "../social/friend-labels.js";
-import { assertSupportedRecord } from "../social/store-error.js";
+import { ContactProfileSchema, type ContactProfile } from "../social/profile/contact-profile.js";
+import { validTagList } from "../social/friend/labels.js";
+import { assertSupportedRecord } from "../social/core/store-error.js";
 import type { Envelope } from "./envelope.js";
 import type { EnvelopeStore } from "./idb.js";
 import { createEnvelopeIdbStore } from "./idb.js";

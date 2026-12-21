@@ -1,8 +1,8 @@
 import { ExtRegistry } from "../record/ext_registry.js";
 import type { RecordLimits } from "../record/extra.js";
-import { authorize } from "../social/rules.js";
-import type { AppGrantBody, AuthorizationPolicy, Caller, Scope, Verb } from "../social/scope.js";
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import { authorize } from "../social/access/rules.js";
+import type { AppGrantBody, AuthorizationPolicy, Caller, Scope, Verb } from "../social/access/scope.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import { NO_EXPIRY_AT, type InboxAction, type InboxItem, type InboxQuery, type InboxStore, type InboxStoreError, type Result } from "./model.js";
 import { inboxItemToWire } from "./record.js";
 

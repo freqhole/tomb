@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { systemClock } from "../../peer/clock.js";
-import { UnixMillisSchema } from "../../social/primitives.js";
+import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { createManualClock } from "./clock.js";
 
 const at = UnixMillisSchema.parse;

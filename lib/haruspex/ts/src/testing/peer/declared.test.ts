@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Stream, Transport } from "../../transport/ports.js";
-import { cast } from "../cast.js";
+import { cast } from "./cast.js";
 import { expectDeclaredNotices, previousPeers } from "./declared.js";
 import { parseScenario } from "./scenario.js";
 

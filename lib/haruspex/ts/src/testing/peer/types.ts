@@ -2,7 +2,7 @@
 
 import type { PeerKey } from "../../identity/index.js";
 import type { Clock } from "../../peer/ports.js";
-import type { UnixMillis } from "../../social/primitives.js";
+import type { UnixMillis } from "../../social/core/primitives.js";
 import type { Transport } from "../../transport/ports.js";
 
 export interface ManualClock extends Clock {

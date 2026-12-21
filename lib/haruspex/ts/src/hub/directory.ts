@@ -1,4 +1,4 @@
-import { openOrCreateDatabase } from "../storage/indexeddb.js";
+import { openOrCreateDatabase } from "../storage/idb.js";
 import { HubTargetsSchema, type HubDirectoryStore } from "./client.js";
 
 export function createIdbHubDirectoryStore(databaseName = "haruspex.hubs"): HubDirectoryStore {

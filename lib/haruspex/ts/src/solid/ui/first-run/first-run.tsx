@@ -1,5 +1,5 @@
 import { createUniqueId, For, Show } from "solid-js";
-import type { PresenceAudience } from "../../../social/presence-policy.js";
+import type { PresenceAudience } from "../../../social/profile/presence.js";
 import { joinClasses } from "../join-classes.js";
 import { PersonRow, type PersonRowProps } from "../people/person-row.jsx";
 import { FirstRunPresence, type FirstRunPresenceTranslate } from "./first-run-presence.jsx";

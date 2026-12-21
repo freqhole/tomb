@@ -3,7 +3,6 @@ use std::collections::HashSet;
 use zod_gen::ZodGenerator;
 
 use super::{
-    account_view::AccountView,
     invites::{
         AdminGeneratedInvite, AdminInviteInfo, AdminInvitesGenerateRequest,
         AdminInvitesGenerateResponse, AdminInvitesListRequest, AdminInvitesRevokeAllResponse,
@@ -29,7 +28,8 @@ use super::{
         ApiKeyRegenerateResponse, ApiKeyStatusResponse, RedeemInviteRequest,
         RevokeOwnInviteRequest, SelfAccountLinkResponse, UpdateUsernameRequest, WhoAmIResponse,
     },
-    response::ErrorDetail,
+    support::account_view::AccountView,
+    support::response::ErrorDetail,
     users::{
         AdminAccountLinkResponse, AdminUserSummary, AdminUsersDeleteRequest,
         AdminUsersGenerateAccountLinkRequest, AdminUsersGetRequest, AdminUsersHardDeleteRequest,

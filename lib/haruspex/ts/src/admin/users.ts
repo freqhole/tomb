@@ -11,7 +11,7 @@ import {
   type AdminPeerSummary as ApiAdminPeerSummary,
   type AdminUserSummary as ApiAdminUserSummary,
 } from "../api/index.js";
-import type { UserAdminClient } from "../solid/user-admin.js";
+import type { UserAdminClient } from "../solid/admin/user-admin.js";
 import type { AdminDispatch } from "./dispatch.js";
 import type { KnockRow } from "./knocks.js";
 

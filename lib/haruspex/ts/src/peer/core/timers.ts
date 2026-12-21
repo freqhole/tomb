@@ -2,8 +2,8 @@
 // does its sending from memory so a manual clock can drive a whole advance deterministically.
 
 import type { PeerKey } from "../../identity/index.js";
-import { UnixMillisSchema } from "../../social/primitives.js";
-import { friendRequestBody, outboundIntroduction, type WireBody } from "../../social/wire-messages.js";
+import { UnixMillisSchema } from "../../social/core/primitives.js";
+import { friendRequestBody, outboundIntroduction, type WireBody } from "../../social/request/wire.js";
 import type { Cancel } from "../ports.js";
 import type { CoreContext, Timers } from "./context.js";
 import { scopeFor } from "./ids.js";

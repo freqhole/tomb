@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PeerKey } from "../identity/index.js";
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import { inboxDeterministicId, type InboxItem } from "./model.js";
 import { createMemoryInboxStore, runInboxStoreSuite } from "./memory.js";
 

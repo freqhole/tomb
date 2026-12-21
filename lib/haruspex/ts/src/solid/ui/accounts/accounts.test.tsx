@@ -2,8 +2,8 @@
 
 import { render } from "solid-js/web";
 import { describe, expect, it } from "vitest";
-import { createHubClientDouble, createHubSelectionDouble } from "../../../testing/hub-doubles.js";
-import { createAuthForm } from "../../auth-form.js";
+import { createHubClientDouble, createHubSelectionDouble } from "../../../testing/doubles/hub-doubles.js";
+import { createAuthForm } from "../../auth/auth-form.js";
 import { HxAuthForm } from "./auth-form.jsx";
 import { HxHubAccountPanel } from "./hub-account.jsx";
 import { HxHubSelector } from "./hub-selector.jsx";

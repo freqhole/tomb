@@ -1,5 +1,5 @@
-import type { AcceptAction } from "../accept.js";
-import { equivalentProfileField, ProfileRules } from "../profile.js";
+import type { AcceptAction } from "../request/accept.js";
+import { equivalentProfileField, ProfileRules } from "../profile/profile.js";
 import type { GroupIdBounds, PolicyBounds, RelayKindOverride, RelayKindRule } from "./types.js";
 
 export const actionRank: Readonly<Record<AcceptAction, number>> = {

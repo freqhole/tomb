@@ -3,7 +3,7 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
-import { makeHubAccountState } from "../../../testing/group-doubles.js";
+import { makeHubAccountState } from "../../../testing/doubles/group-doubles.js";
 import { HxGroupPanel } from "./group-panel.jsx";
 
 describe("HxGroupPanel", () => {

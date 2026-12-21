@@ -1,5 +1,5 @@
-import { defaultAcceptRules } from "../accept.js";
-import { defaultProfilePolicy, defaultProfileRuleLimits, type ProfileField } from "../profile.js";
+import { defaultAcceptRules } from "../request/accept.js";
+import { defaultProfilePolicy, defaultProfileRuleLimits, type ProfileField } from "../profile/profile.js";
 import { isRecord } from "./json.js";
 import { knownConditions, type PolicyBounds, type SocialPolicy } from "./types.js";
 

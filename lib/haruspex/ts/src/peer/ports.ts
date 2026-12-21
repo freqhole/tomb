@@ -1,4 +1,4 @@
-import type { UnixMillis } from "../social/primitives.js";
+import type { UnixMillis } from "../social/core/primitives.js";
 
 /** stops a scheduled callback; safe to call twice. */
 export type Cancel = () => void;

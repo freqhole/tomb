@@ -1,6 +1,6 @@
 import type { FriendEdgeRecord } from "../record/friend-edge.js";
-import type { ContactSnapshot } from "../social/contact.js";
-import type { ProfileCard } from "../social/model.js";
+import type { ContactSnapshot } from "../social/profile/contact.js";
+import type { ProfileCard } from "../social/core/model.js";
 import type { PanelCard } from "./view-model.js";
 
 /** projects trusted, already-authorized relationship and contact data. */

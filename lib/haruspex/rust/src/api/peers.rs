@@ -4,9 +4,9 @@
 //! wire types and handlers over [`ManagedDeviceStore`]. like the store, these
 //! take no actor: the admin command that reaches them was already authorized.
 
-use super::caller::wire_id;
-use super::helpers::{decode, decode_or_default, parse_role, to_value, JsonResponse};
-use super::response::Respond;
+use super::support::caller::wire_id;
+use super::support::helpers::{decode, decode_or_default, parse_role, to_value, JsonResponse};
+use super::support::response::Respond;
 use crate::acl::Role;
 use crate::device::{
     AllowDevice, AllowTarget, DeviceManagementError, DeviceWithAccount, ManagedDeviceStore,

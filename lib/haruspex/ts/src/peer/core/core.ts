@@ -1,7 +1,7 @@
 import type { PeerKey } from "../../identity/index.js";
-import type { SocialSnapshot } from "../../social/contracts.js";
-import type { PresenceAudience } from "../../social/presence-policy.js";
-import { DEFAULT_PRESENCE_AUDIENCE } from "../../social/presence-policy.js";
+import type { SocialSnapshot } from "../../social/core/contracts.js";
+import type { PresenceAudience } from "../../social/profile/presence.js";
+import { DEFAULT_PRESENCE_AUDIENCE } from "../../social/profile/presence.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
 import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";

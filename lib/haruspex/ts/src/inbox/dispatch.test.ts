@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import { createMemoryInboxStore } from "./memory.js";
 import { dispatchAction, InboxRegistry } from "./model.js";
 

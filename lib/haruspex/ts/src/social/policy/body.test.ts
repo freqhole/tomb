@@ -8,12 +8,12 @@ import {
   socialPolicyBodyFromWire,
   socialPolicyBodySpec,
   socialPolicyBodyToWire,
-} from "../policy.js";
-import { authorize } from "../rules.js";
-import { ProfileRules } from "../profile.js";
+} from "./validate.js";
+import { authorize } from "../access/rules.js";
+import { ProfileRules } from "../profile/profile.js";
 import { createExtRegistry } from "../../record/ext_registry.js";
 import { ProfileRulesSchema, SocialPolicyBodySchema, SocialPolicyRecordSchema } from "../codegen/schema.js";
-import type { AppGrantBody, Scope, Verb } from "../scope.js";
+import type { AppGrantBody, Scope, Verb } from "../access/scope.js";
 
 const wire = JSON.parse(readFileSync(
   new URL("../../../../rust/fixtures/social/policy/body.json", import.meta.url),

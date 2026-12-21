@@ -10,15 +10,15 @@ import type {
   SocialError,
   SocialSnapshot,
   SocialStore,
-} from "../../social/contracts.js";
-import type { Introduction } from "../../social/decision.js";
-import { SocialService } from "../../social/service.js";
-import type { EffectExecutor } from "../../social/service-support.js";
-import type { PresenceAudience } from "../../social/presence-policy.js";
-import type { WireBody } from "../../social/wire-messages.js";
-import type { SenderProfile } from "../../social/wire-messages.js";
-import { FriendEdgeService } from "../../social/friend-service.js";
-import { RecordIdSchema } from "../../social/primitives.js";
+} from "../../social/core/contracts.js";
+import type { Introduction } from "../../social/core/decision.js";
+import { SocialService } from "../../social/service/service.js";
+import type { EffectExecutor } from "../../social/service/support.js";
+import type { PresenceAudience } from "../../social/profile/presence.js";
+import type { WireBody } from "../../social/request/wire.js";
+import type { SenderProfile } from "../../social/request/wire.js";
+import { FriendEdgeService } from "../../social/friend/service.js";
+import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { Transport } from "../../transport/ports.js";
 import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";

@@ -2,8 +2,8 @@ import { listInboxAuthorized, type InboxReadError } from "../inbox/access.js";
 import type { InboxStore, Result } from "../inbox/model.js";
 import type { ExtRegistry } from "../record/ext_registry.js";
 import type { RecordLimits } from "../record/extra.js";
-import type { UnixMillis } from "../social/primitives.js";
-import type { AppGrantBody, AuthorizationPolicy, Caller } from "../social/scope.js";
+import type { UnixMillis } from "../social/core/primitives.js";
+import type { AppGrantBody, AuthorizationPolicy, Caller } from "../social/access/scope.js";
 import { projectInboxItems, type InboxPanelInput } from "./view-model.js";
 
 /** authorization inputs and caller identity must come from the trusted host. */

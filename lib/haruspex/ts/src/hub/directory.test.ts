@@ -2,7 +2,7 @@ import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, expect, it } from "vitest";
 import { createIdbHubDirectoryStore } from "./directory.js";
 import { parseHubTarget } from "./client.js";
-import { openOrCreateDatabase } from "../storage/indexeddb.js";
+import { openOrCreateDatabase } from "../storage/idb.js";
 
 beforeEach(() => {
   globalThis.indexedDB = new IDBFactory();

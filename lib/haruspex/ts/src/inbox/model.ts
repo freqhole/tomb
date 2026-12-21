@@ -4,7 +4,7 @@ import { canonicalText } from "../identity/index.js";
 import type { Enveloped, Ext, Extra } from "../record/index.js";
 import { canonicalJson } from "../record/index.js";
 import type { FreqholeRole } from "../permissions/role-table.js";
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 
 export type InboxState = "new" | "seen" | "accepted" | "declined" | "dismissed";
 export type InboxAction = "accept" | "decline" | "dismiss" | "open";

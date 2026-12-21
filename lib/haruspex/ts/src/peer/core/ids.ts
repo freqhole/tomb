@@ -2,7 +2,7 @@
 // drawn from the id source: a resent request must hit the same claim to be deduplicated.
 
 import type { PeerKey } from "../../identity/index.js";
-import type { SocialScope, SocialSnapshot, SocialStore } from "../../social/contracts.js";
+import type { SocialScope, SocialSnapshot, SocialStore } from "../../social/core/contracts.js";
 import {
   claimIdForTarget,
   claimIdLookupKey,
@@ -10,11 +10,11 @@ import {
   recordIdLookupKey,
   requestIdLookupKey,
   type DecisionIds,
-} from "../../social/decision.js";
-import { appGrantRecordFromWire } from "../../social/grant.js";
-import { createMemorySocialStore } from "../../social/memory.js";
-import { defaultSocialPolicy } from "../../social/policy.js";
-import type { Caller } from "../../social/scope.js";
+} from "../../social/core/decision.js";
+import { appGrantRecordFromWire } from "../../social/access/grant.js";
+import { createMemorySocialStore } from "../../social/store/memory.js";
+import { defaultSocialPolicy } from "../../social/policy/validate.js";
+import type { Caller } from "../../social/access/scope.js";
 
 /** the app name the peer core acts as; the store must grant it read and write access to the friends dataset. */
 export const PEER_CORE_CALLER: Caller = { app: "haruspex.peer-core" };

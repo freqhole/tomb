@@ -1,4 +1,4 @@
-import { HubAccountPanel, type HubAccountPanelProps } from "../../hub-account-view.jsx";
+import { HubAccountPanel, type HubAccountPanelProps } from "../../hub/hub-account-view.jsx";
 import { joinClasses } from "../join-classes.js";
 import { HxAuthButton } from "./auth-form.jsx";
 

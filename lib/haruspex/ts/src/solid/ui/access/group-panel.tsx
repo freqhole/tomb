@@ -1,4 +1,4 @@
-import { GroupPanel, type GroupPanelProps } from "../../group-panel.jsx";
+import { GroupPanel, type GroupPanelProps } from "../../admin/group-panel.jsx";
 import { joinClasses } from "../join-classes.js";
 
 export interface HxGroupPanelProps extends GroupPanelProps {

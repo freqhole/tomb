@@ -9,8 +9,8 @@ import { loadInboxPanel } from "../../panel/store.js";
 import { createExtRegistry } from "../../record/ext_registry.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import { friendEdgeSchema } from "../../record/friend-edge.js";
-import type { AppGrantBody } from "../../social/scope.js";
-import type { RecordId, UnixMillis } from "../../social/primitives.js";
+import type { AppGrantBody } from "../../social/access/scope.js";
+import type { RecordId, UnixMillis } from "../../social/core/primitives.js";
 import { mountInboxPanelDemo } from "./demo.js";
 
 describe("panel mounting demo", () => {

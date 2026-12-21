@@ -1,5 +1,5 @@
 // wall-clock timers for production.
-import { UnixMillisSchema } from "../social/primitives.js";
+import { UnixMillisSchema } from "../social/core/primitives.js";
 import type { Clock } from "./ports.js";
 
 const maxTimeout = 2 ** 31 - 1;

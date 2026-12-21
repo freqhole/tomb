@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import { scopeFor } from "./ids.js";
-import { cast } from "../../testing/cast.js";
+import { cast } from "../../testing/peer/cast.js";
 import type { CastName } from "../../testing/peer/types.js";
 import { buildWorld, countingTransport } from "../../testing/peer/world.js";
 

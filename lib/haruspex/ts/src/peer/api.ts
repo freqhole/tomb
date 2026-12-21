@@ -7,7 +7,7 @@ import type { PeerKey } from "../identity/index.js";
 import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
 import type { FriendAction, FriendListViewModel } from "../panel/view-models/friend-list.js";
 import type { FriendRequestAction, FriendRequestListViewModel } from "../panel/view-models/friend-requests.js";
-import type { PresenceAudience } from "../social/presence-policy.js";
+import type { PresenceAudience } from "../social/profile/presence.js";
 import type { Cancel } from "./ports.js";
 
 export type { PresenceAudience };

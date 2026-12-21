@@ -1,4 +1,4 @@
-import { KnockRequestFields, type KnockRequestFieldsProps } from "../../knock-request-fields.jsx";
+import { KnockRequestFields, type KnockRequestFieldsProps } from "../../knock/knock-request-fields.jsx";
 import { joinClasses } from "../join-classes.js";
 
 export type HxKnockRequestFieldsProps = KnockRequestFieldsProps;

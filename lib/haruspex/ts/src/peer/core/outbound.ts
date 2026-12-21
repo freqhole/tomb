@@ -1,12 +1,12 @@
 // the commands a user gives this peer, and the answer to a request that was already resolved.
 
 import type { PeerKey } from "../../identity/index.js";
-import { liveEdge } from "../../social/edge.js";
-import { recordIdLookupKey } from "../../social/decision.js";
-import type { Decision, Result, SocialError, SocialScope } from "../../social/contracts.js";
-import { parsePresenceAudience, type PresenceAudience } from "../../social/presence-policy.js";
-import { RequestIdSchema, type UnixMillis } from "../../social/primitives.js";
-import { friendOutcomeBody } from "../../social/wire-messages.js";
+import { liveEdge } from "../../social/friend/edge.js";
+import { recordIdLookupKey } from "../../social/core/decision.js";
+import type { Decision, Result, SocialError, SocialScope } from "../../social/core/contracts.js";
+import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
+import { RequestIdSchema, type UnixMillis } from "../../social/core/primitives.js";
+import { friendOutcomeBody } from "../../social/request/wire.js";
 import type { CoreContext } from "./context.js";
 import { decisionIds, scopeFor } from "./ids.js";
 

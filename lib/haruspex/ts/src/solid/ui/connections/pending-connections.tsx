@@ -1,4 +1,4 @@
-import { PendingConnections, type PendingConnectionsProps } from "../../pending-connections.jsx";
+import { PendingConnections, type PendingConnectionsProps } from "../../peers/pending-connections.jsx";
 import { joinClasses } from "../join-classes.js";
 
 export type HxPendingConnectionsProps = PendingConnectionsProps;

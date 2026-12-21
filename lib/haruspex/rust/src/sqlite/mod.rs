@@ -17,6 +17,7 @@
 //! test. do not reintroduce `query!`/`query_as!` in adapters without solving the
 //! multi-consumer `DATABASE_URL` conflict first.
 
+use crate::api::ErrorDetail;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::SqlitePool;
 use std::path::Path;
@@ -96,6 +97,12 @@ pub async fn open_at(db_path: &Path) -> Result<SqlitePool, OpenError> {
     migrate(&pool).await?;
 
     Ok(pool)
+}
+
+impl From<sqlx::Error> for ErrorDetail {
+    fn from(err: sqlx::Error) -> Self {
+        Self::new("database_error", "Database Error", err.to_string())
+    }
 }
 
 #[cfg(test)]

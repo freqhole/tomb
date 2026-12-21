@@ -1,4 +1,4 @@
-import type { RecordId, UnixMillis } from "../social/primitives.js";
+import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import type { PeerKey } from "../identity/index.js";
 import { inboxItemToWire, type InboxRecordOptions } from "./record.js";
 import { compareInboxIds, transitionInboxState } from "./state.js";

@@ -3,9 +3,9 @@ import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-fr
 import type { FriendView } from "../panel/view-models/friend-list.js";
 import type { IncomingFriendRequestView, OutgoingFriendRequestView } from "../panel/view-models/friend-requests.js";
 import type { FriendEdgeRecord } from "../record/friend-edge.js";
-import type { SocialSnapshot } from "../social/contracts.js";
-import type { PresenceAudience } from "../social/presence-policy.js";
-import { outboundIntroduction } from "../social/wire-messages.js";
+import type { SocialSnapshot } from "../social/core/contracts.js";
+import type { PresenceAudience } from "../social/profile/presence.js";
+import { outboundIntroduction } from "../social/request/wire.js";
 import type { PeerSnapshot } from "./api.js";
 import type { CoreContextOptions } from "./core/context.js";
 

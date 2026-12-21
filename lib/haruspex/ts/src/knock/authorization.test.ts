@@ -6,7 +6,7 @@ import type { GroupGrantPreview } from "./types.js";
 import {
   MemoryGrantPreview,
   MemoryStrongAuthorizer,
-} from "../testing/knock-authorizer.js";
+} from "../testing/doubles/knock-authorizer.js";
 
 const caller = { nodeId: "admin-a", role: "admin" as const };
 

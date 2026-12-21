@@ -11,7 +11,6 @@
 //! account and the account rules (root protection, admin-only changes) in the
 //! same transaction as the change.
 
-pub(crate) mod admin;
 pub mod sqlite;
 pub mod store;
 

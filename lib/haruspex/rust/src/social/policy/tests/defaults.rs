@@ -73,7 +73,9 @@ fn default_disclosure() {
         ProfileField::Bio,
         ProfileField::Accent,
         ProfileField::Apps,
-        ProfileField::Ext(crate::social::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned()),
+        ProfileField::Ext(
+            crate::social::profile::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned(),
+        ),
     ];
     assert_eq!(disclosure[0].fields, all_fields);
     assert_eq!(disclosure[1].fields, all_fields);
@@ -166,7 +168,9 @@ fn default_bound_denies_unknown_namespace() {
             ProfileField::Bio,
             ProfileField::Accent,
             ProfileField::Apps,
-            ProfileField::Ext(crate::social::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned()),
+            ProfileField::Ext(
+                crate::social::profile::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned()
+            ),
         ]
     );
     assert!(bounds.relay_scope.friends);

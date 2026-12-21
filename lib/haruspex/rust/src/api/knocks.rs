@@ -4,9 +4,9 @@
 //! store, its default role, and what to do when a knock is created or
 //! accepted (notify admins, tell the requester).
 
-use super::caller::Caller;
-use super::helpers::{decode, decode_or_default, to_value, JsonResponse};
-use super::response::{ApiResponse, Respond};
+use super::support::caller::Caller;
+use super::support::helpers::{decode, decode_or_default, to_value, JsonResponse};
+use super::support::response::{ApiResponse, Respond};
 use crate::account::AccountManagementError;
 use crate::acl::Role;
 use crate::knock::{

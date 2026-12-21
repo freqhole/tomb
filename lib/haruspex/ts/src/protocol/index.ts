@@ -74,9 +74,9 @@ export {
   INBOX_ITEM_KIND,
   INBOX_NAMESPACE,
   RELAY_KINDS,
-} from "./relay.js";
-export type { RelayDispatch, RelayKindEntry } from "./relay.js";
-export { decodeRequesterKnockOutcomeV1, encodeRequesterKnockOutcomeV1 } from "./requester-knock.js";
+} from "./client/relay.js";
+export type { RelayDispatch, RelayKindEntry } from "./client/relay.js";
+export { decodeRequesterKnockOutcomeV1, encodeRequesterKnockOutcomeV1 } from "./client/requester-knock.js";
 
 export { MAX_V } from "./versions.js";
 export type { CoreMessageType } from "./versions.js";
@@ -109,9 +109,9 @@ export type {
   MiddenNodeLike,
   UnsupportedCount,
   UnsupportedEvent,
-} from "./client.js";
+} from "./client/client.js";
 export {
   createFriendzClient,
   DEFAULT_HEARTBEAT_INTERVAL_MS,
   DEFAULT_HEARTBEAT_TIMEOUT_MS,
-} from "./client.js";
+} from "./client/client.js";

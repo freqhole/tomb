@@ -2,8 +2,8 @@
 // rolled back. the peer handles several streams at once and the stores accept one writer;
 // the lock is per transaction, never held across network sends.
 
-import type { SocialStore, SocialTransaction } from "../../social/contracts.js";
-import { SocialStoreError } from "../../social/store-error.js";
+import type { SocialStore, SocialTransaction } from "../../social/core/contracts.js";
+import { SocialStoreError } from "../../social/core/store-error.js";
 
 async function storeCall<T>(call: () => Promise<T>): Promise<T> {
   try {

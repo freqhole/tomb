@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { cast, createSeqIds } from "../testing/cast.js";
+import { cast, createSeqIds } from "../testing/peer/cast.js";
 import { buildWorld } from "../testing/peer/world.js";
 import { createPeer } from "./peer.js";
 import { createPeerCoreStore } from "./core/ids.js";

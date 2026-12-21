@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parsePeerKey } from "../identity/index.js";
 import { friendEdgeSchema } from "../record/friend-edge.js";
-import type { ContactSnapshot } from "../social/contact.js";
+import type { ContactSnapshot } from "../social/profile/contact.js";
 import { projectFriends, projectProfile } from "./people.js";
 
 const parsed = parsePeerKey("ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");

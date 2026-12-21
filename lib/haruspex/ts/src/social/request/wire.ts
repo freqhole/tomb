@@ -1,0 +1,88 @@
+// builds the json bodies of the direct friend messages. the shapes mirror the protocol wire
+// types (rust is the source of the generated schemas); this module stays free of protocol
+// imports so the social engine does not depend on the codec, and tests decode every body
+// through the codec to keep the two in step.
+
+import type { PeerKey } from "../../identity/index.js";
+import type { Introduction } from "../core/decision.js";
+import type { JsonValue } from "../policy/validate.js";
+
+export type WireBody = { [key: string]: JsonValue };
+
+/** the profile fields a direct message may carry; a missing profile sends an empty name. */
+export interface SenderProfile {
+  readonly name: string;
+  readonly bio?: string | null;
+  readonly avatar?: string | null;
+  readonly accent?: number | null;
+}
+
+function profileFields(profile: SenderProfile | null): WireBody {
+  const fields: WireBody = { fromUsername: profile?.name ?? "" };
+  if (profile?.bio != null) fields.bio = profile.bio;
+  // the direct wire carries only inline avatars; a content-addressed avatar is not sent.
+  if (profile?.avatar != null && !profile.avatar.startsWith("blake3:")) {
+    fields.avatarDataUrl = profile.avatar;
+  }
+  if (profile?.accent != null) fields.accentColor = profile.accent;
+  return fields;
+}
+
+export interface FriendRequestBodyInput {
+  readonly from: PeerKey;
+  readonly introduction: Introduction;
+  readonly requestId: string;
+  readonly sentAt: number;
+  readonly expiresAt: number;
+}
+
+export const REQUEST_INTRODUCTION_KEY = "haruspex.request_introduction";
+
+export function outboundIntroduction(request: { readonly extra: Record<string, unknown> }): string | undefined {
+  const message = request.extra[REQUEST_INTRODUCTION_KEY];
+  return typeof message === "string" ? message : undefined;
+}
+
+export function friendRequestBody(input: FriendRequestBodyInput): WireBody {
+  const body: WireBody = {
+    type: "friend-request",
+    v: 1,
+    fromNodeId: input.from,
+    ...profileFields(input.introduction),
+    requestId: input.requestId,
+    sentAt: input.sentAt,
+    expiresAt: input.expiresAt,
+  };
+  if (input.introduction.message != null) body.message = input.introduction.message;
+  return body;
+}
+
+export interface FriendOutcomeBodyInput {
+  readonly from: PeerKey;
+  readonly outcome: "accepted" | "rejected";
+  readonly profile: SenderProfile | null;
+  readonly requestId: string;
+  readonly resolvedAt: number;
+  readonly requestDeadline: number | null;
+}
+
+/** an accept carries the responder's profile; a reject carries nothing but the identifiers. */
+export function friendOutcomeBody(input: FriendOutcomeBodyInput): WireBody {
+  const body: WireBody = input.outcome === "accepted"
+    ? { type: "friend-accept", v: 1, fromNodeId: input.from, ...profileFields(input.profile) }
+    : { type: "friend-reject", v: 1, fromNodeId: input.from };
+  body.requestId = input.requestId;
+  body.resolvedAt = input.resolvedAt;
+  if (input.requestDeadline !== null) body.requestDeadline = input.requestDeadline;
+  return body;
+}
+
+export interface HeartbeatBodyInput {
+  readonly from: PeerKey;
+  readonly username: string;
+}
+
+/** the presence ping. its node id is informational: a receiver trusts the transport's peer, never this field. */
+export function heartbeatBody(input: HeartbeatBodyInput): WireBody {
+  return { type: "heartbeat", v: 1, nodeId: input.from, username: input.username };
+}
