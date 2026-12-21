@@ -5,9 +5,11 @@ import { DEFAULT_PRESENCE_AUDIENCE } from "../../social/profile/presence.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
 import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
-import { createPresence } from "./presence.js";
+import { createPresence } from "./presence/presence.js";
 import { createRelay } from "./relay/relay.js";
 import { createTimers } from "./timers.js";
+import { createTrace } from "./trace.js";
+import type { TraceFeed } from "../trace.js";
 
 export interface PeerCore {
   readonly key: PeerKey;
@@ -21,9 +23,11 @@ export interface PeerCore {
   close(): Promise<void>;
   idle(): Promise<void>;
   emergent(): readonly EmergentItem[];
+  trace: TraceFeed;
 }
 
 export function createPeerCore(options: CoreContextOptions): PeerCore {
+  const trace = createTrace(options.clock);
   const findings: EmergentItem[] = [];
   const settings: CoreContextOptions = {
     ...options,
@@ -38,7 +42,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
   let commandTail = Promise.resolve();
 
   function open(): Promise<void> {
-    const current = new CoreContext(settings);
+    const current = new CoreContext(settings, trace);
     ctx = current;
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
@@ -66,6 +70,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
 
   return {
     key: options.identity.key,
+    trace: trace.subscribe,
     run(command) {
       const work = commandTail.then(async () => {
         const current = await quiet();

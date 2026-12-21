@@ -3,6 +3,7 @@ import { useT } from "../ui/i18n/context.jsx";
 export interface KnockRequestFieldsProps {
   idPrefix: string;
   initialUsername?: string;
+  scope?: "group";
   /** omit to let the textarea manage its own value. */
   message?: string;
   onMessageChange?(message: string): void;
@@ -15,7 +16,7 @@ export function KnockRequestFields(props: KnockRequestFieldsProps) {
   const t = useT();
   return (
     <div class={props.classes?.container}>
-      <p class={props.classes?.description}>{t("knock-request-description")}</p>
+      <p class={props.classes?.description}>{t(props.scope === "group" ? "directory-knock-description" : "knock-request-description")}</p>
       <div>
         <label for={`${props.idPrefix}-username`} class={props.classes?.label}>
           {t("knock-request-name")}

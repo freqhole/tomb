@@ -1,10 +1,10 @@
 // one small stored setting of the peer core: who may see it online. it lives in an opaque social
 // record, so it survives a restart and needs no schema of its own.
 
-import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
-import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
-import { RecordIdSchema } from "../../social/core/primitives.js";
-import type { CoreContext } from "./context.js";
+import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
+import { parsePresenceAudience, type PresenceAudience } from "../../../social/profile/presence.js";
+import { RecordIdSchema } from "../../../social/core/primitives.js";
+import type { CoreContext } from "../context.js";
 
 const SETTING_KIND = "peer_core_setting";
 const AUDIENCE_ID = RecordIdSchema.parse("presence_audience");

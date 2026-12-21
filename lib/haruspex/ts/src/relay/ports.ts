@@ -48,6 +48,7 @@ export interface RelayStore {
   remove(ids: readonly string[]): Promise<void>;
   /** deletes items whose expiresAt has passed; returns how many. */
   expire(now: UnixMillis): Promise<number>;
+  expireIds?(now: UnixMillis): Promise<readonly string[]>;
 }
 
 /** local policy, owned by the user or the app; none of these are protocol constants. */

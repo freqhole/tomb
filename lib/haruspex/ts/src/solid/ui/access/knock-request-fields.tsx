@@ -8,6 +8,7 @@ export function HxKnockRequestFields(props: HxKnockRequestFieldsProps) {
     <KnockRequestFields
       idPrefix={props.idPrefix}
       initialUsername={props.initialUsername}
+      scope={props.scope}
       message={props.message}
       onMessageChange={props.onMessageChange}
       maxMessageLength={props.maxMessageLength}

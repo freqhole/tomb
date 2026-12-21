@@ -44,6 +44,7 @@ export function createPeer(options: PeerOptions): Peer {
 
   return {
     key: core.key,
+    trace: core.trace,
     async snapshot() {
       return projectSnapshot(await core.read(), {
         identity: options.identity,

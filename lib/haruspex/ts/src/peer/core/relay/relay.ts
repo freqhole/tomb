@@ -68,7 +68,11 @@ export function createRelay(ctx: CoreContext): Relay {
     if (pushing.has(key)) return;
     pushing.add(key);
     try {
-      await store.expire(ctx.clock.now());
+      if (ctx.trace.active && store.expireIds !== undefined) {
+        for (const item of await store.expireIds(ctx.clock.now())) ctx.trace.emit({ kind: "expired", item });
+      } else {
+        await store.expire(ctx.clock.now());
+      }
       let items = await store.forTarget(peer, MAX_RELAY_BATCH);
       if (items.length === 0) return;
       const session = await openSession(ctx, peer);
@@ -80,11 +84,15 @@ export function createRelay(ctx: CoreContext): Relay {
             v: 1,
             items: items.map(({ id, kind, payload }) => ({ id, kind, payload: base64url(payload) })),
           });
+          if (ctx.trace.active) {
+            ctx.trace.emit({ kind: "delivered", items: items.map(({ id }) => id), peer, direction: "out" });
+          }
           const reply = await session.reply();
           const taken = reply?.type === "haruspex:relay-taken"
             ? items.filter((item) => reply.ids.includes(item.id)).map((item) => item.id)
             : [];
           await store.remove(taken);
+          if (ctx.trace.active && taken.length > 0) ctx.trace.emit({ kind: "taken", items: [...taken], peer });
           if (taken.length < items.length) return;
           items = await store.forTarget(peer, MAX_RELAY_BATCH);
         }
@@ -148,6 +156,7 @@ export function createRelay(ctx: CoreContext): Relay {
         await session.send({ type: "haruspex:relay-put", v: 1, kind, target, payload: base64url(payload) });
         const ack = await session.reply();
         if (ack?.type !== "haruspex:relay-ack") continue;
+        if (ctx.trace.active) ctx.trace.emit({ kind: "handed_to_relay", item: ack.id, relay, result: ack.result });
         if (ack.result === "refused") ctx.emergent("relay_refused", `a relay refused to hold an item: ${ack.reason ?? "no reason"}`);
         else accepted++;
       } finally {

@@ -28,6 +28,7 @@ import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
 import { bindingFor } from "./proof.js";
+import type { createTrace } from "./trace.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
@@ -126,7 +127,7 @@ export class CoreContext {
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
 
-  constructor(readonly options: CoreContextOptions) {
+  constructor(readonly options: CoreContextOptions, readonly trace: ReturnType<typeof createTrace>) {
     this.key = options.identity.key;
     this.store = serializeStore(options.store, options.onChange);
     const { displayName, bio } = options.identity.card;
@@ -151,9 +152,9 @@ export class CoreContext {
   get clock(): Clock { return this.options.clock; }
   get ids(): IdSource { return this.options.ids; }
 
-  emergent(code: string, detail: string): void {
-    const item = { code, detail };
-    this.options.onEmergent?.(item);
+  emergent(code: string, detail: string, peer?: PeerKey, item: string | null = null): void {
+    this.options.onEmergent?.({ code, detail });
+    if (peer !== undefined && this.trace.active) this.trace.emit({ kind: "dropped", code, peer, item });
   }
 
   describe(error: SocialError): string {
@@ -247,11 +248,17 @@ export class CoreContext {
     if (dialed.ok) {
       try {
         await dialed.stream.send(encodeMessage(message));
+        if (this.trace.active && binding !== undefined && signature !== undefined) {
+          const what = binding.kind === "incoming_friend_request" ? "friend-request"
+            : binding.event.outcome === "accepted" ? "friend-accept" : "friend-reject";
+          this.trace.emit({ kind: "sent", item: binding.event.request_id, what, to });
+        }
         return "direct";
       } finally {
         dialed.stream.close();
       }
     }
+    if (this.trace.active) this.trace.emit({ kind: "dial_failed", to, reason: dialed.error.kind });
     if (binding === undefined || signature === undefined) return "failed";
     return await this.relay.handOff(binding, signature) ? "relayed" : "failed";
   }

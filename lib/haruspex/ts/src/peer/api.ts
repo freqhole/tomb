@@ -9,6 +9,7 @@ import type { FriendAction, FriendListViewModel } from "../panel/view-models/fri
 import type { FriendRequestAction, FriendRequestListViewModel } from "../panel/view-models/friend-requests.js";
 import type { PresenceAudience } from "../social/profile/presence.js";
 import type { Cancel } from "./ports.js";
+import type { TraceFeed } from "./trace.js";
 
 export type { PresenceAudience };
 
@@ -55,7 +56,11 @@ export type PeerCapability =
   | "deviceSync"
   | "devicePresence"
   | "identityMove"
-  | "sealedBackup";
+  | "sealedBackup"
+  | "groupMembershipCredentials"
+  | "groupDirectory"
+  | "instanceTrust"
+  | "connectedInstances";
 
 export type PeerResult =
   | { readonly ok: true }
@@ -87,6 +92,8 @@ export interface Peer {
   snapshot(): Promise<PeerSnapshot>;
   /** runs `listener` after any state change, local or from the network, coalesced; returns a canceller. */
   subscribe(listener: () => void): Cancel;
+  /** typed network events as they happen; for logs, tests and the network view. */
+  trace: TraceFeed;
 
   addFriend(to: PeerKey, introduction?: string): Promise<PeerResult>;
   respondToRequest(requestId: string, action: FriendRequestAction): Promise<PeerResult>;

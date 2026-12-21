@@ -27,7 +27,9 @@ type FriendEvent = Parameters<SocialService["handleFriendRelay"]>[0];
  * hands a friend event to the engine, direct or relayed: `sender` is the peer whose stream carried
  * it and `event.event.from` its author. a missing or failed origin proof is its own finding.
  */
-async function handleFriend(ctx: CoreContext, sender: PeerKey, event: FriendEvent, proof: unknown): Promise<void> {
+async function handleFriend(
+  ctx: CoreContext, sender: PeerKey, event: FriendEvent, proof: unknown, item: string = event.event.requestId,
+): Promise<void> {
   const { from, requestId } = event.event;
   if (event.type === "incoming_friend_request" && await answerResolvedDuplicate(ctx, from, requestId)) return;
   const result = await ctx.service.handleFriendRelay(
@@ -40,12 +42,13 @@ async function handleFriend(ctx: CoreContext, sender: PeerKey, event: FriendEven
   );
   if (!result.ok) {
     const { error } = result;
-    if (error.code === "origin_proof") ctx.emergent(error.reason, ctx.describe(error));
-    else ctx.emergent(event.type === "incoming_friend_request" ? "incoming_request_failed" : "outcome_failed", ctx.describe(error));
+    const code = error.code === "origin_proof" ? error.reason
+      : event.type === "incoming_friend_request" ? "incoming_request_failed" : "outcome_failed";
+    ctx.emergent(code, ctx.describe(error), sender, item);
     return;
   }
   if (result.value.decision.delta.claim?.decision === "drop_expired") {
-    ctx.emergent("friend_statement_expired", `a ${event.type} past its signed deadline was dropped`);
+    ctx.emergent("friend_statement_expired", `a ${event.type} past its signed deadline was dropped`, sender, item);
   }
   if (event.type === "incoming_friend_request") {
     // a dropped request leaves no row, so the peer is not added to what this peer reads.
@@ -58,7 +61,7 @@ async function handleFriend(ctx: CoreContext, sender: PeerKey, event: FriendEven
 
 async function onRequest(ctx: CoreContext, from: PeerKey, message: FriendRequestMessage): Promise<void> {
   if (message.requestId === undefined) {
-    ctx.emergent("friend_request_without_id", "a friend-request without a requestId was dropped");
+    ctx.emergent("friend_request_without_id", "a friend-request without a requestId was dropped", from);
     return;
   }
   const event = requestEvent(from, message.requestId, message);
@@ -71,7 +74,7 @@ async function onOutcome(
   message: FriendAcceptMessage | FriendRejectMessage,
 ): Promise<void> {
   if (message.requestId === undefined) {
-    ctx.emergent("outcome_without_id", `a ${message.type} without a requestId was dropped`);
+    ctx.emergent("outcome_without_id", `a ${message.type} without a requestId was dropped`, from);
     return;
   }
   const event = outcomeEvent(from, message.requestId, message, ctx.clock.now());
@@ -88,20 +91,23 @@ async function onProfileResponse(ctx: CoreContext, from: PeerKey, message: Profi
     scopeFor(ctx.key, [from]),
     ctx.clock.now(),
   );
-  if (!stored.ok) ctx.emergent("profile_response_failed", ctx.describe(stored.error));
+  if (!stored.ok) ctx.emergent("profile_response_failed", ctx.describe(stored.error), from);
 }
 
 /** verifies and applies each item a relay pushed; returns the ids this peer is done with. */
 async function receive(ctx: CoreContext, from: PeerKey, message: RelayItems): Promise<string[]> {
+  if (ctx.trace.active) {
+    ctx.trace.emit({ kind: "delivered", items: message.items.map(({ id }) => id), peer: from, direction: "in" });
+  }
   const taken: string[] = [];
   for (const { id, kind, payload } of message.items) {
     const bytes = fromBase64url(payload);
     if (kind !== FRIEND_REQUEST_KIND && kind !== FRIEND_OUTCOME_KIND) {
-      ctx.emergent("relay_item_unknown", `a held item of kind ${kind} was dropped`);
+      ctx.emergent("relay_item_unknown", `a held item of kind ${kind} was dropped`, from, id);
     } else {
       const item = bytes && readFriendPayload(kind, bytes, from, ctx.key);
-      if (item === undefined) ctx.emergent("friend_proof_invalid", "a held friend statement that does not parse was dropped");
-      else await handleFriend(ctx, from, item.event, item.signature);
+      if (item === undefined) ctx.emergent("friend_proof_invalid", "a held friend statement that does not parse was dropped", from, id);
+      else await handleFriend(ctx, from, item.event, item.signature, id);
     }
     taken.push(id);
   }
@@ -123,25 +129,27 @@ export async function handleStream(ctx: CoreContext, from: PeerKey, stream: Stre
   let agreed = false;
   try {
     for await (const frame of stream.frames()) {
+      let item: string | undefined;
       try {
         const message = decodeWire(frame);
         if (message === undefined) {
-          ctx.emergent("unsupported_message", "a frame that is not a supported core message was ignored");
+          ctx.emergent("unsupported_message", "a frame that is not a supported core message was ignored", from);
         } else if (message.type === "hello") {
           // always answered, so a dialer that offers features never waits on a peer without them.
           agreed = agrees(ctx, message.capabilities.features);
           await stream.send(encodeWire(hello(ctx, "hello-ok")));
         } else if (!isRelayMessage(message)) {
+          if (ctx.trace.active && "requestId" in message) item = message.requestId;
           await onCore(ctx, from, message);
         } else if (!agreed) {
-          ctx.emergent("relay_not_agreed", `a ${message.type} on a stream that did not agree on relay-items was dropped`);
+          ctx.emergent("relay_not_agreed", `a ${message.type} on a stream that did not agree on relay-items was dropped`, from);
         } else if (message.type === "haruspex:relay-put") {
           await stream.send(encodeWire(await hold(ctx, from, message)));
         } else if (message.type === "haruspex:relay-items") {
           await stream.send(encodeWire({ type: "haruspex:relay-taken", v: 1, ids: await receive(ctx, from, message) }));
         }
       } catch (error) {
-        ctx.emergent("inbound_error", error instanceof Error ? error.message : String(error));
+        ctx.emergent("inbound_error", error instanceof Error ? error.message : String(error), from, item);
       }
     }
   } finally {

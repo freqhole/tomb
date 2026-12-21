@@ -18,8 +18,8 @@ export function AccessApproval(props: {
     }
   };
   return (
-    <article class="hx-flow" aria-label={t("groups-access-approval")}>
-      <h3>{t("groups-request-for", { resource: props.request.resource })}</h3>
+    <article class="hx-flow" aria-label={t(props.request.scope === "group" ? "groups-join-approval" : "groups-access-approval")}>
+      <h3>{t(props.request.scope === "group" ? "groups-join-request-for" : "groups-request-for", { resource: props.request.resource })}</h3>
       <PersonRow person={props.request.person} />
       <p>{props.request.message}</p>
       <Show when={props.request.decision === "pending"} fallback={<p role="status">{outcome()}</p>}>

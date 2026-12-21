@@ -8,8 +8,13 @@ export { DeviceList } from "./devices/device-list.jsx";
 export { DeviceApproval, DeviceLink } from "./devices/device-link.jsx";
 export { DeviceSyncNotice, DeviceSyncStatus } from "./devices/device-sync.jsx";
 export { IdentityMove } from "./devices/identity-move.jsx";
+export { GroupDirectory } from "./directory/group-directory.jsx";
 export { AccessApproval } from "./groups/access-approval.jsx";
+export { CreateGroup } from "./groups/create-group.jsx";
 export { GroupDetail, GroupList } from "./groups/group-access.jsx";
+export { MembershipCredential } from "./groups/membership-credential.jsx";
+export { ConnectedInstances } from "./instances/connected-instances.jsx";
+export { InstanceTrust } from "./instances/instance-trust.jsx";
 export { AudiencePolicy } from "./policy/audience-policy.jsx";
 export { VersionNotice } from "./policy/version-notice.jsx";
 export {
@@ -174,7 +179,9 @@ export type { ConnectedAppView, ConsentRequestView } from "../../panel/view-mode
 export type {
   BackupRecoveryView, DeviceApprovalView, DeviceLinkView, DeviceListView, DeviceSyncView, IdentityMoveView, SyncNoticeView,
 } from "../../panel/view-models/devices.js";
-export type { AccessApprovalView, GroupDetailView, GroupView } from "../../panel/view-models/groups.js";
+export type { GroupDirectoryView } from "../../panel/view-models/group-directory.js";
+export type { AccessApprovalView, GroupDetailView, GroupView, MembershipCredentialView } from "../../panel/view-models/groups.js";
+export type { ConnectedInstancesView, InstanceTrustReference, InstanceTrustView, TrustedGroupGrant } from "../../panel/view-models/instances.js";
 export type { VersionNoticeViewModel } from "../../panel/view-models/version-notice.js";
 export type {
   FriendRequestAction,

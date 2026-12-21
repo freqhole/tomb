@@ -1,7 +1,8 @@
-import { For, Show, type JSX } from "solid-js";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import type { GroupDetailView, GroupView } from "../../../panel/view-models/groups.js";
 import { useT } from "../i18n/context.jsx";
 import { PersonRow } from "../people/person-row.jsx";
+import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 
 export function GroupList(props: { groups: readonly GroupView[]; onOpen: (id: string) => void }) {
@@ -27,8 +28,10 @@ export function GroupDetail(props: {
   group: GroupDetailView;
   joinRequests?: JSX.Element;
   onAction: (action: "back" | "preview-invite" | "invite" | "cancel-invite" | "leave" | "confirm-leave" | "cancel-leave") => void;
+  onMemberAction?: (id: string, action: { role: GroupView["role"] } | "remove") => void;
 }) {
   const t = useT();
+  const [removing, setRemoving] = createSignal<{ groupId: string; memberId: string }>();
   return (
     <section class="hx-flow" aria-label={t("groups-detail")}>
       <div class="hx-flow__actions">
@@ -39,7 +42,24 @@ export function GroupDetail(props: {
       <h3>{t("groups-members")}</h3>
       <ul class="hx-group-panel__list">
         <For each={props.group.members}>{member => (
-          <li class="hx-group-panel__row"><PersonRow person={member.person} /><span class="hx-group-panel__status">{t(`groups-role-${member.role}`)}</span></li>
+          <li class="hx-group-panel__row">
+            <PersonRow person={member.person} />
+            <span class="hx-group-panel__status">{t(`groups-role-${member.role}`)}</span>
+            <Show when={props.group.role === "admin" && member.canManage && props.onMemberAction}>{act => (
+              <Show when={removing()?.groupId === props.group.id && removing()?.memberId === member.person.id} fallback={
+                <div class="hx-flow__actions">
+                  <button type="button" class="hx-button hx-button--secondary" onClick={() => act()(member.person.id, { role: member.role === "admin" ? "member" : "admin" })}>
+                    {t(member.role === "admin" ? "groups-make-member" : "groups-make-admin", { name: member.person.name })}
+                  </button>
+                  <button type="button" class="hx-button hx-button--danger" aria-label={t("groups-remove-member", { name: member.person.name })}
+                    onClick={() => setRemoving({ groupId: props.group.id, memberId: member.person.id })}>{t("devices-remove")}</button>
+                </div>
+              }>
+                <ConfirmRemoval name={member.person.name} detail={t("groups-remove-member-detail")} onCancel={() => setRemoving(undefined)}
+                  onConfirm={() => { setRemoving(undefined); act()(member.person.id, "remove"); }} />
+              </Show>
+            )}</Show>
+          </li>
         )}</For>
       </ul>
       <Show when={props.group.invite} fallback={

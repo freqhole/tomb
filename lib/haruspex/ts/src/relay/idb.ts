@@ -1,5 +1,6 @@
 import { checkRelayPut, heldExpiry } from "./policy.js";
 import type { PeerKey } from "../identity/index.js";
+import type { UnixMillis } from "../social/core/primitives.js";
 import type { RelayItem, RelayStore } from "./ports.js";
 
 // version 1: the relay_items store keyed by id, with indexes for target order, handing peer and
@@ -55,6 +56,13 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
     return result;
   }
 
+  const sweep = <T>(now: UnixMillis, result: (keys: string[]) => T) => write(async (items) => {
+    // the primary key is RelayItem.id, even when read through the expiry index.
+    const keys = await request(items.index("expiresAt").getAllKeys(IDBKeyRange.upperBound(now))) as string[];
+    for (const key of keys) items.delete(key);
+    return result(keys);
+  });
+
   return {
     put: (item, policy) => write(async (items) => {
       const [existing, total, fromPeer, forTarget] = await Promise.all([
@@ -80,10 +88,7 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
     remove: (ids) => write(async (items) => {
       for (const id of ids) items.delete(id);
     }),
-    expire: (now) => write(async (items) => {
-      const keys = await request(items.index("expiresAt").getAllKeys(IDBKeyRange.upperBound(now)));
-      for (const key of keys) items.delete(key);
-      return keys.length;
-    }),
+    expire: (now) => sweep(now, (keys) => keys.length),
+    expireIds: (now) => sweep(now, (keys) => keys),
   };
 }

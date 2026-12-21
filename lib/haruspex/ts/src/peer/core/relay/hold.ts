@@ -50,6 +50,9 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
     handedBy: from,
     receivedAt: now,
   }, policy);
+  if (ctx.trace.active && result.kind === "stored") {
+    ctx.trace.emit({ kind: "held", item: id, target: target.peer_key, from });
+  }
   return result.kind === "refused"
     ? refuse(result.reason)
     : { type: "haruspex:relay-ack", v: 1, id, result: result.kind };

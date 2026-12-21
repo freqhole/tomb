@@ -111,6 +111,20 @@ describe.each(adapters)("%s relay store", (_, create) => {
     expect(results.filter(({ kind }) => kind === "stored")).toHaveLength(3);
     expect(await store.forTarget(fixture.peers.alice!, 10)).toHaveLength(3);
   });
+
+  it("returns exactly the ids swept at the deadline, across targets", async () => {
+    const store = create();
+    const due = relayItem({ payload: "due", target: "alice", handedBy: "p1", expiresAt: 2000, receivedAt: 1000 });
+    const past = relayItem({ payload: "past", target: "bob", handedBy: "p1", expiresAt: 1999, receivedAt: 1000 });
+    const live = relayItem({ payload: "live", target: "alice", handedBy: "p1", expiresAt: 2001, receivedAt: 1000 });
+    for (const item of [due, past, live]) expect(await store.put(item, DEFAULT_RELAY_POLICY)).toEqual({ kind: "stored" });
+    expect(new Set(await store.expireIds!(due.expiresAt))).toEqual(new Set([due.id, past.id]));
+    expect(await store.forTarget(due.target, 10)).toEqual([live]);
+    expect(await store.forTarget(past.target, 10)).toEqual([]);
+    expect(await store.expireIds!(due.expiresAt)).toEqual([]);
+    expect(await store.expire(live.expiresAt)).toBe(1);
+    expect(await store.expireIds!(live.expiresAt)).toEqual([]);
+  });
 });
 
 describe("idb relay store", () => {

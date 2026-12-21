@@ -1,3 +1,4 @@
+import type { UnixMillis } from "../social/core/primitives.js";
 import { checkRelayPut, heldExpiry } from "./policy.js";
 import type { RelayItem, RelayStore } from "./ports.js";
 
@@ -5,6 +6,16 @@ import type { RelayItem, RelayStore } from "./ports.js";
 export function createMemoryRelayStore(): RelayStore {
   const items = new Map<string, RelayItem>();
   const count = (match: (held: RelayItem) => boolean) => [...items.values()].filter(match).length;
+  function sweep(now: UnixMillis): string[] {
+    const expired: string[] = [];
+    for (const { id, expiresAt } of items.values()) {
+      if (expiresAt <= now) {
+        items.delete(id);
+        expired.push(id);
+      }
+    }
+    return expired;
+  }
 
   return {
     async put(item, policy) {
@@ -25,10 +36,7 @@ export function createMemoryRelayStore(): RelayStore {
     async remove(ids) {
       for (const id of ids) items.delete(id);
     },
-    async expire(now) {
-      const expired = [...items.values()].filter((held) => held.expiresAt <= now);
-      for (const held of expired) items.delete(held.id);
-      return expired.length;
-    },
+    expire: async (now) => sweep(now).length,
+    expireIds: async (now) => sweep(now),
   };
 }

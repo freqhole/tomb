@@ -1,0 +1,68 @@
+import { AccessApproval, CreateGroup, GroupDetail, GroupList, type AccessApprovalView, type GroupDetailView } from "@freqhole/haruspex/solid/ui";
+import { createSignal, Show } from "solid-js";
+import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { fn } from "storybook/test";
+import { people } from "../../_data/cast";
+import { club } from "./fixtures";
+
+const meta = {
+  title: "Components/Federation/Group admin",
+  parameters: { haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupAccess", "peer.accessRequests"], milestone: "FED1" } },
+  args: { screen: "manage", onCreate: fn(), onOpen: fn(), onAction: fn(), onMemberAction: fn(), onRoleChange: fn(), onDecision: fn() },
+  render: args => {
+    const [group, setGroup] = createSignal<GroupDetailView | undefined>(args.screen === "create" || args.screen === "failed" ? undefined : club);
+    const [open, setOpen] = createSignal(Boolean(group()));
+    const [request, setRequest] = createSignal<AccessApprovalView>({
+      person: people.nancy, scope: "group", resource: club.name, message: "sluggo told me about the record club.",
+      roles: ["member", "admin"], role: "member", decision: args.screen === "expired" ? "expired" : "pending",
+    });
+    return (
+      <Show when={open() && group()} fallback={
+        <>
+          <Show when={!group()}>
+            <CreateGroup status={args.screen === "failed" ? "failed" : undefined} onCreate={draft => {
+              args.onCreate(draft);
+              setGroup({ ...draft, id: "new-group", role: "admin", members: [{ person: people.rollo, role: "admin" }] });
+            }} />
+          </Show>
+          <GroupList groups={group() ? [group()!] : []} onOpen={id => { args.onOpen(id); setOpen(true); }} />
+        </>
+      }>{current => (
+        <GroupDetail group={current()} onAction={action => {
+          args.onAction(action);
+          if (action === "back") setOpen(false);
+          if (action === "preview-invite") setGroup({ ...current(), invite: { person: people.fritzi, role: "member", grants: ["read club notes"] } });
+          if (action === "invite" || action === "cancel-invite") setGroup({ ...current(), invite: undefined });
+          if (action === "leave" || action === "cancel-leave") setGroup({ ...current(), leavePending: action === "leave" });
+          if (action === "confirm-leave") { setGroup(undefined); setOpen(false); }
+        }} onMemberAction={(id, action) => {
+          args.onMemberAction?.(id, action);
+          setGroup({ ...current(), members: current().members.flatMap(member =>
+            member.person.id !== id ? [member] : action === "remove" ? [] : [{ ...member, role: action.role }]) });
+        }} joinRequests={
+          <Show when={current().id === club.id}>
+            <AccessApproval request={request()} onRoleChange={role => {
+              args.onRoleChange(role); setRequest(value => ({ ...value, role }));
+            }} onDecision={(decision, role) => {
+              args.onDecision(decision, role);
+              setRequest(value => ({ ...value, decision }));
+              if (decision === "approved" && role !== "viewer") {
+                setGroup({ ...current(), members: [...current().members, { person: people.nancy, role, canManage: true }] });
+              }
+            }} />
+          </Show>
+        } />
+      )}</Show>
+    );
+  },
+} satisfies Meta<{
+  screen: "manage" | "create" | "failed" | "expired";
+} & Pick<Parameters<typeof CreateGroup>[0], "onCreate"> & Pick<Parameters<typeof GroupList>[0], "onOpen"> &
+  Pick<Parameters<typeof GroupDetail>[0], "onAction" | "onMemberAction"> & Omit<Parameters<typeof AccessApproval>[0], "request">>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+export const ManageMembersAndJoinRequests: Story = {};
+export const CreateAndOpen: Story = { args: { screen: "create" } };
+export const CreateFailed: Story = { args: { screen: "failed" } };
+export const ExpiredJoinRequest: Story = { args: { screen: "expired" } };

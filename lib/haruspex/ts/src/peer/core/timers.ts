@@ -20,7 +20,7 @@ interface Retry {
   readonly to: PeerKey;
   readonly body: WireBody;
   readonly deadline: number;
-  delay: number;
+  attempt: number;
   cancel: Cancel;
 }
 
@@ -33,8 +33,9 @@ export function createTimers(ctx: CoreContext): Timers {
   function arm(id: string, retry: Retry): void {
     // up to a tenth earlier, fixed per request and attempt, so peers that went offline together
     // do not all retry on the same tick.
-    const jitter = sha256(new TextEncoder().encode(`${id}:${retry.delay}`))[0] / 2560;
-    const delay = Math.round(retry.delay * (1 - jitter));
+    const backoff = Math.min(FIRST_RETRY_MS * 2 ** retry.attempt, MAX_RETRY_MS);
+    const jitter = sha256(new TextEncoder().encode(`${id}:${backoff}`))[0] / 2560;
+    const delay = Math.round(backoff * (1 - jitter));
     retry.cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + delay), () => fire(id));
   }
 
@@ -47,7 +48,8 @@ export function createTimers(ctx: CoreContext): Timers {
     }
     // the next attempt is armed from the clock once the send settles, so a jump or a long sleep
     // costs one round, never every missed tick; a relay holding the request ends the retrying.
-    retry.delay = Math.min(retry.delay * 2, MAX_RETRY_MS);
+    retry.attempt++;
+    if (ctx.trace.active) ctx.trace.emit({ kind: "retried", item: id, to: retry.to, attempt: retry.attempt });
     ctx.track(ctx.send(retry.to, retry.body).then((delivery) => {
       if (delivery !== "relayed" && !closed && retries.get(id) === retry) arm(id, retry);
     }));
@@ -64,6 +66,13 @@ export function createTimers(ctx: CoreContext): Timers {
       ctx.clock.now(),
     );
     if (!result.ok) ctx.emergent("prune_failed", ctx.describe(result.error));
+    else if (ctx.trace.active) {
+      for (const op of result.value.delta.operations) {
+        if (op.op === "tombstone" && op.record_kind === "outbound_request") {
+          ctx.trace.emit({ kind: "expired", item: op.id });
+        }
+      }
+    }
     await reconcile(true);
   }
 
@@ -98,7 +107,7 @@ export function createTimers(ctx: CoreContext): Timers {
           expiresAt: request.expires_at,
         }),
         deadline: request.expires_at,
-        delay: FIRST_RETRY_MS,
+        attempt: 0,
         cancel: () => undefined,
       };
       retries.set(request.id, retry);

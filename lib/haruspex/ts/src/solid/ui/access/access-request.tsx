@@ -5,14 +5,16 @@ import { useT } from "../i18n/context.jsx";
 export function AccessRequest(props: {
   resource: string;
   name: string;
+  scope?: "group";
   status: "draft" | "pending" | "approved" | "denied" | "expired" | "failed"; // needs: peer.accessRequests
   onSubmit: (name: string, message: string) => void;
 }) {
   const id = createUniqueId();
   const t = useT();
+  const label = () => t(props.scope === "group" ? "directory-ask-to-join" : "access-knock-label");
   return (
-    <section class="hx-flow" aria-label={t("access-knock-label")}>
-      <h2>{t("access-knock-title", { resource: props.resource })}</h2>
+    <section class="hx-flow" aria-label={label()}>
+      <h2>{t(props.scope === "group" ? "directory-join-title" : "access-knock-title", { resource: props.resource })}</h2>
       <Switch>
         <Match when={props.status === "draft"}>
           <form onSubmit={event => {
@@ -20,8 +22,8 @@ export function AccessRequest(props: {
             const data = new FormData(event.currentTarget);
             props.onSubmit(String(data.get("username") ?? ""), String(data.get("message") ?? ""));
           }}>
-            <HxKnockRequestFields idPrefix={id} initialUsername={props.name} />
-            <button type="submit" class="hx-button hx-button--primary">{t("access-knock-label")}</button>
+            <HxKnockRequestFields idPrefix={id} initialUsername={props.name} scope={props.scope} />
+            <button type="submit" class="hx-button hx-button--primary">{label()}</button>
           </form>
         </Match>
         <Match when={props.status !== "draft" && props.status}>{status => (

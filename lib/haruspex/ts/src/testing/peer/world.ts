@@ -4,6 +4,7 @@
 import type { PeerKey } from "../../identity/index.js";
 import { createPeer, type Peer } from "../../peer/peer.js";
 import { peerCoreSnapshot } from "../../peer/core/ids.js";
+import type { TraceEvent } from "../../peer/trace.js";
 import { createMemoryRelayStore } from "../../relay/memory.js";
 import { DEFAULT_RELAY_POLICY, type RelayStore } from "../../relay/ports.js";
 import { createMemorySocialStore } from "../../social/store/memory.js";
@@ -75,8 +76,13 @@ export function buildWorld(
     })];
   })) as Record<CastName, Peer>;
   const adapters = Object.fromEntries(names.map((name) => [name, createScenarioPeer(name, peers[name], dials[name])])) as Record<CastName, ScenarioPeer>;
+  const trace = Object.fromEntries(names.map((name) => {
+    const events: TraceEvent[] = [];
+    peers[name].trace((event) => events.push(event));
+    return [name, events];
+  })) as Record<CastName, TraceEvent[]>;
   const env: ScenarioEnv = { peers: adapters, clock, network };
-  return { clock, network, peers, adapters, env, stores, held };
+  return { clock, network, peers, adapters, env, stores, held, trace };
 }
 
 /** counts the dials a transport makes, to prove a peer stayed silent. */

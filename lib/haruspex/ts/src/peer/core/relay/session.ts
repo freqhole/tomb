@@ -58,7 +58,10 @@ export async function openSession(
   to: PeerKey,
 ): Promise<Session | "unreachable" | "silent"> {
   const dialed = await ctx.options.transport.dial(to);
-  if (!dialed.ok) return "unreachable";
+  if (!dialed.ok) {
+    if (ctx.trace.active) ctx.trace.emit({ kind: "dial_failed", to, reason: dialed.error.kind });
+    return "unreachable";
+  }
   const { stream } = dialed;
   const incoming = messages(stream);
   const next = async () => (await incoming.next()).value as WireMessage | undefined;

@@ -6,19 +6,19 @@
 // below is where their presence would merge (online if any device is online); design row D-DEV
 // decides how a friend edge names the person before that is built.
 
-import type { PeerKey } from "../../identity/index.js";
-import { liveEdge } from "../../social/friend/edge.js";
+import type { PeerKey } from "../../../identity/index.js";
+import { liveEdge } from "../../../social/friend/edge.js";
 import {
   DEFAULT_PRESENCE_AUDIENCE,
   acceptPresence,
   mayReceivePresence,
   type PresenceAudience,
-} from "../../social/profile/presence.js";
-import type { UnixMillis } from "../../social/core/primitives.js";
-import { heartbeatBody } from "../../social/request/wire.js";
-import type { Cancel } from "../ports.js";
-import type { CoreContext, Presence, PresenceOptions } from "./context.js";
-import { scopeFor } from "./ids.js";
+} from "../../../social/profile/presence.js";
+import type { UnixMillis } from "../../../social/core/primitives.js";
+import { heartbeatBody } from "../../../social/request/wire.js";
+import type { Cancel } from "../../ports.js";
+import type { CoreContext, Presence, PresenceOptions } from "../context.js";
+import { scopeFor } from "../ids.js";
 import { loadPresenceAudience, savePresenceAudience } from "./settings.js";
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
@@ -80,7 +80,10 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
     const previous = heardFrom.get(peer);
     previous?.();
     heardFrom.set(peer, ctx.clock.schedule(at(staleAfterMs), () => {
-      if (heardFrom.delete(peer)) ctx.options.onChange?.();
+      if (heardFrom.delete(peer)) {
+        ctx.options.onChange?.();
+        if (ctx.trace.active) ctx.trace.emit({ kind: "presence", peer, online: false });
+      }
     }));
     return previous === undefined;
   }
@@ -112,12 +115,13 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
       const wasOffline = markOnline(from);
       if (wasOffline) {
         ctx.options.onChange?.();
+        if (ctx.trace.active) ctx.trace.emit({ kind: "presence", peer: from, online: true });
         // a friend that just appeared learns we are here without waiting for the next tick.
         ctx.track(beatTo(from));
       }
       ensureTicking();
       const saved = await ctx.friends.recordLastSeen(from, scopeFor(ctx.key, [from]), ctx.clock.now());
-      if (!saved.ok) ctx.emergent("last_seen_failed", ctx.describe(saved.error));
+      if (!saved.ok) ctx.emergent("last_seen_failed", ctx.describe(saved.error), from);
     },
     beatTo,
     close() {
