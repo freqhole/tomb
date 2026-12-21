@@ -42,6 +42,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::acl::Role;
+use crate::identity::Signature;
 use crate::knock::KnockStatus;
 use crate::record::Ext;
 
@@ -57,7 +58,7 @@ pub use super::wire::{FriendzMessage, UnsupportedMessage};
 use super::kinds::profile::{deserialize_profile_ext, serialize_profile_ext};
 use super::wire::{
     ZOD_OPTIONAL_BOOLEAN, ZOD_OPTIONAL_I64, ZOD_OPTIONAL_JSON, ZOD_OPTIONAL_ROLE,
-    ZOD_OPTIONAL_STRING,
+    ZOD_OPTIONAL_SIGNATURE, ZOD_OPTIONAL_STRING,
 };
 
 pub const MAX_V: u8 = 1;
@@ -168,6 +169,8 @@ define_core_messages! {
             resolved_at: Option<i64> => ("resolvedAt", ZOD_OPTIONAL_I64),
             #[serde(skip_serializing_if = "Option::is_none")]
             request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            signature: Option<Signature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
         },
 
         /// periodic presence ping with optional app-specific activity.
@@ -337,6 +340,8 @@ define_core_messages! {
             expires_at: Option<i64> => ("expiresAt", ZOD_OPTIONAL_I64),
             #[serde(skip_serializing_if = "Option::is_none")]
             message: Option<String> => ("message", ZOD_OPTIONAL_STRING),
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            signature: Option<Signature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
         },
 
         /// accept an incoming friend request.
@@ -367,6 +372,8 @@ define_core_messages! {
             resolved_at: Option<i64> => ("resolvedAt", ZOD_OPTIONAL_I64),
             #[serde(skip_serializing_if = "Option::is_none")]
             request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            signature: Option<Signature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
         },
 
         /// capability handshake: "here's who i am and what i support".

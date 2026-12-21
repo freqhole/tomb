@@ -2,7 +2,7 @@
 // types only. the suite name is part of every signature so algorithms can change later:
 // a verifier dispatches on the suite and fails closed on one it does not know.
 
-import type { PeerKey } from "./index.js";
+import type { PeerKey } from "./foundation/index.js";
 
 /** `ed25519-v1` is the only suite implemented; a received signature may name any suite (at most 32 bytes), and a verifier returns false for one it does not know. */
 export type SignatureSuite = "ed25519-v1" | (string & {});

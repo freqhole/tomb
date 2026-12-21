@@ -703,7 +703,7 @@ fn check_surface(dir_exists: bool, list: Option<&str>, mod_rs: Option<&str>) -> 
 #[test]
 fn public_surface_snapshots_match() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for module in ["inbox", "knock", "record", "social"] {
+    for module in ["inbox", "knock", "record", "relay", "social"] {
         let dir = root.join("src").join(module);
         let list_path = root
             .join("tests/public_surface")

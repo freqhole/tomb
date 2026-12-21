@@ -30,8 +30,8 @@ export type CastName =
   | "nancy" | "sluggo" | "fritzi" | "rollo" | "butch" | "irma" | "oona" | "phil";
 
 /**
- * a fixed character. the key is derived from the name (not a real signing key: never use it
- * to verify signatures); the same name gives the same key in every test, scenario and story.
+ * a fixed character. the key is a real ed25519-v1 public key from a public seed (see
+ * `castSigner`), so the same name gives the same key in every test, scenario and story.
  */
 export interface CastMember {
   readonly name: CastName;
@@ -78,6 +78,8 @@ export interface ScenarioView {
   };
   /** who may see this peer online. */
   readonly audience: string;
+  /** the codes of what the peer dropped or could not do, in the order seen. */
+  readonly findings: readonly string[];
 }
 
 /** the adapter the runner drives over the peer facade. */

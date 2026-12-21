@@ -1,17 +1,27 @@
 // shared fictional peers and deterministic ids for tests, scenarios, and stories.
 
 import { sha256 } from "@noble/hashes/sha256.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
 
-import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import { ed25519Signer } from "../../identity/ed25519.js";
+import type { PeerKey } from "../../identity/index.js";
+import type { Signer } from "../../identity/signing.js";
 import type { IdSource } from "../../peer/ports.js";
 import type { CastMember, CastName } from "./types.js";
 
+const signers = new Map<CastName, Signer>();
+
+/** signs as a cast member. the seed is public (sha256 of "haruspex-cast:<name>"), so these keys are for tests and stories only. */
+export function castSigner(name: CastName): Signer {
+  let signer = signers.get(name);
+  if (signer === undefined) {
+    signer = ed25519Signer(sha256(`haruspex-cast:${name}`));
+    signers.set(name, signer);
+  }
+  return signer;
+}
+
 function member(name: CastName, displayName: string, bio: string): CastMember {
-  // these deterministic identifiers are not signing keys; never use them to verify signatures.
-  const key = parsePeerKey(`ed25519-v1:${bytesToHex(sha256(`haruspex-cast:${name}`))}`);
-  if (!key.ok) throw new Error(`invalid cast key for ${name}: ${key.error}`);
-  return { name, key: key.peer_key, card: { displayName, bio } };
+  return { name, key: castSigner(name).key, card: { displayName, bio } };
 }
 
 export const cast: Readonly<Record<CastName, CastMember>> = {

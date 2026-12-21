@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { cast, createSeqIds } from "../testing/peer/cast.js";
+import { cast, castSigner, createSeqIds } from "../testing/peer/cast.js";
 import { buildWorld } from "../testing/peer/world.js";
 import { createPeer } from "./peer.js";
 import { createPeerCoreStore } from "./core/ids.js";
@@ -39,7 +39,7 @@ it("retries the saved introduction after restart and reads the sender card witho
   const { key, card } = cast.sluggo;
   const receiver = createPeer({
     identity: { key, card }, clock, store: createPeerCoreStore(key),
-    ids: createSeqIds("receiver"), transport: network.transportFor(key),
+    ids: createSeqIds("receiver"), transport: network.transportFor(key), signer: castSigner("sluggo"),
   });
   network.setOnline(key, false);
   expect(await peers.phil.addFriend(key, "hello from phil")).toEqual({ ok: true });
@@ -82,7 +82,8 @@ it("notifies once in a tick for local, network and timer changes, and respects c
   } finally {
     vi.useRealTimers();
   }
-});
+  // the 61-day advance replays about 1,440 hourly resends, each signed and verified.
+}, 30_000);
 
 it("keeps unsupported actions explicit and blocks a request without reporting a response to the sender", async () => {
   const { peers, network } = buildWorld(["nancy", "sluggo"]);
@@ -118,6 +119,7 @@ it("reports thrown store and transport failures without rejecting the command pr
       return store.begin();
     } },
     transport: { ...network.transportFor(key), dial: async () => { throw new Error("dial broke"); } },
+    signer: castSigner("nancy"),
   });
   await peer.idle();
   expect(await peer.addFriend(cast.sluggo.key)).toEqual({ ok: false, reason: "failed", detail: "dial broke" });

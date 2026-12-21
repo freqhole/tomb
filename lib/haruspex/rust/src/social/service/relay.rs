@@ -10,9 +10,10 @@ use super::super::friend::labels::pending_card;
 use super::super::{
     effective_policy, Caller, Decision, DecisionClaimState, DecisionIds, DeltaOperation,
     EffectiveSocialPolicy, FriendOutcome, FriendRequestOutcomeEvent, FriendRequestStatus,
-    IncomingFriendRequest, PolicyBounds, RecordId, RequestId, RequestSource, SocialError,
-    SocialRecord, SocialRecordKind, SocialScope, SocialService, SocialServiceImpl,
-    SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError, UnixMillis, Verb,
+    IncomingFriendRequest, OriginProofError, PolicyBounds, RecordId, RequestId, RequestSource,
+    SignedOriginVerifier, SocialError, SocialRecord, SocialRecordKind, SocialScope, SocialService,
+    SocialServiceImpl, SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError,
+    UnixMillis, Verb,
 };
 use super::settle::{settle_claimless, settle_existing, settle_new, EffectExecutor};
 
@@ -61,7 +62,7 @@ impl<'a> RelayDelivery<'a> {
 pub struct SocialRelayEngine<'a> {
     store: &'a dyn SocialStore,
     decisions: SocialServiceImpl,
-    verifier: Option<&'a dyn RelayOriginVerifier>,
+    verifier: &'a dyn RelayOriginVerifier,
     executor: Option<&'a dyn EffectExecutor>,
 }
 
@@ -126,11 +127,12 @@ fn stamp_claim(decision: &mut Decision, id: &RecordId, target: &str) -> Result<(
 }
 
 impl<'a> SocialRelayEngine<'a> {
+    /// without a verifier, origins must carry a signed statement ([`SignedOriginVerifier`]).
     pub fn new(store: &'a dyn SocialStore, verifier: Option<&'a dyn RelayOriginVerifier>) -> Self {
         Self {
             store,
             decisions: SocialServiceImpl::default(),
-            verifier,
+            verifier: verifier.unwrap_or(&SignedOriginVerifier),
             executor: None,
         }
     }
@@ -250,11 +252,11 @@ impl<'a> SocialRelayEngine<'a> {
             target: scope.local_peer.clone(),
             event: event.clone(),
         };
-        if !self
-            .verifier
-            .is_some_and(|verifier| verifier.verify(delivery.evidence, &binding))
-        {
-            return Err(invalid("origin", "relay origin could not be verified"));
+        if delivery.evidence.is_empty() {
+            return Err(SocialError::OriginProof(OriginProofError::Missing));
+        }
+        if !self.verifier.verify(delivery.evidence, &binding) {
+            return Err(SocialError::OriginProof(OriginProofError::Invalid));
         }
         let outbound = if let RelayEvent::Outcome(outcome) = event {
             let request = snapshot

@@ -37,4 +37,4 @@ export { createLoopbackNetwork } from "./peer/loopback.js";
 export { expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./peer/scenario.js";
 export { buildWorld, countingTransport, castDirectory } from "./peer/world.js";
 export { expectDeclaredNotices, previousPeers, type DeclaredScenario } from "./peer/declared.js";
-export { cast, castByKey, castKey, createSeqIds } from "./peer/cast.js";
+export { cast, castByKey, castKey, castSigner, createSeqIds } from "./peer/cast.js";

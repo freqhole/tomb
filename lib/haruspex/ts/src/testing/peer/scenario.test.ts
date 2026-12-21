@@ -8,7 +8,7 @@ import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "./types.
 
 function fakeEnv(friends: ScenarioView["friends"] = []) {
   const events: unknown[] = [];
-  const view: ScenarioView = { friends, requests: { incoming: [], outgoing: [] }, audience: "friends" };
+  const view: ScenarioView = { friends, requests: { incoming: [], outgoing: [] }, audience: "friends", findings: [] };
   const peer = (name: CastName): ScenarioPeer => ({
     name,
     async run(command, args) {

@@ -1,15 +1,16 @@
 import { expect, it } from "vitest";
 
 import { parsePeerKey } from "../../identity/index.js";
-import { cast, castByKey, castKey, createSeqIds } from "./cast.js";
+import { cast, castByKey, castKey, castSigner, createSeqIds } from "./cast.js";
 
 it("derives distinct fixture keys and looks them up by key", () => {
   const members = Object.values(cast);
   expect(new Set(members.map(({ key }) => key)).size).toBe(8);
-  expect(castKey("nancy")).toBe("ed25519-v1:b12223092537f62572278a8734711ff88bbf374d4c4090b929aeeb0ea2c178c1");
+  expect(castKey("nancy")).toBe("ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d");
   for (const member of members) {
     expect(parsePeerKey(member.key).ok).toBe(true);
     expect(castByKey(castKey(member.name))).toBe(member);
+    expect(castSigner(member.name).key).toBe(member.key);
   }
   const other = parsePeerKey(`ed25519-v1:${"00".repeat(32)}`);
   if (!other.ok) throw new Error("invalid test key");

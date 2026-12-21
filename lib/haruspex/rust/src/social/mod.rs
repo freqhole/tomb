@@ -18,9 +18,9 @@ pub mod wire;
 
 pub use self::core::contract::{
     Decision, DecisionClaimState, DeltaOperation, Effect, EffectReceipt, EffectReport,
-    EffectStatus, GroupMembership, GroupMembershipSnapshot, OpaqueSocialRecord, RelayQueueItem,
-    SocialDelta, SocialError, SocialRecord, SocialScope, SocialServiceResult, SocialSnapshot,
-    SocialStore, SocialStoreError, SocialTransaction,
+    EffectStatus, GroupMembership, GroupMembershipSnapshot, OpaqueSocialRecord, OriginProofError,
+    RelayQueueItem, SocialDelta, SocialError, SocialRecord, SocialScope, SocialServiceResult,
+    SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
 };
 pub use self::core::decision::{
     claim_id_for_target, claim_id_lookup_key, decision_ids_for, lock_target_for,
@@ -80,6 +80,9 @@ pub use request::deadline::{
     calculate_friend_outcome_deadline, calculate_friend_request_deadline, DeadlineError,
 };
 pub use request::decide_local::SendFriendRequestEvent;
+pub use request::origin::{
+    statement_bytes, SignedOriginVerifier, FRIEND_OUTCOME_DOMAIN, FRIEND_REQUEST_DOMAIN,
+};
 pub use request::rate::{record_friend_request_attempt, RequestRateDecision, RequestRateError};
 pub use request::wire::{friend_outcome_body, friend_request_body, SenderProfile};
 pub use service::relay::{

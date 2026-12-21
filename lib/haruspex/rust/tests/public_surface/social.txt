@@ -40,6 +40,8 @@ use EffectReceipt
 use EffectReport
 use EffectStatus
 use EffectiveSocialPolicy
+use FRIEND_OUTCOME_DOMAIN
+use FRIEND_REQUEST_DOMAIN
 use FriendOutcome
 use FriendOutcomeProfile
 use FriendRequestOutcomeEvent
@@ -60,6 +62,7 @@ use MAX_UNIX_MILLIS
 use MemorySocialStore
 use NamespaceBounds
 use OpaqueSocialRecord
+use OriginProofError
 use OutboundRequest
 use OutboundRequestBody
 use PROFILE_AVATAR_MAX_BYTES
@@ -118,6 +121,7 @@ use SendRefusal
 use SenderProfile
 use SentFriendRequest
 use ShareAudience
+use SignedOriginVerifier
 use SocialDelta
 use SocialError
 use SocialOwner
@@ -165,6 +169,7 @@ use parse_presence_audience
 use record_friend_request_attempt
 use record_id_lookup_key
 use request_id_lookup_key
+use statement_bytes
 use validate_avatar
 use validate_bio
 use validate_display_name

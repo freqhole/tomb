@@ -396,6 +396,7 @@ mod tests {
                 sent_at: None,
                 expires_at: None,
                 message: None,
+                signature: None,
             }),
         ];
 

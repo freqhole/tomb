@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
-import { cast, createSeqIds } from "../../testing/peer/cast.js";
+import { cast, castSigner, createSeqIds } from "../../testing/peer/cast.js";
 import { createManualClock } from "../../testing/peer/clock.js";
 import { createLoopbackNetwork } from "../../testing/peer/loopback.js";
 import type { CastName } from "../../testing/peer/types.js";
@@ -125,6 +125,7 @@ describe("presence", () => {
       identity: { key: cast[name].key, card: cast[name].card },
       store: createPeerCoreStore(cast[name].key),
       transport: network.transportFor(cast[name].key),
+      signer: castSigner(name),
       clock,
       ids: createSeqIds(name),
       directory: castDirectory,

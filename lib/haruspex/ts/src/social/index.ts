@@ -239,11 +239,20 @@ export { SocialService } from "./service/service.js";
 export type {
   RelayDeliveryContext,
   ResolvedFriendRequest,
+  SocialServiceOptions,
+} from "./service/service.js";
+export {
+  evidenceId,
+  FRIEND_OUTCOME_DOMAIN,
+  FRIEND_REQUEST_DOMAIN,
+  signedOriginVerifier,
+  statementBytes,
+} from "./request/origin.js";
+export type {
   SocialOriginBinding,
   SocialOriginVerifier,
-  SocialServiceOptions,
   VerifiedSocialOrigin,
-} from "./service/service.js";
+} from "./request/origin.js";
 export {
   defaultPolicyBounds,
   defaultSocialPolicy,

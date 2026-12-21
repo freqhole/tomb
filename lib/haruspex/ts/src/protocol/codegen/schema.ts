@@ -48,7 +48,8 @@ export const FriendAcceptSchema = z.object({
   ext: ProfileExtSchema,
   requestId: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
   resolvedAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
-  requestDeadline: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional())
+  requestDeadline: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
+  signature: z.preprocess((value) => value === null ? undefined : value, z.strictObject({ suite: z.string().refine((text) => { const bytes = new TextEncoder().encode(text).length; return bytes >= 1 && bytes <= 32; }), value: z.string().refine((text) => new TextEncoder().encode(text).length <= 16384) }).optional())
 });
 export type FriendAccept = z.infer<typeof FriendAcceptSchema>;
 
@@ -65,7 +66,8 @@ export const FriendRejectSchema = z.object({
   fromNodeId: z.string(),
   requestId: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
   resolvedAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
-  requestDeadline: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional())
+  requestDeadline: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
+  signature: z.preprocess((value) => value === null ? undefined : value, z.strictObject({ suite: z.string().refine((text) => { const bytes = new TextEncoder().encode(text).length; return bytes >= 1 && bytes <= 32; }), value: z.string().refine((text) => new TextEncoder().encode(text).length <= 16384) }).optional())
 });
 export type FriendReject = z.infer<typeof FriendRejectSchema>;
 
@@ -82,7 +84,8 @@ export const FriendRequestSchema = z.object({
   requestId: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
   sentAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
   expiresAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
-  message: z.preprocess((value) => value === null ? undefined : value, z.string().optional())
+  message: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
+  signature: z.preprocess((value) => value === null ? undefined : value, z.strictObject({ suite: z.string().refine((text) => { const bytes = new TextEncoder().encode(text).length; return bytes >= 1 && bytes <= 32; }), value: z.string().refine((text) => new TextEncoder().encode(text).length <= 16384) }).optional())
 });
 export type FriendRequest = z.infer<typeof FriendRequestSchema>;
 

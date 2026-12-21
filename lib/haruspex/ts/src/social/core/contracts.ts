@@ -710,9 +710,13 @@ export type SocialNotYetImplementedError = {
   readonly operation: string;
 };
 
+/** why an incoming request or outcome was dropped for its origin proof. */
+export type OriginProofFailure = "friend_request_without_proof" | "friend_proof_invalid";
+
 export type SocialError =
   | { readonly code: "invalid_record"; readonly field: string; readonly reason: string }
   | SocialNotYetImplementedError
+  | { readonly code: "origin_proof"; readonly reason: OriginProofFailure }
   | { readonly code: "store"; readonly error: SocialStoreError };
 
 export type Result<T, E> =

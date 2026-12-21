@@ -9,14 +9,18 @@ import type {
   FriendRequestMessage,
   ProfileResponseMessage,
 } from "../../protocol/messages.js";
-import {
-  FriendRequestOutcomeEventSchema,
-  IncomingFriendRequestSchema,
-} from "../../social/core/decision.js";
+import type { SocialError } from "../../social/core/contracts.js";
 import type { Stream } from "../../transport/ports.js";
 import type { CoreContext } from "./context.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { answerResolvedDuplicate } from "./outbound.js";
+import { outcomeEvent, requestEvent } from "./proof.js";
+
+/** a missing or failed origin proof is its own finding; anything else reports under `code`. */
+function failed(ctx: CoreContext, code: string, error: SocialError): void {
+  if (error.code === "origin_proof") ctx.emergent(error.reason, ctx.describe(error));
+  else ctx.emergent(code, ctx.describe(error));
+}
 
 async function onRequest(ctx: CoreContext, from: PeerKey, message: FriendRequestMessage): Promise<void> {
   const requestId = message.requestId;
@@ -25,25 +29,8 @@ async function onRequest(ctx: CoreContext, from: PeerKey, message: FriendRequest
     return;
   }
   if (await answerResolvedDuplicate(ctx, from, requestId)) return;
-  const event = IncomingFriendRequestSchema.parse({
-    request_id: requestId,
-    from,
-    introduction: {
-      name: message.fromUsername,
-      bio: message.bio ?? null,
-      avatar: message.avatarDataUrl ?? null,
-      accent: message.accentColor ?? null,
-      message: message.message ?? null,
-      via: null,
-      vouched_by: null,
-    },
-    sent_at: message.sentAt ?? null,
-    expires_at: message.expiresAt ?? null,
-    relayed_by: null,
-    source: "direct",
-  });
   const result = await ctx.service.handleFriendRelay(
-    { type: "incoming_friend_request", event },
+    { type: "incoming_friend_request", event: requestEvent(from, requestId, message) },
     scopeFor(ctx.key, [from]),
     from,
     ctx.clock.now(),
@@ -53,9 +40,10 @@ async function onRequest(ctx: CoreContext, from: PeerKey, message: FriendRequest
       peer: from,
       requestId,
     }),
+    { target: ctx.key, originProof: message.signature },
   );
   if (!result.ok) {
-    ctx.emergent("incoming_request_failed", ctx.describe(result.error));
+    failed(ctx, "incoming_request_failed", result.error);
     return;
   }
   // a dropped request leaves no row, so the peer is not added to what this peer reads.
@@ -74,20 +62,8 @@ async function onOutcome(
   }
   const now = ctx.clock.now();
   const accepted = message.type === "friend-accept";
-  const event = FriendRequestOutcomeEventSchema.parse({
-    request_id: requestId,
-    from,
-    resolved_by: from,
-    outcome: accepted ? "accepted" : "rejected",
-    resolved_at: message.resolvedAt ?? now,
-    request_deadline: message.requestDeadline ?? null,
-    // the card rides on an accept that came straight from the authenticated peer.
-    profile: accepted
-      ? { name: message.fromUsername, bio: message.bio ?? null, accent: message.accentColor ?? null }
-      : null,
-  });
   const result = await ctx.service.handleFriendRelay(
-    { type: "friend_request_outcome", event },
+    { type: "friend_request_outcome", event: outcomeEvent(from, requestId, message, now) },
     scopeFor(ctx.key, [from]),
     from,
     now,
@@ -97,9 +73,10 @@ async function onOutcome(
       peer: from,
       requestId,
     }),
+    { target: ctx.key, originProof: message.signature },
   );
   if (!result.ok) {
-    ctx.emergent("outcome_failed", ctx.describe(result.error));
+    failed(ctx, "outcome_failed", result.error);
     return;
   }
   // a new friend should see us online without waiting for the next heartbeat.

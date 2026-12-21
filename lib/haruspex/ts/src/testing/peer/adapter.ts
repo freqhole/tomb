@@ -65,7 +65,7 @@ export function createScenarioPeer(name: CastName, peer: Peer): ScenarioPeer {
       }
     },
     async view() {
-      const { friends, blocked, requests, presence } = await peer.snapshot();
+      const { friends, blocked, requests, presence, findings } = await peer.snapshot();
       const edges: ScenarioView["friends"][number][] = [
         ...friends.groups.flatMap((group) => group.friends.map(
           (friend) => ({
@@ -91,6 +91,7 @@ export function createScenarioPeer(name: CastName, peer: Peer): ScenarioPeer {
           })).sort((a, b) => a.to.localeCompare(b.to)),
         },
         audience: presence.audience,
+        findings: findings.map((item) => item.code),
       };
     },
     restart: () => peer.restart(),

@@ -18,6 +18,9 @@ pub(super) const ZOD_OPTIONAL_I64: &str =
     "z.preprocess((value) => value === null ? undefined : value, z.number().int().optional())";
 pub(super) const ZOD_OPTIONAL_JSON: &str =
     "z.preprocess((value) => value === null ? undefined : value, z.unknown().optional())";
+/// any suite name of 1 to 32 utf-8 bytes and any value up to 16 KiB; the suite table decides the rest.
+pub(super) const ZOD_OPTIONAL_SIGNATURE: &str =
+    "z.preprocess((value) => value === null ? undefined : value, z.strictObject({ suite: z.string().refine((text) => { const bytes = new TextEncoder().encode(text).length; return bytes >= 1 && bytes <= 32; }), value: z.string().refine((text) => new TextEncoder().encode(text).length <= 16384) }).optional())";
 
 /// register protocol-owned wire schemas for TypeScript generation.
 pub fn register_types(generator: &mut zod_gen::ZodGenerator) {

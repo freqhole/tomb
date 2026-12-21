@@ -1,0 +1,179 @@
+{
+  "about": "relay store put rules, read by the rust and ts conformance suites. an item's id is hex(blake3(kind utf8, one 0x00 byte, payload)). policy is merged over defaultPolicy; an item's payload is its text in utf8, padded with '.' to padTo bytes; kind defaults to haruspex:friend-request and from to carol. caps count every held item, including an expired one not yet swept. forTarget compares only the fields an expected entry names. remove names items by payload text, with the default kind.",
+  "defaultPolicy": {
+    "holdFor": "friends",
+    "maxItems": 1000,
+    "maxPerPeer": 50,
+    "maxPerTarget": 20,
+    "maxPayloadBytes": 16384,
+    "maxTtlMs": 5184000000
+  },
+  "peers": {
+    "alice": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bob": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "carol": "ed25519-v1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "p1": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+    "p2": "ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  "itemIds": [
+    { "kind": "haruspex:friend-request", "payloadHex": "", "id": "250b42643996c96b24fd1e4c32e97b28e646e2bf83a86d5a54e6e04b8e944c4b" },
+    { "kind": "haruspex:friend-request", "payloadHex": "68656c6c6f", "id": "76d4d7ebd42a36f6f830a17c7033545dda88535b14c9f5d01b66218dc2de27cc" },
+    { "kind": "haruspex:friend-outcome", "payloadHex": "68656c6c6f", "id": "ac6127d7cfc9c325a7c8a7cdccfa9877e5d7ecba83b8532504007b4cf55f56ac" },
+    { "kind": "haruspex:friend-request", "payloadHex": "00ff", "id": "68204757c988a3388e77340107250d1955ea9535bf7d902640460a5ea21a9702" },
+    { "kind": "ab", "payloadHex": "63", "id": "6d9f0822b09c713b1845cc8a4450cc0a496fb97a2319e9464e7945ba1ec3fda4" },
+    { "kind": "a", "payloadHex": "6263", "id": "d534e7c8f3e570e9547f899d5880dcd38ee0054ff7877549b8982df745c8495a" }
+  ],
+  "cases": [
+    {
+      "name": "default policy: 16 KiB payload bound",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "big", "padTo": 16385, "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_large" } },
+        { "put": { "payload": "edge", "padTo": 16384, "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "edge", "expiresAt": 10000 }] }
+      ]
+    },
+    {
+      "name": "default policy: 60 day ttl clamp",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "long", "target": "alice", "handedBy": "p1", "expiresAt": 9000000000000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "long", "expiresAt": 5184001000 }] }
+      ]
+    },
+    {
+      "name": "an expired item is never stored",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "at-deadline", "target": "alice", "handedBy": "p1", "expiresAt": 1000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "expired" } },
+        { "put": { "payload": "past", "target": "alice", "handedBy": "p1", "expiresAt": 999, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "expired" } },
+        { "put": { "payload": "live", "target": "alice", "handedBy": "p1", "expiresAt": 1001, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "live", "expiresAt": 1001 }] }
+      ]
+    },
+    {
+      "name": "ttl clamp keeps the earlier deadline",
+      "policy": { "maxTtlMs": 1000 },
+      "steps": [
+        { "put": { "payload": "clamped", "target": "alice", "handedBy": "p1", "expiresAt": 5000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "kept", "target": "alice", "handedBy": "p1", "expiresAt": 1500, "receivedAt": 1100 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "clamped", "expiresAt": 2000 }, { "payload": "kept", "expiresAt": 1500 }] }
+      ]
+    },
+    {
+      "name": "a zero ttl clamps every item to expired",
+      "policy": { "maxTtlMs": 0 },
+      "steps": [
+        { "put": { "payload": "never", "target": "alice", "handedBy": "p1", "expiresAt": 5000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "expired" } }
+      ]
+    },
+    {
+      "name": "duplicate by id, whoever hands it over",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "hello", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "hello", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "duplicate" } },
+        { "put": { "kind": "haruspex:friend-outcome", "payload": "hello", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 3000 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [
+          { "payload": "hello", "kind": "haruspex:friend-request", "handedBy": "p1", "receivedAt": 1000 },
+          { "payload": "hello", "kind": "haruspex:friend-outcome", "handedBy": "p2", "receivedAt": 3000 }
+        ] }
+      ]
+    },
+    {
+      "name": "full until expiry sweeps a held item",
+      "policy": { "maxItems": 2 },
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 1500, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "carol", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1600 }, "expect": { "kind": "refused", "reason": "full" } },
+        { "expire": 1500, "expect": 1 },
+        { "put": { "payload": "c", "target": "carol", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1600 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [] },
+        { "forTarget": "carol", "limit": 10, "expect": [{ "payload": "c", "from": "carol", "target": "carol" }] }
+      ]
+    },
+    {
+      "name": "too many from one handing peer",
+      "policy": { "maxPerPeer": 2 },
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "carol", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_many_from_peer" } },
+        { "put": { "payload": "d", "target": "carol", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } }
+      ]
+    },
+    {
+      "name": "too many for one target until one is removed",
+      "policy": { "maxPerTarget": 2 },
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_many_for_target" } },
+        { "put": { "payload": "d", "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "remove": ["a"] },
+        { "put": { "payload": "c", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1100 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "b" }, { "payload": "c" }] }
+      ]
+    },
+    {
+      "name": "refusal order: size, expiry, duplicate, then capacity",
+      "policy": { "maxItems": 1, "maxPayloadBytes": 8 },
+      "steps": [
+        { "put": { "payload": "first", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "first", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "duplicate" } },
+        { "put": { "payload": "large-and-expired", "target": "alice", "handedBy": "p1", "expiresAt": 1000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_large" } },
+        { "put": { "payload": "expired", "target": "alice", "handedBy": "p1", "expiresAt": 1000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "expired" } },
+        { "put": { "payload": "second", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "full" } }
+      ]
+    },
+    {
+      "name": "refusal order: full before the per peer and per target caps",
+      "policy": { "maxItems": 1, "maxPerPeer": 1, "maxPerTarget": 1 },
+      "steps": [
+        { "put": { "payload": "first", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "second", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "full" } }
+      ]
+    },
+    {
+      "name": "refusal order: per peer before per target",
+      "policy": { "maxPerPeer": 1, "maxPerTarget": 1 },
+      "steps": [
+        { "put": { "payload": "first", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "second", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_many_from_peer" } },
+        { "put": { "payload": "third", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_many_for_target" } }
+      ]
+    },
+    {
+      "name": "forTarget is oldest first, ties by id, limited, and does not remove",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "late", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 3000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "early", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "mid-x", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "mid-y", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "other", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 500 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "early" }, { "payload": "mid-y" }, { "payload": "mid-x" }, { "payload": "late" }] },
+        { "forTarget": "alice", "limit": 2, "expect": [{ "payload": "early" }, { "payload": "mid-y" }] },
+        { "forTarget": "alice", "limit": 0, "expect": [] },
+        { "remove": ["early", "never-put"] },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "mid-y" }, { "payload": "mid-x" }, { "payload": "late" }] },
+        { "remove": [] },
+        { "forTarget": "bob", "limit": 10, "expect": [{ "payload": "other" }] }
+      ]
+    },
+    {
+      "name": "expire removes items whose deadline is at or before now",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 2000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "alice", "handedBy": "p1", "expiresAt": 2001, "receivedAt": 1001 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "alice", "handedBy": "p1", "expiresAt": 1999, "receivedAt": 1002 }, "expect": { "kind": "stored" } },
+        { "expire": 1000, "expect": 0 },
+        { "expire": 2000, "expect": 2 },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "b", "expiresAt": 2001 }] },
+        { "expire": 2000, "expect": 0 }
+      ]
+    }
+  ]
+}

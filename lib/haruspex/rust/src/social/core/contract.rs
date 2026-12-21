@@ -889,6 +889,18 @@ pub enum SocialError {
     NotYetImplemented { operation: String },
     #[error(transparent)]
     Store(#[from] SocialStoreError),
+    #[error("friend origin proof: {0}")]
+    OriginProof(OriginProofError),
+}
+
+/// why a friend request or outcome was dropped before any decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum OriginProofError {
+    #[error("friend_request_without_proof")]
+    Missing,
+    #[error("friend_proof_invalid")]
+    Invalid,
 }
 
 #[async_trait]

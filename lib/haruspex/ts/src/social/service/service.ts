@@ -23,6 +23,7 @@ import {
   SocialStoreError,
   type Decision,
   type EffectiveSocialPolicy,
+  type OriginProofFailure,
   type Result,
   type ResolveRequestEvent,
   type SocialError,
@@ -57,6 +58,11 @@ import {
 } from "./support.js";
 import type { SenderProfile } from "../request/wire.js";
 import {
+  signedOriginVerifier,
+  type SocialOriginBinding,
+  type SocialOriginVerifier,
+} from "../request/origin.js";
+import {
   defaultPolicyBounds,
   effectivePolicy,
   type PolicyBounds,
@@ -77,36 +83,10 @@ type FriendRelayEvent =
   | { readonly type: "incoming_friend_request"; readonly event: IncomingFriendRequest }
   | { readonly type: "friend_request_outcome"; readonly event: FriendRequestOutcomeEvent };
 
-export type SocialOriginBinding =
-  | {
-      readonly kind: "incoming_friend_request";
-      readonly immediateSender: PeerKey;
-      readonly target: PeerKey;
-      readonly event: ReturnType<typeof incomingFriendRequestToWire>;
-    }
-  | {
-      readonly kind: "friend_request_outcome";
-      readonly immediateSender: PeerKey;
-      readonly target: PeerKey;
-      readonly event: ReturnType<typeof friendRequestOutcomeEventToWire>;
-    };
-
-export interface VerifiedSocialOrigin {
-  readonly binding: SocialOriginBinding;
-  readonly evidenceId: string;
-}
-
-/** a trusted app verifier validates origin evidence against the complete request binding. */
-export interface SocialOriginVerifier {
-  verify(
-    proof: unknown,
-    binding: SocialOriginBinding,
-  ): Promise<VerifiedSocialOrigin | null> | VerifiedSocialOrigin | null;
-}
-
-/** host-authenticated relay delivery context; target is checked against the local store owner. */
+/** host-authenticated delivery context; target is checked against the local store owner. */
 export interface RelayDeliveryContext {
   readonly target: PeerKey;
+  /** the origin's signed statement, required for every request and outcome, direct or relayed. */
   readonly originProof: unknown;
 }
 
@@ -115,6 +95,7 @@ export interface SocialServiceOptions {
   readonly caller: Caller;
   readonly policyBounds?: PolicyBounds;
   readonly registry?: ExtRegistry;
+  /** defaults to checking the origin's signed statement. */
   readonly originVerifier?: SocialOriginVerifier;
   /** runs send effects; without it a decision that carries effects is refused. */
   readonly effects?: EffectExecutor;
@@ -211,21 +192,23 @@ function serializedBinding(binding: SocialOriginBinding): string {
   return new TextDecoder().decode(canonicalJson(binding));
 }
 
-async function verifiedOrigin(
-  verifier: SocialOriginVerifier | undefined,
+async function originProofFailure(
+  verifier: SocialOriginVerifier,
   proof: unknown,
   binding: SocialOriginBinding,
-): Promise<boolean> {
-  if (verifier === undefined || proof === undefined) return false;
+): Promise<OriginProofFailure | undefined> {
+  if (proof === undefined || proof === null) return "friend_request_without_proof";
   try {
     const expected = serializedBinding(binding);
     const result = await verifier.verify(proof, binding);
     return result !== null &&
       result.evidenceId.length > 0 &&
       serializedBinding(result.binding) === expected &&
-      serializedBinding(binding) === expected;
+      serializedBinding(binding) === expected
+      ? undefined
+      : "friend_proof_invalid";
   } catch {
-    return false;
+    return "friend_proof_invalid";
   }
 }
 
@@ -362,20 +345,6 @@ export class SocialService {
         return failure("relay_sender", "relay sender is not an accepted friend of the owner");
       }
 
-      if (eventValue.type === "incoming_friend_request" && relayedRequest) {
-        const request = eventValue.event;
-        const binding: SocialOriginBinding = {
-          kind: "incoming_friend_request",
-          immediateSender: authenticatedSender,
-          target: scope.localPeer,
-          event: incomingFriendRequestToWire(request),
-        };
-        if (!await verifiedOrigin(this.options.originVerifier, deliveryValue?.originProof, binding)) {
-          await rollback(tx);
-          transaction = undefined;
-          return failure("origin_provenance", "relayed request origin could not be verified");
-        }
-      }
       if (eventValue.type === "friend_request_outcome" && relayedOutcome) {
         const outcome = eventValue.event;
         outcomeOutbound = snapshot.outboundRequests.find((request) =>
@@ -392,17 +361,29 @@ export class SocialService {
             "relayed outcome does not match a live outbound request and deadline",
           );
         }
-        const binding: SocialOriginBinding = {
-          kind: "friend_request_outcome",
-          immediateSender: authenticatedSender,
-          target: scope.localPeer,
-          event: friendRequestOutcomeEventToWire(outcome),
-        };
-        if (!await verifiedOrigin(this.options.originVerifier, deliveryValue?.originProof, binding)) {
-          await rollback(tx);
-          transaction = undefined;
-          return failure("origin_provenance", "relayed outcome origin could not be verified");
-        }
+      }
+      const binding: SocialOriginBinding = eventValue.type === "incoming_friend_request"
+        ? {
+            kind: eventValue.type,
+            immediateSender: authenticatedSender,
+            target: scope.localPeer,
+            event: incomingFriendRequestToWire(eventValue.event),
+          }
+        : {
+            kind: eventValue.type,
+            immediateSender: authenticatedSender,
+            target: scope.localPeer,
+            event: friendRequestOutcomeEventToWire(eventValue.event),
+          };
+      const proofFailure = await originProofFailure(
+        this.options.originVerifier ?? signedOriginVerifier,
+        deliveryValue?.originProof,
+        binding,
+      );
+      if (proofFailure !== undefined) {
+        await rollback(tx);
+        transaction = undefined;
+        return { ok: false, error: { code: "origin_proof", reason: proofFailure } };
       }
 
       const existing = await tx.loadClaim(claimResult.value.id);

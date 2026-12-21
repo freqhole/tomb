@@ -31,6 +31,7 @@ export {
   cast,
   castByKey,
   castKey,
+  castSigner,
   createLoopbackNetwork,
   createManualClock,
   createSeqIds,

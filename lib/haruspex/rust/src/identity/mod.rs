@@ -17,6 +17,7 @@ pub mod api_key;
 pub mod foundation;
 pub mod lifecycle;
 pub mod lookup;
+pub mod signing;
 pub mod sqlite;
 pub mod store;
 
@@ -29,6 +30,7 @@ pub use foundation::{
     legacy_friend_record_id, peer_key_friend_record_id, peer_key_from_legacy_iroh_node_id,
     IrohNodeId, LegacyIrohMigrationFact, PeerKey, PeerKeyError, PeerKeyStatus,
 };
+pub use signing::{verify_signature, Ed25519Signer, Signature};
 pub use store::{
     ApiKeyEnsureStore, DeviceManagementStore, IdentityCompareAndSetStore, IdentityStore,
     IdentityUniqueMetadataStore,

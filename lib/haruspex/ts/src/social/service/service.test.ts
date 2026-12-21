@@ -23,11 +23,8 @@ import {
   type SocialScope,
 } from "../core/contracts.js";
 import { createMemorySocialStore } from "../store/memory.js";
-import {
-  SocialService,
-  type SocialOriginBinding,
-  type SocialOriginVerifier,
-} from "./service.js";
+import { SocialService } from "./service.js";
+import type { SocialOriginBinding, SocialOriginVerifier } from "../request/origin.js";
 import type { DecisionIds } from "../core/decision.js";
 import type { UnixMillis } from "../core/primitives.js";
 
@@ -117,6 +114,11 @@ function trustedOriginVerifier(
   };
 }
 
+const invalidProof = {
+  ok: false,
+  error: { code: "origin_proof", reason: "friend_proof_invalid" },
+} as const;
+
 function ids(eventKey: string, eventKind: string, peer: PeerKey, requestId: string): DecisionIds {
   const target = lockTargetFor(peer, requestId, eventKind);
   return {
@@ -199,10 +201,7 @@ describe("social service composition", () => {
       incomingIds,
       requestDelivery,
     );
-    expect(noVerifier).toMatchObject({
-      ok: false,
-      error: { code: "invalid_record", field: "origin_provenance" },
-    });
+    expect(noVerifier).toMatchObject(invalidProof);
 
     const wrongTarget = await recipientService.handleFriendRelay(
       { type: "incoming_friend_request", event: incoming },
@@ -238,10 +237,7 @@ describe("social service composition", () => {
       incomingIds,
       { ...requestDelivery, originProof: "untrusted-origin" },
     );
-    expect(wrongOrigin).toMatchObject({
-      ok: false,
-      error: { code: "invalid_record", field: "origin_provenance" },
-    });
+    expect(wrongOrigin).toMatchObject(invalidProof);
 
     const alteredRequests = [
       { ...incoming, introduction: { ...incoming.introduction, name: "impostor" } },
@@ -263,10 +259,7 @@ describe("social service composition", () => {
         20 as UnixMillis,
         incomingIds,
         requestDelivery,
-      )).toMatchObject({
-        ok: false,
-        error: { code: "invalid_record", field: "origin_provenance" },
-      });
+      )).toMatchObject(invalidProof);
     }
 
     const mutatingVerifierService = new SocialService({
@@ -288,10 +281,7 @@ describe("social service composition", () => {
       20 as UnixMillis,
       incomingIds,
       requestDelivery,
-    )).toMatchObject({
-      ok: false,
-      error: { code: "invalid_record", field: "origin_provenance" },
-    });
+    )).toMatchObject(invalidProof);
 
     const mismatchedVerifierService = new SocialService({
       store: recipientStore,
@@ -319,10 +309,7 @@ describe("social service composition", () => {
       20 as UnixMillis,
       incomingIds,
       requestDelivery,
-    )).toMatchObject({
-      ok: false,
-      error: { code: "invalid_record", field: "origin_provenance" },
-    });
+    )).toMatchObject(invalidProof);
 
     const acceptedAtRecipient = await recipientService.handleFriendRelay(
       { type: "incoming_friend_request", event: incoming },
@@ -355,10 +342,7 @@ describe("social service composition", () => {
       20 as UnixMillis,
       incomingIds,
       requestDelivery,
-    )).toMatchObject({
-      ok: false,
-      error: { code: "invalid_record", field: "origin_provenance" },
-    });
+    )).toMatchObject(invalidProof);
 
     const recipientDecision = await recipientService.resolveFriendRequest(
       ResolveRequestEventSchema.parse({
@@ -413,10 +397,7 @@ describe("social service composition", () => {
       outcomeIds,
       outcomeDelivery,
     );
-    expect(noOutcomeVerifier).toMatchObject({
-      ok: false,
-      error: { code: "invalid_record", field: "origin_provenance" },
-    });
+    expect(noOutcomeVerifier).toMatchObject(invalidProof);
 
     const wrongOutcomeTarget = await senderService.handleFriendRelay(
       { type: "friend_request_outcome", event: recipientDecision.value.outcome },
@@ -439,10 +420,7 @@ describe("social service composition", () => {
       outcomeIds,
       { ...outcomeDelivery, originProof: "untrusted-origin" },
     );
-    expect(wrongOutcomeOrigin).toMatchObject({
-      ok: false,
-      error: { code: "invalid_record", field: "origin_provenance" },
-    });
+    expect(wrongOutcomeOrigin).toMatchObject(invalidProof);
 
     for (const altered of [
       { ...recipientDecision.value.outcome, outcome: "rejected" as const },
@@ -455,10 +433,7 @@ describe("social service composition", () => {
         40 as UnixMillis,
         outcomeIds,
         outcomeDelivery,
-      )).toMatchObject({
-        ok: false,
-        error: { code: "invalid_record", field: "origin_provenance" },
-      });
+      )).toMatchObject(invalidProof);
     }
 
     const deliveredOutcome = await senderService.handleFriendRelay(
@@ -492,10 +467,7 @@ describe("social service composition", () => {
       40 as UnixMillis,
       outcomeIds,
       outcomeDelivery,
-    )).toMatchObject({
-      ok: false,
-      error: { code: "invalid_record", field: "origin_provenance" },
-    });
+    )).toMatchObject(invalidProof);
     const afterOutcome = await senderStore.begin();
     expect((await afterOutcome.load(senderScope)).outboundRequests[0]?.status).toBe("accepted");
     await afterOutcome.rollback();
@@ -597,14 +569,27 @@ describe("social service composition", () => {
       ["social_policy", "app_grant", "friend_edge", "outbound_request"],
     );
     const store = createMemorySocialStore(snapshot([outbound]));
-    const service = new SocialService({ store, caller: { app: "calendar" } });
-    const result = await service.handleFriendRelay(
+    const service = new SocialService({
+      store,
+      caller: { app: "calendar" },
+      originVerifier: {
+        verify: (proof, binding) => proof === "signed" ? { binding, evidenceId: "local-test:signed" } : null,
+      },
+    });
+    const deliver = (delivery?: { target: PeerKey; originProof: unknown }) => service.handleFriendRelay(
       { type: "friend_request_outcome", event },
       deliveryScope,
       relayPeer,
       100 as UnixMillis,
       ids("delivery-outcome-1", "friend_request_outcome", relayPeer, requestId),
+      delivery,
     );
+    expect(await deliver()).toMatchObject({
+      ok: false,
+      error: { code: "origin_proof", reason: "friend_request_without_proof" },
+    });
+    expect(await deliver({ target: localPeer, originProof: "forged" })).toMatchObject(invalidProof);
+    const result = await deliver({ target: localPeer, originProof: "signed" });
 
     expect(result.ok).toBe(true);
     const transaction = await store.begin();

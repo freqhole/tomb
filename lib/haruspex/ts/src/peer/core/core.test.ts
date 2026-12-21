@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import { scopeFor } from "./ids.js";
-import { cast } from "../../testing/peer/cast.js";
+import { signed } from "./proof.js";
+import { cast, castSigner } from "../../testing/peer/cast.js";
 import type { CastName } from "../../testing/peer/types.js";
 import { buildWorld, countingTransport } from "../../testing/peer/world.js";
 
@@ -15,10 +16,14 @@ async function befriend(world: ReturnType<typeof buildWorld>) {
   await world.network.settle();
 }
 
+/** sends one frame signed as `from`, the way its own peer core would. */
 async function sendFrame(world: ReturnType<typeof buildWorld>, from: CastName, to: CastName, body: object) {
   const dialed = await world.network.transportFor(cast[from].key).dial(cast[to].key);
   if (!dialed.ok) throw new Error("dial failed");
-  await dialed.stream.send(encodeMessage(decodeFriendzMessage(body)));
+  const decoded = decodeFriendzMessage(body);
+  if (decoded.kind !== "core") throw new Error("not a core message");
+  const message = await signed(castSigner(from), cast[to].key, decoded.message, world.clock.now());
+  await dialed.stream.send(encodeMessage({ kind: "core", message }));
   dialed.stream.close();
   await world.network.settle();
 }

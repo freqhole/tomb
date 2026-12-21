@@ -149,18 +149,34 @@ async fn offline_two_owner_relay_and_outcome_require_host_verified_origin() {
     )
     .unwrap();
     let delivery = RelayDelivery::new(recipient.clone(), b"request-proof");
-    assert!(SocialRelayEngine::new(&recipient_store, None)
-        .deliver(
-            &caller,
-            &recipient_scope,
-            &holder,
-            &delivery,
-            &event,
-            time(20),
-            &request_ids,
-        )
-        .await
-        .is_err());
+    assert!(matches!(
+        SocialRelayEngine::new(&recipient_store, None)
+            .deliver(
+                &caller,
+                &recipient_scope,
+                &holder,
+                &delivery,
+                &event,
+                time(20),
+                &request_ids,
+            )
+            .await,
+        Err(SocialError::OriginProof(OriginProofError::Invalid))
+    ));
+    assert!(matches!(
+        engine
+            .deliver(
+                &caller,
+                &recipient_scope,
+                &holder,
+                &RelayDelivery::new(recipient.clone(), b""),
+                &event,
+                time(20),
+                &request_ids,
+            )
+            .await,
+        Err(SocialError::OriginProof(OriginProofError::Missing))
+    ));
     assert!(engine
         .deliver(
             &Caller::new("untrusted"),
@@ -197,18 +213,20 @@ async fn offline_two_owner_relay_and_outcome_require_host_verified_origin() {
         )
         .await
         .is_err());
-    assert!(engine
-        .deliver(
-            &caller,
-            &recipient_scope,
-            &holder,
-            &RelayDelivery::new(recipient.clone(), b"bad"),
-            &event,
-            time(20),
-            &request_ids,
-        )
-        .await
-        .is_err());
+    assert!(matches!(
+        engine
+            .deliver(
+                &caller,
+                &recipient_scope,
+                &holder,
+                &RelayDelivery::new(recipient.clone(), b"bad"),
+                &event,
+                time(20),
+                &request_ids,
+            )
+            .await,
+        Err(SocialError::OriginProof(OriginProofError::Invalid))
+    ));
     let stranger = peer("dd");
     let stranger_scope = scope(&recipient, &requester, &stranger);
     let mut stranger_event = match event.clone() {

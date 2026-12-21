@@ -2,6 +2,7 @@
 // background-work tracker. the other files in this directory are functions over this context.
 
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import type { Signer } from "../../identity/signing.js";
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type {
@@ -23,6 +24,7 @@ import type { Transport } from "../../transport/ports.js";
 import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
+import { signed } from "./proof.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
@@ -37,6 +39,8 @@ export interface CoreContextOptions {
   };
   readonly store: SocialStore;
   readonly transport: Transport;
+  /** signs the friend requests and outcomes this peer sends; its key should be `identity.key`. */
+  readonly signer: Signer;
   readonly clock: Clock;
   readonly ids: IdSource;
   readonly onEmergent?: (item: EmergentItem) => void;
@@ -124,6 +128,7 @@ export class CoreContext {
   describe(error: SocialError): string {
     if (error.code === "invalid_record") return `${error.field}: ${error.reason}`;
     if (error.code === "store") return `${error.error.code}: ${error.error.detail}`;
+    if (error.code === "origin_proof") return `a friend message was dropped: ${error.reason}`;
     return error.operation;
   }
 
@@ -199,10 +204,14 @@ export class CoreContext {
 
   /** sends one body as one stream with one frame; true when the frame was handed to the transport. */
   async send(to: PeerKey, body: WireBody): Promise<boolean> {
+    const decoded = decodeFriendzMessage(body);
+    const message = decoded.kind === "core"
+      ? { ...decoded, message: await signed(this.options.signer, to, decoded.message, this.clock.now()) }
+      : decoded;
     const dialed = await this.options.transport.dial(to);
     if (!dialed.ok) return false;
     try {
-      await dialed.stream.send(encodeMessage(decodeFriendzMessage(body)));
+      await dialed.stream.send(encodeMessage(message));
       return true;
     } finally {
       dialed.stream.close();

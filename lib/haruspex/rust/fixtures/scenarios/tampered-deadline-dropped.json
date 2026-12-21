@@ -1,0 +1,13 @@
+{
+  "name": "tampered-deadline-dropped",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "sluggo": { "sends": "tampered-deadline" }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "incoming": { "$length": 0 } }, "friends": { "$length": 0 }, "findings": ["friend_proof_invalid"] } },
+    { "peer": "sluggo", "expect": { "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] } } }
+  ]
+}
