@@ -24,7 +24,7 @@
     "@tauri-apps/plugin-dialog": "2.9.0",
     "@tauri-apps/plugin-opener": "2.7.3",
     "monaco-editor": "^0.58.0",
-    "solid-js": "^1.9.20"
+    "solid-js": "^2.0.5"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.0",
