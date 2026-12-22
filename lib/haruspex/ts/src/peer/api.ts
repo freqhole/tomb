@@ -3,12 +3,15 @@
 // shapes drive the ui and the assertions. a command whose capability is not built yet answers
 // `not_implemented` and names the capability; it never pretends to work.
 
+import type { ExistingDeviceLink, LinkApprovalGate } from "../devices/link/existing.js";
 import type { PeerKey } from "../identity/index.js";
 import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
+import type { DeviceSnapshot } from "../panel/view-models/devices.js";
 import type { FriendAction, FriendListViewModel } from "../panel/view-models/friend-list.js";
 import type { FriendRequestAction, FriendRequestListViewModel } from "../panel/view-models/friend-requests.js";
 import type { PresenceAudience } from "../social/profile/presence.js";
 import type { Reachability } from "../social/profile/reachability.js";
+import type { LinkOfferOptions, OpenLinkOffer } from "./core/devices/link.js";
 import type { Cancel } from "./ports.js";
 import type { TraceFeed } from "./trace.js";
 
@@ -60,6 +63,7 @@ export type PeerCapability =
   | "deviceSightings"
   | "deviceLink"
   | "deviceSync"
+  | "deviceOps"
   | "devicePresence"
   | "identityMove"
   | "sealedBackup"
@@ -68,14 +72,34 @@ export type PeerCapability =
   | "instanceTrust"
   | "connectedInstances";
 
-export type PeerResult =
-  | { readonly ok: true }
+export type PeerFailure =
   /** the command is understood but its capability is not built yet. */
   | { readonly ok: false; readonly reason: "not_implemented"; readonly capability: PeerCapability }
   /** the engine refused it (self, blocked, already a friend, no such request). */
   | { readonly ok: false; readonly reason: "refused"; readonly detail: string }
+  | { readonly ok: false; readonly reason: "busy" | "bad_offer" | "expired" | "not_active" | "would_leave_no_devices"; readonly detail: string }
   /** something broke (store, transport); the state is unchanged or safely retryable. */
   | { readonly ok: false; readonly reason: "failed"; readonly detail: string };
+
+export type PeerResult<T = void> =
+  | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
+  | PeerFailure;
+
+export type PeerDeviceLink = Pick<ExistingDeviceLink, "state" | "words" | "subscribe" | "idle" | "confirm" | "cancel">;
+
+export interface PeerLinkOffer extends Pick<OpenLinkOffer, "offer" | "text"> {
+  readonly link: Pick<OpenLinkOffer["link"], keyof PeerDeviceLink>;
+}
+
+export interface PeerDevices {
+  /** for a device that already knows which identity it wants to join. */
+  openLinkOffer(options?: LinkOfferOptions): Promise<PeerResult<PeerLinkOffer>>;
+  /** starts the ceremony; its handle reports the subsequent confirmation and outcome. */
+  linkNewDevice(offerText: string, gate?: LinkApprovalGate): Promise<PeerResult<PeerDeviceLink>>;
+  removeDevice(key: PeerKey): Promise<PeerResult>;
+  /** restores a suspended key, not a permanently removed key. also used to undo a disputed removal. */
+  restoreDevice(key: PeerKey): Promise<PeerResult>;
+}
 
 export interface PeerSnapshot {
   /** who this peer is; its id is the peer key text. */
@@ -87,12 +111,17 @@ export interface PeerSnapshot {
   /** who may see this peer online; changes take effect at the next heartbeat. */
   readonly presence: { readonly audience: PresenceAudience };
   readonly reachability: Reachability;
+  readonly devices: DeviceSnapshot;
   /** the state of this peer's add-friend attempt to each person it has asked, by person id. */
   readonly attempts: Readonly<Record<string, AddFriendViewModel>>;
   /** what was dropped, unsent or not understood since the peer opened; for logs and the gaps list. */
   readonly findings: readonly { readonly code: string; readonly detail: string }[];
 }
 
+/**
+ * one identity per peer. on first run without an identity, open an offer with `createLinkHost`,
+ * then use `createPeerFromLink` to wait for completion and hand intake over to the peer.
+ */
 export interface Peer {
   readonly key: PeerKey;
   /** reads the current state; cheap enough to call after every change. */
@@ -101,6 +130,7 @@ export interface Peer {
   subscribe(listener: () => void): Cancel;
   /** typed network events as they happen; for logs, tests and the network view. */
   trace: TraceFeed;
+  readonly devices: PeerDevices;
 
   addFriend(to: PeerKey, introduction?: string): Promise<PeerResult>;
   respondToRequest(requestId: string, action: FriendRequestAction): Promise<PeerResult>;

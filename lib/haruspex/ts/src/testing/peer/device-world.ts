@@ -1,10 +1,10 @@
-import type { ExistingDeviceLink } from "../../devices/link/existing.js";
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
-import type { DeviceOp } from "../../devices/ops.js";
+import type { DeviceOp, DeviceOpStatement } from "../../devices/ops.js";
 import { deriveDeviceSet } from "../../devices/replay/index.js";
-import { createAddKey, createGenesis, createRemoveKey, createRestoreKey } from "../../devices/statement.js";
+import { createAddKey, createGenesis, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "../../devices/statement.js";
 import type { PeerKey } from "../../identity/index.js";
-import { PeerLinkError, type OpenLinkOffer } from "../../peer/core/devices/link.js";
+import { deviceViews } from "../../panel/view-models/devices.js";
+import type { PeerDeviceLink, PeerLinkOffer, PeerResult } from "../../peer/peer.js";
 import { bindingFor } from "../../peer/core/proof.js";
 import { encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
 import type { FriendRequestMessage } from "../../protocol/messages.js";
@@ -50,31 +50,34 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
     };
   });
 
-  // link ceremonies run on the cores: the facade has no link commands yet.
-  const offers = new Map<CastAddress, OpenLinkOffer>();
-  const links = new Map<CastAddress, OpenLinkOffer["link"] | ExistingDeviceLink>();
+  const offers = new Map<CastAddress, PeerLinkOffer>();
+  const links = new Map<CastAddress, PeerLinkOffer["link"] | PeerDeviceLink>();
+  const expectedResult = (result: PeerResult | PeerResult<PeerLinkOffer | PeerDeviceLink>, refused: unknown) => {
+    if (!result.ok && result.reason === refused) return { ok: true as const };
+    if (result.ok && refused === undefined) return { ok: true as const };
+    return { ok: false as const, error: result.ok ? `expected refusal: ${String(refused)}` : JSON.stringify(result) };
+  };
   const linkCommand = async (name: CastAddress, command: string, args: Readonly<Record<string, unknown>>) => {
-    const core = world.cores[name];
+    const devices = world.peers[name].devices;
     if (command === "openLinkOffer") {
-      const opened = await core.openLinkOffer({ ttlMs: typeof args.ttlMs === "number" ? args.ttlMs : undefined });
-      offers.set(name, opened);
-      links.set(name, opened.link);
-      return;
+      const opened = await devices.openLinkOffer({ ttlMs: typeof args.ttlMs === "number" ? args.ttlMs : undefined });
+      if (opened.ok) {
+        offers.set(name, opened.value);
+        links.set(name, opened.value.link);
+      }
+      return expectedResult(opened, args.refused);
     }
     if (command === "linkFromOffer") {
       const offer = isCastAddress(args.from) ? offers.get(args.from) : undefined;
       if (offer === undefined) throw new Error("expected a device with an open offer");
-      try {
-        links.set(name, await core.linkNewDevice(offer.text));
-        if (args.refused !== undefined) throw new Error("the link was not refused");
-      } catch (error) {
-        if (!(error instanceof PeerLinkError) || error.reason !== args.refused) throw error;
-      }
-      return;
+      const linked = await devices.linkNewDevice(offer.text);
+      if (linked.ok) links.set(name, linked.value);
+      return expectedResult(linked, args.refused);
     }
     const link = links.get(name);
     if (link === undefined) throw new Error("no link on this device");
     link.confirm(args.ok !== false);
+    return { ok: true as const };
   };
 
   for (const name of names) {
@@ -102,15 +105,27 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
           await ops.put(identity, await stores.get(args.from)!.list(identity));
           return { ok: true as const };
         }
-        if (["linkDevice", "removeDevice", "restoreDevice", "recordStaleRemovals"].includes(command)) {
+        if (["linkDevice", "removeDevice", "restoreDevice", "recordStaleRemovals", "recordNewerRules"].includes(command)) {
           const member = args.device;
           if (!isCastAddress(member) || addressIdentity(member) !== addressIdentity(name) || !stores.has(member)) {
             return { ok: false as const, error: "expected a declared device of this identity" };
+          }
+          const devices = world.peers[name].devices;
+          if (command === "restoreDevice" || (command === "removeDevice" && args.stale !== true)) {
+            return expectedResult(await devices[command](key(member)), args.refused);
           }
           const held = await ops.list(identity);
           const { heads } = await deriveDeviceSet(identity, args.stale === true || command === "recordStaleRemovals"
             ? history.get(identity)! : held);
           const now = world.clock.now();
+          if (command === "recordNewerRules") {
+            const statement: DeviceOpStatement = {
+              identity, kind: "remove_key", by: signer.key, key: key(member), deps: heads, at: now, rules: 2,
+            };
+            const bytes = deviceOpStatementBytes(statement);
+            await ops.put(identity, [{ statement, id: deviceOpId(bytes), signature: await signer.sign(bytes) }]);
+            return { ok: true as const };
+          }
           if (command === "recordStaleRemovals") {
             if (!isCastAddress(args.at) || addressIdentity(args.at) !== addressIdentity(name) || !stores.has(args.at)) {
               return { ok: false as const, error: "expected an authority store of this identity" };
@@ -129,7 +144,7 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
           }
           const operation = command === "linkDevice"
             ? await createAddKey(identity, signer, castAddressSigner(member), heads, now)
-            : await (command === "restoreDevice" ? createRestoreKey : createRemoveKey)(identity, signer, key(member), heads, now);
+            : await createRemoveKey(identity, signer, key(member), heads, now);
           if ((await deriveDeviceSet(identity, [...held, operation])).rejected.some(({ id }) => id === operation.id)) {
             return { ok: false as const, error: "device operation was rejected" };
           }
@@ -164,8 +179,7 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
         }
         if (command === "openLinkOffer" || command === "linkFromOffer" || command === "confirmLink") {
           try {
-            await linkCommand(name, command, args);
-            return { ok: true as const };
+            return await linkCommand(name, command, args);
           } catch (error) {
             return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
           }
@@ -177,8 +191,9 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
         await links.get(name)?.idle();
       },
       async view(): Promise<ScenarioView> {
+        const devices = (await world.peers[name].snapshot()).devices;
         const deviceSets: NonNullable<ScenarioView["deviceSets"]> = Object.fromEntries(
-          await Promise.all((await ops.identities()).map(async (ref) => {
+          await Promise.all((await ops.identities()).filter((ref) => ref !== identity || !devices.rulesTooNew).map(async (ref) => {
             const held = await ops.list(ref);
             const { devices } = await deriveDeviceSet(ref, held);
             const keys = (wanted: string) => devices.filter(({ status }) => status === wanted).map(({ key }) => label(key));
@@ -192,7 +207,8 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
         const link = links.get(name);
         const state = link?.state();
         return {
-          ...await adapter.view(), deviceSets, storedAuthority: Object.keys(deviceSets), presenceTransitions, relayHeldFor: held.flat(),
+          ...await adapter.view(), devices, deviceViews: deviceViews(devices),
+          deviceSets, storedAuthority: Object.keys(deviceSets), presenceTransitions, relayHeldFor: held.flat(),
           ...(state && link && {
             link: { phase: state.phase, ...(state.phase === "failed" && { reason: state.reason }), words: link.words() ?? [] },
           }),

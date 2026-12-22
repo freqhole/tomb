@@ -5,6 +5,7 @@ import { DEFAULT_REACHABILITY, parseReachability, type Reachability } from "../.
 import type { TraceFeed } from "../trace.js";
 import type { Stream } from "../../transport/ports.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
+import type { createDeviceDirectory } from "./devices/directory.js";
 import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
 import { createPresence } from "./presence/presence.js";
@@ -25,6 +26,11 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly audience: PresenceAudience;
   readonly reachability: Reachability;
   readonly findings: readonly EmergentItem[];
+  readonly devices: {
+    readonly currentKey: PeerKey;
+    readonly now: number;
+    readonly history?: Awaited<ReturnType<ReturnType<typeof createDeviceDirectory>["readOwn"]>>;
+  };
   readonly sync?: {
     readonly profile: SenderProfile;
     readonly notices: readonly SyncNotice[];
@@ -99,6 +105,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await loaded;
       current.deviceExchange?.start(async (identity) => {
         if (identity === current.key) {
+          current.options.onChange?.();
           if (current.sync) current.track(current.sync.refresh());
           await current.deviceExchange?.refresh();
         } else await current.presence.prune(identity);
@@ -142,6 +149,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       return {
         snapshot, identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
+        devices: { currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn() },
         findings: [...findings, ...current.inboundBudget.summary()],
         ...(current.syncStore && current.sync ? { sync: {
           profile: { ...current.profile }, notices: await current.syncStore.notices(),

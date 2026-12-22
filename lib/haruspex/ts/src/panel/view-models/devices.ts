@@ -1,4 +1,25 @@
-import type { DeviceSet } from "../../devices/ops.js";
+import type { DeviceEntry, DeviceOpStatement, DeviceSet } from "../../devices/ops.js";
+import type { PeerKey } from "../../identity/index.js";
+
+export interface DeviceNotice extends Pick<DeviceOpStatement, "key" | "at"> {
+  readonly id: string;
+  readonly kind: "added" | "removed" | "suspended";
+  readonly origin: PeerKey;
+  /** when true, undo calls `peer.devices.restoreDevice(key)` and rechecks authority. */
+  readonly canUndo: boolean;
+}
+
+export interface DeviceSnapshot {
+  readonly currentKey: PeerKey;
+  /** empty when there is no device history, or when its rules cannot be read. */
+  readonly entries: readonly (DeviceEntry & { readonly isCurrent: boolean })[];
+  readonly frozen: boolean;
+  readonly rulesTooNew: boolean;
+  /** verified removal statements targeting a suspended device, for the conflict details. */
+  readonly disputedRemovals: readonly Pick<DeviceOpStatement, "by" | "key" | "at">[];
+  /** recent signed changes originating on other devices. */
+  readonly notices: readonly DeviceNotice[];
+}
 
 export interface DeviceListView {
   currentId: string; // needs: peer.devices
@@ -22,10 +43,35 @@ export interface IdentityFrozenView {
 }
 
 /** the devices to list: removed keys are gone, suspended keys stay with the conflict flag. the data carries no words. */
-export function deviceListEntries(set: DeviceSet): DeviceListView["devices"] {
-  return set.devices.filter(({ status }) => status !== "removed").map(({ key, label, status }) => ({
-    id: key, name: label ?? key, lastSeen: null, ...(status === "suspended" && { conflict: true }),
-  }));
+export function deviceListEntries(set: Pick<DeviceSet, "devices">): DeviceListView["devices"] {
+  return set.devices.filter(({ status }) => status !== "removed").map(deviceListEntry);
+}
+
+function deviceListEntry({ key, label, status }: DeviceEntry): DeviceListView["devices"][number] {
+  return { id: key, name: label ?? key, lastSeen: null, ...(status === "suspended" && { conflict: true }) };
+}
+
+/** models for the F16 list and notices; RulesTooNewNotice has no data props. */
+export function deviceViews(snapshot: DeviceSnapshot): {
+  readonly list: DeviceListView;
+  readonly frozen: IdentityFrozenView | null;
+  readonly rulesTooNew: boolean;
+} {
+  const { entries, currentKey, frozen, rulesTooNew, disputedRemovals } = snapshot;
+  const names = new Map(entries.map(({ key, label }) => [key, label ?? key]));
+  return {
+    list: {
+      currentId: currentKey,
+      devices: deviceListEntries({ devices: entries }),
+      removedDevices: entries.filter(({ status }) => status === "removed").map(deviceListEntry),
+    },
+    frozen: frozen && !rulesTooNew ? {
+      removals: disputedRemovals.map(({ by, key, at }) => ({
+        who: names.get(by) ?? by, target: names.get(key) ?? key, when: new Date(at).toJSON() ?? String(at),
+      })),
+    } : null,
+    rulesTooNew,
+  };
 }
 
 interface LinkChallengeView {

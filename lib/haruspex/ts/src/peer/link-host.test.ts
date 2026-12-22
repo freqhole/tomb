@@ -58,7 +58,10 @@ describe("first-run device link scenarios", () => {
         if (!store) throw new Error("link completed without importing the bundle");
         return { store, card: cast.nancy.card, ids: createSeqIds("nancy.phone") };
       });
-      const existing = await world.cores.nancy.linkNewDevice(opened.text);
+      const approve = vi.fn(async () => true);
+      const started = await world.peers.nancy.devices.linkNewDevice(opened.text, { approve });
+      if (!started.ok) throw new Error(`could not start link: ${started.reason}`);
+      const existing = started.value;
       await world.network.settle();
       await existing.idle();
       expect(opened.link.words()).toHaveLength(4);
@@ -73,6 +76,9 @@ describe("first-run device link scenarios", () => {
       expect(host.result()).toEqual({ identity: phone.key, ops, bundle: importBundle.mock.calls[0]?.[0] });
       await existing.idle();
       expect(existing.state().phase).toBe("done");
+      expect(approve).toHaveBeenCalledExactlyOnceWith({
+        identity: phone.key, newKey: signer.key, words: existing.words(),
+      });
       const probe = createProbe(world.network.transportFor(cast.sluggo.key));
       expect(await probe.send(signer.key, "hello", 1)).toEqual({ ok: true });
       expect(probe.read()).toMatchObject({ replies: 1 });

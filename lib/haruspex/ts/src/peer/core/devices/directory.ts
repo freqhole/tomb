@@ -1,7 +1,10 @@
 import { replayAuthority } from "../../../devices/authority.js";
 import type { DeviceOp, DeviceOptions, DeviceSet, IdentityRef } from "../../../devices/ops.js";
+import { DeviceRulesTooNew, deriveDeviceSet } from "../../../devices/replay/index.js";
 import { resolveSender } from "../../../devices/resolve.js";
+import { createRemoveKey, createRestoreKey } from "../../../devices/statement.js";
 import type { PeerKey } from "../../../identity/index.js";
+import type { Signer } from "../../../identity/signing.js";
 import type { SocialSnapshot } from "../../../social/core/contracts.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import type { Clock } from "../../ports.js";
@@ -11,6 +14,12 @@ export function isFriend(status: string | undefined): boolean {
   return status === "accepted" || status === "allowed";
 }
 
+export type DeviceChangeResult = { readonly ok: true } | {
+  readonly ok: false;
+  readonly reason: "not_active" | "would_leave_no_devices" | "refused";
+  readonly detail: string;
+};
+
 /** the device op store holds the own identity and friends; a stranger's proven ops wait in memory until it becomes one. */
 export function createDeviceDirectory(view: {
   readonly clock: Clock;
@@ -19,6 +28,8 @@ export function createDeviceDirectory(view: {
   emergent(code: string, detail: string, peer: PeerKey): void;
 }, options: DeviceOptions) {
   const { identity, ops } = options;
+  const derive = options.derive ?? ((ref: IdentityRef, history: readonly DeviceOp[]) => deriveDeviceSet(ref, history, options.verify));
+  const frozen = (set: DeviceSet) => set.devices.every(({ status }) => status !== "active");
   const index = new Map<IdentityRef, { ids: ReadonlySet<string>; set: DeviceSet }>();
   const pending = new Map<IdentityRef, Promise<unknown>>();
   const strangers = createStrangerAuthority(view.clock);
@@ -42,13 +53,20 @@ export function createDeviceDirectory(view: {
     const replayed = await replayAuthority(ref, held, [], options);
     if (!replayed) throw new Error("stored device history does not prove its identity");
     index.set(ref, { ids: new Set(held.map(({ id }) => id)), set: replayed.set });
-    if (replayed.set.devices.every(({ status }) => status !== "active")) {
+    if (frozen(replayed.set)) {
       view.emergent("device_conflict", "a device conflict suspended all active devices", ref);
     }
     return replayed.set;
   }
 
   const setFor = async (ref: IdentityRef) => replayHeld(ref, await ops.list(ref));
+
+  async function ownHistory() {
+    const held = await ops.list(identity);
+    const set = await replayHeld(identity, held);
+    const rejected = new Set(set?.rejected.map(({ id }) => id));
+    return { set, ops: held.filter(({ id }) => !rejected.has(id)) };
+  }
 
   async function add(ref: IdentityRef, proved: readonly DeviceOp[]) {
     const result = await ops.add(ref, proved, options.limits, options.verify);
@@ -60,17 +78,51 @@ export function createDeviceDirectory(view: {
 
   return {
     setFor,
+    ownHistory,
+    async readOwn() {
+      try {
+        const history = await ownHistory();
+        return { ...history, frozen: history.set !== undefined && frozen(history.set), rulesTooNew: false };
+      } catch (error) {
+        if (!(error instanceof DeviceRulesTooNew)) throw error;
+        return { set: undefined, ops: [], frozen: true, rulesTooNew: true };
+      }
+    },
+    changeOwn(kind: "removeDevice" | "restoreDevice", key: PeerKey, signer: Signer): Promise<DeviceChangeResult> {
+      return serialize(identity, async () => {
+        const held = await ops.list(identity);
+        let set;
+        try {
+          set = await replayHeld(identity, held);
+        } catch (error) {
+          if (!(error instanceof DeviceRulesTooNew)) throw error;
+          return { ok: false, reason: "not_active", detail: error.message };
+        }
+        if (!set?.devices.some((entry) => entry.key === signer.key && entry.status === "active")) {
+          return { ok: false, reason: "not_active", detail: "this device is not active" };
+        }
+        const status = set.devices.find((entry) => entry.key === key)?.status;
+        const remove = kind === "removeDevice";
+        if (status !== "suspended" && !(remove && status === "active")) {
+          return { ok: false, reason: "not_active", detail: remove ? "device is not removable" : "device is not suspended" };
+        }
+        const op = await (remove ? createRemoveKey : createRestoreKey)(identity, signer, key, set.heads, view.clock.now());
+        const next = await derive(identity, [...held, op]);
+        const rejection = next.rejected.find(({ id }) => id === op.id);
+        if (rejection?.reason === "would_leave_no_devices") {
+          return { ok: false, reason: rejection.reason, detail: "cannot remove the last active device" };
+        }
+        if (rejection) return { ok: false, reason: "refused", detail: `device operation rejected: ${rejection.reason}` };
+        return await add(identity, [op])
+          ? { ok: true }
+          : { ok: false, reason: "refused", detail: "device operation was not admitted" };
+      });
+    },
     async active(ref: IdentityRef): Promise<readonly PeerKey[]> {
       const set = await setFor(ref);
       if (set === undefined) return [ref];
       const keys = set.devices.filter(({ status }) => status === "active").map(({ key }) => key);
       return keys.includes(ref) ? [ref, ...keys.filter((key) => key !== ref)] : keys;
-    },
-    async ownHistory() {
-      const held = await ops.list(identity);
-      const set = await replayHeld(identity, held);
-      const rejected = new Set(set?.rejected.map(({ id }) => id));
-      return { set, ops: held.filter(({ id }) => !rejected.has(id)) };
     },
     async resolve(device: PeerKey) {
       const refs = (await ops.identities()).filter((ref) => ref !== identity);

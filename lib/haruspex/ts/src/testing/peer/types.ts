@@ -1,6 +1,7 @@
 // the contract for peer test utilities and the shared scenario format.
 
 import type { PeerKey } from "../../identity/index.js";
+import type { DeviceSnapshot, deviceViews } from "../../panel/view-models/devices.js";
 import type { Clock } from "../../peer/ports.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
 import type { Transport } from "../../transport/ports.js";
@@ -86,6 +87,8 @@ export interface ScenarioView {
   readonly findings: readonly string[];
   /** how many times this peer dialed each peer since the world was built (ts runner). */
   readonly dials?: Readonly<Record<string, number>>;
+  readonly devices?: DeviceSnapshot;
+  readonly deviceViews?: ReturnType<typeof deviceViews>;
   /** device sets replayed from this peer's device op store (ts runner), by identity label. */
   readonly deviceSets?: Readonly<Record<string, {
     active: readonly string[]; suspended: readonly string[]; removed: readonly string[]; storedOps?: number;

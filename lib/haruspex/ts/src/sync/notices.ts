@@ -46,7 +46,7 @@ export function decideNotices(local: SyncRecord | undefined, next: SyncRecord, a
   });
 }
 
-export function retainNotices(notices: readonly SyncNotice[], now: number): SyncNotice[] {
+export function retainNotices<T extends Pick<SyncNotice, "id" | "at">>(notices: readonly T[], now: number): T[] {
   return [...new Map(notices.map((notice) => [notice.id, notice])).values()]
     .filter(({ at }) => now - at < NOTICE_MAX_AGE)
     .sort((a, b) => b.at - a.at)

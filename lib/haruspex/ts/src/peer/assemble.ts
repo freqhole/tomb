@@ -2,10 +2,11 @@
 // the scenario runner can reach core-level methods the facade does not offer yet.
 
 import { parsePeerKey } from "../identity/index.js";
-import type { Peer, PeerResult } from "./api.js";
+import type { Peer, PeerFailure, PeerResult } from "./api.js";
 import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 import type { CoreContextOptions } from "./core/context.js";
 import { createPeerCore, type PeerCore } from "./core/core.js";
+import { PeerLinkError } from "./core/devices/link.js";
 import type { CoreCommand } from "./core/outbound.js";
 import { projectSnapshot, type PeerDirectory } from "./snapshot.js";
 
@@ -44,9 +45,33 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
     }
   }
 
+  async function startLink<T>(start: () => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | PeerFailure> {
+    try {
+      return { ok: true, value: await start() };
+    } catch (error) {
+      if (error instanceof PeerLinkError) {
+        return error.reason === "not_configured"
+          ? { ok: false, reason: "not_implemented", capability: "deviceLink" }
+          : { ok: false, reason: error.reason, detail: error.message };
+      }
+      return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  const changeDevice = (kind: "removeDevice" | "restoreDevice", key: Peer["key"]): Promise<PeerResult> =>
+    options.devices
+      ? run(() => ({ kind, key }))
+      : Promise.resolve({ ok: false, reason: "not_implemented", capability: "deviceOps" });
+
   const facade: Peer = {
     key: core.key,
     trace: core.trace,
+    devices: {
+      openLinkOffer: (options) => startLink(() => core.openLinkOffer(options)),
+      linkNewDevice: (text, gate) => startLink(() => core.linkNewDevice(text, gate)),
+      removeDevice: (key) => changeDevice("removeDevice", key),
+      restoreDevice: (key) => changeDevice("restoreDevice", key),
+    },
     async snapshot() {
       return projectSnapshot(await core.read(), options.directory);
     },

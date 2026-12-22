@@ -3,7 +3,12 @@ import { assemblePeer, type PeerOptions } from "./assemble.js";
 import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 import { LinkHostError, type LinkHost, type LinkHostResult } from "./link-host.js";
 
-export type { Peer, PeerCapability, PeerResult, PeerSnapshot, PresenceAudience, Reachability } from "./api.js";
+export type {
+  Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerLinkOffer, PeerResult, PeerSnapshot, PresenceAudience, Reachability,
+} from "./api.js";
+export type { LinkApprovalGate } from "../devices/link/existing.js";
+export type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
+export type { LinkOfferOptions } from "./core/devices/link.js";
 export type { PeerOptions };
 export { IMPLEMENTED_CAPABILITIES };
 export { createLinkHost, LinkHostError } from "./link-host.js";

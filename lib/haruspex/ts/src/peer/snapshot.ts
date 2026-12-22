@@ -1,9 +1,11 @@
 import type { PeerKey } from "../identity/index.js";
 import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
+import type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 import type { FriendView } from "../panel/view-models/friend-list.js";
 import type { IncomingFriendRequestView, OutgoingFriendRequestView } from "../panel/view-models/friend-requests.js";
 import type { FriendEdgeRecord } from "../record/friend-edge.js";
 import { outboundIntroduction } from "../social/request/wire.js";
+import { retainNotices } from "../sync/notices.js";
 import type { PeerSnapshot } from "./api.js";
 import type { CoreSnapshot } from "./core/core.js";
 
@@ -47,8 +49,35 @@ function outgoingStatus(status: string): OutgoingFriendRequestView["status"] | u
   return status === "expired" ? status : incomingStatus(status);
 }
 
+function projectDevices({ currentKey, history, now }: CoreSnapshot["devices"]): DeviceSnapshot {
+  const { set, ops, frozen, rulesTooNew } = history ?? { set: undefined, ops: [], frozen: false, rulesTooNew: false };
+  const entries = set?.devices.map((entry) => ({ ...entry, isCurrent: entry.key === currentKey })) ?? [];
+  const byKey = new Map(entries.map((entry) => [entry.key, entry]));
+  const currentActive = byKey.get(currentKey)?.status === "active";
+  const degraded = new Set(set?.degraded);
+  const disputedRemovals: DeviceSnapshot["disputedRemovals"][number][] = [];
+  const notices: DeviceNotice[] = [];
+  for (const { id, statement } of ops) {
+    const { kind, key, by, at } = statement;
+    const entry = byKey.get(key);
+    if (!entry) continue;
+    const disputed = kind === "remove_key" && entry.status === "suspended" && entry.reason === "dispute";
+    if (disputed) disputedRemovals.push({ by, key, at });
+    if (by === currentKey) continue;
+    if (kind === "add_key" && entry.addedBy === by && entry.addedAt === at) {
+      const suspended = entry.status === "suspended" && degraded.has(id);
+      notices.push({ id, key, origin: by, at, kind: suspended ? "suspended" : "added", canUndo: false });
+    } else if (disputed) {
+      notices.push({ id, key, origin: by, at, kind: "suspended", canUndo: currentActive });
+    } else if (kind === "remove_key" && entry.removedBy === by && entry.removedAt === at) {
+      notices.push({ id, key, origin: by, at, kind: "removed", canUndo: false });
+    }
+  }
+  return { currentKey, entries, frozen, rulesTooNew, disputedRemovals, notices: retainNotices(notices, now) };
+}
+
 export function projectSnapshot(
-  { snapshot, identity, online, audience, reachability, findings }: CoreSnapshot,
+  { snapshot, identity, online, audience, reachability, findings, devices }: CoreSnapshot,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -145,6 +174,7 @@ export function projectSnapshot(
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),
     presence: { audience },
     reachability,
+    devices: projectDevices(devices),
     attempts: Object.fromEntries([...attempts].map(([id, attempt]) => [id, attempt.view])),
     findings: unmapped,
   };

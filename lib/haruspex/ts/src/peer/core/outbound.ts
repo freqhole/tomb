@@ -9,10 +9,11 @@ import { parseReachability, type Reachability } from "../../social/profile/reach
 import { RequestIdSchema, type UnixMillis } from "../../social/core/primitives.js";
 import { friendOutcomeBody } from "../../social/request/wire.js";
 import type { CoreContext } from "./context.js";
+import type { DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { saveSettings } from "./presence/settings.js";
 
-export type CommandResult = { readonly ok: true } | {
+export type CommandResult = DeviceChangeResult | {
   readonly ok: false;
   readonly reason: "refused" | "failed";
   readonly detail: string;
@@ -25,7 +26,8 @@ export type CoreCommand =
   | { kind: "setAlias"; peer: PeerKey; alias: string | null }
   | { kind: "addTag" | "removeTag"; peer: PeerKey; tag: string }
   | { kind: "setPresenceAudience"; audience: PresenceAudience }
-  | { kind: "setReachability"; reachability: Reachability };
+  | { kind: "setReachability"; reachability: Reachability }
+  | { kind: "removeDevice" | "restoreDevice"; key: PeerKey };
 
 const refused = (detail: string): CommandResult => ({ ok: false, reason: "refused", detail });
 
@@ -152,6 +154,13 @@ export async function runCommand(
     case "respondToRequest": return resolveRequest(ctx, command.requestId, command.action);
     case "block": return blockPeer(ctx, command.peer);
     case "unblock": return unblockPeer(ctx, command.peer);
+    case "removeDevice":
+    case "restoreDevice": {
+      if (!ctx.devices) return refused("device operations are not configured");
+      const result = await ctx.devices.changeOwn(command.kind, command.key, ctx.options.signer);
+      if (result.ok) ctx.options.onChange?.();
+      return result;
+    }
     case "remove": return removeFriend(ctx, command.peer);
     case "setAlias":
       return editFriend(ctx, command.peer, (scope, now) => ctx.friends.setAlias(command.peer, command.alias, scope, now));
