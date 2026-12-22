@@ -12,13 +12,16 @@ import type { UnixMillis } from "../social/core/primitives.js";
 /** the identity's name: the genesis device's peer key. never changes. */
 export type IdentityRef = PeerKey;
 
-export type DeviceOpKind = "genesis" | "add_key" | "remove_key";
+export type DeviceOpKind = "genesis" | "add_key" | "remove_key" | "restore_key";
 
 /** what is signed (RFC 8785 canonical json, domain-tagged `haruspex/device-op/v1`). */
 export interface DeviceOpStatement {
   readonly identity: IdentityRef;
   readonly kind: DeviceOpKind;
-  /** genesis: the first device key (equals identity). add_key: the new device. remove_key: the device removed. */
+  /**
+   * genesis: the first device key (equals identity). add_key: the new device. remove_key: the device removed.
+   * restore_key: the suspended device made active again.
+   */
   readonly key: PeerKey;
   /** the active device that signs. genesis: equals key. */
   readonly by: PeerKey;
@@ -28,6 +31,8 @@ export interface DeviceOpStatement {
   readonly at: UnixMillis;
   /** a human name for an added device (at most 64 characters); never authoritative. */
   readonly label?: string;
+  /** the replay rules version the op needs, an integer from 2 to 1000; omitted for version 1. */
+  readonly rules?: number;
 }
 
 export interface DeviceOp {
@@ -40,7 +45,8 @@ export interface DeviceOp {
   readonly accepted?: Signature;
 }
 
-export type DeviceStatus = "active" | "removed";
+/** suspended: frozen by a removal dispute; not active, and only a resolver can make it active or removed. */
+export type DeviceStatus = "active" | "suspended" | "removed";
 
 export interface DeviceEntry {
   readonly key: PeerKey;
@@ -58,6 +64,8 @@ export type OpRejection =
   | "unknown_dependency"
   | "signer_not_active"
   | "signer_removed"
+  | "signer_suspended"
+  | "resolver_incomplete"
   | "wrong_identity"
   | "key_already_known"
   | "would_leave_no_devices"
@@ -66,6 +74,8 @@ export type OpRejection =
 /** the result of replaying a set of operations; a pure function of the set. */
 export interface DeviceSet {
   readonly identity: IdentityRef;
+  /** the replay rules version that derived this set. */
+  readonly rules: number;
   /** every key ever added, with its status; a removed key is never active again (a new device gets a new key). */
   readonly devices: readonly DeviceEntry[];
   /** op ids no other valid op depends on: what a new op should list as `deps`. */

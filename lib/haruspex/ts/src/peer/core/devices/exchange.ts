@@ -75,7 +75,9 @@ export function createDeviceExchange(ctx: {
     announce,
     async receive(device: PeerKey, sender: SenderResolution, message: DeviceOpsMessage) {
       const { identity, ops } = message;
-      if (sender.kind === "own_sibling") return identity === ctx.key && await ctx.devices?.learn(identity, ops, device);
+      if (sender.kind === "own_sibling" || (sender.kind === "suspended" && sender.identity === ctx.key)) {
+        return identity === ctx.key && await ctx.devices?.learn(identity, ops, device);
+      }
       if (identity === ctx.key || !isFriend(liveEdge(await ctx.readSender(identity), identity)?.status)) return false;
       if (sender.kind === "removed") return false;
       const authenticate = sender.kind === "friend" && sender.identity !== identity ? undefined : device;

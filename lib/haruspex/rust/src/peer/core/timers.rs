@@ -89,6 +89,7 @@ impl Context {
     }
 
     async fn run_timer(self: &Arc<Self>, timer: Timer) -> Result<(), PeerError> {
+        self.ensure_hydrated().await?;
         let mut state = self.state.lock().await;
         match timer {
             Timer::Expiry(at)

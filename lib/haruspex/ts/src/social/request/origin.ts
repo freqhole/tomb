@@ -7,6 +7,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { replayAuthority } from "../../devices/authority.js";
 import type { DeviceOp, DeviceOptions } from "../../devices/ops.js";
+import { DeviceRulesTooNew } from "../../devices/replay.js";
 import { FriendAuthorityWireSchema, FriendSignatureWireSchema } from "../../devices/wire.js";
 import type { PeerKey } from "../../identity/foundation/index.js";
 import type { Signature } from "../../identity/signing.js";
@@ -114,7 +115,8 @@ export async function verifyFriendOrigin(
       if (known?.set.devices.some(({ key, status }) => key === signer && status === "removed")) return null;
     }
     return { binding, evidenceId: evidenceId(parsed.data), proved: replayed.proved };
-  } catch {
+  } catch (error) {
+    if (error instanceof DeviceRulesTooNew) throw error;
     return null;
   }
 }

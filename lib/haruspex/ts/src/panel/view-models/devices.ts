@@ -1,11 +1,22 @@
+import type { DeviceSet } from "../../devices/ops.js";
+
 export interface DeviceListView {
   currentId: string; // needs: peer.devices
   devices: readonly { // needs: peer.devices
     id: string;
     name: string;
     lastSeen: { label: string; dateTime: string } | null;
+    /** the key is suspended by a dispute over removals: it shares nothing until another device resolves it. */
+    conflict?: boolean;
   }[];
   removingId?: string; // needs: peer.devices
+}
+
+/** the devices to list: removed keys are gone, suspended keys stay with the conflict flag. the data carries no words. */
+export function deviceListEntries(set: DeviceSet): DeviceListView["devices"] {
+  return set.devices.filter(({ status }) => status !== "removed").map(({ key, label, status }) => ({
+    id: key, name: label ?? key, lastSeen: null, ...(status === "suspended" && { conflict: true }),
+  }));
 }
 
 interface LinkChallengeView {

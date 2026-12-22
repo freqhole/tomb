@@ -25,12 +25,14 @@ export type FriendSignature = z.infer<typeof FriendSignatureWireSchema>;
 export const DeviceOpDepIds = z.array(z.string().min(1).max(128)).max(64);
 export const DeviceOpStatementWireSchema = z.object({
   identity: peerKeyText,
-  kind: z.enum(["genesis", "add_key", "remove_key"]),
+  kind: z.enum(["genesis", "add_key", "remove_key", "restore_key"]),
   key: peerKeyText,
   by: peerKeyText,
   deps: DeviceOpDepIds.readonly(),
   at: UnixMillisSchema,
   label: z.string().refine((text) => [...text].length <= 64).optional(),
+  // replay judges the value; the wire only bounds it.
+  rules: z.number().int().min(0).max(65535).optional(),
 }) satisfies z.ZodType<DeviceOpStatement, unknown>;
 export const DeviceOpWireSchema = z.object({
   id: z.string().min(1).max(128),

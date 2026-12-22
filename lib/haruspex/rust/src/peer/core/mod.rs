@@ -5,6 +5,7 @@ mod frame;
 mod inbound;
 mod outbound;
 mod proof;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod timers;
@@ -19,8 +20,8 @@ use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, task::JoinSet};
 use crate::{
     identity::{Ed25519Signer, PeerKey, Signature},
     social::{
-        Caller, Reachability, SenderProfile, SocialError, SocialRecordKind, SocialRuntime,
-        SocialScope, SocialServiceImpl, SocialSnapshot, SocialStore,
+        Caller, PresenceAudience, Reachability, SenderProfile, SocialError, SocialRecordKind,
+        SocialRuntime, SocialScope, SocialServiceImpl, SocialSnapshot, SocialStore,
     },
 };
 
@@ -111,6 +112,8 @@ pub struct PeerFinding {
 pub struct PeerSnapshot {
     pub social: SocialSnapshot,
     pub findings: Vec<PeerFinding>,
+    pub audience: PresenceAudience,
+    pub reachability: Reachability,
 }
 
 pub struct PeerCore {
@@ -130,6 +133,9 @@ struct Context {
 #[derive(Default)]
 struct State {
     known: HashSet<PeerKey>,
+    audience: PresenceAudience,
+    reachability: Reachability,
+    hydrated: bool,
     timers: timers::Timers,
 }
 
@@ -140,10 +146,14 @@ impl PeerCore {
         }
         let runtime = Handle::try_current()
             .map_err(|_| PeerError::Invalid("peer requires a Tokio runtime"))?;
+        let reachability = options.reachability;
         let inner = Arc::new(Context {
             options,
             runtime,
-            state: AsyncMutex::default(),
+            state: AsyncMutex::new(State {
+                reachability,
+                ..State::default()
+            }),
             findings: Mutex::default(),
             tasks: Mutex::default(),
         });
@@ -169,6 +179,7 @@ impl PeerCore {
     }
 
     pub async fn snapshot(&self) -> Result<PeerSnapshot, PeerError> {
+        self.inner.ensure_hydrated().await?;
         let state = self.inner.state.lock().await;
         Ok(PeerSnapshot {
             social: self
@@ -176,6 +187,8 @@ impl PeerCore {
                 .read(self.inner.scope(state.known.iter()))
                 .await?,
             findings: self.inner.findings.lock().unwrap().clone(),
+            audience: state.audience,
+            reachability: state.reachability,
         })
     }
 
@@ -201,6 +214,38 @@ impl Drop for PeerCore {
 }
 
 impl Context {
+    pub(super) async fn ensure_hydrated(&self) -> Result<(), PeerError> {
+        let mut state = self.state.lock().await;
+        if state.hydrated {
+            return Ok(());
+        }
+        let stored = settings::load(self.options.store.as_ref()).await?;
+        state.known.extend(stored.peers);
+        if let Some(reachability) = stored.reachability {
+            state.reachability = reachability;
+        }
+        if let Some(audience) = stored.audience {
+            state.audience = audience;
+        }
+        state.hydrated = true;
+        Ok(())
+    }
+
+    pub(super) async fn remember(&self, state: &mut State, peer: PeerKey) -> Result<(), PeerError> {
+        if state.known.contains(&peer) {
+            return Ok(());
+        }
+        settings::save_peer(
+            self.options.store.as_ref(),
+            &state.known,
+            &peer,
+            self.options.clock.now(),
+        )
+        .await?;
+        state.known.insert(peer);
+        Ok(())
+    }
+
     fn key(&self) -> &PeerKey {
         self.options.signer.key()
     }

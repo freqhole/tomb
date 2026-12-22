@@ -7,8 +7,9 @@ use crate::{
     record::{Envelope, Enveloped},
     social::{
         claim_id_for_target, lock_target_for, AppGrantBody, Decision, DecisionClaimState,
-        DeltaOperation, FriendRequestStatus, OutboundRequestBody, RecordId, RequestMode, Scope,
-        ScopedVerb, SocialDelta, SocialPolicy, SocialRecord, UnixMillis, Verb,
+        DeltaOperation, FriendRequestStatus, OutboundRequestBody, PresenceAudience, Reachability,
+        RecordId, RequestMode, Scope, ScopedVerb, SocialDelta, SocialPolicy, SocialRecord,
+        UnixMillis, Verb,
     },
     testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
 };
@@ -400,4 +401,29 @@ async fn catchup_retries_once_and_preserves_the_introduction() {
         .envelope
         .deleted_at
         .is_some());
+}
+
+#[tokio::test]
+async fn peer_settings_survive_restart() {
+    let network = LoopbackNetwork::default();
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let store = Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap());
+    let clock = ManualClock::default();
+    let core = PeerCore::open(options(
+        store.clone(),
+        &network,
+        local.clone(),
+        clock.clone(),
+    ))
+    .unwrap();
+    core.set_reachability(Reachability::Nobody).await.unwrap();
+    core.set_presence_audience(PresenceAudience::Nobody)
+        .await
+        .unwrap();
+    drop(core);
+
+    let reopened = PeerCore::open(options(store, &network, local, clock)).unwrap();
+    let snapshot = reopened.snapshot().await.unwrap();
+    assert!(matches!(snapshot.reachability, Reachability::Nobody));
+    assert!(matches!(snapshot.audience, PresenceAudience::Nobody));
 }

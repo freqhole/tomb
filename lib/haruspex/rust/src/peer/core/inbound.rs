@@ -15,6 +15,11 @@ use crate::peer::Stream;
 
 impl Context {
     pub(super) async fn inbound(self: &Arc<Self>, from: &PeerKey, stream: &dyn Stream) {
+        if let Err(error) = self.ensure_hydrated().await {
+            self.finding("inbound_error", error);
+            stream.close();
+            return;
+        }
         let mut allow_flush = false;
         loop {
             match stream.next_frame().await {
@@ -149,7 +154,7 @@ impl Context {
                             if result.decision.delta.operations.is_empty() {
                                 return Ok(false);
                             }
-                            state.known.insert(from.clone());
+                            self.remember(&mut state, from.clone()).await?;
                             if replayed && kind == "incoming_friend_request" {
                                 if let Some(body) =
                                     self.resolved_duplicate(from, &request_id).await?

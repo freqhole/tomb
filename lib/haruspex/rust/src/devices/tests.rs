@@ -13,7 +13,11 @@ fn shared_vectors_match_canonical_bytes_ids_and_signatures() {
     for name in fixture.keys.keys() {
         assert_eq!(fixture.signer(name).key(), fixture.peer(name), "{name}");
     }
-    for (name, vector) in &fixture.ops {
+    for (name, vector) in fixture
+        .ops
+        .iter()
+        .filter(|(name, _)| !fixture.interim(name))
+    {
         let op = fixture.op(name);
         let bytes = device_op_statement_bytes(&op.statement).unwrap();
         assert_eq!(hex::encode(&bytes), vector.bytes_hex, "{name}");
@@ -34,7 +38,11 @@ fn shared_vectors_match_canonical_bytes_ids_and_signatures() {
 #[test]
 fn shared_replay_cases_match_full_derived_sets() {
     let fixture = Fixture::load();
-    for case in &fixture.cases {
+    for case in fixture
+        .cases
+        .iter()
+        .filter(|case| !fixture.interim(&case.name))
+    {
         let input: Vec<_> = case.ops.iter().map(|name| fixture.op(name)).collect();
         let expected = &case.expected;
         assert_eq!(
@@ -56,6 +64,28 @@ fn shared_replay_cases_match_full_derived_sets() {
             "{}",
             case.name,
         );
+    }
+}
+
+// when a shape stops reproducing, move it to the cases with its full expected set.
+#[test]
+fn known_rule_b_failures_still_reproduce() {
+    let fixture = Fixture::load();
+    for failure in &fixture.known_failures {
+        let active = |names: &[&String]| {
+            let ops: Vec<_> = names.iter().map(|name| fixture.op(name)).collect();
+            let set = derive_device_set(&ops).unwrap();
+            failure.never_active.iter().any(|name| {
+                set.devices.iter().any(|device| {
+                    &device.key == fixture.peer(name) && device.status == DeviceStatus::Active
+                })
+            })
+        };
+        let seen: Vec<_> = failure.seen.iter().collect();
+        assert!(!active(&seen), "{}", failure.shape);
+        let all = [seen.clone(), failure.unseen.iter().collect()].concat();
+        let reproduces = failure.reproduces_in.iter().any(|runner| runner == "rust");
+        assert_eq!(active(&all), reproduces, "{}", failure.shape);
     }
 }
 

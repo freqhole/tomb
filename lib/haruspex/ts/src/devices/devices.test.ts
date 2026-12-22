@@ -10,7 +10,7 @@ import { UnixMillisSchema } from "../social/core/primitives.js";
 import { createIndexedDbDeviceOpStore } from "./idb.js";
 import { createMemoryDeviceOpStore } from "./memory.js";
 import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceOpStore, IdentityRef, OpRejection } from "./ops.js";
-import { deriveDeviceSet } from "./replay.js";
+import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "./replay.js";
 import { acceptAddKey, createAddKey, createGenesis, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
 
 const readFixture = (name: string): unknown => JSON.parse(
@@ -22,8 +22,9 @@ const fixture = readFixture("ops") as {
   variants: Record<string, { op: string; signature?: Signature; accepted?: Signature }>;
   entries: Record<string, DeviceEntry>;
   cases: { name: string; ops: string[]; expected: {
-    identity: string; devices: string[]; heads: string[]; rejected: [string, OpRejection][];
+    identity?: string; devices?: string[]; heads?: string[]; rejected?: [string, OpRejection][]; rulesTooNew?: number;
   } }[];
+  knownFailures: { shape: string; description: string; reproducesIn: string[]; seen: string[]; unseen: string[]; neverActive: string[] }[];
 };
 const peer = (name: string) => fixture.keys[name].key;
 const signer = (name: string) => ed25519Signer(new Uint8Array(32).fill(fixture.keys[name].seedByte));
@@ -68,12 +69,28 @@ describe("device operation vectors", () => {
   });
 
   it.each(fixture.cases)("$name", async ({ ops, expected }) => {
-    expect(await deriveDeviceSet(ops.map(op))).toEqual({
-      identity: peer(expected.identity),
-      devices: expected.devices.map(entry),
-      heads: expected.heads.map(id),
-      rejected: expected.rejected.map(([name, reason]) => ({ id: id(name), reason })),
+    const derived = deriveDeviceSet(ops.map(op));
+    if (expected.rulesTooNew !== undefined) {
+      await expect(derived).rejects.toEqual(new DeviceRulesTooNew(peer("a"), expected.rulesTooNew));
+      return;
+    }
+    expect(await derived).toEqual({
+      identity: peer(expected.identity!),
+      rules: DEVICE_RULES,
+      devices: expected.devices!.map(entry),
+      heads: expected.heads!.map(id),
+      rejected: expected.rejected!.map(([name, reason]) => ({ id: id(name), reason })),
     });
+  });
+
+  // pre-existing rule (b) settle shapes where unseen ops by a removed key bring a key back. each case pins the
+  // failure so a fix shows up here: when one stops reproducing, move it to the cases with its full expected set.
+  it.each(fixture.knownFailures)("known rule (b) failure still reproduces: $shape", async ({ seen, unseen, neverActive, reproducesIn }) => {
+    const activeOf = async (names: string[]) => (await deriveDeviceSet(names.map(op))).devices
+      .filter(({ status }) => status === "active").map(({ key }) => key);
+    const keys = neverActive.map(peer);
+    expect((await activeOf(seen)).some((key) => keys.includes(key))).toBe(false);
+    expect((await activeOf([...seen, ...unseen])).some((key) => keys.includes(key))).toBe(reproducesIn.includes("ts"));
   });
 });
 
@@ -144,7 +161,8 @@ it.each([0, 1, 2, 3, 4, 5])("replays seeded history %i independently of delivery
   const after = await deriveDeviceSet(full);
   expect(before.rejected).toEqual([]);
   expect(after.rejected).toEqual([removeA.id, removeB.id].sort().map((id) => ({ id, reason: "signer_not_active" })));
-  expect(after.heads).toEqual([child.id]);
+  expect(after.heads).toEqual([removeA.id, removeB.id].sort());
+  expect(after.devices.map(({ status }) => status)).toEqual(["suspended", "suspended", "active"]);
   for (let round = 0; round < 8; round++) {
     expect(await deriveDeviceSet(shuffle(subset))).toEqual(before);
     expect(await deriveDeviceSet(shuffle(full))).toEqual(after);
@@ -173,8 +191,7 @@ it("keeps the active set when a removed signer races its removal across seeded i
   expect(lower).toBeLessThan(24);
 });
 
-// a removed key's counter-removal of a removal signer is a standoff by rule (a), so unseen removals here
-// only target keys that sign no removal.
+// unseen ops by a removed key may suspend keys (a counter-removal can start a dispute), but never make one active.
 it.each([0, 1, 2, 3, 4, 5])("ignores unseen ops by an effectively removed key in generated set %i", async (trial) => {
   let seed = 0x5eed0 + trial * 7919;
   const next = () => seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -203,17 +220,15 @@ it.each([0, 1, 2, 3, 4, 5])("ignores unseen ops by an effectively removed key in
     const base = await deriveDeviceSet(ops);
     const rejected = new Set(base.rejected.map(({ id }) => id));
     const effective = ops.filter(({ id, statement }) => statement.kind === "remove_key" && !rejected.has(id));
-    const removers = new Set(ops.filter(({ statement }) => statement.kind === "remove_key").map(({ statement }) => statement.by));
     for (const removal of effective) {
       const removed = added.find(({ key }) => key === removal.statement.key)!;
       const deps = [...new Set([pick(ops).id, pick(ops).id])];
-      const targets = added.filter(({ key }) => !removers.has(key));
       const extra = pool[5];
       const unseen = [await createAddKey(a.key, removed, extra, deps, UnixMillisSchema.parse(next()))];
       unseen.push(await createAddKey(a.key, extra, pool[6], [unseen[0].id], UnixMillisSchema.parse(next())));
-      if (targets.length > 0) unseen.push(await createRemoveKey(a.key, removed, pick(targets).key, deps, UnixMillisSchema.parse(next())));
+      unseen.push(await createRemoveKey(a.key, removed, pick(added).key, deps, UnixMillisSchema.parse(next())));
       const result = await deriveDeviceSet([...ops, ...unseen]);
-      expect(active(result)).toEqual(active(base));
+      expect(active(base)).toEqual(expect.arrayContaining(active(result)));
       expect(result.devices.some(({ key }) => key === extra.key)).toBe(false);
       checked++;
     }

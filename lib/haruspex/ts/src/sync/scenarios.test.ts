@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import { readdirSync, readFileSync } from "node:fs";
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { createMemoryDeviceOpStore } from "../devices/memory.js";
 import { deriveDeviceSet } from "../devices/replay.js";
 import { createAddKey, createGenesis } from "../devices/statement.js";
@@ -206,6 +206,48 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
 }
 
 const directory = new URL("../../../rust/fixtures/scenarios/sync/", import.meta.url);
+
+it("an own sibling that becomes suspended is refused on its next exchange", async () => {
+  const clock = createManualClock();
+  const network = createLoopbackNetwork({ clock });
+  const identity = cast.nancy.key;
+  const genesis = await createGenesis(castSigner("nancy"));
+  const history = [genesis, await createAddKey(identity, castSigner("nancy"), castSigner("sluggo"), [genesis.id], clock.now())];
+  let suspended = false;
+  const cores = await Promise.all((["nancy", "sluggo"] as const).map(async (name) => {
+    const ops = createMemoryDeviceOpStore();
+    await ops.put(identity, history);
+    const derive: typeof deriveDeviceSet = async (held) => {
+      const set = await deriveDeviceSet(held);
+      return name === "nancy" && suspended ? {
+        ...set, devices: set.devices.map((device) => device.key === cast.sluggo.key ? { ...device, status: "suspended" } : device),
+      } : set;
+    };
+    const core = createPeerCore({
+      identity: { key: identity, card: { displayName: "nancy", bio: "baseline" } },
+      store: createMemorySocialStore(peerCoreSnapshot(identity)), transport: network.transportFor(cast[name].key),
+      clock, signer: castSigner(name), ids: createSeqIds(name), presence: { audience: "nobody" }, reachability: "open",
+      devices: { identity, ops, derive }, sync: { siblings: [cast[name === "nancy" ? "sluggo" : "nancy"].key] },
+    });
+    await core.idle();
+    return core;
+  }));
+  const [laptop, phone] = cores;
+  try {
+    const bio = async () => (await laptop.read()).sync?.profile.bio;
+    await phone.setSyncProfile({ bio: "from the phone" });
+    await phone.refresh();
+    await network.settle();
+    expect(await bio()).toBe("from the phone");
+    suspended = true;
+    await phone.setSyncProfile({ bio: "after the conflict" });
+    await expect(phone.refresh()).rejects.toThrow("device sync stream closed early");
+    await network.settle();
+    expect(await bio()).toBe("from the phone");
+  } finally {
+    await Promise.all(cores.map((core) => core.close()));
+  }
+});
 describe("shared device sync scenarios", () => {
   for (const file of readdirSync(directory).filter((file) => file.endsWith(".json")).sort()) {
     it(file, { timeout: file === "partial-page-exchange.json" ? 15_000 : 5_000 }, async () => {

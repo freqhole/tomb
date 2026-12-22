@@ -10,8 +10,8 @@ use crate::{
     social::{
         decision_ids_for, friend_outcome_body, record_id_lookup_key, statement_bytes, DecisionIds,
         Effect, EffectExecutor, EffectReceipt, EffectReport, EffectStatus, FriendOutcome,
-        Introduction, RelayOriginBinding, RequestId, SendFriendRequestEvent,
-        SendFriendRequestOutcome,
+        Introduction, PresenceAudience, Reachability, RelayOriginBinding, RequestId,
+        SendFriendRequestEvent, SendFriendRequestOutcome,
     },
 };
 
@@ -21,6 +21,7 @@ impl PeerCore {
     /// queues a request even when the initial dial fails; delivery failures appear in findings.
     pub async fn add_friend(&self, to: PeerKey, message: Option<String>) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
         let ids = decision_ids_for(
             &ctx.options.ids.next("event"),
@@ -46,7 +47,7 @@ impl PeerCore {
         if let SendFriendRequestOutcome::Refused(reason) = sent.outcome {
             return Err(PeerError::Refused(reason));
         }
-        state.known.insert(to);
+        ctx.remember(&mut state, to).await?;
         ctx.reconcile(&mut state).await
     }
 
@@ -65,6 +66,7 @@ impl PeerCore {
         outcome: FriendOutcome,
     ) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
         let ids = decision_ids_for(
             &ctx.options.ids.next("event"),
@@ -86,7 +88,7 @@ impl PeerCore {
                 &ids,
             )
             .await?;
-        state.known.insert(from.clone());
+        ctx.remember(&mut state, from.clone()).await?;
         let body = friend_outcome_body(
             ctx.key(),
             accepted,
@@ -103,6 +105,7 @@ impl PeerCore {
 
     pub async fn block(&self, peer: &PeerKey) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
         let event_key = ctx.options.ids.next("event");
         let target = peer
@@ -120,16 +123,75 @@ impl PeerCore {
                 &DecisionIds { event_key, values },
             )
             .await?;
-        state.known.insert(peer.clone());
+        ctx.remember(&mut state, peer.clone()).await?;
         ctx.reconcile(&mut state).await
     }
 
     pub async fn unblock(&self, peer: &PeerKey) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
         let _state = ctx.state.lock().await;
         ctx.social()
             .unblock_peer(peer, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
+        Ok(())
+    }
+
+    pub async fn set_alias(&self, peer: &PeerKey, alias: Option<&str>) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let _state = ctx.state.lock().await;
+        ctx.social()
+            .set_alias(peer, alias, &ctx.scope([peer]), ctx.options.clock.now())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn add_tag(&self, peer: &PeerKey, tag: &str) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let _state = ctx.state.lock().await;
+        ctx.social()
+            .add_tag(peer, tag, &ctx.scope([peer]), ctx.options.clock.now())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn remove_tag(&self, peer: &PeerKey, tag: &str) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let _state = ctx.state.lock().await;
+        ctx.social()
+            .remove_tag(peer, tag, &ctx.scope([peer]), ctx.options.clock.now())
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_reachability(&self, reachability: Reachability) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let mut state = ctx.state.lock().await;
+        super::settings::save_change(
+            ctx.options.store.as_ref(),
+            super::settings::Change::Reachability(reachability),
+            ctx.options.clock.now(),
+        )
+        .await?;
+        state.reachability = reachability;
+        Ok(())
+    }
+
+    pub async fn set_presence_audience(&self, audience: PresenceAudience) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let mut state = ctx.state.lock().await;
+        super::settings::save_change(
+            ctx.options.store.as_ref(),
+            super::settings::Change::Audience(audience),
+            ctx.options.clock.now(),
+        )
+        .await?;
+        state.audience = audience;
         Ok(())
     }
 }

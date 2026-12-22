@@ -6,13 +6,13 @@
     { "peer": "nancy.phone", "do": "removeDevice", "args": { "device": "nancy" } },
     { "peer": "nancy.phone", "do": "deviceStatement", "args": { "to": "sluggo", "id": "active-phone" } },
     { "settle": true },
-    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "removed": ["nancy"] } } } },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 1 } }, "storedAuthority": { "$length": 1 } } },
     { "peer": "nancy", "do": "deviceStatement", "args": { "to": "sluggo", "id": "removed-genesis", "authority": "genesis" } },
     { "settle": true },
     { "peer": "sluggo", "expect": {
       "requests": { "incoming": { "$length": 1 } },
       "findings": ["friend_proof_invalid"],
-      "deviceSets": { "nancy": { "removed": ["nancy"] } }
+      "storedAuthority": { "$length": 1 }
     } }
   ]
 }

@@ -9,12 +9,13 @@ import { UnixMillisSchema, type UnixMillis } from "../social/core/primitives.js"
 import type { DeviceOp, DeviceOpStatement, IdentityRef } from "./ops.js";
 
 export function deviceOpStatementBytes(
-  { identity, kind, key, by, deps, at, label }: DeviceOpStatement,
+  { identity, kind, key, by, deps, at, label, rules }: DeviceOpStatement,
 ): Uint8Array {
   return canonicalJson({
     domain: "haruspex/device-op/v1",
     identity, kind, key, by, deps: [...deps].sort(), at,
     ...(label === undefined ? {} : { label }),
+    ...(rules === undefined ? {} : { rules }),
   });
 }
 
@@ -22,9 +23,10 @@ export function deviceOpId(bytes: Uint8Array): string {
   return bytesToHex(blake3(bytes));
 }
 
-export function validDeviceOpStatement({ identity, kind, key, by, deps, at, label }: DeviceOpStatement): boolean {
+export function validDeviceOpStatement({ identity, kind, key, by, deps, at, label, rules }: DeviceOpStatement): boolean {
   if (!parsePeerKey(identity).ok || !parsePeerKey(key).ok || !parsePeerKey(by).ok ||
       !Number.isSafeInteger(at) || at < 0 ||
+      (rules !== undefined && (!Number.isSafeInteger(rules) || rules < 2 || rules > 1000)) ||
       !Array.isArray(deps) || [...deps].some((dep) => typeof dep !== "string")) return false;
   switch (kind) {
     case "genesis":
@@ -33,6 +35,7 @@ export function validDeviceOpStatement({ identity, kind, key, by, deps, at, labe
       return deps.length > 0 && (label === undefined ||
         (typeof label === "string" && [...label].length <= 64));
     case "remove_key":
+    case "restore_key":
       return deps.length > 0 && label === undefined;
     default:
       return false;
@@ -86,4 +89,11 @@ export function createRemoveKey(
   identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis,
 ): Promise<DeviceOp> {
   return sign(signer, { identity, kind: "remove_key", key, by: signer.key, deps, at });
+}
+
+/** resolves a dispute for a suspended key; `deps` must reach every removal in the dispute. */
+export function createRestoreKey(
+  identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis,
+): Promise<DeviceOp> {
+  return sign(signer, { identity, kind: "restore_key", key, by: signer.key, deps, at });
 }

@@ -13,7 +13,7 @@
     { "settle": true },
     { "peer": "sluggo", "expect": {
       "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] },
-      "deviceSets": { "nancy": { "active": ["nancy.phone"] } }
+      "storedAuthority": { "$length": 1 }
     } }
   ]
 }

@@ -76,6 +76,16 @@ impl LoopbackNetwork {
             .unwrap_or(0)
     }
 
+    pub(crate) fn dials_from(&self, from: &PeerKey) -> HashMap<PeerKey, usize> {
+        self.0
+            .lock()
+            .unwrap()
+            .dials
+            .get(from)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// waits for inbound handlers, including those started by other handlers. call serially;
     /// a reader waiting for end of stream must finish or be closed before settling.
     pub async fn settle(&self) -> io::Result<()> {

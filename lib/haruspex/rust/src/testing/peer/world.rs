@@ -1,18 +1,22 @@
 mod faults;
 
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use serde_json::Value;
+use tokio::sync::Mutex;
 
 use crate::{
     friend::FriendStatus as EdgeStatus,
     identity::{PeerKey, Signature},
-    peer::{PeerCore, PeerError, PeerOptions, PeerSigner, PEER_CORE_APP},
+    peer::{
+        Clock, IdSource, PeerCore, PeerError, PeerOptions, PeerSigner, Transport, PEER_CORE_APP,
+    },
     record::{Envelope, Enveloped},
     social::{
-        AppGrantBody, DeltaOperation, FriendRequestStatus, MemorySocialStore, RequestId, Scope,
-        ScopedVerb, SenderProfile, SocialDelta, SocialRecord, SocialStore, Verb,
+        parse_presence_audience, AppGrantBody, DeltaOperation, FriendRequestStatus,
+        MemorySocialStore, PresenceAudience, Reachability, RequestId, Scope, ScopedVerb,
+        SenderProfile, SocialDelta, SocialRecord, SocialStore, Verb,
     },
 };
 
@@ -24,7 +28,34 @@ use super::{
 
 pub struct CoreScenarioPeer {
     name: CastName,
-    core: PeerCore,
+    core: Mutex<Option<PeerCore>>,
+    options: CoreOptions,
+    network: LoopbackNetwork,
+}
+
+struct CoreOptions {
+    identity: SenderProfile,
+    store: Arc<dyn SocialStore>,
+    transport: Arc<dyn Transport>,
+    signer: Arc<dyn PeerSigner>,
+    clock: Arc<dyn Clock>,
+    ids: Arc<dyn IdSource>,
+    reachability: Reachability,
+}
+
+impl CoreOptions {
+    fn open(&self) -> Result<PeerCore, PeerError> {
+        let mut options = PeerOptions::new(
+            self.identity.clone(),
+            self.store.clone(),
+            self.transport.clone(),
+            self.signer.clone(),
+            self.clock.clone(),
+            self.ids.clone(),
+        );
+        options.reachability = self.reachability;
+        PeerCore::open(options)
+    }
 }
 
 struct CastSigner(CastName);
@@ -48,7 +79,7 @@ pub async fn build_peer_world(
     for &name in &scenario.cast {
         let member = cast_member(name);
         let setup = scenario.peers.as_ref().and_then(|peers| peers.get(&name));
-        let store = MemorySocialStore::new(member.key.clone()).map_err(display)?;
+        let store = Arc::new(MemorySocialStore::new(member.key.clone()).map_err(display)?);
         let grant = Enveloped::new(
             Envelope::new("peer-core-friends-grant", 1).map_err(display)?,
             AppGrantBody::new(
@@ -78,24 +109,30 @@ pub async fn build_peer_world(
         .await
         .map_err(display)?;
         tx.commit().await.map_err(display)?;
-        let core = PeerCore::open(PeerOptions::new(
-            SenderProfile {
+        let options = CoreOptions {
+            identity: SenderProfile {
                 name: member.display_name.to_owned(),
                 bio: Some(member.bio.to_owned()),
                 avatar: None,
                 accent: None,
             },
-            Arc::new(store),
-            Arc::new(faults::Outgoing {
+            store,
+            transport: Arc::new(faults::Outgoing {
                 transport: network.transport_for(member.key.clone()),
                 sends: setup.and_then(|setup| setup.sends),
             }),
-            Arc::new(CastSigner(name)),
-            Arc::new(clock.clone()),
-            Arc::new(SeqIds::new(name.as_str())),
-        ))
-        .map_err(display)?;
-        peers.push(CoreScenarioPeer { name, core });
+            signer: Arc::new(CastSigner(name)),
+            clock: Arc::new(clock.clone()),
+            ids: Arc::new(SeqIds::new(name.as_str())),
+            reachability: Reachability::default(),
+        };
+        let core = options.open().map_err(display)?;
+        peers.push(CoreScenarioPeer {
+            name,
+            core: Mutex::new(Some(core)),
+            options,
+            network: network.clone(),
+        });
     }
     Ok(ScenarioEnv::new(peers, clock, network))
 }
@@ -118,6 +155,8 @@ impl ScenarioPeer for CoreScenarioPeer {
     }
 
     async fn run(&self, command: &str, args: &Fields) -> Result<(), String> {
+        let core = self.core.lock().await;
+        let core = core.as_ref().ok_or("peer is closed")?;
         let key = |field| {
             let text = args
                 .get(field)
@@ -129,8 +168,7 @@ impl ScenarioPeer for CoreScenarioPeer {
             }
         };
         match command {
-            "addFriend" => self
-                .core
+            "addFriend" => core
                 .add_friend(
                     key("to")?,
                     args.get("introduction")
@@ -141,7 +179,7 @@ impl ScenarioPeer for CoreScenarioPeer {
                 .map_err(display),
             "acceptRequest" | "declineRequest" => {
                 let from = key("from")?;
-                let snapshot = self.core.snapshot().await.map_err(display)?.social;
+                let snapshot = core.snapshot().await.map_err(display)?.social;
                 let pending = snapshot
                     .pending_requests
                     .iter()
@@ -153,20 +191,72 @@ impl ScenarioPeer for CoreScenarioPeer {
                     .ok_or("no pending request from that peer")?;
                 let id = RequestId::new(&pending.envelope.id).map_err(display)?;
                 if command == "acceptRequest" {
-                    self.core.accept_request(&from, &id).await.map_err(display)
+                    core.accept_request(&from, &id).await.map_err(display)
                 } else {
-                    self.core.decline_request(&from, &id).await.map_err(display)
+                    core.decline_request(&from, &id).await.map_err(display)
                 }
             }
-            "block" => self.core.block(&key("peer")?).await.map_err(display),
-            "unblock" => self.core.unblock(&key("peer")?).await.map_err(display),
+            "block" => core.block(&key("peer")?).await.map_err(display),
+            "unblock" => core.unblock(&key("peer")?).await.map_err(display),
+            "setAlias" => {
+                let peer = key("peer")?;
+                let alias = match args.get("alias") {
+                    None | Some(Value::Null) => None,
+                    Some(Value::String(value)) => Some(value.as_str()),
+                    _ => return Err("expected text".to_owned()),
+                };
+                core.set_alias(&peer, alias).await.map_err(display)
+            }
+            "addTag" | "removeTag" => {
+                let peer = key("peer")?;
+                let tag = args
+                    .get("tag")
+                    .and_then(Value::as_str)
+                    .ok_or("expected text")?;
+                if command == "addTag" {
+                    core.add_tag(&peer, tag).await.map_err(display)
+                } else {
+                    core.remove_tag(&peer, tag).await.map_err(display)
+                }
+            }
+            "setReachability" => {
+                let reachability = serde_json::from_value(
+                    args.get("reachability").cloned().unwrap_or(Value::Null),
+                )
+                .map_err(display)?;
+                core.set_reachability(reachability).await.map_err(display)
+            }
+            "setPresenceAudience" => {
+                let audience =
+                    parse_presence_audience(args.get("audience").unwrap_or(&Value::Null));
+                core.set_presence_audience(audience).await.map_err(display)
+            }
             _ => Err(format!("command not implemented: {command}")),
         }
     }
 
     async fn view(&self) -> Result<ScenarioView, String> {
-        let snapshot = self.core.snapshot().await.map_err(display)?;
-        let mut view = ScenarioView::new("friends");
+        let core = self.core.lock().await;
+        let core = core.as_ref().ok_or("peer is closed")?;
+        let snapshot = core.snapshot().await.map_err(display)?;
+        let mut view = ScenarioView::new(match snapshot.audience {
+            PresenceAudience::Friends => "friends",
+            PresenceAudience::Everyone => "everyone",
+            PresenceAudience::Nobody => "nobody",
+        });
+        view.reachability = Some(
+            match snapshot.reachability {
+                Reachability::Open => "open",
+                Reachability::Friends => "friends",
+                Reachability::Nobody => "nobody",
+            }
+            .to_owned(),
+        );
+        let mut dials = BTreeMap::new();
+        for (peer, count) in self.network.dials_from(self.options.signer.key()) {
+            dials.insert(name_of(&peer)?, count);
+        }
+        view.dials = Some(dials);
         view.findings = snapshot
             .findings
             .into_iter()
@@ -184,7 +274,16 @@ impl ScenarioPeer for CoreScenarioPeer {
                 EdgeStatus::Blocked => FriendStatus::Blocked,
                 _ => continue,
             };
-            view.friends.push(FriendView::new(name_of(&key)?, status));
+            let peer_name = name_of(&key)?;
+            let name = edge
+                .card
+                .as_ref()
+                .map_or_else(|| peer_name.clone(), |card| card.name.clone());
+            let mut friend = FriendView::new(peer_name, status);
+            friend.name = Some(name);
+            friend.alias = Some(edge.alias.clone());
+            friend.tags = Some(edge.tags.clone());
+            view.friends.push(friend);
         }
         for record in snapshot
             .social
@@ -217,10 +316,18 @@ impl ScenarioPeer for CoreScenarioPeer {
     }
 
     async fn restart(&self) -> Result<(), String> {
-        Err("restart is not implemented".to_owned())
+        let mut core = self.core.lock().await;
+        drop(core.take().ok_or("peer is closed")?);
+        *core = Some(self.options.open().map_err(display)?);
+        Ok(())
     }
 
     async fn idle(&self) -> Result<(), String> {
-        self.core.idle().await.map_err(display)
+        let core = self.core.lock().await;
+        core.as_ref()
+            .ok_or("peer is closed")?
+            .idle()
+            .await
+            .map_err(display)
     }
 }

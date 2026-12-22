@@ -87,6 +87,7 @@ async function resolveRequest(
     }),
   );
   if (!resolved.ok) return commandError(ctx, resolved.error);
+  if (outcome === "accepted") await ctx.devices?.adopt(peer);
   const event = resolved.value.outcome;
   const delivered = await ctx.send(peer, friendOutcomeBody({
     from: ctx.key,

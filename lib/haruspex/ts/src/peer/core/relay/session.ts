@@ -2,6 +2,7 @@
 // relay messages only travel on a stream whose hello and hello-ok both offered relay-items.
 
 import { DEVICE_OPS_FEATURE, DEVICE_OPS_KINDS, DEVICE_OPS_VERSION, type DeviceOpsMessage } from "../../../devices/messages.js";
+import { isBarred } from "../../../devices/resolve.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { decodeMessageWithRegistry, encodeMessageWithRegistry } from "../../../protocol/codec.js";
 import { negotiate, type FeatureMap } from "../../../protocol/features.js";
@@ -80,7 +81,7 @@ export async function openSession(
     stream.close();
   }
   const incoming = messages(stream, pulls || ctx.devices ? async () => {
-    if ((pulls && !ctx.inboundBudget.allow(device)) || (await ctx.devices?.resolve(device))?.kind === "removed") {
+    if ((pulls && !ctx.inboundBudget.allow(device)) || isBarred(await ctx.devices?.resolve(device))) {
       ctx.inboundBudget.drop(device, "unclassified");
       return false;
     }

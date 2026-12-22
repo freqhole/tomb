@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-import type { DeviceOp } from "../../devices/ops.js";
+import type { DeviceOp, DeviceStatus } from "../../devices/ops.js";
+import { DeviceRulesTooNew, deriveDeviceSet } from "../../devices/replay.js";
 import { createAddKey, createGenesis, createRemoveKey } from "../../devices/statement.js";
 import { ed25519Signer } from "../../identity/ed25519.js";
 import { IncomingFriendRequestSchema, incomingFriendRequestToWire } from "../core/decision.js";
@@ -49,4 +50,26 @@ it.each(fixture.cases)("$name", async (item) => {
   });
   expect(result !== null).toBe(item.valid);
   if (item.valid) expect(result?.proved).toHaveLength(item.proved ?? 0);
+});
+
+it("a suspended signer fails friend verification", async () => {
+  const binding: SocialOriginBinding = {
+    kind: "incoming_friend_request", immediateSender: phone.key, target: signer("target").key,
+    event: incomingFriendRequestToWire(IncomingFriendRequestSchema.parse({
+      request_id: "suspended", from: genesis.key, introduction: { name: "nancy" }, source: "direct",
+    })),
+  };
+  const proof = { ...await phone.sign(statementBytes(binding)), by: phone.key };
+  const verify = (status: DeviceStatus) => verifyFriendOrigin(proof, binding, {
+    device: phone.key, authority: [first, added],
+    derive: async (history) => {
+      const set = await deriveDeviceSet(history);
+      return { ...set, devices: set.devices.map((entry) => entry.key === phone.key ? { ...entry, status } : entry) };
+    },
+  });
+  expect(await verify("active")).not.toBeNull();
+  expect(await verify("suspended")).toBeNull();
+  await expect(verifyFriendOrigin(proof, binding, {
+    device: phone.key, authority: [first, added], derive: () => Promise.reject(new DeviceRulesTooNew(genesis.key, 2)),
+  })).rejects.toBeInstanceOf(DeviceRulesTooNew);
 });

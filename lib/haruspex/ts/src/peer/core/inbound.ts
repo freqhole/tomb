@@ -1,5 +1,7 @@
 // budget frames by transport key, resolve their sender, and route admitted messages by kind.
 
+import { DeviceRulesTooNew } from "../../devices/replay.js";
+import { isBarred } from "../../devices/resolve.js";
 import { fromBase64url } from "../../identity/foundation/base64url.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import type {
@@ -187,6 +189,11 @@ async function onCore(
   return true;
 }
 
+/** an unexpected inbound failure; device history that needs newer rules gets its own code so the ui can ask for an update. */
+const reportError = (ctx: CoreContext, error: unknown, peer?: PeerKey, item: string | null = null) => ctx.emergent(
+  error instanceof DeviceRulesTooNew ? "device_rules_too_new" : "inbound_error",
+  error instanceof Error ? error.message : String(error), peer, item);
+
 async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, stream: Stream, frames: AsyncIterator<Uint8Array>) {
   const timeout = ctx.clock.schedule((ctx.clock.now() + PULL_TIMEOUT_MS) as UnixMillis, () => stream.close());
   async function readReply() {
@@ -198,7 +205,7 @@ async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, strea
         return;
       }
       const kind = frameClass(next.value);
-      if ((await ctx.devices?.resolve(device))?.kind === "removed") {
+      if (isBarred(await ctx.devices?.resolve(device))) {
         ctx.inboundBudget.drop(device, kind);
         return;
       }
@@ -211,7 +218,7 @@ async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, strea
       const reply = decodeWire(next.value);
       return reply?.type === "haruspex:relay-taken" ? reply : undefined;
     } catch (error) {
-      ctx.emergent("inbound_error", error instanceof Error ? error.message : String(error), from);
+      reportError(ctx, error, from);
     }
   }
   let pending = readReply();
@@ -257,7 +264,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           return;
         }
         const resolved = ctx.devices && await ctx.devices.resolve(device);
-        if (resolved?.kind === "removed") {
+        if (resolved?.kind === "removed" || (resolved?.kind === "suspended" && kind !== "device_ops")) {
           ctx.inboundBudget.drop(device, kind);
           return;
         }
@@ -308,6 +315,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         } else if (!isRelayMessage(message)) {
           if (ctx.trace.active && "requestId" in message) item = message.requestId;
           const handled = await onCore(ctx, from, device, message, admission, unresolved);
+          if (handled) await ctx.devices?.adopt(from);
           if (handled && !admission.silent && !unresolved) arrived = from;
         } else if (!agreed) {
           ctx.emergent("relay_not_agreed", `a ${message.type} on a stream that did not agree on relay-items was dropped`, from);
@@ -326,7 +334,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         if (quiet) {
           if (!counted) ctx.inboundBudget.drop(device, kind);
         }
-        else ctx.emergent("inbound_error", error instanceof Error ? error.message : String(error), from, item);
+        else reportError(ctx, error, from, item);
       } finally {
         release?.();
       }
@@ -345,7 +353,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
     await ctx.timers.flush(arrived);
     await ctx.relay.arrived(arrived, device);
   } catch (error) {
-    ctx.emergent("inbound_error", error instanceof Error ? error.message : String(error));
+    reportError(ctx, error);
   }
 
   async function admitArrival(ctx: CoreContext, device: PeerKey, from: PeerKey) {

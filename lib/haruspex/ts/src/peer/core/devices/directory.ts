@@ -4,15 +4,25 @@ import { resolveSender } from "../../../devices/resolve.js";
 import type { PeerKey } from "../../../identity/index.js";
 import type { SocialSnapshot } from "../../../social/core/contracts.js";
 import { liveEdge } from "../../../social/friend/edge.js";
+import type { Clock } from "../../ports.js";
+import { createStrangerAuthority } from "./stranger.js";
 
 export function isFriend(status: string | undefined): boolean {
   return status === "accepted" || status === "allowed";
 }
 
-export function createDeviceDirectory(view: { read(peers: readonly PeerKey[]): Promise<SocialSnapshot> }, options: DeviceOptions) {
+/** the device op store holds the own identity and friends; a stranger's proven ops wait in memory until it becomes one. */
+export function createDeviceDirectory(view: {
+  readonly clock: Clock;
+  read(peers: readonly PeerKey[]): Promise<SocialSnapshot>;
+  readSender(peer: PeerKey): Promise<SocialSnapshot>;
+}, options: DeviceOptions) {
   const { identity, ops } = options;
   const index = new Map<IdentityRef, { ids: ReadonlySet<string>; set: DeviceSet }>();
   const pending = new Map<IdentityRef, Promise<unknown>>();
+  const strangers = createStrangerAuthority(view.clock);
+  const stores = async (ref: IdentityRef) =>
+    ref === identity || isFriend(liveEdge(await view.readSender(ref), ref)?.status);
 
   async function serialize<T>(ref: IdentityRef, work: () => Promise<T>): Promise<T> {
     const next = (pending.get(ref) ?? Promise.resolve()).then(work, work);
@@ -62,6 +72,23 @@ export function createDeviceDirectory(view: { read(peers: readonly PeerKey[]): P
         ? { kind: "friend", identity: device } as const : result;
     },
     serialize,
+    strangers,
+    /** stored plus cached ops: what admission replays a statement's authority against. */
+    held: async (ref: IdentityRef) => [...await ops.list(ref), ...strangers.list(ref)],
+    /** keeps newly proven ops; false when a stranger's history is too large to hold. */
+    async keep(ref: IdentityRef, proved: readonly DeviceOp[]): Promise<boolean> {
+      if (!await stores(ref)) return strangers.hold(ref, proved);
+      await ops.put(ref, proved);
+      return true;
+    },
+    /** moves a new friend's cached ops into the store. */
+    async adopt(ref: IdentityRef): Promise<void> {
+      if (!strangers.list(ref).length || !await stores(ref)) return;
+      await serialize(ref, async () => {
+        const taken = strangers.take(ref);
+        if (taken.length) await ops.put(ref, taken);
+      });
+    },
     learn: (ref: IdentityRef, carried: readonly DeviceOp[], authenticate?: PeerKey) => serialize(ref, async () => {
       if (!carried.length) return false;
       const held = await ops.list(ref);

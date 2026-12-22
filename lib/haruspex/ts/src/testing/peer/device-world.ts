@@ -115,17 +115,15 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
         const deviceSets: NonNullable<ScenarioView["deviceSets"]> = Object.fromEntries(
           await Promise.all((await ops.identities()).map(async (ref) => {
             const { devices } = await deriveDeviceSet(await ops.list(ref));
-            return [label(ref), {
-              active: devices.filter(({ status }) => status === "active").map(({ key }) => label(key)),
-              removed: devices.filter(({ status }) => status === "removed").map(({ key }) => label(key)),
-            }];
+            const keys = (wanted: string) => devices.filter(({ status }) => status === wanted).map(({ key }) => label(key));
+            return [label(ref), { active: keys("active"), suspended: keys("suspended"), removed: keys("removed") }];
           })),
         );
         const held = await Promise.all(identities.map(async (ref) =>
           (await world.held[name].forTarget(castKey(ref), 1)).length ? [ref] : []));
         const presenceTransitions = world.trace[name].flatMap((event) =>
           event.kind === "presence" ? [{ peer: label(event.peer), online: event.online }] : []);
-        return { ...await adapter.view(), deviceSets, presenceTransitions, relayHeldFor: held.flat() };
+        return { ...await adapter.view(), deviceSets, storedAuthority: Object.keys(deviceSets), presenceTransitions, relayHeldFor: held.flat() };
       },
     };
   }

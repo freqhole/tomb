@@ -24,7 +24,6 @@ import type { Reachability } from "../../social/profile/reachability.js";
 import type { WireBody } from "../../social/request/wire.js";
 import type { SenderProfile } from "../../social/request/wire.js";
 import { verifyFriendOrigin, type SocialOriginBinding, type VerifiedSocialOrigin } from "../../social/request/origin.js";
-import { liveEdge } from "../../social/friend/edge.js";
 import { FriendEdgeService } from "../../social/friend/service.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { Transport } from "../../transport/ports.js";
@@ -32,7 +31,7 @@ import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
 import type { FriendProof } from "./proof.js";
-import { createDeviceDirectory, isFriend } from "./devices/directory.js";
+import { createDeviceDirectory } from "./devices/directory.js";
 import { createDeviceExchange } from "./devices/exchange.js";
 import type { createTrace } from "./trace.js";
 import { createInboundBudget, type InboundBudgetOptions } from "./reachability/budget.js";
@@ -221,16 +220,13 @@ export class CoreContext {
   }
 
   async verifyOrigin(proof: unknown, binding: SocialOriginBinding, authority?: unknown, device?: PeerKey) {
-    const devices = this.options.devices;
     const { from } = binding.event;
     const verify = async () => {
-      const verified = await verifyFriendOrigin(proof, binding, {
-        ...devices, device, authority, stored: await devices?.ops.list(from),
-      });
+      const stored = await this.devices?.held(from);
+      const verified = await verifyFriendOrigin(proof, binding, { ...this.options.devices, device, authority, stored });
       if (!verified) return null;
-      if (devices && verified.proved.length &&
-          (binding.immediateSender === from || isFriend(liveEdge(await this.readSender(from), from)?.status))) {
-        await devices.ops.put(from, verified.proved);
+      if (this.devices && verified.proved.length && !await this.devices.keep(from, verified.proved)) {
+        this.emergent("stranger_authority_too_large", "a stranger's device history was not held", from);
       }
       this.originProofs.set(verified, verified);
       return verified;
@@ -270,7 +266,10 @@ export class CoreContext {
         const text = typeof party === "object" && party !== null && "key" in party ? party.key : party;
         if (typeof text === "string") {
           const key = parsePeerKey(text);
-          if (key.ok && key.peer_key !== this.key) await this.remember(key.peer_key);
+          if (key.ok && key.peer_key !== this.key) {
+            await this.remember(key.peer_key);
+            if (kind === "friend_edge") await this.devices?.adopt(key.peer_key);
+          }
         }
       }
     }

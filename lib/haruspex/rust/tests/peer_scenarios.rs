@@ -10,6 +10,8 @@ const TARGET: &[&str] = &[
     "declined",
     "expired",
     "friend-request",
+    "friend-name-from-card",
+    "tags-and-alias-survive-restart",
     "tampered-deadline-dropped",
     "unsigned-request-dropped",
 ];
@@ -25,26 +27,22 @@ const ALSO_PASSING: &[&str] = &[
 ];
 
 const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
-    ("arrival-flushes-outbox", "restart is not implemented"),
+    (
+        "arrival-flushes-outbox",
+        r#"expected {"friends":[{"peer":"sluggo","status":"accepted"}],"requests":{"outgoing":[{"status":"accepted","to":"sluggo"}]}}"#,
+    ),
     (
         "blocked-peer-costs-nothing",
         r#"expected {"findings":["reachability_dropped"]"#,
     ),
     (
         "clock-jump-sends-one-round",
-        r#"expected {"dials":{"sluggo":1}}"#,
+        r#"expected {"dials":{"sluggo":2"#,
     ),
-    (
-        "default-is-friends",
-        r#"expected {"reachability":"friends"}"#,
-    ),
+    ("default-is-friends", "command not implemented: probe"),
     (
         "duplicate-copies-deduped",
         r#"expected {"requests":{"incoming":{"$length":1}}}"#,
-    ),
-    (
-        "friend-name-from-card",
-        r#"expected {"friends":[{"alias":null,"name":"oona goosepimple""#,
     ),
     (
         "friends-only-relay-put-from-stranger-dropped",
@@ -54,10 +52,7 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
         "goes-stale-after-timeout",
         r#"expected {"friends":[{"peer":"sluggo","presence":"online"}]}"#,
     ),
-    (
-        "nobody-answers-no-one",
-        "command not implemented: setReachability",
-    ),
+    ("nobody-answers-no-one", "command not implemented: probe"),
     (
         "nobody-drops-pushed-outcome-for-own-request",
         r#"expected {"dials":{"sluggo":1},"findings":["reachability_dropped"]"#,
@@ -72,7 +67,7 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
     ),
     (
         "nobody-pulls-held-outcome-from-configured-relay",
-        "command not implemented: setReachability",
+        "command not implemented: probe",
     ),
     (
         "presence-hidden-from-stranger",
@@ -80,7 +75,7 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
     ),
     (
         "presence-nobody-setting",
-        "command not implemented: setPresenceAudience",
+        r#"expected {"friends":[{"peer":"sluggo","presence":"online"}]}"#,
     ),
     (
         "presence-visible-to-friends",
@@ -101,7 +96,7 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
     ),
     (
         "relay-stops-retry-after-ack",
-        r#"expected {"dials":{"sluggo":1}}"#,
+        r#"expected {"dials":{"sluggo":1"#,
     ),
     (
         "second-relay-delivers-when-first-is-gone",
@@ -110,10 +105,6 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
     (
         "stranger-hello-gets-silence",
         "command not implemented: probe",
-    ),
-    (
-        "tags-and-alias-survive-restart",
-        "command not implemented: setAlias",
     ),
 ];
 
