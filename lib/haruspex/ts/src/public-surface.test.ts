@@ -4,13 +4,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import * as browserTesting from "./testing/browser.js";
-import * as nodeTesting from "./testing/index.js";
 
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // building a typescript program is slow under coverage instrumentation and parallel workers.
 const PROGRAM_TIMEOUT_MS = 30_000;
-const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker"] as const;
+const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker", "./testing", "./testing/vitest"] as const;
 const packageJson: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8"));
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -178,15 +176,10 @@ describe("compareSurface", () => {
 });
 
 describe("source exports", () => {
-  it("exposes scenario stepping and settlement from both testing entries", () => {
-    expect(browserTesting.createScenarioStepper).toBeTypeOf("function");
-    expect(browserTesting.settleScenario).toBeTypeOf("function");
-    expect(nodeTesting.createScenarioStepper).toBe(browserTesting.createScenarioStepper);
-    expect(nodeTesting.settleScenario).toBe(browserTesting.settleScenario);
-  });
-
   it("maps package exports to their actual source entries", () => {
     expect(sourceEntryFor("./protocol")).toBe(join(PACKAGE_DIR, "src/protocol/index.ts"));
+    expect(sourceEntryFor("./testing")).toBe(join(PACKAGE_DIR, "src/testing/index.ts"));
+    expect(sourceEntryFor("./testing/vitest")).toBe(join(PACKAGE_DIR, "src/testing/vitest.ts"));
     expect(sourceEntryFor("./peer")).toBe(join(PACKAGE_DIR, "src/peer/peer.ts"));
     expect(sourceEntryFor("./solid/views")).toBe(join(PACKAGE_DIR, "src/solid/views.ts"));
     expect(sourceEntryFor("./solid/panel")).toBe(join(PACKAGE_DIR, "src/solid/panel/index.ts"));

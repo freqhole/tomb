@@ -116,12 +116,12 @@
         },
         "./theme.css": "./dist/solid/ui/theme.css",
         "./testing": {
-            "browser": {
-                "types": "./dist/testing/browser.d.ts",
-                "default": "./dist/testing/browser.js"
-            },
             "types": "./dist/testing/index.d.ts",
             "import": "./dist/testing/index.js"
+        },
+        "./testing/vitest": {
+            "types": "./dist/testing/vitest.d.ts",
+            "import": "./dist/testing/vitest.js"
         }
     },
     "scripts": {

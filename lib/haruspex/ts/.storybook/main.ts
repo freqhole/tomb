@@ -22,7 +22,7 @@ export default defineMain({
       { find: "@freqhole/haruspex/solid/ui", replacement: fileURLToPath(new URL("../src/solid/ui/index.ts", import.meta.url)) },
       { find: "@freqhole/haruspex/theme.css", replacement: fileURLToPath(new URL("../src/solid/ui/theme.css", import.meta.url)) },
       { find: "@freqhole/haruspex/i18n", replacement: fileURLToPath(new URL("../src/i18n/index.ts", import.meta.url)) },
-      { find: "@freqhole/haruspex/testing", replacement: fileURLToPath(new URL("../src/testing/browser.ts", import.meta.url)) },
+      { find: /^@freqhole\/haruspex\/testing$/, replacement: fileURLToPath(new URL("../src/testing/index.ts", import.meta.url)) },
     ];
     config.resolve.alias = Array.isArray(config.resolve.alias)
       ? [...aliases, ...config.resolve.alias]

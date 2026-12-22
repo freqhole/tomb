@@ -1,62 +1,39 @@
-// node test utilities include the browser-compatible fixture exports as
-// well as vitest doubles, protocol file loaders, and the indexeddb harness.
-
+// browser-safe testing fixtures. helpers that need vitest, node builtins or
+// fake-indexeddb are exported from `./vitest.ts` (`@freqhole/haruspex/testing/vitest`).
+export { makeIdentity, makeIdentities } from "./fixtures/identity-fixtures.js";
 export {
-  makeIdentity,
-  makeIdentities,
   makeKnockScope,
   makeKnockRecord,
   makeKnockDecision,
   makeKnockRecords,
+} from "./fixtures/knock-fixtures.js";
+export {
   makeFriendDirectoryEntry,
   makeFriendDirectoryEntries,
   makeSavedRemote,
   makePendingRemote,
   type SavedRemote,
   type PendingRemote,
-  MemoryGrantPreview,
-  MemoryStrongAuthorizer,
+} from "./fixtures/state-data-fixtures.js";
+export { MemoryGrantPreview, MemoryStrongAuthorizer } from "./doubles/knock-authorizer.js";
+export {
   makeGroupSummary,
   makeGroupMember,
   makeHubAccountState,
   type HubAccountStateData,
   type HubAccountStateCommands,
+} from "./doubles/group-doubles.js";
+export {
   createHubClientDouble,
   createHubSelectionDouble,
   type HubClientDoubleOptions,
   type HubSelectionDoubleOptions,
-  storyPeople,
-  addFriendStage,
-  addFriendStateFixtures,
-  cast,
-  castByKey,
-  castKey,
-  castSigner,
-  createLoopbackNetwork,
-  createManualClock,
-  createScenarioStepper,
-  createSeqIds,
-  expectScenarioPasses,
-  parseDuration,
-  parseScenario,
-  runScenario,
-  settleScenario,
-  buildWorld,
-  countingTransport,
-  castDirectory,
-  expectDeclaredNotices,
-  previousPeers,
-  type DeclaredScenario,
-} from "./browser.js";
-export {
-  createFakeWebauthnTransport,
-  FAKE_CEREMONY_DEPS,
-  FAKE_CREDENTIAL,
-  FAKE_REGISTRATION_CHALLENGE,
-  FAKE_AUTHENTICATION_CHALLENGE,
-  resetFakeCeremonyDeps,
-} from "./doubles/webauthn-mocks.js";
-export { createFakeEndpointAdapter } from "./fixtures/state-fixtures.js";
-export { loadProtocolFixtures, loadProtocolFixture } from "./fixtures/protocol-fixtures.js";
-export { setupFakeIndexedDB, teardownFakeIndexedDB } from "./idb-harness.js";
+} from "./doubles/hub-doubles.js";
+export { storyPeople, addFriendStage, addFriendStateFixtures } from "./fixtures/view-model-fixtures.js";
 export { friendListStage, friendRequestsStage } from "./fixtures/friends-requests-fixtures.js";
+export { createManualClock } from "./peer/clock.js";
+export { createLoopbackNetwork } from "./peer/loopback.js";
+export { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario, settleScenario } from "./peer/scenario.js";
+export { buildWorld, countingTransport, castDirectory } from "./peer/world.js";
+export { expectDeclaredNotices, previousPeers, type DeclaredScenario } from "./peer/declared.js";
+export { cast, castByKey, castKey, castSigner, createSeqIds } from "./peer/cast.js";

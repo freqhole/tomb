@@ -3,7 +3,7 @@
 import { render } from "solid-js/web";
 import type { JSX } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createFakeWebauthnTransport, FAKE_CREDENTIAL } from "@freqhole/haruspex/testing";
+import { createFakeWebauthnTransport, FAKE_CREDENTIAL } from "@freqhole/haruspex/testing/vitest";
 import { loginWithPasskey, registerWithPasskey } from "@freqhole/haruspex/webauthn";
 import { authenticate } from "../../app/services/remotes/authService";
 import { ReauthModal } from "./ReauthModal";

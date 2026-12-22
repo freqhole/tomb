@@ -232,7 +232,8 @@ framework-free core subpaths; `solid-js` is an optional peer dependency for the
 | `./solid/ui`    | styled Solid components for people, friends, access, connections and inbox  |
 | `./solid/ui/accounts` | styled auth form, hub selector and hub account panel                    |
 | `./theme.css`   | shared stylesheet for both styled Solid entrypoints                           |
-| `./testing`     | fixtures + fakes for consumer test suites                                    |
+| `./testing`     | browser-safe fixtures + fakes for consumer test suites and stories           |
+| `./testing/vitest` | vitest webauthn and endpoint doubles, protocol fixture loaders, fake IndexedDB harness (node only) |
 
 import `HxAuthForm`, `HxHubSelector`, `HxHubAccountPanel` and their prop types
 from `@freqhole/haruspex/solid/ui/accounts` rather than `./solid/ui`.
