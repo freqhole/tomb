@@ -41,6 +41,8 @@ const FORMAT_VERSION: u8 = 1;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BackupKind {
+    /// taken automatically before adopting existing setup data.
+    PreSetup,
     /// taken automatically before pending migrations are applied.
     PreMigration,
     /// taken on request; never pruned automatically.
@@ -52,6 +54,7 @@ pub enum BackupKind {
 impl BackupKind {
     pub(crate) fn directory_name(self) -> &'static str {
         match self {
+            BackupKind::PreSetup => "pre-setup",
             BackupKind::PreMigration => "pre-migration",
             BackupKind::Manual => "manual",
             BackupKind::PreRestore => "pre-restore",
@@ -177,7 +180,8 @@ fn backup_failed(error: anyhow::Error) -> GrimoireError {
 }
 
 /// back up the app's existing databases, config and identity key.
-/// at least one supported file must exist.
+/// at least one supported file must exist, except for pre-setup backups where
+/// the detected data may consist only of excluded blob storage or backups.
 pub async fn create_backup(
     config: &GrimoireConfig,
     options: BackupOptions,
@@ -274,8 +278,11 @@ async fn write_backup(
             migration_version,
         });
     }
-    if entries.is_empty() {
+    if entries.is_empty() && options.kind != BackupKind::PreSetup {
         bail!("there are no supported files to back up");
+    }
+    if entries.is_empty() {
+        not_included.push("no supported files were present to back up".to_string());
     }
     let manifest = BackupManifest {
         format_version: FORMAT_VERSION,
@@ -385,6 +392,7 @@ pub fn read_manifest(directory: &Path) -> Result<BackupManifest> {
 pub fn list_backups(config: &GrimoireConfig) -> Vec<BackupSummary> {
     let mut found = Vec::new();
     for kind in [
+        BackupKind::PreSetup,
         BackupKind::PreMigration,
         BackupKind::Manual,
         BackupKind::PreRestore,

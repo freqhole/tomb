@@ -250,6 +250,7 @@ async fn build_test_app() -> TestApp {
     let config_path = tempdir.path().join("freqhole-config.toml");
 
     let setup_config = SetupConfig {
+        existing_data_confirmation: None,
         config_path,
         data_dir,
         server_name: "test-server".to_string(),

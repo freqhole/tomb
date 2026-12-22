@@ -8,6 +8,7 @@ use grimoire::setup::{
     check_dependencies, extract_spume_to, get_defaults, get_local_defaults, has_embedded_spume,
     ScanDir, SetupConfig, SetupService,
 };
+use std::io::Write;
 use std::path::PathBuf;
 
 #[derive(Args)]
@@ -60,9 +61,12 @@ pub struct SetupArgs {
     #[arg(long)]
     pub allowed_origins: Option<String>,
 
-    /// force setup even if config already exists
+    /// accepted for compatibility; does not bypass existing data confirmation
     #[arg(long)]
     pub force: bool,
+    /// confirm the canonical path when adopting existing data
+    #[arg(long, value_name = "PATH")]
+    pub confirm_existing_data: Option<String>,
     /// enable local unix socket controls (for OLED/buttons)
     #[arg(long)]
     pub control_socket: bool,
@@ -167,12 +171,7 @@ pub async fn run(args: SetupArgs) -> Result<()> {
             .map(PathBuf::from)?
     };
 
-    // check if config already exists
-    if config_path.exists() && !args.force {
-        println!("config file already exists: {}", config_path.display());
-        println!("use --force to overwrite");
-        return Ok(());
-    }
+    let config_existed = config_path.try_exists()?;
 
     let data_dir = if let Some(d) = args.data_dir {
         d
@@ -323,6 +322,7 @@ pub async fn run(args: SetupArgs) -> Result<()> {
 
     // use SetupService to run everything
     let setup_config = SetupConfig {
+        existing_data_confirmation: args.confirm_existing_data,
         control_socket_enabled: args.control_socket,
         config_path: config_path.clone(),
         data_dir: data_dir.clone(),
@@ -351,6 +351,12 @@ pub async fn run(args: SetupArgs) -> Result<()> {
     let service = SetupService::new();
     let result = service.run_setup(setup_config).await;
 
+    if let Some(backup) = &result.backup {
+        println!("backup saved to {}", backup.directory.display());
+        for exclusion in &backup.manifest.not_included {
+            println!("not backed up: {exclusion}");
+        }
+    }
     if result.success {
         println!("  ✓ config created: {}", result.config_path);
         println!("  ✓ database initialized");
@@ -390,6 +396,26 @@ pub async fn run(args: SetupArgs) -> Result<()> {
                         extract_result.files_extracted
                     );
                     // update config to enable static file serving
+                    if config_existed {
+                        let source = result
+                            .backup
+                            .as_ref()
+                            .and_then(|backup| {
+                                backup
+                                    .manifest
+                                    .entries
+                                    .iter()
+                                    .find(|entry| {
+                                        entry.role == grimoire::backup::BackupRole::Config
+                                    })
+                                    .map(|entry| backup.directory.join(&entry.name))
+                            })
+                            .ok_or_else(|| {
+                                anyhow::anyhow!("the existing config was not backed up")
+                            })?;
+                        let backup = backup_existing_config(&config_path, &source)?;
+                        println!("existing config saved to {}", backup.display());
+                    }
                     if let Err(e) = set_config_values(
                         &config_path,
                         &[
@@ -424,6 +450,13 @@ pub async fn run(args: SetupArgs) -> Result<()> {
         println!();
     } else {
         println!("setup failed:");
+        if let Some(report) = result
+            .error
+            .as_ref()
+            .and_then(|error| error.details.as_ref())
+        {
+            print_existing_data(report);
+        }
         for error in &result.errors {
             println!("  ✗ {}", error);
         }
@@ -431,4 +464,103 @@ pub async fn run(args: SetupArgs) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn print_existing_data(report: &grimoire::setup::DataDirReport) {
+    println!("existing data in {}:", report.canonical_data_dir.display());
+    if report.config_file {
+        println!("  config file");
+    }
+    if let Some(db) = &report.grimoire_db {
+        let users = db
+            .users
+            .map_or_else(|| "unavailable".to_string(), |n| n.to_string());
+        let songs = db
+            .songs
+            .map_or_else(|| "unavailable".to_string(), |n| n.to_string());
+        let migration = db
+            .highest_migration
+            .map_or_else(|| "unavailable".to_string(), |n| n.to_string());
+        println!("  grimoire.db: {users} users, {songs} songs, highest migration {migration}");
+        if db.counts_unavailable {
+            println!("  counts unavailable while the database has uncheckpointed WAL data");
+        }
+    }
+    if report.haruspex_db {
+        println!("  haruspex.db");
+    }
+    if report.reliquary_db {
+        println!("  reliquary.db");
+    }
+    if report.identity_key {
+        println!("  node identity key");
+    }
+    if report.blob_storage {
+        println!("  freqhole-blobz/");
+    }
+    for backup in &report.backups {
+        println!("  backup: {}", backup.display());
+    }
+    println!("{}", report.backup_exclusion);
+    println!(
+        "continuing opens and upgrades this data; choose another folder for a separate library, identity and access"
+    );
+    println!(
+        "to confirm, pass --confirm-existing-data '{}'",
+        report.canonical_data_dir.display()
+    );
+}
+
+fn backup_existing_config(
+    path: &std::path::Path,
+    source: &std::path::Path,
+) -> std::io::Result<PathBuf> {
+    let mut source = std::fs::File::open(source)?;
+    for index in 0..1000 {
+        let mut name = path.as_os_str().to_os_string();
+        if index == 0 {
+            name.push(".bak");
+        } else {
+            name.push(format!(".bak.{index}"));
+        }
+        let destination = PathBuf::from(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&destination)
+        {
+            Ok(mut target) => {
+                std::io::copy(&mut source, &mut target)?;
+                target.flush()?;
+                target.sync_all()?;
+                return Ok(destination);
+            }
+
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "could not choose a config backup name",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_config_backup_keeps_existing_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join("freqhole-config.toml");
+        let existing = directory.path().join("freqhole-config.toml.bak");
+        let source = directory.path().join("pre-setup-config.toml");
+        std::fs::write(&config, b"current config").unwrap();
+        std::fs::write(&source, b"original config").unwrap();
+        std::fs::write(&existing, b"previous backup").unwrap();
+        let saved = backup_existing_config(&config, &source).unwrap();
+        assert_eq!(std::fs::read(existing).unwrap(), b"previous backup");
+        assert_eq!(std::fs::read(saved).unwrap(), b"original config");
+    }
 }

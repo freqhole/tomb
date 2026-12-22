@@ -452,6 +452,7 @@ pub async fn run_setup_core(
     };
 
     let setup_config = grimoire::setup::SetupConfig {
+        existing_data_confirmation: None,
         control_socket_enabled: control_socket_enabled.unwrap_or(false),
         config_path: PathBuf::from(&config_path),
         data_dir: PathBuf::from(&data_dir),

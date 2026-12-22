@@ -6,8 +6,10 @@
 use serde::Serialize;
 use std::path::PathBuf;
 
+use crate::backup::{create_backup, BackupKind, BackupOptions, BackupSummary};
 use crate::config::{
     create_config_full, ensure_server_image_blob, get_config, init_config, ConfigError,
+    GrimoireConfig, CONFIG_TEMPLATE,
 };
 use crate::database;
 use crate::error::SetupStep;
@@ -23,6 +25,8 @@ pub const SYSTEM_ROOT_USERNAME: &str = "freqroot";
 /// configuration for setup wizard
 #[derive(Debug, Clone)]
 pub struct SetupConfig {
+    /// canonical data directory path typed by the user when adopting existing data
+    pub existing_data_confirmation: Option<String>,
     /// where to write the config file
     pub config_path: PathBuf,
     /// data directory (database, cache, media)
@@ -95,6 +99,49 @@ pub struct SetupResult {
     pub invite_code: Option<String>,
     pub scan_jobs_created: usize,
     pub errors: Vec<String>,
+    pub error: Option<SetupError>,
+    pub backup: Option<BackupSummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SetupError {
+    pub error_type: String,
+    pub detail: String,
+    pub details: Option<super::DataDirReport>,
+}
+
+impl SetupResult {
+    fn fail(&mut self, error: GrimoireError, details: Option<super::DataDirReport>) {
+        self.errors.push(error.to_string());
+        self.error = Some(SetupError {
+            error_type: error.error_type(),
+            detail: error.to_string(),
+            details,
+        });
+    }
+}
+
+fn setup_backup_config(config: &SetupConfig) -> Result<GrimoireConfig, GrimoireError> {
+    let mut backup_config = if config.config_path.try_exists()? {
+        let mut existing = crate::config::read_config_from_file(&config.config_path)?;
+        existing.loaded_from = Some(config.config_path.clone());
+        existing
+    } else {
+        let mut fresh: GrimoireConfig = toml::from_str(CONFIG_TEMPLATE)
+            .map_err(|error| ConfigError::ParseError(error.to_string()))?;
+        fresh.data_dir = config.data_dir.clone();
+        fresh
+    };
+    let selected = super::inspect::canonical_data_dir(&config.data_dir)?;
+    let actual = super::inspect::canonical_data_dir(&backup_config.data_dir)?;
+    if selected != actual {
+        return Err(GrimoireError::SetupDataDirMismatch {
+            selected: selected.display().to_string(),
+            actual: actual.display().to_string(),
+        });
+    }
+    backup_config.data_dir = selected;
+    Ok(backup_config)
 }
 
 /// setup service handles the complete setup flow
@@ -124,7 +171,124 @@ impl SetupService {
             invite_code: None,
             scan_jobs_created: 0,
             errors: Vec::new(),
+            error: None,
+            backup: None,
         };
+
+        let report = match super::inspect_data_dir(&config.config_path, &config.data_dir).await {
+            Ok(report) => report,
+            Err(error) => {
+                result.fail(error, None);
+                return result;
+            }
+        };
+        match crate::storage_migration::pending(&config.config_path) {
+            Ok(true) => {
+                result.fail(GrimoireError::SetupPendingStorageMove, None);
+                return result;
+            }
+            Err(error) => {
+                result.fail(
+                    GrimoireError::SetupPendingStorageMoveCheckFailed {
+                        message: error.to_string(),
+                    },
+                    None,
+                );
+                return result;
+            }
+            Ok(false) => {}
+        }
+        if !report.is_empty()
+            && report
+                .canonical_data_dir
+                .to_str()
+                .is_none_or(|path| config.existing_data_confirmation.as_deref() != Some(path))
+        {
+            let error = GrimoireError::ExistingDataFound {
+                report: Box::new(report.clone()),
+            };
+            result.fail(error, Some(report));
+            return result;
+        }
+        if crate::is_config_initialized() {
+            let current = get_config();
+            let selected_config = super::inspect::canonical_data_dir(&config.config_path);
+            let actual_config = current
+                .loaded_from
+                .as_ref()
+                .map(|path| super::inspect::canonical_data_dir(path));
+            let (selected_config, actual_config) = match (selected_config, actual_config) {
+                (Ok(selected), Some(Ok(actual))) => (selected, actual),
+                (Err(error), _) | (_, Some(Err(error))) => {
+                    result.fail(error.into(), None);
+                    return result;
+                }
+                (_, None) => {
+                    result.fail(
+                        GrimoireError::SetupConfigMismatch {
+                            selected: config.config_path.display().to_string(),
+                            actual: "unknown".to_string(),
+                        },
+                        None,
+                    );
+                    return result;
+                }
+            };
+            if selected_config != actual_config {
+                result.fail(
+                    GrimoireError::SetupConfigMismatch {
+                        selected: config.config_path.display().to_string(),
+                        actual: current.loaded_from.map_or_else(
+                            || "unknown".to_string(),
+                            |path| path.display().to_string(),
+                        ),
+                    },
+                    None,
+                );
+                return result;
+            }
+            match super::inspect::canonical_data_dir(&current.data_dir) {
+                Ok(actual) if actual == report.canonical_data_dir => {}
+                Ok(actual) => {
+                    result.fail(
+                        GrimoireError::SetupDataDirMismatch {
+                            selected: report.canonical_data_dir.display().to_string(),
+                            actual: actual.display().to_string(),
+                        },
+                        None,
+                    );
+                    return result;
+                }
+                Err(error) => {
+                    result.fail(error.into(), None);
+                    return result;
+                }
+            }
+        }
+        if !report.is_empty() {
+            let backup_config = match setup_backup_config(&config) {
+                Ok(config) => config,
+                Err(error) => {
+                    result.fail(error, None);
+                    return result;
+                }
+            };
+            match create_backup(
+                &backup_config,
+                BackupOptions {
+                    kind: BackupKind::PreSetup,
+                    include_blob_data: false,
+                },
+            )
+            .await
+            {
+                Ok(backup) => result.backup = Some(backup),
+                Err(error) => {
+                    result.fail(error, None);
+                    return result;
+                }
+            }
+        }
 
         // step 1: ensure directories exist (non-destructive)
         if let Err(e) = self.ensure_directories(&config) {
@@ -520,36 +684,75 @@ impl Default for SetupService {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sqlx::{Connection, SqliteConnection};
+    use std::collections::BTreeMap;
+    use std::path::Path;
+
+    fn setup_config(root: &Path) -> SetupConfig {
+        SetupConfig {
+            existing_data_confirmation: None,
+            config_path: root.join("freqhole-config.toml"),
+            data_dir: root.join("data"),
+            server_name: "test".into(),
+            server_port: 8081,
+            description: None,
+            image_path: None,
+            admin_username: None,
+            generate_api_key: false,
+            generate_invite_code: false,
+            ytdlp_available: false,
+            fetch_music_dir: None,
+            initial_scan_dirs: vec![],
+            allowed_origins: None,
+            ffmpeg_path: None,
+            ffprobe_path: None,
+            ytdlp_path: None,
+            server_enabled: None,
+            federation_enabled: None,
+            knocking_enabled: None,
+            remote_admin_enabled: None,
+            radio_enabled: None,
+            fetch_music_enabled: None,
+            control_socket_enabled: false,
+        }
+    }
+
+    fn file_hashes(root: &Path) -> BTreeMap<PathBuf, blake3::Hash> {
+        walkdir::WalkDir::new(root)
+            .into_iter()
+            .map(Result::unwrap)
+            .filter(|entry| entry.file_type().is_file())
+            .map(|entry| {
+                let path = entry.path().strip_prefix(root).unwrap().to_path_buf();
+                (path, blake3::hash(&std::fs::read(entry.path()).unwrap()))
+            })
+            .collect()
+    }
+
+    async fn old_database(path: &Path) {
+        let options = sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true);
+        let mut db = SqliteConnection::connect_with(&options).await.unwrap();
+        for statement in [
+            "CREATE TABLE user_accountz (id TEXT)",
+            "INSERT INTO user_accountz VALUES ('one'), ('two')",
+            "CREATE TABLE songz (id TEXT)",
+            "INSERT INTO songz VALUES ('one'), ('two'), ('three')",
+            "CREATE TABLE _sqlx_migrations (version INTEGER, success INTEGER)",
+            "INSERT INTO _sqlx_migrations VALUES (5, 1)",
+        ] {
+            sqlx::query(statement).execute(&mut db).await.unwrap();
+        }
+        db.close().await.unwrap();
+    }
 
     #[test]
     fn new_config_persists_control_socket_choice_and_preserves_existing_config() {
         for enabled in [false, true] {
             let directory = tempfile::tempdir().unwrap();
-            let config = SetupConfig {
-                config_path: directory.path().join("freqhole-config.toml"),
-                data_dir: directory.path().join("data"),
-                server_name: "test".into(),
-                server_port: 8081,
-                description: None,
-                image_path: None,
-                admin_username: None,
-                generate_api_key: false,
-                generate_invite_code: false,
-                ytdlp_available: false,
-                fetch_music_dir: None,
-                initial_scan_dirs: vec![],
-                allowed_origins: None,
-                ffmpeg_path: None,
-                ffprobe_path: None,
-                ytdlp_path: None,
-                server_enabled: None,
-                federation_enabled: None,
-                knocking_enabled: None,
-                remote_admin_enabled: None,
-                radio_enabled: None,
-                fetch_music_enabled: None,
-                control_socket_enabled: enabled,
-            };
+            let mut config = setup_config(directory.path());
+            config.control_socket_enabled = enabled;
             let service = SetupService::new();
             service.create_config_file_if_missing(&config).unwrap();
             let text = std::fs::read_to_string(&config.config_path).unwrap();
@@ -563,5 +766,226 @@ mod tests {
                 text
             );
         }
+    }
+
+    #[tokio::test]
+    async fn inspection_and_unconfirmed_setup_never_change_existing_files() {
+        for existing in ["grimoire.db", "iroh-identity.key", "haruspex.db"] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut config = setup_config(directory.path());
+            std::fs::create_dir(&config.data_dir).unwrap();
+            let path = config.data_dir.join(existing);
+            if existing == "grimoire.db" {
+                old_database(&path).await;
+            } else {
+                std::fs::write(&path, b"existing data").unwrap();
+            }
+            let before = file_hashes(directory.path());
+            let report = super::super::inspect_data_dir(&config.config_path, &config.data_dir)
+                .await
+                .unwrap();
+            assert!(!report.is_empty());
+            if let Some(db) = &report.grimoire_db {
+                assert_eq!(
+                    (db.users, db.songs, db.highest_migration),
+                    (Some(2), Some(3), Some(5))
+                );
+            }
+            assert_eq!(file_hashes(directory.path()), before);
+            for confirmation in [None, Some("wrong path".to_string())] {
+                config.existing_data_confirmation = confirmation;
+                let result = SetupService::new().run_setup(config.clone()).await;
+                assert_eq!(
+                    result.error.as_ref().unwrap().error_type,
+                    "existing_data_found"
+                );
+                assert!(result.error.unwrap().details.is_some());
+                assert_eq!(file_hashes(directory.path()), before);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn wal_counts_are_unavailable_without_changing_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = setup_config(directory.path());
+        std::fs::create_dir(&config.data_dir).unwrap();
+        old_database(&config.data_dir.join("grimoire.db")).await;
+        std::fs::write(config.data_dir.join("grimoire.db-wal"), b"uncheckpointed").unwrap();
+        let before = file_hashes(directory.path());
+        let report = super::super::inspect_data_dir(&config.config_path, &config.data_dir)
+            .await
+            .unwrap();
+        let db = report.grimoire_db.unwrap();
+        assert!(db.counts_unavailable);
+        assert_eq!(
+            (db.users, db.songs, db.highest_migration),
+            (None, None, None)
+        );
+        assert_eq!(file_hashes(directory.path()), before);
+    }
+
+    #[tokio::test]
+    async fn pending_storage_move_stops_setup_without_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = setup_config(directory.path());
+        std::fs::create_dir(&config.data_dir).unwrap();
+        SetupService::new()
+            .create_config_file_if_missing(&config)
+            .unwrap();
+        std::fs::write(
+            config.config_path.with_extension("toml.storage-move.json"),
+            b"pending move",
+        )
+        .unwrap();
+        config.existing_data_confirmation = Some(
+            std::fs::canonicalize(&config.data_dir)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string(),
+        );
+        let before = file_hashes(directory.path());
+        let result = SetupService::new().run_setup(config).await;
+        assert_eq!(
+            result.error.unwrap().error_type,
+            "setup_pending_storage_move"
+        );
+        assert!(result.backup.is_none());
+        assert_eq!(file_hashes(directory.path()), before);
+    }
+
+    #[tokio::test]
+    async fn setup_backup_without_config_preserves_key() {
+        for name in ["iroh-identity.key", "grimoire.db", "haruspex.db"] {
+            let directory = tempfile::tempdir().unwrap();
+            let config = setup_config(directory.path());
+            std::fs::create_dir(&config.data_dir).unwrap();
+            if name.ends_with(".db") {
+                old_database(&config.data_dir.join(name)).await;
+            } else {
+                std::fs::write(config.data_dir.join(name), b"key").unwrap();
+            }
+            assert!(!config.config_path.exists());
+            let backup_config = setup_backup_config(&config).unwrap();
+            let backup = create_backup(
+                &backup_config,
+                BackupOptions {
+                    kind: BackupKind::PreSetup,
+                    include_blob_data: false,
+                },
+            )
+            .await
+            .unwrap();
+            assert!(backup.directory.join(name).is_file());
+            if name == "iroh-identity.key" {
+                assert_eq!(std::fs::read(backup.directory.join(name)).unwrap(), b"key");
+            }
+            assert!(!config.config_path.exists());
+            assert_eq!(
+                backup_config.backup_dir(),
+                std::fs::canonicalize(&config.data_dir)
+                    .unwrap()
+                    .join("backups")
+            );
+        }
+    }
+
+    #[test]
+    fn fresh_and_confirmed_setup_run_in_isolation() {
+        for case in [
+            "fresh",
+            "iroh-identity.key",
+            "grimoire.db",
+            "haruspex.db",
+            "freqhole-blobz",
+        ] {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--ignored",
+                    "--exact",
+                    "setup::service::tests::isolated_setup_cases",
+                    "--nocapture",
+                ])
+                .env("SETUP_TEST_CASE", case)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "run in an isolated process by fresh_and_confirmed_setup_run_in_isolation"]
+    async fn isolated_setup_cases() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = setup_config(directory.path());
+        let case = std::env::var("SETUP_TEST_CASE").unwrap();
+        if case != "fresh" {
+            std::fs::create_dir(&config.data_dir).unwrap();
+            let path = config.data_dir.join(&case);
+            if case == "freqhole-blobz" {
+                std::fs::create_dir(&path).unwrap();
+                std::fs::write(path.join("marker"), b"existing blob").unwrap();
+            } else if case.ends_with(".db") {
+                let options = sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true);
+                let mut db = SqliteConnection::connect_with(&options).await.unwrap();
+                sqlx::query("CREATE TABLE existing_marker (id INTEGER)")
+                    .execute(&mut db)
+                    .await
+                    .unwrap();
+                db.close().await.unwrap();
+            } else {
+                std::fs::write(&path, b"existing key").unwrap();
+            }
+            config.existing_data_confirmation = Some(
+                std::fs::canonicalize(&config.data_dir)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string(),
+            );
+            let adopted = SetupService::new().run_setup(config.clone()).await;
+            let backup = adopted
+                .backup
+                .as_ref()
+                .expect("backup is taken before setup");
+            if case == "freqhole-blobz" {
+                assert!(backup.manifest.entries.is_empty());
+                assert_eq!(
+                    std::fs::read(path.join("marker")).unwrap(),
+                    b"existing blob"
+                );
+            } else {
+                assert!(backup.directory.join(&case).is_file());
+            }
+            assert!(config.config_path.is_file(), "{:?}", adopted.errors);
+            assert!(adopted.success, "{:?}", adopted.errors);
+            return;
+        }
+        let report = super::super::inspect_data_dir(&config.config_path, &config.data_dir)
+            .await
+            .unwrap();
+        assert!(report.is_empty());
+        let first = SetupService::new().run_setup(config.clone()).await;
+        assert!(first.success, "{:?}", first.errors);
+        assert!(first.backup.is_none());
+
+        config.existing_data_confirmation = Some(
+            std::fs::canonicalize(&config.data_dir)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_string(),
+        );
+        let adopted = SetupService::new().run_setup(config).await;
+        let backup = adopted
+            .backup
+            .as_ref()
+            .expect("backup is taken before setup");
+        assert!(backup.directory.join("grimoire.db").is_file());
+        assert!(backup.directory.join("manifest.json").is_file());
+        assert!(adopted.success, "{:?}", adopted.errors);
     }
 }

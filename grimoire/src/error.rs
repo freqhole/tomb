@@ -148,6 +148,23 @@ pub enum GrimoireError {
     #[error("setup failed at {step}: {message}")]
     SetupFailed { step: SetupStep, message: String },
 
+    #[error("existing data found; type the data directory path to confirm")]
+    ExistingDataFound {
+        report: Box<crate::setup::DataDirReport>,
+    },
+
+    #[error("configured data directory {actual} does not match selected directory {selected}")]
+    SetupDataDirMismatch { selected: String, actual: String },
+
+    #[error("initialized config {actual} does not match selected config {selected}")]
+    SetupConfigMismatch { selected: String, actual: String },
+
+    #[error("a storage move is pending; close other freqhole apps and run `rathole --config <config> config storage apply` to resume it (verified source files may be deleted), or `rathole --config <config> config storage cancel` if it has not started; replace <config> with the config path and keep both folders if it fails")]
+    SetupPendingStorageMove,
+
+    #[error("could not check for a pending storage move: {message}")]
+    SetupPendingStorageMoveCheckFailed { message: String },
+
     #[error("duplicate song: {blob_id}")]
     DuplicateSong { blob_id: String },
 
@@ -313,6 +330,11 @@ impl GrimoireError {
             GrimoireError::MetadataExtraction { .. } => false,
             GrimoireError::ThumbnailGeneration { .. } => false,
             GrimoireError::SetupFailed { .. } => false,
+            GrimoireError::ExistingDataFound { .. } => false,
+            GrimoireError::SetupDataDirMismatch { .. } => false,
+            GrimoireError::SetupConfigMismatch { .. } => false,
+            GrimoireError::SetupPendingStorageMove => false,
+            GrimoireError::SetupPendingStorageMoveCheckFailed { .. } => false,
             GrimoireError::MusicBrainzConfig(_) => false,
             GrimoireError::MusicBrainzNoResults => false,
             GrimoireError::FfmpegFailed { .. } => false,

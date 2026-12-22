@@ -355,6 +355,7 @@ impl WizardApp {
             }
         };
         Ok(SetupConfig {
+            existing_data_confirmation: None,
             control_socket_enabled: self.enable_control_socket,
             config_path: self.config_path.clone(),
             data_dir,
