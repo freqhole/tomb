@@ -75,7 +75,7 @@
     "postcss": "^8.5.6",
     "postcss-preset-env": "^11.6.3",
     "prettier": "^3.10.2",
-    "solid-js": "^1.9.20",
+    "solid-js": "^2.0.5",
     "storybook": "^10.6.10",
     "storybook-solidjs-vite": "^10.7.1",
     "tailwindcss": "^4.3.5",
