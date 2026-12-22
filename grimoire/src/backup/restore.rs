@@ -111,8 +111,15 @@ pub async fn restore_backup(
             migration_version: entry.migration_version,
         });
     }
-    if !actions.iter().any(|a| a.role == BackupRole::Grimoire) {
-        return Err(refused("the backup has no main database"));
+    if actions.is_empty() {
+        return Err(refused("the backup has no files selected for restoration"));
+    }
+    if !manifest
+        .entries
+        .iter()
+        .any(|e| e.role == BackupRole::Grimoire)
+    {
+        warnings.push("this is a partial backup with no main database".to_string());
     }
     if manifest
         .entries
@@ -140,7 +147,7 @@ pub async fn restore_backup(
     }
     if !options.confirm_overwrite {
         return Err(refused(
-            "restoring replaces the current databases; confirm the overwrite, or run a dry run first",
+            "restoring replaces current files; confirm the overwrite, or run a dry run first",
         ));
     }
     let config_path = config
@@ -152,10 +159,7 @@ pub async fn restore_backup(
         .map_err(|e| refused(format!("stop every freqhole app first: {e:#}")))?;
 
     let restores_blob_data = plan.actions.iter().any(|a| a.role == BackupRole::BlobData);
-    if BackupRole::Grimoire
-        .live_path(config)
-        .is_some_and(|p| p.is_file())
-    {
+    if plan.actions.iter().any(|action| action.overwrites_existing) {
         plan.safety_backup = Some(
             create_backup(
                 config,

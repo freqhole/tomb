@@ -176,7 +176,8 @@ fn backup_failed(error: anyhow::Error) -> GrimoireError {
     }
 }
 
-/// back up the app's databases, config and identity key.
+/// back up the app's existing databases, config and identity key.
+/// at least one supported file must exist.
 pub async fn create_backup(
     config: &GrimoireConfig,
     options: BackupOptions,
@@ -273,11 +274,8 @@ async fn write_backup(
             migration_version,
         });
     }
-    if !entries.iter().any(|e| e.role == BackupRole::Grimoire) {
-        bail!(
-            "the main database does not exist: {}",
-            config.database_path().display()
-        );
+    if entries.is_empty() {
+        bail!("there are no supported files to back up");
     }
     let manifest = BackupManifest {
         format_version: FORMAT_VERSION,

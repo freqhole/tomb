@@ -337,6 +337,38 @@ async fn restore_requires_confirmation_then_restores_and_saves_the_current_files
 }
 
 #[tokio::test]
+async fn partial_backup_restores_identity_and_saves_the_replaced_key() {
+    let f = Fixture::new();
+    let key = f.data_dir().join("iroh-identity.key");
+    fs::write(&key, b"original key").unwrap();
+    let mut source_config = f.config.clone();
+    source_config.loaded_from = None;
+    let summary = create_backup(&source_config, manual()).await.unwrap();
+    assert_eq!(summary.manifest.entries.len(), 1);
+    assert_eq!(summary.manifest.entries[0].role, BackupRole::IrohIdentity);
+
+    fs::write(&key, b"replacement key").unwrap();
+    let plan = restore_backup(
+        &f.config,
+        &summary.directory,
+        RestoreOptions {
+            confirm_overwrite: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(fs::read(&key).unwrap(), b"original key");
+    assert!(plan.warnings.iter().any(|w| w.contains("partial backup")));
+    let safety = plan.safety_backup.unwrap();
+    assert_eq!(
+        fs::read(safety.directory.join("iroh-identity.key")).unwrap(),
+        b"replacement key"
+    );
+}
+
+#[tokio::test]
 async fn restore_refuses_a_newer_or_damaged_backup() {
     let f = Fixture::new();
     f.populate(None).await;
