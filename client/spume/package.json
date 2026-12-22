@@ -81,7 +81,7 @@
     "tailwindcss": "^4.3.5",
     "terser": "^5.51.4",
     "ts-prune": "^0.10.3",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vite-plugin-solid": "^2.11.17",
     "vite-plugin-wasm": "^3.6.0",
