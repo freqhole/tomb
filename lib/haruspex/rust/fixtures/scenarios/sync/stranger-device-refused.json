@@ -1,0 +1,10 @@
+{
+  "name": "stranger-device-refused",
+  "cast": ["nancy", "sluggo"],
+  "peers": { "nancy": { "sync": { "identity": "nancy" } } },
+  "steps": [
+    { "peer": "sluggo", "do": "syncProbe", "args": { "peer": "nancy", "as": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "findings": ["sync_not_sibling"], "sync": { "activeDevices": ["nancy"], "messages": 0 } } }
+  ]
+}

@@ -6,7 +6,9 @@ export const InboxItemSchema = z.intersection(z.intersection(z.object({
   rev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   updated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   deleted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
-  v: z.number().int().min(1).max(0xffffffff)
+  v: z.number().int().min(1).max(0xffffffff),
+  hlc: z.string().optional(),
+  origin: z.string().nullish()
 }), z.object({ ext: z.record(z.string(), z.any()), extra: z.record(z.string(), z.any()) })), z.object({
   kind: z.string().min(1),
   app: z.string().min(1),

@@ -16,6 +16,7 @@ function checkedUpsert<T extends { readonly rev: number; readonly v: number }>(
   rows: readonly T[],
   record: T,
   id: (value: T) => string,
+  sync?: boolean,
 ): T[] {
   const recordId = id(record);
   assertSupportedRecord({ id: recordId, v: record.v });
@@ -23,7 +24,7 @@ function checkedUpsert<T extends { readonly rev: number; readonly v: number }>(
   if (existing !== undefined) {
     assertSupportedRecord({ id: recordId, v: existing.v });
     if (JSON.stringify(existing) === JSON.stringify(record)) return [...rows];
-    if (record.rev <= existing.rev) {
+    if (record.rev < existing.rev || (!sync && record.rev === existing.rev)) {
       throw new SocialStoreError("conflict", `record revision did not advance: ${recordId}`);
     }
   }
@@ -54,6 +55,7 @@ export function applyDelta(
   delta: SocialDelta,
   deltaSchema: ReturnType<typeof socialDeltaSchema>,
   snapshotSchema: ReturnType<typeof socialSnapshotSchema>,
+  mode?: "sync",
 ): SocialSnapshot {
   const parsed = deltaSchema.parse(delta);
   if (parsed.claim !== null) {
@@ -68,10 +70,10 @@ export function applyDelta(
           draft = { ...draft, policy: checkedUpsert([draft.policy], record.record, (value) => value.id)[0] };
           break;
         case "pending_request":
-          draft = { ...draft, pendingRequests: checkedUpsert(draft.pendingRequests, record.record, (value) => value.id) };
+          draft = { ...draft, pendingRequests: checkedUpsert(draft.pendingRequests, record.record, (value) => value.id, mode === "sync") };
           break;
         case "outbound_request":
-          draft = { ...draft, outboundRequests: checkedUpsert(draft.outboundRequests, record.record, (value) => value.id) };
+          draft = { ...draft, outboundRequests: checkedUpsert(draft.outboundRequests, record.record, (value) => value.id, mode === "sync") };
           break;
         case "relay_queue_item":
           draft = { ...draft, relayItems: checkedUpsert(draft.relayItems, record.record, (value) => value.id) };
@@ -92,6 +94,7 @@ export function applyDelta(
               draft.edges,
               record.record as typeof draft.edges[number],
               (edge) => typeof edge.record_id === "string" ? edge.record_id : edge.id,
+              mode === "sync",
             ),
           };
           break;

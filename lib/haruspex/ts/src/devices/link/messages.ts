@@ -39,7 +39,7 @@ const statement = z.object({
   at: UnixMillisSchema,
   label: z.string().refine((text) => [...text].length <= 64).optional(),
 }) satisfies z.ZodType<DeviceOpStatement, unknown>;
-const op = z.object({
+export const DeviceOpWireSchema = z.object({
   id: z.string().min(1).max(128),
   statement,
   signature,
@@ -64,7 +64,7 @@ const LinkAddSchema = message("haruspex:link-add", {
   statement: statement.extend({ kind: z.literal("add_key"), deps: depIds.min(1).readonly() }),
 });
 const LinkAcceptedSchema = message("haruspex:link-accepted", { accepted: signature });
-const LinkDoneSchema = message("haruspex:link-done", { ops: z.array(op).max(MAX_LINK_OPS), bundle: LinkBundleSchema });
+const LinkDoneSchema = message("haruspex:link-done", { ops: z.array(DeviceOpWireSchema).max(MAX_LINK_OPS), bundle: LinkBundleSchema });
 const LinkResultSchema = message("haruspex:link-result", { ok: z.boolean(), reason: z.enum(LINK_FAILURES).optional() });
 
 export type LinkRequest = z.infer<typeof LinkRequestSchema>;

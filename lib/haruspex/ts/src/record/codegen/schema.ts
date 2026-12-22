@@ -6,7 +6,9 @@ export const EnvelopeSchema = z.object({
   rev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   updated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   deleted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
-  v: z.number().int().min(1).max(0xffffffff)
+  v: z.number().int().min(1).max(0xffffffff),
+  hlc: z.string().optional(),
+  origin: z.string().nullish()
 });
 export type Envelope = z.infer<typeof EnvelopeSchema>;
 

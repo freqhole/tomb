@@ -9,6 +9,10 @@ pub struct Envelope {
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
     pub v: u32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub hlc: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -19,6 +23,10 @@ struct RawEnvelope {
     #[serde(default)]
     deleted_at: Option<i64>,
     v: u32,
+    #[serde(default)]
+    hlc: String,
+    #[serde(default)]
+    origin: Option<String>,
 }
 
 impl TryFrom<RawEnvelope> for Envelope {
@@ -37,6 +45,8 @@ impl TryFrom<RawEnvelope> for Envelope {
             updated_at: raw.updated_at,
             deleted_at: raw.deleted_at,
             v: raw.v,
+            hlc: raw.hlc,
+            origin: raw.origin,
         })
     }
 }
@@ -63,6 +73,8 @@ impl Envelope {
             updated_at: now,
             deleted_at: None,
             v: 1,
+            hlc: String::new(),
+            origin: None,
         })
     }
 
@@ -84,6 +96,8 @@ impl ZodSchema for Envelope {
             ("updated_at", &safe_integer),
             ("deleted_at", &format!("{}.nullable()", safe_integer)),
             ("v", &version),
+            ("hlc", &format!("{}.optional()", zod_string())),
+            ("origin", &format!("{}.nullish()", zod_string())),
         ])
     }
 }

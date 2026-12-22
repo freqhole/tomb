@@ -1,4 +1,5 @@
 use super::*;
+use crate::profile::PeerDirectory;
 use crate::record::MAX_EXTRA_BYTES;
 use crate::sqlite::test_pool;
 use serde_json::json;

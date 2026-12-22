@@ -25,7 +25,17 @@ pub struct SqliteSocialStore {
     owner: SocialOwner,
 }
 
-type SqliteSocialRecordRow = (String, String, i64, i64, Option<i64>, i64, String);
+type SqliteSocialRecordRow = (
+    String,
+    String,
+    i64,
+    i64,
+    Option<i64>,
+    i64,
+    String,
+    String,
+    Option<String>,
+);
 
 fn retryable_sqlite_busy(error: &sqlx::Error) -> bool {
     let Some(code) = error.as_database_error().and_then(|error| error.code()) else {
@@ -165,8 +175,18 @@ fn decode_opaque_record_row(
     Ok(record.into_social_record())
 }
 
+fn record_clock(record: &SocialRecord) -> (&str, Option<&str>) {
+    let envelope = match record {
+        SocialRecord::FriendEdge(row) => return (&row.hlc, row.origin.as_deref()),
+        SocialRecord::PendingRequest(row) => &row.envelope,
+        SocialRecord::OutboundRequest(row) => &row.envelope,
+        _ => return ("", None),
+    };
+    (&envelope.hlc, envelope.origin.as_deref())
+}
+
 fn decode_record_row(
-    (kind, id, revision, updated_at, deleted_at, version, json): SqliteSocialRecordRow,
+    (kind, id, revision, updated_at, deleted_at, version, json, hlc, origin): SqliteSocialRecordRow,
 ) -> Result<SocialRecord, SocialStoreError> {
     let known_kind = !matches!(SocialRecordKind::parse(&kind), SocialRecordKind::Unknown(_));
     let record = if known_kind {
@@ -193,6 +213,7 @@ fn decode_record_row(
         || record.updated_at() != updated_at
         || record.deleted_at() != deleted_at
         || i64::from(record.version()) != version
+        || record_clock(&record) != (hlc.as_str(), origin.as_deref())
     {
         return Err(SocialStoreError::CorruptRecord {
             record_id: id,
@@ -213,7 +234,7 @@ pub async fn load_policy_in_transaction(
             reason: "invalid owner peer key".to_owned(),
         })?;
     let rows = sqlx::query_as::<_, SqliteSocialRecordRow>(
-        "SELECT record_kind, record_id, rev, updated_at, deleted_at, v, record_json \
+        "SELECT record_kind, record_id, rev, updated_at, deleted_at, v, record_json, hlc, origin \
          FROM social_records \
          WHERE owner_peer_key = ?1 AND record_kind = 'social_policy'",
     )
@@ -375,7 +396,7 @@ impl SqliteSocialTransaction {
         }
         let owner = self.owner_text()?;
         let rows = sqlx::query_as::<_, SqliteSocialRecordRow>(
-            "SELECT record_kind, record_id, rev, updated_at, deleted_at, v, record_json \
+            "SELECT record_kind, record_id, rev, updated_at, deleted_at, v, record_json, hlc, origin \
              FROM social_records WHERE owner_peer_key = ?1",
         )
         .bind(&owner)
@@ -789,13 +810,15 @@ impl SocialTransaction for SqliteSocialTransaction {
                         reason: error.to_string(),
                     }
                 })?;
+                let (hlc, origin) = record_clock(record);
                 sqlx::query(
                     r#"INSERT INTO social_records
-                       (owner_peer_key, record_kind, record_id, rev, updated_at, deleted_at, v, record_json)
-                       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                       (owner_peer_key, record_kind, record_id, rev, updated_at, deleted_at, v, record_json, hlc, origin)
+                       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                        ON CONFLICT(owner_peer_key, record_kind, record_id) DO UPDATE SET
                        rev=excluded.rev, updated_at=excluded.updated_at,
-                       deleted_at=excluded.deleted_at, v=excluded.v, record_json=excluded.record_json"#,
+                       deleted_at=excluded.deleted_at, v=excluded.v, record_json=excluded.record_json,
+                       hlc=excluded.hlc, origin=excluded.origin"#,
                 )
                 .bind(&owner)
                 .bind(kind)
@@ -805,6 +828,8 @@ impl SocialTransaction for SqliteSocialTransaction {
                 .bind(record.deleted_at())
                 .bind(record.version())
                 .bind(json)
+                .bind(hlc)
+                .bind(origin)
                 .execute(&mut *self.tx)
                 .await
                 .map_err(|error| {

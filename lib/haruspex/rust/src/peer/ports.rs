@@ -1,0 +1,92 @@
+use std::{future::Future, io, pin::Pin, sync::Arc};
+
+use async_trait::async_trait;
+
+use crate::{identity::PeerKey, social::UnixMillis};
+
+/// stops a registration or scheduled callback; safe to call more than once.
+#[must_use = "call the handle to cancel"]
+pub struct Cancel(Box<dyn Fn() + Send + Sync>);
+
+impl Cancel {
+    pub fn new(cancel: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Box::new(cancel))
+    }
+
+    pub fn cancel(&self) {
+        (self.0)();
+    }
+}
+
+/// injected time so peers can run without consulting wall time.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> UnixMillis;
+
+    /// runs once at `at`, or on the next advance if already past.
+    fn schedule(&self, at: UnixMillis, run: Box<dyn FnOnce() + Send>) -> Cancel;
+}
+
+/// provides unique ids for decisions and records.
+pub trait IdSource: Send + Sync {
+    fn next(&self, purpose: &str) -> String;
+}
+
+/// one ordered, bidirectional channel of whole protocol frames.
+#[async_trait]
+pub trait Stream: Send + Sync {
+    /// sends one frame, with any adapter-specific framing handled by the adapter.
+    async fn send(&self, frame: Vec<u8>) -> io::Result<()>;
+
+    /// receives the next frame, or `None` at the end of the stream.
+    async fn next_frame(&self) -> io::Result<Option<Vec<u8>>>;
+
+    /// closes both directions; queued frames may still be read.
+    fn close(&self);
+}
+
+/// an inbound handler that can be awaited until it finishes processing the stream.
+pub type StreamHandler = Arc<
+    dyn Fn(PeerKey, Box<dyn Stream>) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>>
+        + Send
+        + Sync,
+>;
+
+/// a transport addresses a peer by identity key, not by an adapter-specific endpoint id.
+#[async_trait]
+pub trait Transport: Send + Sync {
+    /// the local peer's key.
+    fn self_key(&self) -> &PeerKey;
+
+    /// opens a bidirectional stream to the given peer.
+    async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, DialError>;
+
+    /// registers for inbound streams with the remote key authenticated by the transport.
+    fn on_stream(&self, handler: StreamHandler) -> Cancel;
+}
+
+/// the reason a transport could not open a stream.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DialErrorKind {
+    #[error("unreachable")]
+    Unreachable,
+    #[error("refused")]
+    Refused,
+    #[error("timeout")]
+    Timeout,
+}
+
+/// a dial failure with an optional transport diagnostic.
+#[derive(Debug, Clone, Eq, PartialEq, thiserror::Error)]
+#[error("{kind}{}", .detail.as_ref().map(|detail| format!(": {detail}")).unwrap_or_default())]
+#[non_exhaustive]
+pub struct DialError {
+    pub kind: DialErrorKind,
+    pub detail: Option<String>,
+}
+
+impl DialError {
+    pub fn new(kind: DialErrorKind, detail: Option<String>) -> Self {
+        Self { kind, detail }
+    }
+}

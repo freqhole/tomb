@@ -84,6 +84,20 @@ export interface ScenarioView {
   readonly findings: readonly string[];
   /** how many times this peer dialed each peer since the world was built (ts runner). */
   readonly dials?: Readonly<Record<string, number>>;
+  readonly sync?: {
+    readonly profile?: Readonly<Record<string, unknown>>;
+    readonly notices?: readonly unknown[];
+    readonly skew?: readonly unknown[];
+    readonly traceSkew?: readonly unknown[];
+    readonly activeDevices: readonly string[];
+    readonly storedOps: number;
+    readonly wallBounded?: boolean;
+    readonly edges: number;
+    readonly tombstones: number;
+    readonly messages: number;
+    readonly summaryPages: number;
+    readonly recordBatches: number;
+  };
 }
 
 /** the adapter the runner drives over the peer facade. */

@@ -6,7 +6,9 @@ export const AppGrantSchema = z.intersection(z.intersection(z.object({
   rev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   updated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   deleted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
-  v: z.number().int().min(1).max(0xffffffff)
+  v: z.number().int().min(1).max(0xffffffff),
+  hlc: z.string().optional(),
+  origin: z.string().nullish()
 }), z.object({ ext: z.record(z.string(), z.any()), extra: z.record(z.string(), z.any()) })), z.object({
   app: z.string().min(1),
   scopes: z.array(z.object({
@@ -55,7 +57,9 @@ export const OutboundRequestSchema = z.intersection(z.intersection(z.object({
   rev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   updated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   deleted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
-  v: z.number().int().min(1).max(0xffffffff)
+  v: z.number().int().min(1).max(0xffffffff),
+  hlc: z.string().optional(),
+  origin: z.string().nullish()
 }), z.object({ ext: z.record(z.string(), z.any()), extra: z.record(z.string(), z.any()) })), z.object({
   to: z.object({
   key: z.string().min(1),
@@ -107,7 +111,9 @@ export const PendingRequestSchema = z.intersection(z.intersection(z.object({
   rev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   updated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   deleted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
-  v: z.number().int().min(1).max(0xffffffff)
+  v: z.number().int().min(1).max(0xffffffff),
+  hlc: z.string().optional(),
+  origin: z.string().nullish()
 }), z.object({ ext: z.record(z.string(), z.any()), extra: z.record(z.string(), z.any()) })), z.object({
   request_id: z.string().min(1),
   from: z.object({
@@ -171,7 +177,9 @@ export const RelayedOutcomeSchema = z.intersection(z.intersection(z.object({
   rev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   updated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   deleted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
-  v: z.number().int().min(1).max(0xffffffff)
+  v: z.number().int().min(1).max(0xffffffff),
+  hlc: z.string().optional(),
+  origin: z.string().nullish()
 }), z.object({ ext: z.record(z.string(), z.any()), extra: z.record(z.string(), z.any()) })), z.object({
   request_id: z.string().min(1),
   from: z.object({
@@ -229,7 +237,9 @@ export const RelayedRequestSchema = z.intersection(z.intersection(z.object({
   rev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   updated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   deleted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
-  v: z.number().int().min(1).max(0xffffffff)
+  v: z.number().int().min(1).max(0xffffffff),
+  hlc: z.string().optional(),
+  origin: z.string().nullish()
 }), z.object({ ext: z.record(z.string(), z.any()), extra: z.record(z.string(), z.any()) })), z.object({
   request_id: z.string().min(1),
   from: z.object({
@@ -421,7 +431,9 @@ export const SocialPolicyRecordSchema = z.intersection(z.intersection(z.object({
   rev: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   updated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   deleted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish(),
-  v: z.number().int().min(1).max(0xffffffff)
+  v: z.number().int().min(1).max(0xffffffff),
+  hlc: z.string().optional(),
+  origin: z.string().nullish()
 }), z.object({ ext: z.record(z.string(), z.any()), extra: z.record(z.string(), z.any()) })), z.object({
   request_mode: z.union([z.literal('everyone'), z.literal('nobody')]).optional(),
   accept: z.object({

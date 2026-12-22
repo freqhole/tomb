@@ -46,6 +46,56 @@ async fn conforms_to_the_shared_social_store_suite() {
     crate::testing::conformance::social::run(&store, owner).await;
 }
 
+#[tokio::test]
+async fn social_clock_round_trips_through_envelope_columns() {
+    use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
+
+    let pool = crate::testing::open_in_memory().await;
+    let owner = peer('a');
+    let friend = peer('b');
+    let store = SqliteSocialStore::new(pool.clone(), owner.clone()).unwrap();
+    let mut edge = FriendEdge::new(
+        "sync-edge",
+        Some(friend.clone()),
+        None,
+        FriendStatus::Accepted,
+        FriendDirection::Outbound,
+        20,
+    );
+    edge.origin = Some(owner.canonical_text().unwrap());
+    edge.hlc = format!(
+        "0000000000000020:0000000000000000:{}",
+        edge.origin.as_deref().unwrap()
+    );
+    let mut tx = store.begin().await.unwrap();
+    tx.apply(SocialDelta {
+        operations: vec![DeltaOperation::Upsert {
+            record: SocialRecord::FriendEdge(edge.clone()),
+        }],
+        ..SocialDelta::default()
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let stored = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT hlc, origin FROM social_records WHERE record_kind = 'friend_edge' AND record_id = 'sync-edge'",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, (edge.hlc.clone(), edge.origin.clone()));
+    let mut tx = store.begin().await.unwrap();
+    let snapshot = tx
+        .load(&SocialScope {
+            local_peer: owner,
+            peers: vec![friend],
+            record_kinds: vec![SocialRecordKind::FriendEdge],
+            group_ids: vec![],
+        })
+        .await
+        .unwrap();
+    assert_eq!(snapshot.edges, vec![edge]);
+    tx.rollback().await;
+}
+
 struct Rows {
     pool: SqlitePool,
     owner: String,

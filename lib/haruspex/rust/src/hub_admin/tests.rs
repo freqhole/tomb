@@ -1,13 +1,18 @@
 use super::*;
 use crate::acl::sqlite::SqliteGrantStore;
+use crate::acl::{AccessChangeSubject, Role};
 use crate::friend::sqlite::SqliteFriendStore;
+use crate::friend::{FriendDirection, FriendEdge};
 use crate::group::sqlite::SqliteGroupStore;
+use crate::identity::foundation::IrohTransport;
 use crate::identity::sqlite::SqliteIdentityStore;
-use crate::identity::PeerKey;
+use crate::identity::{DeviceNode, Identity, IrohNodeId, PeerKey};
 use crate::profile::sqlite::SqlitePeerDirectory;
+use crate::profile::PeerProfile;
 use crate::sqlite::test_pool;
 use sqlx::SqlitePool;
 use std::sync::Arc;
+use uuid::Uuid;
 
 #[test]
 fn profile_accents_keep_the_legacy_serialized_string_shape() {

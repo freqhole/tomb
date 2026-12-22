@@ -22,7 +22,7 @@ export interface FriendEdgeRecord extends Envelope {
   status: "pending" | "accepted" | "allowed" | "blocked";
   direction: "outbound" | "inbound";
   alias: string | null;
-  /** local, private and never sent; see friend-labels for the bounds. */
+  /** private to this identity; shared only with its authenticated devices. */
   tags: string[];
   /** what the friend last told us about itself, stored only from an authenticated friend. */
   card: ContactProfile | null;
@@ -53,6 +53,8 @@ export function friendEdgeSchema(options?: WithExtraOptions): z.ZodType<FriendEd
     updated_at: safeInteger,
     deleted_at: z.number().safe().refine(Number.isInteger).nullable().default(null),
     v: z.number().positive().safe().refine(Number.isInteger),
+    hlc: z.string().optional(),
+    origin: peerKeySchema.nullish(),
     peer_key: peerKeySchema.nullable(),
     peer_key_status: z.enum(["resolved", "unresolved"]),
     iroh_node_id: irohNodeIdSchema.nullable(),

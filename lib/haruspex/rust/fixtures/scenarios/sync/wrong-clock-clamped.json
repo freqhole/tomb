@@ -1,0 +1,27 @@
+{
+  "name": "wrong-clock-clamped",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"], "siblings": ["sluggo"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"], "clockAheadMs": 172800000 } }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "setSyncProfile", "args": { "bio": "fast clock edit" } },
+    { "advance": "1s" },
+    { "peer": "nancy", "do": "setSyncProfile", "args": { "bio": "newer honest edit" } },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "findings": ["sync_clock_skew"], "sync": {
+      "profile": { "bio": "newer honest edit" }, "wallBounded": true,
+      "skew": [{ "peer": "sluggo", "reportedBySibling": false, "kind": "own_profile", "id": "own_profile", "ahead": 172799000 }],
+      "traceSkew": [{ "peer": "sluggo", "reportedBySibling": false, "kind": "own_profile", "id": "own_profile", "ahead": 172799000 }]
+    } } },
+    { "peer": "sluggo", "expect": { "findings": ["sync_clock_skew"], "sync": {
+      "skew": [{ "peer": "nancy", "reportedBySibling": true, "kind": "own_profile", "id": "own_profile", "ahead": 172799000 }]
+    } } },
+    { "advance": "1d" },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "profile": { "bio": "fast clock edit" }, "wallBounded": true } } }
+  ]
+}

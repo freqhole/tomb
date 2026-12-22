@@ -1,0 +1,109 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER};
+use crate::record::Envelope;
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct SyncRecord {
+    pub kind: String,
+    pub record: SyncBody,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct SyncBody {
+    #[serde(flatten)]
+    pub envelope: Envelope,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_hlc: BTreeMap<String, String>,
+    #[serde(flatten)]
+    pub fields: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum MergeResult {
+    Keep,
+    Ignore { ahead: Option<u64> },
+    Take(SyncRecord),
+    Merge(SyncRecord),
+}
+
+pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -> MergeResult {
+    let invalid = MergeResult::Ignore { ahead: None };
+    let fields: &[&str] = match remote.kind.as_str() {
+        "own_profile" => &["name", "bio", "accent", "avatar"],
+        "peer_settings" => &["audience", "reachability", "relay_policy"],
+        "friend_edge" | "pending_request" | "outbound_request" => &[],
+        _ => return invalid,
+    };
+    let incoming = &remote.record;
+    let env = &incoming.envelope;
+    if env.v != 1
+        || local.is_some_and(|row| row.kind != remote.kind || row.record.envelope.id != env.id)
+    {
+        return invalid;
+    }
+    let wall = match parse_hlc(&env.hlc) {
+        Some((wall, counter, origin))
+            if counter <= MAX_WIRE_COUNTER && Some(&origin) == env.origin.as_ref() =>
+        {
+            wall
+        }
+        None if env.hlc.is_empty() && env.origin.is_none() => 0,
+        _ => return invalid,
+    };
+    for (field, stamp) in &incoming.field_hlc {
+        if !fields.contains(&field.as_str())
+            || parse_hlc(stamp).is_none_or(|(_, counter, _)| counter > MAX_WIRE_COUNTER)
+            || *stamp > env.hlc
+            || !incoming.fields.contains_key(field)
+        {
+            return invalid;
+        }
+    }
+    let ahead = wall.saturating_sub(now);
+    if ahead > MAX_CLOCK_SKEW_MS {
+        return MergeResult::Ignore { ahead: Some(ahead) };
+    }
+    let Some(local) = local else {
+        return MergeResult::Take(remote.clone());
+    };
+    let held = &local.record;
+    let newer = env.hlc > held.envelope.hlc;
+    let rev = env.rev.max(held.envelope.rev);
+    if fields.is_empty() || env.is_deleted() || held.envelope.is_deleted() {
+        if !newer {
+            if rev == held.envelope.rev || env.hlc == held.envelope.hlc {
+                return MergeResult::Keep;
+            }
+            let mut next = local.clone();
+            next.record.envelope.rev = rev;
+            return MergeResult::Merge(next);
+        }
+        let mut next = remote.clone();
+        next.record.envelope.rev = rev;
+        return MergeResult::Take(next);
+    }
+    let mut next = local.clone();
+    for (field, clock) in &incoming.field_hlc {
+        if clock.as_str() > held.field_hlc.get(field).map_or("", String::as_str) {
+            next.record.field_hlc.insert(field.clone(), clock.clone());
+            next.record
+                .fields
+                .insert(field.clone(), incoming.fields[field].clone());
+        }
+    }
+    if !newer
+        && next.record.field_hlc == held.field_hlc
+        && (rev == held.envelope.rev || env.hlc == held.envelope.hlc)
+    {
+        return MergeResult::Keep;
+    }
+    if newer {
+        next.record.envelope = env.clone();
+    }
+    next.record.envelope.rev = rev;
+    MergeResult::Merge(next)
+}

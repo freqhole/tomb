@@ -1,0 +1,21 @@
+{
+  "tick": [
+    { "local": [0, 0, "phone"], "now": 15, "result": [15, 0, "phone"] },
+    { "local": [15, 1, "phone"], "now": 15, "result": [15, 2, "phone"] },
+    { "local": [15, 3, "phone"], "now": 11, "result": [15, 4, "phone"] }
+  ],
+  "receive": [
+    { "local": [20, 2, "phone"], "remote": [20, 5, "laptop"], "now": 19, "result": [20, 6, "phone"] },
+    { "local": [20, 5, "phone"], "remote": [20, 2, "laptop"], "now": 19, "result": [20, 6, "phone"] },
+    { "local": [20, 5, "phone"], "remote": [21, 2, "laptop"], "now": 19, "result": [21, 3, "phone"] },
+    { "local": [20, 5, "phone"], "remote": [21, 2, "laptop"], "now": 22, "result": [22, 0, "phone"] },
+    { "local": [20, 5, "phone"], "remote": [172800019, 2, "laptop"], "now": 19, "result": [86400019, 3, "phone"] },
+    { "local": [20, 5, "phone"], "remote": [86400019, 2, "laptop"], "now": 19, "result": [86400019, 3, "phone"] }
+  ],
+  "ordered": [
+    "0000000000000009:0000000000000000:laptop",
+    "0000000000000009:0000000000000000:phone",
+    "0000000000000009:0000000000000001:laptop",
+    "0000000000000010:0000000000000000:laptop"
+  ]
+}

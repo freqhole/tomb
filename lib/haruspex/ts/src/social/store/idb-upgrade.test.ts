@@ -45,9 +45,9 @@ describe("friend edge shape upgrade (social database version 3)", () => {
       .toBe(true);
   });
 
-  it("leaves an edge that already has tags and rows without edges alone", () => {
+  it("adds a default clock without disturbing tags or opaque storage", () => {
     const edge = { ...oldEdge(null), tags: ["a"], card: null, last_seen_at: 9 };
-    expect(upgradeSocialSnapshotRow({ edges: [edge] })).toEqual({ edges: [edge] });
+    expect(upgradeSocialSnapshotRow({ edges: [edge] })).toMatchObject({ edges: [{ ...edge, hlc: "", origin: null }] });
     const opaque = { localPeer: "key", ownerKey: "owner", payload: { version: 1, records: [] } };
     expect(upgradeSocialSnapshotRow(opaque)).toEqual(opaque);
   });
@@ -75,7 +75,9 @@ describe("friend edge shape upgrade (social database version 3)", () => {
     const loaded = await tx.load({ localPeer: local, peers: [parsePeerKeyText(friend)], recordKinds: ["friend_edge"], groupIds: [] });
     await tx.rollback();
     expect(loaded.edges).toHaveLength(1);
-    expect(loaded.edges[0]).toMatchObject({ alias: "pal", tags: ["book club"], card: null, last_seen_at: null });
+    expect(loaded.edges[0]).toMatchObject({
+      alias: "pal", tags: ["book club"], card: null, last_seen_at: null, hlc: "", origin: null,
+    });
   });
 });
 

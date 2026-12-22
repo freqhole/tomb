@@ -6,7 +6,6 @@ import { fromBase64url } from "../../../identity/foundation/base64url.js";
 import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
 import { relayItemId } from "../../../relay/id.js";
 import type { RelayAck, RelayPut } from "../../../relay/messages.js";
-import { DEFAULT_RELAY_POLICY } from "../../../relay/ports.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import { signedOriginVerifier } from "../../../social/request/origin.js";
@@ -19,7 +18,7 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
   const refuse = (reason: NonNullable<RelayAck["reason"]>): RelayAck =>
     ({ type: "haruspex:relay-ack", v: 1, id, result: "refused", reason });
   const config = ctx.options.relay;
-  const policy = config?.policy ?? DEFAULT_RELAY_POLICY;
+  const policy = ctx.relayPolicy;
   if (config === undefined || policy.holdFor === "nobody") return refuse("policy_off");
   const status = liveEdge(await ctx.read([from]), from)?.status;
   if (status !== "accepted" && status !== "allowed") return refuse("not_a_friend");

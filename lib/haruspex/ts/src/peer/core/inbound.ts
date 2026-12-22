@@ -14,12 +14,14 @@ import type { RelayItems } from "../../relay/messages.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
 import type { SocialService } from "../../social/service/service.js";
 import type { Stream } from "../../transport/ports.js";
+import { MAX_SYNC_BYTES } from "../../sync/messages.js";
+import { offersSync } from "../../sync/session.js";
 import type { CoreContext } from "./context.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
 import { admitFrame } from "./reachability/inbound.js";
-import { messageClass } from "./reachability/frame.js";
+import { frameClass, messageClass } from "./reachability/frame.js";
 import { hold } from "./relay/hold.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./relay/payload.js";
 import {
@@ -172,12 +174,22 @@ async function servePull(ctx: CoreContext, from: PeerKey, stream: Stream, frames
 export async function handleStream(ctx: CoreContext, from: PeerKey, stream: Stream): Promise<void> {
   let agreed = false;
   let answered = false;
+  let firstFrame = true;
   const frames = stream.frames()[Symbol.asyncIterator]();
   try {
     for (let next = await frames.next(); !next.done; next = await frames.next()) {
       const frame = next.value;
       let item: string | undefined;
+      const sync = firstFrame ? ctx.sync : undefined;
+      firstFrame = false;
       try {
+        if (sync && frame.byteLength <= MAX_SYNC_BYTES && frameClass(frame) === "hello") {
+          const first = decodeWire(frame);
+          if (first?.type === "hello" && offersSync(first)) {
+            await sync.accept(from, stream, frames);
+            return;
+          }
+        }
         const admission = await admitFrame(ctx, from, frame);
         if (admission === undefined) return;
         const message = decodeWire(frame);

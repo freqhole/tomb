@@ -1,0 +1,158 @@
+//! inbox contracts: item states and actions, app entries, queries, errors and
+//! share recipients. the record body lives in `body`, the ports, registry and
+//! delivery receipt in `ports`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::identity::PeerKey;
+use crate::record::Extra;
+
+mod body;
+mod ports;
+
+pub use body::{InboxItem, InboxItemBody, InboxItemDelivery, InboxOffer, OpenLink};
+pub use ports::{
+    dispatch_action, inbox_deterministic_id, receive_delivery, ActionHandler, InboxRegistry,
+    InboxStore, OwnKeyStore,
+};
+
+pub const NO_EXPIRY_AT: i64 = 9_007_199_254_740_991;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum InboxState {
+    New,
+    Seen,
+    Accepted,
+    Declined,
+    Dismissed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum InboxAction {
+    Accept,
+    Decline,
+    Dismiss,
+    Open,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct InboxSummary {
+    pub title: String,
+    pub subtitle: Option<String>,
+    pub thumbnail: Option<String>,
+    pub message: Option<String>,
+    #[serde(default, flatten)]
+    unknown_fields: Extra,
+}
+
+impl InboxSummary {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            subtitle: None,
+            thumbnail: None,
+            message: None,
+            unknown_fields: Extra::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub struct AppEntry {
+    pub app: String,
+    pub name: String,
+    pub icon: Option<String>,
+    pub scheme: Option<String>,
+    pub web_url_template: Option<String>,
+    pub kinds: Vec<String>,
+    pub version: u32,
+}
+
+impl AppEntry {
+    /// creates an entry with no icon, scheme, URL template, or advertised kinds.
+    pub fn new(app: impl Into<String>, name: impl Into<String>, version: u32) -> Self {
+        Self {
+            app: app.into(),
+            name: name.into(),
+            icon: None,
+            scheme: None,
+            web_url_template: None,
+            kinds: Vec::new(),
+            version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct InboxQuery {
+    pub app: Option<String>,
+    pub states: Option<Vec<InboxState>>,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InsertResult {
+    Inserted,
+    Duplicate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InboxStoreError {
+    NotFound,
+    IdCollision,
+    RevisionConflict,
+    InvalidItem,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RegistryError {
+    InvalidEntry,
+    StaleVersion,
+    VersionConflict,
+    HandlerConflict,
+    Store(InboxStoreError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InboxActionFailure {
+    Unavailable,
+    InvalidAction,
+    HandlerFailed { code: String, retryable: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum ActionResult {
+    Done,
+    NeedsApp { open: Vec<OpenLink> },
+    Failed(InboxActionFailure),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InboxError {
+    InvalidItem,
+    IdCollision,
+    UnsupportedAction,
+    Store(InboxStoreError),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ShareRecipient {
+    Friend { peer: PeerKey },
+    Group { group: String },
+}

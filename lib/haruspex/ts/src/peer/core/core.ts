@@ -12,6 +12,9 @@ import { loadSettings } from "./presence/settings.js";
 import { createRelay } from "./relay/relay.js";
 import { createTimers } from "./timers.js";
 import { createTrace } from "./trace.js";
+import type { SyncNotice } from "../../sync/notices.js";
+import type { SenderProfile } from "../../social/request/wire.js";
+import type { RelayPolicy } from "../../relay/ports.js";
 
 export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly snapshot: SocialSnapshot;
@@ -19,6 +22,12 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly audience: PresenceAudience;
   readonly reachability: Reachability;
   readonly findings: readonly EmergentItem[];
+  readonly sync?: {
+    readonly profile: SenderProfile;
+    readonly notices: readonly SyncNotice[];
+    readonly lastSync: number | null;
+    readonly wall: number;
+  };
 }
 
 export interface PeerCore {
@@ -30,6 +39,10 @@ export interface PeerCore {
   close(): Promise<void>;
   idle(): Promise<void>;
   trace: TraceFeed;
+  setSyncProfile(change: Partial<SenderProfile>): Promise<void>;
+  setSyncRelayPolicy(policy: RelayPolicy): Promise<void>;
+  listSyncNotices(): Promise<readonly SyncNotice[]>;
+  undoSyncNotice(id: string): Promise<void>;
 }
 
 export function createPeerCore(options: CoreContextOptions): PeerCore {
@@ -53,10 +66,11 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
     current.relay = createRelay(current);
-    const loaded = loadSettings(current).then((saved) => {
+    const loaded = loadSettings(current).then(async (saved) => {
       current.reachability = parseReachability(Object.hasOwn(saved, "reachability")
         ? saved.reachability : options.reachability ?? DEFAULT_REACHABILITY);
       if (Object.hasOwn(saved, "audience")) current.audience = parsePresenceAudience(saved.audience);
+      await current.loadSyncView();
     });
     const streams = new Set<Stream>();
     const unsubscribe = options.transport.onStream((from, stream) => {
@@ -75,6 +89,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await loaded;
       current.presence.start();
       current.relay.start();
+      if (current.sync) current.track(current.sync.refresh());
     })();
     void startup.catch((error: unknown) => {
       current.emergent("startup_error", error instanceof Error ? error.message : String(error));
@@ -109,11 +124,16 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         snapshot, identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
         findings: [...findings, ...current.inboundBudget.summary()],
+        ...(current.syncStore && current.sync ? { sync: {
+          profile: { ...current.profile }, notices: await current.syncStore.notices(),
+          lastSync: current.sync.lastSync(), wall: current.syncStore.wall(),
+        } } : {}),
       };
     },
     async refresh() {
       await ready;
       await ctx.relay.refresh();
+      await ctx.sync?.refresh();
     },
     async restart() {
       await this.close();
@@ -129,9 +149,32 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         ctx.timers.close();
         ctx.presence.close();
         ctx.relay.close();
+        ctx.sync?.close();
         await ctx.settled();
       }
     },
     idle: async () => { await quiet(); },
+    async setSyncProfile(change) {
+      await ready;
+      await ctx.writeSyncFields("own_profile", change);
+    },
+    async setSyncRelayPolicy(policy) {
+      await ready;
+      await ctx.writeSyncFields("peer_settings", { relay_policy: policy });
+    },
+    async listSyncNotices() {
+      await ready;
+      if (!ctx.syncStore) throw new Error("device sync is not configured");
+      return ctx.syncStore.notices();
+    },
+    async undoSyncNotice(id) {
+      await ready;
+      if (!ctx.syncStore || !ctx.sync) throw new Error("device sync is not configured");
+      const next = await ctx.syncStore.undo(id);
+      if (next) {
+        await ctx.applySyncView([next]);
+        ctx.track(ctx.sync.push([next]));
+      }
+    },
   };
 }

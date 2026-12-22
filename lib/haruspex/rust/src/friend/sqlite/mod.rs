@@ -140,6 +140,8 @@ impl TryFrom<FriendRow> for FriendEdge {
             rev: u64::try_from(row.rev).unwrap_or(0),
             deleted_at: row.deleted_at,
             v,
+            hlc: String::new(),
+            origin: None,
             ext,
             extra,
         })

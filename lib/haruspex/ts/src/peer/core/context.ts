@@ -7,7 +7,7 @@ import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import type { FeatureMap } from "../../protocol/features.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { RelayMessage } from "../../relay/messages.js";
-import type { RelayPolicy, RelayStore } from "../../relay/ports.js";
+import { DEFAULT_RELAY_POLICY, type RelayPolicy, type RelayStore } from "../../relay/ports.js";
 import type {
   Effect,
   EffectReport,
@@ -33,11 +33,16 @@ import { serializeStore } from "./lock.js";
 import { bindingFor } from "./proof.js";
 import type { createTrace } from "./trace.js";
 import { createInboundBudget, type InboundBudgetOptions } from "./reachability/budget.js";
+import { createSyncHandler, type DeviceSyncOptions, type SyncFinding } from "../../sync/handler.js";
+import { createSyncStore } from "../../sync/store.js";
+import { profileFields, settingsFields } from "../../sync/records.js";
+import type { SyncRecord } from "../../sync/merge.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
   readonly code: string;
   readonly detail: string;
+  readonly sync?: SyncFinding;
 }
 
 export interface CoreContextOptions {
@@ -57,6 +62,7 @@ export interface CoreContextOptions {
   readonly presence?: PresenceOptions;
   readonly reachability?: Reachability;
   readonly inboundBudget?: InboundBudgetOptions;
+  readonly sync?: DeviceSyncOptions;
   /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
    * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).
@@ -133,23 +139,43 @@ export class CoreContext {
   readonly friends: FriendEdgeService;
   readonly intro: Introduction;
   readonly profile: SenderProfile;
+  readonly syncStore?: ReturnType<typeof createSyncStore>;
+  readonly sync?: ReturnType<typeof createSyncHandler>;
   timers!: Timers;
   presence!: Presence;
   relay!: Relay;
   audience: PresenceAudience;
   reachability: Reachability = "nobody";
+  relayPolicy: RelayPolicy;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
 
   constructor(readonly options: CoreContextOptions, readonly trace: ReturnType<typeof createTrace>) {
     this.key = options.identity.key;
     this.audience = options.presence?.audience ?? DEFAULT_PRESENCE_AUDIENCE;
-    this.store = serializeStore(options.store, options.onChange);
+    this.relayPolicy = options.relay?.policy ?? DEFAULT_RELAY_POLICY;
+    this.store = serializeStore(options.store, options.onChange, options.sync ? () => {
+      const { scope, prepare } = this.syncStore!;
+      return { scope, prepare, pushed: (records) => { this.track(this.sync!.push(records)); } };
+    } : undefined);
     const { displayName, bio } = options.identity.card;
     this.profile = { name: displayName, bio };
     this.intro = {
       name: displayName, bio, avatar: null, accent: null, message: null, via: null, vouchedBy: null,
     };
+    if (options.sync) {
+      this.syncStore = createSyncStore(this.store, options.clock, this.key);
+      this.sync = createSyncHandler(options.sync, options.transport, options.clock, this.syncStore, {
+        finding: (sync) => {
+          const detail = `device clock is ${sync.ahead} ms ahead for ${sync.kind} ${sync.id}`;
+          options.onEmergent?.({ code: sync.code, detail, sync });
+          if (this.trace.active) this.trace.emit({ kind: "dropped", code: sync.code, peer: sync.peer, item: sync.id, sync });
+        },
+        refused: (peer) => this.emergent("sync_not_sibling", "device sync counterparty is not active", peer),
+        ignored: (peer, count) => this.emergent("sync_records_ignored", `${count} sync records were ignored`, peer),
+        applied: (records) => this.applySyncView(records),
+      });
+    }
     this.service = this.createService();
     this.silentService = this.createService(undefined, true);
     this.inboundBudget = createInboundBudget(options.clock, options.inboundBudget);
@@ -174,6 +200,51 @@ export class CoreContext {
 
   get clock(): Clock { return this.options.clock; }
   get ids(): IdSource { return this.options.ids; }
+
+  async loadSyncView(): Promise<void> {
+    if (!this.syncStore) return;
+    const { records } = await this.syncStore.initialize({
+      own_profile: { ...this.profile, avatar: this.profile.avatar ?? null, accent: this.profile.accent ?? null },
+      peer_settings: { audience: this.audience, reachability: this.reachability, relay_policy: this.relayPolicy },
+    });
+    await this.applySyncView(records);
+  }
+
+  async applySyncView(records: readonly SyncRecord[]): Promise<void> {
+    for (const { kind, record } of records) {
+      if (kind === "own_profile") {
+        const profile = profileFields.parse(Object.fromEntries(
+          Object.entries(record).filter(([key]) => Object.hasOwn(profileFields.shape, key)),
+        ));
+        Object.assign(this.profile, profile);
+        Object.assign(this.intro, profile);
+      } else if (kind === "peer_settings") {
+        const settings = settingsFields.parse(Object.fromEntries(
+          Object.entries(record).filter(([key]) => Object.hasOwn(settingsFields.shape, key)),
+        ));
+        this.audience = settings.audience ?? this.audience;
+        this.reachability = settings.reachability ?? this.reachability;
+        this.relayPolicy = settings.relay_policy ?? this.relayPolicy;
+      } else {
+        const party = kind === "friend_edge" ? record.peer_key : kind === "pending_request" ? record.from : record.to;
+        const text = typeof party === "object" && party !== null && "key" in party ? party.key : party;
+        if (typeof text === "string") {
+          const key = parsePeerKey(text);
+          if (key.ok && key.peer_key !== this.key) await this.remember(key.peer_key);
+        }
+      }
+    }
+    this.presence.ensureTicking();
+    this.options.onChange?.();
+  }
+
+  async writeSyncFields(kind: "own_profile" | "peer_settings", change: Record<string, unknown>): Promise<void> {
+    if (!this.syncStore || !this.sync) throw new Error("device sync is not configured");
+    const next = await this.syncStore.writeFields(kind, change);
+    if (!next) return;
+    await this.applySyncView([next]);
+    this.track(this.sync.push([next]));
+  }
 
   emergent(code: string, detail: string, peer?: PeerKey, item: string | null = null): void {
     this.options.onEmergent?.({ code, detail });

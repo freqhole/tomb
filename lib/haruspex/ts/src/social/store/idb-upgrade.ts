@@ -1,11 +1,10 @@
 // schema and upgrade for the social database: opening it creates the object stores, and rows an
 // older build stored are upgraded to the current friend edge shape: `group_name` becomes at most
-// one tag and the card and last-seen fields start empty. rows that are not snapshots (opaque
-// storage rows) have no edges and pass through unchanged.
+// one tag and the card and last-seen fields start empty. syncable envelopes get empty clocks.
 
 import { normalizeTag } from "../friend/labels.js";
 
-const SOCIAL_DATABASE_VERSION = 3;
+const SOCIAL_DATABASE_VERSION = 4;
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -18,9 +17,18 @@ function upgradeEdge(edge: unknown): unknown {
   return { ...rest, tags: tag?.ok ? [tag.value] : [], card: null, last_seen_at: null };
 }
 
+function upgradeEnvelope(record: unknown): unknown {
+  return isObject(record) ? { hlc: "", origin: null, ...record } : record;
+}
+
 function upgradeSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
   if (!Array.isArray(snapshot.edges)) return snapshot;
-  return { ...snapshot, edges: snapshot.edges.map(upgradeEdge) };
+  return {
+    ...snapshot,
+    edges: snapshot.edges.map((edge) => upgradeEnvelope(upgradeEdge(edge))),
+    pendingRequests: Array.isArray(snapshot.pendingRequests) ? snapshot.pendingRequests.map(upgradeEnvelope) : snapshot.pendingRequests,
+    outboundRequests: Array.isArray(snapshot.outboundRequests) ? snapshot.outboundRequests.map(upgradeEnvelope) : snapshot.outboundRequests,
+  };
 }
 
 /** the row as the current build expects it; the input is not modified. */
@@ -53,8 +61,7 @@ export async function openSocialDatabase(databaseName: string): Promise<IDBDatab
       if (!db.objectStoreNames.contains("social_claim_targets")) {
         db.createObjectStore("social_claim_targets", { keyPath: "target" });
       }
-      // version 3 replaced the friend edge's group name with tags.
-      if (event.oldVersion > 0 && event.oldVersion < 3 && req.transaction !== null) {
+      if (event.oldVersion > 0 && event.oldVersion < SOCIAL_DATABASE_VERSION && req.transaction !== null) {
         const rows = req.transaction.objectStore("social_snapshot").openCursor();
         rows.onsuccess = () => {
           const cursor = rows.result;

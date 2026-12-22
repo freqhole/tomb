@@ -4,6 +4,8 @@
 
 import type { SocialStore, SocialTransaction } from "../../social/core/contracts.js";
 import { SocialStoreError } from "../../social/core/store-error.js";
+import type { SyncRecord } from "../../sync/merge.js";
+import type { createSyncStore } from "../../sync/store.js";
 
 async function storeCall<T>(call: () => Promise<T>): Promise<T> {
   try {
@@ -14,7 +16,11 @@ async function storeCall<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-export function serializeStore(store: SocialStore, onChange?: () => void): SocialStore {
+export function serializeStore(store: SocialStore, onChange?: () => void, syncHooks?: () => {
+  readonly scope: ReturnType<typeof createSyncStore>["scope"];
+  readonly prepare: ReturnType<typeof createSyncStore>["prepare"];
+  pushed(records: readonly SyncRecord[]): void;
+}): SocialStore {
   let tail: Promise<void> = Promise.resolve();
   return {
     async begin(): Promise<SocialTransaction> {
@@ -30,6 +36,8 @@ export function serializeStore(store: SocialStore, onChange?: () => void): Socia
         throw error;
       }
       let changed = false;
+      const sync = syncHooks?.();
+      const pushed: SyncRecord[] = [];
       const closing = async (close: () => Promise<void>): Promise<void> => {
         try {
           await storeCall(close);
@@ -38,26 +46,30 @@ export function serializeStore(store: SocialStore, onChange?: () => void): Socia
         }
       };
       return {
-        load: (scope) => storeCall(() => tx.load(scope)),
+        load: (scope, mode) => storeCall(() => tx.load(scope, mode)),
         loadOpaque: (kind, id, limits) => storeCall(() => tx.loadOpaque(kind, id, limits)),
         listOpaque: (kind, limits) => storeCall(() => tx.listOpaque(kind, limits)),
         compareExchangeOpaque: (kind, id, expected, next, limits) =>
           storeCall(() => tx.compareExchangeOpaque(kind, id, expected, next, limits)),
         loadClaim: (id) => storeCall(() => tx.loadClaim(id)),
         claimFirstWins: (decision) => storeCall(() => tx.claimFirstWins(decision)),
-        async apply(delta) {
-          await storeCall(() => tx.apply(delta));
+        async apply(delta, mode) {
+          const prepared = sync && mode !== "sync" && delta.operations.length > 0
+            ? sync.prepare(delta, await storeCall(() => tx.load(sync.scope, "sync")), pushed) : delta;
+          await storeCall(() => tx.apply(prepared, mode));
           changed ||= delta.operations.length > 0;
         },
         async applyAndFinalize(claimId, reports) {
-          const result = await storeCall(() => tx.applyAndFinalize(claimId, reports));
+          const result = await storeCall(() => tx.applyAndFinalize(claimId, reports,
+            sync && ((delta, current) => sync.prepare(delta, current, pushed))));
           changed ||= result.decision.delta.operations.length > 0;
           return result;
         },
-        commit: () => closing(async () => {
-          await tx.commit();
+        async commit() {
+          await closing(() => tx.commit());
           if (changed) onChange?.();
-        }),
+          if (pushed.length) sync?.pushed(pushed);
+        },
         rollback: () => closing(() => tx.rollback()),
       };
     },

@@ -41,6 +41,7 @@ pub mod identity;
 pub mod inbox;
 pub mod invite;
 pub mod knock;
+pub mod peer;
 pub mod pending_remote;
 pub mod profile;
 pub mod protocol;
@@ -49,6 +50,7 @@ pub mod registration;
 pub mod relay;
 pub mod social;
 pub mod sqlite;
+pub mod sync;
 pub mod version;
 pub mod wordlist;
 

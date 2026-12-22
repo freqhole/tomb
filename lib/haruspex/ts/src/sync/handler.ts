@@ -1,0 +1,149 @@
+import type { DeriveDeviceSet, DeviceOpStore, IdentityRef } from "../devices/ops.js";
+import { deriveDeviceSet, hasDeviceOpProof } from "../devices/replay.js";
+import type { PeerKey } from "../identity/index.js";
+import type { VerifySignature } from "../identity/signing.js";
+import type { Clock } from "../peer/ports.js";
+import { UnixMillisSchema } from "../social/core/primitives.js";
+import type { Stream, Transport } from "../transport/ports.js";
+import type { SyncRecord } from "./merge.js";
+import { activeDevice, syncSession } from "./session.js";
+import type { SyncItem } from "./messages.js";
+import { parseSyncRecord } from "./records.js";
+import type { createSyncStore } from "./store.js";
+
+export interface DeviceSyncOptions {
+  readonly identity: IdentityRef;
+  readonly ops: DeviceOpStore;
+  readonly siblings?: readonly PeerKey[];
+  readonly derive?: DeriveDeviceSet;
+  readonly verify?: VerifySignature;
+}
+
+export type SyncFinding = { code: "sync_clock_skew"; peer: PeerKey; reportedBySibling: boolean }
+  & SyncItem & { ahead: number };
+
+export function createSyncHandler(
+  options: DeviceSyncOptions,
+  transport: Transport,
+  clock: Clock,
+  store: ReturnType<typeof createSyncStore>,
+  events: {
+    finding(finding: SyncFinding): void;
+    refused(peer: PeerKey): void;
+    ignored(peer: PeerKey, count: number): void;
+    applied(records: readonly SyncRecord[]): Promise<void>;
+  },
+) {
+  const { identity, ops, verify, derive = (history) => deriveDeviceSet(history, verify) } = options;
+  const self = transport.self;
+  const siblings = new Set<PeerKey>();
+  const streams = new Set<Stream>();
+  let closed = false;
+  let operationTail = Promise.resolve();
+  let lastSync: number | null = null;
+
+  async function allowed(peer: PeerKey): Promise<boolean> {
+    if (closed || peer === self) return false;
+    const known = await ops.list(identity);
+    if (!known.length) return false;
+    const set = await derive(known);
+    return activeDevice(set, identity, self) && activeDevice(set, identity, peer);
+  }
+
+  async function run(peer: PeerKey, stream: Stream, incoming?: AsyncIterator<Uint8Array>, push?: SyncRecord) {
+    streams.add(stream);
+    const timeout = clock.schedule(UnixMillisSchema.parse(clock.now() + 30_000), () => stream.close());
+    const session = syncSession({
+      identity, self,
+      allowed: () => allowed(peer),
+      async list() {
+        const rows = await store.list();
+        const valid = rows.filter((row) => parseSyncRecord(row) !== undefined);
+        if (valid.length < rows.length) events.ignored(peer, rows.length - valid.length);
+        return valid;
+      },
+      async apply(batch) {
+        const result = await store.apply(batch);
+        if (result.ignored) events.ignored(peer, result.ignored);
+        if (result.accepted.length) await events.applied(result.accepted);
+        return result;
+      },
+      operations: () => ops.list(identity),
+      async admitOperations(received) {
+        const work = operationTail.then(async () => {
+          if (!await allowed(peer)) throw new Error("device sync counterparty is not active");
+          const known = await ops.list(identity);
+          const ids = new Set(known.map(({ id }) => id));
+          const proved = [];
+          for (const op of received) {
+            if (ids.has(op.id) || op.statement.identity !== identity || !await hasDeviceOpProof(op, verify)) continue;
+            proved.push(op);
+            ids.add(op.id);
+          }
+          for (let next = proved; next.length;) {
+            const set = await derive([...known, ...next]);
+            if (set.identity !== identity) throw new Error("device sync operation identity mismatch");
+            const rejected = new Set(set.rejected.map(({ id }) => id));
+            const accepted = next.filter(({ id }) => !rejected.has(id));
+            if (accepted.length === next.length) {
+              await ops.put(identity, accepted);
+              return;
+            }
+            next = accepted;
+          }
+        });
+        operationTail = work.then(() => undefined, () => undefined);
+        await work;
+      },
+      skew(items, reportedBySibling) {
+        for (const item of items) events.finding({ ...item, code: "sync_clock_skew", peer, reportedBySibling });
+      },
+    }, stream, incoming);
+    try {
+      if (incoming) await session.answer();
+      else if (!await session.dial(push)) return;
+      siblings.add(peer);
+      lastSync = clock.now();
+    } finally {
+      timeout();
+      stream.close();
+      streams.delete(stream);
+    }
+  }
+
+  async function dial(peer: PeerKey, push?: SyncRecord) {
+    if (!await allowed(peer)) {
+      siblings.delete(peer);
+      return;
+    }
+    const result = await transport.dial(peer);
+    if (result.ok) await run(peer, result.stream, undefined, push);
+    else siblings.delete(peer);
+  }
+
+  return {
+    async accept(peer: PeerKey, stream: Stream, frames: AsyncIterator<Uint8Array>) {
+      if (!await allowed(peer)) {
+        events.refused(peer);
+        stream.close();
+        return;
+      }
+      await run(peer, stream, frames);
+    },
+    async refresh() {
+      await Promise.all([...new Set([...options.siblings ?? [], ...siblings])].map((peer) => dial(peer)));
+    },
+    async push(records: readonly SyncRecord[]) {
+      for (const record of records) {
+        if (parseSyncRecord(record)) await Promise.all([...siblings].map((peer) => dial(peer, record)));
+        else for (const peer of siblings) events.ignored(peer, 1);
+      }
+    },
+    lastSync: () => lastSync,
+    close() {
+      closed = true;
+      for (const stream of streams) stream.close();
+      siblings.clear();
+    },
+  };
+}

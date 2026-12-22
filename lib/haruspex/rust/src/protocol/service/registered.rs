@@ -7,7 +7,8 @@ use std::sync::Arc;
 use crate::acl::caller::Caller;
 use crate::version::AgentInfo;
 
-use super::{handle_unsupported, FriendzEvent, FriendzResponse, FriendzService};
+use super::dispatch::handle_unsupported;
+use super::{FriendzEvent, FriendzResponse, FriendzService};
 use crate::protocol::codec::{self, CodecError};
 use crate::protocol::features::{negotiate, Agreed, Features};
 use crate::protocol::{

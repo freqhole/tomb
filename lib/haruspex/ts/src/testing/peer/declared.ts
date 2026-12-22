@@ -40,6 +40,14 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
     acceptsVouchedBy: names.optional(),
     /** the version notice other peers should see for this peer, partial-matched. */
     notice: z.record(z.string(), z.unknown()).optional(),
+    sync: z.strictObject({
+      identity: names,
+      members: z.array(names).optional(),
+      siblings: z.array(names).optional(),
+      clockAheadMs: z.int().nonnegative().optional(),
+      edges: z.int().min(0).max(2_000).optional(),
+      idb: z.boolean().optional(),
+    }).optional(),
   }).refine((setup) => setup.agent === undefined || parseAgent(setup.agent) !== undefined, {
     message: "agent must be a name of up to 64 bytes and a strict semver",
   });

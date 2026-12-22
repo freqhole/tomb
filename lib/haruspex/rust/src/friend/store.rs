@@ -114,7 +114,7 @@ pub struct FriendEdge {
     pub status: FriendStatus,
     pub direction: FriendDirection,
     pub alias: Option<String>,
-    /// local, private and never sent: at most 16 normalized, distinct tags.
+    /// private to this identity: at most 16 normalized, distinct tags.
     #[serde(deserialize_with = "checked_tags")]
     pub tags: Vec<String>,
     /// what the friend last told us about itself, stored only from an authenticated friend.
@@ -131,6 +131,10 @@ pub struct FriendEdge {
     pub deleted_at: Option<i64>,
     #[serde(default = "friend_edge_v")]
     pub v: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hlc: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     #[serde(default, skip_serializing_if = "ext_is_empty")]
     pub ext: Ext,
     #[serde(flatten)]
@@ -166,6 +170,8 @@ impl FriendEdge {
             rev: 0,
             deleted_at: None,
             v: FRIEND_EDGE_V,
+            hlc: String::new(),
+            origin: None,
             ext: Ext::new(),
             extra: Extra::new(),
         }
@@ -182,6 +188,8 @@ impl FriendEdge {
             self.created_at = existing.created_at;
             self.rev = existing.rev.saturating_add(1);
             self.v = self.v.max(existing.v);
+            self.hlc.clone_from(&existing.hlc);
+            self.origin.clone_from(&existing.origin);
             self.deleted_at = None;
             self.ext = existing.ext.clone();
             self.extra = existing.extra.clone();
@@ -195,6 +203,8 @@ impl FriendEdge {
         envelope.rev = self.rev;
         envelope.deleted_at = self.deleted_at;
         envelope.v = self.v;
+        envelope.hlc.clone_from(&self.hlc);
+        envelope.origin.clone_from(&self.origin);
         envelope
     }
 
@@ -203,6 +213,8 @@ impl FriendEdge {
         self.updated_at = envelope.updated_at;
         self.deleted_at = envelope.deleted_at;
         self.v = envelope.v;
+        self.hlc.clone_from(&envelope.hlc);
+        self.origin.clone_from(&envelope.origin);
     }
 
     pub fn touch(&mut self, now: i64) {

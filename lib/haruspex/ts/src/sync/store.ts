@@ -1,0 +1,271 @@
+import { z } from "zod";
+import type { PeerKey } from "../identity/index.js";
+import type { Clock } from "../peer/ports.js";
+import { DEFAULT_RECORD_LIMITS } from "../record/extra.js";
+import type { DeltaOperation, SocialDelta, SocialSnapshot, SocialStore, SocialTransaction } from "../social/core/contracts.js";
+import { RecordIdSchema } from "../social/core/primitives.js";
+import { isJsonValue } from "../social/policy/json.js";
+import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
+import { SYNC_KINDS, mergeRecord, type SyncRecord } from "./merge.js";
+import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
+import { equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord, settingsFields, toSocialSyncRecord } from "./records.js";
+import { itemKey } from "./summary.js";
+import type { SyncItem } from "./messages.js";
+
+type SocialSyncRecord = Parameters<typeof projectSocialRecord>[0];
+type FieldsKind = "own_profile" | "peer_settings";
+const FIELDS_KINDS = ["own_profile", "peer_settings"] as const;
+const SOCIAL_KINDS = ["friend_edge", "pending_request", "outbound_request"] as const;
+const noticeLimits = { ...DEFAULT_RECORD_LIMITS, maxBytes: 512 * 1024 };
+const noticeSchema = z.array(z.strictObject({
+  id: z.string(), kind: z.enum(SYNC_KINDS), recordId: z.string(), field: z.string(),
+  previous: z.custom<SyncNotice["previous"]>((v) => isJsonValue(v)),
+  next: z.custom<SyncNotice["next"]>((v) => isJsonValue(v)),
+  origin: z.string(), at: z.int().nonnegative(),
+})).max(50);
+
+function socialRows({ edges, pendingRequests, outboundRequests }: SocialSnapshot): SocialSyncRecord[] {
+  return [
+    ...edges.filter((edge) => edge.peer_key !== null).map((record) => ({ kind: "friend_edge" as const, record })),
+    ...pendingRequests.map((record) => ({ kind: "pending_request" as const, record })),
+    ...outboundRequests.map((record) => ({ kind: "outbound_request" as const, record })),
+  ];
+}
+
+function rowKey({ kind, record }: SyncRecord): string {
+  return itemKey({ kind, id: record.id });
+}
+
+function delta(operations: readonly DeltaOperation[]): SocialDelta {
+  return { operations, claim: null, policyTrace: [], rateWindows: [] };
+}
+
+async function putOpaque(
+  tx: SocialTransaction, kind: string, value: unknown, now: number, limits = DEFAULT_RECORD_LIMITS,
+): Promise<void> {
+  if (!isJsonValue(value)) throw new Error("invalid sync storage value");
+  const id = RecordIdSchema.parse(kind);
+  const old = await tx.loadOpaque(kind, id, limits);
+  await tx.compareExchangeOpaque(kind, id, old?.revision ?? null, {
+    id, recordKind: kind, version: 1, value, updatedAt: now, deletedAt: null, revision: (old?.revision ?? -1) + 1,
+  }, limits);
+}
+
+export interface SyncApplyResult {
+  ignored: number;
+  accepted: SyncRecord[];
+  skew: (SyncItem & { ahead: number })[];
+}
+
+export function createSyncStore(store: SocialStore, clock: Clock, self: PeerKey) {
+  const scope = { localPeer: self, peers: [], recordKinds: SOCIAL_KINDS, groupIds: [] };
+  let local: Hlc = [0, 0, self];
+
+  function seed(records: Iterable<SyncRecord>) {
+    for (const { record } of records) {
+      const stamp = parseHlc(record.hlc);
+      if (stamp && stamp[2] === self && (stamp[0] > local[0] || (stamp[0] === local[0] && stamp[1] > local[1]))) local = stamp;
+    }
+  }
+
+  async function transact<T>(run: (tx: SocialTransaction) => Promise<T>, write: boolean | ((value: T) => boolean) = false): Promise<T> {
+    const tx = await store.begin();
+    let result: T;
+    try {
+      result = await run(tx);
+      if (typeof write === "function" ? write(result) : write) {
+        await tx.commit();
+        return result;
+      }
+    } catch (error) {
+      await tx.rollback();
+      throw error;
+    }
+    await tx.rollback();
+    return result;
+  }
+
+  async function readFieldRecord(tx: SocialTransaction, kind: FieldsKind): Promise<SyncRecord | undefined> {
+    const row = await tx.loadOpaque(kind, RecordIdSchema.parse(kind), DEFAULT_RECORD_LIMITS);
+    if (row === null) return;
+    const parsed = parseSyncRecord(row.value);
+    if (!parsed || parsed.kind !== kind) throw new Error("invalid stored sync record");
+    return parsed;
+  }
+
+  async function notices(tx: SocialTransaction) {
+    const row = await tx.loadOpaque("sync_notices", RecordIdSchema.parse("sync_notices"), noticeLimits);
+    return retainNotices(row ? noticeSchema.parse(row.value) : [], clock.now());
+  }
+
+  async function all(tx: SocialTransaction) {
+    const social = new Map<string, SocialSyncRecord>();
+    const records = new Map(socialRows(await tx.load(scope, "sync")).map((row) => {
+      const projected = projectSocialRecord(row);
+      const key = rowKey(projected);
+      social.set(key, row);
+      return [key, projected];
+    }));
+    for (const kind of FIELDS_KINDS) {
+      const record = await readFieldRecord(tx, kind);
+      if (record) records.set(rowKey(record), record);
+    }
+    return { social, records };
+  }
+
+  function mark(record: SyncRecord, now: number): SyncRecord {
+    local = tick(local, now);
+    return { ...record, record: { ...record.record, hlc: encodeHlc(local), origin: self } };
+  }
+
+  function prepare(change: SocialDelta, snapshot: SocialSnapshot, pushed: SyncRecord[]): SocialDelta {
+    const held = new Map(socialRows(snapshot).map((row) => {
+      const record = projectSocialRecord(row);
+      return [rowKey(record), { row, record }];
+    }));
+    seed([...held.values()].map(({ record }) => record));
+    const operations = change.operations.map((operation): DeltaOperation => {
+      if (operation.op === "upsert" && isSocialSyncRecord(operation.record)) {
+        const incoming = projectSocialRecord(operation.record);
+        const old = held.get(rowKey(incoming))?.record.record;
+        if (old && Object.keys(incoming.record).every((key) =>
+          ["rev", "updated_at", "hlc", "origin"].includes(key) || equalValue(incoming.record[key], old[key]))) return operation;
+        const marked = mark(incoming, clock.now());
+        pushed.push(marked);
+        const record = toSocialSyncRecord(marked, operation.record);
+        if (!record) throw new Error("invalid local sync record");
+        return { op: "upsert", record };
+      }
+      if (operation.op !== "tombstone" || typeof operation.record_kind !== "string") return operation;
+      const old = held.get(JSON.stringify([operation.record_kind, operation.id]));
+      if (!old || old.record.record.rev !== operation.expected_rev) return operation;
+      const marked = mark({ ...old.record, record: {
+        ...old.record.record, rev: operation.expected_rev + 1, updated_at: operation.deleted_at, deleted_at: operation.deleted_at,
+      } }, clock.now());
+      const record = toSocialSyncRecord(marked, old.row);
+      if (!record) throw new Error("invalid synced tombstone");
+      pushed.push(marked);
+      return { op: "upsert", record };
+    });
+    return { ...change, operations };
+  }
+
+  async function updateFields(
+    tx: SocialTransaction, kind: FieldsKind, change: Record<string, unknown>, force = false,
+  ): Promise<SyncRecord | undefined> {
+    const fields = (kind === "own_profile" ? profileFields : settingsFields).parse(change);
+    const held = await readFieldRecord(tx, kind);
+    if (held) seed([held]);
+    const changed = Object.entries(fields).filter(([key, value]) =>
+      value !== undefined && (force || !equalValue(held?.record[key], value)));
+    if (!changed.length) return;
+    const now = clock.now();
+    const next = mark({ kind, record: {
+      id: kind, v: 1, deleted_at: null, hlc: "", origin: null,
+      ...held?.record, ...Object.fromEntries(changed), rev: (held?.record.rev ?? -1) + 1, updated_at: now,
+    } }, now);
+    const record = { ...next.record, field_hlc: {
+      ...held?.record.field_hlc, ...Object.fromEntries(changed.map(([key]) => [key, next.record.hlc])),
+    } };
+    await putOpaque(tx, kind, { kind, record }, now);
+    return { kind, record };
+  }
+
+  return {
+    scope,
+    prepare,
+    wall: () => local[0],
+    async initialize(defaults: Record<FieldsKind, Record<string, unknown>>) {
+      return transact(async (tx) => {
+        const { records } = await all(tx);
+        seed(records.values());
+        const state = await tx.loadOpaque("sync_clock", RecordIdSchema.parse("sync_clock"), DEFAULT_RECORD_LIMITS);
+        if (typeof state?.value === "string") {
+          const stamp = parseHlc(state.value);
+          if (stamp?.[2] === self && state.value > encodeHlc(local)) local = stamp;
+        }
+        let changed = false;
+        for (const kind of FIELDS_KINDS) {
+          if (records.has(itemKey({ kind, id: kind }))) continue;
+          const now = clock.now();
+          const row = parseSyncRecord({ kind, record: {
+            ...defaults[kind], id: kind, v: 1, rev: 0, updated_at: now, deleted_at: null,
+            hlc: "", origin: null, field_hlc: {},
+          } });
+          if (!row) throw new Error("invalid initial sync fields");
+          await putOpaque(tx, kind, row, now);
+          records.set(rowKey(row), row);
+          changed = true;
+        }
+        return { records: [...records.values()], changed };
+      }, ({ changed }) => changed);
+    },
+    list: () => transact(async (tx) => [...(await all(tx)).records.values()]),
+    fieldRecord: (kind: FieldsKind) => transact((tx) => readFieldRecord(tx, kind)),
+    writeFields: (kind: FieldsKind, change: Record<string, unknown>) => transact((tx) => updateFields(tx, kind, change), Boolean),
+    notices: () => transact(notices),
+    apply: (batch: readonly unknown[]) => transact(async (tx): Promise<SyncApplyResult> => {
+      const { records, social } = await all(tx);
+      const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [] };
+      const changes: SyncNotice[] = [];
+      const operations: DeltaOperation[] = [];
+      const now = clock.now();
+      const start = local;
+      for (const raw of batch) {
+        const remote = parseSyncRecord(raw);
+        if (!remote) { result.ignored++; continue; }
+        const key = rowKey(remote);
+        const held = records.get(key);
+        if (held && held.record.v !== 1) { result.ignored++; continue; }
+        const merged = mergeRecord(held, remote, now);
+        const stamp = parseHlc(remote.record.hlc);
+        if (stamp && ("record" in merged || (merged.action === "ignore" && merged.ahead !== undefined))) {
+          local = receive(local, stamp, now);
+        }
+        if (merged.action === "ignore") {
+          result.ignored++;
+          if (merged.ahead !== undefined) result.skew.push({ kind: remote.kind, id: remote.record.id, ahead: merged.ahead });
+          continue;
+        }
+        if (!("record" in merged)) continue;
+        const next = merged.record;
+        if (next.kind === "own_profile" || next.kind === "peer_settings") await putOpaque(tx, next.kind, next, now);
+        else {
+          const record = toSocialSyncRecord(next, social.get(key));
+          if (!record) { result.ignored++; continue; }
+          operations.push({ op: "upsert", record });
+          social.set(key, record);
+        }
+        if (operations.length) await tx.apply(delta(operations), "sync");
+        records.set(key, next);
+        result.accepted.push(next);
+        changes.push(...decideNotices(held, next, now));
+      }
+      if (changes.length) await putOpaque(tx, "sync_notices", retainNotices([...changes, ...await notices(tx)], now), now, noticeLimits);
+      if (start !== local) await putOpaque(tx, "sync_clock", encodeHlc(local), now);
+      return result;
+    }, ({ accepted, skew }) => accepted.length > 0 || skew.length > 0),
+    undo: (id: string) => transact(async (tx) => {
+      const allNotices = await notices(tx);
+      const notice = allNotices.find((row) => row.id === id);
+      if (!notice) throw new Error("sync notice not found or expired");
+      const change = { [notice.field]: notice.previous };
+      let next: SyncRecord | undefined;
+      if (notice.kind === "own_profile" || notice.kind === "peer_settings") next = await updateFields(tx, notice.kind, change, true);
+      else {
+        const { records, social } = await all(tx);
+        const key = itemKey({ kind: notice.kind, id: notice.recordId });
+        const held = records.get(key);
+        if (!held) throw new Error("sync notice record not found");
+        seed([held]);
+        const now = clock.now();
+        next = mark({ ...held, record: { ...held.record, ...change, rev: held.record.rev + 1, updated_at: now } }, now);
+        const record = toSocialSyncRecord(next, social.get(key));
+        if (!record) throw new Error("invalid sync undo value");
+        await tx.apply(delta([{ op: "upsert", record }]), "sync");
+      }
+      await putOpaque(tx, "sync_notices", allNotices.filter((row) => row.id !== id), clock.now(), noticeLimits);
+      return next;
+    }, true),
+  };
+}

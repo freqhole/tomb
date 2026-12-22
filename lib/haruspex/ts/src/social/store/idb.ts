@@ -123,13 +123,14 @@ export function createIndexedDbSocialStore(
       const opaqueRecords = opaqueMap(baseOpaqueRecords);
       let opaqueDirty = false;
       let closed = false;
+      let finalized = false;
 
       const ensureOpen = () => {
         if (closed) throw new SocialStoreError("unavailable", "transaction is already closed");
       };
 
       return {
-        async load(scope: SocialScope): Promise<SocialSnapshot> {
+        async load(scope: SocialScope, mode?: "sync"): Promise<SocialSnapshot> {
           ensureOpen();
           const parsedScope = SocialScopeSchema.parse(scope);
           if (trustedOwner.kind === "peer" && parsedScope.localPeer !== trustedOwner.peer) {
@@ -138,7 +139,7 @@ export function createIndexedDbSocialStore(
           if (trustedOwner.kind !== "peer" && parsedScope.localPeer !== draft.localPeer) {
             draft = { ...draft, localPeer: parsedScope.localPeer };
           }
-          return snapshotForScope(draft, parsedScope, snapshotSchema);
+          return snapshotForScope(draft, parsedScope, snapshotSchema, mode);
         },
         async loadOpaque(
           kind: string,
@@ -273,13 +274,14 @@ export function createIndexedDbSocialStore(
           await transactionComplete(tx);
           return state;
         },
-        async apply(delta: SocialDelta): Promise<void> {
+        async apply(delta: SocialDelta, mode?: "sync"): Promise<void> {
           ensureOpen();
-          draft = applyDelta(draft, delta, deltaSchema, snapshotSchema);
+          draft = applyDelta(draft, delta, deltaSchema, snapshotSchema, mode);
         },
         async applyAndFinalize(
           claimId: string,
           effectReports: readonly EffectReport[],
+          prepare?: (delta: SocialDelta, current: SocialSnapshot) => SocialDelta,
         ): Promise<SocialServiceResult> {
           ensureOpen();
           if (opaqueDirty) {
@@ -337,9 +339,10 @@ export function createIndexedDbSocialStore(
             unpackOpaqueStorageRow(opaqueValue, ownerKey),
           );
           const current = unpacked.snapshot;
+          const delta = { ...decision.delta, claim: null };
           const next = applyDelta(
             current,
-            { ...decision.delta, claim: null },
+            prepare ? prepare(delta, current) : delta,
             deltaSchema,
             snapshotSchema,
           );
@@ -360,11 +363,13 @@ export function createIndexedDbSocialStore(
           });
           await transactionComplete(tx);
           draft = next;
+          finalized = true;
           closed = true;
           db.close();
           return result;
         },
         async commit(): Promise<void> {
+          if (finalized) return;
           ensureOpen();
           const tx = db.transaction(["social_snapshot", "social_meta"], "readwrite");
           const snapshotStore = tx.objectStore("social_snapshot");

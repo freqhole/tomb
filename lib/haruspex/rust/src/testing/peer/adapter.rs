@@ -1,0 +1,133 @@
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use serde::Serialize;
+
+use crate::social::UnixMillis;
+
+use super::{CastName, Fields};
+
+/// the peer facade seam; `probe` is a command, not a separate adapter method.
+#[async_trait]
+pub trait ScenarioPeer: Send + Sync {
+    fn name(&self) -> CastName;
+    async fn run(&self, command: &str, args: &Fields) -> Result<(), String>;
+    async fn view(&self) -> Result<ScenarioView, String>;
+    async fn restart(&self) -> Result<(), String>;
+
+    /// waits for background work; a synchronous adapter can use the default.
+    async fn idle(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// the scenario projection, using cast names when known and peer key text otherwise.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct ScenarioView {
+    pub friends: Vec<FriendView>,
+    pub requests: RequestView,
+    pub audience: String,
+    pub findings: Vec<String>,
+    /// omitted until the adapter supplies a reachability setting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reachability: Option<String>,
+    /// omitted when the adapter does not provide a probe.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probe: Option<ProbeView>,
+    /// omitted when the adapter does not report dial counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dials: Option<BTreeMap<String, usize>>,
+}
+
+impl ScenarioView {
+    pub fn new(audience: impl Into<String>) -> Self {
+        Self {
+            audience: audience.into(),
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct FriendView {
+    pub peer: String,
+    pub status: FriendStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// `None` omits the field; `Some(None)` reports an explicitly cleared alias.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alias: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presence: Option<FriendPresence>,
+    /// `None` omits the field; `Some(None)` reports that no heartbeat has been seen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<Option<UnixMillis>>,
+}
+
+impl FriendView {
+    pub fn new(peer: impl Into<String>, status: FriendStatus) -> Self {
+        Self {
+            peer: peer.into(),
+            status,
+            name: None,
+            alias: None,
+            tags: None,
+            presence: None,
+            last_seen: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FriendStatus {
+    Pending,
+    Accepted,
+    Allowed,
+    Blocked,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FriendPresence {
+    Online,
+    Offline,
+    Nearby,
+    Unknown,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct RequestView {
+    pub incoming: Vec<IncomingRequest>,
+    pub outgoing: Vec<OutgoingRequest>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IncomingRequest {
+    pub from: String,
+    pub status: String,
+    pub expires_at: Option<UnixMillis>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingRequest {
+    pub to: String,
+    pub status: String,
+    pub expires_at: Option<UnixMillis>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProbeView {
+    pub replies: usize,
+    pub closed: usize,
+    pub pull_advertised: bool,
+}

@@ -20,6 +20,7 @@ async function inspect({ id, statement, signature, accepted }: DeviceOp, verify:
     if (error instanceof CanonicalJsonError) return { reason: "malformed" };
     throw error;
   }
+
   if (deviceOpId(bytes) !== id) return { reason: "malformed" };
   if (statement.kind !== "add_key" && accepted !== undefined) return { reason: "malformed" };
   if (!await verify(statement.by, bytes, signature)) return { statement, reason: "bad_signature" };
@@ -27,6 +28,10 @@ async function inspect({ id, statement, signature, accepted }: DeviceOp, verify:
     return { statement, reason: "bad_acceptance" };
   }
   return { statement };
+}
+
+export async function hasDeviceOpProof(op: DeviceOp, verify: VerifySignature = verifySignature): Promise<boolean> {
+  return (await inspect(op, verify)).reason === undefined;
 }
 
 // the id binds the statement, not its witnesses. prefer a complete proof over any duplicate.

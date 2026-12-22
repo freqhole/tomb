@@ -29,6 +29,7 @@ import type { SocialRecordOptions } from "../core/model.js";
 import { UnixMillisSchema, RecordIdSchema, type RecordId } from "../core/primitives.js";
 import type { RecordLimits } from "../../record/extra.js";
 import { parseSocialOwner, socialOwnerKey, type SocialOwner } from "../core/owner.js";
+import { applyDelta as applySyncDelta } from "./apply.js";
 
 interface MemoryState {
   snapshot: SocialSnapshot;
@@ -235,7 +236,7 @@ class MemoryTransaction implements SocialTransaction {
     if (this.closed) throw new SocialStoreError("unavailable", "transaction is already closed");
   }
 
-  async load(scope: SocialScope): Promise<SocialSnapshot> {
+  async load(scope: SocialScope, mode?: "sync"): Promise<SocialSnapshot> {
     this.ensureOpen();
     const parsedScope = SocialScopeSchema.parse(scope);
     if (this.owner.kind === "peer" && parsedScope.localPeer !== this.owner.peer) {
@@ -244,7 +245,7 @@ class MemoryTransaction implements SocialTransaction {
     if (this.owner.kind !== "peer" && this.state.snapshot.localPeer !== parsedScope.localPeer) {
       this.state.snapshot = { ...this.state.snapshot, localPeer: parsedScope.localPeer };
     }
-    return snapshotForScope(this.state.snapshot, parsedScope, this.snapshotSchema);
+    return snapshotForScope(this.state.snapshot, parsedScope, this.snapshotSchema, mode);
   }
 
   async loadOpaque(
@@ -339,8 +340,12 @@ class MemoryTransaction implements SocialTransaction {
     return clone(pending);
   }
 
-  async apply(delta: SocialDelta): Promise<void> {
+  async apply(delta: SocialDelta, mode?: "sync"): Promise<void> {
     this.ensureOpen();
+    if (mode === "sync") {
+      this.state.snapshot = applySyncDelta(this.state.snapshot, delta, this.deltaSchema, this.snapshotSchema, mode);
+      return;
+    }
     const next = applyDelta(this.state.snapshot, delta, this.recordSchema, this.deltaSchema);
     this.state.snapshot = this.snapshotSchema.parse(next);
   }
@@ -348,6 +353,7 @@ class MemoryTransaction implements SocialTransaction {
   async applyAndFinalize(
     claimId: string,
     effectReports: readonly EffectReport[],
+    prepare?: (delta: SocialDelta, current: SocialSnapshot) => SocialDelta,
   ): Promise<import("../core/contracts.js").SocialServiceResult> {
     this.ensureOpen();
     const id = RecordIdSchema.parse(claimId);
@@ -366,9 +372,10 @@ class MemoryTransaction implements SocialTransaction {
         )) {
       throw new SocialStoreError("unavailable", "effect reports do not match the saved decision");
     }
+    const delta = { ...decision.delta, claim: null };
     const next = applyDelta(
       this.state.snapshot,
-      { ...decision.delta, claim: null },
+      prepare ? prepare(delta, this.state.snapshot) : delta,
       this.recordSchema,
       this.deltaSchema,
     );

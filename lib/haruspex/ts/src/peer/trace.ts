@@ -4,6 +4,7 @@
 
 import type { PeerKey } from "../identity/index.js";
 import type { UnixMillis } from "../social/core/primitives.js";
+import type { SyncFinding } from "../sync/handler.js";
 
 export type TraceEvent = { readonly at: UnixMillis } & (
   /** a dial to `to` failed or was refused. */
@@ -23,7 +24,7 @@ export type TraceEvent = { readonly at: UnixMillis } & (
   /** an item or request passed its deadline and was dropped. */
   | { readonly kind: "expired"; readonly item: string }
   /** an incoming item was dropped; `code` is the finding code. */
-  | { readonly kind: "dropped"; readonly item: string | null; readonly peer: PeerKey; readonly code: string }
+  | { readonly kind: "dropped"; readonly item: string | null; readonly peer: PeerKey; readonly code: string; readonly sync?: SyncFinding }
   /** a peer came online or went stale. */
   | { readonly kind: "presence"; readonly peer: PeerKey; readonly online: boolean }
 );

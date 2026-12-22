@@ -480,7 +480,7 @@ export const DecisionClaimStateSchema = decisionClaimStateSchema();
 export { assertSupportedRecord, SocialStoreError, type SocialStoreErrorCode } from "./store-error.js";
 
 export interface SocialTransaction {
-  load(scope: SocialScope): Promise<SocialSnapshot>;
+  load(scope: SocialScope, mode?: "sync"): Promise<SocialSnapshot>;
   loadOpaque(
     kind: string,
     id: RecordId,
@@ -496,8 +496,11 @@ export interface SocialTransaction {
   ): Promise<void>;
   loadClaim(id: RecordId): Promise<DecisionClaimState | undefined>;
   claimFirstWins(decision: Decision): Promise<DecisionClaimState>;
-  apply(delta: SocialDelta): Promise<void>;
-  applyAndFinalize(claimId: RecordId, effectReports: readonly EffectReport[]): Promise<SocialServiceResult>;
+  apply(delta: SocialDelta, mode?: "sync"): Promise<void>;
+  applyAndFinalize(
+    claimId: RecordId, effectReports: readonly EffectReport[],
+    prepare?: (delta: SocialDelta, current: SocialSnapshot) => SocialDelta,
+  ): Promise<SocialServiceResult>;
   commit(): Promise<void>;
   rollback(): Promise<void>;
 }
@@ -593,6 +596,7 @@ export function snapshotForScope(
   snapshot: SocialSnapshot,
   scope: SocialScope,
   schema: ReturnType<typeof socialSnapshotSchema> = socialSnapshotSchema(),
+  mode?: "sync",
 ): SocialSnapshot {
   const parsedScope = SocialScopeSchema.parse(scope);
   const recordKinds = parsedScope.recordKinds.map((kind) =>
@@ -601,7 +605,7 @@ export function snapshotForScope(
   const includes = (kind: string) => recordKinds.includes(kind);
   const peers = new Set<string>(parsedScope.peers);
   const includesPeer = (peer: string | null | undefined) =>
-    peer !== null && peer !== undefined && peers.has(peer);
+    peer !== null && peer !== undefined && (mode === "sync" || peers.has(peer));
   const groups = new Set(parsedScope.groupIds);
   const memberships = snapshot.groupMemberships === null
     ? null

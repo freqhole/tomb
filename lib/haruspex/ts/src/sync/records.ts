@@ -1,0 +1,135 @@
+import { z } from "zod";
+import { canonicalJson, CanonicalJsonError } from "../record/canonical.js";
+import { DEFAULT_RECORD_LIMITS, measureJson } from "../record/extra.js";
+import { socialRecordSchema, type SocialRecord } from "../social/core/contracts.js";
+import { REACHABILITY } from "../social/profile/reachability.js";
+import { validateBio, validateDisplayName } from "../social/profile/profile.js";
+import { normalizeAlias } from "../social/friend/labels.js";
+import { peerKeyText } from "../devices/link/offer.js";
+import { parseHlc } from "./hlc.js";
+import { SYNC_KINDS, type SyncRecord } from "./merge.js";
+
+const envelope = {
+  id: z.string().min(1).max(256),
+  v: z.literal(1),
+  rev: z.int().nonnegative(),
+  updated_at: z.int().nonnegative(),
+  deleted_at: z.int().nonnegative().nullable(),
+  hlc: z.string().max(290),
+  origin: peerKeyText.nullable(),
+};
+const fieldHlc = z.record(z.string(), z.string().max(290));
+const cap = z.int().nonnegative();
+export const profileFields = z.strictObject({
+  name: z.string().refine((value) => validateDisplayName(value).ok),
+  bio: z.string().refine((value) => validateBio(value).ok).nullable(),
+  accent: z.int().nullable(),
+  avatar: z.string().regex(/^blake3:[a-f0-9]{64}$/i).nullable(),
+}).partial();
+export const settingsFields = z.strictObject({
+  audience: z.enum(["nobody", "friends", "everyone"]),
+  reachability: z.enum(REACHABILITY),
+  relay_policy: z.strictObject({
+    holdFor: z.enum(["friends", "nobody"]),
+    maxItems: cap, maxPerPeer: cap, maxPerTarget: cap, maxPayloadBytes: cap, maxTtlMs: cap,
+  }),
+}).partial();
+const profileBody = profileFields.extend({ ...envelope, field_hlc: fieldHlc });
+const settingsBody = settingsFields.extend({ ...envelope, field_hlc: fieldHlc });
+const rawRecord = z.strictObject({ kind: z.enum(SYNC_KINDS), record: z.object(envelope).passthrough() });
+const social = socialRecordSchema();
+
+type SocialSyncRecord = Extract<SocialRecord, { kind: "friend_edge" | "pending_request" | "outbound_request" }>;
+
+export function isSocialSyncRecord(record: SocialRecord): record is SocialSyncRecord {
+  return record.kind === "friend_edge" || record.kind === "pending_request" || record.kind === "outbound_request";
+}
+
+export function projectSocialRecord(row: SocialSyncRecord): SyncRecord {
+  const { id, rev, v, updated_at, deleted_at, hlc, origin } = row.record;
+  const base = { id, rev, v, updated_at, deleted_at: deleted_at ?? null, hlc: hlc ?? "", origin: origin ?? null };
+  if (row.kind === "friend_edge") {
+    const { peer_key, peer_key_status, status, direction, alias, tags, created_at } = row.record;
+    return { kind: row.kind, record: { ...base, peer_key, peer_key_status, status, direction, alias, tags, created_at } };
+  }
+  if (row.kind === "pending_request") {
+    const { from: { key }, request_id, received_at, status, relayed_by, expires_at, message, via, vouched_by } = row.record;
+    return { kind: row.kind, record: { ...base, from: { key }, request_id, received_at, status,
+      relayed_by: relayed_by ?? null, expires_at: expires_at ?? null, message: message ?? null,
+      via: via ?? null, vouched_by: vouched_by ?? null } };
+  }
+  const { to: { key }, sent_at, expires_at, status } = row.record;
+  return { kind: row.kind, record: { ...base, to: { key }, sent_at, expires_at: expires_at ?? null, status } };
+}
+
+export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): SocialSyncRecord | undefined {
+  const { record } = row;
+  let body: Record<string, unknown> = { ...local?.record, ...record };
+  switch (row.kind) {
+    case "own_profile":
+    case "peer_settings": return;
+    case "friend_edge": {
+      const edge = local?.kind === "friend_edge" ? local.record : undefined;
+      body = {
+        ...body, last_seen_at: edge?.last_seen_at ?? null, card: edge?.card ?? null,
+        iroh_node_id: edge?.iroh_node_id ?? null, ext: edge?.ext ?? {},
+      };
+      break;
+    }
+    case "pending_request":
+    case "outbound_request": {
+      const party = local?.kind === "pending_request" ? local.record.from
+        : local?.kind === "outbound_request" ? local.record.to : undefined;
+      const field = row.kind === "pending_request" ? "from" : "to";
+      if (party?.card) body = { ...body, [field]: { ...record[field] as object, card: party.card } };
+      const request = local?.kind === "pending_request" || local?.kind === "outbound_request" ? local.record : undefined;
+      body = { ...body, ext: request?.ext ?? {}, extra: request?.extra ?? {} };
+    }
+  }
+  const parsed = social.safeParse({ kind: row.kind, record: body });
+  if (parsed.success && isSocialSyncRecord(parsed.data)) return parsed.data;
+}
+
+export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
+  let measured: ReturnType<typeof measureJson>;
+  try {
+    measured = measureJson(raw);
+  } catch (error) {
+    if (error instanceof CanonicalJsonError || error instanceof RangeError) return;
+    throw error;
+  }
+  if (measured.bytes > DEFAULT_RECORD_LIMITS.maxBytes || measured.depth > DEFAULT_RECORD_LIMITS.maxDepth) return;
+  const parsed = rawRecord.safeParse(raw);
+  if (!parsed.success) return;
+  const { data } = parsed;
+  if (data.kind === "own_profile" || data.kind === "peer_settings") {
+    const schema = data.kind === "own_profile" ? profileBody : settingsBody;
+    const parsed = schema.safeParse(data.record);
+    if (data.record.id !== data.kind || !parsed.success ||
+        Object.values(parsed.data.field_hlc).some((text) => !peerKeyText.safeParse(parseHlc(text)?.[2]).success)) return;
+    return data;
+  }
+  const social = toSocialSyncRecord(data);
+  if (!social) return;
+  if (social.kind === "friend_edge") {
+    const { alias, peer_key } = social.record;
+    const normalized = normalizeAlias(alias);
+    if (peer_key === null || !normalized.ok || normalized.value !== alias) return;
+  }
+  const projected = projectSocialRecord(social);
+  const keys = Object.keys(projected.record);
+  if (Object.keys(data.record).some((key) => !keys.includes(key)) ||
+      (Object.hasOwn(data.record, "from") && !sameParty(data.record.from)) ||
+      (Object.hasOwn(data.record, "to") && !sameParty(data.record.to))) return;
+  return { ...projected, record: { ...projected.record, hlc: data.record.hlc, origin: data.record.origin } };
+}
+
+function sameParty(value: unknown): boolean {
+  return typeof value === "object" && value !== null && Object.keys(value).length === 1 && Object.hasOwn(value, "key");
+}
+
+const decoder = new TextDecoder();
+export function equalValue(a: unknown, b: unknown): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return decoder.decode(canonicalJson(a)) === decoder.decode(canonicalJson(b));
+}
