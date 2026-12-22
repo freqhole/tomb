@@ -579,7 +579,7 @@ bump-version:
 		for dir in . $(TAURI_DIR) $(TAURI_DIR)/src-tauri/plugins/tauri-plugin-android-media-session client/rathole/pkg client/share-preview client/spume client-codegen/freqhole-api-client freqhole.net lib/haruspex/ts lib/midden/pkg lib/reliquary/ts; do \
 			(cd "$$dir" && npm version $(NEW_VERSION) --no-git-tag-version --allow-same-version --ignore-scripts >/dev/null); \
 		done; \
-		node scripts/sync-local-package-locks.mjs client/spume/package-lock.json client-codegen/freqhole-api-client/package-lock.json; \
+		node scripts/sync-local-package-locks.mjs client/spume/package-lock.json client-codegen/freqhole-api-client/package-lock.json lib/haruspex/examples/hello-haruspex/package-lock.json lib/haruspex/examples/hello-pwa/package-lock.json; \
 		echo "  updating version.ts files..."; \
 		sed -i.bak 's/VERSION = "[^"]*"/VERSION = "$(NEW_VERSION)"/' client/spume/src/version.ts && rm -f client/spume/src/version.ts.bak; \
 		sed -i.bak 's/VERSION = "[^"]*"/VERSION = "$(NEW_VERSION)"/' $(TAURI_DIR)/src/version.ts && rm -f $(TAURI_DIR)/src/version.ts.bak; \
