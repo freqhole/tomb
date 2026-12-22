@@ -18,7 +18,7 @@ use crossterm::event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers};
 use futures::StreamExt;
 use grimoire::jobs::{self, job_events::JobEvent, CancellationToken};
 use grimoire::music::scanner::DirectoryScanOutcome;
-use grimoire::setup::{get_local_defaults, SetupConfig, SetupResult, SetupService};
+use grimoire::setup::{get_local_defaults, SetupConfig, SetupResult};
 use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::{Color, Style, Stylize},
@@ -27,6 +27,9 @@ use ratatui::{
     DefaultTerminal, Frame,
 };
 use tokio::sync::broadcast;
+
+#[path = "wizard_existing_data.rs"]
+mod existing_data;
 
 // ---------------------------------------------------------------------------
 // form fields
@@ -194,6 +197,7 @@ impl VideoScanState {
 #[allow(clippy::large_enum_variant)]
 enum Phase {
     Form,
+    ExistingData(existing_data::Screen),
     Scan(ScanState),
     VideoScan(VideoScanState),
     Done,
@@ -234,6 +238,7 @@ struct WizardApp {
     status: Status,
     cancelled: bool,
     setup_result: Option<SetupResult>,
+    existing_data_confirmation: Option<String>,
     phase: Phase,
     /// tab-completion cycle state for the form's path fields
     path_cycle: Option<CompletionState>,
@@ -260,6 +265,7 @@ impl WizardApp {
             status: Status::Editing,
             cancelled: false,
             setup_result: None,
+            existing_data_confirmation: None,
             phase: Phase::Form,
             path_cycle: None,
         }
@@ -355,7 +361,7 @@ impl WizardApp {
             }
         };
         Ok(SetupConfig {
-            existing_data_confirmation: None,
+            existing_data_confirmation: self.existing_data_confirmation.clone(),
             control_socket_enabled: self.enable_control_socket,
             config_path: self.config_path.clone(),
             data_dir,
@@ -652,6 +658,7 @@ async fn handle_key(app: &mut WizardApp, code: KeyCode, mods: KeyModifiers) {
 
     match &mut app.phase {
         Phase::Form => handle_key_form(app, code).await,
+        Phase::ExistingData(_) => existing_data::handle_key(app, code).await,
         Phase::Scan(_) => handle_key_scan(app, code).await,
         Phase::VideoScan(_) => handle_key_video_scan(app, code).await,
         Phase::Done => {}
@@ -661,12 +668,19 @@ async fn handle_key(app: &mut WizardApp, code: KeyCode, mods: KeyModifiers) {
 async fn handle_key_form(app: &mut WizardApp, code: KeyCode) {
     match code {
         KeyCode::Esc => app.cancelled = true,
-        KeyCode::Down => {
-            app.selected = (app.selected + 1) % FIELDS.len();
-            app.path_cycle = None;
-        }
-        KeyCode::Up | KeyCode::BackTab => {
-            app.selected = (app.selected + FIELDS.len() - 1) % FIELDS.len();
+        KeyCode::Down | KeyCode::Up | KeyCode::BackTab => {
+            let offset = if code == KeyCode::Down {
+                1
+            } else {
+                FIELDS.len() - 1
+            };
+            let next = (app.selected + offset) % FIELDS.len();
+            if app.current_field() == FieldId::DataDir
+                && !existing_data::inspect(app, existing_data::Continue::Form(next)).await
+            {
+                return;
+            }
+            app.selected = next;
             app.path_cycle = None;
         }
         KeyCode::Tab => {
@@ -674,7 +688,10 @@ async fn handle_key_form(app: &mut WizardApp, code: KeyCode) {
                 let buf = app.current_buf_mut();
                 // borrow split: shadow buf to release before touching app.path_cycle
                 let mut tmp_buf = std::mem::take(buf);
-                cycle_path(&mut tmp_buf, &mut app.path_cycle);
+                let changed = cycle_path(&mut tmp_buf, &mut app.path_cycle);
+                if app.current_field() == FieldId::DataDir && changed {
+                    app.existing_data_confirmation = None;
+                }
                 *app.current_buf_mut() = tmp_buf;
             } else {
                 app.selected = (app.selected + 1) % FIELDS.len();
@@ -698,39 +715,17 @@ async fn handle_key_form(app: &mut WizardApp, code: KeyCode) {
                 app.status = Status::Editing;
             }
         }
-        KeyCode::Enter => match app.build_setup_config() {
-            Ok(cfg) => {
-                app.status = Status::Running;
-                let svc = SetupService::new();
-                let res = svc.run_setup(cfg).await;
-                if res.success {
-                    // transition to scan-prompt step
-                    app.setup_result = Some(res);
-                    app.phase = Phase::Scan(ScanState {
-                        music_dir: String::new(),
-                        tags_csv: String::new(),
-                        selected_path: true,
-                        handle: None,
-                        progress: None,
-                        completion: None,
-                        finished: None,
-                        error: None,
-                        path_cycle: None,
-                    });
-                    app.status = Status::Editing;
-                } else {
-                    app.status = Status::Failed(if res.errors.is_empty() {
-                        "unknown failure".to_string()
-                    } else {
-                        res.errors.join("; ")
-                    });
-                }
+        KeyCode::Enter => {
+            if existing_data::inspect(app, existing_data::Continue::Run).await {
+                existing_data::start_setup(app).await;
             }
-            Err(e) => app.status = Status::Failed(e),
-        },
+        }
         KeyCode::Backspace => {
             if app.current_field().is_bool() {
                 return;
+            }
+            if app.current_field() == FieldId::DataDir {
+                app.existing_data_confirmation = None;
             }
             app.current_buf_mut().pop();
             app.path_cycle = None;
@@ -741,6 +736,9 @@ async fn handle_key_form(app: &mut WizardApp, code: KeyCode) {
         KeyCode::Char(c) => {
             if app.current_field().is_bool() {
                 return;
+            }
+            if app.current_field() == FieldId::DataDir {
+                app.existing_data_confirmation = None;
             }
             app.current_buf_mut().push(c);
             app.path_cycle = None;
@@ -1308,6 +1306,7 @@ fn draw(f: &mut Frame, app: &WizardApp) {
     draw_header(f, chunks[0], app);
     match &app.phase {
         Phase::Form => draw_form(f, chunks[1], app),
+        Phase::ExistingData(screen) => existing_data::draw(f, chunks[1], screen),
         Phase::Scan(s) => draw_scan(f, chunks[1], s, app),
         Phase::VideoScan(s) => draw_video_scan(f, chunks[1], s, app),
         Phase::Done => draw_done(f, chunks[1], app),
@@ -1318,6 +1317,7 @@ fn draw(f: &mut Frame, app: &WizardApp) {
 fn draw_header(f: &mut Frame, area: Rect, app: &WizardApp) {
     let title = match app.phase {
         Phase::Form => "freqhole setup wizard — step 1/3: install",
+        Phase::ExistingData(_) => "freqhole setup wizard — existing data",
         Phase::Scan(_) => "freqhole setup wizard — step 2/3: music scan",
         Phase::VideoScan(_) => "freqhole setup wizard — step 3/3: video scan",
         Phase::Done => "freqhole setup wizard — done",
@@ -1789,6 +1789,7 @@ fn draw_help(f: &mut Frame, area: Rect, app: &WizardApp) {
         Phase::Form => {
             " up/down: nav  tab: next field / complete path  enter: run setup  esc: cancel "
         }
+        Phase::ExistingData(_) => " enter: confirm  esc: choose another folder  up/down: scroll ",
         Phase::Scan(s) => {
             if s.finished.is_some() {
                 " any key: continue  ctrl+c: abort "

@@ -75,7 +75,7 @@ async fn ensure_initialized_inner(app_handle: &tauri::AppHandle) -> Result<(), S
 pub struct SetupStatus {
     pub needs_setup: bool,
     pub config_exists: bool,
-    pub has_root_user: bool,
+    pub has_root_user: Option<bool>,
     pub config_path: Option<String>,
     pub data_dir: Option<String>,
 }
@@ -363,6 +363,19 @@ pub async fn get_setup_defaults() -> grimoire::setup::SetupDefaults {
     grimoire::setup::get_defaults()
 }
 
+#[tauri::command]
+pub async fn inspect_setup_dir(
+    config_path: String,
+    data_dir: String,
+) -> Result<grimoire::setup::DataDirReport, String> {
+    grimoire::setup::inspect_data_dir(
+        std::path::Path::new(&config_path),
+        std::path::Path::new(&data_dir),
+    )
+    .await
+    .map_err(|error| error.to_string())
+}
+
 /// run core setup - creates config, database, and root user (no admin)
 ///
 /// this handles the infrastructure setup without creating an admin user.
@@ -383,6 +396,7 @@ pub async fn run_setup_core(
     radio_enabled: Option<bool>,
     fetch_music_enabled: Option<bool>,
     control_socket_enabled: Option<bool>,
+    existing_data_confirmation: Option<String>,
 ) -> grimoire::setup::SetupResult {
     // resolve paths to canonical form (safety net for Flatpak portal paths / symlinks)
     let data_dir = canonicalize_or_original(&data_dir);
@@ -452,7 +466,7 @@ pub async fn run_setup_core(
     };
 
     let setup_config = grimoire::setup::SetupConfig {
-        existing_data_confirmation: None,
+        existing_data_confirmation,
         control_socket_enabled: control_socket_enabled.unwrap_or(false),
         config_path: PathBuf::from(&config_path),
         data_dir: PathBuf::from(&data_dir),
@@ -632,68 +646,52 @@ pub async fn create_admin_user(app: tauri::AppHandle, username: String) -> Creat
 
 /// check if setup wizard needs to run
 #[tauri::command]
-pub async fn check_setup_status(app_handle: tauri::AppHandle) -> SetupStatus {
+pub async fn check_setup_status(app_handle: tauri::AppHandle) -> Result<SetupStatus, String> {
     // first check if we have a saved config path (from previous setup)
     let config_path = match get_server_config_path_resolved(&app_handle) {
         Some(path) => path,
         None => {
             // no saved config path found
-            return SetupStatus {
+            return Ok(SetupStatus {
                 needs_setup: true,
                 config_exists: false,
-                has_root_user: false,
+                has_root_user: Some(false),
                 config_path: None,
                 data_dir: None,
-            };
+            });
         }
     };
     let config_exists = config_path.exists();
 
     if !config_exists {
-        return SetupStatus {
+        return Ok(SetupStatus {
             needs_setup: true,
             config_exists: false,
-            has_root_user: false,
+            has_root_user: Some(false),
             config_path: None,
             data_dir: None,
-        };
+        });
     }
 
-    // try to load config if not already initialized
-    if !grimoire::is_config_initialized()
-        && grimoire::config::init_config(Some(config_path.clone())).is_err()
-    {
-        return SetupStatus {
-            needs_setup: true,
-            config_exists: true,
-            has_root_user: false,
-            config_path: Some(config_path.display().to_string()),
-            data_dir: None,
-        };
-    }
-
-    let config = grimoire::config::get_config();
-
-    // check if we can connect to db and find a root user
-    let has_root = check_has_root_user().await.unwrap_or_default();
-
-    SetupStatus {
-        needs_setup: !has_root,
+    let config = grimoire::config::read_config_from_file(&config_path)
+        .map_err(|error| format!("could not read setup config: {error}"))?;
+    let has_root = grimoire::setup::inspect_root_user(&config.data_dir)
+        .await
+        .map_err(|error| format!("could not check setup status: {error}"))?;
+    let needs_setup = match has_root {
+        Some(has_root) => !has_root,
+        None => !config
+            .database_path()
+            .try_exists()
+            .map_err(|error| format!("could not check setup database: {error}"))?,
+    };
+    Ok(SetupStatus {
+        needs_setup,
         config_exists: true,
         has_root_user: has_root,
         config_path: Some(config_path.display().to_string()),
         data_dir: Some(config.data_dir.display().to_string()),
-    }
-}
-
-/// check if a root user exists in the database
-async fn check_has_root_user() -> Result<bool, String> {
-    grimoire::database::initialize()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let result = grimoire::users::lookup::get_first_root_user().await;
-    Ok(result.is_success())
+    })
 }
 
 /// resolve a file path to its canonical form (resolves symlinks, etc.)

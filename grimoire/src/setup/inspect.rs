@@ -7,6 +7,7 @@ use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{Connection, SqliteConnection};
 
 use crate::error::GrimoireResult;
+use crate::users::models::{AuthError, AuthResult};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DatabaseReport {
@@ -173,6 +174,49 @@ async fn inspect_users(path: &Path) -> GrimoireResult<Option<i64>> {
     Ok(users)
 }
 
+/// inspect the active root account without creating files or running migrations.
+/// returns `None` when the account database or its current WAL cannot be inspected.
+pub async fn inspect_root_user(data_dir: &Path) -> AuthResult<Option<bool>> {
+    use haruspex::account::{sqlite::SqliteAccountStore, AccountStore};
+
+    let path = data_dir.join(haruspex::sqlite::DEFAULT_DB_FILENAME);
+    if !path
+        .try_exists()
+        .map_err(|error| AuthError::Database(error.to_string()))?
+        || has_wal(&path).map_err(|error| AuthError::Database(error.to_string()))?
+    {
+        return Ok(None);
+    }
+    let options = SqliteConnectOptions::new()
+        .filename(&path)
+        .read_only(true)
+        .immutable(true)
+        .create_if_missing(false);
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?;
+    let mut connection = pool.acquire().await?;
+    let available = table_exists(&mut connection, "identityz").await?
+        && table_exists(&mut connection, "role_grantz").await?;
+    drop(connection);
+    let root = if available {
+        Some(
+            SqliteAccountStore::new(pool.clone())
+                .first_root()
+                .await?
+                .is_some(),
+        )
+    } else {
+        None
+    };
+    pool.close().await;
+    if has_wal(&path).map_err(|error| AuthError::Database(error.to_string()))? {
+        return Ok(None);
+    }
+    Ok(root)
+}
+
 /// inspect existing data without creating files or running migrations.
 pub async fn inspect_data_dir(
     config_path: &Path,
@@ -229,4 +273,82 @@ pub async fn inspect_data_dir(
         backups,
         backup_exclusion: "backups do not include media files or blob storage",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn root_inspection_is_read_only_and_respects_active_root_grants() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(inspect_root_user(directory.path()).await.unwrap(), None);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+
+        let path = directory.path().join(haruspex::sqlite::DEFAULT_DB_FILENAME);
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true);
+        let mut db = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::query("CREATE TABLE old_schema (id INTEGER)")
+            .execute(&mut db)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(inspect_root_user(directory.path()).await.unwrap(), None);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+        let mut db = SqliteConnection::connect_with(&options).await.unwrap();
+        for statement in [
+            "CREATE TABLE identityz (id TEXT, username TEXT, created_at INTEGER, metadata TEXT, deleted_at INTEGER)",
+            "CREATE TABLE role_grantz (subject_kind TEXT, subject_id TEXT, resource_kind TEXT, resource_id TEXT, role TEXT)",
+            "INSERT INTO identityz VALUES ('00000000-0000-0000-0000-000000000001', 'member', 1, NULL, NULL)",
+            "INSERT INTO role_grantz VALUES ('identity', '00000000-0000-0000-0000-000000000001', 'instance', '', 'admin')",
+        ] {
+            sqlx::query(statement).execute(&mut db).await.unwrap();
+        }
+        db.close().await.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(
+            inspect_root_user(directory.path()).await.unwrap(),
+            Some(false)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+        let mut db = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::query("UPDATE role_grantz SET role = 'root'")
+            .execute(&mut db)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(
+            inspect_root_user(directory.path()).await.unwrap(),
+            Some(true)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+
+        let mut db = SqliteConnection::connect_with(&options).await.unwrap();
+        sqlx::query("UPDATE identityz SET deleted_at = 2")
+            .execute(&mut db)
+            .await
+            .unwrap();
+        db.close().await.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert_eq!(
+            inspect_root_user(directory.path()).await.unwrap(),
+            Some(false)
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        let wal = directory.path().join("haruspex.db-wal");
+        std::fs::write(&wal, b"uncheckpointed").unwrap();
+        assert_eq!(inspect_root_user(directory.path()).await.unwrap(), None);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(std::fs::read(&wal).unwrap(), b"uncheckpointed");
+    }
 }

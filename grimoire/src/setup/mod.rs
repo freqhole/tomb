@@ -15,7 +15,7 @@ pub use embedded_assets::{
     extract_spume_to, has_embedded_spume, update_spume_to, ExtractResult, UpdateSpumeError,
     UpdateSpumeResult, SPUME_DIST,
 };
-pub use inspect::{inspect_data_dir, DataDirReport, DatabaseReport};
+pub use inspect::{inspect_data_dir, inspect_root_user, DataDirReport, DatabaseReport};
 pub use service::{
     ScanDir, SetupConfig, SetupError, SetupResult, SetupService, SYSTEM_ROOT_USERNAME,
 };

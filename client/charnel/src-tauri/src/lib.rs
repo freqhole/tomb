@@ -1652,6 +1652,7 @@ pub fn run() {
             commands::validate_and_set_ffmpeg_path,
             commands::validate_and_set_ytdlp_path,
             commands::get_setup_defaults,
+            commands::inspect_setup_dir,
             commands::run_setup_core,
             commands::create_admin_user,
             commands::get_default_data_dir,
