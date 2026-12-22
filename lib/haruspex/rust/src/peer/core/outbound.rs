@@ -221,13 +221,31 @@ impl Context {
         let FriendzMessage::Core(mut message) = serde_json::from_value(body)? else {
             return Err(PeerError::Invalid("send effect is not a core message"));
         };
-        if let Some(event) = proof::event(self.key(), &message, self.options.clock.now())? {
-            let binding = RelayOriginBinding::new(self.key().clone(), to.clone(), event);
-            let signature = self.options.signer.sign(&statement_bytes(&binding)?)?;
-            message.set_friend_signature(signature);
-        }
-        let frame = super::frame::encode(&FriendzMessage::Core(message))?;
-        let stream = self.options.transport.dial(to).await?;
+        let binding =
+            if let Some(event) = proof::event(self.key(), &message, self.options.clock.now())? {
+                let binding = RelayOriginBinding::new(self.key().clone(), to.clone(), event);
+                let signature = self.options.signer.sign(&statement_bytes(&binding)?)?;
+                message.set_friend_signature(signature);
+                Some(binding)
+            } else {
+                None
+            };
+        let frame = super::frame::encode(&FriendzMessage::Core(message.clone()))?;
+        let stream = match self.options.transport.dial(to).await {
+            Ok(stream) => stream,
+            Err(error @ crate::peer::DialError { .. }) => {
+                if let Some(binding) = binding {
+                    if let Some(signature) = super::relay::remote_signature(&message) {
+                        let authority = super::relay::remote_authority(&message);
+                        if super::relay::hand_off(self, to, &binding, &signature, authority).await?
+                        {
+                            return Ok(());
+                        }
+                    }
+                }
+                return Err(error.into());
+            }
+        };
         let sent = stream.send(frame).await;
         stream.close();
         Ok(sent?)

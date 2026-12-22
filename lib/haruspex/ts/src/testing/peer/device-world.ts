@@ -1,8 +1,10 @@
+import type { ExistingDeviceLink } from "../../devices/link/existing.js";
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import type { DeviceOp } from "../../devices/ops.js";
 import { deriveDeviceSet } from "../../devices/replay/index.js";
 import { createAddKey, createGenesis, createRemoveKey, createRestoreKey } from "../../devices/statement.js";
 import type { PeerKey } from "../../identity/index.js";
+import { PeerLinkError, type OpenLinkOffer } from "../../peer/core/devices/link.js";
 import { bindingFor } from "../../peer/core/proof.js";
 import { encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
 import type { FriendRequestMessage } from "../../protocol/messages.js";
@@ -47,6 +49,33 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
       ...(siblings.length > 0 ? { sync: { siblings: siblings.filter((peer) => setups?.[peer]?.linked !== false).map(key) } } : {}),
     };
   });
+
+  // link ceremonies run on the cores: the facade has no link commands yet.
+  const offers = new Map<CastAddress, OpenLinkOffer>();
+  const links = new Map<CastAddress, OpenLinkOffer["link"] | ExistingDeviceLink>();
+  const linkCommand = async (name: CastAddress, command: string, args: Readonly<Record<string, unknown>>) => {
+    const core = world.cores[name];
+    if (command === "openLinkOffer") {
+      const opened = await core.openLinkOffer({ ttlMs: typeof args.ttlMs === "number" ? args.ttlMs : undefined });
+      offers.set(name, opened);
+      links.set(name, opened.link);
+      return;
+    }
+    if (command === "linkFromOffer") {
+      const offer = isCastAddress(args.from) ? offers.get(args.from) : undefined;
+      if (offer === undefined) throw new Error("expected a device with an open offer");
+      try {
+        links.set(name, await core.linkNewDevice(offer.text));
+        if (args.refused !== undefined) throw new Error("the link was not refused");
+      } catch (error) {
+        if (!(error instanceof PeerLinkError) || error.reason !== args.refused) throw error;
+      }
+      return;
+    }
+    const link = links.get(name);
+    if (link === undefined) throw new Error("no link on this device");
+    link.confirm(args.ok !== false);
+  };
 
   for (const name of names) {
     const adapter = world.adapters[name];
@@ -133,7 +162,19 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
             signature: { ...await signer.sign(statementBytes(binding)), ...(signer.key !== author && { by: signer.key }) },
           });
         }
+        if (command === "openLinkOffer" || command === "linkFromOffer" || command === "confirmLink") {
+          try {
+            await linkCommand(name, command, args);
+            return { ok: true as const };
+          } catch (error) {
+            return { ok: false as const, error: error instanceof Error ? error.message : String(error) };
+          }
+        }
         return adapter.run(command, args);
+      },
+      async idle() {
+        await adapter.idle?.();
+        await links.get(name)?.idle();
       },
       async view(): Promise<ScenarioView> {
         const deviceSets: NonNullable<ScenarioView["deviceSets"]> = Object.fromEntries(
@@ -148,7 +189,14 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
           (await world.held[name].forTarget(castKey(ref), 1)).length ? [ref] : []));
         const presenceTransitions = world.trace[name].flatMap((event) =>
           event.kind === "presence" ? [{ peer: label(event.peer), online: event.online }] : []);
-        return { ...await adapter.view(), deviceSets, storedAuthority: Object.keys(deviceSets), presenceTransitions, relayHeldFor: held.flat() };
+        const link = links.get(name);
+        const state = link?.state();
+        return {
+          ...await adapter.view(), deviceSets, storedAuthority: Object.keys(deviceSets), presenceTransitions, relayHeldFor: held.flat(),
+          ...(state && link && {
+            link: { phase: state.phase, ...(state.phase === "failed" && { reason: state.reason }), words: link.words() ?? [] },
+          }),
+        };
       },
     };
   }

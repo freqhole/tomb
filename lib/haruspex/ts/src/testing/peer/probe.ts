@@ -1,3 +1,4 @@
+import { encodeLink, linkHello } from "../../devices/link/wire.js";
 import type { PeerKey } from "../../identity/index.js";
 import { decodeWire, encodeWire, RELAY_PULL_FEATURE, type WireMessage } from "../../peer/core/relay/session.js";
 import { RELAY_ITEMS_FEATURE } from "../../relay/messages.js";
@@ -8,7 +9,7 @@ export function createProbe(transport: Transport) {
   return {
     read: () => last,
     async send(to: PeerKey, kind: unknown, frames: unknown) {
-      if (kind !== "hello" && kind !== "relay-put" && kind !== "pull") {
+      if (kind !== "hello" && kind !== "relay-put" && kind !== "pull" && kind !== "device-link") {
         return { ok: false as const, error: "unknown probe message" };
       }
       const count = frames ?? 1;
@@ -23,7 +24,8 @@ export function createProbe(transport: Transport) {
               [RELAY_ITEMS_FEATURE]: 1, ...(kind === "pull" && { [RELAY_PULL_FEATURE]: 1 }),
             } },
           };
-      const frame = encodeWire(message);
+      // a device-link hello is the opening the new device of a link ceremony waits for.
+      const frame = kind === "device-link" ? encodeLink(linkHello(transport.self, "hello")) : encodeWire(message);
       last = { replies: 0, closed: 0, pullAdvertised: false };
       for (let index = 0; index < count; index++) {
         const dial = await transport.dial(to);

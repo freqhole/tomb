@@ -9,6 +9,7 @@ import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
 import { createPresence } from "./presence/presence.js";
 import { loadSettings } from "./presence/settings.js";
+import { createLinks, type LinkOfferOptions, type OpenLinkOffer } from "./devices/link.js";
 import { createRelay } from "./relay/relay.js";
 import { send } from "./send.js";
 import { createTimers } from "./timers.js";
@@ -16,6 +17,7 @@ import { createTrace } from "./trace.js";
 import type { SyncNotice } from "../../sync/notices.js";
 import type { SenderProfile } from "../../social/request/wire.js";
 import type { RelayPolicy } from "../../relay/ports.js";
+import type { ExistingDeviceLink, LinkApprovalGate } from "../../devices/link/existing.js";
 
 export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly snapshot: SocialSnapshot;
@@ -44,6 +46,10 @@ export interface PeerCore {
   setSyncRelayPolicy(policy: RelayPolicy): Promise<void>;
   listSyncNotices(): Promise<readonly SyncNotice[]>;
   undoSyncNotice(id: string): Promise<void>;
+  /** the new device: an offer to show as qr and text; one open offer or active link at a time. */
+  openLinkOffer(options?: LinkOfferOptions): Promise<OpenLinkOffer>;
+  /** the existing device: dials the offer and, once both users confirm and the gate allows, adds it. */
+  linkNewDevice(offerText: string, gate?: LinkApprovalGate): Promise<ExistingDeviceLink>;
 }
 
 export function createPeerCore(options: CoreContextOptions): PeerCore {
@@ -58,6 +64,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     },
   };
   let ctx: CoreContext;
+  let links: ReturnType<typeof createLinks>;
   let stop: () => void = () => undefined;
   let commandTail = Promise.resolve();
 
@@ -68,6 +75,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
     current.relay = createRelay(current);
+    links = current.links = createLinks(current);
     const loaded = loadSettings(current).then(async (saved) => {
       current.reachability = parseReachability(Object.hasOwn(saved, "reachability")
         ? saved.reachability : options.reachability ?? DEFAULT_REACHABILITY);
@@ -90,8 +98,10 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await current.timers.reconcile();
       await loaded;
       current.deviceExchange?.start(async (identity) => {
-        if (identity === current.key) await current.deviceExchange?.refresh();
-        else await current.presence.prune(identity);
+        if (identity === current.key) {
+          if (current.sync) current.track(current.sync.refresh());
+          await current.deviceExchange?.refresh();
+        } else await current.presence.prune(identity);
       });
       current.presence.start();
       current.relay.start();
@@ -156,6 +166,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         await ready;
       } finally {
         stop();
+        links.close();
         ctx.timers.close();
         ctx.presence.close();
         ctx.relay.close();
@@ -186,6 +197,14 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         await ctx.applySyncView([next]);
         ctx.track(ctx.sync.push([next]));
       }
+    },
+    async openLinkOffer(options) {
+      await ready;
+      return links.openOffer(options);
+    },
+    async linkNewDevice(offerText, gate) {
+      await ready;
+      return links.link(offerText, gate);
     },
   };
 }

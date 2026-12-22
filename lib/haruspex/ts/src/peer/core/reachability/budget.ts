@@ -8,6 +8,9 @@ export interface InboundBudgetOptions {
   readonly sampleSize?: number;
 }
 
+/** what a dropped frame is counted as: its message class, or a link hello no open offer took. */
+export type DroppedClass = MessageClass | "unclassified" | "link_request";
+
 export function createInboundBudget(clock: Clock, options: InboundBudgetOptions = {}) {
   const { perSender = 20, global = 200, sampleSize = 0 } = options;
   if (![perSender, global, sampleSize].every((value) => Number.isSafeInteger(value) && value >= 0)) {
@@ -15,8 +18,8 @@ export function createInboundBudget(clock: Clock, options: InboundBudgetOptions 
   }
   const cap = Math.min(100, sampleSize);
   const senders = new Map<PeerKey, number>();
-  const counts: Partial<Record<MessageClass | "unclassified", number>> = {};
-  const samples: { peer: PeerKey; message: MessageClass | "unclassified" }[] = [];
+  const counts: Partial<Record<DroppedClass, number>> = {};
+  const samples: { peer: PeerKey; message: DroppedClass }[] = [];
   let total = 0;
   let resetsAt = 0;
   return {
@@ -33,7 +36,7 @@ export function createInboundBudget(clock: Clock, options: InboundBudgetOptions 
       total++;
       return true;
     },
-    drop(peer: PeerKey, message: MessageClass | "unclassified") {
+    drop(peer: PeerKey, message: DroppedClass) {
       counts[message] = (counts[message] ?? 0) + 1;
       if (cap > samples.length) samples.push({ peer, message });
     },

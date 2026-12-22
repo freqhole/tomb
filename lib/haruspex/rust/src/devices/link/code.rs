@@ -1,5 +1,5 @@
 //! the short code both screens show: blake3 over the canonical json of the domain, the nonce and both
-//! keys; the first three bytes pick three words. equal words mean both sides saw the same offer.
+//! keys; the first four bytes pick four words. equal words mean both sides saw the same offer.
 
 use serde_json::json;
 
@@ -9,13 +9,13 @@ use crate::record::canonical_json;
 
 pub const LINK_CODE_DOMAIN: &str = "haruspex/link-code/v1";
 
-pub fn link_code(nonce: &str, existing: &PeerKey, key: &PeerKey) -> [&'static str; 3] {
+pub fn link_code(nonce: &str, existing: &PeerKey, key: &PeerKey) -> [&'static str; 4] {
     let input =
         json!({ "domain": LINK_CODE_DOMAIN, "nonce": nonce, "existing": existing, "key": key });
     let text = canonical_json(&input).expect("strings always serialize");
     let hash = blake3::hash(text.as_bytes());
     let bytes = hash.as_bytes();
-    [0, 1, 2].map(|at| LINK_WORDS[usize::from(bytes[at])])
+    [0, 1, 2, 3].map(|at| LINK_WORDS[usize::from(bytes[at])])
 }
 
 #[cfg(test)]

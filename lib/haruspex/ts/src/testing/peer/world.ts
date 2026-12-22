@@ -2,7 +2,9 @@
 // holds items for its friends in a memory relay store and keeps its outcome outbox across restarts.
 
 import type { PeerKey } from "../../identity/index.js";
-import { createPeer, type Peer, type PeerOptions } from "../../peer/peer.js";
+import { assemblePeer, type PeerOptions } from "../../peer/assemble.js";
+import type { PeerCore } from "../../peer/core/core.js";
+import type { Peer } from "../../peer/peer.js";
 import { peerCoreSnapshot } from "../../peer/core/ids.js";
 import type { TraceEvent } from "../../peer/trace.js";
 import { createMemoryRelayStore } from "../../relay/memory.js";
@@ -67,12 +69,12 @@ export function buildAddressWorld<Name extends CastAddress>(
   const held = Object.fromEntries(names.map((name) => [name, createMemoryRelayStore()])) as Record<Name, RelayStore>;
   const signers = new Map(names.map((name) => [name, castAddressSigner(name)]));
   const addresses = new Map<string, string>([...signers].map(([name, signer]) => [signer.key, name]));
-  const peers = Object.fromEntries(names.map((name) => {
+  const assembled = Object.fromEntries(names.map((name) => {
     const member = cast[addressIdentity(name)];
     const setup = setups?.[name];
     const signer = signers.get(name)!;
     const base = countingTransport(network.transportFor(signer.key), dials[name]);
-    return [name, createPeer({
+    return [name, assemblePeer({
       identity: { key: member.key, card: member.card },
       store: stores[name],
       transport: wrap ? wrap(base, name) : base,
@@ -89,7 +91,10 @@ export function buildAddressWorld<Name extends CastAddress>(
         outbox: createMemoryRelayStore(),
       },
     })];
-  })) as Record<Name, Peer>;
+  })) as Record<Name, { peer: Peer; core: PeerCore }>;
+  const peers = Object.fromEntries(names.map((name) => [name, assembled[name].peer])) as Record<Name, Peer>;
+  /** the cores behind the facades, for commands the facade does not offer yet. */
+  const cores = Object.fromEntries(names.map((name) => [name, assembled[name].core])) as Record<Name, PeerCore>;
   const adapters = Object.fromEntries(names.map((name) => [
     name, createScenarioPeer(name, peers[name], dials[name], createProbe(network.transportFor(signers.get(name)!.key)),
       (key) => addresses.get(key) ?? castDirectory.nameOf(key as PeerKey) ?? key),
@@ -102,7 +107,7 @@ export function buildAddressWorld<Name extends CastAddress>(
     return [name, events];
   })) as Record<Name, TraceEvent[]>;
   const env: ScenarioEnv<Name> = { peers: adapters, clock, network };
-  return { clock, network, peers, adapters, env, stores, held, trace, orderedTrace };
+  return { clock, network, peers, cores, adapters, env, stores, held, trace, orderedTrace };
 }
 
 /** counts the dials a transport makes, to prove a peer stayed silent. */

@@ -1,27 +1,40 @@
 import { DeviceApproval, DeviceLink, type DeviceApprovalView, type DeviceLinkView } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { fn } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
-import { approval, linkCode } from "./fixtures";
+import { approval, linkChallenge, linkCode, linkWords } from "./fixtures";
 
 const meta = {
   title: "Components/Devices/Link and inbox approval",
   component: DeviceLink,
   tags: ["autodocs"],
   parameters: { haruspex: { flow: "F14 / F16", previewOnly: true, needs: ["peer.deviceLink"] } },
-  args: { model: linkCode, approval, onRetry: fn(), onAction: fn() },
+  args: { model: linkCode, approval, onRetry: fn(), onConfirm: fn(), onAction: fn() },
   render: args => (
     <Stage ariaLabel="device link states">
-      <Pane cast="nancy" device="phone"><DeviceLink model={args.model} onRetry={args.onRetry} /></Pane>
+      <Pane cast="nancy" device="phone"><DeviceLink model={args.model} onRetry={args.onRetry} onConfirm={args.onConfirm} /></Pane>
       <Pane cast="nancy" device="laptop"><DeviceApproval model={args.approval} onAction={args.onAction} /></Pane>
     </Stage>
   ),
 } satisfies Meta<{ model: DeviceLinkView; approval: DeviceApprovalView } &
-  Pick<Parameters<typeof DeviceLink>[0], "onRetry"> & Pick<Parameters<typeof DeviceApproval>[0], "onAction">>;
+  Pick<Parameters<typeof DeviceLink>[0], "onRetry" | "onConfirm"> & Pick<Parameters<typeof DeviceApproval>[0], "onAction">>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const CodeAndQr: Story = {};
+export const CompareWords: Story = {
+  args: { model: { status: "compare", words: linkWords, expires: linkChallenge.expires } },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(linkWords.join(" "))).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "the words match" }));
+    await expect(args.onConfirm).toHaveBeenCalledWith(true);
+    await userEvent.click(canvas.getByRole("button", { name: "stop" }));
+    await expect(args.onConfirm).toHaveBeenCalledWith(false);
+  },
+};
+export const StoppedRefused: Story = { args: { model: { status: "stopped", reason: "refused" } } };
+export const StoppedNeverConnected: Story = { args: { model: { status: "stopped", reason: "never_connected" } } };
 export const Waiting: Story = { args: { model: { ...linkCode, status: "waiting" } } };
 export const SecurityKey: Story = { args: { model: { ...linkCode, status: "waiting" }, approval: { ...approval, status: "security-key" } } };
 export const SecurityKeyFailed: Story = {

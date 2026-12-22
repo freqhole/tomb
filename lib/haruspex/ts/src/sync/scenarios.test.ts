@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createMemoryDeviceOpStore } from "../devices/memory.js";
 import { deriveDeviceSet } from "../devices/replay/index.js";
-import { createAddKey, createGenesis } from "../devices/statement.js";
+import { createAddKey, createGenesis, createRemoveKey } from "../devices/statement.js";
 import { createPeerCore } from "../peer/core/core.js";
 import { peerCoreSnapshot } from "../peer/core/ids.js";
 import type { SyncFinding } from "./handler.js";
@@ -71,6 +71,7 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
     const genesis = await createGenesis(signer);
     await ops.put(identity, [genesis, ...await Promise.all((setup?.members ?? []).filter((peer) =>
       cast[peer].key !== identity).map((peer) => createAddKey(identity, signer, castSigner(peer), [genesis.id], clock.now())))]);
+    const { heads: built } = await deriveDeviceSet(identity, await ops.list(identity));
     const initial = peerCoreSnapshot(identity);
     const edges = Array.from({ length: setup?.edges ?? 0 }, (_, index) => friendEdgeSchema().parse({
       id: `edge-${index}`, rev: 0, updated_at: 0, created_at: 0, deleted_at: null, v: 1,
@@ -101,7 +102,10 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
         try {
           switch (command) {
             case "setSyncProfile": await core.setSyncProfile(profileFields.parse(args)); break;
-            case "sync": await core.refresh(); break;
+            case "sync":
+              if (args.refused === true) await expect(core.refresh()).rejects.toThrow();
+              else await core.refresh();
+              break;
             case "undoSyncNotice": {
               const notice = (await core.listSyncNotices()).find(({ field }) => field === args.field);
               if (!notice) throw new Error("missing notice for field");
@@ -116,6 +120,13 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
                 const admission = await ops.add(identity, [{ ...add, signature: { ...add.signature, value: "AAAA" } }]);
                 expect(admission.invalid).toEqual([add.id]);
               } else await ops.put(identity, [add]);
+              break;
+            }
+            case "removeDevice": {
+              // `stale` signs against the heads the world was built with, as a device that missed later ops would.
+              const { heads } = args.stale === true ? { heads: built } : await deriveDeviceSet(identity, await ops.list(identity));
+              const by = castSigner(args.by === undefined ? name : castName(args.by));
+              await ops.put(identity, [await createRemoveKey(identity, by, cast[castName(args.peer)].key, heads, clock.now())]);
               break;
             }
             case "addFriend": {

@@ -19,9 +19,11 @@ const TARGET: &[&str] = &[
     "blocked-peer-costs-nothing",
     "default-is-friends",
     "friends-only-relay-put-from-stranger-dropped",
+    "nobody-pulls-held-outcome-from-configured-relay",
     "nobody-answers-no-one",
     "nobody-drops-pushed-outcome-for-own-request",
     "rate-limit-drops-flood",
+    "second-relay-delivers-when-first-is-gone",
     "stranger-hello-gets-silence",
     "tampered-deadline-dropped",
     "unsigned-request-dropped",
@@ -30,8 +32,13 @@ const TARGET: &[&str] = &[
 const ALSO_PASSING: &[&str] = &[
     "block-declines-pending",
     "blocked-then-unblocked",
+    "duplicate-copies-deduped",
     "offline-request-via-relay",
     "previous-peer",
+    "relay-cannot-extend-deadline",
+    "relay-cannot-forge",
+    "relay-refuses-stranger",
+    "relay-stops-retry-after-ack",
     "request-offline-retry",
     "stranger-friend-request-still-evaluated",
     "vouchedby-claim-is-display-only",
@@ -47,40 +54,12 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
         r#"expected {"dials":{"sluggo":2"#,
     ),
     (
-        "duplicate-copies-deduped",
-        r#"expected {"requests":{"incoming":{"$length":1}}}"#,
-    ),
-    (
         "nobody-pull-empty-closes",
         r#"expected {"dials":{"rollo":1},"findings":{"$length":0}}"#,
     ),
     (
         "nobody-pull-without-feature-advertisement",
         r#"expected {"requests":{"outgoing":[{"status":"accepted","to":"sluggo"}]}}"#,
-    ),
-    (
-        "nobody-pulls-held-outcome-from-configured-relay",
-        r#"expected {"requests":{"outgoing":[{"status":"accepted","to":"sluggo"}]}}"#,
-    ),
-    (
-        "relay-cannot-extend-deadline",
-        r#"expected {"findings":["friend_statement_expired"]"#,
-    ),
-    (
-        "relay-cannot-forge",
-        r#"expected {"findings":["friend_proof_invalid"]"#,
-    ),
-    (
-        "relay-refuses-stranger",
-        r#"expected {"findings":["relay_refused"]"#,
-    ),
-    (
-        "relay-stops-retry-after-ack",
-        r#"expected {"dials":{"sluggo":1"#,
-    ),
-    (
-        "second-relay-delivers-when-first-is-gone",
-        r#"expected {"requests":{"incoming":[{"from":"nancy","status":"pending"}]}}"#,
     ),
 ];
 

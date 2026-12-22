@@ -107,7 +107,7 @@ pub type ExistingDeviceState = LinkState<ExistingDevicePhase>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkEffect {
     Send(LinkMessage),
-    ShowCode([&'static str; 3]),
+    ShowCode([&'static str; 4]),
     /// another stream for a taken or used offer: answer link-result with the reason and close it.
     Refuse {
         to: PeerKey,

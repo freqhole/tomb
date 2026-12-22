@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     identity::PeerKey,
-    protocol::{BrowseCapability, Capabilities, CoreMessage, FriendzMessage},
+    protocol::{CoreMessage, FriendzMessage, RelayMessage},
     social::{
         decision_ids_for, friend_outcome_body, Admission, FriendOutcome, FriendRequestStatus,
         RelayDelivery, RelayEvent, SocialError,
@@ -21,6 +21,7 @@ impl Context {
             return;
         }
         let mut allow_flush = false;
+        let mut relay_agreed = false;
         loop {
             match stream.next_frame().await {
                 Ok(Some(frame)) => {
@@ -42,6 +43,7 @@ impl Context {
                             stream,
                             &frame,
                             admission == Admission::ProcessSilently,
+                            &mut relay_agreed,
                         )
                         .await
                     {
@@ -71,16 +73,63 @@ impl Context {
         stream: &dyn Stream,
         frame: &[u8],
         silent: bool,
+        relay_agreed: &mut bool,
     ) -> Result<bool, PeerError> {
-        let FriendzMessage::Core(message) = frame::decode(frame)? else {
-            self.finding("unsupported_message", "ignored an unsupported core frame");
-            return Ok(false);
+        let message = match super::relay::decode(frame)? {
+            super::relay::WireMessage::Core(message) => *message,
+            super::relay::WireMessage::Relay(message) => {
+                if !*relay_agreed {
+                    self.finding(
+                        "relay_not_agreed",
+                        "a relay message on a stream that did not agree on relay-items was dropped",
+                    );
+                    return Ok(false);
+                }
+                return match message {
+                    RelayMessage::Put {
+                        kind,
+                        target,
+                        payload,
+                        ..
+                    } => {
+                        if let Some(ack) =
+                            super::relay::hold(self, from, kind, target, payload).await?
+                        {
+                            stream.send(super::relay::encode(&ack)?).await?;
+                            Ok(true)
+                        } else {
+                            stream.close();
+                            Ok(false)
+                        }
+                    }
+                    RelayMessage::Items { items, .. } => {
+                        let ids = super::relay::receive_items(self, from, &items).await?;
+                        if ids.is_empty() {
+                            return Ok(false);
+                        }
+                        stream
+                            .send(super::relay::encode(&RelayMessage::Taken { v: 1, ids })?)
+                            .await?;
+                        Ok(true)
+                    }
+                    RelayMessage::Ack { .. } | RelayMessage::Taken { .. } => {
+                        self.finding("unsupported_message", "ignored an unexpected relay reply");
+                        Ok(false)
+                    }
+                };
+            }
+            super::relay::WireMessage::Other => {
+                self.finding("unsupported_message", "ignored an unsupported core frame");
+                return Ok(false);
+            }
         };
         match message {
             CoreMessage::Heartbeat { .. } => {
                 self.receive_presence(from, from).await?;
             }
             CoreMessage::Hello { capabilities, .. } => {
+                *relay_agreed = super::relay::relay_configured(self)
+                    && super::relay::is_relay_feature(&capabilities.features);
                 let reply = FriendzMessage::Core(CoreMessage::HelloOk {
                     v: 1,
                     node_id: self
@@ -89,9 +138,13 @@ impl Context {
                         .map_err(|_| PeerError::Invalid("invalid local key"))?,
                     username: Some(self.options.identity.name.clone()),
                     avatar_blob_id: None,
-                    capabilities: Capabilities::new(BrowseCapability::Knock),
+                    capabilities: super::relay::local_capabilities(self),
                 });
                 stream.send(frame::encode(&reply)?).await?;
+                if *relay_agreed && capabilities.features.get("relay-pull") == Some(&1) {
+                    super::relay::serve_target(self, from, stream).await?;
+                    return Ok(true);
+                }
                 if capabilities.features.get("relay-pull") == Some(&1) {
                     stream.close();
                 }

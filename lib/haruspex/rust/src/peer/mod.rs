@@ -6,7 +6,8 @@ mod ports;
 
 pub use crate::social::Reachability;
 pub use core::{
-    PeerCore, PeerError, PeerFinding, PeerOptions, PeerSigner, PeerSnapshot, PEER_CORE_APP,
+    PeerCore, PeerError, PeerFinding, PeerOptions, PeerRelayOptions, PeerSigner, PeerSnapshot,
+    PEER_CORE_APP,
 };
 pub use ports::{
     Cancel, Clock, DialError, DialErrorKind, IdSource, Stream, StreamHandler, Transport,

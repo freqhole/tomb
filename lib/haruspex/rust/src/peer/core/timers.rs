@@ -52,9 +52,30 @@ pub(super) enum Timer {
     Retry(String),
     PresenceTick,
     PresenceStale(PeerKey, PeerKey, u64),
+    RelayWatch,
 }
 
 impl Context {
+    pub(super) fn start_relay_watch(self: &Arc<Self>) {
+        if super::relay::relay_configured(self) {
+            self.schedule_relay_watch();
+        }
+    }
+
+    fn schedule_relay_watch(self: &Arc<Self>) {
+        let at = UnixMillis::new(
+            self.options
+                .clock
+                .now()
+                .get()
+                .saturating_add(super::relay::watch_delay())
+                .min(crate::social::MAX_UNIX_MILLIS),
+        )
+        .expect("watch time is clamped to the safe range");
+        let cancel = self.schedule(at, Timer::RelayWatch);
+        *self.relay_watch.lock().unwrap() = Some(cancel);
+    }
+
     pub(super) fn schedule(self: &Arc<Self>, at: UnixMillis, timer: Timer) -> Cancel {
         let weak = Arc::downgrade(self);
         self.options.clock.schedule(
@@ -92,6 +113,13 @@ impl Context {
 
     async fn run_timer(self: &Arc<Self>, timer: Timer) -> Result<(), PeerError> {
         self.ensure_hydrated().await?;
+        if matches!(&timer, Timer::RelayWatch) {
+            self.relay_watch.lock().unwrap().take();
+            let known = self.state.lock().await.known.clone();
+            super::relay::refresh(self, &known).await?;
+            self.schedule_relay_watch();
+            return Ok(());
+        }
         let mut state = self.state.lock().await;
         match timer {
             Timer::PresenceTick => self.presence_tick(&mut state).await,
@@ -111,6 +139,10 @@ impl Context {
             }
             Timer::Expiry(_) => Ok(()),
             Timer::Retry(id) => {
+                if self.relay_held.lock().unwrap().contains(&id) {
+                    state.timers.retries.remove(&id);
+                    return Ok(());
+                }
                 if matches!(state.reachability, crate::social::Reachability::Nobody) {
                     state.timers.retries.remove(&id);
                     return Ok(());
@@ -130,6 +162,7 @@ impl Context {
                     result => result,
                 }
             }
+            Timer::RelayWatch => unreachable!("relay watch is handled before taking peer state"),
         }
     }
 
@@ -171,6 +204,11 @@ impl Context {
                 let deadline = record.body.expires_at?;
                 (!matches!(state.reachability, crate::social::Reachability::Nobody)
                     && !blocked
+                    && !self
+                        .relay_held
+                        .lock()
+                        .unwrap()
+                        .contains(&record.envelope.id)
                     && record.envelope.deleted_at.is_none()
                     && record.body.status == FriendRequestStatus::Pending
                     && deadline > now)
@@ -178,6 +216,13 @@ impl Context {
             })
             .collect();
         state.timers.retries.retain(|id, _| live.contains_key(id));
+        self.relay_held.lock().unwrap().retain(|id| {
+            snapshot.outbound_requests.iter().any(|record| {
+                record.envelope.id == *id
+                    && record.envelope.deleted_at.is_none()
+                    && record.body.status == FriendRequestStatus::Pending
+            })
+        });
         for (id, (record, deadline)) in live {
             if state.timers.retries.contains_key(id) {
                 continue;

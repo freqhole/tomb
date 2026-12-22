@@ -1,0 +1,25 @@
+{
+  "name": "removed-device-stops-syncing",
+  "cast": ["nancy", "sluggo", "irma"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } },
+    "irma": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "removeDevice", "args": { "peer": "irma" } },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "sync": { "activeDevices": ["nancy", "sluggo"], "storedOps": 4 } } },
+    { "peer": "nancy", "do": "setSyncProfile", "args": { "bio": "after the removal" } },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "sync": { "profile": { "bio": "after the removal" } } } },
+    { "peer": "irma", "expect": { "sync": { "profile": { "bio": "baseline" }, "storedOps": 3 } } },
+    { "peer": "irma", "do": "setSyncProfile", "args": { "bio": "from the removed device" } },
+    { "peer": "irma", "do": "sync", "args": { "refused": true } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "profile": { "bio": "after the removal" } } } },
+    { "peer": "sluggo", "expect": { "sync": { "profile": { "bio": "after the removal" } } } }
+  ]
+}

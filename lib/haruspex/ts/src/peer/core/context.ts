@@ -1,6 +1,7 @@
 // the shared state of one open peer core: ports, the service, the known-peer index and the
 // background-work tracker. the other files in this directory are functions over this context.
 
+import type { LinkWire } from "../../devices/link/wire.js";
 import type { DeviceOptions } from "../../devices/ops.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { memoizeVerify } from "../../identity/memoize-verify.js";
@@ -28,7 +29,7 @@ import type { SenderProfile } from "../../social/request/wire.js";
 import { verifyFriendOrigin, type SocialOriginBinding, type VerifiedSocialOrigin } from "../../social/request/origin.js";
 import { FriendEdgeService } from "../../social/friend/service.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
-import type { Transport } from "../../transport/ports.js";
+import type { Stream, Transport } from "../../transport/ports.js";
 import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
@@ -112,6 +113,12 @@ export interface Timers {
   close(): void;
 }
 
+/** the open link offer's door: the core hands it a link hello and drops the stream when it declines. */
+export interface LinkIntake {
+  intake(device: PeerKey, stream: Stream, hello: LinkWire, frames: AsyncIterator<Uint8Array>): Promise<void> | undefined;
+  close(): void;
+}
+
 export interface PresenceOptions {
   /** how often a heartbeat goes to the people allowed to see us (default 30 s). */
   readonly intervalMs?: number;
@@ -153,6 +160,7 @@ export class CoreContext {
   timers!: Timers;
   presence!: Presence;
   relay!: Relay;
+  links?: LinkIntake;
   audience: PresenceAudience;
   reachability: Reachability = "nobody";
   relayPolicy: RelayPolicy;
@@ -198,7 +206,7 @@ export class CoreContext {
         rejected: (peer, count) => this.emergent("device_ops_rejected", `${count} device operations were rejected`, peer),
         overQuota: (peer, count) => this.emergent("device_ops_over_quota", `${count} device operations were over quota`, peer),
         applied: (records) => this.applySyncView(records),
-      });
+      }, async () => (await this.devices!.active(this.key)).filter((key) => key !== transport.self));
     }
     this.service = this.createService();
     this.silentService = this.createService(undefined, true);

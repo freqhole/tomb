@@ -94,6 +94,8 @@ export interface ScenarioView {
   readonly storedAuthority?: readonly string[];
   readonly presenceTransitions?: readonly { peer: string; online: boolean }[];
   readonly relayHeldFor?: readonly string[];
+  /** this device's link ceremony (ts runner): its phase, the failure reason and the words to compare. */
+  readonly link?: { readonly phase: string; readonly reason?: string; readonly words: readonly string[] };
   readonly sync?: {
     readonly profile?: Readonly<Record<string, unknown>>;
     readonly notices?: readonly unknown[];

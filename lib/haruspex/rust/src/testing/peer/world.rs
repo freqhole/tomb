@@ -11,9 +11,11 @@ use crate::{
     friend::FriendStatus as EdgeStatus,
     identity::{PeerKey, Signature},
     peer::{
-        Clock, IdSource, PeerCore, PeerError, PeerOptions, PeerSigner, Transport, PEER_CORE_APP,
+        Clock, IdSource, PeerCore, PeerError, PeerOptions, PeerRelayOptions, PeerSigner, Transport,
+        PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
+    relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
     social::{
         parse_presence_audience, AppGrantBody, DeltaOperation, FriendRequestStatus,
         MemorySocialStore, PresenceAudience, Reachability, RequestId, Scope, ScopedVerb,
@@ -43,6 +45,7 @@ struct CoreOptions {
     clock: Arc<dyn Clock>,
     ids: Arc<dyn IdSource>,
     reachability: Reachability,
+    relay: PeerRelayOptions,
 }
 
 impl CoreOptions {
@@ -56,6 +59,7 @@ impl CoreOptions {
             self.ids.clone(),
         );
         options.reachability = self.reachability;
+        options.relay = Some(self.relay.clone());
         PeerCore::open(options)
     }
 }
@@ -82,6 +86,14 @@ pub async fn build_peer_world(
         let member = cast_member(name);
         let setup = scenario.peers.as_ref().and_then(|peers| peers.get(&name));
         let store = Arc::new(MemorySocialStore::new(member.key.clone()).map_err(display)?);
+        let relay_store = faults::relay_store(
+            Arc::new(MemoryRelayStore::default()),
+            setup.and_then(|setup| setup.alters),
+        );
+        let mut relay_policy = RelayPolicy::default();
+        if setup.is_some_and(|setup| matches!(setup.holds, Some(super::Holds::Nobody))) {
+            relay_policy.hold_for = RelayHoldFor::Nobody;
+        }
         let grant = Enveloped::new(
             Envelope::new("peer-core-friends-grant", 1).map_err(display)?,
             AppGrantBody::new(
@@ -122,6 +134,7 @@ pub async fn build_peer_world(
             transport: Arc::new(faults::Outgoing {
                 transport: network.transport_for(member.key.clone()),
                 sends: setup.and_then(|setup| setup.sends),
+                alters: setup.and_then(|setup| setup.alters),
             }),
             signer: Arc::new(CastSigner(name)),
             clock: Arc::new(clock.clone()),
@@ -132,6 +145,16 @@ pub async fn build_peer_world(
                     Reachability::Friends
                 }
                 Some(ScenarioReachability::Nobody) => Reachability::Nobody,
+            },
+            relay: PeerRelayOptions {
+                store: relay_store,
+                policy: relay_policy,
+                relays: setup
+                    .and_then(|setup| setup.relays.as_ref())
+                    .into_iter()
+                    .flatten()
+                    .map(|relay| cast_key(*relay).clone())
+                    .collect(),
             },
         };
         let core = options.open().map_err(display)?;

@@ -19,6 +19,7 @@ import type { SocialOriginBinding } from "../../social/request/origin.js";
 import type { SocialService } from "../../social/service/service.js";
 import type { Stream } from "../../transport/ports.js";
 import { MAX_SYNC_BYTES } from "../../sync/messages.js";
+import { agreesOnLink, decodeLink } from "../../devices/link/wire.js";
 import { offersSync } from "../../sync/session.js";
 import type { CoreContext } from "./context.js";
 import { isFriend } from "./devices/directory.js";
@@ -241,10 +242,14 @@ async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, strea
   }
 }
 
+// a link hello is a bare hello; anything bigger is not decoded as one.
+const MAX_LINK_HELLO_BYTES = 4 * 1024;
+
 export async function handleStream(ctx: CoreContext, device: PeerKey, stream: Stream): Promise<void> {
   let agreed = false;
   let arrived: PeerKey | undefined;
   let firstFrame = true;
+  let handedOff = false;
   const frames = stream.frames()[Symbol.asyncIterator]();
   try {
     for (let next = await frames.next(); !next.done; next = await frames.next()) {
@@ -256,7 +261,8 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       }
       const kind = frameClass(frame);
       const release = await orderCore(ctx, device, kind);
-      const sync = firstFrame ? ctx.sync : undefined;
+      const opening = firstFrame;
+      const sync = opening ? ctx.sync : undefined;
       firstFrame = false;
       let quiet = ctx.reachability === "nobody";
       let counted = false;
@@ -270,6 +276,17 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         if (resolved?.kind === "removed" || (resolved?.kind === "suspended" && kind !== "device_ops")) {
           ctx.inboundBudget.drop(device, kind);
           return;
+        }
+        // the third admission class: a new device is an unknown key, so a link hello is taken only
+        // while this device shows an offer; any other is closed unanswered and counted.
+        if (opening && kind === "hello" && frame.byteLength <= MAX_LINK_HELLO_BYTES) {
+          const hello = decodeLink(frame);
+          if (hello?.type === "hello" && agreesOnLink(hello)) {
+            // the link owns an accepted stream from here: the users may take minutes to compare words.
+            handedOff = ctx.links?.intake(device, stream, hello, frames) !== undefined;
+            if (!handedOff) ctx.inboundBudget.drop(device, "link_request");
+            return;
+          }
         }
         if (sync && (resolved?.kind === "own_sibling" || ctx.reachability === "open")
             && frame.byteLength <= MAX_SYNC_BYTES && kind === "hello") {
@@ -343,8 +360,10 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       }
     }
   } finally {
-    stream.close();
-    await frames.return?.();
+    if (!handedOff) {
+      stream.close();
+      await frames.return?.();
+    }
   }
   // a stream from this peer proves it is reachable: keep our own requests to it alive and give it
   // what waits for it here.

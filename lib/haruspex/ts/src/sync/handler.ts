@@ -34,6 +34,8 @@ export function createSyncHandler(
     overQuota(peer: PeerKey, count: number): void;
     applied(records: readonly SyncRecord[]): Promise<void>;
   },
+  /** the other active devices of the own identity, so a newly linked sibling is dialed too. */
+  others: () => Promise<readonly PeerKey[]> = () => Promise.resolve([]),
 ) {
   const { identity, ops, verify = memoizeVerify(verifySignature),
     derive = (ref, history) => deriveDeviceSet(ref, history, verify) } = devices;
@@ -144,7 +146,9 @@ export function createSyncHandler(
       await run(peer, stream, frames);
     },
     async refresh() {
-      await Promise.all([...new Set([...seeds, ...siblings])].map((peer) => dial(peer)));
+      const peers = new Set([...seeds, ...await others(), ...siblings]);
+      peers.delete(self);
+      await Promise.all([...peers].map((peer) => dial(peer)));
     },
     async push(records: readonly SyncRecord[]) {
       for (const record of records) {

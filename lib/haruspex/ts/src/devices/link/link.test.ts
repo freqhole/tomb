@@ -16,7 +16,7 @@ import { createGenesis, createRemoveKey } from "../statement.js";
 import { exportLinkBundle, importLinkBundle, type LinkBundleImport } from "./bundle.js";
 import { linkNewDevice, type ExistingDeviceOptions } from "./existing.js";
 import { MAX_BUNDLE_EDGES } from "./messages.js";
-import { encodeLink, linkHello, linkSender } from "./wire.js";
+import { decodeLink, encodeLink, linkHello, linkSender } from "./wire.js";
 import { awaitLink } from "./new-device.js";
 import { createOffer, OFFER_TTL_MS } from "./offer.js";
 
@@ -55,8 +55,19 @@ async function world() {
   const offer = createOffer({ key: newKey.key, now: clock.now(), random: (length) => new Uint8Array(length).fill(9) });
   const imported: LinkBundleImport[] = [];
   const fresh = awaitLink({
-    transport: network.transportFor(newKey.key), clock, signer: newKey, offer, ops: newOps,
+    clock, signer: newKey, offer, ops: newOps,
     importBundle: async (bundle) => { imported.push(await importLinkBundle(newSocial, bundle, newKey.key)); },
+  });
+  // the test's stand-in for the peer core's intake: one listener, handing each hello to the current side.
+  const intake = { side: fresh };
+  network.transportFor(newKey.key).onStream((from, stream) => {
+    void (async () => {
+      const frames = stream.frames()[Symbol.asyncIterator]();
+      const next = await frames.next();
+      const hello = next.done ? undefined : decodeLink(next.value);
+      if (hello?.type === "hello") await intake.side.accept(from, stream, hello, frames);
+      else await stream.close();
+    })();
   });
   const sides: { idle(): Promise<void> }[] = [fresh];
   const link = (options: Partial<ExistingDeviceOptions> = {}) => {
@@ -82,7 +93,7 @@ async function world() {
     expect(await existingOps.list(existingKey.key)).toHaveLength(1);
     expect(await edges(newSocial, newKey.key)).toEqual([]);
   };
-  return { clock, network, existingOps, newOps, newSocial, offer, fresh, link, settle, imported, untouched };
+  return { clock, network, existingOps, newOps, newSocial, offer, fresh, intake, link, settle, imported, untouched };
 }
 
 async function linked() {
@@ -105,7 +116,7 @@ describe("device link over the loopback", () => {
     const existing = env.link();
     await env.settle();
     expect(phases(existing, env.fresh)).toEqual([["comparing_code", undefined], ["comparing_code", undefined]]);
-    expect(existing.words()).toHaveLength(3);
+    expect(existing.words()).toHaveLength(4);
     expect(env.fresh.words()).toEqual(existing.words());
 
     existing.confirm(true);
@@ -229,10 +240,9 @@ describe("device link sanity checks", () => {
 
   it("an acceptance that does not verify under the offered key fails bad_offer", async () => {    const env = await world();
     const impostor = awaitLink({
-      transport: env.network.transportFor(newKey.key), clock: env.clock, signer: stranger, offer: env.offer,
-      ops: env.newOps, importBundle: () => Promise.resolve(),
+      clock: env.clock, signer: stranger, offer: env.offer, ops: env.newOps, importBundle: () => Promise.resolve(),
     });
-    env.fresh.stop();
+    env.intake.side = impostor;
     const existing = env.link();
     await env.settle();
     existing.confirm(true);

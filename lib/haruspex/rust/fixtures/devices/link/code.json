@@ -1,5 +1,5 @@
 {
-  "comment": "the short code: blake3 over the canonical json of { domain, nonce, existing, key }, the first three bytes picking words from this list. rust and ts both carry the list and check it against this fixture.",
+  "comment": "the short code: blake3 over the canonical json of { domain, nonce, existing, key }, the first four bytes picking words from this list. rust and ts both carry the list and check it against this fixture.",
   "domain": "haruspex/link-code/v1",
   "words": [
     "acorn",
@@ -267,7 +267,8 @@
       "words": [
         "parrot",
         "ocean",
-        "garden"
+        "garden",
+        "bluebird"
       ]
     },
     {
@@ -277,7 +278,8 @@
       "words": [
         "cello",
         "timber",
-        "planet"
+        "planet",
+        "lava"
       ]
     },
     {
@@ -287,7 +289,8 @@
       "words": [
         "candle",
         "hickory",
-        "ribbon"
+        "ribbon",
+        "badger"
       ]
     },
     {
@@ -297,7 +300,8 @@
       "words": [
         "dawn",
         "mountain",
-        "vapor"
+        "vapor",
+        "bonnet"
       ]
     }
   ]

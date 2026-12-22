@@ -7,6 +7,7 @@ mod outbound;
 mod presence;
 mod proof;
 mod reachability;
+mod relay;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, task::JoinSet};
 
 use crate::{
     identity::{Ed25519Signer, PeerKey, Signature},
+    relay::{RelayPolicy, RelayStore},
     social::{
         Caller, PresenceAudience, Reachability, SenderProfile, SocialError, SocialRecordKind,
         SocialRuntime, SocialScope, SocialServiceImpl, SocialSnapshot, SocialStore,
@@ -55,6 +57,24 @@ pub struct PeerOptions {
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdSource>,
     pub reachability: Reachability,
+    pub relay: Option<PeerRelayOptions>,
+}
+
+#[derive(Clone)]
+pub struct PeerRelayOptions {
+    pub store: Arc<dyn RelayStore>,
+    pub policy: RelayPolicy,
+    pub relays: Vec<PeerKey>,
+}
+
+impl PeerRelayOptions {
+    pub fn new(store: Arc<dyn RelayStore>) -> Self {
+        Self {
+            store,
+            policy: RelayPolicy::default(),
+            relays: Vec::new(),
+        }
+    }
 }
 
 impl PeerOptions {
@@ -74,6 +94,7 @@ impl PeerOptions {
             clock,
             ids,
             reachability: Reachability::default(),
+            relay: None,
         }
     }
 }
@@ -93,6 +114,8 @@ pub enum PeerError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Store(#[from] crate::error::StoreError),
     #[error(transparent)]
     Dial(#[from] DialError),
 }
@@ -132,6 +155,8 @@ struct Context {
     findings: Mutex<Vec<PeerFinding>>,
     inbound_budget: Mutex<reachability::Budget>,
     tasks: Mutex<JoinSet<()>>,
+    relay_held: Mutex<HashSet<String>>,
+    relay_watch: Mutex<Option<Cancel>>,
 }
 
 #[derive(Default)]
@@ -162,6 +187,8 @@ impl PeerCore {
             findings: Mutex::default(),
             inbound_budget: Mutex::default(),
             tasks: Mutex::default(),
+            relay_held: Mutex::default(),
+            relay_watch: Mutex::default(),
         });
         let weak = Arc::downgrade(&inner);
         let subscription = inner
@@ -179,6 +206,7 @@ impl PeerCore {
                 })
             }));
         inner.start_presence();
+        inner.start_relay_watch();
         Ok(Self {
             inner,
             subscription,
