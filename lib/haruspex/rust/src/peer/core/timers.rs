@@ -49,7 +49,7 @@ impl Drop for Timers {
 
 pub(super) enum Timer {
     Expiry(UnixMillis),
-    Retry(String),
+    Retry(String, UnixMillis),
     PresenceTick,
     PresenceStale(PeerKey, PeerKey, u64),
     RelayWatch,
@@ -57,9 +57,25 @@ pub(super) enum Timer {
 
 impl Context {
     pub(super) fn start_relay_watch(self: &Arc<Self>) {
-        if super::relay::relay_configured(self) {
-            self.schedule_relay_watch();
+        if !super::relay::relay_configured(self) {
+            return;
         }
+        self.schedule_relay_watch();
+        let weak = Arc::downgrade(self);
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                let Some(ctx) = weak.upgrade() else { return };
+                if let Err(error) = ctx.ensure_hydrated().await {
+                    ctx.finding("timer_failed", error);
+                    return;
+                }
+                let known = ctx.state.lock().await.known.clone();
+                if let Err(error) = super::relay::refresh(&ctx, &known).await {
+                    ctx.finding("timer_failed", error);
+                }
+            },
+            &self.runtime,
+        );
     }
 
     fn schedule_relay_watch(self: &Arc<Self>) {
@@ -108,7 +124,7 @@ impl Context {
         let delay = (backoff * (2560 - i64::from(hash[0])) + 1280) / 2560;
         let at = UnixMillis::new(self.options.clock.now().get().saturating_add(delay))
             .map_err(PeerError::Invalid)?;
-        Ok(self.schedule(at, Timer::Retry(id.to_owned())))
+        Ok(self.schedule(at, Timer::Retry(id.to_owned(), at)))
     }
 
     async fn run_timer(self: &Arc<Self>, timer: Timer) -> Result<(), PeerError> {
@@ -138,7 +154,7 @@ impl Context {
                 self.reconcile(&mut state).await
             }
             Timer::Expiry(_) => Ok(()),
-            Timer::Retry(id) => {
+            Timer::Retry(id, due) => {
                 if self.relay_held.lock().unwrap().contains(&id) {
                     state.timers.retries.remove(&id);
                     return Ok(());
@@ -150,13 +166,20 @@ impl Context {
                 let Some(retry) = state.timers.retries.get_mut(&id) else {
                     return Ok(());
                 };
-                if self.options.clock.now() >= retry.deadline {
+                if due >= retry.deadline
+                    || (self.options.clock.now() >= retry.deadline
+                        && retry.backoff != FIRST_RETRY_MS)
+                {
                     state.timers.retries.remove(&id);
                     return Ok(());
                 }
                 let sent = self.send(&retry.to, retry.body.clone()).await;
-                retry.backoff = (retry.backoff * 2).min(MAX_RETRY_MS);
-                retry.cancel = self.arm_retry(&id, retry.backoff)?;
+                if self.options.clock.now() >= retry.deadline {
+                    state.timers.retries.remove(&id);
+                } else {
+                    retry.backoff = (retry.backoff * 2).min(MAX_RETRY_MS);
+                    retry.cancel = self.arm_retry(&id, retry.backoff)?;
+                }
                 match sent {
                     Err(PeerError::Dial(_)) => Ok(()),
                     result => result,

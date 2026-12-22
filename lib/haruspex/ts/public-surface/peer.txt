@@ -1,9 +1,16 @@
 IMPLEMENTED_CAPABILITIES
+LinkHost
+LinkHostError
+LinkHostOptions
+LinkHostResult
 Peer
 PeerCapability
+PeerFromLinkOptions
 PeerOptions
 PeerResult
 PeerSnapshot
 PresenceAudience
 Reachability
+createLinkHost
 createPeer
+createPeerFromLink

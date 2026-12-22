@@ -13,7 +13,7 @@ use crate::{
         RelayWireItem, MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE,
         RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,
     },
-    relay::{relay_item_id, RelayHoldFor, RelayItem, RelayPutResult, RelayRefusal},
+    relay::{relay_item_id, RelayHoldFor, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal},
     social::{
         decision_ids_for, Caller, FriendOutcome, FriendOutcomeProfile, FriendRequestOutcomeEvent,
         IncomingFriendRequest, Introduction, OriginProofError, Reachability, RelayDelivery,
@@ -27,6 +27,14 @@ use super::{Context, PeerError, PeerRelayOptions};
 pub(super) const MAX_RELAYS: usize = 3;
 const WATCH_MS: i64 = 60_000;
 const RELAY_PULL_FEATURE: &str = "relay-pull";
+const OUTBOX_POLICY: RelayPolicy = RelayPolicy {
+    hold_for: RelayHoldFor::Friends,
+    max_items: u64::MAX,
+    max_per_peer: u64::MAX,
+    max_per_target: u64::MAX,
+    max_payload_bytes: u64::MAX,
+    max_ttl_ms: u64::MAX,
+};
 
 pub(super) enum WireMessage {
     Core(Box<CoreMessage>),
@@ -423,18 +431,36 @@ pub(super) async fn receive_items(
         )
         .map_err(PeerError::Invalid)?;
         let evidence = evidence(&parsed)?;
-        let result = crate::social::SocialRelayEngine::new(ctx.options.store.as_ref(), None)
-            .with_executor(ctx.as_ref())
-            .deliver(
-                &Caller::new(super::PEER_CORE_APP),
-                &peer_scope(ctx, [from, &author]),
-                from,
-                &RelayDelivery::new(ctx.key().clone(), &evidence),
-                &parsed.binding.event,
-                ctx.options.clock.now(),
-                &ids,
-            )
-            .await;
+        let delivery = RelayDelivery::new(ctx.key().clone(), &evidence);
+        let scope = peer_scope(ctx, [from, &author]);
+        let result = match &parsed.binding.event {
+            RelayEvent::Outcome(outcome) if &outcome.from == from => ctx
+                .social()
+                .receive_direct(
+                    &scope,
+                    from,
+                    delivery,
+                    parsed.binding.event.clone(),
+                    ctx.options.clock.now(),
+                    &ids,
+                )
+                .await
+                .map(|(result, _)| result),
+            _ => {
+                crate::social::SocialRelayEngine::new(ctx.options.store.as_ref(), None)
+                    .with_executor(ctx.as_ref())
+                    .deliver(
+                        &Caller::new(super::PEER_CORE_APP),
+                        &scope,
+                        from,
+                        &delivery,
+                        &parsed.binding.event,
+                        ctx.options.clock.now(),
+                        &ids,
+                    )
+                    .await
+            }
+        };
         match result {
             Err(SocialError::OriginProof(
                 OriginProofError::Missing | OriginProofError::Invalid,
@@ -593,6 +619,21 @@ pub(super) async fn hand_off(
         target: target_text,
         payload: encode_base64url(&payload),
     };
+    if matches!(&binding.event, RelayEvent::Outcome(_)) {
+        let now = ctx.options.clock.now();
+        let expires_at = request_deadline(&binding.event)
+            .unwrap_or_else(|| UnixMillis::new(MAX_UNIX_MILLIS).expect("valid maximum timestamp"));
+        let item = RelayItem::new(
+            kind,
+            target.clone(),
+            ctx.key().clone(),
+            payload.clone(),
+            expires_at,
+            ctx.key().clone(),
+            now,
+        );
+        options.store.put(&item, &OUTBOX_POLICY).await?;
+    }
     let mut accepted = 0;
     for relay in candidates.into_iter().take(MAX_RELAYS) {
         let stream = match ctx.options.transport.dial(&relay).await {

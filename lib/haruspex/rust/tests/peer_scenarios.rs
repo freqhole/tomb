@@ -5,7 +5,9 @@ use std::{collections::BTreeSet, fs, path::Path};
 use haruspex::testing::peer::{build_peer_world, parse_scenario, ScenarioError, ScenarioStepper};
 
 const TARGET: &[&str] = &[
+    "arrival-flushes-outbox",
     "blocked-peer",
+    "clock-jump-sends-one-round",
     "connect",
     "declined",
     "expired",
@@ -22,6 +24,8 @@ const TARGET: &[&str] = &[
     "nobody-pulls-held-outcome-from-configured-relay",
     "nobody-answers-no-one",
     "nobody-drops-pushed-outcome-for-own-request",
+    "nobody-pull-empty-closes",
+    "nobody-pull-without-feature-advertisement",
     "rate-limit-drops-flood",
     "second-relay-delivers-when-first-is-gone",
     "stranger-hello-gets-silence",
@@ -44,25 +48,6 @@ const ALSO_PASSING: &[&str] = &[
     "vouchedby-claim-is-display-only",
 ];
 
-const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
-    (
-        "arrival-flushes-outbox",
-        r#"expected {"friends":[{"peer":"sluggo","status":"accepted"}],"requests":{"outgoing":[{"status":"accepted","to":"sluggo"}]}}"#,
-    ),
-    (
-        "clock-jump-sends-one-round",
-        r#"expected {"dials":{"sluggo":2"#,
-    ),
-    (
-        "nobody-pull-empty-closes",
-        r#"expected {"dials":{"rollo":1},"findings":{"$length":0}}"#,
-    ),
-    (
-        "nobody-pull-without-feature-advertisement",
-        r#"expected {"requests":{"outgoing":[{"status":"accepted","to":"sluggo"}]}}"#,
-    ),
-];
-
 #[tokio::test]
 async fn shared_peer_scenarios() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
@@ -73,12 +58,7 @@ async fn shared_peer_scenarios() {
         .collect();
     paths.sort();
     let mut classified = BTreeSet::new();
-    for name in TARGET
-        .iter()
-        .chain(ALSO_PASSING)
-        .copied()
-        .chain(EXPECTED_UNIMPLEMENTED.iter().map(|(name, _)| *name))
-    {
+    for name in TARGET.iter().chain(ALSO_PASSING).copied() {
         assert!(classified.insert(name), "scenario classified twice: {name}");
     }
     println!("scenario | status | first failure");
@@ -110,15 +90,9 @@ async fn shared_peer_scenarios() {
             },
             failure.as_deref().unwrap_or("-")
         );
-        let expected = EXPECTED_UNIMPLEMENTED
-            .iter()
-            .find(|(entry, _)| *entry == name);
-        match (classified.remove(name), expected, failure) {
-            (true, None, None) => {}
-            (true, Some((_, reason)), Some(error)) if error.starts_with(reason) => {}
-            (_, _, failure) => {
-                discrepancies.push(format!("{name}: {failure:?} (expected {expected:?})"))
-            }
+        match (classified.remove(name), failure) {
+            (true, None) => {}
+            (_, failure) => discrepancies.push(format!("{name}: {failure:?}")),
         }
     }
     assert!(classified.is_empty(), "missing fixtures: {classified:?}");
