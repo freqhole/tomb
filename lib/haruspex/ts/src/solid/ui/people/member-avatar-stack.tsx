@@ -46,13 +46,12 @@ export function MemberAvatarStack(props: MemberAvatarStackProps) {
             class={joinClasses("hx-avatar", "hx-avatar-stack__member", member.accent && `hx-avatar--${member.accent}`)}
             title={member.name}
             aria-hidden="true"
-          >
-            {memberInitial(member.name)}
-          </span>
+            data-glyph={memberInitial(member.name)}
+          />
         )}
       </For>
       <Show when={split().overflow > 0}>
-        <span class="hx-avatar hx-avatar-stack__member hx-avatar-stack__overflow" aria-hidden="true">+{split().overflow}</span>
+        <span class="hx-avatar hx-avatar-stack__member hx-avatar-stack__overflow" aria-hidden="true" data-glyph={`+${split().overflow}`} />
       </Show>
     </>
   );

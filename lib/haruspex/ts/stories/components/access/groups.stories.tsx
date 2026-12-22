@@ -17,7 +17,7 @@ const club: GroupDetailView = {
 const meta = {
   title: "Components/Access/Groups",
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F10", previewOnly: true, needs: ["peer.groupAccess", "peer.grantLifetime"], milestone: "FED1" } },
+  parameters: { haruspex: { flow: "F10", previewOnly: true, needs: ["peer.groupAccess", "peer.grantLifetime"] } },
   args: { screen: "list", onOpen: fn(), onAction: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn() },
   render: args => {
     const [screen, setScreen] = createSignal<typeof args.screen>();

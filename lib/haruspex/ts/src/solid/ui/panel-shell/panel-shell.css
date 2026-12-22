@@ -6,6 +6,7 @@
 .hx-panel-toolbar__extra { display: inline-flex; align-items: center; gap: var(--hx-space-1); }
 .hx-panel-toolbar__icon { inline-size: 1.25rem; block-size: 1.25rem; }
 .hx-panel-toolbar__badge { position: absolute; inset-block-start: calc(var(--hx-space-1) * -1); inset-inline-end: calc(var(--hx-space-1) * -1); min-inline-size: 1.1rem; padding: 0 var(--hx-space-1); border-radius: var(--hx-radius-full); background: var(--hx-accent); color: var(--hx-accent-contrast); font-size: var(--hx-type-small); font-weight: 700; line-height: 1.1rem; text-align: center; }
+.hx-panel-toolbar [data-glyph]::before { content: attr(data-glyph); }
 .hx-panel-toolbar__avatar { inline-size: 2rem; block-size: 2rem; font-size: var(--hx-type-small); }
 .hx-panel-toolbar__presence { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: 0.6rem; block-size: 0.6rem; border: 2px solid var(--hx-surface); border-radius: var(--hx-radius-full); background: var(--hx-text-muted); }
 .hx-panel-toolbar__presence[data-presence="online"] { background: var(--hx-success); }

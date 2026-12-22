@@ -133,9 +133,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
                   {(message, index) => (
                     <>
                       <Show when={props.unreadBeforeId === message.id}>
-                        <li class="hx-chat-messages__unread" role="separator" aria-label={props.unreadLabel}>
-                          <span aria-hidden="true">{props.unreadLabel}</span>
-                        </li>
+                        <li class="hx-chat-messages__unread">{props.unreadLabel}</li>
                       </Show>
                       {row(message, () => (grouped()[index()]?.continued ?? false) && props.unreadBeforeId !== message.id)}
                     </>

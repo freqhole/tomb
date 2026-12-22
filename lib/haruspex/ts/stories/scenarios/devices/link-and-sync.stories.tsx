@@ -14,7 +14,7 @@ const meta = {
   title: "Scenarios/Devices/Link and sync",
   parameters: {
     docs: { description: { story: "choose link on the phone, enter the displayed matching code on the laptop, and approve. edit the phone profile, then undo on the laptop. the QR is a demo; no link, verification or sync is performed." } },
-    haruspex: { flow: "F14 / F16", previewOnly: true, needs: ["peer.deviceLink", "peer.deviceSync", "peer.setProfile"], milestone: "DEV1" },
+    haruspex: { flow: "F14 / F16", previewOnly: true, needs: ["peer.deviceLink", "peer.deviceSync", "peer.setProfile"] },
   },
   args: {
     requireSecurityKey: false, onFirstRunAction: fn(), onNameChange: fn(), onLink: fn(), onEnterCode: fn(),

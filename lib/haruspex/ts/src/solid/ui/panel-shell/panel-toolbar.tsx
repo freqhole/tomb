@@ -48,7 +48,7 @@ export function PanelToolbar(props: PanelToolbarProps) {
           <path d="m3 7 9 6 9-6" />
         </svg>
         <Show when={props.requestCount > 0}>
-          <span class={joinClasses("hx-panel-toolbar__badge", props.classes?.badge)} aria-hidden="true">{badge()}</span>
+          <span class={joinClasses("hx-panel-toolbar__badge", props.classes?.badge)} aria-hidden="true" data-glyph={badge()} />
         </Show>
       </button>
       <Show when={props.extra}>
@@ -61,9 +61,7 @@ export function PanelToolbar(props: PanelToolbarProps) {
         aria-pressed={pressed("profile")}
         onClick={() => props.onProfile()}
       >
-        <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)} aria-hidden="true">
-          {props.me.initials}
-        </span>
+        <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)} aria-hidden="true" data-glyph={props.me.initials} />
         <span class={joinClasses("hx-panel-toolbar__presence", props.classes?.presence)} data-presence={props.presence} aria-hidden="true" />
       </button>
     </div>

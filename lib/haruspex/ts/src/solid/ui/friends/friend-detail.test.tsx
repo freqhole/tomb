@@ -137,7 +137,7 @@ describe("friend row and tag section", () => {
       expect(alias?.textContent).toBe("(slug)");
       expect(host.querySelector(".hx-friend-row__marker")?.textContent).toBe("relayed");
       const row = host.querySelector("button")!;
-      expect(row.getAttribute("aria-label")).toBe("open details: \u2068sluggo\u2069");
+      expect(row.title).toBe("open details: \u2068sluggo\u2069");
       row.click();
       expect(onSelect).toHaveBeenCalledWith("sluggo");
     } finally {

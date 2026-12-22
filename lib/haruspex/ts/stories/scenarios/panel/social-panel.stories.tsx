@@ -120,7 +120,7 @@ export const ThreeTabs: Story = {
     const nancy = within(canvas.getByRole("region", { name: "nancy's panel" }));
     await expect(nancy.getByText("hub nodes")).toBeVisible();
     await expect(nancy.getByText(t("friends-row-relayed"))).toBeVisible();
-    await userEvent.click(nancy.getByRole("button", { name: t("friends-open-details-for", { name: people.sluggo.name }) }));
+    await userEvent.click(nancy.getByRole("button", { name: /^sluggo\b/ }));
     await expect(args["nancy.onSelectFriend"]).toHaveBeenCalledWith(people.sluggo.id);
     const sluggo = within(canvas.getByRole("region", { name: "sluggo's panel" }));
     await userEvent.click(sluggo.getAllByRole("button", { name: t("requests-action-accept") })[0]);

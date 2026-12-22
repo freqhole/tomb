@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { defineMain } from "storybook-solidjs-vite";
+import { capabilityReport } from "../scripts/capability-gaps.mjs";
 
 export default defineMain({
   core: { disableTelemetry: true, enableCrashReports: false },
@@ -12,6 +13,8 @@ export default defineMain({
   ],
   stories: ["../stories/**/*.mdx", "../stories/**/*.stories.@(ts|tsx)"],
   viteFinal(config) {
+    config.define ??= {};
+    config.define.__HARUSPEX_GAPS__ = JSON.stringify(capabilityReport(fileURLToPath(new URL("..", import.meta.url))).gaps);
     config.resolve ??= {};
     const aliases = [
       { find: "@freqhole/haruspex/solid/ui/accounts", replacement: fileURLToPath(new URL("../src/solid/ui/accounts/index.ts", import.meta.url)) },

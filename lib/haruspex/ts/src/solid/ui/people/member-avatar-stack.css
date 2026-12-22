@@ -29,3 +29,4 @@ button.hx-avatar-stack:focus-visible { outline: 2px solid var(--hx-accent); outl
 .hx-avatar-stack[data-ring="true"] .hx-avatar-stack__member { box-shadow: 0 0 0 2px var(--hx-surface); }
 .hx-avatar-stack__member.hx-avatar:not([class*="hx-avatar--"]) { background: var(--hx-surface-raised); color: var(--hx-text-muted); }
 .hx-avatar-stack__overflow { font-weight: 400; }
+.hx-avatar-stack [data-glyph]::before { content: attr(data-glyph); }

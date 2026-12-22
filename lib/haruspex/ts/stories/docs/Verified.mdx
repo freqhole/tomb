@@ -1,0 +1,22 @@
+import { Meta } from "@storybook/addon-docs/blocks";
+import { previewGaps } from "./preview-gaps";
+
+<Meta title="what is verified" />
+
+# what is verified
+
+## browser stories
+
+`npm run test-storybook` renders every indexed story in headless Chromium in both themes. it runs the story's `play` function when present and fails on automated WCAG A/AA violations, including text contrast. stories without a `play` function are render and accessibility checks, not interaction tests. axe does not replace a manual accessibility review.
+
+the first local run needs `npx playwright install chromium --only-shell`. no separate Storybook server is needed. use `npm run storybook` to inspect a failing story.
+
+## engine and shared fixtures
+
+`npx vitest run` runs the JSON scenarios from `rust/fixtures/scenarios` against the TypeScript peer engine. they drive peers with a manual clock and in-memory stores over loopback and assert snapshots after actions such as signing, going offline, relaying, reconnecting, or expiring a request. the network replay stories also exercise a subset of those scenarios in the browser.
+
+Rust and TypeScript consume shared JSON decision vectors, wire and compatibility examples, signing vectors, and relay limits. Rust checks its decisions and codecs against those fixtures; it does not yet run the full peer scenario suite. none of these tests proves live transport interoperability.
+
+## fixture-only previews
+
+the device, federation, chat and other previews use fixture data and callbacks where the peer does not yet supply the behavior. the <a href="./?path=/docs/gaps--docs" target="_top">gaps page</a> lists the {previewGaps.length} outstanding capability gaps from the same scan as `npm run capabilities`. an interaction passing in a fixture preview does not mean the peer persists, sends, or enforces the result.

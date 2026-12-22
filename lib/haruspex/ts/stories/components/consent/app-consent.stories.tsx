@@ -14,7 +14,7 @@ const meta = {
   title: "Components/Consent/App consent and connections",
   component: AppConsent,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F8", previewOnly: true, needs: ["peer.appConsent"], milestone: "M5" } },
+  parameters: { haruspex: { flow: "F8", previewOnly: true, needs: ["peer.appConsent"] } },
   args: { request, apps: [], onDecision: fn(), onRevoke: fn() },
   render: args => {
     const [status, setStatus] = createSignal<ConsentRequestView["status"]>();

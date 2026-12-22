@@ -44,7 +44,7 @@ export const CreateOrRestore: Story = {
 };
 export const LinkExisting: Story = {
   args: { model: fixtures.choice, onLink: fn() },
-  parameters: { haruspex: { flow: "F14", needs: ["peer.deviceLink"], milestone: "DEV1" } },
+  parameters: { haruspex: { flow: "F14", needs: ["peer.deviceLink"] } },
 };
 export const NameIdentity: Story = { args: { model: fixtures.name } };
 const presenceNeeds = { haruspex: { needs: ["identity.onboarding", "peer.presence"] } };

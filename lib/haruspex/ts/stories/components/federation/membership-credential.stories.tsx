@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Federation/Membership credential",
   component: MembershipCredential,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupMembershipCredentials"], milestone: "FED1" } },
+  parameters: { haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupMembershipCredentials"] } },
   args: { model: credential, onRenew: fn() },
   render: args => {
     const t = useT();

@@ -34,8 +34,7 @@ export function FriendRow(props: FriendRowProps) {
     <button
       type="button"
       class={joinClasses("hx-friend-row", props.classes?.root, props.class)}
-      aria-label={t("friends-open-details-for", { name: props.person.name })}
-      aria-description={deviceStatus()}
+      title={t("friends-open-details-for", { name: props.person.name })}
       aria-current={props.selected ? "true" : undefined}
       onClick={() => props.onSelect(props.person.id)}
     >

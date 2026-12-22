@@ -31,6 +31,7 @@ pub mod auth;
 pub mod challenge;
 pub mod credential;
 pub mod device;
+pub mod devices;
 pub mod error;
 pub mod friend;
 pub mod group;

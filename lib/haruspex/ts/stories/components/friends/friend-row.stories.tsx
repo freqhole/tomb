@@ -31,7 +31,7 @@ export const Online: Story = {
 };
 export const OnlineOnPhone: Story = {
   args: { person: people.nancy, presence: "online", onlineOn: "phone" },
-  parameters: { haruspex: { flow: "F16", needs: ["peer.devicePresence"], milestone: "DEV1" } },
+  parameters: { haruspex: { flow: "F16", needs: ["peer.devicePresence"] } },
 };
 export const OfflineWithAlias: Story = {
   args: friendRowArgs("fritzi"),

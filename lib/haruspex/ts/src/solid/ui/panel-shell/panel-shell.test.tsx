@@ -46,7 +46,7 @@ describe("panel shell", () => {
     const many = mountToolbar(150);
     try {
       expect(empty.host.querySelector(".hx-panel-toolbar__badge")).toBeNull();
-      expect(many.host.querySelector(".hx-panel-toolbar__badge")?.textContent).toBe("99+");
+      expect(many.host.querySelector(".hx-panel-toolbar__badge")?.getAttribute("data-glyph")).toBe("99+");
       expect(many.host.querySelector('[aria-label^="friend requests"]')?.getAttribute("aria-label")).toContain("150");
     } finally {
       empty.dispose();

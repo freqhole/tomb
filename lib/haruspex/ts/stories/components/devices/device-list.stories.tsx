@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Devices/My devices",
   component: DeviceList,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F16", previewOnly: true, needs: ["peer.devices", "peer.deviceSync", "peer.deviceLink"], milestone: "DEV1" } },
+  parameters: { haruspex: { flow: "F16", previewOnly: true, needs: ["peer.devices", "peer.deviceSync", "peer.deviceLink"] } },
   args: { model: devices, sync: { status: "up-to-date", lastSync: "today at 2:14 pm" }, onRemove: fn(), onLink: fn(), onSelect: fn() },
   render: args => {
     const [model, setModel] = createSignal<DeviceListView>(args.model);

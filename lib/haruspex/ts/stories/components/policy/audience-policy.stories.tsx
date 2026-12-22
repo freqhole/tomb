@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Policy/Audience and blocked people",
   component: AudiencePolicy,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F11", previewOnly: true, needs: ["peer.settings"], milestone: "M4" } },
+  parameters: { haruspex: { flow: "F11", previewOnly: true, needs: ["peer.settings"] } },
   args: {
     audiences: { friend: "everyone", message: "friends", profile: "nobody", online: "friends" },
     blocked: [people.butch], relay: false,

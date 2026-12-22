@@ -12,7 +12,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "fixture walkthrough only. to try the restore preview, enter DEMO-6984-3510; do not enter a real recovery code." } },
-    haruspex: { flow: "F18", previewOnly: true, needs: ["peer.sealedBackup"], milestone: "DEV2" },
+    haruspex: { flow: "F18", previewOnly: true, needs: ["peer.sealedBackup"] },
   },
   args: { model: { status: "missing" }, onAction: fn(), onCopy: fn(), onRestore: fn(), onNameChange: fn(), onFirstRunAction: fn() },
   render: args => {

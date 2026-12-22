@@ -1,3 +1,4 @@
+pub(crate) mod devices;
 pub(crate) mod friend;
 pub(crate) mod relay;
 pub(crate) mod social;

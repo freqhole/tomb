@@ -10,7 +10,7 @@ const meta = {
   title: "Scenarios/Federation/Join across instances",
   parameters: {
     docs: { description: { story: "nancy knocks on rollo's instance, rollo chooses a grant lifetime and approves, and butch accepts the credential using an existing trust rule. explore what changes on expiry and revocation." } },
-    haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupDirectory", "peer.accessRequests", "peer.grantLifetime", "peer.groupMembershipCredentials", "peer.instanceTrust"], milestone: "FED1" },
+    haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupDirectory", "peer.accessRequests", "peer.grantLifetime", "peer.groupMembershipCredentials", "peer.instanceTrust"] },
   },
   args: { start: "join", onSubmit: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn(), onRenew: fn(), onRevoke: fn(), onExpire: fn(), onLeave: fn() },
   render: args => {

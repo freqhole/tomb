@@ -12,5 +12,5 @@
       "@freqhole/haruspex/testing": ["./src/testing/index.ts"]
     }
   },
-  "include": [".storybook/**/*.ts", ".storybook/**/*.tsx", "stories/**/*.ts", "stories/**/*.tsx"]
+  "include": [".storybook/**/*.ts", ".storybook/**/*.tsx", "stories/**/*.ts", "stories/**/*.tsx", "vitest.storybook.config.ts"]
 }

@@ -41,15 +41,15 @@ export function DestroyConfirmSheet(props: DestroyConfirmSheetProps) {
       <ul class={joinClasses("hx-destroy-sheet__consequences", props.classes?.consequences)}>
         <For each={props.consequences}>{consequence => <li>{consequence}</li>}</For>
       </ul>
-      <p id={`${id}-instruction`} class={joinClasses("hx-destroy-sheet__instruction", props.classes?.instruction)}>
+      <label for={`${id}-confirmation`} id={`${id}-instruction`} class={joinClasses("hx-destroy-sheet__instruction", props.classes?.instruction)}>
         {t("settings-danger-confirm-instruction")} <strong>{props.confirmationWord}</strong>
-      </p>
+      </label>
       <input
+        id={`${id}-confirmation`}
         class={joinClasses("hx-destroy-sheet__input", props.classes?.input)}
         value={props.typed}
         autocomplete="off"
         spellcheck={false}
-        aria-describedby={`${id}-instruction`}
         disabled={props.destroying}
         onInput={event => props.onTypedChange(event.currentTarget.value)}
       />
