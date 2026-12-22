@@ -33,7 +33,7 @@
     "jsdom": "^31.2.0",
     "prettier": "^3.10.2",
     "qrcode": "^1.5.4",
-    "typescript": "^5.9.3",
+    "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vite-plugin-solid": "^2.11.17",
     "vitest": "^5.1.2"
