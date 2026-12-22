@@ -56,6 +56,8 @@ export type PeerCapability =
   | "grantLifetime"
   | "extensionSupport"
   | "devices"
+  | "deviceActivity"
+  | "deviceSightings"
   | "deviceLink"
   | "deviceSync"
   | "devicePresence"

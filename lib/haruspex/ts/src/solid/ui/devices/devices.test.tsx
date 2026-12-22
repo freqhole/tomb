@@ -34,6 +34,81 @@ it("only offers removal for another device and waits for explicit confirmation",
   expect(onRemove).toHaveBeenLastCalledWith("confirm", "phone");
 });
 
+it("explains conflicts without disabling removal", () => {
+  const onRemove = vi.fn();
+  dispose = render(() => <DeviceList model={{
+    currentId: "laptop", devices: [{ id: "phone", name: "phone", lastSeen: null, conflict: true }],
+  }} onLink={vi.fn()} onRemove={onRemove} />, host);
+  expect(host.querySelector('[role="note"]')?.textContent).toBe("device conflict");
+  expect(host.textContent).toContain("this device and another disagree about who may remove whom. it shares nothing until a device you trust resolves it.");
+  button("remove")!.click();
+  expect(onRemove).toHaveBeenCalledExactlyOnceWith("ask", "phone");
+});
+
+it("shows activity, app and at most three sightings while preserving legacy fallbacks", () => {
+  dispose = render(() => <DeviceList model={{
+    currentId: "laptop",
+    devices: [
+      {
+        id: "laptop", name: "laptop", lastSeen: null,
+        lastActive: { label: "just now", dateTime: "2026-12-22T11:59:00Z" },
+        app: { name: "freqhole", version: "0.3.32" },
+        seenBy: ["home", "studio", "club", "garden", "shed"].map(label => ({ label, dateTime: "2026-12-22T11:58:00Z" })),
+      },
+      { id: "phone", name: "phone", lastSeen: { label: "yesterday", dateTime: "2026-12-21" }, lastActive: null, app: null, seenBy: [] },
+      { id: "tablet", name: "tablet", lastSeen: null },
+    ],
+  }} onLink={vi.fn()} onRemove={vi.fn()} />, host);
+  const text = host.textContent!.replace(/[\u2068\u2069]/g, "");
+  expect(text).toContain("this device");
+  expect(text).toContain("last active just now");
+  expect(host.querySelector("time")?.dateTime).toBe("2026-12-22T11:59:00Z");
+  expect(text).toContain("app freqhole 0.3.32");
+  expect(text.match(/seen by /g)).toHaveLength(3);
+  expect(text).toContain("and 2 more");
+  expect(text).not.toContain("garden");
+  expect(text).toContain("last seen yesterday");
+  expect(text).toContain("not seen yet");
+});
+
+it("shows activity without an app or sightings and keeps the link action", () => {
+  const onLink = vi.fn();
+  dispose = render(() => <DeviceList model={{
+    currentId: "laptop", devices: [{
+      id: "phone", name: "phone", lastSeen: null, app: null, seenBy: [],
+      lastActive: { label: "today", dateTime: "2026-12-22" },
+    }],
+  }} onLink={onLink} onRemove={vi.fn()} />, host);
+  expect(host.textContent).toContain("last active");
+  expect(host.textContent).not.toContain("not seen yet");
+  expect(host.textContent).not.toContain("app ");
+  expect(host.textContent).not.toContain("seen by");
+  expect(host.querySelector("details")).toBeNull();
+  button("link a device")!.click();
+  expect(onLink).toHaveBeenCalledOnce();
+});
+
+it("keeps removed keys collapsed and alerts only for a removed key seen again", () => {
+  const sighting = { label: "home relay", dateTime: "2026-12-22T11:55:00Z" };
+  const [afterRemoval, setAfterRemoval] = createSignal(true);
+  dispose = render(() => <DeviceList model={{
+    currentId: "laptop",
+    devices: [{ id: "phone", name: "phone", lastSeen: null, afterRemoval: true, seenBy: [sighting] }],
+    removedDevices: [{ id: "tablet", name: "tablet", lastSeen: null, afterRemoval: afterRemoval(), seenBy: [sighting] }],
+  }} onLink={vi.fn()} onRemove={vi.fn()} />, host);
+  const details = host.querySelector("details")!;
+  expect(details.open).toBe(false);
+  expect(details.querySelector("summary")?.textContent).toBe("removed devices");
+  expect(details.querySelector("button")).toBeNull();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  details.open = true;
+  expect(host.querySelector('[role="alert"]')?.textContent?.replace(/[\u2068\u2069]/g, "")).toBe(
+    "this removed device was seen again 2026-12-22T11:55:00Z by home relay. it may be in someone else's hands. if you did not expect this, change your passwords and review what this device could access.",
+  );
+  setAfterRemoval(false);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it("does not offer approval after expiry or a bypass during the security-key step", () => {
   const [status, setStatus] = createSignal<DeviceApprovalView["status"]>("pending");
   const onAction = vi.fn();

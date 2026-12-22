@@ -8,6 +8,8 @@ export { DeviceList } from "./devices/device-list.jsx";
 export { DeviceApproval, DeviceLink } from "./devices/device-link.jsx";
 export { DeviceSyncNotice, DeviceSyncStatus } from "./devices/device-sync.jsx";
 export { IdentityMove } from "./devices/identity-move.jsx";
+export { IdentityFrozen } from "./devices/identity-frozen.jsx";
+export { RulesTooNewNotice } from "./devices/rules-too-new-notice.jsx";
 export { GroupDirectory } from "./directory/group-directory.jsx";
 export { AccessApproval } from "./groups/access-approval.jsx";
 export { GrantedAccess } from "./access/granted-access.jsx";
@@ -187,7 +189,7 @@ export type { AddFriendState, AddFriendTab, AddFriendViewModel, PersonView } fro
 export type { FriendAction, FriendListViewModel, FriendPresence, FriendView } from "../../panel/view-models/friend-list.js";
 export type { ConnectedAppView, ConsentRequestView } from "../../panel/view-models/consent.js";
 export type {
-  BackupRecoveryView, DeviceApprovalView, DeviceLinkView, DeviceListView, DeviceSyncView, IdentityMoveView, SyncNoticeView,
+  BackupRecoveryView, DeviceApprovalView, DeviceLinkView, DeviceListView, DeviceSyncView, IdentityFrozenView, IdentityMoveView, SyncNoticeView,
 } from "../../panel/view-models/devices.js";
 export type { GroupDirectoryView } from "../../panel/view-models/group-directory.js";
 export type { AccessApprovalView, GroupDetailView, GroupView, MembershipCredentialView } from "../../panel/view-models/groups.js";

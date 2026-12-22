@@ -1,4 +1,4 @@
-import type { DeviceApprovalView, DeviceLinkView, DeviceListView, IdentityMoveView } from "@freqhole/haruspex/solid/ui";
+import type { DeviceApprovalView, DeviceLinkView, DeviceListView, IdentityFrozenView, IdentityMoveView } from "@freqhole/haruspex/solid/ui";
 import { people } from "../../_data/cast";
 
 export const laptopPane = `${people.nancy.name} (laptop)`;
@@ -16,6 +16,45 @@ export const devices = {
     { id: "phone", name: "phone", lastSeen: { label: "today at 2:14 pm", dateTime: "2026-12-21T14:14:00-05:00" } },
   ],
 } satisfies DeviceListView;
+
+export const conflictDevices = {
+  ...devices,
+  devices: devices.devices.map(device => ({ ...device, conflict: device.id === "phone" })),
+} satisfies DeviceListView;
+
+export const richDevices = {
+  ...devices,
+  devices: [
+    { ...devices.devices[0], lastActive: { label: "just now", dateTime: "2026-12-22T11:59:00-05:00" }, app: { name: "freqhole", version: "0.3.32" } },
+    {
+      ...devices.devices[1],
+      lastActive: { label: "today at 11:50 am", dateTime: "2026-12-22T11:50:00-05:00" },
+      app: { name: "skein", version: "0.2.0" },
+      seenBy: [
+        { label: "record club relay", dateTime: "2026-12-22T11:51:00-05:00" },
+        { label: "home relay", dateTime: "2026-12-22T11:50:00-05:00" },
+        { label: "studio relay", dateTime: "2026-12-22T11:49:00-05:00" },
+        { label: "garden relay", dateTime: "2026-12-22T11:48:00-05:00" },
+      ],
+    },
+    { id: "tablet", name: "tablet", lastSeen: null, lastActive: null, app: null, seenBy: [] },
+  ],
+} satisfies DeviceListView;
+
+export const removedDevices = {
+  ...devices,
+  removedDevices: [{
+    id: "tablet", name: "tablet", lastSeen: null, afterRemoval: true,
+    seenBy: [{ label: "home relay", dateTime: "2026-12-22T11:55:00-05:00" }],
+  }],
+} satisfies DeviceListView;
+
+export const frozenIdentity = {
+  removals: [
+    { who: "nancy (laptop)", target: "nancy (phone)", when: "today at 11:50 am" },
+    { who: "nancy (phone)", target: "nancy (laptop)", when: "today at 11:50 am" },
+  ],
+} satisfies IdentityFrozenView;
 
 export const moveSummary = {
   from: "nancy (fresh phone identity)",

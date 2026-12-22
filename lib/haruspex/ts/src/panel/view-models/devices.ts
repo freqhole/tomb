@@ -6,10 +6,19 @@ export interface DeviceListView {
     id: string;
     name: string;
     lastSeen: { label: string; dateTime: string } | null;
+    lastActive?: { label: string; dateTime: string } | null; // needs: peer.deviceActivity
+    app?: { name: string; version: string } | null; // needs: peer.deviceActivity
+    seenBy?: readonly { label: string; dateTime: string }[]; // needs: peer.deviceSightings
+    afterRemoval?: boolean; // needs: peer.deviceSightings
     /** the key is suspended by a dispute over removals: it shares nothing until another device resolves it. */
     conflict?: boolean;
   }[];
   removingId?: string; // needs: peer.devices
+  removedDevices?: DeviceListView["devices"]; // needs: peer.devices
+}
+
+export interface IdentityFrozenView {
+  removals: readonly { who: string; target: string; when: string }[]; // needs: peer.devices
 }
 
 /** the devices to list: removed keys are gone, suspended keys stay with the conflict flag. the data carries no words. */

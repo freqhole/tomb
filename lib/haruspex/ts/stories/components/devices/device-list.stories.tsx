@@ -1,19 +1,20 @@
-import { DeviceList, DeviceSyncStatus, PanelPopover, type DeviceListView, type DeviceSyncView, type PanelPopoverProps } from "@freqhole/haruspex/solid/ui";
+import { DeviceList, DeviceSyncStatus, PanelPopover, useT, type DeviceListView, type DeviceSyncView, type PanelPopoverProps } from "@freqhole/haruspex/solid/ui";
 import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { fn } from "storybook/test";
-import { devices, laptopPane } from "./fixtures";
+import { expect, fn, userEvent, within } from "storybook/test";
+import { conflictDevices, devices, laptopPane, removedDevices, richDevices } from "./fixtures";
 
 const meta = {
   title: "Components/Devices/My devices",
   component: DeviceList,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F16", previewOnly: true, needs: ["peer.devices", "peer.deviceSync", "peer.deviceLink"] } },
+  parameters: { haruspex: { flow: "F16", previewOnly: true, needs: ["peer.devices", "peer.deviceSync", "peer.deviceLink", "peer.deviceActivity", "peer.deviceSightings"] } },
   args: { model: devices, sync: { status: "up-to-date", lastSync: "today at 2:14 pm" }, onRemove: fn(), onLink: fn(), onSelect: fn() },
   render: args => {
+    const t = useT();
     const [model, setModel] = createSignal<DeviceListView>(args.model);
     return (
-      <PanelPopover ariaLabel={`${laptopPane} settings`} tabs={[{ id: "settings", label: "settings" }]} selected="settings" onSelect={args.onSelect}>
+      <PanelPopover ariaLabel={laptopPane} tabs={[{ id: "settings", label: t("devices-my-devices") }]} selected="settings" onSelect={args.onSelect}>
         <DeviceList model={model()} onLink={args.onLink} onRemove={(action, id) => {
           args.onRemove(action, id);
           setModel(view => ({
@@ -35,3 +36,45 @@ export const OnlyThisDevice: Story = { args: { model: { ...devices, devices: dev
 export const Syncing: Story = { args: { sync: { status: "syncing" } } };
 export const Offline: Story = { args: { sync: { status: "offline" } } };
 export const SyncFailed: Story = { args: { sync: { status: "failed", detail: "couldn't reach your phone" } } };
+export const DeviceConflict: Story = {
+  args: { model: conflictDevices },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("note")).toHaveTextContent("device conflict");
+    await userEvent.click(canvas.getByRole("button", { name: /remove .*phone/ }));
+    await expect(args.onRemove).toHaveBeenCalledWith("ask", "phone");
+    await expect(canvas.getByRole("button", { name: "confirm removal" })).toBeVisible();
+  },
+};
+export const RichRows: Story = {
+  args: { model: richDevices },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getAllByText(/last active/)).toHaveLength(2);
+    await expect(canvas.getByText(/app .*skein/)).toBeVisible();
+    await expect(canvas.getAllByText(/seen by/)).toHaveLength(3);
+    await expect(canvas.getByText(/and .*1.* more/)).toBeVisible();
+    await expect(canvas.getByText("not seen yet")).toBeVisible();
+  },
+};
+export const ActivityWithoutAppOrSightings: Story = {
+  args: { model: { ...devices, devices: [{ ...richDevices.devices[0], app: null, seenBy: [] }, devices.devices[1]] } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(/last active/)).toBeVisible();
+    await expect(canvas.getByText(/last seen/)).toBeVisible();
+    await expect(canvas.queryByText(/^app /)).not.toBeInTheDocument();
+    await expect(canvas.queryByText(/seen by/)).not.toBeInTheDocument();
+  },
+};
+export const RemovedSeenAgain: Story = {
+  args: { model: removedDevices },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("alert", { hidden: true })).not.toBeVisible();
+    await userEvent.click(canvas.getByText("removed devices"));
+    await expect(canvas.getByRole("alert")).toHaveTextContent(/this removed device was seen again/);
+    await expect(canvas.getByRole("alert")).toHaveTextContent(/change your passwords and review what this device could access/);
+    await expect(canvas.queryByRole("button", { name: /remove .*tablet/ })).not.toBeInTheDocument();
+  },
+};

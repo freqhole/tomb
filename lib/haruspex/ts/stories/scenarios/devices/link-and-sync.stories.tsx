@@ -1,12 +1,12 @@
 import {
-  DeviceApproval, DeviceLink, DeviceSyncNotice, DeviceSyncStatus, FirstRun, PanelPopover,
+  DeviceApproval, DeviceLink, DeviceList, DeviceSyncNotice, DeviceSyncStatus, FirstRun, IdentityFrozen, PanelPopover,
   ProfileEditor, ProfileView, useT, type ProfileDraft,
 } from "@freqhole/haruspex/solid/ui";
 import { createSignal, Match, Show, Switch } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { fn } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
-import { approval, linkChallenge, linkCode } from "../../components/devices/fixtures";
+import { approval, conflictDevices, frozenIdentity, linkChallenge, linkCode } from "../../components/devices/fixtures";
 import { firstRunFixtures } from "../../components/first-run/fixtures";
 import { accentOptions, profileDrafts } from "../../components/profile/fixtures";
 
@@ -19,6 +19,7 @@ const meta = {
   args: {
     requireSecurityKey: false, onFirstRunAction: fn(), onNameChange: fn(), onLink: fn(), onEnterCode: fn(),
     onApproval: fn(), onSelect: fn(), onRetry: fn(), onFieldChange: fn(), onSave: fn(), onUndo: fn(),
+    onRemove: fn(), onRecover: fn(), onDetails: fn(),
   },
   render: args => {
     const [step, setStep] = createSignal<"choice" | "code" | "waiting" | "security-key" | "approved" | "denied">("choice");
@@ -113,9 +114,41 @@ const meta = {
   onSelect: Parameters<typeof PanelPopover>[0]["onSelect"];
   onRetry: () => void;
   onUndo: () => void;
+  onRemove: Parameters<typeof DeviceList>[0]["onRemove"];
+  onRecover: () => void;
+  onDetails: () => void;
 }>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const LinkThenEdit: Story = {};
 export const WithSecurityKey: Story = { args: { requireSecurityKey: true } };
+export const RemovalStandoff: Story = {
+  parameters: {
+    docs: { description: { story: "after a removal standoff, nancy's laptop shows the phone in conflict; the phone shows the frozen identity. fixture only: no removals or recovery are performed." } },
+    haruspex: { flow: "F16", previewOnly: true, needs: ["peer.devices"] },
+  },
+  render: args => {
+    const t = useT();
+    return (
+      <Stage ariaLabel={t("devices-conflict-badge")}>
+        <Pane cast="nancy" device="laptop">
+          <DeviceList model={conflictDevices} onLink={args.onLink} onRemove={args.onRemove} />
+        </Pane>
+        <Pane cast="nancy" device="phone">
+          <IdentityFrozen model={frozenIdentity} onRecover={args.onRecover} onDetails={args.onDetails} />
+        </Pane>
+      </Stage>
+    );
+  },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const list = within(canvas.getByRole("region", { name: "my devices" }));
+    await expect(list.getByRole("note")).toHaveTextContent("device conflict");
+    await expect(list.getByRole("button", { name: /remove .*phone/ })).toBeEnabled();
+    await expect(canvas.getByRole("heading", { name: "your identity is frozen" })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "learn what happened" }));
+    await expect(args.onDetails).toHaveBeenCalledOnce();
+    await expect(canvas.getAllByRole("listitem")).toHaveLength(4);
+  },
+};

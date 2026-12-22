@@ -2,6 +2,48 @@ import { For, Show } from "solid-js";
 import type { DeviceListView } from "../../../panel/view-models/devices.js";
 import { useT } from "../i18n/context.jsx";
 
+function DeviceInfo(props: { device: DeviceListView["devices"][number]; current?: boolean; removed?: boolean }) {
+  const t = useT();
+  const sightings = () => props.device.seenBy ?? [];
+  return (
+    <div>
+      <strong>{props.device.name}</strong>
+      <Show when={props.current}><p class="hx-flow__detail">{t("devices-this-device")}</p></Show>
+      <Show when={props.device.lastActive} fallback={
+        <Show when={!props.current}>
+          <p class="hx-flow__detail">
+            <Show when={props.device.lastSeen} fallback={t("devices-not-seen")}>{seen => (
+              <time dateTime={seen().dateTime}>{t("devices-last-seen", { when: seen().label })}</time>
+            )}</Show>
+          </p>
+        </Show>
+      }>{active => (
+        <p class="hx-flow__detail"><time dateTime={active().dateTime}>{t("devices-activity-last-active", { when: active().label })}</time></p>
+      )}</Show>
+      <Show when={props.device.app}>{app => (
+        <p class="hx-flow__detail">{t("devices-activity-app", app())}</p>
+      )}</Show>
+      <Show when={props.device.conflict}>
+        <span class="hx-device-conflict" role="note">{t("devices-conflict-badge")}</span>
+        <p class="hx-flow__detail">{t("devices-conflict-detail")}</p>
+      </Show>
+      <For each={sightings().slice(0, 3)}>{sighting => (
+        <p class="hx-flow__detail">{t("devices-sightings-seen", {
+          who: sighting.label, when: sighting.dateTime,
+        })}</p>
+      )}</For>
+      <Show when={sightings().length > 3}>
+        <p class="hx-flow__detail">{t("devices-sightings-more", { n: sightings().length - 3 })}</p>
+      </Show>
+      <Show when={props.removed && props.device.afterRemoval && sightings()[0]}>{sighting => (
+        <p class="hx-flow-notice hx-device-alert" role="alert">{t("devices-sightings-after-removal", {
+          who: sighting().label, when: sighting().dateTime,
+        })}</p>
+      )}</Show>
+    </div>
+  );
+}
+
 export function DeviceList(props: {
   model: DeviceListView;
   onLink: () => void;
@@ -14,18 +56,7 @@ export function DeviceList(props: {
       <ul class="hx-flow__list">
         <For each={props.model.devices}>{device => (
           <li class="hx-flow__row">
-            <div>
-              <strong>{device.name}</strong>
-              <Show when={device.id === props.model.currentId} fallback={
-                <p class="hx-flow__detail">
-                  <Show when={device.lastSeen} fallback={t("devices-not-seen")}>{seen => (
-                    <time dateTime={seen().dateTime}>{t("devices-last-seen", { when: seen().label })}</time>
-                  )}</Show>
-                </p>
-              }>
-                <p class="hx-flow__detail">{t("devices-this-device")}</p>
-              </Show>
-            </div>
+            <DeviceInfo device={device} current={device.id === props.model.currentId} />
             <Show when={device.id !== props.model.currentId && props.model.removingId !== device.id}>
               <button type="button" class="hx-button hx-button--danger" aria-label={t("devices-remove-device", { name: device.name })} onClick={() => props.onRemove("ask", device.id)}>{t("devices-remove")}</button>
             </Show>
@@ -42,6 +73,16 @@ export function DeviceList(props: {
           </li>
         )}</For>
       </ul>
+      <Show when={props.model.removedDevices?.length}>
+        <details class="hx-device-removed">
+          <summary>{t("devices-activity-removed")}</summary>
+          <ul class="hx-flow__list">
+            <For each={props.model.removedDevices}>{device => (
+              <li class="hx-flow__row"><DeviceInfo device={device} removed /></li>
+            )}</For>
+          </ul>
+        </details>
+      </Show>
       <div class="hx-flow__actions">
         <button type="button" class="hx-button hx-button--primary" onClick={props.onLink}>{t("devices-link-device")}</button>
       </div>

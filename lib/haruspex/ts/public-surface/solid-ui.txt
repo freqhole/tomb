@@ -141,6 +141,8 @@ HxPeerServerSummary
 HxPeerServerSummaryProps
 HxPendingConnections
 HxPendingConnectionsProps
+IdentityFrozen
+IdentityFrozenView
 IdentityMove
 IdentityMoveView
 InboxAppCard
@@ -228,6 +230,7 @@ RequestItemView
 RequestList
 RequestListClasses
 RequestListProps
+RulesTooNewNotice
 SegmentedChoice
 SegmentedChoiceClasses
 SegmentedChoiceOption
