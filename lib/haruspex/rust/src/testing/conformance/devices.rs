@@ -17,26 +17,6 @@ pub(crate) struct Fixture {
     variants: BTreeMap<String, Variant>,
     entries: BTreeMap<String, Value>,
     pub cases: Vec<Case>,
-    interim: Interim,
-    pub known_failures: Vec<KnownFailure>,
-}
-
-/// cases and ops for the interim ts-only dispute and rules-version semantics; AUTH-IMPL replaces them.
-#[derive(Deserialize)]
-struct Interim {
-    cases: Vec<String>,
-    ops: Vec<String>,
-}
-
-/// rule (b) shapes where unseen ops by a removed key bring a key back; pinned until the rule is replaced.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct KnownFailure {
-    pub shape: String,
-    pub seen: Vec<String>,
-    pub unseen: Vec<String>,
-    pub never_active: Vec<String>,
-    pub reproduces_in: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +51,7 @@ pub(crate) struct Case {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct Expected {
     #[serde(default)]
     pub identity: String,
@@ -79,21 +60,15 @@ pub(crate) struct Expected {
     #[serde(default)]
     pub heads: Vec<String>,
     #[serde(default)]
+    pub degraded: Vec<String>,
+    pub rules_too_new: Option<u16>,
+    #[serde(default)]
     rejected: Vec<(String, Value)>,
 }
 
 impl Fixture {
     pub fn load() -> Self {
         serde_json::from_str(include_str!("../../../fixtures/devices/ops.json")).unwrap()
-    }
-
-    /// whether a case or op belongs to the interim semantics the rust replay does not implement.
-    pub fn interim(&self, name: &str) -> bool {
-        self.interim
-            .cases
-            .iter()
-            .chain(&self.interim.ops)
-            .any(|interim| interim == name)
     }
 
     pub fn peer(&self, name: &str) -> &IdentityRef {
@@ -148,6 +123,7 @@ impl Fixture {
     pub fn entry(&self, name: &str) -> DeviceEntry {
         let mut entry = self.entries[name].clone();
         self.expand_keys(&mut entry, &["key", "addedBy", "removedBy"]);
+        entry["conflict"] = (entry["status"] == "suspended").into();
         serde_json::from_value(entry).unwrap()
     }
 

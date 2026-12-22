@@ -4,6 +4,7 @@
 //! transport or the social engine. to remove it, detach its consumers and drop
 //! its table in a new migration.
 
+mod admission;
 pub mod link;
 mod memory;
 mod ops;
@@ -12,17 +13,24 @@ pub mod sqlite;
 mod statement;
 mod store;
 
+pub use admission::{
+    admit_device_ops, DeviceAdmission, DeviceLimits, DeviceQuota, DeviceQuotaRefusal,
+};
 pub use memory::MemoryDeviceOpStore;
 pub use ops::{
     DeviceEntry, DeviceOp, DeviceOpError, DeviceOpKind, DeviceOpStatement, DeviceSet, DeviceStatus,
-    IdentityRef, OpRejection, RejectedDeviceOp,
+    DeviceSuspensionReason, IdentityRef, OpRejection, RejectedDeviceOp,
 };
-pub use replay::derive_device_set;
+pub use replay::{derive_device_set, DEVICE_RULES};
 pub use statement::{
-    accept_add_key, create_add_key, create_genesis, create_remove_key, device_op_id,
-    device_op_statement_bytes, NewDevice,
+    accept_add_key, create_add_key, create_genesis, create_remove_key, create_restore_key,
+    device_op_id, device_op_statement_bytes, NewDevice,
 };
 pub use store::DeviceOpStore;
 
+#[cfg(test)]
+mod authority_v1_tests;
+#[cfg(all(test, feature = "test-utils"))]
+mod quota_tests;
 #[cfg(test)]
 mod tests;

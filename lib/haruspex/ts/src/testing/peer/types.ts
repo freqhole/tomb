@@ -88,7 +88,7 @@ export interface ScenarioView {
   readonly dials?: Readonly<Record<string, number>>;
   /** device sets replayed from this peer's device op store (ts runner), by identity label. */
   readonly deviceSets?: Readonly<Record<string, {
-    active: readonly string[]; suspended: readonly string[]; removed: readonly string[];
+    active: readonly string[]; suspended: readonly string[]; removed: readonly string[]; storedOps?: number;
   }>>;
   /** the identity labels whose device ops this peer has persisted (ts runner). */
   readonly storedAuthority?: readonly string[];

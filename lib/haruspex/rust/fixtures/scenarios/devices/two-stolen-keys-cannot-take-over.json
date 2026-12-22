@@ -1,0 +1,14 @@
+{
+  "name": "two-stolen-keys-cannot-take-over",
+  "cast": ["nancy", "nancy.phone", "nancy.watch", "nancy.tablet"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" }, "nancy.watch": { "identity": "nancy", "device": "watch" }, "nancy.tablet": { "identity": "nancy", "device": "tablet" } },
+  "steps": [
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.watch" } },
+    { "peer": "nancy.phone", "do": "removeDevice", "args": { "device": "nancy", "stale": true } },
+    { "peer": "nancy.watch", "do": "removeDevice", "args": { "device": "nancy", "stale": true } },
+    { "peer": "nancy", "do": "learnDeviceHistory", "args": { "from": "nancy.phone" } },
+    { "peer": "nancy", "do": "learnDeviceHistory", "args": { "from": "nancy.watch" } },
+    { "peer": "nancy", "expect": { "deviceSets": { "nancy": { "active": ["nancy.tablet"], "suspended": ["nancy", "nancy.phone", "nancy.watch"], "removed": { "$length": 0 } } } } }
+  ]
+}

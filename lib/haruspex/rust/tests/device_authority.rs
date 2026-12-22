@@ -26,13 +26,14 @@ fn resolves_shared_sender_cases() {
             .map(|(device, status)| json!({ "key": key(device), "status": status, "addedAt": 0 }))
             .collect();
         serde_json::from_value(json!({
-            "identity": key(name), "devices": devices, "heads": [], "rejected": [],
+            "identity": key(name.strip_prefix("suspended-").unwrap_or(name)),
+            "devices": devices, "heads": [], "rejected": [], "degraded": [], "rules": 1,
         }))
         .unwrap()
     };
     let own = key("own");
-    let own_set = set("own");
     for case in fixture["cases"].as_array().unwrap() {
+        let own_set = set(case["own"].as_str().unwrap_or("own"));
         let device = case["device"].as_str().unwrap();
         let friends = case["friends"]
             .as_array()
@@ -40,10 +41,13 @@ fn resolves_shared_sender_cases() {
             .flatten()
             .map(|name| set(name.as_str().unwrap()))
             .collect::<Vec<_>>();
+        let friend = key("friend");
         let expected = match case["expected"].as_str().unwrap() {
             "own_sibling" => SenderResolution::OwnSibling,
             "friend:friend" => SenderResolution::Friend(&key("friend")),
             "removed:friend" => SenderResolution::Removed(&key("friend")),
+            "suspended:own" => SenderResolution::Suspended(&own),
+            "suspended:friend" => SenderResolution::Suspended(&friend),
             "unknown" => SenderResolution::Unknown,
             kind => panic!("unexpected resolution {kind}"),
         };

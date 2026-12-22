@@ -11,7 +11,7 @@ import { createManualClock } from "../../testing/peer/clock.js";
 import { createLoopbackNetwork } from "../../testing/peer/loopback.js";
 import { createMemoryDeviceOpStore } from "../memory.js";
 import type { DeviceOpStore } from "../ops.js";
-import { deriveDeviceSet } from "../replay.js";
+import { deriveDeviceSet } from "../replay/index.js";
 import { createGenesis, createRemoveKey } from "../statement.js";
 import { exportLinkBundle, importLinkBundle, type LinkBundleImport } from "./bundle.js";
 import { linkNewDevice, type ExistingDeviceOptions } from "./existing.js";
@@ -101,7 +101,7 @@ const phases = (...sides: { state(): { phase: string; reason?: string } }[]) =>
 describe("device link over the loopback", () => {
   it("link-two-devices: both users confirm and the new device holds the same set and the bundle", async () => {
     const env = await world();
-    const heads = (await deriveDeviceSet(await env.existingOps.list(existingKey.key))).heads;
+    const heads = (await deriveDeviceSet(existingKey.key, await env.existingOps.list(existingKey.key))).heads;
     const existing = env.link();
     await env.settle();
     expect(phases(existing, env.fresh)).toEqual([["comparing_code", undefined], ["comparing_code", undefined]]);
@@ -113,8 +113,8 @@ describe("device link over the loopback", () => {
     await env.settle();
     expect(phases(existing, env.fresh)).toEqual([["done", undefined], ["done", undefined]]);
 
-    const there = await deriveDeviceSet(await env.existingOps.list(existingKey.key));
-    const here = await deriveDeviceSet(await env.newOps.list(existingKey.key));
+    const there = await deriveDeviceSet(existingKey.key, await env.existingOps.list(existingKey.key));
+    const here = await deriveDeviceSet(existingKey.key, await env.newOps.list(existingKey.key));
     expect(here).toEqual(there);
     expect(here.devices.map(({ key, status }) => [key, status]))
       .toEqual([[existingKey.key, "active"], [newKey.key, "active"]]);
@@ -182,11 +182,11 @@ describe("device link over the loopback", () => {
 
   it("remove-device-afterwards: the existing device removes the linked one and both replicas agree", async () => {
     const env = await linked();
-    const set = await deriveDeviceSet(await env.existingOps.list(existingKey.key));
+    const set = await deriveDeviceSet(existingKey.key, await env.existingOps.list(existingKey.key));
     const removal = await createRemoveKey(existingKey.key, existingKey, newKey.key, set.heads, env.clock.now());
     for (const store of [env.existingOps, env.newOps]) await store.put(existingKey.key, [removal]);
     for (const store of [env.existingOps, env.newOps]) {
-      const after = await deriveDeviceSet(await store.list(existingKey.key));
+      const after = await deriveDeviceSet(existingKey.key, await store.list(existingKey.key));
       expect(after.devices.map(({ key, status }) => [key, status]))
         .toEqual([[existingKey.key, "active"], [newKey.key, "removed"]]);
     }

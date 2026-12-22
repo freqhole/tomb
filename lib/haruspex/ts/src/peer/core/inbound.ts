@@ -1,7 +1,8 @@
 // budget frames by transport key, resolve their sender, and route admitted messages by kind.
 
-import { DeviceRulesTooNew } from "../../devices/replay.js";
+import { DeviceHistoryTooLong, DeviceRulesTooNew } from "../../devices/replay/index.js";
 import { isBarred } from "../../devices/resolve.js";
+import { DeviceOpsOverQuota } from "../../devices/store.js";
 import { fromBase64url } from "../../identity/foundation/base64url.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import type {
@@ -191,7 +192,9 @@ async function onCore(
 
 /** an unexpected inbound failure; device history that needs newer rules gets its own code so the ui can ask for an update. */
 const reportError = (ctx: CoreContext, error: unknown, peer?: PeerKey, item: string | null = null) => ctx.emergent(
-  error instanceof DeviceRulesTooNew ? "device_rules_too_new" : "inbound_error",
+  error instanceof DeviceRulesTooNew ? "device_rules_too_new" :
+    error instanceof DeviceHistoryTooLong ? "device_history_too_long" :
+      error instanceof DeviceOpsOverQuota ? "device_ops_over_quota" : "inbound_error",
   error instanceof Error ? error.message : String(error), peer, item);
 
 async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, stream: Stream, frames: AsyncIterator<Uint8Array>) {

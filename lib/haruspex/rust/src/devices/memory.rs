@@ -3,8 +3,9 @@ use std::sync::Mutex;
 
 use async_trait::async_trait;
 
+use super::admission::{admit_device_ops, DeviceAdmission, DeviceLimits};
 use super::ops::{DeviceOp, IdentityRef};
-use super::store::{check_batch, DeviceOpStore};
+use super::store::DeviceOpStore;
 use crate::error::StoreError;
 
 #[derive(Debug, Default)]
@@ -14,13 +15,23 @@ pub struct MemoryDeviceOpStore {
 
 #[async_trait]
 impl DeviceOpStore for MemoryDeviceOpStore {
-    async fn put(&self, identity: &IdentityRef, ops: &[DeviceOp]) -> Result<(), StoreError> {
-        check_batch(identity, ops)?;
+    async fn add(
+        &self,
+        identity: &IdentityRef,
+        ops: &[DeviceOp],
+        limits: &DeviceLimits,
+    ) -> Result<DeviceAdmission, StoreError> {
         let mut held = self.held.lock().expect("device operation store lock");
-        for op in ops {
+        let stored: Vec<_> = held
+            .values()
+            .filter(|op| &op.statement.identity == identity)
+            .cloned()
+            .collect();
+        let result = admit_device_ops(identity, &stored, ops, limits)?;
+        for op in &result.accepted {
             held.entry(op.id.clone()).or_insert_with(|| op.clone());
         }
-        Ok(())
+        Ok(result)
     }
 
     async fn list(&self, identity: &IdentityRef) -> Result<Vec<DeviceOp>, StoreError> {

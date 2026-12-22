@@ -16,6 +16,7 @@ export function createDeviceDirectory(view: {
   readonly clock: Clock;
   read(peers: readonly PeerKey[]): Promise<SocialSnapshot>;
   readSender(peer: PeerKey): Promise<SocialSnapshot>;
+  emergent(code: string, detail: string, peer: PeerKey): void;
 }, options: DeviceOptions) {
   const { identity, ops } = options;
   const index = new Map<IdentityRef, { ids: ReadonlySet<string>; set: DeviceSet }>();
@@ -41,10 +42,21 @@ export function createDeviceDirectory(view: {
     const replayed = await replayAuthority(ref, held, [], options);
     if (!replayed) throw new Error("stored device history does not prove its identity");
     index.set(ref, { ids: new Set(held.map(({ id }) => id)), set: replayed.set });
+    if (replayed.set.devices.every(({ status }) => status !== "active")) {
+      view.emergent("device_conflict", "a device conflict suspended all active devices", ref);
+    }
     return replayed.set;
   }
 
   const setFor = async (ref: IdentityRef) => replayHeld(ref, await ops.list(ref));
+
+  async function add(ref: IdentityRef, proved: readonly DeviceOp[]) {
+    const result = await ops.add(ref, proved, options.limits, options.verify);
+    if (result.refused.length) {
+      view.emergent("device_ops_over_quota", `${result.refused.length} device operations were over quota`, ref);
+    }
+    return result.refused.length === 0 && result.invalid.length === 0;
+  }
 
   return {
     setFor,
@@ -75,18 +87,16 @@ export function createDeviceDirectory(view: {
     strangers,
     /** stored plus cached ops: what admission replays a statement's authority against. */
     held: async (ref: IdentityRef) => [...await ops.list(ref), ...strangers.list(ref)],
-    /** keeps newly proven ops; false when a stranger's history is too large to hold. */
-    async keep(ref: IdentityRef, proved: readonly DeviceOp[]): Promise<boolean> {
-      if (!await stores(ref)) return strangers.hold(ref, proved);
-      await ops.put(ref, proved);
-      return true;
+    async keep(ref: IdentityRef, proved: readonly DeviceOp[]): Promise<"kept" | "cache_full" | "refused"> {
+      if (!await stores(ref)) return strangers.hold(ref, proved) ? "kept" : "cache_full";
+      return await add(ref, proved) ? "kept" : "refused";
     },
     /** moves a new friend's cached ops into the store. */
     async adopt(ref: IdentityRef): Promise<void> {
       if (!strangers.list(ref).length || !await stores(ref)) return;
       await serialize(ref, async () => {
         const taken = strangers.take(ref);
-        if (taken.length) await ops.put(ref, taken);
+        if (taken.length) await add(ref, taken);
       });
     },
     learn: (ref: IdentityRef, carried: readonly DeviceOp[], authenticate?: PeerKey) => serialize(ref, async () => {
@@ -98,8 +108,7 @@ export function createDeviceDirectory(view: {
       const replayed = await replayAuthority(ref, held, carried, options);
       if (!replayed || (authenticate !== undefined && status !== "active" &&
           !replayed.set.devices.some(({ key, status }) => key === authenticate && status === "active"))) return false;
-      if (replayed.proved.length) await ops.put(ref, replayed.proved);
-      return true;
+      return !replayed.proved.length || await add(ref, replayed.proved);
     }),
   };
 }

@@ -1,7 +1,7 @@
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import type { DeviceOp } from "../../devices/ops.js";
-import { deriveDeviceSet } from "../../devices/replay.js";
-import { createAddKey, createGenesis, createRemoveKey } from "../../devices/statement.js";
+import { deriveDeviceSet } from "../../devices/replay/index.js";
+import { createAddKey, createGenesis, createRemoveKey, createRestoreKey } from "../../devices/statement.js";
 import type { PeerKey } from "../../identity/index.js";
 import { bindingFor } from "../../peer/core/proof.js";
 import { encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
@@ -66,18 +66,42 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
     world.adapters[name] = {
       ...adapter,
       async run(command: string, args: Readonly<Record<string, unknown>>) {
-        if (command === "linkDevice" || command === "removeDevice") {
+        if (command === "learnDeviceHistory") {
+          if (!isCastAddress(args.from) || addressIdentity(args.from) !== addressIdentity(name) || !stores.has(args.from)) {
+            return { ok: false as const, error: "expected a declared device of this identity" };
+          }
+          await ops.put(identity, await stores.get(args.from)!.list(identity));
+          return { ok: true as const };
+        }
+        if (["linkDevice", "removeDevice", "restoreDevice", "recordStaleRemovals"].includes(command)) {
           const member = args.device;
           if (!isCastAddress(member) || addressIdentity(member) !== addressIdentity(name) || !stores.has(member)) {
             return { ok: false as const, error: "expected a declared device of this identity" };
           }
           const held = await ops.list(identity);
-          const { heads } = await deriveDeviceSet(held);
+          const { heads } = await deriveDeviceSet(identity, args.stale === true || command === "recordStaleRemovals"
+            ? history.get(identity)! : held);
           const now = world.clock.now();
+          if (command === "recordStaleRemovals") {
+            if (!isCastAddress(args.at) || addressIdentity(args.at) !== addressIdentity(name) || !stores.has(args.at)) {
+              return { ok: false as const, error: "expected an authority store of this identity" };
+            }
+            const count = Number(args.count);
+            if (!Number.isInteger(count) || count < 1 || count > 65) {
+              return { ok: false as const, error: "expected one to 65 stale operations" };
+            }
+            const incoming = await Promise.all(Array.from({ length: count }, (_, i) =>
+              createRemoveKey(identity, signer, key(member), heads, UnixMillisSchema.parse(now + i + 1))));
+            const result = await stores.get(args.at)!.add(identity, incoming);
+            if (result.invalid.length || result.refused.length !== args.refused) {
+              return { ok: false as const, error: `unexpected quota result: ${result.refused.length} refused` };
+            }
+            return { ok: true as const };
+          }
           const operation = command === "linkDevice"
             ? await createAddKey(identity, signer, castAddressSigner(member), heads, now)
-            : await createRemoveKey(identity, signer, key(member), heads, now);
-          if ((await deriveDeviceSet([...held, operation])).rejected.some(({ id }) => id === operation.id)) {
+            : await (command === "restoreDevice" ? createRestoreKey : createRemoveKey)(identity, signer, key(member), heads, now);
+          if ((await deriveDeviceSet(identity, [...held, operation])).rejected.some(({ id }) => id === operation.id)) {
             return { ok: false as const, error: "device operation was rejected" };
           }
           await ops.put(identity, [operation]);
@@ -114,9 +138,10 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
       async view(): Promise<ScenarioView> {
         const deviceSets: NonNullable<ScenarioView["deviceSets"]> = Object.fromEntries(
           await Promise.all((await ops.identities()).map(async (ref) => {
-            const { devices } = await deriveDeviceSet(await ops.list(ref));
+            const held = await ops.list(ref);
+            const { devices } = await deriveDeviceSet(ref, held);
             const keys = (wanted: string) => devices.filter(({ status }) => status === wanted).map(({ key }) => label(key));
-            return [label(ref), { active: keys("active"), suspended: keys("suspended"), removed: keys("removed") }];
+            return [label(ref), { active: keys("active"), suspended: keys("suspended"), removed: keys("removed"), storedOps: held.length }];
           })),
         );
         const held = await Promise.all(identities.map(async (ref) =>

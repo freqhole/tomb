@@ -3,7 +3,9 @@
   "sets": {
     "own": { "own": "active", "sibling": "active" },
     "friend": { "friend": "removed", "phone": "active" },
-    "other": { "other": "active", "phone": "active" }
+    "other": { "other": "active", "phone": "active" },
+    "suspended-own": { "own": "suspended", "sibling": "suspended" },
+    "suspended-friend": { "friend": "suspended", "phone": "suspended" }
   },
   "cases": [
     { "device": "own", "expected": "own_sibling" },
@@ -12,6 +14,8 @@
     { "device": "friend", "friends": ["friend"], "expected": "removed:friend" },
     { "device": "friend", "expected": "unknown" },
     { "device": "stranger", "friends": ["friend"], "expected": "unknown" },
-    { "device": "phone", "friends": ["friend", "other"], "expected": "unknown" }
+    { "device": "phone", "friends": ["friend", "other"], "expected": "unknown" },
+    { "device": "sibling", "own": "suspended-own", "expected": "suspended:own" },
+    { "device": "phone", "friends": ["suspended-friend", "other"], "expected": "suspended:friend" }
   ]
 }

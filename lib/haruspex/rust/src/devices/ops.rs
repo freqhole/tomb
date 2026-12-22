@@ -14,6 +14,7 @@ pub enum DeviceOpKind {
     Genesis,
     AddKey,
     RemoveKey,
+    RestoreKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,14 +28,16 @@ pub struct DeviceOpStatement {
     pub at: UnixMillis,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rules: Option<u16>,
 }
 
 impl DeviceOpStatement {
     pub(crate) fn valid(&self) -> bool {
-        if self
-            .label
-            .as_ref()
-            .is_some_and(|label| self.kind != DeviceOpKind::AddKey || label.chars().count() > 64)
+        if self.rules.is_some_and(|rules| !(2..=1000).contains(&rules))
+            || self.label.as_ref().is_some_and(|label| {
+                self.kind != DeviceOpKind::AddKey || label.chars().count() > 64
+            })
         {
             return false;
         }
@@ -42,7 +45,9 @@ impl DeviceOpStatement {
             DeviceOpKind::Genesis => {
                 self.identity == self.key && self.key == self.by && self.deps.is_empty()
             }
-            DeviceOpKind::AddKey | DeviceOpKind::RemoveKey => !self.deps.is_empty(),
+            DeviceOpKind::AddKey | DeviceOpKind::RemoveKey | DeviceOpKind::RestoreKey => {
+                !self.deps.is_empty()
+            }
         }
     }
 }
@@ -62,7 +67,16 @@ pub struct DeviceOp {
 #[non_exhaustive]
 pub enum DeviceStatus {
     Active,
+    Suspended,
     Removed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DeviceSuspensionReason {
+    Dispute,
+    UnvouchedAdd,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +90,10 @@ pub struct DeviceEntry {
     pub added_at: UnixMillis,
     pub removed_by: Option<PeerKey>,
     pub removed_at: Option<UnixMillis>,
+    #[serde(default)]
+    pub conflict: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<DeviceSuspensionReason>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,7 +104,6 @@ pub enum OpRejection {
     BadAcceptance,
     UnknownDependency,
     SignerNotActive,
-    SignerRemoved,
     WrongIdentity,
     KeyAlreadyKnown,
     WouldLeaveNoDevices,
@@ -104,9 +121,11 @@ pub struct RejectedDeviceOp {
 #[non_exhaustive]
 pub struct DeviceSet {
     pub identity: IdentityRef,
+    pub rules: u16,
     pub devices: Vec<DeviceEntry>,
     pub heads: Vec<String>,
     pub rejected: Vec<RejectedDeviceOp>,
+    pub degraded: Vec<String>,
 }
 
 #[derive(Debug, Error)]
@@ -116,6 +135,8 @@ pub enum DeviceOpError {
     Malformed(DeviceOpKind),
     #[error("cannot encode device operation statement: {0}")]
     Encoding(#[from] serde_json::Error),
-    #[error("device operations do not name an identity")]
-    NoIdentity,
+    #[error("identity {identity:?} uses newer device rules {rules}")]
+    DeviceRulesTooNew { identity: IdentityRef, rules: u16 },
+    #[error("device history for {identity:?} exceeds 1024 operations")]
+    DeviceHistoryTooLong { identity: IdentityRef },
 }

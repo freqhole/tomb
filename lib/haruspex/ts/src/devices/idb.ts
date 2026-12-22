@@ -1,6 +1,6 @@
 import { parsePeerKey } from "../identity/foundation/peer-key.js";
 import type { DeviceOp, DeviceOpStore, IdentityRef } from "./ops.js";
-import { checkDeviceOpBatch } from "./store.js";
+import { admitDeviceOps, DeviceOpsOverQuota } from "./store.js";
 
 const OPS = "device_ops";
 const IDENTITY = "identity";
@@ -35,31 +35,43 @@ export function createIndexedDbDeviceOpStore(databaseName: string): DeviceOpStor
     };
   });
 
-  return {
+  const adapter: DeviceOpStore = {
+    async add(identity, ops, limits, verify) {
+      const db = await open();
+      for (;;) {
+        const held = await adapter.list(identity);
+        const known = new Set(held.map(({ id }) => id));
+        const result = await admitDeviceOps(identity, held, ops, limits, verify);
+        if (!result.accepted.some(({ id }) => !known.has(id))) return result;
+
+        const tx = db.transaction(OPS, "readwrite");
+        const store = tx.objectStore(OPS);
+        const committed = await new Promise<boolean>((resolve, reject) => {
+          let current = false;
+          tx.oncomplete = () => resolve(current);
+          tx.onabort = () => reject(tx.error ?? new Error("device operation transaction aborted"));
+          const read = store.index(IDENTITY).getAllKeys(identity);
+          // proof verification is async; commit only if its snapshot is still current in this transaction.
+          read.onsuccess = () => {
+            current = read.result.length === known.size && read.result.every((id) => typeof id === "string" && known.has(id));
+            if (!current) return;
+            for (const op of result.accepted) {
+              if (!known.has(op.id)) {
+                store.add(op);
+                known.add(op.id);
+              }
+            }
+          };
+        });
+        if (!committed) continue;
+        for (const listener of listeners) listener(identity);
+        return result;
+      }
+    },
     async put(identity, ops) {
-      checkDeviceOpBatch(identity, ops);
-      if (ops.length === 0) return;
-      const tx = (await open()).transaction(OPS, "readwrite");
-      const store = tx.objectStore(OPS);
-      let changed = false;
-      await new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve();
-        tx.onabort = () => reject(tx.error ?? new Error("device operation transaction aborted"));
-        try {
-          for (const op of ops) {
-            const insert = store.add(op);
-            insert.onsuccess = () => { changed = true; };
-            insert.onerror = (event) => {
-              // the only uniqueness constraint is the primary id; keep the first copy.
-              if (insert.error?.name === "ConstraintError") event.preventDefault();
-            };
-          }
-        } catch (error) {
-          tx.abort();
-          reject(error);
-        }
-      });
-      if (changed) for (const listener of listeners) listener(identity);
+      const { refused, invalid } = await adapter.add(identity, ops);
+      if (refused.length) throw new DeviceOpsOverQuota(refused);
+      if (invalid.length) throw new Error(`${invalid.length} invalid device operations`);
     },
     async list(identity) {
       const store = (await open()).transaction(OPS).objectStore(OPS);
@@ -92,4 +104,5 @@ export function createIndexedDbDeviceOpStore(databaseName: string): DeviceOpStor
       return () => { listeners.delete(changed); };
     },
   };
+  return adapter;
 }

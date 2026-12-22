@@ -190,6 +190,7 @@ export class CoreContext {
         },
         refused: (peer) => this.emergent("sync_not_sibling", "device sync counterparty is not active", peer),
         ignored: (peer, count) => this.emergent("sync_records_ignored", `${count} sync records were ignored`, peer),
+        overQuota: (peer, count) => this.emergent("device_ops_over_quota", `${count} device operations were over quota`, peer),
         applied: (records) => this.applySyncView(records),
       });
     }
@@ -225,8 +226,10 @@ export class CoreContext {
       const stored = await this.devices?.held(from);
       const verified = await verifyFriendOrigin(proof, binding, { ...this.options.devices, device, authority, stored });
       if (!verified) return null;
-      if (this.devices && verified.proved.length && !await this.devices.keep(from, verified.proved)) {
-        this.emergent("stranger_authority_too_large", "a stranger's device history was not held", from);
+      if (this.devices && verified.proved.length) {
+        const kept = await this.devices.keep(from, verified.proved);
+        if (kept === "refused") return null;
+        if (kept === "cache_full") this.emergent("stranger_authority_too_large", "a stranger's device history was not held", from);
       }
       this.originProofs.set(verified, verified);
       return verified;

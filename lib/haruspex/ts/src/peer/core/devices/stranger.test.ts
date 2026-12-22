@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { createMemoryDeviceOpStore } from "../../../devices/memory.js";
-import type { DeviceOp } from "../../../devices/ops.js";
+import type { DeviceLimits, DeviceOp } from "../../../devices/ops.js";
 import { createAddKey, createGenesis } from "../../../devices/statement.js";
+import { DEFAULT_DEVICE_LIMITS } from "../../../devices/store.js";
 import { ed25519Signer } from "../../../identity/ed25519.js";
 import type { Signer } from "../../../identity/signing.js";
 import type { FriendRequestMessage } from "../../../protocol/messages.js";
@@ -56,7 +57,7 @@ describe("stranger authority cache", () => {
 describe("stranger authority in the peer core", () => {
   const own = signer(9_000);
 
-  function context() {
+  function context(limits?: DeviceLimits) {
     const clock = createManualClock();
     const ops = createMemoryDeviceOpStore();
     const ctx = new CoreContext({
@@ -64,7 +65,7 @@ describe("stranger authority in the peer core", () => {
       store: createPeerCoreStore(own.key),
       transport: createLoopbackNetwork({ clock }).transportFor(own.key),
       signer: own, clock, ids: createSeqIds("stranger"),
-      devices: { identity: own.key, ops },
+      devices: { identity: own.key, ops, limits },
     }, createTrace(clock));
     return { ctx, clock, ops };
   }
@@ -117,5 +118,19 @@ describe("stranger authority in the peer core", () => {
     expect([await ops.identities(), (await ops.list(identity.key)).map(({ id }) => id)])
       .toEqual([[identity.key], authority.map(({ id }) => id)]);
     expect(ctx.devices!.strangers.list(identity.key)).toEqual([]);
+  });
+
+  it("adoption enforces the store quota and reports the number of refused operations", async () => {
+    const { ctx, ops } = context({ ...DEFAULT_DEVICE_LIMITS, addsPerSigner: 0 });
+    const { identity, device, authority } = await throwaway(1);
+    expect(await statement(ctx, identity, device, "cached", authority)).not.toBeNull();
+    const snapshot = await ctx.readSender(identity.key);
+    const edge = { peer_key: identity.key, status: "accepted", deleted_at: null } as unknown as FriendEdgeRecord;
+    vi.spyOn(ctx, "readSender").mockResolvedValue({ ...snapshot, edges: [edge] });
+    const finding = vi.spyOn(ctx, "emergent");
+    await ctx.devices!.adopt(identity.key);
+    expect(await ops.list(identity.key)).toEqual([authority[0]]);
+    expect(finding).toHaveBeenCalledWith("device_ops_over_quota", "1 device operations were over quota", identity.key);
+    expect(await statement(ctx, identity, device, "not-admitted", authority)).toBeNull();
   });
 });

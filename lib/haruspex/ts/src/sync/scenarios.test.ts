@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { createMemoryDeviceOpStore } from "../devices/memory.js";
-import { deriveDeviceSet } from "../devices/replay.js";
+import { deriveDeviceSet } from "../devices/replay/index.js";
 import { createAddKey, createGenesis } from "../devices/statement.js";
 import { createPeerCore } from "../peer/core/core.js";
 import { peerCoreSnapshot } from "../peer/core/ids.js";
@@ -110,9 +110,12 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
             }
             case "addDevice": {
               const held = await ops.list(identity);
-              const { heads } = await deriveDeviceSet(held);
+              const { heads } = await deriveDeviceSet(identity, held);
               const add = await createAddKey(identity, castSigner(name), castSigner(castName(args.peer)), heads, clock.now());
-              await ops.put(identity, [args.forged === true ? { ...add, signature: { ...add.signature, value: "AAAA" } } : add]);
+              if (args.forged === true) {
+                const admission = await ops.add(identity, [{ ...add, signature: { ...add.signature, value: "AAAA" } }]);
+                expect(admission.invalid).toEqual([add.id]);
+              } else await ops.put(identity, [add]);
               break;
             }
             case "addFriend": {
@@ -163,7 +166,7 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
         const held = await core.read();
         const live = held.snapshot.edges.filter(({ deleted_at }) => deleted_at === null);
         const persistedOps = await ops.list(identity);
-        const set = await deriveDeviceSet(persistedOps);
+        const set = await deriveDeviceSet(identity, persistedOps);
         return {
           friends: live.map((edge) => ({
             peer: "fritzi", status: edge.status, name: edge.card?.name, alias: edge.alias,
@@ -217,8 +220,8 @@ it("an own sibling that becomes suspended is refused on its next exchange", asyn
   const cores = await Promise.all((["nancy", "sluggo"] as const).map(async (name) => {
     const ops = createMemoryDeviceOpStore();
     await ops.put(identity, history);
-    const derive: typeof deriveDeviceSet = async (held) => {
-      const set = await deriveDeviceSet(held);
+    const derive: typeof deriveDeviceSet = async (ref, held) => {
+      const set = await deriveDeviceSet(ref, held);
       return name === "nancy" && suspended ? {
         ...set, devices: set.devices.map((device) => device.key === cast.sluggo.key ? { ...device, status: "suspended" } : device),
       } : set;

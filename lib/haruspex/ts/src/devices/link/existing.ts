@@ -3,12 +3,13 @@
 // hands over the operation set and the bundle. its own store changes only after the new device says ok.
 
 import type { PeerKey } from "../../identity/index.js";
-import type { Signer, VerifySignature } from "../../identity/signing.js";
+import type { Signer } from "../../identity/signing.js";
 import { verifySignature } from "../../identity/verify-signature.js";
 import type { Clock } from "../../peer/ports.js";
 import type { Transport } from "../../transport/ports.js";
-import type { DeviceOp, DeviceOpStore, IdentityRef } from "../ops.js";
-import { deriveDeviceSet } from "../replay.js";
+import type { DeviceOp, DeviceOptions, IdentityRef } from "../ops.js";
+import { admitDeviceOps, DeviceOpsOverQuota } from "../store.js";
+import { deriveDeviceSet } from "../replay/index.js";
 import { createAddKey, deviceOpStatementBytes } from "../statement.js";
 import { existingDeviceState, stepExistingDevice, type ExistingDeviceState, type LinkEffect, type LinkEvent } from "./machine.js";
 import { LinkBundleSchema, MAX_LINK_OPS, type LinkAdd, type LinkBundle, type LinkFailure } from "./messages.js";
@@ -29,19 +30,17 @@ export interface LinkApprovalGate {
 
 export const ALLOW_LINK_APPROVAL: LinkApprovalGate = { approve: () => Promise.resolve(true) };
 
-export interface ExistingDeviceOptions {
+export interface ExistingDeviceOptions extends Pick<DeviceOptions, "identity" | "ops" | "verify" | "limits"> {
   readonly transport: Transport;
   readonly clock: Clock;
   /** this device's key; it signs the add statement. */
   readonly signer: Signer;
-  readonly identity: IdentityRef;
-  readonly ops: DeviceOpStore;
   readonly offer: LinkOffer;
   /** the profile, friend edges and settings to hand over, read when the link starts. */
   readonly bundle: () => Promise<LinkBundle>;
   readonly gate?: LinkApprovalGate;
   readonly label?: string;
-  readonly verify?: VerifySignature;
+  readonly overQuota?: (count: number) => void;
 }
 
 export type ExistingDeviceLink = LinkRun<ExistingDeviceState> & {
@@ -62,7 +61,7 @@ export function linkNewDevice(options: ExistingDeviceOptions): ExistingDeviceLin
   async function check(): Promise<LinkEvent> {
     history = await options.ops.list(identity);
     if (history.length === 0) return failed("unauthorized");
-    const set = await deriveDeviceSet(history, verify);
+    const set = await deriveDeviceSet(identity, history, verify);
     const self = set.devices.find((device) => device.key === signer.key);
     if (set.identity !== identity || self?.status !== "active") return failed("unauthorized");
     if (set.devices.some((device) => device.key === offer.key)) return failed("refused");
@@ -92,9 +91,16 @@ export function linkNewDevice(options: ExistingDeviceOptions): ExistingDeviceLin
     if (!await verify(offer.key, deviceOpStatementBytes(statement!), effect.accepted)) return failed("bad_offer");
     const { deps, at, label } = statement!;
     added = await createAddKey(identity, signer, { key: offer.key, accepted: effect.accepted }, deps, at, label);
-    const set = await deriveDeviceSet([...history, added], verify);
+    history = await options.ops.list(identity);
+    const admission = await admitDeviceOps(identity, history, [added], options.limits, verify);
+    if (!admission.accepted.length) {
+      if (admission.refused.length) options.overQuota?.(admission.refused.length);
+      return failed(admission.refused.length ? "too_large" : "bad_offer");
+    }
+    const set = await deriveDeviceSet(identity, [...history, added], verify);
     const linked = set.devices.find((device) => device.key === offer.key);
-    return linked?.status === "active" ? { kind: "checked", ok: true } : failed("bad_offer");
+    return linked?.status === "active" && set.devices.some(({ key, status }) => key === signer.key && status === "active")
+      ? { kind: "checked", ok: true } : failed("bad_offer");
   }
 
   const send = (message: LinkWire) => stream!.send(message);
@@ -112,7 +118,13 @@ export function linkNewDevice(options: ExistingDeviceOptions): ExistingDeviceLin
       case "verify_acceptance": return accept(effect);
       case "send_done":
         return send({ type: "haruspex:link-done", v: 1, nonce: offer.nonce, ops: [...history, added!], bundle: bundle! });
-      case "commit": return options.ops.put(identity, [added!]);
+      case "commit": return options.ops.add(identity, [added!], options.limits, verify).then(({ refused, invalid }) => {
+        if (refused.length) {
+          options.overQuota?.(refused.length);
+          throw new DeviceOpsOverQuota(refused);
+        }
+        if (invalid.length) throw new Error("invalid linked device operation");
+      });
       case "close": return stream?.close();
     }
   });

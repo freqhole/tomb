@@ -17,6 +17,8 @@
     { "name": "oversized authority", "signer": "genesis", "repeatGenesis": 33, "valid": false },
     { "name": "relayed item", "signer": "phone", "by": "phone", "authority": ["genesis", "phone"], "valid": true, "proved": 2 },
     { "name": "stream is a different device", "signer": "phone", "by": "phone", "device": "outsider", "authority": ["genesis", "phone"], "valid": false },
-    { "name": "merge new device into known set", "signer": "phone", "by": "phone", "device": "phone", "stored": ["genesis"], "authority": ["phone"], "valid": true, "proved": 1 }
+    { "name": "merge new device into known set", "signer": "phone", "by": "phone", "device": "phone", "stored": ["genesis"], "authority": ["phone"], "valid": true, "proved": 1 },
+    { "name": "suspended device cannot use carried authority", "signer": "phone", "by": "phone", "device": "phone", "stored": ["genesis", "phone", "remove-genesis"], "authority": ["remove-phone"], "valid": false },
+    { "name": "suspended genesis cannot rely on its implicit authority", "signer": "genesis", "device": "genesis", "stored": ["genesis", "phone", "remove-genesis", "remove-phone"], "valid": false }
   ]
 }

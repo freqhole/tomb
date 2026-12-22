@@ -91,7 +91,7 @@ export function createRemoveKey(
   return sign(signer, { identity, kind: "remove_key", key, by: signer.key, deps, at });
 }
 
-/** resolves a dispute for a suspended key; `deps` must reach every removal in the dispute. */
+/** restores a suspended key; `deps` must reach every cause of its suspension. */
 export function createRestoreKey(
   identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis,
 ): Promise<DeviceOp> {

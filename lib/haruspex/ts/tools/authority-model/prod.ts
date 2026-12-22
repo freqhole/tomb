@@ -1,13 +1,13 @@
-// runs the authority checker against the CURRENT production replay (src/devices/replay.ts). not part of the package.
+// runs the authority checker against production replay. not part of the package.
 // ops are built with real statement bytes and real content-hash ids; signatures are not checked (a stub verifier),
 // since the properties are about authority, not crypto. run through esbuild: see the npm script line in the docs.
 
 import type { Signature } from "../../src/identity/signing.js";
 import { ed25519Signer } from "../../src/identity/ed25519.js";
 import type { UnixMillis } from "../../src/social/core/primitives.js";
-import { DeviceRulesTooNew, deriveDeviceSet } from "../../src/devices/replay.js";
+import { DeviceRulesTooNew, deriveDeviceSet } from "../../src/devices/replay/index.js";
 import type { DeviceOp, DeviceOpStatement } from "../../src/devices/ops.js";
-import { deviceOpId, deviceOpStatementBytes } from "../../src/devices/statement.js";
+import { createAddKey, createGenesis, deviceOpId, deviceOpStatementBytes } from "../../src/devices/statement.js";
 import {
   emptyTally, enumerate, KEYS, PROPERTIES, report, type Deriver, type Property, type Result,
 } from "./check.ts";
@@ -38,7 +38,7 @@ export const productionDeriver: Deriver = async (ops, salt) => {
     return real;
   };
   try {
-    const set = await deriveDeviceSet(ops.map(build), async () => true);
+    const set = await deriveDeviceSet(keys[0], ops.map(build), async () => true);
     const status: Status[] = keys.map((key) => (set.devices.find((d) => d.key === key)?.status ?? "absent"));
     return { status, frozen: false, rules: set.rules } satisfies Result;
   } catch (error) {
@@ -48,6 +48,29 @@ export const productionDeriver: Deriver = async (ops, salt) => {
 };
 
 const arg = (name: string, fallback: string) => process.argv.find((a) => a.startsWith(`--${name}=`))?.split("=")[1] ?? fallback;
+
+if (process.argv.includes("--benchmark")) {
+  const root = ed25519Signer(new Uint8Array(32).fill(255));
+  const history = [await createGenesis(root)];
+  for (let i = 1; i < 1000; i++) {
+    const seed = new Uint8Array(32);
+    new DataView(seed.buffer).setUint32(0, i);
+    const device = ed25519Signer(seed);
+    history.push(await createAddKey(root.key, root, device, [history.at(-1)!.id], i as UnixMillis));
+  }
+  for (const [label, verify] of [["replay after proof verification", () => true], ["including signature verification", undefined]] as const) {
+    const times = [];
+    for (let i = 0; i < 3; i++) {
+      const start = performance.now();
+      const set = await deriveDeviceSet(root.key, history, verify);
+      times.push(Math.round(performance.now() - start));
+      if (set.devices.length !== 1000 || set.rejected.length) throw new Error("benchmark did not derive all 1,000 devices");
+    }
+    console.log(`${label}, 1,000 ops: ${times.join(", ")} ms`);
+  }
+  process.exit(0);
+}
+
 const only = new Set<Property>(arg("only", PROPERTIES.join(",")).split(",") as Property[]);
 const requested = new Set(only);
 const [index, count] = arg("shard", "0/1").split("/").map(Number);

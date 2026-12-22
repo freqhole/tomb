@@ -1,5 +1,6 @@
-import type { DeviceOptions } from "../devices/ops.js";
-import { deriveDeviceSet, hasDeviceOpProof } from "../devices/replay.js";
+import type { DeviceOp, DeviceOptions } from "../devices/ops.js";
+import { deriveDeviceSet, hasDeviceOpProof, MAX_DEVICE_HISTORY } from "../devices/replay/index.js";
+import { admitDeviceOps } from "../devices/store.js";
 import type { PeerKey } from "../identity/index.js";
 import type { Clock } from "../peer/ports.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
@@ -27,10 +28,11 @@ export function createSyncHandler(
     finding(finding: SyncFinding): void;
     refused(peer: PeerKey): void;
     ignored(peer: PeerKey, count: number): void;
+    overQuota(peer: PeerKey, count: number): void;
     applied(records: readonly SyncRecord[]): Promise<void>;
   },
 ) {
-  const { identity, ops, verify, derive = (history) => deriveDeviceSet(history, verify) } = devices;
+  const { identity, ops, verify, derive = (ref, history) => deriveDeviceSet(ref, history, verify) } = devices;
   const self = transport.self;
   const siblings = new Set<PeerKey>();
   const streams = new Set<Stream>();
@@ -42,7 +44,7 @@ export function createSyncHandler(
     if (closed || peer === self) return false;
     const known = await ops.list(identity);
     if (!known.length) return false;
-    const set = await derive(known);
+    const set = await derive(identity, known);
     return activeDevice(set, identity, self) && activeDevice(set, identity, peer);
   }
 
@@ -76,13 +78,20 @@ export function createSyncHandler(
             proved.push(op);
             ids.add(op.id);
           }
-          for (let next = proved; next.length;) {
-            const set = await derive([...known, ...next]);
+          let next: readonly DeviceOp[] = proved;
+          if (ids.size > MAX_DEVICE_HISTORY) {
+            const preview = await admitDeviceOps(identity, known, next, devices.limits, verify);
+            if (preview.refused.length) events.overQuota(peer, preview.refused.length);
+            next = preview.accepted;
+          }
+          while (next.length) {
+            const set = await derive(identity, [...known, ...next]);
             if (set.identity !== identity) throw new Error("device sync operation identity mismatch");
             const rejected = new Set(set.rejected.map(({ id }) => id));
             const accepted = next.filter(({ id }) => !rejected.has(id));
             if (accepted.length === next.length) {
-              await ops.put(identity, accepted);
+              const { refused } = await ops.add(identity, accepted, devices.limits, verify);
+              if (refused.length) events.overQuota(peer, refused.length);
               return;
             }
             next = accepted;

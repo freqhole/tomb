@@ -13,11 +13,7 @@ fn shared_vectors_match_canonical_bytes_ids_and_signatures() {
     for name in fixture.keys.keys() {
         assert_eq!(fixture.signer(name).key(), fixture.peer(name), "{name}");
     }
-    for (name, vector) in fixture
-        .ops
-        .iter()
-        .filter(|(name, _)| !fixture.interim(name))
-    {
+    for (name, vector) in &fixture.ops {
         let op = fixture.op(name);
         let bytes = device_op_statement_bytes(&op.statement).unwrap();
         assert_eq!(hex::encode(&bytes), vector.bytes_hex, "{name}");
@@ -38,17 +34,32 @@ fn shared_vectors_match_canonical_bytes_ids_and_signatures() {
 #[test]
 fn shared_replay_cases_match_full_derived_sets() {
     let fixture = Fixture::load();
-    for case in fixture
-        .cases
-        .iter()
-        .filter(|case| !fixture.interim(&case.name))
-    {
+    for case in &fixture.cases {
         let input: Vec<_> = case.ops.iter().map(|name| fixture.op(name)).collect();
         let expected = &case.expected;
+        if let Some(version) = expected.rules_too_new {
+            assert!(
+                matches!(
+                    derive_device_set(fixture.peer("a"), &input),
+                    Err(DeviceOpError::DeviceRulesTooNew { rules, .. }) if rules == version
+                ),
+                "{}",
+                case.name
+            );
+            continue;
+        }
+        let identity = fixture.peer(&expected.identity);
+        let mut degraded: Vec<_> = expected
+            .degraded
+            .iter()
+            .map(|name| fixture.id(name).to_owned())
+            .collect();
+        degraded.sort();
         assert_eq!(
-            derive_device_set(&input).unwrap(),
+            derive_device_set(identity, &input).unwrap(),
             DeviceSet {
-                identity: fixture.peer(&expected.identity).clone(),
+                identity: identity.clone(),
+                rules: DEVICE_RULES,
                 devices: expected
                     .devices
                     .iter()
@@ -60,32 +71,11 @@ fn shared_replay_cases_match_full_derived_sets() {
                     .map(|name| fixture.id(name).into())
                     .collect(),
                 rejected: fixture.rejected(expected),
+                degraded,
             },
             "{}",
             case.name,
         );
-    }
-}
-
-// when a shape stops reproducing, move it to the cases with its full expected set.
-#[test]
-fn known_rule_b_failures_still_reproduce() {
-    let fixture = Fixture::load();
-    for failure in &fixture.known_failures {
-        let active = |names: &[&String]| {
-            let ops: Vec<_> = names.iter().map(|name| fixture.op(name)).collect();
-            let set = derive_device_set(&ops).unwrap();
-            failure.never_active.iter().any(|name| {
-                set.devices.iter().any(|device| {
-                    &device.key == fixture.peer(name) && device.status == DeviceStatus::Active
-                })
-            })
-        };
-        let seen: Vec<_> = failure.seen.iter().collect();
-        assert!(!active(&seen), "{}", failure.shape);
-        let all = [seen.clone(), failure.unseen.iter().collect()].concat();
-        let reproduces = failure.reproduces_in.iter().any(|runner| runner == "rust");
-        assert_eq!(active(&all), reproduces, "{}", failure.shape);
     }
 }
 
@@ -167,7 +157,7 @@ fn labels_are_bounded_in_unicode_code_points_in_both_builders() {
         Some(label.clone()),
     )
     .unwrap();
-    let set = derive_device_set(&[add, fixture.op("g")]).unwrap();
+    let set = derive_device_set(a.key(), &[add, fixture.op("g")]).unwrap();
     assert_eq!(set.devices[1].label, Some(label));
 }
 
@@ -177,7 +167,7 @@ fn a_claimed_id_must_bind_the_statement() {
     let mut add = fixture.op("b");
     add.id = "0".repeat(64);
     assert_eq!(
-        derive_device_set(&[fixture.op("g"), add.clone()])
+        derive_device_set(fixture.peer("a"), &[fixture.op("g"), add.clone()])
             .unwrap()
             .rejected,
         [RejectedDeviceOp {
@@ -185,10 +175,10 @@ fn a_claimed_id_must_bind_the_statement() {
             reason: OpRejection::Malformed
         }],
     );
-    assert!(matches!(
-        derive_device_set(&[]),
-        Err(DeviceOpError::NoIdentity)
-    ));
+    assert!(derive_device_set(fixture.peer("a"), &[])
+        .unwrap()
+        .devices
+        .is_empty());
 }
 
 #[test]
@@ -225,29 +215,23 @@ fn seeded_replay_is_order_independent_before_and_after_subset_growth() {
             create_remove_key(a.key(), &b, a.key(), vec![child.id.clone()], at(next())).unwrap();
         let remove_b =
             create_remove_key(a.key(), &a, b.key(), vec![child.id.clone()], at(next())).unwrap();
-        let child_id = child.id.clone();
         let mut subset = vec![genesis, add, child, remove_b.clone()];
         let mut full = subset.clone();
         full.push(remove_a.clone());
-        let before = derive_device_set(&subset).unwrap();
-        let after = derive_device_set(&full).unwrap();
+        let before = derive_device_set(a.key(), &subset).unwrap();
+        let after = derive_device_set(a.key(), &full).unwrap();
         assert!(before.rejected.is_empty());
         let mut rejected_ids = [remove_a.id, remove_b.id];
         rejected_ids.sort();
-        assert_eq!(
-            after.rejected,
-            rejected_ids.map(|id| RejectedDeviceOp {
-                id,
-                reason: OpRejection::SignerNotActive,
-            })
-        );
-        assert_eq!(after.heads, [child_id]);
+        assert!(after.rejected.is_empty());
+        assert_eq!(after.degraded, rejected_ids);
+        assert_eq!(after.heads, rejected_ids);
         for _ in 0..8 {
             for (input, expected) in [(&mut subset, &before), (&mut full, &after)] {
                 for i in (1..input.len()).rev() {
                     input.swap(i, next() as usize % (i + 1));
                 }
-                assert_eq!(&derive_device_set(input).unwrap(), expected);
+                assert_eq!(&derive_device_set(a.key(), input).unwrap(), expected);
             }
         }
     }
@@ -264,7 +248,7 @@ fn a_removed_signer_cannot_change_the_active_set_by_racing_its_removal() {
     }
     let fixture = Fixture::load();
     let base = ["g", "b", "remove_b"].map(|name| fixture.op(name));
-    let expected = active(derive_device_set(&base).unwrap());
+    let expected = active(derive_device_set(fixture.peer("a"), &base).unwrap());
     let b = fixture.signer("b");
     let d = fixture.signer("d");
     let mut seed = 0x4ea3_u32;
@@ -283,21 +267,17 @@ fn a_removed_signer_cannot_change_the_active_set_by_racing_its_removal() {
         lower += usize::from(add.id < base[2].id);
         let mut input = base.to_vec();
         input.push(add.clone());
-        let result = derive_device_set(&input).unwrap();
-        assert_eq!(
-            result.rejected,
-            [RejectedDeviceOp {
-                id: add.id,
-                reason: OpRejection::SignerRemoved
-            }]
-        );
+        let result = derive_device_set(fixture.peer("a"), &input).unwrap();
+        assert_eq!(result.degraded, [add.id]);
+        assert!(result
+            .devices
+            .iter()
+            .any(|entry| &entry.key == d.key() && entry.status == DeviceStatus::Suspended));
         assert_eq!(active(result), expected);
     }
     assert!((1..24).contains(&lower));
 }
 
-// a removed key's counter-removal of a removal signer is a standoff by rule (a), so unseen removals
-// here only target keys that sign no removal.
 #[test]
 fn unseen_ops_by_an_effectively_removed_key_never_change_generated_active_sets() {
     fn active(set: &DeviceSet) -> Vec<IdentityRef> {
@@ -352,24 +332,16 @@ fn unseen_ops_by_an_effectively_removed_key_never_change_generated_active_sets()
                 ops.push(create_remove_key(identity, by, target, op_deps, time).unwrap());
             }
         }
-        let base = derive_device_set(&ops).unwrap();
-        let removers: Vec<_> = ops
+        let base = derive_device_set(identity, &ops).unwrap();
+        let effective: Vec<_> = base
+            .devices
             .iter()
-            .filter(|op| op.statement.kind == DeviceOpKind::RemoveKey)
-            .map(|op| op.statement.by.clone())
-            .collect();
-        let effective: Vec<_> = ops
-            .iter()
-            .filter(|op| {
-                op.statement.kind == DeviceOpKind::RemoveKey
-                    && base.rejected.iter().all(|rejected| rejected.id != op.id)
-            })
-            .cloned()
+            .filter(|entry| entry.status == DeviceStatus::Removed)
             .collect();
         for removal in effective {
             let removed = pool
                 .iter()
-                .find(|signer| *signer.key() == removal.statement.key)
+                .find(|signer| *signer.key() == removal.key)
                 .unwrap();
             let op_deps = deps(&ops, false, &mut next);
             let extra = &pool[5];
@@ -393,20 +365,23 @@ fn unseen_ops_by_an_effectively_removed_key_never_change_generated_active_sets()
             .unwrap();
             let mut input = ops.clone();
             input.extend([add, follow]);
-            let targets: Vec<_> = added
-                .iter()
-                .map(|&index| pool[index].key())
-                .filter(|key| !removers.contains(key))
-                .collect();
+            let targets: Vec<_> = added.iter().map(|&index| pool[index].key()).collect();
             if !targets.is_empty() {
                 let target = targets[next() as usize % targets.len()];
                 input.push(
                     create_remove_key(identity, removed, target, op_deps, at(next())).unwrap(),
                 );
             }
-            let result = derive_device_set(&input).unwrap();
-            assert_eq!(active(&result), active(&base));
-            assert!(result.devices.iter().all(|entry| entry.key != *extra.key()));
+            let result = derive_device_set(identity, &input).unwrap();
+            let active = active(&result);
+            let originally_active: Vec<_> = base
+                .devices
+                .iter()
+                .filter(|entry| entry.status == DeviceStatus::Active)
+                .map(|entry| &entry.key)
+                .collect();
+            assert!(active.iter().all(|key| originally_active.contains(&key)));
+            assert!(!active.contains(extra.key()));
             checked += 1;
         }
     }

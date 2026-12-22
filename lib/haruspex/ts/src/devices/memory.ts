@@ -1,17 +1,28 @@
 import type { DeviceOp, DeviceOpStore } from "./ops.js";
-import { checkDeviceOpBatch } from "./store.js";
+import { admitDeviceOps, DeviceOpsOverQuota } from "./store.js";
 
 export function createMemoryDeviceOpStore(): DeviceOpStore {
   const held = new Map<string, DeviceOp>();
   const listeners = new Set<Parameters<NonNullable<DeviceOpStore["subscribe"]>>[0]>();
-  return {
+  let pending = Promise.resolve();
+  const store: DeviceOpStore = {
+    add(identity, ops, limits, verify) {
+      const work = pending.then(async () => {
+        const result = await admitDeviceOps(identity, await store.list(identity), ops, limits, verify);
+        const before = held.size;
+        for (const op of result.accepted) {
+          if (!held.has(op.id)) held.set(op.id, structuredClone(op));
+        }
+        if (before !== held.size) for (const listener of listeners) listener(identity);
+        return result;
+      });
+      pending = work.then(() => undefined, () => undefined);
+      return work;
+    },
     async put(identity, ops) {
-      checkDeviceOpBatch(identity, ops);
-      const before = held.size;
-      for (const op of ops) {
-        if (!held.has(op.id)) held.set(op.id, structuredClone(op));
-      }
-      if (before !== held.size) for (const listener of listeners) listener(identity);
+      const { refused, invalid } = await store.add(identity, ops);
+      if (refused.length) throw new DeviceOpsOverQuota(refused);
+      if (invalid.length) throw new Error(`${invalid.length} invalid device operations`);
     },
     async list(identity) {
       return [...held.values()].filter((op) => op.statement.identity === identity)
@@ -25,4 +36,5 @@ export function createMemoryDeviceOpStore(): DeviceOpStore {
       return () => { listeners.delete(changed); };
     },
   };
+  return store;
 }

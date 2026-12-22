@@ -7,6 +7,7 @@ pub enum SenderResolution<'a> {
     OwnSibling,
     Friend(&'a IdentityRef),
     Removed(&'a IdentityRef),
+    Suspended(&'a IdentityRef),
     Unknown,
 }
 
@@ -25,6 +26,7 @@ pub fn resolve_sender<'a>(
     match own_set.filter(|set| &set.identity == own).and_then(status) {
         Some(DeviceStatus::Active) => return SenderResolution::OwnSibling,
         Some(DeviceStatus::Removed) => return SenderResolution::Removed(own),
+        Some(DeviceStatus::Suspended) => return SenderResolution::Suspended(own),
         _ => {}
     }
     if let Some(set) = friends
@@ -32,6 +34,12 @@ pub fn resolve_sender<'a>(
         .find(|set| status(set) == Some(DeviceStatus::Removed))
     {
         return SenderResolution::Removed(&set.identity);
+    }
+    if let Some(set) = friends
+        .iter()
+        .find(|set| status(set) == Some(DeviceStatus::Suspended))
+    {
+        return SenderResolution::Suspended(&set.identity);
     }
     let mut active = friends
         .iter()

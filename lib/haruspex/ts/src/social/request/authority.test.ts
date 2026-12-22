@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 import type { DeviceOp, DeviceStatus } from "../../devices/ops.js";
-import { DeviceRulesTooNew, deriveDeviceSet } from "../../devices/replay.js";
+import { DeviceHistoryTooLong, DeviceRulesTooNew, deriveDeviceSet, MAX_DEVICE_HISTORY } from "../../devices/replay/index.js";
 import { createAddKey, createGenesis, createRemoveKey } from "../../devices/statement.js";
 import { ed25519Signer } from "../../identity/ed25519.js";
 import { IncomingFriendRequestSchema, incomingFriendRequestToWire } from "../core/decision.js";
@@ -62,8 +62,8 @@ it("a suspended signer fails friend verification", async () => {
   const proof = { ...await phone.sign(statementBytes(binding)), by: phone.key };
   const verify = (status: DeviceStatus) => verifyFriendOrigin(proof, binding, {
     device: phone.key, authority: [first, added],
-    derive: async (history) => {
-      const set = await deriveDeviceSet(history);
+    derive: async (identity, history) => {
+      const set = await deriveDeviceSet(identity, history);
       return { ...set, devices: set.devices.map((entry) => entry.key === phone.key ? { ...entry, status } : entry) };
     },
   });
@@ -72,4 +72,7 @@ it("a suspended signer fails friend verification", async () => {
   await expect(verifyFriendOrigin(proof, binding, {
     device: phone.key, authority: [first, added], derive: () => Promise.reject(new DeviceRulesTooNew(genesis.key, 2)),
   })).rejects.toBeInstanceOf(DeviceRulesTooNew);
+  const stored = Array.from({ length: MAX_DEVICE_HISTORY + 1 }, (_, index) => ({ ...first, id: String(index) }));
+  await expect(verifyFriendOrigin(proof, binding, { device: phone.key, stored }))
+    .rejects.toBeInstanceOf(DeviceHistoryTooLong);
 });

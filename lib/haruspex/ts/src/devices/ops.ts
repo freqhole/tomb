@@ -45,7 +45,7 @@ export interface DeviceOp {
   readonly accepted?: Signature;
 }
 
-/** suspended: frozen by a removal dispute; not active, and only a resolver can make it active or removed. */
+/** suspended devices cannot speak for the identity. */
 export type DeviceStatus = "active" | "suspended" | "removed";
 
 export interface DeviceEntry {
@@ -56,6 +56,7 @@ export interface DeviceEntry {
   readonly addedAt: UnixMillis;
   readonly removedBy: PeerKey | null;
   readonly removedAt: UnixMillis | null;
+  readonly reason?: "dispute" | "unvouched_add";
 }
 
 export type OpRejection =
@@ -63,9 +64,6 @@ export type OpRejection =
   | "bad_acceptance"
   | "unknown_dependency"
   | "signer_not_active"
-  | "signer_removed"
-  | "signer_suspended"
-  | "resolver_incomplete"
   | "wrong_identity"
   | "key_already_known"
   | "would_leave_no_devices"
@@ -80,33 +78,42 @@ export interface DeviceSet {
   readonly devices: readonly DeviceEntry[];
   /** op ids no other valid op depends on: what a new op should list as `deps`. */
   readonly heads: readonly string[];
+  /** valid operations without standing, including degraded heads. */
+  readonly degraded: readonly string[];
   /** ops that did not apply, with why; kept so a replica can show or retry them, never trusted. */
   readonly rejected: readonly { readonly id: string; readonly reason: OpRejection }[];
 }
 
 /**
- * replay rules (implementation must follow exactly):
- * - verify signatures with the injected VerifySignature; an unknown suite or bad signature rejects the op.
- * - apply valid ops in one deterministic order: topological by `deps`, ties broken by op id (text order).
- * - genesis: `by === key === identity`, no deps; exactly one genesis defines the set; others are `wrong_identity`.
- * - add_key: `by` must be active in the state at that point; `accepted` must verify under the new key
- *   over the same statement bytes; the key must be new (`key_already_known` otherwise, so a removed key never returns).
- * - remove_key: `by` must be active; the target may be any active device including `by` itself; removal is final;
- *   a removal that would leave no active device is `would_leave_no_devices`.
- * - removal beats concurrency (a stolen device must not be able to race its own removal, and ids can be ground):
- *   (a) a removal R is void (`signer_not_active`) when some other removal R' targets R's signer and R is not in the
- *   causal past of R' (the two are concurrent): mutual or cyclic concurrent removals all void, a safe standoff with no
- *   winner chosen by id; (b) after (a), an op signed by K that is not an ancestor (through `deps`, transitively) of an
- *   effective removal of K is void (`signer_removed`), and so is every op that depends on a void op and every add_key
- *   whose key was added by a void op (cascade). ops the remover had seen stay valid.
- * - ordering by op id only breaks ties among ops that no rule above makes conflict (for example two adds of different keys).
- * - every dep must be an op id present in the input; a dep outside the input is `unknown_dependency`
- *   until it arrives (the op is retried when the set grows).
+ * past is the transitive closure of deps; concurrent ops are not in each other's past.
+ * a view derives statuses from just the op's past. validity requires proof and an active signer in that view:
+ * add an unknown key, remove a live key while another is active, or restore a suspended key.
+ * genesis names and is signed by the identity key and has no deps.
+ * standing requires the genesis signer or a standing add or restore of the signer in the past,
+ * and no concurrent valid removal of the signer (except for self-removals).
+ * a standing removal removes; other removals and unvouched adds suspend. a standing restore must see all
+ * suspension causes. if every key would be removed, suspend the targets of the last removals instead.
+ * newer rules and their dependents are held back. if a live key signed a newer op, the identity is frozen.
  */
-export type DeriveDeviceSet = (ops: readonly DeviceOp[]) => Promise<DeviceSet> | DeviceSet;
+export type DeriveDeviceSet = (identity: IdentityRef, ops: readonly DeviceOp[]) => Promise<DeviceSet> | DeviceSet;
+
+export interface DeviceLimits {
+  readonly opsPerSigner: number;
+  readonly addsPerSigner: number;
+  readonly opsPerIdentity: number;
+  readonly keysPerIdentity: number;
+}
+
+export type DeviceQuota = keyof DeviceLimits;
+export interface DeviceAdmission {
+  readonly accepted: readonly DeviceOp[];
+  readonly refused: readonly { readonly id: string; readonly reason: "device_ops_over_quota"; readonly limit: DeviceQuota }[];
+  readonly invalid: readonly string[];
+}
 
 /** persistence for operations (idempotent by id); adapters: memory, idb, sqlite. */
 export interface DeviceOpStore {
+  add(identity: IdentityRef, ops: readonly DeviceOp[], limits?: DeviceLimits, verify?: VerifySignature): Promise<DeviceAdmission>;
   put(identity: IdentityRef, ops: readonly DeviceOp[]): Promise<void>;
   list(identity: IdentityRef): Promise<readonly DeviceOp[]>;
   /** identities this store holds operations for (own and friends'). */
@@ -120,4 +127,5 @@ export interface DeviceOptions {
   readonly ops: DeviceOpStore;
   readonly verify?: VerifySignature;
   readonly derive?: DeriveDeviceSet;
+  readonly limits?: DeviceLimits;
 }

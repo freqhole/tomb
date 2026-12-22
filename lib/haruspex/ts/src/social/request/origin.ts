@@ -7,7 +7,8 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { replayAuthority } from "../../devices/authority.js";
 import type { DeviceOp, DeviceOptions } from "../../devices/ops.js";
-import { DeviceRulesTooNew } from "../../devices/replay.js";
+import { DeviceHistoryTooLong, DeviceRulesTooNew } from "../../devices/replay/index.js";
+import { DeviceOpsOverQuota } from "../../devices/store.js";
 import { FriendAuthorityWireSchema, FriendSignatureWireSchema } from "../../devices/wire.js";
 import type { PeerKey } from "../../identity/foundation/index.js";
 import type { Signature } from "../../identity/signing.js";
@@ -85,7 +86,7 @@ export function evidenceId({ suite, value }: Signature): string {
 export async function verifyFriendOrigin(
   proof: unknown,
   binding: SocialOriginBinding,
-  options: Pick<DeviceOptions, "verify" | "derive"> & {
+  options: Pick<DeviceOptions, "verify" | "derive" | "limits"> & {
     readonly device?: PeerKey;
     readonly stored?: readonly DeviceOp[];
     readonly authority?: unknown;
@@ -116,7 +117,7 @@ export async function verifyFriendOrigin(
     }
     return { binding, evidenceId: evidenceId(parsed.data), proved: replayed.proved };
   } catch (error) {
-    if (error instanceof DeviceRulesTooNew) throw error;
+    if (error instanceof DeviceRulesTooNew || error instanceof DeviceHistoryTooLong || error instanceof DeviceOpsOverQuota) throw error;
     return null;
   }
 }

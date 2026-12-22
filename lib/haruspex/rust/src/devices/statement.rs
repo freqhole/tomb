@@ -51,6 +51,7 @@ fn add_statement(
         deps,
         at,
         label,
+        rules: None,
     }
 }
 
@@ -100,6 +101,7 @@ pub fn create_genesis(signer: &Ed25519Signer) -> Result<DeviceOp, DeviceOpError>
             deps: Vec::new(),
             at: UnixMillis::new(0).unwrap(),
             label: None,
+            rules: None,
         },
         signer,
         |_| None,
@@ -134,15 +136,37 @@ pub fn create_remove_key(
     deps: Vec<String>,
     at: UnixMillis,
 ) -> Result<DeviceOp, DeviceOpError> {
+    change_key(identity, signer, key, deps, at, DeviceOpKind::RemoveKey)
+}
+
+pub fn create_restore_key(
+    identity: &IdentityRef,
+    signer: &Ed25519Signer,
+    key: &PeerKey,
+    deps: Vec<String>,
+    at: UnixMillis,
+) -> Result<DeviceOp, DeviceOpError> {
+    change_key(identity, signer, key, deps, at, DeviceOpKind::RestoreKey)
+}
+
+fn change_key(
+    identity: &IdentityRef,
+    signer: &Ed25519Signer,
+    key: &PeerKey,
+    deps: Vec<String>,
+    at: UnixMillis,
+    kind: DeviceOpKind,
+) -> Result<DeviceOp, DeviceOpError> {
     sign(
         DeviceOpStatement {
             identity: identity.clone(),
-            kind: DeviceOpKind::RemoveKey,
+            kind,
             key: key.clone(),
             by: signer.key().clone(),
             deps,
             at,
             label: None,
+            rules: None,
         },
         signer,
         |_| None,

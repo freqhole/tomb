@@ -10,7 +10,7 @@ import { UnixMillisSchema } from "../social/core/primitives.js";
 import { createIndexedDbDeviceOpStore } from "./idb.js";
 import { createMemoryDeviceOpStore } from "./memory.js";
 import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceOpStore, IdentityRef, OpRejection } from "./ops.js";
-import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "./replay.js";
+import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "./replay/index.js";
 import { acceptAddKey, createAddKey, createGenesis, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
 
 const readFixture = (name: string): unknown => JSON.parse(
@@ -22,9 +22,8 @@ const fixture = readFixture("ops") as {
   variants: Record<string, { op: string; signature?: Signature; accepted?: Signature }>;
   entries: Record<string, DeviceEntry>;
   cases: { name: string; ops: string[]; expected: {
-    identity?: string; devices?: string[]; heads?: string[]; rejected?: [string, OpRejection][]; rulesTooNew?: number;
+    identity?: string; devices?: string[]; heads?: string[]; degraded?: string[]; rejected?: [string, OpRejection][]; rulesTooNew?: number;
   } }[];
-  knownFailures: { shape: string; description: string; reproducesIn: string[]; seen: string[]; unseen: string[]; neverActive: string[] }[];
 };
 const peer = (name: string) => fixture.keys[name].key;
 const signer = (name: string) => ed25519Signer(new Uint8Array(32).fill(fixture.keys[name].seedByte));
@@ -69,7 +68,7 @@ describe("device operation vectors", () => {
   });
 
   it.each(fixture.cases)("$name", async ({ ops, expected }) => {
-    const derived = deriveDeviceSet(ops.map(op));
+    const derived = deriveDeviceSet(peer(expected.identity ?? "a"), ops.map(op));
     if (expected.rulesTooNew !== undefined) {
       await expect(derived).rejects.toEqual(new DeviceRulesTooNew(peer("a"), expected.rulesTooNew));
       return;
@@ -79,19 +78,11 @@ describe("device operation vectors", () => {
       rules: DEVICE_RULES,
       devices: expected.devices!.map(entry),
       heads: expected.heads!.map(id),
+      degraded: (expected.degraded ?? []).map(id).sort(),
       rejected: expected.rejected!.map(([name, reason]) => ({ id: id(name), reason })),
     });
   });
 
-  // pre-existing rule (b) settle shapes where unseen ops by a removed key bring a key back. each case pins the
-  // failure so a fix shows up here: when one stops reproducing, move it to the cases with its full expected set.
-  it.each(fixture.knownFailures)("known rule (b) failure still reproduces: $shape", async ({ seen, unseen, neverActive, reproducesIn }) => {
-    const activeOf = async (names: string[]) => (await deriveDeviceSet(names.map(op))).devices
-      .filter(({ status }) => status === "active").map(({ key }) => key);
-    const keys = neverActive.map(peer);
-    expect((await activeOf(seen)).some((key) => keys.includes(key))).toBe(false);
-    expect((await activeOf([...seen, ...unseen])).some((key) => keys.includes(key))).toBe(reproducesIn.includes("ts"));
-  });
 });
 
 it("builds the fixture operations with either a local signer or remote acceptance", async () => {
@@ -121,21 +112,21 @@ it("rejects oversized labels before signing and counts Unicode code points", asy
   await expect(createAddKey(a.key, a, { ...b, sign }, deps, at, symbol.repeat(65))).rejects.toThrow("invalid add_key");
   expect(sign).not.toHaveBeenCalled();
   const add = await createAddKey(a.key, a, b, deps, at, symbol.repeat(64));
-  expect((await deriveDeviceSet([op("g"), add])).devices[1]?.label).toBe(symbol.repeat(64));
+  expect((await deriveDeviceSet(a.key, [op("g"), add])).devices[1]?.label).toBe(symbol.repeat(64));
 });
 
 it("verifies via the supplied async verifier and rejects an id that does not bind the statement", async () => {
   const verify = vi.fn(async () => false);
   const genesis = op("g");
   const forged = { ...op("b"), id: "0".repeat(64) };
-  const result = await deriveDeviceSet([genesis, forged], verify);
+  const result = await deriveDeviceSet(peer("a"), [genesis, forged], verify);
   expect(verify).toHaveBeenCalledExactlyOnceWith(genesis.statement.by, deviceOpStatementBytes(genesis.statement), genesis.signature);
   expect(result.devices).toEqual([]);
   expect(result.rejected).toEqual([
     { id: forged.id, reason: "malformed" },
     { id: genesis.id, reason: "bad_signature" },
   ]);
-  await expect(deriveDeviceSet([])).rejects.toThrow("do not name an identity");
+  expect((await deriveDeviceSet(peer("a"), [])).devices).toEqual([]);
 });
 
 it.each([0, 1, 2, 3, 4, 5])("replays seeded history %i independently of delivery order", async (trial) => {
@@ -157,15 +148,16 @@ it.each([0, 1, 2, 3, 4, 5])("replays seeded history %i independently of delivery
   const removeB = await createRemoveKey(a.key, a, b.key, [child.id], UnixMillisSchema.parse(next()));
   const subset = [genesis, add, child, removeB];
   const full = [...subset, removeA];
-  const before = await deriveDeviceSet(subset);
-  const after = await deriveDeviceSet(full);
+  const before = await deriveDeviceSet(a.key, subset);
+  const after = await deriveDeviceSet(a.key, full);
   expect(before.rejected).toEqual([]);
-  expect(after.rejected).toEqual([removeA.id, removeB.id].sort().map((id) => ({ id, reason: "signer_not_active" })));
+  expect(after.rejected).toEqual([]);
+  expect(after.degraded).toEqual([removeA.id, removeB.id].sort());
   expect(after.heads).toEqual([removeA.id, removeB.id].sort());
   expect(after.devices.map(({ status }) => status)).toEqual(["suspended", "suspended", "active"]);
   for (let round = 0; round < 8; round++) {
-    expect(await deriveDeviceSet(shuffle(subset))).toEqual(before);
-    expect(await deriveDeviceSet(shuffle(full))).toEqual(after);
+    expect(await deriveDeviceSet(a.key, shuffle(subset))).toEqual(before);
+    expect(await deriveDeviceSet(a.key, shuffle(full))).toEqual(after);
   }
 });
 
@@ -174,7 +166,7 @@ it("keeps the active set when a removed signer races its removal across seeded i
   const removal = id("remove_b");
   const active = (set: Awaited<ReturnType<typeof deriveDeviceSet>>) =>
     set.devices.filter(({ status }) => status === "active").map(({ key }) => key);
-  const expected = active(await deriveDeviceSet(base));
+  const expected = active(await deriveDeviceSet(peer("a"), base));
   const b = signer("b");
   const d = signer("d");
   let seed = 0x4ea3;
@@ -183,9 +175,10 @@ it("keeps the active set when a removed signer races its removal across seeded i
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     const add = await createAddKey(peer("a"), b, d, [id("b")], UnixMillisSchema.parse(seed));
     if (add.id < removal) lower++;
-    const result = await deriveDeviceSet([add, ...base]);
+    const result = await deriveDeviceSet(peer("a"), [add, ...base]);
     expect(active(result)).toEqual(expected);
-    expect(result.rejected).toEqual([{ id: add.id, reason: "signer_removed" }]);
+    expect(result.degraded).toEqual([add.id]);
+    expect(result.devices.find(({ key }) => key === d.key)?.status).toBe("suspended");
   }
   expect(lower).toBeGreaterThan(0);
   expect(lower).toBeLessThan(24);
@@ -217,19 +210,18 @@ it.each([0, 1, 2, 3, 4, 5])("ignores unseen ops by an effectively removed key in
         ops.push(await createRemoveKey(a.key, by, pick(added).key, deps, at));
       }
     }
-    const base = await deriveDeviceSet(ops);
-    const rejected = new Set(base.rejected.map(({ id }) => id));
-    const effective = ops.filter(({ id, statement }) => statement.kind === "remove_key" && !rejected.has(id));
+    const base = await deriveDeviceSet(a.key, ops);
+    const effective = base.devices.filter(({ status }) => status === "removed");
     for (const removal of effective) {
-      const removed = added.find(({ key }) => key === removal.statement.key)!;
+      const removed = added.find(({ key }) => key === removal.key)!;
       const deps = [...new Set([pick(ops).id, pick(ops).id])];
       const extra = pool[5];
       const unseen = [await createAddKey(a.key, removed, extra, deps, UnixMillisSchema.parse(next()))];
       unseen.push(await createAddKey(a.key, extra, pool[6], [unseen[0].id], UnixMillisSchema.parse(next())));
       unseen.push(await createRemoveKey(a.key, removed, pick(added).key, deps, UnixMillisSchema.parse(next())));
-      const result = await deriveDeviceSet([...ops, ...unseen]);
+      const result = await deriveDeviceSet(a.key, [...ops, ...unseen]);
       expect(active(base)).toEqual(expect.arrayContaining(active(result)));
-      expect(result.devices.some(({ key }) => key === extra.key)).toBe(false);
+      expect(active(result)).not.toContain(extra.key);
       checked++;
     }
   }

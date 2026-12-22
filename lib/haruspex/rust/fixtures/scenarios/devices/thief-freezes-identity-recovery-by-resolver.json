@@ -1,0 +1,16 @@
+{
+  "name": "thief-freezes-identity-recovery-by-resolver",
+  "cast": ["nancy", "nancy.phone", "nancy.tablet"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" }, "nancy.tablet": { "identity": "nancy", "device": "tablet" } },
+  "steps": [
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "peer": "nancy.phone", "do": "removeDevice", "args": { "device": "nancy", "stale": true } },
+    { "peer": "nancy.tablet", "do": "learnDeviceHistory", "args": { "from": "nancy" } },
+    { "peer": "nancy.tablet", "do": "learnDeviceHistory", "args": { "from": "nancy.phone" } },
+    { "peer": "nancy.tablet", "expect": { "deviceSets": { "nancy": { "active": ["nancy.tablet"], "suspended": ["nancy", "nancy.phone"] } } } },
+    { "peer": "nancy.tablet", "do": "restoreDevice", "args": { "device": "nancy" } },
+    { "peer": "nancy.tablet", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "peer": "nancy", "do": "learnDeviceHistory", "args": { "from": "nancy.tablet" } },
+    { "peer": "nancy", "expect": { "deviceSets": { "nancy": { "active": ["nancy", "nancy.tablet"], "suspended": { "$length": 0 }, "removed": ["nancy.phone"] } } } }
+  ]
+}
