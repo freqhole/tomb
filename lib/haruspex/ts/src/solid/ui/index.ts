@@ -10,6 +10,8 @@ export { DeviceSyncNotice, DeviceSyncStatus } from "./devices/device-sync.jsx";
 export { IdentityMove } from "./devices/identity-move.jsx";
 export { GroupDirectory } from "./directory/group-directory.jsx";
 export { AccessApproval } from "./groups/access-approval.jsx";
+export { GrantedAccess } from "./access/granted-access.jsx";
+export { LifetimeChoice } from "./policy/lifetime-choice.jsx";
 export { CreateGroup } from "./groups/create-group.jsx";
 export { GroupDetail, GroupList } from "./groups/group-access.jsx";
 export { MembershipCredential } from "./groups/membership-credential.jsx";
@@ -185,6 +187,7 @@ export type {
 } from "../../panel/view-models/devices.js";
 export type { GroupDirectoryView } from "../../panel/view-models/group-directory.js";
 export type { AccessApprovalView, GroupDetailView, GroupView, MembershipCredentialView } from "../../panel/view-models/groups.js";
+export type { GrantLifetime } from "../../panel/view-models/grant-lifetime.js";
 export type { ConnectedInstancesView, InstanceTrustReference, InstanceTrustView, TrustedGroupGrant } from "../../panel/view-models/instances.js";
 export type { VersionNoticeViewModel } from "../../panel/view-models/version-notice.js";
 export type {

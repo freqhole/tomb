@@ -1,4 +1,4 @@
-import { AccessApproval, GroupDetail, GroupList, type AccessApprovalView, type GroupDetailView } from "@freqhole/haruspex/solid/ui";
+import { AccessApproval, GroupDetail, GroupList, type AccessApprovalView, type GrantLifetime, type GroupDetailView } from "@freqhole/haruspex/solid/ui";
 import { createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
@@ -6,20 +6,25 @@ import { people } from "../../_data/cast";
 
 const club: GroupDetailView = {
   id: "record-club", name: "record club", role: "admin", description: "share listening notes and club playlists.",
-  members: [{ person: people.irma, role: "admin" }, { person: people.sluggo, role: "member" }, { person: people.rollo, role: "member" }],
+  members: [
+    { person: people.irma, role: "admin", lifetime: { kind: "never" } },
+    { person: people.sluggo, role: "member", lifetime: { kind: "until", at: "2030-06-15" } },
+    { person: people.rollo, role: "member", lifetime: { kind: "inactive", days: 90 } },
+  ],
   invite: { person: people.fritzi, role: "member", grants: ["read club notes", "contribute to club playlists"] },
 };
 
 const meta = {
   title: "Components/Access/Groups",
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F10", previewOnly: true, needs: ["peer.groupAccess"], milestone: "FED1" } },
-  args: { screen: "list", onOpen: fn(), onAction: fn(), onRoleChange: fn(), onDecision: fn() },
+  parameters: { haruspex: { flow: "F10", previewOnly: true, needs: ["peer.groupAccess", "peer.grantLifetime"], milestone: "FED1" } },
+  args: { screen: "list", onOpen: fn(), onAction: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn() },
   render: args => {
     const [screen, setScreen] = createSignal<typeof args.screen>();
     const [inviteVisible, setInviteVisible] = createSignal(args.screen === "detail");
     const [leaving, setLeaving] = createSignal(args.screen === "leave");
     const [role, setRole] = createSignal<AccessApprovalView["role"]>("member");
+    const [lifetime, setLifetime] = createSignal<GrantLifetime>({ kind: "never" });
     const [decision, setDecision] = createSignal<AccessApprovalView["decision"]>("pending");
     const [left, setLeft] = createSignal(false);
     return (
@@ -38,9 +43,10 @@ const meta = {
           if (action === "confirm-leave") { setLeft(true); setScreen("list"); }
         }} joinRequests={
           <AccessApproval
-            request={{ person: people.nancy, resource: club.name, message: "sluggo told me about the record club.", role: role(), roles: ["member", "admin"], decision: decision() }}
+            request={{ scope: "group", person: people.nancy, resource: club.name, message: "sluggo told me about the record club.", role: role(), roles: ["member", "admin"], decision: decision(), lifetime: lifetime() }}
             onRoleChange={value => { args.onRoleChange(value); setRole(value); }}
-            onDecision={(value, selected) => { args.onDecision(value, selected); setDecision(value); }}
+            onLifetimeChange={value => { args.onLifetimeChange(value); setLifetime(value); }}
+            onDecision={(...result) => { args.onDecision(...result); setDecision(result[0]); }}
           />
         } />
       </Show>

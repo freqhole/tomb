@@ -7,14 +7,14 @@ import { club } from "./fixtures";
 
 const meta = {
   title: "Components/Federation/Group admin",
-  parameters: { haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupAccess", "peer.accessRequests"], milestone: "FED1" } },
-  args: { screen: "manage", onCreate: fn(), onOpen: fn(), onAction: fn(), onMemberAction: fn(), onRoleChange: fn(), onDecision: fn() },
+  parameters: { haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupAccess", "peer.accessRequests", "peer.grantLifetime"], milestone: "FED1" } },
+  args: { screen: "manage", onCreate: fn(), onOpen: fn(), onAction: fn(), onMemberAction: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn() },
   render: args => {
     const [group, setGroup] = createSignal<GroupDetailView | undefined>(args.screen === "create" || args.screen === "failed" ? undefined : club);
     const [open, setOpen] = createSignal(Boolean(group()));
     const [request, setRequest] = createSignal<AccessApprovalView>({
       person: people.nancy, scope: "group", resource: club.name, message: "sluggo told me about the record club.",
-      roles: ["member", "admin"], role: "member", decision: args.screen === "expired" ? "expired" : "pending",
+      roles: ["member", "admin"], role: "member", decision: args.screen === "expired" ? "expired" : "pending", lifetime: { kind: "never" },
     });
     return (
       <Show when={open() && group()} fallback={
@@ -22,7 +22,7 @@ const meta = {
           <Show when={!group()}>
             <CreateGroup status={args.screen === "failed" ? "failed" : undefined} onCreate={draft => {
               args.onCreate(draft);
-              setGroup({ ...draft, id: "new-group", role: "admin", members: [{ person: people.rollo, role: "admin" }] });
+              setGroup({ ...draft, id: "new-group", role: "admin", members: [{ person: people.rollo, role: "admin", lifetime: { kind: "never" } }] });
             }} />
           </Show>
           <GroupList groups={group() ? [group()!] : []} onOpen={id => { args.onOpen(id); setOpen(true); }} />
@@ -43,11 +43,14 @@ const meta = {
           <Show when={current().id === club.id}>
             <AccessApproval request={request()} onRoleChange={role => {
               args.onRoleChange(role); setRequest(value => ({ ...value, role }));
-            }} onDecision={(decision, role) => {
-              args.onDecision(decision, role);
+            }} onLifetimeChange={lifetime => {
+              args.onLifetimeChange(lifetime); setRequest(value => ({ ...value, lifetime }));
+            }} onDecision={(...result) => {
+              args.onDecision(...result);
+              const [decision, role, lifetime] = result;
               setRequest(value => ({ ...value, decision }));
               if (decision === "approved" && role !== "viewer") {
-                setGroup({ ...current(), members: [...current().members, { person: people.nancy, role, canManage: true }] });
+                setGroup({ ...current(), members: [...current().members, { person: people.nancy, role, lifetime, canManage: true }] });
               }
             }} />
           </Show>

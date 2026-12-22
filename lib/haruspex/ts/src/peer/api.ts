@@ -51,6 +51,7 @@ export type PeerCapability =
   | "appConsent"
   | "accessRequests"
   | "groupAccess"
+  | "grantLifetime"
   | "extensionSupport"
   | "devices"
   | "deviceLink"

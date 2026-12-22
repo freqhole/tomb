@@ -122,6 +122,8 @@ FriendTagSection
 FriendTagSectionClasses
 FriendTagSectionProps
 FriendView
+GrantLifetime
+GrantedAccess
 GroupDetail
 GroupDetailView
 GroupDirectory
@@ -149,6 +151,7 @@ IncomingRequestsPolicy
 InstanceTrust
 InstanceTrustReference
 InstanceTrustView
+LifetimeChoice
 MemberAvatarItem
 MemberAvatarStack
 MemberAvatarStackProps

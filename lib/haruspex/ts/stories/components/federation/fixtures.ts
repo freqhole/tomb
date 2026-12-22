@@ -3,7 +3,10 @@ import { people } from "../../_data/cast";
 
 export const club: GroupDetailView = {
   id: "record-club", name: "record club", role: "admin", description: "share listening notes and club playlists.",
-  members: [{ person: people.rollo, role: "admin" }, { person: people.irma, role: "member", canManage: true }],
+  members: [
+    { person: people.rollo, role: "admin", lifetime: { kind: "never" } },
+    { person: people.irma, role: "member", lifetime: { kind: "inactive", days: 90 }, canManage: true },
+  ],
 };
 
 export const credential: MembershipCredentialView = {

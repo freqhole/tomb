@@ -2,6 +2,7 @@ import { createSignal, For, Show, type JSX } from "solid-js";
 import type { GroupDetailView, GroupView } from "../../../panel/view-models/groups.js";
 import { useT } from "../i18n/context.jsx";
 import { PersonRow } from "../people/person-row.jsx";
+import { lifetimeLabel } from "../policy/lifetime-choice.jsx";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 
@@ -44,7 +45,10 @@ export function GroupDetail(props: {
         <For each={props.group.members}>{member => (
           <li class="hx-group-panel__row">
             <PersonRow person={member.person} />
-            <span class="hx-group-panel__status">{t(`groups-role-${member.role}`)}</span>
+            <div class="hx-group-panel__status">
+              <div>{t(`groups-role-${member.role}`)}</div>
+              <div>{lifetimeLabel(t, member.lifetime)}</div>
+            </div>
             <Show when={props.group.role === "admin" && member.canManage && props.onMemberAction}>{act => (
               <Show when={removing()?.groupId === props.group.id && removing()?.memberId === member.person.id} fallback={
                 <div class="hx-flow__actions">

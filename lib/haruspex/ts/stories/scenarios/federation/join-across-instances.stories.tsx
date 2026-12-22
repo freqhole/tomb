@@ -1,4 +1,4 @@
-import { AccessApproval, AccessRequest, GroupDirectory, MembershipCredential, useT, type AccessApprovalView, type MembershipCredentialView } from "@freqhole/haruspex/solid/ui";
+import { AccessApproval, AccessRequest, GroupDirectory, MembershipCredential, useT, type AccessApprovalView, type GrantLifetime, type MembershipCredentialView } from "@freqhole/haruspex/solid/ui";
 import { createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
@@ -9,16 +9,17 @@ import { club, credential, directory, rule } from "../../components/federation/f
 const meta = {
   title: "Scenarios/Federation/Join across instances",
   parameters: {
-    docs: { description: { story: "nancy knocks on rollo's instance, rollo approves, and butch accepts the credential using an existing trust rule. explore what changes on expiry and revocation." } },
-    haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupDirectory", "peer.accessRequests", "peer.groupMembershipCredentials", "peer.instanceTrust"], milestone: "FED1" },
+    docs: { description: { story: "nancy knocks on rollo's instance, rollo chooses a grant lifetime and approves, and butch accepts the credential using an existing trust rule. explore what changes on expiry and revocation." } },
+    haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupDirectory", "peer.accessRequests", "peer.grantLifetime", "peer.groupMembershipCredentials", "peer.instanceTrust"], milestone: "FED1" },
   },
-  args: { start: "join", onSubmit: fn(), onRoleChange: fn(), onDecision: fn(), onRenew: fn(), onRevoke: fn(), onExpire: fn(), onLeave: fn() },
+  args: { start: "join", onSubmit: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn(), onRenew: fn(), onRevoke: fn(), onExpire: fn(), onLeave: fn() },
   render: args => {
     const t = useT();
     const [knock, setKnock] = createSignal<Parameters<typeof AccessRequest>[0]["status"]>(args.start === "join" ? "draft" : "approved");
     const [requester, setRequester] = createSignal(people.nancy);
     const [message, setMessage] = createSignal("");
     const [role, setRole] = createSignal<AccessApprovalView["role"]>("member");
+    const [lifetime, setLifetime] = createSignal<GrantLifetime>({ kind: "inactive", days: 90 });
     const [status, setStatus] = createSignal<MembershipCredentialView["status"]>(args.start === "join" ? "valid" : args.start);
     const [confirming, setConfirming] = createSignal(false);
     const [renewal, setRenewal] = createSignal(false);
@@ -45,9 +46,10 @@ const meta = {
         <Pane name={t("instances-scenario-pane", people.rollo)}>
           <Show when={knock() === "draft"} fallback={
             <AccessApproval request={{ scope: "group", person: requester(), resource: club.name, message: message(), roles: ["member", "admin"], role: role(),
-              decision: knock() === "approved" ? "approved" : knock() === "denied" ? "denied" : "pending" }}
+              decision: knock() === "approved" ? "approved" : knock() === "denied" ? "denied" : "pending", lifetime: lifetime() }}
               onRoleChange={value => { args.onRoleChange(value); setRole(value); }}
-              onDecision={(decision, selectedRole) => { args.onDecision(decision, selectedRole); setKnock(decision); }} />
+              onLifetimeChange={value => { args.onLifetimeChange(value); setLifetime(value); }}
+              onDecision={(...result) => { args.onDecision(...result); setKnock(result[0]); }} />
           }>
             <p>{t("instances-scenario-inbox-empty")}</p>
           </Show>

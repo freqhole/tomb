@@ -26,3 +26,5 @@ export const Valid: Story = {};
 export const ExpiringSoon: Story = { args: { model: { ...credential, status: "expiring" } } };
 export const Expired: Story = { args: { model: { ...credential, status: "expired" } } };
 export const Revoked: Story = { args: { model: { ...credential, status: "revoked" } } };
+export const DoesNotLapse: Story = { args: { model: { ...credential, expires: undefined, lifetime: { kind: "never" } } } };
+export const ExpiresAfterDaysAway: Story = { args: { model: { ...credential, lifetime: { kind: "inactive", days: 90 } } } };

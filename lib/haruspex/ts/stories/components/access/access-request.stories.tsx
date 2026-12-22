@@ -1,4 +1,4 @@
-import { AccessApproval, AccessRequest, PanelPopover, useT, type AccessApprovalView } from "@freqhole/haruspex/solid/ui";
+import { AccessApproval, AccessRequest, GrantedAccess, PanelPopover, useT, type AccessApprovalView, type GrantLifetime } from "@freqhole/haruspex/solid/ui";
 import { createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
@@ -11,7 +11,7 @@ const meta = {
   parameters: { haruspex: { flow: "F9", previewOnly: true, needs: ["peer.accessRequests"], milestone: "M5" } },
   args: {
     resource: "record club player", name: people.oona.name, status: "draft",
-    onSubmit: fn(), onRoleChange: fn(), onDecision: fn(), onSelect: fn(),
+    onSubmit: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn(), onSelect: fn(),
   },
   render: args => {
     const t = useT();
@@ -19,6 +19,7 @@ const meta = {
     const [message, setMessage] = createSignal("i'd like to listen to the club's records.");
     const [name, setName] = createSignal(args.name);
     const [role, setRole] = createSignal<AccessApprovalView["role"]>("viewer");
+    const [lifetime, setLifetime] = createSignal<GrantLifetime>({ kind: "never" });
     const current = () => status() ?? args.status;
     const decision = () => {
       const value = current();
@@ -38,10 +39,14 @@ const meta = {
           <PanelPopover ariaLabel={t("access-admin-inbox")} tabs={[{ id: "requests", label: t("inbox-tab-requests") }]} selected="requests" onSelect={args.onSelect}>
             <Show when={current() !== "draft" && current() !== "failed"} fallback={<p>{t("access-no-request")}</p>}>
               <AccessApproval
-                request={{ person: { ...people.oona, name: name() }, resource: args.resource, message: message(), role: role(), roles: ["viewer", "member", "admin"], decision: decision() }}
+                request={{ person: { ...people.oona, name: name() }, resource: args.resource, message: message(), role: role(), roles: ["viewer", "member", "admin"], decision: decision(), lifetime: lifetime() }}
                 onRoleChange={value => { args.onRoleChange(value); setRole(value); }}
-                onDecision={(value, selected) => { args.onDecision(value, selected); setStatus(value); }}
+                onLifetimeChange={value => { args.onLifetimeChange(value); setLifetime(value); }}
+                onDecision={(...result) => { args.onDecision(...result); setStatus(result[0]); }}
               />
+              <Show when={decision() === "approved"}>
+                <GrantedAccess grants={[{ resource: args.resource, role: role(), lifetime: lifetime() }]} />
+              </Show>
             </Show>
           </PanelPopover>
         </Pane>
@@ -53,9 +58,10 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
-export const Ask: Story = {};
-export const AwaitingApproval: Story = { args: { status: "pending" } };
-export const Approved: Story = { args: { status: "approved" } };
+const approvalPreview = { haruspex: { previewOnly: true, needs: ["peer.accessRequests", "peer.grantLifetime"], milestone: "FED1" } };
+export const Ask: Story = { parameters: approvalPreview };
+export const AwaitingApproval: Story = { args: { status: "pending" }, parameters: approvalPreview };
+export const Approved: Story = { args: { status: "approved" }, parameters: approvalPreview };
 export const Denied: Story = { args: { status: "denied" } };
 export const Expired: Story = { args: { status: "expired" } };
 export const Failed: Story = { args: { status: "failed" } };

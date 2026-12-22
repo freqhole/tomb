@@ -495,6 +495,26 @@ groups-credential = membership credential
 groups-role = role
 groups-issued-by = issued by
 groups-expires = expires
+groups-credential-lifetime = credential lifetime
+groups-credential-no-lapse = does not lapse
+groups-credential-away-default = expires after one year away (group default)
+groups-credential-away-days = expires after { $days } days away
+access-granted-list = granted access
+access-lifetime = access lifetime
+access-lifetime-never = no expiry
+access-lifetime-until = until a date
+access-lifetime-inactive = after inactivity
+access-lifetime-date = expiry date
+access-lifetime-days = days of inactivity
+access-lifetime-date-error = enter today or a future date
+access-lifetime-days-error = enter a whole number from 1 to 3650
+access-lifetime-label-never = never expires
+access-lifetime-label-until = until { $date }
+access-lifetime-label-inactive =
+    { $days ->
+        [one] after 1 day without use
+       *[other] after { $days } days without use
+    }
 groups-credential-valid = valid
 groups-credential-expiring = expiring soon
 groups-credential-expired = expired; this credential no longer grants access.
