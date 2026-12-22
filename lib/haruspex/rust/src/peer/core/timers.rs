@@ -47,13 +47,15 @@ impl Drop for Timers {
     }
 }
 
-enum Timer {
+pub(super) enum Timer {
     Expiry(UnixMillis),
     Retry(String),
+    PresenceTick,
+    PresenceStale(PeerKey, PeerKey, u64),
 }
 
 impl Context {
-    fn schedule(self: &Arc<Self>, at: UnixMillis, timer: Timer) -> Cancel {
+    pub(super) fn schedule(self: &Arc<Self>, at: UnixMillis, timer: Timer) -> Cancel {
         let weak = Arc::downgrade(self);
         self.options.clock.schedule(
             at,
@@ -92,6 +94,11 @@ impl Context {
         self.ensure_hydrated().await?;
         let mut state = self.state.lock().await;
         match timer {
+            Timer::PresenceTick => self.presence_tick(&mut state).await,
+            Timer::PresenceStale(peer, device, generation) => {
+                state.presence.forget(&peer, &device, generation);
+                Ok(())
+            }
             Timer::Expiry(at)
                 if state
                     .timers
@@ -104,6 +111,10 @@ impl Context {
             }
             Timer::Expiry(_) => Ok(()),
             Timer::Retry(id) => {
+                if matches!(state.reachability, crate::social::Reachability::Nobody) {
+                    state.timers.retries.remove(&id);
+                    return Ok(());
+                }
                 let Some(retry) = state.timers.retries.get_mut(&id) else {
                     return Ok(());
                 };
@@ -158,7 +169,8 @@ impl Context {
                         && edge.status == FriendStatus::Blocked
                 });
                 let deadline = record.body.expires_at?;
-                (!blocked
+                (!matches!(state.reachability, crate::social::Reachability::Nobody)
+                    && !blocked
                     && record.envelope.deleted_at.is_none()
                     && record.body.status == FriendRequestStatus::Pending
                     && deadline > now)

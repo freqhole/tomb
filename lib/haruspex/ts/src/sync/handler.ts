@@ -2,6 +2,8 @@ import type { DeviceOp, DeviceOptions } from "../devices/ops.js";
 import { deriveDeviceSet, hasDeviceOpProof, MAX_DEVICE_HISTORY } from "../devices/replay/index.js";
 import { admitDeviceOps } from "../devices/store.js";
 import type { PeerKey } from "../identity/index.js";
+import { memoizeVerify } from "../identity/memoize-verify.js";
+import { verifySignature } from "../identity/verify-signature.js";
 import type { Clock } from "../peer/ports.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
 import type { Stream, Transport } from "../transport/ports.js";
@@ -28,11 +30,13 @@ export function createSyncHandler(
     finding(finding: SyncFinding): void;
     refused(peer: PeerKey): void;
     ignored(peer: PeerKey, count: number): void;
+    rejected(peer: PeerKey, count: number): void;
     overQuota(peer: PeerKey, count: number): void;
     applied(records: readonly SyncRecord[]): Promise<void>;
   },
 ) {
-  const { identity, ops, verify, derive = (ref, history) => deriveDeviceSet(ref, history, verify) } = devices;
+  const { identity, ops, verify = memoizeVerify(verifySignature),
+    derive = (ref, history) => deriveDeviceSet(ref, history, verify) } = devices;
   const self = transport.self;
   const siblings = new Set<PeerKey>();
   const streams = new Set<Stream>();
@@ -84,17 +88,21 @@ export function createSyncHandler(
             if (preview.refused.length) events.overQuota(peer, preview.refused.length);
             next = preview.accepted;
           }
-          while (next.length) {
+          let rejectedCount = 0;
+          for (let pass = 0; pass < 2 && next.length; pass++) {
             const set = await derive(identity, [...known, ...next]);
             if (set.identity !== identity) throw new Error("device sync operation identity mismatch");
             const rejected = new Set(set.rejected.map(({ id }) => id));
             const accepted = next.filter(({ id }) => !rejected.has(id));
-            if (accepted.length === next.length) {
-              const { refused } = await ops.add(identity, accepted, devices.limits, verify);
-              if (refused.length) events.overQuota(peer, refused.length);
-              return;
-            }
+            rejectedCount += next.length - accepted.length;
+            if (accepted.length === next.length) break;
             next = accepted;
+          }
+          if (rejectedCount) events.rejected(peer, rejectedCount);
+          if (next.length) {
+            const { refused, invalid } = await ops.add(identity, next, devices.limits, verify);
+            if (refused.length) events.overQuota(peer, refused.length);
+            if (invalid.length) events.rejected(peer, invalid.length);
           }
         });
         operationTail = work.then(() => undefined, () => undefined);

@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
 import { ed25519Signer } from "../../identity/ed25519.js";
+import { memoizeVerify } from "../../identity/memoize-verify.js";
+import { verifySignature } from "../../identity/verify-signature.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { DeviceOp, DeviceOpStatement, DeviceSet, OpRejection } from "../ops.js";
 import { deviceOpId, deviceOpStatementBytes } from "../statement.js";
@@ -93,4 +95,16 @@ it("fails closed above the distinct history ceiling before verifying proofs", as
   await expect(deriveDeviceSet(root, oversized, () => { throw new Error("unexpected verification"); }))
     .rejects.toMatchObject(new DeviceHistoryTooLong(root));
   expect((await deriveDeviceSet(root, Array(MAX_DEVICE_HISTORY + 1).fill(genesis))).devices[0]?.status).toBe("active");
+});
+
+it("replays 1,000 previously verified operations in under 500 ms", { timeout: 30_000 }, async () => {
+  const ops = await signedHistory(Array.from({ length: 1000 }, (_, index) =>
+    ({ index, kind: "genesis" as const, by: 0, key: 0, deps: [] })), 0);
+  const verify = memoizeVerify(verifySignature);
+  const first = await deriveDeviceSet(root, ops, verify);
+  const start = performance.now();
+  const second = await deriveDeviceSet(root, ops, verify);
+  const elapsed = performance.now() - start;
+  expect(second).toEqual(first);
+  expect(elapsed).toBeLessThan(500);
 });

@@ -124,7 +124,7 @@ pub struct OutgoingRequest {
     pub expires_at: Option<UnixMillis>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProbeView {
     pub replies: usize,

@@ -37,6 +37,15 @@ impl LoopbackNetwork {
         LoopbackTransport {
             network: self.clone(),
             key,
+            count_dials: true,
+        }
+    }
+
+    pub(crate) fn probe_transport_for(&self, key: PeerKey) -> impl Transport + use<> {
+        LoopbackTransport {
+            network: self.clone(),
+            key,
+            count_dials: false,
         }
     }
 
@@ -116,6 +125,7 @@ impl LoopbackNetwork {
 struct LoopbackTransport {
     network: LoopbackNetwork,
     key: PeerKey,
+    count_dials: bool,
 }
 
 #[async_trait]
@@ -126,12 +136,14 @@ impl Transport for LoopbackTransport {
 
     async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, DialError> {
         let mut state = self.network.0.lock().unwrap();
-        *state
-            .dials
-            .entry(self.key.clone())
-            .or_default()
-            .entry(to.clone())
-            .or_default() += 1;
+        if self.count_dials {
+            *state
+                .dials
+                .entry(self.key.clone())
+                .or_default()
+                .entry(to.clone())
+                .or_default() += 1;
+        }
         if state.offline.contains(&self.key) || state.offline.contains(to) {
             return Err(DialError::new(DialErrorKind::Unreachable, None));
         }

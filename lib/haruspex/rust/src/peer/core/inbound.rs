@@ -4,8 +4,8 @@ use crate::{
     identity::PeerKey,
     protocol::{BrowseCapability, Capabilities, CoreMessage, FriendzMessage},
     social::{
-        decision_ids_for, friend_outcome_body, FriendRequestStatus, RelayDelivery, RelayEvent,
-        SocialError,
+        decision_ids_for, friend_outcome_body, Admission, FriendOutcome, FriendRequestStatus,
+        RelayDelivery, RelayEvent, SocialError,
     },
 };
 use serde_json::Value;
@@ -23,10 +23,32 @@ impl Context {
         let mut allow_flush = false;
         loop {
             match stream.next_frame().await {
-                Ok(Some(frame)) => match self.dispatch(from, stream, &frame).await {
-                    Ok(admitted) => allow_flush |= admitted,
-                    Err(error) => self.finding("inbound_error", error),
-                },
+                Ok(Some(frame)) => {
+                    let admission = match self.admit(from, &frame).await {
+                        Ok(Admission::Drop) => {
+                            stream.close();
+                            return;
+                        }
+                        Ok(admission) => admission,
+                        Err(error) => {
+                            self.finding("inbound_error", error);
+                            stream.close();
+                            return;
+                        }
+                    };
+                    match self
+                        .dispatch(
+                            from,
+                            stream,
+                            &frame,
+                            admission == Admission::ProcessSilently,
+                        )
+                        .await
+                    {
+                        Ok(admitted) => allow_flush |= admitted,
+                        Err(error) => self.finding("inbound_error", error),
+                    }
+                }
                 Ok(None) => break,
                 Err(error) => {
                     self.finding("inbound_error", error);
@@ -48,13 +70,17 @@ impl Context {
         from: &PeerKey,
         stream: &dyn Stream,
         frame: &[u8],
+        silent: bool,
     ) -> Result<bool, PeerError> {
         let FriendzMessage::Core(message) = frame::decode(frame)? else {
             self.finding("unsupported_message", "ignored an unsupported core frame");
             return Ok(false);
         };
         match message {
-            CoreMessage::Hello { .. } => {
+            CoreMessage::Heartbeat { .. } => {
+                self.receive_presence(from, from).await?;
+            }
+            CoreMessage::Hello { capabilities, .. } => {
                 let reply = FriendzMessage::Core(CoreMessage::HelloOk {
                     v: 1,
                     node_id: self
@@ -66,6 +92,9 @@ impl Context {
                     capabilities: Capabilities::new(BrowseCapability::Knock),
                 });
                 stream.send(frame::encode(&reply)?).await?;
+                if capabilities.features.get("relay-pull") == Some(&1) {
+                    stream.close();
+                }
             }
             CoreMessage::FriendRequest {
                 request_id: None, ..
@@ -89,6 +118,10 @@ impl Context {
             _ => {
                 let now = self.options.clock.now();
                 if let Some(event) = proof::event(from, &message, now)? {
+                    let accepted = matches!(
+                        &event,
+                        RelayEvent::Outcome(outcome) if outcome.outcome == FriendOutcome::Accepted
+                    );
                     let evidence = proof::evidence(&message)?;
                     let mut state = self.state.lock().await;
                     let (kind, id) = match &event {
@@ -155,7 +188,7 @@ impl Context {
                                 return Ok(false);
                             }
                             self.remember(&mut state, from.clone()).await?;
-                            if replayed && kind == "incoming_friend_request" {
+                            if !silent && replayed && kind == "incoming_friend_request" {
                                 if let Some(body) =
                                     self.resolved_duplicate(from, &request_id).await?
                                 {
@@ -163,7 +196,12 @@ impl Context {
                                 }
                             }
                             self.reconcile(&mut state).await?;
-                            return Ok(true);
+                            if accepted && !silent {
+                                if let Err(error) = self.beat_to(&mut state, from).await {
+                                    self.finding("presence_send_failed", error);
+                                }
+                            }
+                            return Ok(!silent);
                         }
                     }
                 }

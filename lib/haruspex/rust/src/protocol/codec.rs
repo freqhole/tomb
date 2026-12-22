@@ -17,7 +17,7 @@ mod resolve_sender;
 pub(super) use devices::authority;
 pub use devices::{
     DeviceOpsMessage, FriendSignature, DEVICE_OPS_FEATURE, DEVICE_OPS_KINDS, DEVICE_OPS_VERSION,
-    MAX_DEVICE_OPS, MAX_FRIEND_AUTHORITY,
+    MAX_DEVICE_OPS, MAX_DEVICE_OP_DEPS, MAX_FRIEND_AUTHORITY,
 };
 pub(crate) use gossip::decode_message_with_gossip;
 pub use gossip::{encode_gossip_digest, write_gossip_digest, GossipDigestSidecar};

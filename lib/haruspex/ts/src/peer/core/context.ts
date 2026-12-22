@@ -3,7 +3,9 @@
 
 import type { DeviceOptions } from "../../devices/ops.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import { memoizeVerify } from "../../identity/memoize-verify.js";
 import type { Signer } from "../../identity/signing.js";
+import { verifySignature } from "../../identity/verify-signature.js";
 import type { FeatureMap } from "../../protocol/features.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { RelayMessage } from "../../relay/messages.js";
@@ -159,8 +161,11 @@ export class CoreContext {
   private readonly originProofs = new WeakMap<object, VerifiedSocialOrigin>();
 
   constructor(readonly options: CoreContextOptions, readonly trace: ReturnType<typeof createTrace>) {
+    if (options.devices) {
+      this.options = { ...options, devices: { ...options.devices, verify: memoizeVerify(options.devices.verify ?? verifySignature) } };
+    }
     this.key = options.identity.key;
-    const { devices, sync, signer, transport, clock } = options;
+    const { devices, sync, signer, transport, clock } = this.options;
     if (devices && (devices.identity !== this.key || signer.key !== transport.self)) {
       throw new Error("device identity or transport signer does not match peer options");
     }
@@ -190,6 +195,7 @@ export class CoreContext {
         },
         refused: (peer) => this.emergent("sync_not_sibling", "device sync counterparty is not active", peer),
         ignored: (peer, count) => this.emergent("sync_records_ignored", `${count} sync records were ignored`, peer),
+        rejected: (peer, count) => this.emergent("device_ops_rejected", `${count} device operations were rejected`, peer),
         overQuota: (peer, count) => this.emergent("device_ops_over_quota", `${count} device operations were over quota`, peer),
         applied: (records) => this.applySyncView(records),
       });

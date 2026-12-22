@@ -1,4 +1,5 @@
 mod faults;
+mod probe;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -21,9 +22,9 @@ use crate::{
 };
 
 use super::{
-    cast_by_key, cast_key, cast_member, cast_signer, CastName, Fields, FriendStatus, FriendView,
-    IncomingRequest, LoopbackNetwork, ManualClock, OutgoingRequest, Scenario, ScenarioEnv,
-    ScenarioPeer, ScenarioView, SeqIds,
+    cast_by_key, cast_key, cast_member, cast_signer, CastName, Fields, FriendPresence,
+    FriendStatus, FriendView, IncomingRequest, LoopbackNetwork, ManualClock, OutgoingRequest,
+    ProbeView, Scenario, ScenarioEnv, ScenarioPeer, ScenarioReachability, ScenarioView, SeqIds,
 };
 
 pub struct CoreScenarioPeer {
@@ -31,6 +32,7 @@ pub struct CoreScenarioPeer {
     core: Mutex<Option<PeerCore>>,
     options: CoreOptions,
     network: LoopbackNetwork,
+    probe: Mutex<Option<ProbeView>>,
 }
 
 struct CoreOptions {
@@ -124,7 +126,13 @@ pub async fn build_peer_world(
             signer: Arc::new(CastSigner(name)),
             clock: Arc::new(clock.clone()),
             ids: Arc::new(SeqIds::new(name.as_str())),
-            reachability: Reachability::default(),
+            reachability: match setup.and_then(|setup| setup.reachability) {
+                None | Some(ScenarioReachability::Open) => Reachability::Open,
+                Some(ScenarioReachability::Friends | ScenarioReachability::Default) => {
+                    Reachability::Friends
+                }
+                Some(ScenarioReachability::Nobody) => Reachability::Nobody,
+            },
         };
         let core = options.open().map_err(display)?;
         peers.push(CoreScenarioPeer {
@@ -132,6 +140,7 @@ pub async fn build_peer_world(
             core: Mutex::new(Some(core)),
             options,
             network: network.clone(),
+            probe: Mutex::new(None),
         });
     }
     Ok(ScenarioEnv::new(peers, clock, network))
@@ -168,6 +177,13 @@ impl ScenarioPeer for CoreScenarioPeer {
             }
         };
         match command {
+            "probe" => {
+                let result =
+                    probe::send(&self.network, self.options.signer.key(), &key("to")?, args)
+                        .await?;
+                *self.probe.lock().await = Some(result);
+                Ok(())
+            }
             "addFriend" => core
                 .add_friend(
                     key("to")?,
@@ -257,6 +273,7 @@ impl ScenarioPeer for CoreScenarioPeer {
             dials.insert(name_of(&peer)?, count);
         }
         view.dials = Some(dials);
+        view.probe = self.probe.lock().await.clone();
         view.findings = snapshot
             .findings
             .into_iter()
@@ -283,6 +300,21 @@ impl ScenarioPeer for CoreScenarioPeer {
             friend.name = Some(name);
             friend.alias = Some(edge.alias.clone());
             friend.tags = Some(edge.tags.clone());
+            if !matches!(status, FriendStatus::Blocked) {
+                friend.presence = Some(if snapshot.online.contains(&key) {
+                    FriendPresence::Online
+                } else if edge.last_seen_at.is_some() {
+                    FriendPresence::Offline
+                } else {
+                    FriendPresence::Unknown
+                });
+                friend.last_seen = Some(
+                    edge.last_seen_at
+                        .map(crate::social::UnixMillis::new)
+                        .transpose()
+                        .map_err(display)?,
+                );
+            }
             view.friends.push(friend);
         }
         for record in snapshot

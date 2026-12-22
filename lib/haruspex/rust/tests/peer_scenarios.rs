@@ -11,7 +11,18 @@ const TARGET: &[&str] = &[
     "expired",
     "friend-request",
     "friend-name-from-card",
+    "goes-stale-after-timeout",
+    "presence-hidden-from-stranger",
+    "presence-nobody-setting",
+    "presence-visible-to-friends",
     "tags-and-alias-survive-restart",
+    "blocked-peer-costs-nothing",
+    "default-is-friends",
+    "friends-only-relay-put-from-stranger-dropped",
+    "nobody-answers-no-one",
+    "nobody-drops-pushed-outcome-for-own-request",
+    "rate-limit-drops-flood",
+    "stranger-hello-gets-silence",
     "tampered-deadline-dropped",
     "unsigned-request-dropped",
 ];
@@ -32,30 +43,12 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
         r#"expected {"friends":[{"peer":"sluggo","status":"accepted"}],"requests":{"outgoing":[{"status":"accepted","to":"sluggo"}]}}"#,
     ),
     (
-        "blocked-peer-costs-nothing",
-        r#"expected {"findings":["reachability_dropped"]"#,
-    ),
-    (
         "clock-jump-sends-one-round",
         r#"expected {"dials":{"sluggo":2"#,
     ),
-    ("default-is-friends", "command not implemented: probe"),
     (
         "duplicate-copies-deduped",
         r#"expected {"requests":{"incoming":{"$length":1}}}"#,
-    ),
-    (
-        "friends-only-relay-put-from-stranger-dropped",
-        "command not implemented: probe",
-    ),
-    (
-        "goes-stale-after-timeout",
-        r#"expected {"friends":[{"peer":"sluggo","presence":"online"}]}"#,
-    ),
-    ("nobody-answers-no-one", "command not implemented: probe"),
-    (
-        "nobody-drops-pushed-outcome-for-own-request",
-        r#"expected {"dials":{"sluggo":1},"findings":["reachability_dropped"]"#,
     ),
     (
         "nobody-pull-empty-closes",
@@ -63,25 +56,12 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
     ),
     (
         "nobody-pull-without-feature-advertisement",
-        "command not implemented: probe",
+        r#"expected {"requests":{"outgoing":[{"status":"accepted","to":"sluggo"}]}}"#,
     ),
     (
         "nobody-pulls-held-outcome-from-configured-relay",
-        "command not implemented: probe",
+        r#"expected {"requests":{"outgoing":[{"status":"accepted","to":"sluggo"}]}}"#,
     ),
-    (
-        "presence-hidden-from-stranger",
-        r#"expected {"friends":[{"peer":"sluggo","presence":"online"}]"#,
-    ),
-    (
-        "presence-nobody-setting",
-        r#"expected {"friends":[{"peer":"sluggo","presence":"online"}]}"#,
-    ),
-    (
-        "presence-visible-to-friends",
-        r#"expected {"audience":"friends","friends":[{"peer":"sluggo","presence":"online""#,
-    ),
-    ("rate-limit-drops-flood", "command not implemented: probe"),
     (
         "relay-cannot-extend-deadline",
         r#"expected {"findings":["friend_statement_expired"]"#,
@@ -101,10 +81,6 @@ const EXPECTED_UNIMPLEMENTED: &[(&str, &str)] = &[
     (
         "second-relay-delivers-when-first-is-gone",
         r#"expected {"requests":{"incoming":[{"from":"nancy","status":"pending"}]}}"#,
-    ),
-    (
-        "stranger-hello-gets-silence",
-        "command not implemented: probe",
     ),
 ];
 

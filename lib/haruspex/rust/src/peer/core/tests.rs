@@ -277,13 +277,14 @@ async fn hello_gets_a_reply_on_the_same_stream() {
     let network = LoopbackNetwork::default();
     let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
     let remote = Ed25519Signer::from_seed(&[2; 32]);
-    let _peer = PeerCore::open(options(
+    let mut peer_options = options(
         Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap()),
         &network,
         local.clone(),
         ManualClock::default(),
-    ))
-    .unwrap();
+    );
+    peer_options.reachability = Reachability::Open;
+    let _peer = PeerCore::open(peer_options).unwrap();
     let stream = network
         .transport_for(remote.key().clone())
         .dial(local.key())

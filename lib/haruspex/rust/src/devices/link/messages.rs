@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use crate::devices::{DeviceOp, DeviceOpKind, DeviceOpStatement};
 use crate::identity::signing::base64url_decode;
 use crate::identity::{PeerKey, Signature};
+use crate::protocol::codec::MAX_DEVICE_OP_DEPS;
 use crate::protocol::{KindEntry, RegisteredKind};
 
 pub const DEVICE_LINK_FEATURE: &str = "device-link";
@@ -110,7 +111,7 @@ pub(crate) fn valid_nonce(nonce: &str) -> bool {
 }
 
 fn statement_bounded(statement: &DeviceOpStatement) -> bool {
-    statement.deps.len() <= 64
+    statement.deps.len() <= MAX_DEVICE_OP_DEPS
         && statement
             .deps
             .iter()
@@ -269,5 +270,16 @@ mod tests {
             let entry = KindEntry::new(ty, false, 1, decode, encode);
             assert!(decode_with_registry(json!({"type": "heartbeat"}), &[entry]).is_err());
         }
+    }
+
+    #[test]
+    fn link_statements_accept_all_dependency_heads_within_the_bound() {
+        let mut input = fixture()["valid"][2]["input"].clone();
+        input["statement"]["deps"] =
+            json!((0..300).map(|i| format!("head-{i}")).collect::<Vec<_>>());
+        assert_eq!(encode(&decode(input.clone()).unwrap()).unwrap(), input);
+        input["statement"]["deps"] =
+            json!((0..513).map(|i| format!("head-{i}")).collect::<Vec<_>>());
+        assert!(decode(input).is_err());
     }
 }

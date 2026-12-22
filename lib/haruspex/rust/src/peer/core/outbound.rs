@@ -100,6 +100,11 @@ impl PeerCore {
         if let Err(error) = ctx.send(from, body).await {
             ctx.finding("outcome_unsent", error);
         }
+        if accepted {
+            if let Err(error) = ctx.beat_to(&mut state, from).await {
+                ctx.finding("presence_send_failed", error);
+            }
+        }
         ctx.reconcile(&mut state).await
     }
 
@@ -178,7 +183,8 @@ impl PeerCore {
         )
         .await?;
         state.reachability = reachability;
-        Ok(())
+        ctx.ensure_presence_tick(&mut state)?;
+        ctx.reconcile(&mut state).await
     }
 
     pub async fn set_presence_audience(&self, audience: PresenceAudience) -> Result<(), PeerError> {
@@ -192,6 +198,7 @@ impl PeerCore {
         )
         .await?;
         state.audience = audience;
+        ctx.ensure_presence_tick(&mut state)?;
         Ok(())
     }
 }

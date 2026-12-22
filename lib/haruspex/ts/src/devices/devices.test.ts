@@ -12,6 +12,8 @@ import { createMemoryDeviceOpStore } from "./memory.js";
 import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceOpStore, IdentityRef, OpRejection } from "./ops.js";
 import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "./replay/index.js";
 import { acceptAddKey, createAddKey, createGenesis, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
+import { DEFAULT_DEVICE_LIMITS } from "./store.js";
+import { DeviceOpWireSchema, MAX_DEVICE_OP_DEPS } from "./wire.js";
 
 const readFixture = (name: string): unknown => JSON.parse(
   readFileSync(new URL(`../../../rust/fixtures/devices/${name}.json`, import.meta.url), "utf8"),
@@ -127,6 +129,20 @@ it("verifies via the supplied async verifier and rejects an id that does not bin
     { id: genesis.id, reason: "bad_signature" },
   ]);
   expect((await deriveDeviceSet(peer("a"), [])).devices).toEqual([]);
+});
+
+it("round-trips 300 dependency heads and bounds them above the default quota", () => {
+  expect(DEFAULT_DEVICE_LIMITS.opsPerIdentity).toBeLessThanOrEqual(MAX_DEVICE_OP_DEPS);
+  const original = op("b");
+  const deps = Array.from({ length: 300 }, (_, i) => `head-${i}`);
+  const input = { ...original, statement: { ...original.statement, deps } };
+  expect(DeviceOpWireSchema.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
+  expect(DeviceOpWireSchema.safeParse({
+    ...input, statement: { ...input.statement, deps: Array.from({ length: 512 }, (_, i) => `head-${i}`) },
+  }).success).toBe(true);
+  expect(DeviceOpWireSchema.safeParse({
+    ...input, statement: { ...input.statement, deps: Array.from({ length: 513 }, (_, i) => `head-${i}`) },
+  }).success).toBe(false);
 });
 
 it.each([0, 1, 2, 3, 4, 5])("replays seeded history %i independently of delivery order", async (trial) => {

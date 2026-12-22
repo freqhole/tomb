@@ -73,6 +73,7 @@ pub use profile::presence::{
     DEFAULT_PRESENCE_AUDIENCE,
 };
 pub use profile::reachability::Reachability;
+pub(crate) use profile::reachability::{decide_reachability, Admission, MessageClass};
 pub use request::accept::{
     default_accept_rules, evaluate_accept_rules, AcceptAccess, AcceptAction, AcceptCondition,
     AcceptDecision, AcceptError, AcceptFacts, AcceptRule, RelayKind, MAX_ACCEPT_RULES,

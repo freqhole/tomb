@@ -8,6 +8,7 @@ use crate::protocol::{KindEntry, RegisteredKind};
 
 pub const MAX_FRIEND_AUTHORITY: usize = 32;
 pub const MAX_DEVICE_OPS: usize = 64;
+pub const MAX_DEVICE_OP_DEPS: usize = 512;
 pub const DEVICE_OPS_FEATURE: &str = "device-ops";
 pub const DEVICE_OPS_VERSION: u8 = 1;
 const DEVICE_OPS_TYPE: &str = "haruspex:device-ops";
@@ -90,7 +91,7 @@ fn bounded_ops(ops: &[DeviceOp], max: usize) -> bool {
                 && [&statement.identity, &statement.key, &statement.by]
                     .into_iter()
                     .all(bounded_key)
-                && statement.deps.len() <= 64
+                && statement.deps.len() <= MAX_DEVICE_OP_DEPS
                 && statement.deps.iter().all(|dep| id(dep))
                 && statement
                     .label
@@ -195,3 +196,37 @@ pub static DEVICE_OPS_KINDS: &[KindEntry<DeviceOpsMessage>] = &[KindEntry::harus
     decode,
     encode,
 )];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devices::DeviceLimits;
+    use serde_json::json;
+
+    #[test]
+    fn device_op_dependencies_round_trip_and_cover_default_quota() {
+        assert!(DeviceLimits::default().ops_per_identity <= MAX_DEVICE_OP_DEPS);
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/protocol/link/messages.json"
+        ))
+        .unwrap();
+        let mut op = fixture["valid"][4]["input"]["ops"][0].clone();
+        op["statement"] = fixture["valid"][2]["input"]["statement"].clone();
+        op["accepted"] = json!({"suite": "ed25519-v1", "value": "AAAA"});
+        op["statement"]["deps"] = json!((0..300).map(|i| format!("head-{i}")).collect::<Vec<_>>());
+        let input = json!({
+            "type": "haruspex:device-ops",
+            "v": 1,
+            "identity": op["statement"]["identity"],
+            "ops": [op],
+        });
+        assert_eq!(encode(&decode(input.clone()).unwrap()).unwrap(), input);
+        let mut oversized = input;
+        oversized["ops"][0]["statement"]["deps"] =
+            json!((0..512).map(|i| format!("head-{i}")).collect::<Vec<_>>());
+        assert!(decode(oversized.clone()).is_ok());
+        oversized["ops"][0]["statement"]["deps"] =
+            json!((0..513).map(|i| format!("head-{i}")).collect::<Vec<_>>());
+        assert!(decode(oversized).is_err());
+    }
+}

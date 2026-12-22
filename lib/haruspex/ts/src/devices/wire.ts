@@ -8,6 +8,7 @@ import type { DeviceOp, DeviceOpStatement } from "./ops.js";
 
 export const MAX_FRIEND_AUTHORITY = 32;
 export const MAX_DEVICE_OPS = 64;
+export const MAX_DEVICE_OP_DEPS = 512;
 export const peerKeyText = z.custom<PeerKey>((value) =>
   typeof value === "string" && value.length <= 256 && parsePeerKey(value).ok);
 
@@ -22,7 +23,7 @@ export const SignatureWireSchema = z.strictObject({
 export const FriendSignatureWireSchema = z.object({ ...SignatureWireSchema.shape, by: peerKeyText.optional() });
 export type FriendSignature = z.infer<typeof FriendSignatureWireSchema>;
 
-export const DeviceOpDepIds = z.array(z.string().min(1).max(128)).max(64);
+export const DeviceOpDepIds = z.array(z.string().min(1).max(128)).max(MAX_DEVICE_OP_DEPS);
 export const DeviceOpStatementWireSchema = z.object({
   identity: peerKeyText,
   kind: z.enum(["genesis", "add_key", "remove_key", "restore_key"]),

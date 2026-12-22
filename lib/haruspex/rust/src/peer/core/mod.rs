@@ -4,7 +4,9 @@
 mod frame;
 mod inbound;
 mod outbound;
+mod presence;
 mod proof;
+mod reachability;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -114,6 +116,7 @@ pub struct PeerSnapshot {
     pub findings: Vec<PeerFinding>,
     pub audience: PresenceAudience,
     pub reachability: Reachability,
+    pub online: HashSet<PeerKey>,
 }
 
 pub struct PeerCore {
@@ -127,6 +130,7 @@ struct Context {
     // settle each command before an eager reply can read its still-unapplied outbound record.
     state: AsyncMutex<State>,
     findings: Mutex<Vec<PeerFinding>>,
+    inbound_budget: Mutex<reachability::Budget>,
     tasks: Mutex<JoinSet<()>>,
 }
 
@@ -137,6 +141,7 @@ struct State {
     reachability: Reachability,
     hydrated: bool,
     timers: timers::Timers,
+    presence: presence::Presence,
 }
 
 impl PeerCore {
@@ -155,6 +160,7 @@ impl PeerCore {
                 ..State::default()
             }),
             findings: Mutex::default(),
+            inbound_budget: Mutex::default(),
             tasks: Mutex::default(),
         });
         let weak = Arc::downgrade(&inner);
@@ -172,6 +178,7 @@ impl PeerCore {
                     Ok(())
                 })
             }));
+        inner.start_presence();
         Ok(Self {
             inner,
             subscription,
@@ -181,14 +188,19 @@ impl PeerCore {
     pub async fn snapshot(&self) -> Result<PeerSnapshot, PeerError> {
         self.inner.ensure_hydrated().await?;
         let state = self.inner.state.lock().await;
+        let mut findings = self.inner.findings.lock().unwrap().clone();
+        if let Some(finding) = self.inner.inbound_budget.lock().unwrap().summary() {
+            findings.push(finding);
+        }
         Ok(PeerSnapshot {
             social: self
                 .inner
                 .read(self.inner.scope(state.known.iter()))
                 .await?,
-            findings: self.inner.findings.lock().unwrap().clone(),
+            findings,
             audience: state.audience,
             reachability: state.reachability,
+            online: state.presence.online(),
         })
     }
 
