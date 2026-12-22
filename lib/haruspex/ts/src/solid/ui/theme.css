@@ -7,8 +7,8 @@
 @import "./connections/pending-connections.css";
 @import "./connections/peer-server-summary.css";
 @import "./accounts/auth-form.css";
-@import "./accounts/hub-selector.css";
-@import "./accounts/hub-account.css";
+@import "./accounts/lychgate-selector.css";
+@import "./accounts/lychgate-account.css";
 @import "./chat/chat.css";
 @import "./chat/chat-extras.css";
 @import "./chat/reactions/reactions.css";

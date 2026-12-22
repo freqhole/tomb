@@ -4,7 +4,7 @@ export const DEFAULT_REACHABILITY: Reachability = "friends";
 
 export type MessageClass =
   | "hello" | "friend_request" | "friend_outcome" | "relay_put"
-  | "relay_items" | "heartbeat" | "profile" | "other";
+  | "relay_items" | "heartbeat" | "profile" | "device_ops" | "other";
 
 export function parseReachability(value: unknown): Reachability {
   return value === "open" || value === "friends" ? value : "nobody";

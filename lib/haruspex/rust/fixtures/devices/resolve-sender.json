@@ -1,0 +1,17 @@
+{
+  "keys": { "own": 1, "sibling": 2, "friend": 3, "phone": 4, "other": 5, "stranger": 6 },
+  "sets": {
+    "own": { "own": "active", "sibling": "active" },
+    "friend": { "friend": "removed", "phone": "active" },
+    "other": { "other": "active", "phone": "active" }
+  },
+  "cases": [
+    { "device": "own", "expected": "own_sibling" },
+    { "device": "sibling", "expected": "own_sibling" },
+    { "device": "phone", "friends": ["friend"], "expected": "friend:friend" },
+    { "device": "friend", "friends": ["friend"], "expected": "removed:friend" },
+    { "device": "friend", "expected": "unknown" },
+    { "device": "stranger", "friends": ["friend"], "expected": "unknown" },
+    { "device": "phone", "friends": ["friend", "other"], "expected": "unknown" }
+  ]
+}

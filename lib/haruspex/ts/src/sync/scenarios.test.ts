@@ -71,7 +71,7 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
     const genesis = await createGenesis(signer);
     await ops.put(identity, [genesis, ...await Promise.all((setup?.members ?? []).filter((peer) =>
       cast[peer].key !== identity).map((peer) => createAddKey(identity, signer, castSigner(peer), [genesis.id], clock.now())))]);
-    const initial = peerCoreSnapshot(member.key);
+    const initial = peerCoreSnapshot(identity);
     const edges = Array.from({ length: setup?.edges ?? 0 }, (_, index) => friendEdgeSchema().parse({
       id: `edge-${index}`, rev: 0, updated_at: 0, created_at: 0, deleted_at: null, v: 1,
       peer_key: cast.fritzi.key, peer_key_status: "resolved", iroh_node_id: null,
@@ -83,11 +83,11 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
       : createMemorySocialStore(snapshot);
     const transport = countMessages(network.transportFor(member.key), totals);
     const core = createPeerCore({
-      identity: { key: member.key, card: { displayName: "nancy", bio: "baseline" } },
+      identity: { key: identity, card: { displayName: "nancy", bio: "baseline" } },
       store, transport, clock: selfClock, signer: castSigner(name), ids: createSeqIds(name),
       presence: { audience: "nobody" },
       reachability: "open",
-      ...(setup ? { sync: { identity, ops, siblings: setup.siblings?.map((sibling) => cast[sibling].key) } } : {}),
+      ...(setup ? { devices: { identity, ops }, sync: { siblings: setup.siblings?.map((sibling) => cast[sibling].key) } } : {}),
     });
     cores.set(name, core);
     const traceSkew: SyncFinding[] = [];

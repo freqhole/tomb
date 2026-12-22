@@ -19,16 +19,16 @@ export { MemoryGrantPreview, MemoryStrongAuthorizer } from "./doubles/knock-auth
 export {
   makeGroupSummary,
   makeGroupMember,
-  makeHubAccountState,
-  type HubAccountStateData,
-  type HubAccountStateCommands,
+  makeLychgateAccountState,
+  type LychgateAccountStateData,
+  type LychgateAccountStateCommands,
 } from "./doubles/group-doubles.js";
 export {
-  createHubClientDouble,
-  createHubSelectionDouble,
-  type HubClientDoubleOptions,
-  type HubSelectionDoubleOptions,
-} from "./doubles/hub-doubles.js";
+  createLychgateClientDouble,
+  createLychgateSelectionDouble,
+  type LychgateClientDoubleOptions,
+  type LychgateSelectionDoubleOptions,
+} from "./doubles/lychgate-doubles.js";
 export { storyPeople, addFriendStage, addFriendStateFixtures } from "./fixtures/view-model-fixtures.js";
 export { friendListStage, friendRequestsStage } from "./fixtures/friends-requests-fixtures.js";
 export { createManualClock } from "./peer/clock.js";

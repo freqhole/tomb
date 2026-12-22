@@ -2,11 +2,11 @@
 
 import { render } from "solid-js/web";
 import { describe, expect, it } from "vitest";
-import { createHubClientDouble, createHubSelectionDouble } from "../../../testing/doubles/hub-doubles.js";
+import { createLychgateClientDouble, createLychgateSelectionDouble } from "../../../testing/doubles/lychgate-doubles.js";
 import { createAuthForm } from "../../auth/auth-form.js";
 import { HxAuthForm } from "./auth-form.jsx";
-import { HxHubAccountPanel } from "./hub-account.jsx";
-import { HxHubSelector } from "./hub-selector.jsx";
+import { HxLychgateAccountPanel } from "./lychgate-account.jsx";
+import { HxLychgateSelector } from "./lychgate-selector.jsx";
 
 describe("accounts ui classes", () => {
   it("merges default auth form classes with caller classes", () => {
@@ -19,19 +19,19 @@ describe("accounts ui classes", () => {
     dispose();
   });
 
-  it("wraps the hub selector in a classed root", () => {
+  it("wraps the lychgate selector in a classed root", () => {
     const host = document.createElement("div");
-    const dispose = render(() => <HxHubSelector selection={createHubSelectionDouble()} class="caller-hubs" />, host);
-    const root = host.querySelector(".hx-hub-selector");
+    const dispose = render(() => <HxLychgateSelector selection={createLychgateSelectionDouble()} class="caller-hubs" />, host);
+    const root = host.querySelector(".hx-lychgate-selector");
     expect(root?.classList.contains("caller-hubs")).toBe(true);
     expect(root?.querySelector("section")).not.toBeNull();
     dispose();
   });
 
-  it("merges default hub account classes with caller classes", () => {
+  it("merges default lychgate account classes with caller classes", () => {
     const host = document.createElement("div");
-    const dispose = render(() => <HxHubAccountPanel client={createHubClientDouble({ whoami: "pending" })} onError={() => {}} class="caller-account" />, host);
-    const root = host.querySelector("section.hx-hub-account");
+    const dispose = render(() => <HxLychgateAccountPanel client={createLychgateClientDouble({ whoami: "pending" })} onError={() => {}} class="caller-account" />, host);
+    const root = host.querySelector("section.hx-lychgate-account");
     expect(root?.classList.contains("caller-account")).toBe(true);
     expect(root?.querySelector("button[type=submit]")?.classList.contains("hx-button--primary")).toBe(true);
     dispose();

@@ -6,6 +6,9 @@ import { ConnectionRow, type ConnectionStatus } from "./connection-row.jsx";
 import { DangerZone } from "./danger-zone.jsx";
 import { SegmentedChoice } from "./segmented-choice.jsx";
 import { ToggleRow } from "./toggle-row.jsx";
+import { ReachabilityChoice, type ReachabilityChoiceProps } from "./reachability-choice.jsx";
+import { PresenceAudienceChoice, type PresenceAudienceChoiceProps } from "./presence-audience-choice.jsx";
+import { RelaySettings, type RelaySettingsProps } from "./relay-settings.jsx";
 
 export type ProfileVisibility = "friends" | "everyone" | "nobody";
 export type IncomingRequestsPolicy = "everyone" | "nobody";
@@ -28,6 +31,9 @@ export interface SettingsScreenProps {
   connection: { status: ConnectionStatus; address?: string }; // needs: peer.connectionControl
   profileVisibility: ProfileVisibility; // needs: peer.settings
   incomingRequests: IncomingRequestsPolicy; // needs: peer.settings
+  reachability?: ReachabilityChoiceProps;
+  presenceAudience?: PresenceAudienceChoiceProps;
+  relays?: RelaySettingsProps;
   toggles: readonly SettingsToggleView[]; // needs: peer.settings
   backup: { status?: BackupStatus; lastExportLabel?: string }; // needs: peer.backupExport
   danger: { // needs: peer.destroyIdentity
@@ -57,7 +63,7 @@ export function SettingsScreen(props: SettingsScreenProps) {
   const id = createUniqueId();
   const t = useT();
 
-  const Section = (section: { name: "connection" | "privacy" | "preferences" | "backup"; children: JSX.Element }) => (
+  const Section = (section: { name: "connection" | "privacy" | "relays" | "preferences" | "backup"; children: JSX.Element }) => (
     <section
       class={joinClasses("hx-settings__section", props.classes?.section)}
       data-section={section.name}
@@ -96,7 +102,12 @@ export function SettingsScreen(props: SettingsScreenProps) {
           value={props.incomingRequests}
           onChange={props.onIncomingRequestsChange}
         />
+        <Show when={props.reachability}>{view => <ReachabilityChoice {...view()} />}</Show>
+        <Show when={props.presenceAudience}>{view => <PresenceAudienceChoice {...view()} />}</Show>
       </Section>
+      <Show when={props.relays}>{view => (
+        <Section name="relays"><RelaySettings {...view()} /></Section>
+      )}</Show>
       <Section name="preferences">
         <ul class="hx-settings__toggles">
           <For each={props.toggles}>

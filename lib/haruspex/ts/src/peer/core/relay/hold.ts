@@ -8,30 +8,32 @@ import { relayItemId } from "../../../relay/id.js";
 import type { RelayAck, RelayPut } from "../../../relay/messages.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import type { UnixMillis } from "../../../social/core/primitives.js";
-import { signedOriginVerifier } from "../../../social/request/origin.js";
 import type { CoreContext } from "../context.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./payload.js";
 
-export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Promise<RelayAck> {
+export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Promise<RelayAck | undefined> {
   const payload = fromBase64url(put.payload) ?? new Uint8Array();
   const id = relayItemId(put.kind, payload);
   const refuse = (reason: NonNullable<RelayAck["reason"]>): RelayAck =>
     ({ type: "haruspex:relay-ack", v: 1, id, result: "refused", reason });
   const config = ctx.options.relay;
   const policy = ctx.relayPolicy;
-  if (config === undefined || policy.holdFor === "nobody") return refuse("policy_off");
-  const status = liveEdge(await ctx.read([from]), from)?.status;
-  if (status !== "accepted" && status !== "allowed") return refuse("not_a_friend");
   const target = parsePeerKey(put.target);
-  if (!target.ok) return refuse("invalid");
+  const friend = put.kind === FRIEND_REQUEST_KIND || put.kind === FRIEND_OUTCOME_KIND;
+  if (!target.ok) {
+    if (!friend) return refuse("invalid");
+    ctx.emergent("friend_proof_invalid", "a held friend statement with an invalid target was dropped", from, id);
+    return;
+  }
 
   const now = ctx.clock.now();
   let author = from;
   let expiresAt = now + policy.maxTtlMs;
-  if (put.kind === FRIEND_REQUEST_KIND || put.kind === FRIEND_OUTCOME_KIND) {
+  if (friend) {
     const item = readFriendPayload(put.kind, payload, from, target.peer_key);
-    if (item === undefined || await signedOriginVerifier.verify(item.signature, item.binding) === null) {
-      return refuse("invalid");
+    if (item === undefined || await ctx.verifyOrigin(item.signature, item.binding, item.authority) === null) {
+      ctx.emergent("friend_proof_invalid", "a held friend statement with invalid proof was dropped", from, id);
+      return;
     }
     author = item.binding.event.from;
     const deadline = item.binding.kind === "incoming_friend_request"
@@ -39,6 +41,9 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
       : item.binding.event.request_deadline;
     expiresAt = deadline ?? Number.MAX_SAFE_INTEGER;
   }
+  if (config === undefined || policy.holdFor === "nobody") return refuse("policy_off");
+  const status = liveEdge(await ctx.read([from]), from)?.status;
+  if (status !== "accepted" && status !== "allowed") return refuse("not_a_friend");
   const result = await config.store.put({
     id,
     kind: put.kind,

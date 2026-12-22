@@ -25,9 +25,9 @@
             "types": "./dist/i18n/index.d.ts",
             "import": "./dist/i18n/index.js"
         },
-        "./hub": {
-            "types": "./dist/hub/index.d.ts",
-            "import": "./dist/hub/index.js"
+        "./lychgate": {
+            "types": "./dist/lychgate/index.d.ts",
+            "import": "./dist/lychgate/index.js"
         },
         ".": {
             "types": "./dist/index.d.ts",

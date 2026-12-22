@@ -6,9 +6,10 @@ import { z } from "zod";
 
 import type { KindEntry } from "../../protocol/messages.js";
 import { reserveHaruspexKinds } from "../../protocol/registry.js";
-import { UnixMillisSchema } from "../../social/core/primitives.js";
-import type { DeviceOp, DeviceOpStatement } from "../ops.js";
-import { nonceText, peerKeyText } from "./offer.js";
+import {
+  DeviceOpDepIds, DeviceOpStatementWireSchema, DeviceOpWireSchema, peerKeyText, SignatureWireSchema,
+} from "../wire.js";
+import { nonceText } from "./offer.js";
 
 export const DEVICE_LINK_FEATURE = "device-link";
 export const DEVICE_LINK_VERSION = 1;
@@ -24,27 +25,6 @@ export type LinkFailure = typeof LINK_FAILURES[number];
 
 const version = z.number().int().nonnegative().max(1).default(1);
 const bytes = (text: string) => new TextEncoder().encode(text).length;
-const signature = z.object({
-  suite: z.string().refine((text) => bytes(text) >= 1 && bytes(text) <= 32),
-  value: z.string().max(16 * 1024),
-});
-const depIds = z.array(z.string().min(1).max(128)).max(64);
-const deps = depIds.readonly();
-const statement = z.object({
-  identity: peerKeyText,
-  kind: z.enum(["genesis", "add_key", "remove_key"]),
-  key: peerKeyText,
-  by: peerKeyText,
-  deps,
-  at: UnixMillisSchema,
-  label: z.string().refine((text) => [...text].length <= 64).optional(),
-}) satisfies z.ZodType<DeviceOpStatement, unknown>;
-export const DeviceOpWireSchema = z.object({
-  id: z.string().min(1).max(128),
-  statement,
-  signature,
-  accepted: signature.optional(),
-}) satisfies z.ZodType<DeviceOp, unknown>;
 const json = z.record(z.string(), z.unknown());
 
 /** what rides with the operations; each record is validated again on import. */
@@ -61,9 +41,9 @@ const message = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =
 const LinkRequestSchema = message("haruspex:link-request", { identity: peerKeyText, existingKey: peerKeyText });
 const LinkConfirmSchema = message("haruspex:link-confirm", { ok: z.boolean() });
 const LinkAddSchema = message("haruspex:link-add", {
-  statement: statement.extend({ kind: z.literal("add_key"), deps: depIds.min(1).readonly() }),
+  statement: DeviceOpStatementWireSchema.extend({ kind: z.literal("add_key"), deps: DeviceOpDepIds.min(1).readonly() }),
 });
-const LinkAcceptedSchema = message("haruspex:link-accepted", { accepted: signature });
+const LinkAcceptedSchema = message("haruspex:link-accepted", { accepted: SignatureWireSchema });
 const LinkDoneSchema = message("haruspex:link-done", { ops: z.array(DeviceOpWireSchema).max(MAX_LINK_OPS), bundle: LinkBundleSchema });
 const LinkResultSchema = message("haruspex:link-result", { ok: z.boolean(), reason: z.enum(LINK_FAILURES).optional() });
 

@@ -1,10 +1,4 @@
-// presence: a heartbeat to friends on a timer and an in-memory "online until stale" record for
-// each friend that sent one. everything goes through the injected clock. only the last-seen time
-// is persisted (on the friend's edge); who is online is never stored.
-//
-// peers are keyed by peer key, one key per friend. when a person has several devices the map
-// below is where their presence would merge (online if any device is online); design row D-DEV
-// decides how a friend edge names the person before that is built.
+// freshness is per device; only the last-seen time, on the identity's friend edge, is persisted.
 
 import type { PeerKey } from "../../../identity/index.js";
 import { liveEdge } from "../../../social/friend/edge.js";
@@ -24,7 +18,7 @@ export const DEFAULT_STALE_AFTER_MS = 90_000;
 export function createPresence(ctx: CoreContext, options: PresenceOptions = {}): Presence {
   const intervalMs = options.intervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
   const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
-  const heardFrom = new Map<PeerKey, Cancel>();
+  const heardFrom = new Map<PeerKey, Map<PeerKey, Cancel>>();
   let timer: Cancel | undefined;
   let beating = false;
   let closed = false;
@@ -71,16 +65,38 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
     ctx.track(beatAll().then((more) => { if (more) ensureTicking(); }));
   }
 
-  function markOnline(peer: PeerKey): boolean {
-    const previous = heardFrom.get(peer);
-    previous?.();
-    heardFrom.set(peer, ctx.clock.schedule(at(staleAfterMs), () => {
-      if (heardFrom.delete(peer)) {
-        ctx.options.onChange?.();
-        if (ctx.trace.active) ctx.trace.emit({ kind: "presence", peer, online: false });
-      }
-    }));
-    return previous === undefined;
+  function publish(peer: PeerKey, online: boolean) {
+    ctx.options.onChange?.();
+    if (ctx.trace.active) ctx.trace.emit({ kind: "presence", peer, online });
+  }
+
+  function forget(peer: PeerKey, device: PeerKey) {
+    const devices = heardFrom.get(peer);
+    const cancel = devices?.get(device);
+    if (!devices || !cancel) return;
+    cancel();
+    devices.delete(device);
+    if (!devices.size) {
+      heardFrom.delete(peer);
+      publish(peer, false);
+    }
+  }
+
+  function markOnline(peer: PeerKey, device: PeerKey): boolean {
+    const wasOffline = !heardFrom.has(peer);
+    const devices = heardFrom.get(peer) ?? new Map<PeerKey, Cancel>();
+    devices.get(device)?.();
+    devices.set(device, ctx.clock.schedule(at(staleAfterMs), () => forget(peer, device)));
+    heardFrom.set(peer, devices);
+    return wasOffline;
+  }
+
+  async function prune(peer: PeerKey) {
+    if (!ctx.devices || !heardFrom.has(peer)) return;
+    const active = new Set(await ctx.devices.active(peer));
+    for (const device of heardFrom.get(peer)?.keys() ?? []) {
+      if (!active.has(device)) forget(peer, device);
+    }
   }
 
   async function beatTo(peer: PeerKey): Promise<void> {
@@ -97,13 +113,14 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
     },
     ensureTicking,
     online: () => new Set(heardFrom.keys()),
-    async received(from) {
+    prune,
+    async received(from, device) {
       const snapshot = await ctx.read([from]);
       if (!acceptPresence(liveEdge(snapshot, from), from)) return;
-      const wasOffline = markOnline(from);
+      if (ctx.devices && !(await ctx.devices.active(from)).includes(device)) return;
+      const wasOffline = markOnline(from, device);
       if (wasOffline) {
-        ctx.options.onChange?.();
-        if (ctx.trace.active) ctx.trace.emit({ kind: "presence", peer: from, online: true });
+        publish(from, true);
         // a friend that just appeared learns we are here without waiting for the next tick.
         ctx.track(beatTo(from));
       }
@@ -116,7 +133,7 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
       closed = true;
       timer?.();
       timer = undefined;
-      for (const cancel of heardFrom.values()) cancel();
+      for (const devices of heardFrom.values()) for (const cancel of devices.values()) cancel();
       heardFrom.clear();
     },
   };

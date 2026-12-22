@@ -5,6 +5,22 @@
 .hx-settings__section-heading { margin: 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .hx-settings__toggles { display: grid; gap: var(--hx-space-3); margin: 0; padding: 0; list-style: none; }
 
+.hx-network-choice, .hx-relay-settings { display: grid; gap: var(--hx-space-3); color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-network-choice .hx-segmented__description { order: 1; }
+.hx-network-choice__warning { padding: var(--hx-space-3); border: 1px solid var(--hx-warning); border-radius: var(--hx-radius-sm); background: color-mix(in srgb, var(--hx-warning) 8%, var(--hx-surface)); }
+.hx-network-choice__warning p, .hx-relay-settings p, .hx-relay-settings h4 { margin: 0; }
+.hx-relay-settings__caps { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-relay-settings__list { display: grid; gap: var(--hx-space-3); margin: 0; padding: 0; list-style: none; }
+.hx-relay-settings__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-3); }
+.hx-relay-settings__label { flex: 1; overflow-wrap: anywhere; }
+.hx-relay-settings__confirm { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); padding: var(--hx-space-3); border: 1px solid var(--hx-danger); border-radius: var(--hx-radius-sm); }
+.hx-relay-settings__confirm p { flex-basis: 100%; }
+.hx-relay-settings__add { display: grid; gap: var(--hx-space-2); }
+.hx-relay-settings__add button { justify-self: start; }
+.hx-relay-settings__input { min-width: 0; padding: var(--hx-space-2) var(--hx-space-3); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface); color: var(--hx-text); font: inherit; }
+.hx-relay-settings__input:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }
+.hx-relay-settings__error { color: var(--hx-danger); }
+
 .hx-button--danger { background: var(--hx-danger); color: var(--hx-background); border-color: var(--hx-danger); cursor: pointer; }
 .hx-button--danger:disabled { cursor: default; }
 

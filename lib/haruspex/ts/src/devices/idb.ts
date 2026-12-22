@@ -14,6 +14,7 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
 
 /** a dedicated database, versioned independently of the other stores. */
 export function createIndexedDbDeviceOpStore(databaseName: string): DeviceOpStore {
+  const listeners = new Set<Parameters<NonNullable<DeviceOpStore["subscribe"]>>[0]>();
   let opened: Promise<IDBDatabase> | undefined;
   const open = () => opened ??= new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(databaseName, 1);
@@ -40,12 +41,14 @@ export function createIndexedDbDeviceOpStore(databaseName: string): DeviceOpStor
       if (ops.length === 0) return;
       const tx = (await open()).transaction(OPS, "readwrite");
       const store = tx.objectStore(OPS);
+      let changed = false;
       await new Promise<void>((resolve, reject) => {
         tx.oncomplete = () => resolve();
         tx.onabort = () => reject(tx.error ?? new Error("device operation transaction aborted"));
         try {
           for (const op of ops) {
             const insert = store.add(op);
+            insert.onsuccess = () => { changed = true; };
             insert.onerror = (event) => {
               // the only uniqueness constraint is the primary id; keep the first copy.
               if (insert.error?.name === "ConstraintError") event.preventDefault();
@@ -56,6 +59,7 @@ export function createIndexedDbDeviceOpStore(databaseName: string): DeviceOpStor
           reject(error);
         }
       });
+      if (changed) for (const listener of listeners) listener(identity);
     },
     async list(identity) {
       const store = (await open()).transaction(OPS).objectStore(OPS);
@@ -82,6 +86,10 @@ export function createIndexedDbDeviceOpStore(databaseName: string): DeviceOpStor
           }
         };
       });
+    },
+    subscribe(changed) {
+      listeners.add(changed);
+      return () => { listeners.delete(changed); };
     },
   };
 }

@@ -6,7 +6,7 @@
 // hold the same operations always agree, whatever order they arrived in.
 
 import type { PeerKey } from "../identity/index.js";
-import type { Signature } from "../identity/signing.js";
+import type { Signature, VerifySignature } from "../identity/signing.js";
 import type { UnixMillis } from "../social/core/primitives.js";
 
 /** the identity's name: the genesis device's peer key. never changes. */
@@ -101,4 +101,13 @@ export interface DeviceOpStore {
   list(identity: IdentityRef): Promise<readonly DeviceOp[]>;
   /** identities this store holds operations for (own and friends'). */
   identities(): Promise<readonly IdentityRef[]>;
+  /** reports histories changed by writes through this store instance. */
+  subscribe?(changed: (identity: IdentityRef) => void): () => void;
+}
+
+export interface DeviceOptions {
+  readonly identity: IdentityRef;
+  readonly ops: DeviceOpStore;
+  readonly verify?: VerifySignature;
+  readonly derive?: DeriveDeviceSet;
 }

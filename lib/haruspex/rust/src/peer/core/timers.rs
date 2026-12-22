@@ -1,0 +1,226 @@
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
+
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::{
+    friend::FriendStatus,
+    identity::PeerKey,
+    social::{friend_request_body, FriendRequestStatus, UnixMillis, REQUEST_INTRODUCTION_KEY},
+};
+
+use super::{Cancel, Context, PeerError, State};
+
+const FIRST_RETRY_MS: i64 = 30_000;
+const MAX_RETRY_MS: i64 = 3_600_000;
+const MIN_FLUSH_GAP_MS: i64 = 5_000;
+
+#[derive(Default)]
+pub(super) struct Timers {
+    expiry: Option<(UnixMillis, Cancel)>,
+    retries: BTreeMap<String, Retry>,
+    last_flush: HashMap<PeerKey, UnixMillis>,
+}
+
+struct Retry {
+    to: PeerKey,
+    body: Value,
+    deadline: UnixMillis,
+    backoff: i64,
+    cancel: Cancel,
+}
+
+impl Drop for Retry {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+impl Drop for Timers {
+    fn drop(&mut self) {
+        if let Some((_, cancel)) = self.expiry.take() {
+            cancel.cancel();
+        }
+    }
+}
+
+enum Timer {
+    Expiry(UnixMillis),
+    Retry(String),
+}
+
+impl Context {
+    fn schedule(self: &Arc<Self>, at: UnixMillis, timer: Timer) -> Cancel {
+        let weak = Arc::downgrade(self);
+        self.options.clock.schedule(
+            at,
+            Box::new(move || {
+                let Some(ctx) = weak.upgrade() else { return };
+                let weak = Arc::downgrade(&ctx);
+                let mut tasks = ctx.tasks.lock().unwrap();
+                while let Some(result) = tasks.try_join_next() {
+                    if let Err(error) = result {
+                        ctx.finding("timer_failed", error);
+                    }
+                }
+                tasks.spawn_on(
+                    async move {
+                        if let Some(ctx) = weak.upgrade() {
+                            if let Err(error) = Box::pin(ctx.run_timer(timer)).await {
+                                ctx.finding("timer_failed", error);
+                            }
+                        }
+                    },
+                    &ctx.runtime,
+                );
+            }),
+        )
+    }
+
+    fn arm_retry(self: &Arc<Self>, id: &str, backoff: i64) -> Result<Cancel, PeerError> {
+        let hash = Sha256::digest(format!("{id}:{backoff}"));
+        let delay = (backoff * (2560 - i64::from(hash[0])) + 1280) / 2560;
+        let at = UnixMillis::new(self.options.clock.now().get().saturating_add(delay))
+            .map_err(PeerError::Invalid)?;
+        Ok(self.schedule(at, Timer::Retry(id.to_owned())))
+    }
+
+    async fn run_timer(self: &Arc<Self>, timer: Timer) -> Result<(), PeerError> {
+        let mut state = self.state.lock().await;
+        match timer {
+            Timer::Expiry(at)
+                if state
+                    .timers
+                    .expiry
+                    .as_ref()
+                    .is_some_and(|(next, _)| *next == at) =>
+            {
+                state.timers.expiry = None;
+                self.reconcile(&mut state).await
+            }
+            Timer::Expiry(_) => Ok(()),
+            Timer::Retry(id) => {
+                let Some(retry) = state.timers.retries.get_mut(&id) else {
+                    return Ok(());
+                };
+                if self.options.clock.now() >= retry.deadline {
+                    state.timers.retries.remove(&id);
+                    return Ok(());
+                }
+                let sent = self.send(&retry.to, retry.body.clone()).await;
+                retry.backoff = (retry.backoff * 2).min(MAX_RETRY_MS);
+                retry.cancel = self.arm_retry(&id, retry.backoff)?;
+                match sent {
+                    Err(PeerError::Dial(_)) => Ok(()),
+                    result => result,
+                }
+            }
+        }
+    }
+
+    pub(super) async fn reconcile(self: &Arc<Self>, state: &mut State) -> Result<(), PeerError> {
+        let now = self.options.clock.now();
+        let snapshot = self.read(self.scope(state.known.iter())).await?;
+        let mut due = false;
+        let next = snapshot
+            .pending_requests
+            .iter()
+            .map(|record| (&record.envelope, record.body.expires_at))
+            .chain(
+                snapshot
+                    .outbound_requests
+                    .iter()
+                    .map(|record| (&record.envelope, record.body.expires_at)),
+            )
+            .filter_map(|(envelope, at)| at.filter(|_| envelope.deleted_at.is_none()))
+            .filter(|at| {
+                due |= *at <= now;
+                *at > now
+            })
+            .min();
+        if due {
+            self.social()
+                .prune_expired(&self.scope(state.known.iter()), now)
+                .await?;
+        }
+        let live: BTreeMap<_, _> = snapshot
+            .outbound_requests
+            .iter()
+            .filter_map(|record| {
+                let to = &record.body.to.key;
+                let blocked = snapshot.edges.iter().any(|edge| {
+                    edge.deleted_at.is_none()
+                        && edge.peer_key.as_ref() == Some(to)
+                        && edge.status == FriendStatus::Blocked
+                });
+                let deadline = record.body.expires_at?;
+                (!blocked
+                    && record.envelope.deleted_at.is_none()
+                    && record.body.status == FriendRequestStatus::Pending
+                    && deadline > now)
+                    .then_some((&record.envelope.id, (record, deadline)))
+            })
+            .collect();
+        state.timers.retries.retain(|id, _| live.contains_key(id));
+        for (id, (record, deadline)) in live {
+            if state.timers.retries.contains_key(id) {
+                continue;
+            }
+            let intro = self.introduction(
+                record
+                    .extra
+                    .get(REQUEST_INTRODUCTION_KEY)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            );
+            state.timers.retries.insert(
+                id.clone(),
+                Retry {
+                    to: record.body.to.key.clone(),
+                    deadline,
+                    backoff: FIRST_RETRY_MS,
+                    body: friend_request_body(
+                        self.key(),
+                        &intro,
+                        id,
+                        record.body.sent_at.get(),
+                        deadline.get(),
+                    )?,
+                    cancel: self.arm_retry(id, FIRST_RETRY_MS)?,
+                },
+            );
+        }
+        if next != state.timers.expiry.as_ref().map(|(at, _)| *at) {
+            if let Some((_, cancel)) = state.timers.expiry.take() {
+                cancel.cancel();
+            }
+            state.timers.expiry = next.map(|at| (at, self.schedule(at, Timer::Expiry(at))));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn flush(&self, state: &mut State, peer: &PeerKey) -> Result<(), PeerError> {
+        let now = self.options.clock.now();
+        if state
+            .timers
+            .last_flush
+            .get(peer)
+            .is_some_and(|last| now.get() - last.get() < MIN_FLUSH_GAP_MS)
+        {
+            return Ok(());
+        }
+        for retry in state
+            .timers
+            .retries
+            .values()
+            .filter(|retry| &retry.to == peer && now < retry.deadline)
+        {
+            state.timers.last_flush.insert(peer.clone(), now);
+            self.send(peer, retry.body.clone()).await?;
+        }
+        Ok(())
+    }
+}

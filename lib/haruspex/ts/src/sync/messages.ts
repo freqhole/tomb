@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { DeviceOpWireSchema, MAX_LINK_OPS } from "../devices/link/messages.js";
-import { peerKeyText } from "../devices/link/offer.js";
+import { MAX_LINK_OPS } from "../devices/link/messages.js";
+import { DeviceOpWireSchema, peerKeyText } from "../devices/wire.js";
 import type { KindEntry } from "../protocol/messages.js";
 import { reserveHaruspexKinds } from "../protocol/registry.js";
 import { MAX_CLOCK_SKEW_MS, parseHlc } from "./hlc.js";

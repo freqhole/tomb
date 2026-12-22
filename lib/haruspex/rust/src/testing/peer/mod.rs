@@ -1,5 +1,6 @@
 //! deterministic peer scenarios and in-process port implementations for tests.
-//! depends on the ports, not a peer core; omit `test-utils` to leave it out of a build.
+//! the runner depends on the ports; the world assembles actual cores for shared scenarios.
+//! omit `test-utils` to leave the harness out of a production build.
 
 mod adapter;
 mod cast;
@@ -7,6 +8,7 @@ mod clock;
 mod format;
 mod loopback;
 mod runner;
+mod world;
 
 #[cfg(test)]
 mod tests;
@@ -25,3 +27,4 @@ pub use loopback::LoopbackNetwork;
 pub use runner::{
     run_scenario, ScenarioEnv, ScenarioError, ScenarioReport, ScenarioStepResult, ScenarioStepper,
 };
+pub use world::{build_peer_world, CoreScenarioPeer};

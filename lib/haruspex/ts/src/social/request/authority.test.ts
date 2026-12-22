@@ -1,0 +1,52 @@
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+
+import type { DeviceOp } from "../../devices/ops.js";
+import { createAddKey, createGenesis, createRemoveKey } from "../../devices/statement.js";
+import { ed25519Signer } from "../../identity/ed25519.js";
+import { IncomingFriendRequestSchema, incomingFriendRequestToWire } from "../core/decision.js";
+import { UnixMillisSchema } from "../core/primitives.js";
+import { statementBytes, verifyFriendOrigin, type SocialOriginBinding } from "./origin.js";
+
+const fixture = JSON.parse(readFileSync(new URL("../../../../rust/fixtures/devices/authority.json", import.meta.url), "utf8")) as {
+  seeds: Record<string, number>;
+  cases: {
+    name: string; signer: string; by?: string; device?: string; stored?: string[]; authority?: string[];
+    repeatGenesis?: number; suite?: string; valid: boolean; proved?: number;
+  }[];
+};
+const signer = (name: string) => ed25519Signer(new Uint8Array(32).fill(fixture.seeds[name]));
+const genesis = signer("genesis");
+const phone = signer("phone");
+const now = UnixMillisSchema.parse(1);
+const first = await createGenesis(genesis);
+const added = await createAddKey(genesis.key, genesis, phone, [first.id], now);
+const ops: Record<string, DeviceOp> = {
+  genesis: first,
+  phone: added,
+  "bad-phone": { ...added, signature: { ...added.signature, value: "AA" } },
+  "other-genesis": await createGenesis(signer("outsider")),
+  "remove-phone": await createRemoveKey(genesis.key, genesis, phone.key, [added.id], now),
+  "remove-genesis": await createRemoveKey(genesis.key, phone, genesis.key, [added.id], now),
+};
+
+it.each(fixture.cases)("$name", async (item) => {
+  const binding: SocialOriginBinding = {
+    kind: "incoming_friend_request",
+    immediateSender: signer(item.device ?? "relay").key,
+    target: signer("target").key,
+    event: incomingFriendRequestToWire(IncomingFriendRequestSchema.parse({
+      request_id: "authority", from: genesis.key, introduction: { name: "nancy" }, source: "direct",
+    })),
+  };
+  const signed = await signer(item.signer).sign(statementBytes(binding));
+  const result = await verifyFriendOrigin({
+    ...signed, suite: item.suite ?? signed.suite, by: item.by ? signer(item.by).key : undefined,
+  }, binding, {
+    device: item.device ? signer(item.device).key : undefined,
+    stored: item.stored?.map((id) => ops[id]),
+    authority: item.repeatGenesis === undefined ? item.authority?.map((id) => ops[id]) : Array(item.repeatGenesis).fill(first),
+  });
+  expect(result !== null).toBe(item.valid);
+  if (item.valid) expect(result?.proved).toHaveLength(item.proved ?? 0);
+});

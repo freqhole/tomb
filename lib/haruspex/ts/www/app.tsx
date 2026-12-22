@@ -1,6 +1,6 @@
 import { createMemo, onMount, Show } from "solid-js";
-import { createHubSelection } from "../src/solid/index.js";
-import { connectHub } from "../src/hub/index.js";
+import { createLychgateSelection } from "../src/solid/index.js";
+import { connectLychgate } from "../src/lychgate/index.js";
 import { UiI18nProvider } from "../src/solid/ui/i18n/context.jsx";
 import { siteConfig as config } from "./site.config.js";
 
@@ -8,8 +8,8 @@ export function App() {
   const Selector = config.components.Selector;
   const Accounts = config.components.Accounts;
   const t = config.translate;
-  const selection = createHubSelection({
-    initialHub: config.initialHub,
+  const selection = createLychgateSelection({
+    initialLychgate: config.initialLychgate,
     store: config.directory,
     onError: config.onError,
   });
@@ -17,10 +17,10 @@ export function App() {
     const target = selection.selected();
     if (!target) return null;
     try {
-      return { client: connectHub(target, config.adapters) };
+      return { client: connectLychgate(target, config.adapters) };
     } catch (error) {
       config.onError(error);
-      return { error: error instanceof Error ? error.message : t("hub-connection-failed") };
+      return { error: error instanceof Error ? error.message : t("lychgate-connection-failed") };
     }
   });
   onMount(() => {

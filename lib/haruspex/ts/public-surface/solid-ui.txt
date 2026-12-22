@@ -184,6 +184,8 @@ PersonRow
 PersonRowClasses
 PersonRowProps
 PersonView
+PresenceAudienceChoice
+PresenceAudienceChoiceProps
 PresenceDot
 PresenceDotClasses
 PresenceDotProps
@@ -200,6 +202,12 @@ ProfileViewClasses
 ProfileViewDetails
 ProfileViewProps
 ProfileVisibility
+ReachabilityChoice
+ReachabilityChoiceProps
+ReachabilityView
+RelaySettings
+RelaySettingsProps
+RelaySettingsView
 RequestBox
 RequestBoxClasses
 RequestBoxHeader

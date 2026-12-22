@@ -1,0 +1,133 @@
+import { createMemoryDeviceOpStore } from "../../devices/memory.js";
+import type { DeviceOp } from "../../devices/ops.js";
+import { deriveDeviceSet } from "../../devices/replay.js";
+import { createAddKey, createGenesis, createRemoveKey } from "../../devices/statement.js";
+import type { PeerKey } from "../../identity/index.js";
+import { bindingFor } from "../../peer/core/proof.js";
+import { encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
+import type { FriendRequestMessage } from "../../protocol/messages.js";
+import { UnixMillisSchema } from "../../social/core/primitives.js";
+import { statementBytes } from "../../social/request/origin.js";
+import { addressIdentity, cast, castAddressSigner, castByKey, castKey, castSigner, isCastAddress } from "./cast.js";
+import { previousPeers, type DeclaredScenario } from "./declared.js";
+import type { CastAddress, ScenarioView } from "./types.js";
+import { buildAddressWorld } from "./world.js";
+
+export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) {
+  const { cast: names, peers: setups } = scenario;
+  const identities = [...new Set(names.map(addressIdentity))];
+  const key = (name: CastAddress) => castAddressSigner(name).key;
+  const addresses = new Map(names.map((name) => [key(name), name]));
+  const label = (key: PeerKey) => addresses.get(key) ?? castByKey(key)?.name ?? key;
+  const history = new Map<PeerKey, readonly DeviceOp[]>();
+  const stores = new Map(names.map((name) => [name, createMemoryDeviceOpStore()]));
+  for (const identity of identities) {
+    const signer = castSigner(identity);
+    const ops = [await createGenesis(signer)];
+    for (const name of names) {
+      if (name === identity || addressIdentity(name) !== identity || setups?.[name]?.linked === false) continue;
+      ops.push(await createAddKey(signer.key, signer, castAddressSigner(name), [ops.at(-1)!.id], UnixMillisSchema.parse(0)));
+    }
+    history.set(signer.key, ops);
+  }
+  for (const [name, ops] of stores) {
+    const own = addressIdentity(name);
+    for (const identity of new Set([own, ...(setups?.[name]?.knows ?? [])])) {
+      const ref = castKey(identity);
+      const held = history.get(ref);
+      if (held === undefined) throw new Error(`no device history for ${identity}`);
+      await ops.put(ref, held);
+    }
+  }
+  const world = buildAddressWorld(names, previousPeers(scenario), setups, (name) => {
+    const own = addressIdentity(name);
+    const siblings = names.filter((peer) => peer !== name && addressIdentity(peer) === own);
+    return {
+      devices: { identity: castKey(own), ops: stores.get(name)! },
+      ...(siblings.length > 0 ? { sync: { siblings: siblings.filter((peer) => setups?.[peer]?.linked !== false).map(key) } } : {}),
+    };
+  });
+
+  for (const name of names) {
+    const adapter = world.adapters[name];
+    const signer = castAddressSigner(name);
+    const identity = castKey(addressIdentity(name));
+    const ops = stores.get(name)!;
+    const send = async (target: CastAddress, message: WireMessage) => {
+      const dialed = await world.network.transportFor(signer.key).dial(key(target));
+      if (!dialed.ok) return { ok: false as const, error: `device probe dial failed: ${dialed.error.kind}` };
+      try {
+        await dialed.stream.send(encodeWire(message));
+        return { ok: true as const };
+      } finally {
+        dialed.stream.close();
+      }
+    };
+    world.adapters[name] = {
+      ...adapter,
+      async run(command: string, args: Readonly<Record<string, unknown>>) {
+        if (command === "linkDevice" || command === "removeDevice") {
+          const member = args.device;
+          if (!isCastAddress(member) || addressIdentity(member) !== addressIdentity(name) || !stores.has(member)) {
+            return { ok: false as const, error: "expected a declared device of this identity" };
+          }
+          const held = await ops.list(identity);
+          const { heads } = await deriveDeviceSet(held);
+          const now = world.clock.now();
+          const operation = command === "linkDevice"
+            ? await createAddKey(identity, signer, castAddressSigner(member), heads, now)
+            : await createRemoveKey(identity, signer, key(member), heads, now);
+          if ((await deriveDeviceSet([...held, operation])).rejected.some(({ id }) => id === operation.id)) {
+            return { ok: false as const, error: "device operation was rejected" };
+          }
+          await ops.put(identity, [operation]);
+          if (command === "linkDevice") await stores.get(member)!.put(identity, [...held, operation]);
+          return { ok: true as const };
+        }
+        if (command === "deviceHeartbeat" || command === "deviceStatement" || command === "deviceOps") {
+          if (!isCastAddress(args.to) || !isCastAddress(args.as ?? name)) {
+            return { ok: false as const, error: "device probe expects cast addresses" };
+          }
+          const author = castKey(addressIdentity(isCastAddress(args.as) ? args.as : name));
+          const held = await ops.list(identity);
+          const authority = args.authority === "none" ? undefined
+            : args.authority === "genesis" ? held.filter(({ statement }) => statement.kind === "genesis") : held;
+          if (command === "deviceOps") {
+            return send(args.to, { type: "haruspex:device-ops", v: 1, identity: author, ops: authority ?? [] });
+          }
+          if (command === "deviceHeartbeat") {
+            return send(args.to, { type: "heartbeat", v: 1, nodeId: author, username: cast[addressIdentity(name)].name });
+          }
+          const target = castKey(addressIdentity(args.to));
+          const request: FriendRequestMessage = {
+            type: "friend-request", v: 1, fromNodeId: author, fromUsername: cast[addressIdentity(name)].name,
+            requestId: typeof args.id === "string" ? args.id : `${name}:device-probe`,
+          };
+          const binding = bindingFor(author, target, request, world.clock.now())!;
+          return send(args.to, {
+            ...request, authority,
+            signature: { ...await signer.sign(statementBytes(binding)), ...(signer.key !== author && { by: signer.key }) },
+          });
+        }
+        return adapter.run(command, args);
+      },
+      async view(): Promise<ScenarioView> {
+        const deviceSets: NonNullable<ScenarioView["deviceSets"]> = Object.fromEntries(
+          await Promise.all((await ops.identities()).map(async (ref) => {
+            const { devices } = await deriveDeviceSet(await ops.list(ref));
+            return [label(ref), {
+              active: devices.filter(({ status }) => status === "active").map(({ key }) => label(key)),
+              removed: devices.filter(({ status }) => status === "removed").map(({ key }) => label(key)),
+            }];
+          })),
+        );
+        const held = await Promise.all(identities.map(async (ref) =>
+          (await world.held[name].forTarget(castKey(ref), 1)).length ? [ref] : []));
+        const presenceTransitions = world.trace[name].flatMap((event) =>
+          event.kind === "presence" ? [{ peer: label(event.peer), online: event.online }] : []);
+        return { ...await adapter.view(), deviceSets, presenceTransitions, relayHeldFor: held.flat() };
+      },
+    };
+  }
+  return world;
+}

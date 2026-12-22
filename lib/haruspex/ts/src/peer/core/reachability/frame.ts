@@ -21,6 +21,7 @@ export function messageClass(type: unknown): MessageClass {
     case "friend-accept-ack": return "friend_outcome";
     case "haruspex:relay-put": return "relay_put";
     case "haruspex:relay-items": return "relay_items";
+    case "haruspex:device-ops": return "device_ops";
     case "heartbeat": return "heartbeat";
     case "profile-request":
     case "profile-response": return "profile";

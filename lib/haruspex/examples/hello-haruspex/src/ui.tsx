@@ -2,9 +2,9 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { HelloApi, HelloEvent, HelloIdentity } from "./api.js";
 import { InboxPanel } from "@freqhole/haruspex/solid/panel";
-import { HubAccountPanel, HubSelector } from "@freqhole/haruspex/solid/views";
-import { createHubSelection } from "@freqhole/haruspex/solid";
-import { createHttpHubClient, createIdbHubDirectoryStore } from "@freqhole/haruspex/hub";
+import { LychgateAccountPanel, LychgateSelector } from "@freqhole/haruspex/solid/views";
+import { createLychgateSelection } from "@freqhole/haruspex/solid";
+import { createHttpLychgateClient, createIdbLychgateDirectoryStore } from "@freqhole/haruspex/lychgate";
 import type { InboxPanelInput } from "@freqhole/haruspex/panel";
 
 function CopyValue(props: { label: string; value: string }) {
@@ -64,17 +64,17 @@ export function HelloApp(props: { api: HelloApi }) {
   const [loading, setLoading] = createSignal(true);
   const [identityError, setIdentityError] = createSignal("");
 
-  const hubSelection = createHubSelection({
-    store: createIdbHubDirectoryStore("hello-hub-directory"),
+  const lychgateSelection = createLychgateSelection({
+    store: createIdbLychgateDirectoryStore("hello-hub-directory"),
     onError: (error) => setNotice(error instanceof Error ? error.message : String(error)),
   });
-  const selectedHub = createMemo(() => {
-    const target = hubSelection.selected();
-    return target?.type === "http" ? createHttpHubClient(target.url) : null;
+  const selectedLychgate = createMemo(() => {
+    const target = lychgateSelection.selected();
+    return target?.type === "http" ? createHttpLychgateClient(target.url) : null;
   });
-  const selectedHubIsP2p = createMemo(() => hubSelection.selected()?.type === "p2p");
+  const selectedLychgateIsP2p = createMemo(() => lychgateSelection.selected()?.type === "p2p");
   const selectedP2pNodeId = createMemo(() => {
-    const target = hubSelection.selected();
+    const target = lychgateSelection.selected();
     return target?.type === "p2p" ? target.peerAddr : null;
   });
 
@@ -112,7 +112,7 @@ export function HelloApp(props: { api: HelloApi }) {
 
   onMount(() => {
     void refresh();
-    void hubSelection.load();
+    void lychgateSelection.load();
     let disposed = false;
     let unsubscribe: (() => void) | undefined;
     if (props.api.capabilities.events) {
@@ -180,8 +180,8 @@ export function HelloApp(props: { api: HelloApi }) {
               <Show when={friendLink()}>
                 <CopyValue label="generated node link" value={friendLink()} />
               </Show>
-              <Show when={current().hubUrl} fallback={<p>no account hub is embedded</p>}>
-                {(hubUrl) => <CopyValue label="account hub URL" value={hubUrl()} />}
+              <Show when={current().hubUrl} fallback={<p>no account lychgate is embedded</p>}>
+                {(hubUrl) => <CopyValue label="account lychgate URL" value={hubUrl()} />}
               </Show>
             </>
           )}
@@ -193,17 +193,17 @@ export function HelloApp(props: { api: HelloApi }) {
           <p>{props.api.capabilities.profileNotice ?? "profile setup is carried in this app mode."}</p>
         </section>
       </Show>
-      <HubSelector selection={hubSelection} />
-      <Show when={selectedHub()}>
+      <LychgateSelector selection={lychgateSelection} />
+      <Show when={selectedLychgate()}>
         {(client) => (
-          <HubAccountPanel
+          <LychgateAccountPanel
             client={client()}
             onError={(error) => setNotice(error instanceof Error ? error.message : String(error))}
           />
         )}
       </Show>
-      <Show when={selectedHubIsP2p()}>
-        <p>this example has no iroh hub client. add an HTTP hub for account and group panels; the selected P2P node is only a candidate access-request target.</p>
+      <Show when={selectedLychgateIsP2p()}>
+        <p>this example has no iroh lychgate client. add an HTTP lychgate for account and group panels; the selected P2P node is only a candidate access-request target.</p>
       </Show>
       <Show when={identity() && props.api.capabilities.friends}>
         <section aria-label="people">
@@ -236,7 +236,7 @@ export function HelloApp(props: { api: HelloApi }) {
         <section aria-label="access requests">
           <h2>ask for access</h2>
           <Show when={selectedP2pNodeId()} fallback={
-            <p>select a P2P node ID in the hub selector above to choose an access-request target. an HTTP hub is not a P2P target.</p>
+            <p>select a P2P node ID in the lychgate selector above to choose an access-request target. an HTTP lychgate is not a P2P target.</p>
           }>
             {(nodeId) => (
               <>

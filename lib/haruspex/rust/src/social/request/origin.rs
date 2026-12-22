@@ -4,9 +4,9 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::identity::{verify_signature, Signature};
-
 use super::super::service::relay::{RelayEvent, RelayOriginBinding, RelayOriginVerifier};
+
+mod authority;
 
 pub const FRIEND_REQUEST_DOMAIN: &str = "haruspex/friend-request/v1";
 pub const FRIEND_OUTCOME_DOMAIN: &str = "haruspex/friend-outcome/v1";
@@ -56,23 +56,11 @@ pub fn statement_bytes(binding: &RelayOriginBinding) -> Result<Vec<u8>, serde_js
     crate::record::canonical_json(&statement).map(String::into_bytes)
 }
 
-/// verifies origin evidence that is the json of a [`Signature`] by the key named in `from`.
-/// an outcome verifies only when its origin resolved it.
+/// verifies a friend statement's signature and any accompanying device authority.
 pub struct SignedOriginVerifier;
 
 impl RelayOriginVerifier for SignedOriginVerifier {
     fn verify(&self, evidence: &[u8], binding: &RelayOriginBinding) -> bool {
-        let origin = match &binding.event {
-            RelayEvent::Request(request) => &request.from,
-            RelayEvent::Outcome(outcome) if outcome.from == outcome.resolved_by => &outcome.from,
-            RelayEvent::Outcome(_) => return false,
-        };
-        let (Ok(signature), Ok(statement)) = (
-            serde_json::from_slice::<Signature>(evidence),
-            statement_bytes(binding),
-        ) else {
-            return false;
-        };
-        verify_signature(origin, &statement, &signature)
+        self.verify_evidence(evidence, binding, None, &[]).is_some()
     }
 }

@@ -1,0 +1,196 @@
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::{
+    identity::PeerKey,
+    protocol::FriendzMessage,
+    social::{
+        decision_ids_for, friend_outcome_body, record_id_lookup_key, statement_bytes, DecisionIds,
+        Effect, EffectExecutor, EffectReceipt, EffectReport, EffectStatus, FriendOutcome,
+        Introduction, RelayOriginBinding, RequestId, SendFriendRequestEvent,
+        SendFriendRequestOutcome,
+    },
+};
+
+use super::{proof, Context, PeerCore, PeerError};
+
+impl PeerCore {
+    /// queues a request even when the initial dial fails; delivery failures appear in findings.
+    pub async fn add_friend(&self, to: PeerKey, message: Option<String>) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        let mut state = ctx.state.lock().await;
+        let ids = decision_ids_for(
+            &ctx.options.ids.next("event"),
+            "send_friend_request",
+            &to,
+            &ctx.options.ids.next("request"),
+            None,
+        )
+        .map_err(PeerError::Invalid)?;
+        let scope = ctx.scope([&to]);
+        let sent = ctx
+            .social()
+            .send_friend_request(
+                &SendFriendRequestEvent {
+                    to: to.clone(),
+                    introduction: ctx.introduction(message),
+                },
+                &scope,
+                ctx.options.clock.now(),
+                &ids,
+            )
+            .await?;
+        if let SendFriendRequestOutcome::Refused(reason) = sent.outcome {
+            return Err(PeerError::Refused(reason));
+        }
+        state.known.insert(to);
+        ctx.reconcile(&mut state).await
+    }
+
+    pub async fn accept_request(&self, from: &PeerKey, id: &RequestId) -> Result<(), PeerError> {
+        self.resolve(from, id, FriendOutcome::Accepted).await
+    }
+
+    pub async fn decline_request(&self, from: &PeerKey, id: &RequestId) -> Result<(), PeerError> {
+        self.resolve(from, id, FriendOutcome::Rejected).await
+    }
+
+    async fn resolve(
+        &self,
+        from: &PeerKey,
+        id: &RequestId,
+        outcome: FriendOutcome,
+    ) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        let mut state = ctx.state.lock().await;
+        let ids = decision_ids_for(
+            &ctx.options.ids.next("event"),
+            "resolve_request",
+            from,
+            id.as_str(),
+            None,
+        )
+        .map_err(PeerError::Invalid)?;
+        let accepted = outcome == FriendOutcome::Accepted;
+        let (_, event) = ctx
+            .social()
+            .resolve_request(
+                &ctx.scope([from]),
+                from,
+                id,
+                outcome,
+                ctx.options.clock.now(),
+                &ids,
+            )
+            .await?;
+        state.known.insert(from.clone());
+        let body = friend_outcome_body(
+            ctx.key(),
+            accepted,
+            Some(&ctx.options.identity),
+            id.as_str(),
+            event.resolved_at.get(),
+            event.request_deadline.map(|at| at.get()),
+        )?;
+        if let Err(error) = ctx.send(from, body).await {
+            ctx.finding("outcome_unsent", error);
+        }
+        ctx.reconcile(&mut state).await
+    }
+
+    pub async fn block(&self, peer: &PeerKey) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        let mut state = ctx.state.lock().await;
+        let event_key = ctx.options.ids.next("event");
+        let target = peer
+            .canonical_text()
+            .map_err(|_| PeerError::Invalid("invalid peer key"))?;
+        let values = BTreeMap::from([(
+            record_id_lookup_key(&event_key, "friend_edge", &target),
+            ctx.options.ids.next("edge"),
+        )]);
+        ctx.social()
+            .block_peer(
+                peer,
+                &ctx.scope([peer]),
+                ctx.options.clock.now(),
+                &DecisionIds { event_key, values },
+            )
+            .await?;
+        state.known.insert(peer.clone());
+        ctx.reconcile(&mut state).await
+    }
+
+    pub async fn unblock(&self, peer: &PeerKey) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        let _state = ctx.state.lock().await;
+        ctx.social()
+            .unblock_peer(peer, &ctx.scope([peer]), ctx.options.clock.now())
+            .await?;
+        Ok(())
+    }
+}
+
+impl Context {
+    pub(super) fn introduction(&self, message: Option<String>) -> Introduction {
+        let profile = &self.options.identity;
+        Introduction {
+            name: profile.name.clone(),
+            bio: profile.bio.clone(),
+            avatar: profile.avatar.clone(),
+            accent: profile.accent,
+            message,
+            via: None,
+            vouched_by: None,
+        }
+    }
+
+    pub(super) async fn send(&self, to: &PeerKey, body: Value) -> Result<(), PeerError> {
+        let FriendzMessage::Core(mut message) = serde_json::from_value(body)? else {
+            return Err(PeerError::Invalid("send effect is not a core message"));
+        };
+        if let Some(event) = proof::event(self.key(), &message, self.options.clock.now())? {
+            let binding = RelayOriginBinding::new(self.key().clone(), to.clone(), event);
+            let signature = self.options.signer.sign(&statement_bytes(&binding)?)?;
+            message.set_friend_signature(signature);
+        }
+        let frame = super::frame::encode(&FriendzMessage::Core(message))?;
+        let stream = self.options.transport.dial(to).await?;
+        let sent = stream.send(frame).await;
+        stream.close();
+        Ok(sent?)
+    }
+}
+
+#[async_trait]
+impl EffectExecutor for Context {
+    async fn execute(&self, effects: &[Effect]) -> Vec<EffectReport> {
+        #[derive(Deserialize)]
+        struct Send {
+            to: PeerKey,
+            message: Value,
+        }
+        let mut reports = Vec::with_capacity(effects.len());
+        for effect in effects {
+            let sent = match serde_json::from_value::<Send>(effect.kind.clone()) {
+                Ok(send) => self.send(&send.to, send.message).await,
+                Err(error) => Err(error.into()),
+            };
+            let status = match sent {
+                Ok(()) => EffectStatus::Completed,
+                Err(error) => {
+                    self.finding("send_failed", format!("{}: {error}", effect.id.as_str()));
+                    EffectStatus::Failed
+                }
+            };
+            reports.push(EffectReport::Executed(EffectReceipt {
+                effect_id: effect.id.clone(),
+                status,
+            }));
+        }
+        reports
+    }
+}

@@ -2,20 +2,20 @@
 // holds items for its friends in a memory relay store and keeps its outcome outbox across restarts.
 
 import type { PeerKey } from "../../identity/index.js";
-import { createPeer, type Peer } from "../../peer/peer.js";
+import { createPeer, type Peer, type PeerOptions } from "../../peer/peer.js";
 import { peerCoreSnapshot } from "../../peer/core/ids.js";
 import type { TraceEvent } from "../../peer/trace.js";
 import { createMemoryRelayStore } from "../../relay/memory.js";
 import { DEFAULT_RELAY_POLICY, type RelayStore } from "../../relay/ports.js";
 import { createMemorySocialStore } from "../../social/store/memory.js";
 import type { Transport } from "../../transport/ports.js";
-import { cast, castByKey, castSigner, createSeqIds } from "./cast.js";
+import { addressIdentity, cast, castAddressSigner, castByKey, createSeqIds } from "./cast.js";
 import { createScenarioPeer } from "./adapter.js";
 import { createManualClock } from "./clock.js";
 import type { PeerSetup } from "./declared.js";
 import { createLoopbackNetwork } from "./loopback.js";
 import { createProbe } from "./probe.js";
-import type { CastName, ScenarioEnv, ScenarioPeer } from "./types.js";
+import type { CastAddress, CastName, ScenarioEnv, ScenarioPeer } from "./types.js";
 
 export const castDirectory = {
   nameOf: (key: PeerKey) => castByKey(key)?.name,
@@ -51,24 +51,37 @@ export function buildWorld(
   wrap?: (transport: Transport, name: CastName) => Transport,
   setups?: Readonly<Partial<Record<CastName, PeerSetup>>>,
 ) {
+  return buildAddressWorld<CastName>(names, wrap, setups);
+}
+
+export function buildAddressWorld<Name extends CastAddress>(
+  names: readonly Name[],
+  wrap?: (transport: Transport, name: Name) => Transport,
+  setups?: Readonly<Partial<Record<Name, PeerSetup>>>,
+  deviceOptions?: (name: Name) => Pick<PeerOptions, "devices" | "sync">,
+) {
   const clock = createManualClock();
   const network = createLoopbackNetwork({ clock });
-  const stores = Object.fromEntries(names.map((name) => [name, socialStore(name, setups?.[name])]));
-  const dials = Object.fromEntries(names.map((name) => [name, [] as string[]])) as Record<CastName, string[]>;
-  const held = Object.fromEntries(names.map((name) => [name, createMemoryRelayStore()])) as Record<CastName, RelayStore>;
+  const stores = Object.fromEntries(names.map((name) => [name, socialStore(addressIdentity(name), setups?.[name])]));
+  const dials = Object.fromEntries(names.map((name) => [name, [] as string[]])) as Record<Name, string[]>;
+  const held = Object.fromEntries(names.map((name) => [name, createMemoryRelayStore()])) as Record<Name, RelayStore>;
+  const signers = new Map(names.map((name) => [name, castAddressSigner(name)]));
+  const addresses = new Map<string, string>([...signers].map(([name, signer]) => [signer.key, name]));
   const peers = Object.fromEntries(names.map((name) => {
-    const member = cast[name];
+    const member = cast[addressIdentity(name)];
     const setup = setups?.[name];
-    const base = countingTransport(network.transportFor(member.key), dials[name]);
+    const signer = signers.get(name)!;
+    const base = countingTransport(network.transportFor(signer.key), dials[name]);
     return [name, createPeer({
       identity: { key: member.key, card: member.card },
       store: stores[name],
       transport: wrap ? wrap(base, name) : base,
-      signer: castSigner(name),
+      signer,
       clock,
       ids: createSeqIds(name),
       directory: castDirectory,
       reachability: setup?.reachability === "default" ? undefined : setup?.reachability ?? "open",
+      ...deviceOptions?.(name),
       relay: {
         store: setup?.alters === "expiry" ? extendingExpiry(held[name]) : held[name],
         policy: setup?.holds === "nobody" ? { ...DEFAULT_RELAY_POLICY, holdFor: "nobody" } : DEFAULT_RELAY_POLICY,
@@ -76,18 +89,19 @@ export function buildWorld(
         outbox: createMemoryRelayStore(),
       },
     })];
-  })) as Record<CastName, Peer>;
+  })) as Record<Name, Peer>;
   const adapters = Object.fromEntries(names.map((name) => [
-    name, createScenarioPeer(name, peers[name], dials[name], createProbe(network.transportFor(cast[name].key))),
-  ])) as Record<CastName, ScenarioPeer>;
+    name, createScenarioPeer(name, peers[name], dials[name], createProbe(network.transportFor(signers.get(name)!.key)),
+      (key) => addresses.get(key) ?? castDirectory.nameOf(key as PeerKey) ?? key),
+  ])) as Record<Name, ScenarioPeer<Name>>;
   const orderedTrace: { peer: PeerKey; event: TraceEvent }[] = [];
   const trace = Object.fromEntries(names.map((name) => {
     const events: TraceEvent[] = [];
     const peer = peers[name];
     peer.trace(event => { events.push(event); orderedTrace.push({ peer: peer.key, event }); });
     return [name, events];
-  })) as Record<CastName, TraceEvent[]>;
-  const env: ScenarioEnv = { peers: adapters, clock, network };
+  })) as Record<Name, TraceEvent[]>;
+  const env: ScenarioEnv<Name> = { peers: adapters, clock, network };
   return { clock, network, peers, adapters, env, stores, held, trace, orderedTrace };
 }
 

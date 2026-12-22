@@ -4,17 +4,18 @@
 
 import { base64url } from "../../../identity/foundation/base64url.js";
 import type { PeerKey } from "../../../identity/index.js";
-import type { Signature } from "../../../identity/signing.js";
 import { relayItemId } from "../../../relay/id.js";
 import { createMemoryRelayStore } from "../../../relay/memory.js";
-import { MAX_RELAY_BATCH, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION } from "../../../relay/messages.js";
+import { MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION } from "../../../relay/messages.js";
 import type { RelayPolicy, RelayStore } from "../../../relay/ports.js";
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import type { SocialOriginBinding } from "../../../social/request/origin.js";
 import type { Cancel } from "../../ports.js";
 import type { CoreContext, Relay, RelayExchange } from "../context.js";
+import { targets } from "../devices/dial.js";
 import { receiveRelayItems } from "../inbound.js";
+import type { FriendProof } from "../proof.js";
 import { friendKind, friendPayload } from "./payload.js";
 import { openSession } from "./session.js";
 
@@ -71,7 +72,7 @@ export function createRelay(ctx: CoreContext): Relay {
 
   /** gives `peer` what `store` holds for it, a batch at a time, until it stops taking. */
   async function push(
-    store: RelayStore, name: string, peer: PeerKey, offered?: RelayExchange,
+    store: RelayStore, name: string, peer: PeerKey, offered?: RelayExchange, device?: PeerKey,
   ): Promise<boolean> {
     const key = `${name}:${peer}`;
     if (!visible() || pushing.has(key)) return false;
@@ -85,7 +86,7 @@ export function createRelay(ctx: CoreContext): Relay {
       let items = await store.forTarget(peer, MAX_RELAY_BATCH);
       if (items.length === 0) return true;
       if (!visible()) return false;
-      const opened = offered === undefined ? await openSession(ctx, peer) : undefined;
+      const opened = offered === undefined ? await openSession(ctx, peer, { device }) : undefined;
       if (typeof opened === "string") return false;
       const session = offered ?? opened;
       if (session === undefined) return false;
@@ -120,7 +121,7 @@ export function createRelay(ctx: CoreContext): Relay {
   }
 
   async function pull(peer: PeerKey): Promise<void> {
-    const session = await openSession(ctx, peer, pulls);
+    const session = await openSession(ctx, peer, { pulls });
     if (typeof session === "string") return;
     try {
       for (let message = await session.reply(); message !== undefined && !closed; message = await session.reply()) {
@@ -129,7 +130,9 @@ export function createRelay(ctx: CoreContext): Relay {
           return;
         }
         if (message.type !== "haruspex:relay-items") return;
-        await session.send({ type: "haruspex:relay-taken", v: 1, ids: await receiveRelayItems(ctx, peer, message, true) });
+        const ids = await receiveRelayItems(ctx, peer, message, true);
+        if (!ids.length) return;
+        await session.send({ type: "haruspex:relay-taken", v: 1, ids });
       }
     } finally {
       session.close();
@@ -173,11 +176,15 @@ export function createRelay(ctx: CoreContext): Relay {
     });
   }
 
-  async function handOff(binding: SocialOriginBinding, signature: Signature): Promise<boolean> {
+  async function handOff(binding: SocialOriginBinding, { signature, authority }: FriendProof): Promise<boolean> {
     if (!visible()) return false;
     const kind = friendKind(binding);
-    const payload = friendPayload(binding, signature);
+    const payload = friendPayload(binding, signature, authority);
     const target = binding.target;
+    if (payload.length > MAX_RELAY_PAYLOAD_BYTES) {
+      ctx.emergent("relay_payload_too_large", "the signed friend statement exceeds the relay payload limit", target);
+      return false;
+    }
     if (binding.kind === "friend_request_outcome") {
       const now = ctx.clock.now();
       await outbox.put({
@@ -194,20 +201,30 @@ export function createRelay(ctx: CoreContext): Relay {
     let accepted = 0;
     for (const relay of await candidates(target)) {
       if (accepted >= MAX_RELAYS || !visible()) break;
-      const session = await openSession(ctx, relay);
-      if (session === "silent") silent.add(relay);
-      if (typeof session === "string") continue;
-      try {
+      let anyAccepted = false;
+      for (const device of await targets(ctx, relay)) {
         if (!visible()) break;
-        await session.send({ type: "haruspex:relay-put", v: 1, kind, target, payload: base64url(payload) });
-        const ack = await session.reply();
-        if (ack?.type !== "haruspex:relay-ack") continue;
-        if (ctx.trace.active) ctx.trace.emit({ kind: "handed_to_relay", item: ack.id, relay, result: ack.result });
-        if (ack.result === "refused") ctx.emergent("relay_refused", `a relay refused to hold an item: ${ack.reason ?? "no reason"}`);
-        else accepted++;
-      } finally {
-        session.close();
+        try {
+          const session = await openSession(ctx, relay, { device });
+          if (session === "silent" && !ctx.devices) silent.add(relay);
+          if (typeof session === "string") continue;
+          try {
+            if (!visible()) break;
+            await session.send({ type: "haruspex:relay-put", v: 1, kind, target, payload: base64url(payload) });
+            const ack = await session.reply();
+            if (ack?.type !== "haruspex:relay-ack") continue;
+            if (ctx.trace.active) ctx.trace.emit({ kind: "handed_to_relay", item: ack.id, relay, result: ack.result });
+            if (ack.result === "refused") ctx.emergent("relay_refused", `a relay refused to hold an item: ${ack.reason ?? "no reason"}`);
+            else anyAccepted = true;
+          } finally {
+            session.close();
+          }
+        } catch (error) {
+          if (!ctx.devices) throw error;
+          ctx.emergent("relay_device_failed", error instanceof Error ? error.message : String(error), relay);
+        }
       }
+      if (anyAccepted) accepted++;
     }
     if (accepted > 0 && binding.kind === "incoming_friend_request") held.add(binding.event.request_id);
     return accepted > 0;
@@ -215,7 +232,7 @@ export function createRelay(ctx: CoreContext): Relay {
 
   return {
     features: { [RELAY_ITEMS_FEATURE]: RELAY_ITEMS_VERSION },
-    arrived: deliver,
+    arrived: (peer, device) => deliver(peer, undefined, device),
     servePull: deliver,
     refresh,
     handOff,
@@ -231,11 +248,11 @@ export function createRelay(ctx: CoreContext): Relay {
     },
   };
 
-  async function deliver(peer: PeerKey, session?: RelayExchange): Promise<void> {
-    const complete = await push(outbox, "outbox", peer, session);
+  async function deliver(peer: PeerKey, session?: RelayExchange, device?: PeerKey): Promise<void> {
+    const complete = await push(outbox, "outbox", peer, session, device);
     if (session !== undefined && !complete) return;
     if (visible() && (relays.includes(peer) || (await friends()).includes(peer))) {
-      await push(store, "held", peer, session);
+      await push(store, "held", peer, session, device);
     }
   }
 }

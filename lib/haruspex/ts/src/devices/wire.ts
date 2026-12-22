@@ -1,0 +1,41 @@
+import { z } from "zod";
+
+import { parsePeerKey } from "../identity/foundation/peer-key.js";
+import type { PeerKey } from "../identity/foundation/types.js";
+import { MAX_SIGNATURE_SUITE_BYTES, MAX_SIGNATURE_VALUE_BYTES } from "../identity/verify-signature.js";
+import { UnixMillisSchema } from "../social/core/primitives.js";
+import type { DeviceOp, DeviceOpStatement } from "./ops.js";
+
+export const MAX_FRIEND_AUTHORITY = 32;
+export const MAX_DEVICE_OPS = 64;
+export const peerKeyText = z.custom<PeerKey>((value) =>
+  typeof value === "string" && value.length <= 256 && parsePeerKey(value).ok);
+
+const encoder = new TextEncoder();
+export const SignatureWireSchema = z.strictObject({
+  suite: z.string().refine((text) => {
+    const bytes = encoder.encode(text).length;
+    return bytes >= 1 && bytes <= MAX_SIGNATURE_SUITE_BYTES;
+  }),
+  value: z.string().refine((text) => encoder.encode(text).length <= MAX_SIGNATURE_VALUE_BYTES),
+});
+export const FriendSignatureWireSchema = z.object({ ...SignatureWireSchema.shape, by: peerKeyText.optional() });
+export type FriendSignature = z.infer<typeof FriendSignatureWireSchema>;
+
+export const DeviceOpDepIds = z.array(z.string().min(1).max(128)).max(64);
+export const DeviceOpStatementWireSchema = z.object({
+  identity: peerKeyText,
+  kind: z.enum(["genesis", "add_key", "remove_key"]),
+  key: peerKeyText,
+  by: peerKeyText,
+  deps: DeviceOpDepIds.readonly(),
+  at: UnixMillisSchema,
+  label: z.string().refine((text) => [...text].length <= 64).optional(),
+}) satisfies z.ZodType<DeviceOpStatement, unknown>;
+export const DeviceOpWireSchema = z.object({
+  id: z.string().min(1).max(128),
+  statement: DeviceOpStatementWireSchema,
+  signature: SignatureWireSchema,
+  accepted: SignatureWireSchema.optional(),
+}) satisfies z.ZodType<DeviceOp, unknown>;
+export const FriendAuthorityWireSchema = z.array(DeviceOpWireSchema).max(MAX_FRIEND_AUTHORITY).readonly();

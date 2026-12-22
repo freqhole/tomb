@@ -4,8 +4,9 @@
 
 import { z } from "zod";
 
+import type { DeviceOp } from "../../../devices/ops.js";
+import type { FriendSignature } from "../../../devices/wire.js";
 import type { PeerKey } from "../../../identity/index.js";
-import type { Signature } from "../../../identity/signing.js";
 import { canonicalJson } from "../../../record/canonical.js";
 import {
   FriendRequestOutcomeEventSchema,
@@ -23,17 +24,18 @@ export interface FriendItem {
   readonly event: Parameters<SocialService["handleFriendRelay"]>[0];
   readonly binding: SocialOriginBinding;
   readonly signature: unknown;
+  readonly authority?: unknown;
 }
 
 const fields = z.record(z.string(), z.unknown());
-const PayloadSchema = z.object({ statement: fields, signature: z.unknown() });
+const PayloadSchema = z.object({ statement: fields, signature: z.unknown(), authority: z.unknown().optional() });
 
 export function friendKind(binding: SocialOriginBinding): string {
   return binding.kind === "incoming_friend_request" ? FRIEND_REQUEST_KIND : FRIEND_OUTCOME_KIND;
 }
 
-export function friendPayload(binding: SocialOriginBinding, signature: Signature): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ statement: statement(binding), signature }));
+export function friendPayload(binding: SocialOriginBinding, signature: FriendSignature, authority?: readonly DeviceOp[]): Uint8Array {
+  return new TextEncoder().encode(JSON.stringify({ statement: statement(binding), signature, authority }));
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -98,7 +100,7 @@ export function readFriendPayload(
     if (item === undefined || !sameBytes(statementBytes(item.binding), canonicalJson(parsed.statement))) {
       return undefined;
     }
-    return { ...item, signature: parsed.signature };
+    return { ...item, signature: parsed.signature, authority: parsed.authority };
   } catch {
     return undefined;
   }

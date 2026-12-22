@@ -42,7 +42,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::acl::Role;
-use crate::identity::Signature;
+use crate::devices::DeviceOp;
 use crate::knock::KnockStatus;
 use crate::record::Ext;
 
@@ -55,10 +55,12 @@ pub use super::kinds::knock::{GossipDigestPendingKnock, WireKnockScope};
 pub use super::registry::CORE_MESSAGE_TYPES;
 pub use super::wire::{FriendzMessage, UnsupportedMessage};
 
+use super::codec::authority;
+pub use super::codec::FriendSignature;
 use super::kinds::profile::{deserialize_profile_ext, serialize_profile_ext};
 use super::wire::{
-    ZOD_OPTIONAL_BOOLEAN, ZOD_OPTIONAL_I64, ZOD_OPTIONAL_JSON, ZOD_OPTIONAL_ROLE,
-    ZOD_OPTIONAL_SIGNATURE, ZOD_OPTIONAL_STRING,
+    ZOD_OPTIONAL_AUTHORITY, ZOD_OPTIONAL_BOOLEAN, ZOD_OPTIONAL_I64, ZOD_OPTIONAL_JSON,
+    ZOD_OPTIONAL_ROLE, ZOD_OPTIONAL_SIGNATURE, ZOD_OPTIONAL_STRING,
 };
 
 pub const MAX_V: u8 = 1;
@@ -170,7 +172,9 @@ define_core_messages! {
             #[serde(skip_serializing_if = "Option::is_none")]
             request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
             #[serde(default, skip_serializing_if = "Option::is_none")]
-            signature: Option<Signature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            signature: Option<FriendSignature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            #[serde(default, skip_serializing_if = "Option::is_none", with = "authority")]
+            authority: Option<Vec<DeviceOp>> => ("authority", ZOD_OPTIONAL_AUTHORITY),
         },
 
         /// periodic presence ping with optional app-specific activity.
@@ -341,7 +345,9 @@ define_core_messages! {
             #[serde(skip_serializing_if = "Option::is_none")]
             message: Option<String> => ("message", ZOD_OPTIONAL_STRING),
             #[serde(default, skip_serializing_if = "Option::is_none")]
-            signature: Option<Signature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            signature: Option<FriendSignature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            #[serde(default, skip_serializing_if = "Option::is_none", with = "authority")]
+            authority: Option<Vec<DeviceOp>> => ("authority", ZOD_OPTIONAL_AUTHORITY),
         },
 
         /// accept an incoming friend request.
@@ -373,7 +379,9 @@ define_core_messages! {
             #[serde(skip_serializing_if = "Option::is_none")]
             request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
             #[serde(default, skip_serializing_if = "Option::is_none")]
-            signature: Option<Signature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            signature: Option<FriendSignature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            #[serde(default, skip_serializing_if = "Option::is_none", with = "authority")]
+            authority: Option<Vec<DeviceOp>> => ("authority", ZOD_OPTIONAL_AUTHORITY),
         },
 
         /// capability handshake: "here's who i am and what i support".
@@ -443,6 +451,33 @@ define_core_messages! {
 }
 
 impl CoreMessage {
+    pub fn friend_signature(&self) -> Option<&FriendSignature> {
+        match self {
+            Self::FriendRequest { signature, .. }
+            | Self::FriendAccept { signature, .. }
+            | Self::FriendReject { signature, .. } => signature.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn set_friend_signature(&mut self, proof: impl Into<FriendSignature>) {
+        match self {
+            Self::FriendRequest { signature, .. }
+            | Self::FriendAccept { signature, .. }
+            | Self::FriendReject { signature, .. } => *signature = Some(proof.into()),
+            _ => {}
+        }
+    }
+
+    pub fn friend_authority(&self) -> &[DeviceOp] {
+        match self {
+            Self::FriendRequest { authority, .. }
+            | Self::FriendAccept { authority, .. }
+            | Self::FriendReject { authority, .. } => authority.as_deref().unwrap_or_default(),
+            _ => &[],
+        }
+    }
+
     pub fn message_type(&self) -> &'static str {
         match self {
             CoreMessage::ProfileRequest { .. } => "profile-request",

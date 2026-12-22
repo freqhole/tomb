@@ -1,0 +1,23 @@
+{
+  "name": "unverified-duplicate-gets-no-reply",
+  "cast": ["nancy", "sluggo"],
+  "peers": { "nancy": { "sends": "unsigned-first-retry" } },
+  "steps": [
+    { "peer": "sluggo", "do": "setPresenceAudience", "args": { "audience": "nobody" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "offline": "nancy" },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "online": "nancy" },
+    { "advance": "31s" },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } },
+    { "peer": "sluggo", "expect": {
+      "findings": ["friend_request_without_proof"],
+      "requests": { "incoming": [{ "from": "nancy", "status": "accepted" }] },
+      "friends": { "$length": 1 }
+    } },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "accepted" }] }, "friends": { "$length": 1 } } }
+  ]
+}

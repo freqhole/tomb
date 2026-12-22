@@ -5,7 +5,7 @@ import { socialRecordSchema, type SocialRecord } from "../social/core/contracts.
 import { REACHABILITY } from "../social/profile/reachability.js";
 import { validateBio, validateDisplayName } from "../social/profile/profile.js";
 import { normalizeAlias } from "../social/friend/labels.js";
-import { peerKeyText } from "../devices/link/offer.js";
+import { peerKeyText } from "../devices/wire.js";
 import { parseHlc } from "./hlc.js";
 import { SYNC_KINDS, type SyncRecord } from "./merge.js";
 

@@ -29,6 +29,8 @@ export interface LoopbackNetwork {
 export type CastName =
   | "nancy" | "sluggo" | "fritzi" | "rollo" | "butch" | "irma" | "oona" | "phil";
 
+export type CastAddress = CastName | `${CastName}.${string}`;
+
 /**
  * a fixed character. the key is a real ed25519-v1 public key from a public seed (see
  * `castSigner`), so the same name gives the same key in every test, scenario and story.
@@ -41,22 +43,22 @@ export interface CastMember {
 
 // ---- scenario format (shared by rust and ts; files live in lib/haruspex/rust/fixtures/scenarios) ----
 
-export type ScenarioStep =
+export type ScenarioStep<Name extends CastAddress = CastName> =
   /** run a command as one peer, including settings changes and network probes. */
-  | { readonly peer: CastName; readonly do: string; readonly args?: Readonly<Record<string, unknown>> }
+  | { readonly peer: Name; readonly do: string; readonly args?: Readonly<Record<string, unknown>> }
   /** partial-match assertion on that peer's ScenarioView: every field named here must match, extra fields are ignored. */
-  | { readonly peer: CastName; readonly expect: Readonly<Record<string, unknown>> }
+  | { readonly peer: Name; readonly expect: Readonly<Record<string, unknown>> }
   | { readonly settle: true }
   /** advance the manual clock; durations like "30s", "5m", "1h", "60d". */
   | { readonly advance: string }
-  | { readonly offline: CastName }
-  | { readonly online: CastName }
-  | { readonly restart: CastName };
+  | { readonly offline: Name }
+  | { readonly online: Name }
+  | { readonly restart: Name };
 
-export interface Scenario {
+export interface Scenario<Name extends CastAddress = CastName> {
   readonly name: string;
-  readonly cast: readonly CastName[];
-  readonly steps: readonly ScenarioStep[];
+  readonly cast: readonly Name[];
+  readonly steps: readonly ScenarioStep<Name>[];
 }
 
 /** what an assertion sees: peers are cast names where known, otherwise the key text. */
@@ -84,6 +86,9 @@ export interface ScenarioView {
   readonly findings: readonly string[];
   /** how many times this peer dialed each peer since the world was built (ts runner). */
   readonly dials?: Readonly<Record<string, number>>;
+  readonly deviceSets?: Readonly<Record<string, { active: readonly string[]; removed: readonly string[] }>>;
+  readonly presenceTransitions?: readonly { peer: string; online: boolean }[];
+  readonly relayHeldFor?: readonly string[];
   readonly sync?: {
     readonly profile?: Readonly<Record<string, unknown>>;
     readonly notices?: readonly unknown[];
@@ -101,8 +106,8 @@ export interface ScenarioView {
 }
 
 /** the adapter the runner drives over the peer facade. */
-export interface ScenarioPeer {
-  readonly name: CastName;
+export interface ScenarioPeer<Name extends CastAddress = CastName> {
+  readonly name: Name;
   run(command: string, args: Readonly<Record<string, unknown>>): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }>;
   view(): Promise<ScenarioView>;
   /** closes and reopens the peer on the same store, as an app does at launch. */
@@ -112,16 +117,16 @@ export interface ScenarioPeer {
 }
 
 /** what the runner needs from its environment. */
-export interface ScenarioEnv {
-  readonly peers: Readonly<Record<CastName, ScenarioPeer>>;
+export interface ScenarioEnv<Name extends CastAddress = CastName> {
+  readonly peers: Readonly<Record<Name, ScenarioPeer<Name>>>;
   readonly clock: ManualClock;
   readonly network: LoopbackNetwork;
 }
 
 /** the outcome of one step; a failed `expect` carries both sides as json text so a failure reads clearly. */
-export interface ScenarioStepResult {
+export interface ScenarioStepResult<Name extends CastAddress = CastName> {
   readonly index: number;
-  readonly step: ScenarioStep;
+  readonly step: ScenarioStep<Name>;
   readonly ok: boolean;
   /** present when ok is false: a command error, or "expected ... but got ..." for an expect. */
   readonly message?: string;
@@ -129,8 +134,8 @@ export interface ScenarioStepResult {
   readonly actual?: string;
 }
 
-export interface ScenarioReport {
+export interface ScenarioReport<Name extends CastAddress = CastName> {
   readonly name: string;
   readonly ok: boolean;
-  readonly steps: readonly ScenarioStepResult[];
+  readonly steps: readonly ScenarioStepResult<Name>[];
 }

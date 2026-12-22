@@ -1,20 +1,16 @@
 //! host-bound relay orchestration; transport identity and origin verification stay with the host.
 
-use crate::friend::{FriendDirection, FriendStatus};
 use crate::identity::PeerKey;
 
-use super::super::core::decide_shared::next_rev;
 use super::super::core::decision::{claim_id_lookup_key, lock_target_for};
-use super::super::friend::edge::upsert_edge;
-use super::super::friend::labels::pending_card;
 use super::super::{
-    effective_policy, Caller, Decision, DecisionClaimState, DecisionIds, DeltaOperation,
-    EffectiveSocialPolicy, FriendOutcome, FriendRequestOutcomeEvent, FriendRequestStatus,
-    IncomingFriendRequest, OriginProofError, PolicyBounds, RecordId, RequestId, RequestSource,
-    SignedOriginVerifier, SocialError, SocialRecord, SocialRecordKind, SocialScope, SocialService,
-    SocialServiceImpl, SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError,
-    UnixMillis, Verb,
+    effective_policy, Caller, Decision, DecisionClaimState, DecisionIds, EffectiveSocialPolicy,
+    FriendOutcome, FriendRequestOutcomeEvent, FriendRequestStatus, IncomingFriendRequest,
+    OriginProofError, PolicyBounds, RecordId, RequestId, RequestSource, SignedOriginVerifier,
+    SocialError, SocialRecordKind, SocialScope, SocialService, SocialServiceImpl,
+    SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError, UnixMillis, Verb,
 };
+use super::runtime::SocialRuntime;
 use super::settle::{settle_claimless, settle_existing, settle_new, EffectExecutor};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,146 +335,8 @@ impl<'a> SocialRelayEngine<'a> {
         now: UnixMillis,
         ids: &DecisionIds,
     ) -> Result<(SocialServiceResult, FriendRequestOutcomeEvent), SocialError> {
-        scoped(
-            scope,
-            &[peer],
-            &[
-                SocialRecordKind::SocialPolicy,
-                SocialRecordKind::AppGrant,
-                SocialRecordKind::FriendEdge,
-                SocialRecordKind::PendingRequest,
-            ],
-        )?;
-        let status = match &outcome {
-            FriendOutcome::Accepted => FriendRequestStatus::Accepted,
-            FriendOutcome::Rejected => FriendRequestStatus::Rejected,
-            FriendOutcome::Unknown(_) => return Err(invalid("outcome", "unknown outcome")),
-        };
-        let (claim_id, target) = claim_identity(ids, "resolve_request", peer, request_id)?;
-        let mut tx = self.store.begin().await?;
-        let snapshot = tx.load(scope).await?;
-        if snapshot.local_peer != scope.local_peer {
-            return Err(invalid("scope", "loaded owner does not match local peer"));
-        }
-        let policy = self.policy(caller, &snapshot, now)?;
-        if snapshot.edges.iter().any(|edge| {
-            edge.peer_key.as_ref() == Some(peer)
-                && edge.deleted_at.is_none()
-                && edge.status == crate::friend::FriendStatus::Blocked
-        }) {
-            return Err(invalid("peer", "blocked peer"));
-        }
-        let pending = snapshot
-            .pending_requests
-            .iter()
-            .find(|request| {
-                request.envelope.deleted_at.is_none()
-                    && request.envelope.id == request_id.as_str()
-                    && request.body.from.key == *peer
-            })
-            .ok_or_else(|| invalid("request", "pending request not found"))?;
-        let result_event = FriendRequestOutcomeEvent {
-            request_id: request_id.clone(),
-            from: scope.local_peer.clone(),
-            resolved_by: scope.local_peer.clone(),
-            outcome: outcome.clone(),
-            resolved_at: now,
-            request_deadline: pending.body.expires_at,
-            profile: None,
-        };
-        if let Some(DecisionClaimState::Finalized { result }) = tx.load_claim(&claim_id).await? {
-            if result
-                .decision
-                .delta
-                .claim
-                .as_ref()
-                .map(|claim| (claim.target.as_str(), claim.decision.as_str()))
-                != Some((target.as_str(), outcome.as_str()))
-                || result
-                    .decision
-                    .delta
-                    .claim
-                    .as_ref()
-                    .map(|claim| claim.decided_at)
-                    != Some(now)
-            {
-                return Err(invalid(
-                    "claim",
-                    "resolution does not match the saved claim",
-                ));
-            }
-            tx.commit().await?;
-            return Ok((result, result_event));
-        }
-        if pending.body.status != FriendRequestStatus::Pending
-            || pending
-                .body
-                .expires_at
-                .is_some_and(|deadline| deadline <= now)
-        {
-            return Err(invalid("request", "request is not live and pending"));
-        }
-        let mut updated = pending.clone();
-        updated.envelope.rev = updated
-            .envelope
-            .rev
-            .checked_add(1)
-            .filter(|rev| *rev <= super::super::MAX_UNIX_MILLIS as u64)
-            .ok_or_else(|| invalid("revision", "revision exceeds safe integer range"))?;
-        updated.envelope.updated_at = now.get();
-        let accepted = status == FriendRequestStatus::Accepted;
-        updated.body.status = status;
-        let mut operations = vec![DeltaOperation::Upsert {
-            record: SocialRecord::PendingRequest(updated),
-        }];
-        if accepted {
-            // an outbound request of our own to the same peer is answered by this accept as well.
-            let outbound = snapshot.outbound_requests.iter().find(|request| {
-                request.envelope.deleted_at.is_none()
-                    && request.body.to.key == *peer
-                    && request.body.status == FriendRequestStatus::Pending
-                    && request.body.expires_at.is_none_or(|expiry| expiry > now)
-            });
-            if let Some(outbound) = outbound {
-                let mut answered = outbound.clone();
-                answered.envelope.rev =
-                    next_rev(answered.envelope.rev, "outbound request revision")?;
-                answered.envelope.updated_at = now.get();
-                answered.body.status = FriendRequestStatus::Accepted;
-                operations.push(DeltaOperation::Upsert {
-                    record: SocialRecord::OutboundRequest(answered),
-                });
-            }
-            operations.extend(upsert_edge(
-                &snapshot,
-                peer,
-                FriendStatus::Accepted,
-                if outbound.is_some() {
-                    FriendDirection::Outbound
-                } else {
-                    FriendDirection::Inbound
-                },
-                now,
-                Some(format!("{}/friend_edge", claim_id.as_str())),
-                pending_card(pending),
-            )?);
-        }
-        let mut decision = Decision {
-            delta: super::super::SocialDelta {
-                operations,
-                claim: Some(super::super::DecisionClaim {
-                    id: claim_id.clone(),
-                    target: target.clone(),
-                    decision: outcome.as_str().to_owned(),
-                    decided_at: now,
-                }),
-                rate_windows: Vec::new(),
-                policy_trace: policy.trace,
-            },
-            effects: Vec::new(),
-        };
-        stamp_claim(&mut decision, &claim_id, &target)?;
-        let result = settle_new(self.store, self.executor, tx, &decision, &claim_id).await?;
-        Ok((result, result_event))
+        SocialRuntime::new(self.store, caller.clone())
+            .resolve_request(scope, peer, request_id, outcome, now, ids)
+            .await
     }
 }

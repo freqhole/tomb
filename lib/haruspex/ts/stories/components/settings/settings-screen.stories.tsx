@@ -1,16 +1,18 @@
 import { SettingsScreen, useT } from "@freqhole/haruspex/solid/ui";
+import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
-import { fn } from "storybook/test";
-import { confirmationWord, consequences, settingsToggles } from "./fixtures";
+import { expect, fn, userEvent, within } from "storybook/test";
+import { storyTranslator } from "../../_support/pseudo";
+import { confirmationWord, consequences, relayView, settingsToggles } from "./fixtures";
 
 const meta = {
   title: "Components/Settings/Settings screen",
   component: SettingsScreen,
   tags: ["autodocs"],
   parameters: {
-    docs: { description: { component: "settings grouped into connection, privacy, preferences, backup and the danger zone last." } },
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.settings", "peer.connectionControl", "peer.backupExport", "peer.destroyIdentity"] },
+    docs: { description: { component: "settings grouped into connection, privacy, relays, preferences, backup and the danger zone last." } },
+    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.settings", "peer.connectionControl", "peer.backupExport", "peer.destroyIdentity", "peer.relayPolicy", "peer.relayList"] },
   },
   args: {
     connection: { status: "online", address: "192.168.1.24:4747" },
@@ -33,6 +35,8 @@ const meta = {
   render: args => {
     const t = useT();
     const [, updateArgs] = useArgs();
+    const [reachability, setReachability] = createSignal(args.reachability?.value ?? "friends");
+    const [presenceAudience, setPresenceAudience] = createSignal(args.presenceAudience?.value ?? "friends");
     return (
       <main>
         <SettingsScreen
@@ -41,6 +45,22 @@ const meta = {
           toggles={settingsToggles(t).map(toggle => ({
             ...toggle, checked: args.toggles.find(value => value.id === toggle.id)?.checked ?? toggle.checked,
           }))}
+          reachability={args.reachability && {
+            ...args.reachability,
+            value: reachability(),
+            onChange: value => {
+              args.reachability?.onChange(value);
+              setReachability(value);
+            },
+          }}
+          presenceAudience={args.presenceAudience && {
+            ...args.presenceAudience,
+            value: presenceAudience(),
+            onChange: value => {
+              args.presenceAudience?.onChange(value);
+              setPresenceAudience(value);
+            },
+          }}
           onProfileVisibilityChange={value => {
             args.onProfileVisibilityChange(value);
             updateArgs({ profileVisibility: value });
@@ -80,4 +100,24 @@ export const Default: Story = {
 export const ConfirmingDestroy: Story = {
   args: { danger: { confirmOpen: true, typed: "", confirmationWord, consequences } },
   parameters: { docs: { description: { story: "the danger zone has opened its typed confirmation sheet." } } },
+};
+export const NetworkSettings: Story = {
+  args: {
+    reachability: { value: "friends", relayCount: 0, onChange: fn() },
+    presenceAudience: { value: "friends", onChange: fn() },
+    relays: {
+      ...relayView, relays: [], addValue: "",
+      onHoldsForFriendsChange: fn(), onAddValueChange: fn(), onAdd: fn(),
+      onRemove: fn(), onRemoveConfirm: fn(), onRemoveCancel: fn(),
+    },
+  },
+  play: async ({ canvasElement, args, globals }) => {
+    const canvas = within(canvasElement);
+    const t = storyTranslator(globals.locale);
+    const reachability = within(canvas.getByRole("radiogroup", { name: t("settings-reachability-heading") }));
+    await userEvent.click(reachability.getByRole("radio", { name: t("settings-reachability-nobody") }));
+    await expect(args.reachability?.onChange).toHaveBeenCalledWith("nobody");
+    await expect(await canvas.findByRole("note")).toHaveTextContent(t("settings-reachability-no-relays"));
+    await expect(canvas.getByText(t("settings-relay-empty"))).toBeVisible();
+  },
 };

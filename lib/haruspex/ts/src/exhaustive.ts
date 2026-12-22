@@ -19,8 +19,8 @@
  * - AccessRule (`permissions/access.ts:47`) authorizing
  * - ShareTokenPayload (`share/codec.ts:71`) share kind
  * - ShareInputDetection (`share/detect.ts:12`) detection
- * - HubTarget (`hub/client.ts:22`) target
- * - MemberAction (`hub/client.ts:65`) action
+ * - LychgateTarget (`lychgate/client.ts:22`) target
+ * - MemberAction (`lychgate/client.ts:65`) action
  * - EndpointState (`state/endpoint-control.ts:12`) state
  * - AddPeerState (`flows/add-peer/types.ts:78`) state
  * - AddPeerEvent (`flows/add-peer/types.ts:126`) event

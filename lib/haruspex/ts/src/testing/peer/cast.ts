@@ -6,7 +6,7 @@ import { ed25519Signer } from "../../identity/ed25519.js";
 import type { PeerKey } from "../../identity/index.js";
 import type { Signer } from "../../identity/signing.js";
 import type { IdSource } from "../../peer/ports.js";
-import type { CastMember, CastName } from "./types.js";
+import type { CastAddress, CastMember, CastName } from "./types.js";
 
 const signers = new Map<CastName, Signer>();
 
@@ -43,6 +43,26 @@ export function castByKey(key: PeerKey): CastMember | undefined {
 
 export function castKey(name: CastName): PeerKey {
   return cast[name].key;
+}
+
+export function addressIdentity(address: CastAddress): CastName {
+  return address.split(".", 1)[0] as CastName;
+}
+
+export function isCastAddress(value: unknown): value is CastAddress {
+  if (typeof value !== "string") return false;
+  const [name, device, extra] = value.split(".");
+  return Object.hasOwn(cast, name) && extra === undefined &&
+    (device === undefined || /^[a-z][a-z0-9-]{0,31}$/.test(device));
+}
+
+export function castDeviceSigner(identity: CastName, device: string): Signer {
+  return ed25519Signer(sha256(`haruspex-cast:${identity}:${device}`));
+}
+
+export function castAddressSigner(address: CastAddress): Signer {
+  const name = addressIdentity(address);
+  return address === name ? castSigner(name) : castDeviceSigner(name, address.slice(name.length + 1));
 }
 
 export function createSeqIds(seed: string): IdSource {

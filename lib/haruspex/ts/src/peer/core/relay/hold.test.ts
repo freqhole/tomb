@@ -80,7 +80,7 @@ describe("holding items for friends", () => {
     const world = buildWorld(["rollo", "nancy", "sluggo"]);
     await friendsWithRollo(world, "nancy");
     const forged = await toRollo(world, "nancy", await signedRequest(world, "fritzi"));
-    expect(forged).toMatchObject([{ result: "refused", reason: "invalid" }]);
+    expect(forged).toEqual([]);
     expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toHaveLength(0);
 
     const put = await toRollo(world, "nancy", await signedRequest(world, "nancy"));

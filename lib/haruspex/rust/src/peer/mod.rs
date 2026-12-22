@@ -1,8 +1,13 @@
-//! runtime ports for peer orchestration. they do not depend on a transport adapter or a host.
+//! the peer core and its runtime ports, independent of transport adapters and hosts.
 //! remove this module with its peer consumers; the protocol and stores do not need it.
 
+mod core;
 mod ports;
 
+pub use crate::social::Reachability;
+pub use core::{
+    PeerCore, PeerError, PeerFinding, PeerOptions, PeerSigner, PeerSnapshot, PEER_CORE_APP,
+};
 pub use ports::{
     Cancel, Clock, DialError, DialErrorKind, IdSource, Stream, StreamHandler, Transport,
 };

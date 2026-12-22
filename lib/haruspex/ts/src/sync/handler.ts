@@ -1,7 +1,6 @@
-import type { DeriveDeviceSet, DeviceOpStore, IdentityRef } from "../devices/ops.js";
+import type { DeviceOptions } from "../devices/ops.js";
 import { deriveDeviceSet, hasDeviceOpProof } from "../devices/replay.js";
 import type { PeerKey } from "../identity/index.js";
-import type { VerifySignature } from "../identity/signing.js";
 import type { Clock } from "../peer/ports.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
 import type { Stream, Transport } from "../transport/ports.js";
@@ -12,18 +11,15 @@ import { parseSyncRecord } from "./records.js";
 import type { createSyncStore } from "./store.js";
 
 export interface DeviceSyncOptions {
-  readonly identity: IdentityRef;
-  readonly ops: DeviceOpStore;
   readonly siblings?: readonly PeerKey[];
-  readonly derive?: DeriveDeviceSet;
-  readonly verify?: VerifySignature;
 }
 
 export type SyncFinding = { code: "sync_clock_skew"; peer: PeerKey; reportedBySibling: boolean }
   & SyncItem & { ahead: number };
 
 export function createSyncHandler(
-  options: DeviceSyncOptions,
+  devices: DeviceOptions,
+  { siblings: seeds = [] }: DeviceSyncOptions,
   transport: Transport,
   clock: Clock,
   store: ReturnType<typeof createSyncStore>,
@@ -34,7 +30,7 @@ export function createSyncHandler(
     applied(records: readonly SyncRecord[]): Promise<void>;
   },
 ) {
-  const { identity, ops, verify, derive = (history) => deriveDeviceSet(history, verify) } = options;
+  const { identity, ops, verify, derive = (history) => deriveDeviceSet(history, verify) } = devices;
   const self = transport.self;
   const siblings = new Set<PeerKey>();
   const streams = new Set<Stream>();
@@ -131,7 +127,7 @@ export function createSyncHandler(
       await run(peer, stream, frames);
     },
     async refresh() {
-      await Promise.all([...new Set([...options.siblings ?? [], ...siblings])].map((peer) => dial(peer)));
+      await Promise.all([...new Set([...seeds, ...siblings])].map((peer) => dial(peer)));
     },
     async push(records: readonly SyncRecord[]) {
       for (const record of records) {

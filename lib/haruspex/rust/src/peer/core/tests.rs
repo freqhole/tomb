@@ -1,0 +1,403 @@
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{
+    friend::{FriendDirection, FriendEdge, FriendStatus},
+    protocol::{BrowseCapability, Capabilities, CoreMessage, FriendzMessage},
+    record::{Envelope, Enveloped},
+    social::{
+        claim_id_for_target, lock_target_for, AppGrantBody, Decision, DecisionClaimState,
+        DeltaOperation, FriendRequestStatus, OutboundRequestBody, RecordId, RequestMode, Scope,
+        ScopedVerb, SocialDelta, SocialPolicy, SocialRecord, UnixMillis, Verb,
+    },
+    testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+};
+
+use super::*;
+
+#[derive(Deserialize)]
+struct Fixture {
+    cases: Vec<Case>,
+    outcome_cases: Vec<Case>,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    source: Option<String>,
+    request_id: String,
+    request_mode: Option<RequestMode>,
+    outcome: Option<String>,
+    outbound_pending: bool,
+    outbound_expires_at: Option<UnixMillis>,
+    event_deadline: Option<UnixMillis>,
+    blocked: bool,
+    now: UnixMillis,
+    sent_at: Option<UnixMillis>,
+    expires_at: Option<UnixMillis>,
+    ttl_days: Option<u32>,
+    expected_claim: Option<String>,
+    expected_status: Option<String>,
+    expected_expires_at: Option<UnixMillis>,
+    expected_outbound_status: Option<String>,
+}
+
+fn options(
+    store: Arc<dyn SocialStore>,
+    network: &LoopbackNetwork,
+    signer: Arc<Ed25519Signer>,
+    clock: ManualClock,
+) -> PeerOptions {
+    PeerOptions::new(
+        SenderProfile {
+            name: "peer".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        store,
+        Arc::new(network.transport_for(signer.key().clone())),
+        signer,
+        Arc::new(clock),
+        Arc::new(SeqIds::new("test")),
+    )
+}
+
+fn upsert(record: SocialRecord) -> DeltaOperation {
+    DeltaOperation::Upsert { record }
+}
+
+async fn seed(store: &dyn SocialStore, case: &Case, remote: &PeerKey) {
+    let grant = Enveloped::new(
+        Envelope::new("grant", 1).unwrap(),
+        AppGrantBody::new(
+            PEER_CORE_APP,
+            vec![ScopedVerb::new(
+                Scope::Dataset {
+                    name: "friends".into(),
+                },
+                Verb::Write,
+            )],
+            1,
+            None,
+        ),
+    )
+    .unwrap();
+    let mut policy = SocialPolicy::default();
+    policy.relay.ttl_days = case.ttl_days.unwrap_or(1);
+    policy.request_mode = case.request_mode.unwrap_or(RequestMode::Everyone);
+    let mut operations = vec![
+        upsert(SocialRecord::AppGrant(grant)),
+        upsert(SocialRecord::SocialPolicy(policy)),
+    ];
+    if case.blocked {
+        operations.push(upsert(SocialRecord::FriendEdge(FriendEdge::new(
+            "blocked",
+            Some(remote.clone()),
+            None,
+            FriendStatus::Blocked,
+            FriendDirection::Inbound,
+            1,
+        ))));
+    }
+    if case.outbound_pending {
+        let id = if case.outcome.is_some() {
+            case.request_id.clone()
+        } else {
+            format!("outbound-{}", case.request_id)
+        };
+        operations.push(upsert(SocialRecord::OutboundRequest(
+            Enveloped::new(
+                Envelope::new(id, 1).unwrap(),
+                OutboundRequestBody::new(
+                    remote.clone(),
+                    UnixMillis::new(1).unwrap(),
+                    case.outbound_expires_at,
+                    FriendRequestStatus::Pending,
+                ),
+            )
+            .unwrap(),
+        )));
+    }
+    let mut tx = store.begin().await.unwrap();
+    tx.apply(SocialDelta {
+        operations,
+        ..SocialDelta::default()
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+fn fixture_body(case: &Case, remote: &PeerKey) -> (&'static str, Value) {
+    let mut body = json!({ "fromNodeId": remote, "requestId": case.request_id, "v": 1 });
+    let kind = if let Some(outcome) = case.outcome.as_deref() {
+        body["type"] = json!(if outcome == "accepted" {
+            "friend-accept"
+        } else {
+            "friend-reject"
+        });
+        body["resolvedAt"] = json!(case.now);
+        body["requestDeadline"] = json!(case.event_deadline);
+        "friend_request_outcome"
+    } else {
+        body["type"] = json!("friend-request");
+        body["sentAt"] = json!(case.sent_at);
+        body["expiresAt"] = json!(case.expires_at);
+        body["message"] = json!("hello");
+        "incoming_friend_request"
+    };
+    if body["type"] != "friend-reject" {
+        body["fromUsername"] = json!("peer");
+    }
+    (kind, body)
+}
+
+#[tokio::test]
+async fn signed_direct_frames_match_shared_request_decisions() {
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "../../../fixtures/social/request-transitions.json"
+    ))
+    .unwrap();
+    let cases = fixture
+        .cases
+        .into_iter()
+        .filter(|case| case.source.as_deref() == Some("direct"))
+        .chain(fixture.outcome_cases);
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let remote = Arc::new(Ed25519Signer::from_seed(&[2; 32]));
+    for case in cases {
+        let network = LoopbackNetwork::default();
+        let clock = ManualClock::new(case.now);
+        let store = Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap());
+        seed(store.as_ref(), &case, remote.key()).await;
+        let sender = PeerCore::open(options(
+            Arc::new(crate::social::MemorySocialStore::new(remote.key().clone()).unwrap()),
+            &network,
+            remote.clone(),
+            clock.clone(),
+        ))
+        .unwrap();
+        let receiver =
+            PeerCore::open(options(store.clone(), &network, local.clone(), clock)).unwrap();
+        let (kind, body) = fixture_body(&case, remote.key());
+        sender
+            .inner
+            .send(local.key(), body.clone())
+            .await
+            .unwrap_or_else(|error| panic!("{}: {error}", case.name));
+        network.settle().await.unwrap();
+        let target = lock_target_for(remote.key(), &case.request_id, kind).unwrap();
+        let id = RecordId::new(claim_id_for_target(&target)).unwrap();
+        let mut tx = store.begin().await.unwrap();
+        let decision: Option<Decision> =
+            tx.load_claim(&id).await.unwrap().map(|state| match state {
+                DecisionClaimState::Finalized { result } => result.decision,
+                _ => panic!("{}: claim not finalized", case.name),
+            });
+        assert_eq!(
+            decision
+                .as_ref()
+                .and_then(|d| d.delta.claim.as_ref())
+                .map(|claim| claim.decision.as_str()),
+            case.expected_claim
+                .as_deref()
+                .filter(|claim| !claim.starts_with("drop_")),
+            "{}",
+            case.name,
+        );
+        let snapshot = tx
+            .load(&receiver.inner.scope([remote.key()]))
+            .await
+            .unwrap();
+        tx.rollback().await;
+        assert_eq!(
+            snapshot
+                .pending_requests
+                .first()
+                .map(|record| record.body.status.as_str()),
+            case.expected_status.as_deref(),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            snapshot
+                .pending_requests
+                .first()
+                .and_then(|record| record.body.expires_at),
+            case.expected_expires_at,
+            "{}",
+            case.name
+        );
+        if let Some(expected) = case.expected_outbound_status.as_deref() {
+            assert_eq!(
+                snapshot.outbound_requests[0].body.status.as_str(),
+                expected,
+                "{}",
+                case.name
+            );
+        }
+        if kind == "incoming_friend_request" && case.expected_status.as_deref() == Some("accepted")
+        {
+            let before = network.dial_count(local.key(), remote.key());
+            let stream = network
+                .transport_for(remote.key().clone())
+                .dial(local.key())
+                .await
+                .unwrap();
+            stream
+                .send(serde_json::to_vec(&body).unwrap())
+                .await
+                .unwrap();
+            stream.close();
+            network.settle().await.unwrap();
+            assert_eq!(
+                network.dial_count(local.key(), remote.key()),
+                before,
+                "unsigned duplicate must not get a reply"
+            );
+            assert_eq!(
+                receiver
+                    .snapshot()
+                    .await
+                    .unwrap()
+                    .findings
+                    .last()
+                    .unwrap()
+                    .code,
+                "friend_request_without_proof"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn hello_gets_a_reply_on_the_same_stream() {
+    let network = LoopbackNetwork::default();
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let remote = Ed25519Signer::from_seed(&[2; 32]);
+    let _peer = PeerCore::open(options(
+        Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap()),
+        &network,
+        local.clone(),
+        ManualClock::default(),
+    ))
+    .unwrap();
+    let stream = network
+        .transport_for(remote.key().clone())
+        .dial(local.key())
+        .await
+        .unwrap();
+    stream
+        .send(
+            frame::encode(&FriendzMessage::Core(CoreMessage::Hello {
+                v: 1,
+                node_id: remote.key().canonical_text().unwrap(),
+                username: None,
+                avatar_blob_id: None,
+                capabilities: Capabilities::new(BrowseCapability::Knock),
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next_frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let FriendzMessage::Core(CoreMessage::HelloOk { node_id, .. }) = frame::decode(&reply).unwrap()
+    else {
+        panic!("expected hello-ok");
+    };
+    assert_eq!(node_id, local.key().canonical_text().unwrap());
+    stream.close();
+    network.settle().await.unwrap();
+}
+
+#[tokio::test]
+async fn catchup_retries_once_and_preserves_the_introduction() {
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "../../../fixtures/social/request-transitions.json"
+    ))
+    .unwrap();
+    let case = &fixture.cases[1];
+    let network = LoopbackNetwork::default();
+    let clock = ManualClock::new(case.now);
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let remote = Arc::new(Ed25519Signer::from_seed(&[2; 32]));
+    let local_store = Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap());
+    let remote_store =
+        Arc::new(crate::social::MemorySocialStore::new(remote.key().clone()).unwrap());
+    seed(local_store.as_ref(), case, remote.key()).await;
+    seed(remote_store.as_ref(), case, local.key()).await;
+    let sender =
+        PeerCore::open(options(local_store, &network, local.clone(), clock.clone())).unwrap();
+    sender
+        .add_friend(remote.key().clone(), Some("hello again".into()))
+        .await
+        .unwrap();
+    assert_eq!(network.dial_count(local.key(), remote.key()), 1);
+
+    let (_, unsigned) = fixture_body(case, remote.key());
+    let mut invalid = unsigned.clone();
+    invalid["signature"] = json!(remote.sign(b"not the request"));
+    let stream = network
+        .transport_for(remote.key().clone())
+        .dial(local.key())
+        .await
+        .unwrap();
+    for frame in [unsigned, invalid] {
+        stream.send(frame::encode(&frame).unwrap()).await.unwrap();
+    }
+    stream.close();
+    network.settle().await.unwrap();
+    assert_eq!(
+        network.dial_count(local.key(), remote.key()),
+        1,
+        "invalid frames must not flush the outbox"
+    );
+    let rejected = sender.snapshot().await.unwrap();
+    assert!(rejected.social.pending_requests.is_empty());
+    assert_eq!(
+        rejected
+            .findings
+            .iter()
+            .map(|finding| finding.code)
+            .collect::<Vec<_>>(),
+        [
+            "send_failed",
+            "friend_request_without_proof",
+            "friend_proof_invalid"
+        ]
+    );
+
+    clock.advance(600_000).unwrap();
+    sender.idle().await.unwrap();
+    assert_eq!(network.dial_count(local.key(), remote.key()), 2);
+
+    let receiver = PeerCore::open(options(
+        remote_store,
+        &network,
+        remote.clone(),
+        clock.clone(),
+    ))
+    .unwrap();
+    clock.advance(60_000).unwrap();
+    sender.idle().await.unwrap();
+    network.settle().await.unwrap();
+    let snapshot = receiver.snapshot().await.unwrap().social;
+    assert_eq!(
+        snapshot.pending_requests[0].body.message.as_deref(),
+        Some("hello again")
+    );
+
+    clock.advance(86_400_000).unwrap();
+    sender.idle().await.unwrap();
+    receiver.idle().await.unwrap();
+    assert_eq!(network.dial_count(local.key(), remote.key()), 3);
+    assert!(sender.snapshot().await.unwrap().social.outbound_requests[0]
+        .envelope
+        .deleted_at
+        .is_some());
+}

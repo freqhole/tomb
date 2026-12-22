@@ -15,6 +15,8 @@ use super::settle::{settle_existing, settle_new, EffectExecutor};
 use crate::identity::PeerKey;
 
 mod friend;
+mod inbound;
+mod resolve;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendRefusal {

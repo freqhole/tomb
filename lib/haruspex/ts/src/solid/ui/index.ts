@@ -150,6 +150,10 @@ export { RequestList, type RequestListClasses, type RequestListProps } from "./r
 export { EmptyState, type EmptyStateClasses, type EmptyStateProps } from "./shared/empty-state.jsx";
 export { SegmentedChoice, type SegmentedChoiceClasses, type SegmentedChoiceOption, type SegmentedChoiceProps } from "./settings/segmented-choice.jsx";
 export { ToggleRow, type ToggleRowClasses, type ToggleRowProps } from "./settings/toggle-row.jsx";
+export { ReachabilityChoice, type ReachabilityChoiceProps } from "./settings/reachability-choice.jsx";
+export { PresenceAudienceChoice, type PresenceAudienceChoiceProps } from "./settings/presence-audience-choice.jsx";
+export { RelaySettings, type RelaySettingsProps } from "./settings/relay-settings.jsx";
+export type { ReachabilityView, RelaySettingsView } from "../../panel/view-models/settings.js";
 export { ConnectionRow, type ConnectionRowClasses, type ConnectionRowProps, type ConnectionStatus } from "./settings/connection-row.jsx";
 export { BackupRow, type BackupRowClasses, type BackupRowProps, type BackupStatus } from "./settings/backup-row.jsx";
 export {

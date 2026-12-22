@@ -1,7 +1,7 @@
 // optional SolidJS state and presentation; transports stay in consuming apps.
 export { createAddPeer } from "./peers/add-peer.js";
-export { createHubSelection, type HubSelection } from "./hub/hub-selection.js";
-export { createHubAccount, type HubAccountState } from "./hub/hub-account.js";
+export { createLychgateSelection, type LychgateSelection } from "./lychgate/lychgate-selection.js";
+export { createLychgateAccount, type LychgateAccountState } from "./lychgate/lychgate-account.js";
 export { createUserAdmin, type UserAdminClient } from "./admin/user-admin.js";
 export { createBusyActions, type BusyActions, type BusyActionsOptions } from "./busy-actions.js";
 

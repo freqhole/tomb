@@ -1,3 +1,3 @@
 export { HxAuthForm, type HxAuthFormProps } from "./auth-form.jsx";
-export { HxHubAccountPanel, type HxHubAccountPanelProps } from "./hub-account.jsx";
-export { HxHubSelector, type HxHubSelectorProps } from "./hub-selector.jsx";
+export { HxLychgateAccountPanel, type HxLychgateAccountPanelProps } from "./lychgate-account.jsx";
+export { HxLychgateSelector, type HxLychgateSelectorProps } from "./lychgate-selector.jsx";

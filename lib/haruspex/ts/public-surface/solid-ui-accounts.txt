@@ -1,6 +1,6 @@
 HxAuthForm
 HxAuthFormProps
-HxHubAccountPanel
-HxHubAccountPanelProps
-HxHubSelector
-HxHubSelectorProps
+HxLychgateAccountPanel
+HxLychgateAccountPanelProps
+HxLychgateSelector
+HxLychgateSelectorProps

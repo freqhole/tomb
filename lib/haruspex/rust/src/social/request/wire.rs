@@ -7,6 +7,8 @@ use crate::identity::PeerKey;
 
 use super::super::{Introduction, SocialError};
 
+pub const REQUEST_INTRODUCTION_KEY: &str = "haruspex.request_introduction";
+
 /// the profile fields a direct message may carry; a missing profile sends an empty name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SenderProfile {

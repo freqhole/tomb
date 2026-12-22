@@ -1,0 +1,244 @@
+//! direct peer orchestration over host ports and the social service. no transport adapter or
+//! persistence implementation is required; remove with the peer facade, not the engine.
+
+mod frame;
+mod inbound;
+mod outbound;
+mod proof;
+#[cfg(test)]
+mod tests;
+mod timers;
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
+
+use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, task::JoinSet};
+
+use crate::{
+    identity::{Ed25519Signer, PeerKey, Signature},
+    social::{
+        Caller, Reachability, SenderProfile, SocialError, SocialRecordKind, SocialRuntime,
+        SocialScope, SocialServiceImpl, SocialSnapshot, SocialStore,
+    },
+};
+
+use super::{Cancel, Clock, DialError, IdSource, Transport};
+
+pub const PEER_CORE_APP: &str = "haruspex.peer-core";
+
+pub trait PeerSigner: Send + Sync {
+    fn key(&self) -> &PeerKey;
+    fn sign(&self, statement: &[u8]) -> Result<Signature, PeerError>;
+}
+
+impl PeerSigner for Ed25519Signer {
+    fn key(&self) -> &PeerKey {
+        self.key()
+    }
+
+    fn sign(&self, statement: &[u8]) -> Result<Signature, PeerError> {
+        Ok(self.sign(statement))
+    }
+}
+
+#[non_exhaustive]
+pub struct PeerOptions {
+    pub identity: SenderProfile,
+    pub store: Arc<dyn SocialStore>,
+    pub transport: Arc<dyn Transport>,
+    pub signer: Arc<dyn PeerSigner>,
+    pub clock: Arc<dyn Clock>,
+    pub ids: Arc<dyn IdSource>,
+    pub reachability: Reachability,
+}
+
+impl PeerOptions {
+    pub fn new(
+        identity: SenderProfile,
+        store: Arc<dyn SocialStore>,
+        transport: Arc<dyn Transport>,
+        signer: Arc<dyn PeerSigner>,
+        clock: Arc<dyn Clock>,
+        ids: Arc<dyn IdSource>,
+    ) -> Self {
+        Self {
+            identity,
+            store,
+            transport,
+            signer,
+            clock,
+            ids,
+            reachability: Reachability::default(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum PeerError {
+    #[error("{0}")]
+    Invalid(&'static str),
+    #[error("cannot add peer: {0:?}")]
+    Refused(crate::social::SendRefusal),
+    #[error(transparent)]
+    Social(#[from] SocialError),
+    #[error(transparent)]
+    Codec(#[from] crate::protocol::CodecError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Dial(#[from] DialError),
+}
+
+impl From<crate::social::SocialStoreError> for PeerError {
+    fn from(error: crate::social::SocialStoreError) -> Self {
+        Self::Social(error.into())
+    }
+}
+
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct PeerFinding {
+    pub code: &'static str,
+    pub detail: String,
+}
+
+#[non_exhaustive]
+pub struct PeerSnapshot {
+    pub social: SocialSnapshot,
+    pub findings: Vec<PeerFinding>,
+}
+
+pub struct PeerCore {
+    inner: Arc<Context>,
+    subscription: Cancel,
+}
+
+struct Context {
+    options: PeerOptions,
+    runtime: Handle,
+    // settle each command before an eager reply can read its still-unapplied outbound record.
+    state: AsyncMutex<State>,
+    findings: Mutex<Vec<PeerFinding>>,
+    tasks: Mutex<JoinSet<()>>,
+}
+
+#[derive(Default)]
+struct State {
+    known: HashSet<PeerKey>,
+    timers: timers::Timers,
+}
+
+impl PeerCore {
+    pub fn open(options: PeerOptions) -> Result<Self, PeerError> {
+        if options.signer.key() != options.transport.self_key() {
+            return Err(PeerError::Invalid("signer and transport keys do not match"));
+        }
+        let runtime = Handle::try_current()
+            .map_err(|_| PeerError::Invalid("peer requires a Tokio runtime"))?;
+        let inner = Arc::new(Context {
+            options,
+            runtime,
+            state: AsyncMutex::default(),
+            findings: Mutex::default(),
+            tasks: Mutex::default(),
+        });
+        let weak = Arc::downgrade(&inner);
+        let subscription = inner
+            .options
+            .transport
+            .on_stream(Arc::new(move |from, stream| {
+                let ctx = weak.upgrade();
+                Box::pin(async move {
+                    if let Some(ctx) = ctx {
+                        ctx.inbound(&from, stream.as_ref()).await;
+                    } else {
+                        stream.close();
+                    }
+                    Ok(())
+                })
+            }));
+        Ok(Self {
+            inner,
+            subscription,
+        })
+    }
+
+    pub async fn snapshot(&self) -> Result<PeerSnapshot, PeerError> {
+        let state = self.inner.state.lock().await;
+        Ok(PeerSnapshot {
+            social: self
+                .inner
+                .read(self.inner.scope(state.known.iter()))
+                .await?,
+            findings: self.inner.findings.lock().unwrap().clone(),
+        })
+    }
+
+    /// waits for timer work; the host transport is responsible for draining its own streams.
+    pub async fn idle(&self) -> Result<(), tokio::task::JoinError> {
+        loop {
+            let mut tasks = std::mem::take(&mut *self.inner.tasks.lock().unwrap());
+            if tasks.is_empty() {
+                return Ok(());
+            }
+            while let Some(result) = tasks.join_next().await {
+                result?;
+            }
+        }
+    }
+}
+
+impl Drop for PeerCore {
+    fn drop(&mut self) {
+        self.subscription.cancel();
+        self.inner.tasks.lock().unwrap().abort_all();
+    }
+}
+
+impl Context {
+    fn key(&self) -> &PeerKey {
+        self.options.signer.key()
+    }
+
+    fn scope<'a>(&self, peers: impl IntoIterator<Item = &'a PeerKey>) -> SocialScope {
+        SocialScope {
+            local_peer: self.key().clone(),
+            peers: peers.into_iter().cloned().collect(),
+            record_kinds: vec![
+                SocialRecordKind::SocialPolicy,
+                SocialRecordKind::AppGrant,
+                SocialRecordKind::FriendEdge,
+                SocialRecordKind::PendingRequest,
+                SocialRecordKind::OutboundRequest,
+            ],
+            group_ids: Vec::new(),
+        }
+    }
+
+    async fn read(&self, scope: SocialScope) -> Result<SocialSnapshot, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let result = tx.load(&scope).await;
+        tx.rollback().await;
+        Ok(result?)
+    }
+
+    fn social(&self) -> SocialRuntime<'_> {
+        SocialRuntime::new(self.options.store.as_ref(), Caller::new(PEER_CORE_APP))
+            .with_decisions(
+                SocialServiceImpl::default().with_local_profile(self.options.identity.clone()),
+            )
+            .with_executor(self)
+    }
+
+    fn finding(&self, code: &'static str, detail: impl ToString) {
+        self.findings.lock().unwrap().push(PeerFinding {
+            code,
+            detail: detail.to_string(),
+        });
+    }
+}

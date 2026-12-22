@@ -72,6 +72,7 @@ pub use profile::presence::{
     accept_presence, may_receive_presence, parse_presence_audience, PresenceAudience,
     DEFAULT_PRESENCE_AUDIENCE,
 };
+pub use profile::reachability::Reachability;
 pub use request::accept::{
     default_accept_rules, evaluate_accept_rules, AcceptAccess, AcceptAction, AcceptCondition,
     AcceptDecision, AcceptError, AcceptFacts, AcceptRule, RelayKind, MAX_ACCEPT_RULES,
@@ -84,6 +85,7 @@ pub use request::origin::{
     statement_bytes, SignedOriginVerifier, FRIEND_OUTCOME_DOMAIN, FRIEND_REQUEST_DOMAIN,
 };
 pub use request::rate::{record_friend_request_attempt, RequestRateDecision, RequestRateError};
+pub(crate) use request::wire::REQUEST_INTRODUCTION_KEY;
 pub use request::wire::{friend_outcome_body, friend_request_body, SenderProfile};
 pub use service::relay::{
     RelayDelivery, RelayEvent, RelayOriginBinding, RelayOriginVerifier, SocialRelayEngine,

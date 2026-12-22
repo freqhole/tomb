@@ -4,17 +4,15 @@
 import { z } from "zod";
 
 import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
-import { parsePeerKey } from "../../identity/foundation/peer-key.js";
 import type { PeerKey } from "../../identity/index.js";
 import { canonicalJson } from "../../record/canonical.js";
 import { UnixMillisSchema, type UnixMillis } from "../../social/core/primitives.js";
+import { peerKeyText } from "../wire.js";
 
 export const OFFER_PREFIX = "hx-link:";
 export const MAX_OFFER_BYTES = 1024;
 export const OFFER_TTL_MS = 5 * 60_000;
 
-export const peerKeyText = z.custom<PeerKey>((value) =>
-  typeof value === "string" && value.length <= 256 && parsePeerKey(value).ok);
 export const nonceText = z.string().length(22).refine((text) => fromBase64url(text)?.length === 16);
 
 const OfferSchema = z.strictObject({

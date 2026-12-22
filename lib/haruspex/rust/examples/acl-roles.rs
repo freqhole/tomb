@@ -3,7 +3,7 @@
 //!
 //! run with: `cargo run --example acl-roles --features test-utils`
 
-use haruspex::acl::access_changed::{AccessChangeHub, AccessChangeSubject};
+use haruspex::acl::access_change_bus::{AccessChangeBus, AccessChangeSubject};
 use haruspex::acl::Role;
 use haruspex::testing::evaluator_fixture;
 use tokio_util::sync::CancellationToken;
@@ -50,26 +50,26 @@ async fn main() {
     assert_eq!(outsider_role, None);
 
     // a live connection for `member` registers a cancellation token with
-    // the access-change hub when it authenticates - the pattern any
+    // the access-change bus when it authenticates - the pattern any
     // transport wraps around a resolved identity.
-    let hub = AccessChangeHub::new();
+    let bus = AccessChangeBus::new();
     let member_connection = CancellationToken::new();
-    hub.register(
+    bus.register(
         AccessChangeSubject::Identity(fx.member.id),
         member_connection.clone(),
     )
     .await;
     println!("member's live connection registered a cancellation token");
 
-    // revoke member's membership in editors_group - per access_changed's
+    // revoke member's membership in editors_group - per access_change_bus's
     // module docs, group-level fan-out to member identities is the
-    // caller's job (this hub has no GroupStore handle), so we look the
+    // caller's job (this bus has no GroupStore handle), so we look the
     // member up ourselves before firing the hook.
     fx.groups
         .remove_member(fx.editors_group.id, fx.member.id)
         .await
         .expect("revoke group membership");
-    let cancelled = hub
+    let cancelled = bus
         .on_access_changed(AccessChangeSubject::Identity(fx.member.id))
         .await;
     println!("revoked member's editors_group membership; cancelled {cancelled} live token(s)");

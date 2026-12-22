@@ -11,9 +11,17 @@ use super::{
     decode_with_registry, encode_with_registry, KindEntry, RegisteredKind, RegisteredMessage,
 };
 
+mod devices;
 mod gossip;
+mod resolve_sender;
+pub(super) use devices::authority;
+pub use devices::{
+    DeviceOpsMessage, FriendSignature, DEVICE_OPS_FEATURE, DEVICE_OPS_KINDS, DEVICE_OPS_VERSION,
+    MAX_DEVICE_OPS, MAX_FRIEND_AUTHORITY,
+};
 pub(crate) use gossip::decode_message_with_gossip;
 pub use gossip::{encode_gossip_digest, write_gossip_digest, GossipDigestSidecar};
+pub use resolve_sender::{resolve_sender, SenderResolution};
 
 /// maximum message size: 16 MB (generous for json text).
 const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
@@ -397,6 +405,7 @@ mod tests {
                 expires_at: None,
                 message: None,
                 signature: None,
+                authority: None,
             }),
         ];
 

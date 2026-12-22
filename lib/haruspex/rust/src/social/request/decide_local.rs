@@ -75,7 +75,7 @@ pub(in crate::social) fn send_friend_request(
         i64::from(policy.relay.ttl_days),
     )
     .map_err(|error| invalid("outbound request expiry", error.to_string()))?;
-    let outbound = Enveloped::new(
+    let mut outbound = Enveloped::new(
         Envelope::new(request_id.as_str(), now.get())
             .map_err(|reason| invalid("outbound request envelope", reason))?,
         OutboundRequestBody::new(
@@ -86,6 +86,12 @@ pub(in crate::social) fn send_friend_request(
         ),
     )
     .map_err(|reason| invalid("outbound request", reason))?;
+    if let Some(message) = &event.introduction.message {
+        outbound.extra.insert(
+            super::wire::REQUEST_INTRODUCTION_KEY,
+            serde_json::json!(message),
+        );
+    }
     let message = friend_request_body(
         &snapshot.local_peer,
         &event.introduction,

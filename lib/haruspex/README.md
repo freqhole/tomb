@@ -12,10 +12,10 @@ without a relay hop. rust crate `haruspex` + npm package `@freqhole/haruspex`.
 [roadmap](../../docs/interoperability-roadmap.md) tracks proposed identity,
 access and replication designs.
 
-the target is a distributed collection of hub instances: each has its own
+the target is a distributed collection of lychgate instances: each has its own
 identity and bootstrapped root administrator, and negotiates trust and sharing
-with peers. an app can host a hub or use one; no central server is required.
-hub federation and trust negotiation are not yet implemented.
+with peers. an app can host a lychgate or use one; no central server is required.
+lychgate federation and trust negotiation are not yet implemented.
 
 protocol logic is transport-agnostic: it takes (caller identity, message) and returns
 responses. iroh p2p, http, or ipc bindings are thin shells around the same core. this is a
@@ -69,7 +69,7 @@ rust/               crate: haruspex
   examples/         runnable walkthroughs (see below)
   fixtures/         committed protocol wire fixtures (shared with ts)
 ts/                 npm: @freqhole/haruspex
-  src/{api,admin,identity,webauthn,knock,share,flows,hub,protocol,permissions,state,solid,testing}
+  src/{api,admin,identity,webauthn,knock,share,flows,lychgate,protocol,permissions,state,solid,testing}
   www/              thin PWA composition; no spume imports or separate package
 docs/               current protocol and API notes
 ```
@@ -142,7 +142,7 @@ cargo run --example acl-roles --features test-utils            # grants, groups,
 cargo run --example role-backfill --features test-utils        # legacy role column -> grants
 cargo run --example knock-exchange --features test-utils       # knock outcome, not an ACL grant
 cargo run --example two-peer-knock-iroh --features "iroh test-utils"  # real iroh, two endpoints
-cargo run -p haruspex --example account-hub --features webauthn     # local account/group HTTP example
+cargo run -p haruspex --example account-lychgate --features webauthn     # local account/group HTTP example
 ```
 
 ## account website
@@ -152,23 +152,23 @@ from the tomb root:
 ```bash
 make -C lib/haruspex www-dev
 make -C lib/haruspex www-build
-cargo run -p haruspex --example account-hub --features webauthn
+cargo run -p haruspex --example account-lychgate --features webauthn
 ```
 
-open `http://localhost:4176` and add `http://localhost:4177` as a hub.
+open `http://localhost:4176` and add `http://localhost:4177` as a lychgate.
 the example persists accounts, groups and sessions in `data/haruspex-example/`.
 it binds only to loopback, accepts the configured localhost website origin and
 uses development cookies; it is not a production deployment. `--origin`,
 `--port`, `--locale` and `--data-dir` configure it. `--web-dir` can serve a built shell.
 
-the website is just shared hub selection, account state, auth and group
-components wired together. only hub addresses enter its dedicated IndexedDB
+the website is just shared lychgate selection, account state, auth and group
+components wired together. only lychgate addresses enter its dedicated IndexedDB
 directory; there is no localStorage adapter. HTTP uses
 credentialed `/api/` requests with validated JSON contracts; iroh targets are
 recognized but need an injected adapter and visibly fail without one.
 
 deploy `ts/dist-www/` to any static host, including Cloudflare. set
-`VITE_HARUSPEX_HUB` at build time for an initial hub and `HARUSPEX_WWW_BASE`
+`VITE_HARUSPEX_HUB` at build time for an initial lychgate and `HARUSPEX_WWW_BASE`
 for a subpath (leading/trailing `/`). the production service worker caches
 only the public shell, never account/API responses. HTTPS hosts need an
 appropriate HTTP adapter, trusted-origin/CORS and cookie policy; cross-site
@@ -189,7 +189,7 @@ only supplies its public asset list and cache version.
 
 ### shared Fluent localization
 
-`rust/i18n/en-US/haruspex.ftl` is the shared source for site, auth, hub and group
+`rust/i18n/en-US/haruspex.ftl` is the shared source for site, auth, lychgate and group
 copy. `cd ts && npm run generate:i18n` generates TS resources, message keys and
 required argument names; builds run it automatically. generated files are not
 edited by hand. values accept strings/numbers; these are message contracts,
@@ -222,7 +222,7 @@ framework-free core subpaths; `solid-js` is an optional peer dependency for the
 | `./knock`       | knock requester/responder state machines over idb stores                     |
 | `./share`       | share-token codec + peer-address parsing/detection                           |
 | `./flows`       | add-peer state machine and saved/pending connection IndexedDB storage        |
-| `./hub`         | validated hub targets/contracts + injected clients and HTTP adapter           |
+| `./lychgate`    | validated lychgate targets/contracts + injected clients and HTTP adapter      |
 | `./i18n`        | provider-neutral translator types, generated Fluent contracts and adapter    |
 | `./protocol`    | friendz zod schemas + codec + FriendzClient (fixture-validated against rust) |
 | `./permissions` | role-hierarchy logic over an injected role table                             |
@@ -230,12 +230,12 @@ framework-free core subpaths; `solid-js` is an optional peer dependency for the
 | `./solid`       | headless solid-js state and hooks (optional)                                  |
 | `./solid/views` | solid-js JSX components (optional)                                           |
 | `./solid/ui`    | styled Solid components for people, friends, access, connections and inbox  |
-| `./solid/ui/accounts` | styled auth form, hub selector and hub account panel                    |
+| `./solid/ui/accounts` | styled auth form, lychgate selector and lychgate account panel          |
 | `./theme.css`   | shared stylesheet for both styled Solid entrypoints                           |
 | `./testing`     | browser-safe fixtures + fakes for consumer test suites and stories           |
 | `./testing/vitest` | vitest webauthn and endpoint doubles, protocol fixture loaders, fake IndexedDB harness (node only) |
 
-import `HxAuthForm`, `HxHubSelector`, `HxHubAccountPanel` and their prop types
+import `HxAuthForm`, `HxLychgateSelector`, `HxLychgateAccountPanel` and their prop types
 from `@freqhole/haruspex/solid/ui/accounts` rather than `./solid/ui`.
 both styled entrypoints are client-only and use `@freqhole/haruspex/theme.css`.
 

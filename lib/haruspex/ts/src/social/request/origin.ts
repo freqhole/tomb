@@ -5,9 +5,12 @@
 import { sha256 } from "@noble/hashes/sha256.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 
+import { replayAuthority } from "../../devices/authority.js";
+import type { DeviceOp, DeviceOptions } from "../../devices/ops.js";
+import { FriendAuthorityWireSchema, FriendSignatureWireSchema } from "../../devices/wire.js";
 import type { PeerKey } from "../../identity/foundation/index.js";
 import type { Signature } from "../../identity/signing.js";
-import { isSignature, verifySignature } from "../../identity/verify-signature.js";
+import { verifySignature } from "../../identity/verify-signature.js";
 import { canonicalJson } from "../../record/canonical.js";
 import type { friendRequestOutcomeEventToWire, incomingFriendRequestToWire } from "../core/decision.js";
 
@@ -78,19 +81,48 @@ export function evidenceId({ suite, value }: Signature): string {
   return `sha256:${bytesToHex(sha256(canonicalJson({ suite, value })))}`;
 }
 
-/** checks a proof that is a signature by the key named in `from`; an outcome must come from its resolver. */
-export const signedOriginVerifier: SocialOriginVerifier = {
-  async verify(proof, binding) {
-    if (!isSignature(proof)) return null;
+export async function verifyFriendOrigin(
+  proof: unknown,
+  binding: SocialOriginBinding,
+  options: Pick<DeviceOptions, "verify" | "derive"> & {
+    readonly device?: PeerKey;
+    readonly stored?: readonly DeviceOp[];
+    readonly authority?: unknown;
+  } = {},
+): Promise<(VerifiedSocialOrigin & { readonly proved: readonly DeviceOp[] }) | null> {
+  try {
+    const parsed = FriendSignatureWireSchema.safeParse(proof);
+    if (!parsed.success) return null;
     if (binding.kind === "friend_request_outcome" && binding.event.from !== binding.event.resolved_by) {
       return null;
     }
-    try {
-      return await verifySignature(binding.event.from, statementBytes(binding), proof)
-        ? { binding, evidenceId: evidenceId(proof) }
-        : null;
-    } catch {
-      return null;
+    const { from } = binding.event;
+    const signer = parsed.data.by ?? from;
+    if (options.device !== undefined && signer !== options.device) return null;
+    const { stored = [], verify = verifySignature } = options;
+    if (!await verify(signer, statementBytes(binding), parsed.data)) return null;
+    const authority = FriendAuthorityWireSchema.optional().safeParse(options.authority);
+    if (!authority.success) return null;
+    const carried = authority.data ?? [];
+    if (!stored.length && !carried.length) {
+      return signer === from ? { binding, evidenceId: evidenceId(parsed.data), proved: [] } : null;
     }
+    const replayed = await replayAuthority(from, stored, carried, options);
+    if (!replayed?.set.devices.some(({ key, status }) => key === signer && status === "active")) return null;
+    if (carried.length && stored.some(({ statement }) => statement.kind === "remove_key" && statement.key === signer)) {
+      const known = await replayAuthority(from, stored, [], options);
+      if (known?.set.devices.some(({ key, status }) => key === signer && status === "removed")) return null;
+    }
+    return { binding, evidenceId: evidenceId(parsed.data), proved: replayed.proved };
+  } catch {
+    return null;
+  }
+}
+
+/** the default verifier has no held device history. */
+export const signedOriginVerifier: SocialOriginVerifier = {
+  async verify(proof, binding) {
+    const verified = await verifyFriendOrigin(proof, binding);
+    return verified && { binding, evidenceId: verified.evidenceId };
   },
 };

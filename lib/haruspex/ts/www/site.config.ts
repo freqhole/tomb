@@ -1,15 +1,15 @@
 import type { Component } from "solid-js";
 import {
-  createHttpHubClient,
-  createIdbHubDirectoryStore,
-  type HubAdapters,
-  type HubDirectoryStore,
-} from "../src/hub/index.js";
+  createHttpLychgateClient,
+  createIdbLychgateDirectoryStore,
+  type LychgateAdapters,
+  type LychgateDirectoryStore,
+} from "../src/lychgate/index.js";
 import {
-  HubAccountPanel,
-  HubSelector,
-  type HubAccountPanelProps,
-  type HubSelectorProps,
+  LychgateAccountPanel,
+  LychgateSelector,
+  type LychgateAccountPanelProps,
+  type LychgateSelectorProps,
 } from "../src/solid/views.js";
 import {
   createUiTranslator,
@@ -22,14 +22,14 @@ import {
 export interface SiteConfig {
   localization: UiLocalization;
   translate: UiTranslator;
-  initialHub?: string;
-  directory: HubDirectoryStore;
-  adapters: HubAdapters;
-  account: Omit<HubAccountPanelProps, "client" | "onError">;
+  initialLychgate?: string;
+  directory: LychgateDirectoryStore;
+  adapters: LychgateAdapters;
+  account: Omit<LychgateAccountPanelProps, "client" | "onError">;
   theme?: Record<`--${string}`, string>;
   components: {
-    Accounts: Component<HubAccountPanelProps>;
-    Selector: Component<HubSelectorProps>;
+    Accounts: Component<LychgateAccountPanelProps>;
+    Selector: Component<LychgateSelectorProps>;
   };
   onError(error: unknown): void;
 }
@@ -43,10 +43,10 @@ const localization: UiLocalization = {
 export const siteConfig: SiteConfig = {
   localization,
   translate: createUiTranslator(localization),
-  initialHub: import.meta.env.VITE_HARUSPEX_HUB,
-  directory: createIdbHubDirectoryStore(),
-  adapters: { http: (target) => createHttpHubClient(target.url) },
+  initialLychgate: import.meta.env.VITE_HARUSPEX_HUB,
+  directory: createIdbLychgateDirectoryStore(),
+  adapters: { http: (target) => createHttpLychgateClient(target.url) },
   account: { requireInvite: false },
-  components: { Accounts: HubAccountPanel, Selector: HubSelector },
+  components: { Accounts: LychgateAccountPanel, Selector: LychgateSelector },
   onError: (error) => console.error("haruspex request failed:", error),
 };

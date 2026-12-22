@@ -40,9 +40,9 @@ const members: GroupMember[] = [
   { identity_id: "00000000-0000-4000-8000-0000000000a3", username: null, is_admin: false },
 ];
 
-// a plain object standing in for createHubAccount; accessors return fixed data
+// a plain object standing in for createLychgateAccount; accessors return fixed data
 // and every command is a named spy.
-function hubAccount(groups: GroupSummary[], groupMembers: GroupMember[] | null, loading: boolean, error: string | null): GroupState {
+function lychgateAccount(groups: GroupSummary[], groupMembers: GroupMember[] | null, loading: boolean, error: string | null): GroupState {
   return {
     account: () => ({ authenticated: true, userId: "00000000-0000-4000-8000-0000000000a1", username: "nancy" }),
     groups: () => groups,
@@ -60,7 +60,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: { haruspex: { flow: "F10", needs: [] } },
   args: {
-    state: hubAccount(memberGroups, null, false, null),
+    state: lychgateAccount(memberGroups, null, false, null),
   },
 } satisfies Meta<typeof HxGroupPanel>;
 
@@ -69,7 +69,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Empty: Story = {
   name: "empty",
-  args: { state: hubAccount([], null, false, null) },
+  args: { state: lychgateAccount([], null, false, null) },
   parameters: { docs: { description: { story: "no groups yet; only the create form shows." } }, haruspex: { flow: "F10", needs: [] } },
 };
 export const Member: Story = {
@@ -78,21 +78,21 @@ export const Member: Story = {
 };
 export const Admin: Story = {
   name: "admin",
-  args: { state: hubAccount(adminGroups, null, false, null) },
+  args: { state: lychgateAccount(adminGroups, null, false, null) },
   parameters: { docs: { description: { story: "a group you administer offers a manage button beside groups you only belong to." } }, haruspex: { flow: "F10", needs: [] } },
 };
 export const MemberList: Story = {
   name: "member list",
-  args: { state: hubAccount(adminGroups, members, false, null) },
+  args: { state: lychgateAccount(adminGroups, members, false, null) },
   parameters: { docs: { description: { story: "an admin managing a group: add a member, promote, demote or remove. a member without a username falls back to their id." } }, haruspex: { flow: "F10", needs: [] } },
 };
 export const Loading: Story = {
   name: "loading",
-  args: { state: hubAccount(adminGroups, members, true, null) },
+  args: { state: lychgateAccount(adminGroups, members, true, null) },
   parameters: { docs: { description: { story: "a hub call is in flight; every action is disabled until it settles." } }, haruspex: { flow: "F10", needs: [] } },
 };
 export const Failed: Story = {
   name: "error",
-  args: { state: hubAccount(memberGroups, null, false, defaultUiTranslator("hub-connection-failed")) },
+  args: { state: lychgateAccount(memberGroups, null, false, defaultUiTranslator("lychgate-connection-failed")) },
   parameters: { docs: { description: { story: "the group panel announces the hub error and keeps the available groups visible." } }, haruspex: { flow: "F10", needs: [] } },
 };

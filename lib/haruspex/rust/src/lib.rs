@@ -12,7 +12,7 @@
 //! the `KnockPolicy` trait - the friendz wire protocol (`protocol`),
 //! which covers message types, codec, the transport-agnostic
 //! `FriendzService`, and gossip digest computation/merge logic - and the
-//! auth-flavored subset of the hub admin protocol (`hub_admin`) - friend
+//! auth-flavored subset of the lychgate admin protocol (`lychgate_admin`) - friend
 //! crud, admin promote/demote, and profile get/set over the stores above -
 //! and, feature-gated off by default like `webauthn`, lan discovery over
 //! mdns/dns-sd (`augur`) for finding/resolving nearby freqhole iroh
@@ -35,12 +35,12 @@ pub mod devices;
 pub mod error;
 pub mod friend;
 pub mod group;
-pub mod hub_admin;
 pub mod i18n;
 pub mod identity;
 pub mod inbox;
 pub mod invite;
 pub mod knock;
+pub mod lychgate_admin;
 pub mod peer;
 pub mod pending_remote;
 pub mod profile;

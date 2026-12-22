@@ -15,11 +15,15 @@ import { REACHABILITY } from "../../social/profile/reachability.js";
 import type { Stream, Transport } from "../../transport/ports.js";
 import { parseAgent } from "../../version/agent.js";
 import { evaluatePeer, parseVersionPolicy } from "../../version/policy.js";
-import { castSigner } from "./cast.js";
-import type { CastName, Scenario } from "./types.js";
+import { castSigner, addressIdentity } from "./cast.js";
+import type { CastAddress, CastName, Scenario } from "./types.js";
 
 function peerSetupSchema(names: z.ZodType<CastName>) {
   return z.strictObject({
+    identity: names.optional(),
+    device: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
+    linked: z.boolean().optional(),
+    knows: z.array(names).optional(),
     agent: z.strictObject({ name: z.string(), version: z.string() }).optional(),
     features: z.record(z.string(), z.number().int().positive()).optional(),
     /** the peer's outgoing messages carry none of the optional fields added after its release. */
@@ -28,7 +32,7 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
      * the peer's friend messages go out without a signature, with the request deadline changed
      * after signing, or (handed to a relay) with a vouched_by claim beside the signed statement.
      */
-    sends: z.enum(["unsigned", "tampered-deadline", "vouched-claim"]).optional(),
+    sends: z.enum(["unsigned", "unsigned-first-retry", "tampered-deadline", "vouched-claim"]).optional(),
     /** the peers it hands undelivered items to first, before its reachable friends. */
     relays: z.array(names).optional(),
     reachability: z.enum([...REACHABILITY, "default"]).optional(),
@@ -55,8 +59,8 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
 
 export type PeerSetup = z.infer<ReturnType<typeof peerSetupSchema>>;
 
-export function declaredPeersSchema(names: z.ZodType<CastName>) {
-  return z.partialRecord(names, peerSetupSchema(names));
+export function declaredPeersSchema<Name extends CastAddress>(addresses: z.ZodType<Name>, names: z.ZodType<CastName>) {
+  return z.partialRecord(addresses, peerSetupSchema(names));
 }
 
 export const versionPolicySchema = z.unknown().superRefine((value, context) => {
@@ -65,8 +69,8 @@ export const versionPolicySchema = z.unknown().superRefine((value, context) => {
 });
 
 /** a scenario with the optional peer descriptions; every plain scenario is one. */
-export interface DeclaredScenario extends Scenario {
-  readonly peers?: Readonly<Partial<Record<CastName, PeerSetup>>>;
+export interface DeclaredScenario<Name extends CastAddress = CastName> extends Scenario<Name> {
+  readonly peers?: Readonly<Partial<Record<Name, PeerSetup>>>;
   readonly policy?: unknown;
 }
 
@@ -154,11 +158,22 @@ function rewriting(transport: Transport, rewrite: Rewrite): Transport {
 }
 
 /** the transport wrapper for `buildWorld`: peers marked `previous` speak the older wire form, and `sends` alters friend messages. */
-export function previousPeers(scenario: DeclaredScenario): (transport: Transport, name: CastName) => Transport {
+export function previousPeers<Name extends CastAddress>(scenario: DeclaredScenario<Name>): (transport: Transport, name: Name) => Transport {
   return (transport, name) => {
     const setup = scenario.peers?.[name];
-    if (setup?.previous === true) transport = rewriting(transport, asPreviousRelease(name));
+    if (setup?.previous === true) transport = rewriting(transport, asPreviousRelease(addressIdentity(name)));
     if (setup?.sends === "unsigned") transport = rewriting(transport, unsigned);
+    if (setup?.sends === "unsigned-first-retry") {
+      const sent = new Map<string, boolean>();
+      transport = rewriting(transport, (message, to) => {
+        if (message.type !== "friend-request" || !message.requestId) return message;
+        const id = `${to}/${message.requestId}`;
+        if (sent.get(id) === true) return message;
+        const retry = sent.has(id);
+        sent.set(id, retry);
+        return retry ? unsigned(message, to) : message;
+      });
+    }
     if (setup?.sends === "tampered-deadline") transport = rewriting(transport, tamperedDeadline);
     if (setup?.sends === "vouched-claim") transport = rewriting(transport, vouchedClaim);
     if (setup?.alters === "payload") transport = rewriting(transport, forgedPayload);

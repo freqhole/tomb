@@ -10,6 +10,7 @@ import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js"
 import { createPresence } from "./presence/presence.js";
 import { loadSettings } from "./presence/settings.js";
 import { createRelay } from "./relay/relay.js";
+import { send } from "./send.js";
 import { createTimers } from "./timers.js";
 import { createTrace } from "./trace.js";
 import type { SyncNotice } from "../../sync/notices.js";
@@ -63,6 +64,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
   function open(): Promise<void> {
     const current = new CoreContext(settings, trace);
     ctx = current;
+    current.send = send.bind(null, current);
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
     current.relay = createRelay(current);
@@ -87,6 +89,10 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await current.loadPeers();
       await current.timers.reconcile();
       await loaded;
+      current.deviceExchange?.start(async (identity) => {
+        if (identity === current.key) await current.deviceExchange?.refresh();
+        else await current.presence.prune(identity);
+      });
       current.presence.start();
       current.relay.start();
       if (current.sync) current.track(current.sync.refresh());
@@ -120,6 +126,9 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     async read() {
       const current = await quiet();
       const snapshot = await current.read();
+      if (current.devices) {
+        for (const peer of current.presence.online()) await current.presence.prune(peer);
+      }
       return {
         snapshot, identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
@@ -134,6 +143,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await ready;
       await ctx.relay.refresh();
       await ctx.sync?.refresh();
+      await ctx.deviceExchange?.refresh();
     },
     async restart() {
       await this.close();
@@ -149,6 +159,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         ctx.timers.close();
         ctx.presence.close();
         ctx.relay.close();
+        ctx.deviceExchange?.close();
         ctx.sync?.close();
         await ctx.settled();
       }

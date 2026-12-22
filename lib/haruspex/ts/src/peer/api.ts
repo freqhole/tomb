@@ -36,6 +36,8 @@ export type PeerCapability =
   | "lastSeen"
   | "introductions"
   | "relayMarker"
+  | "relayPolicy"
+  | "relayList"
   | "versionPolicy"
   | "settings"
   | "backupExport"

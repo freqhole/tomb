@@ -1,13 +1,13 @@
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import type { Peer, PeerResult, PresenceAudience } from "../../peer/api.js";
 import { parseReachability } from "../../social/profile/reachability.js";
-import { cast, castByKey } from "./cast.js";
+import { addressIdentity, cast, castAddressSigner, castByKey, isCastAddress } from "./cast.js";
 import type { createProbe } from "./probe.js";
-import type { CastName, ScenarioPeer, ScenarioView } from "./types.js";
+import type { CastAddress, ScenarioPeer, ScenarioView } from "./types.js";
 
-function keyOf(value: unknown): PeerKey | undefined {
+function keyOf(value: unknown, device = false): PeerKey | undefined {
   if (typeof value !== "string") return undefined;
-  if (Object.hasOwn(cast, value)) return cast[value as CastName].key;
+  if (isCastAddress(value)) return device ? castAddressSigner(value).key : cast[addressIdentity(value)].key;
   const parsed = parsePeerKey(value);
   return parsed.ok ? parsed.peer_key : undefined;
 }
@@ -24,15 +24,16 @@ function commandResult(result: PeerResult) {
 
 const scenarioStatus = (status: string) => status === "declined" ? "rejected" : status;
 
-export function createScenarioPeer(
-  name: CastName, peer: Peer, dials: readonly string[] = [], probe?: ReturnType<typeof createProbe>,
-): ScenarioPeer {
+export function createScenarioPeer<Name extends CastAddress>(
+  name: Name, peer: Peer, dials: readonly string[] = [], probe?: ReturnType<typeof createProbe>,
+  deviceName: (key: string) => string = nameOf,
+): ScenarioPeer<Name> {
   return {
     name,
     async run(command, args) {
       switch (command) {
         case "probe": {
-          const to = keyOf(args.to);
+          const to = keyOf(args.to, true);
           if (probe === undefined || to === undefined) return { ok: false, error: "probe requires a known target" };
           return probe.send(to, args.message, args.frames);
         }
@@ -106,7 +107,7 @@ export function createScenarioPeer(
         probe: probe?.read(),
         findings: findings.map((item) => item.code),
         dials: dials.reduce<Record<string, number>>((counts, to) => {
-          const target = nameOf(to);
+          const target = deviceName(to);
           counts[target] = (counts[target] ?? 0) + 1;
           return counts;
         }, {}),

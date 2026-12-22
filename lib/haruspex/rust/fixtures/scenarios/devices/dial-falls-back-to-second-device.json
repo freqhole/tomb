@@ -1,0 +1,13 @@
+{
+  "name": "dial-falls-back-to-second-device",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "sluggo": { "knows": ["nancy"], "relays": ["nancy"] }
+  },
+  "steps": [
+    { "offline": "nancy" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "dials": { "nancy": 1, "nancy.phone": 1 } } }
+  ]
+}

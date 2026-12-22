@@ -3,13 +3,13 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
-import { makeHubAccountState } from "../../../testing/doubles/group-doubles.js";
+import { makeLychgateAccountState } from "../../../testing/doubles/group-doubles.js";
 import { HxGroupPanel } from "./group-panel.jsx";
 
 describe("HxGroupPanel", () => {
   it("wraps the panel in the default class plus the caller class", () => {
     const host = document.createElement("div");
-    const dispose = render(() => <HxGroupPanel state={makeHubAccountState()} class="caller" />, host);
+    const dispose = render(() => <HxGroupPanel state={makeLychgateAccountState()} class="caller" />, host);
     const root = host.firstElementChild;
     expect(root?.classList.contains("hx-group-panel")).toBe(true);
     expect(root?.classList.contains("caller")).toBe(true);
@@ -23,7 +23,7 @@ describe("HxGroupPanel", () => {
     const [error, setError] = createSignal<string | null>(null);
     const [showError, setShowError] = createSignal<boolean>();
     const createGroup = vi.fn(async () => {});
-    const state = { ...makeHubAccountState({}, { createGroup }), error };
+    const state = { ...makeLychgateAccountState({}, { createGroup }), error };
     const dispose = render(() => (
       <HxGroupPanel
         state={state}

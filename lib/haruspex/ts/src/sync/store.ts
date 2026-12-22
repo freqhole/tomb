@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { IdentityRef } from "../devices/ops.js";
 import type { PeerKey } from "../identity/index.js";
 import type { Clock } from "../peer/ports.js";
 import { DEFAULT_RECORD_LIMITS } from "../record/extra.js";
@@ -57,14 +58,14 @@ export interface SyncApplyResult {
   skew: (SyncItem & { ahead: number })[];
 }
 
-export function createSyncStore(store: SocialStore, clock: Clock, self: PeerKey) {
-  const scope = { localPeer: self, peers: [], recordKinds: SOCIAL_KINDS, groupIds: [] };
-  let local: Hlc = [0, 0, self];
+export function createSyncStore(store: SocialStore, clock: Clock, identity: IdentityRef, device: PeerKey) {
+  const scope = { localPeer: identity, peers: [], recordKinds: SOCIAL_KINDS, groupIds: [] };
+  let local: Hlc = [0, 0, device];
 
   function seed(records: Iterable<SyncRecord>) {
     for (const { record } of records) {
       const stamp = parseHlc(record.hlc);
-      if (stamp && stamp[2] === self && (stamp[0] > local[0] || (stamp[0] === local[0] && stamp[1] > local[1]))) local = stamp;
+      if (stamp && stamp[2] === device && (stamp[0] > local[0] || (stamp[0] === local[0] && stamp[1] > local[1]))) local = stamp;
     }
   }
 
@@ -115,7 +116,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, self: PeerKey)
 
   function mark(record: SyncRecord, now: number): SyncRecord {
     local = tick(local, now);
-    return { ...record, record: { ...record.record, hlc: encodeHlc(local), origin: self } };
+    return { ...record, record: { ...record.record, hlc: encodeHlc(local), origin: device } };
   }
 
   function prepare(change: SocialDelta, snapshot: SocialSnapshot, pushed: SyncRecord[]): SocialDelta {
@@ -182,7 +183,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, self: PeerKey)
         const state = await tx.loadOpaque("sync_clock", RecordIdSchema.parse("sync_clock"), DEFAULT_RECORD_LIMITS);
         if (typeof state?.value === "string") {
           const stamp = parseHlc(state.value);
-          if (stamp?.[2] === self && state.value > encodeHlc(local)) local = stamp;
+          if (stamp?.[2] === device && state.value > encodeHlc(local)) local = stamp;
         }
         let changed = false;
         for (const kind of FIELDS_KINDS) {

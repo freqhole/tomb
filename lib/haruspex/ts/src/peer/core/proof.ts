@@ -2,6 +2,8 @@
 // the sender and the receiver build the same event from the same message, so the receiver
 // can rebuild the statement the sender signed.
 
+import type { DeviceOp } from "../../devices/ops.js";
+import type { FriendSignature } from "../../devices/wire.js";
 import type { PeerKey } from "../../identity/index.js";
 import type { Signer } from "../../identity/signing.js";
 import type { CoreMessage, FriendAcceptMessage, FriendRejectMessage, FriendRequestMessage } from "../../protocol/messages.js";
@@ -14,6 +16,11 @@ import {
   type IncomingFriendRequest,
 } from "../../social/core/decision.js";
 import { statementBytes, type SocialOriginBinding } from "../../social/request/origin.js";
+
+export interface FriendProof {
+  readonly signature: FriendSignature;
+  readonly authority?: readonly DeviceOp[];
+}
 
 export function requestEvent(
   from: PeerKey,

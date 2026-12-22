@@ -3,7 +3,8 @@ use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
 use crate::record::{Envelope, Enveloped};
 use crate::social::{decision_ids_for, lock_target_for};
 use crate::social::{
-    AppGrantBody, MemorySocialStore, OutboundRequestBody, Scope, ScopedVerb, SocialDelta,
+    AppGrantBody, DeltaOperation, MemorySocialStore, OutboundRequestBody, Scope, ScopedVerb,
+    SocialDelta, SocialRecord,
 };
 
 struct TestVerifier {

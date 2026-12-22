@@ -1,0 +1,18 @@
+{
+  "name": "device-removal-propagates-to-friends",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "active": ["nancy.phone"], "removed": { "$length": 0 } } } } },
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "active": ["nancy"], "removed": ["nancy.phone"] } } } },
+    { "peer": "nancy.phone", "do": "probe", "args": { "to": "sluggo", "message": "hello" } },
+    { "peer": "nancy.phone", "expect": { "probe": { "replies": 0 } } },
+    { "peer": "sluggo", "expect": { "findings": ["reachability_dropped"] } }
+  ]
+}

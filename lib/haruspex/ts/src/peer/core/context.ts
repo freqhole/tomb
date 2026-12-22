@@ -1,9 +1,9 @@
 // the shared state of one open peer core: ports, the service, the known-peer index and the
 // background-work tracker. the other files in this directory are functions over this context.
 
+import type { DeviceOptions } from "../../devices/ops.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
-import type { Signature, Signer } from "../../identity/signing.js";
-import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
+import type { Signer } from "../../identity/signing.js";
 import type { FeatureMap } from "../../protocol/features.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { RelayMessage } from "../../relay/messages.js";
@@ -23,14 +23,17 @@ import { DEFAULT_PRESENCE_AUDIENCE, type PresenceAudience } from "../../social/p
 import type { Reachability } from "../../social/profile/reachability.js";
 import type { WireBody } from "../../social/request/wire.js";
 import type { SenderProfile } from "../../social/request/wire.js";
-import { statementBytes, type SocialOriginBinding } from "../../social/request/origin.js";
+import { verifyFriendOrigin, type SocialOriginBinding, type VerifiedSocialOrigin } from "../../social/request/origin.js";
+import { liveEdge } from "../../social/friend/edge.js";
 import { FriendEdgeService } from "../../social/friend/service.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { Transport } from "../../transport/ports.js";
 import type { Clock, IdSource } from "../ports.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
-import { bindingFor } from "./proof.js";
+import type { FriendProof } from "./proof.js";
+import { createDeviceDirectory, isFriend } from "./devices/directory.js";
+import { createDeviceExchange } from "./devices/exchange.js";
 import type { createTrace } from "./trace.js";
 import { createInboundBudget, type InboundBudgetOptions } from "./reachability/budget.js";
 import { createSyncHandler, type DeviceSyncOptions, type SyncFinding } from "../../sync/handler.js";
@@ -52,7 +55,7 @@ export interface CoreContextOptions {
   };
   readonly store: SocialStore;
   readonly transport: Transport;
-  /** signs the friend requests and outcomes this peer sends; its key should be `identity.key`. */
+  /** signs for this device; with devices configured, its key matches the transport key. */
   readonly signer: Signer;
   readonly clock: Clock;
   readonly ids: IdSource;
@@ -62,6 +65,7 @@ export interface CoreContextOptions {
   readonly presence?: PresenceOptions;
   readonly reachability?: Reachability;
   readonly inboundBudget?: InboundBudgetOptions;
+  readonly devices?: DeviceOptions;
   readonly sync?: DeviceSyncOptions;
   /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
@@ -87,11 +91,11 @@ export interface Relay {
   /** the features this peer offers in hello and hello-ok. */
   readonly features: FeatureMap;
   /** a peer proved reachable: push our outbox to it, and what we hold for it when it is a friend or a relay. */
-  arrived(peer: PeerKey): Promise<void>;
+  arrived(peer: PeerKey, device: PeerKey): Promise<void>;
   servePull(peer: PeerKey, session: RelayExchange): Promise<void>;
   refresh(): Promise<void>;
   /** hands a signed statement its target did not take to up to three relays; true when one holds it. */
-  handOff(binding: SocialOriginBinding, signature: Signature): Promise<boolean>;
+  handOff(binding: SocialOriginBinding, proof: FriendProof): Promise<boolean>;
   /** a relay holds this request, so the backstop timer does not resend it. */
   held(requestId: string): boolean;
   /** announces this peer and starts watching for long gaps. */
@@ -121,8 +125,9 @@ export interface Presence {
   ensureTicking(): void;
   /** the friends whose heartbeat is recent enough. */
   online(): ReadonlySet<PeerKey>;
-  /** a heartbeat arrived from the peer the transport authenticated as `from`. */
-  received(from: PeerKey): Promise<void>;
+  /** a heartbeat arrived from an authenticated device of the resolved identity. */
+  received(from: PeerKey, device: PeerKey): Promise<void>;
+  prune(peer: PeerKey): Promise<void>;
   /** sends one heartbeat to a peer now, if its edge and our audience allow it. */
   beatTo(peer: PeerKey): Promise<void>;
   close(): void;
@@ -141,6 +146,9 @@ export class CoreContext {
   readonly profile: SenderProfile;
   readonly syncStore?: ReturnType<typeof createSyncStore>;
   readonly sync?: ReturnType<typeof createSyncHandler>;
+  readonly devices?: ReturnType<typeof createDeviceDirectory>;
+  readonly deviceExchange?: ReturnType<typeof createDeviceExchange>;
+  send!: (to: PeerKey, body: WireBody, explicit?: boolean) => Promise<Delivery>;
   timers!: Timers;
   presence!: Presence;
   relay!: Relay;
@@ -149,12 +157,22 @@ export class CoreContext {
   relayPolicy: RelayPolicy;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
+  private readonly originProofs = new WeakMap<object, VerifiedSocialOrigin>();
 
   constructor(readonly options: CoreContextOptions, readonly trace: ReturnType<typeof createTrace>) {
     this.key = options.identity.key;
+    const { devices, sync, signer, transport, clock } = options;
+    if (devices && (devices.identity !== this.key || signer.key !== transport.self)) {
+      throw new Error("device identity or transport signer does not match peer options");
+    }
+    if (sync && !devices) throw new Error("device sync requires device options");
+    if (devices) {
+      this.devices = createDeviceDirectory(this, devices);
+      this.deviceExchange = createDeviceExchange(this, devices);
+    }
     this.audience = options.presence?.audience ?? DEFAULT_PRESENCE_AUDIENCE;
     this.relayPolicy = options.relay?.policy ?? DEFAULT_RELAY_POLICY;
-    this.store = serializeStore(options.store, options.onChange, options.sync ? () => {
+    this.store = serializeStore(options.store, options.onChange, sync ? () => {
       const { scope, prepare } = this.syncStore!;
       return { scope, prepare, pushed: (records) => { this.track(this.sync!.push(records)); } };
     } : undefined);
@@ -163,9 +181,9 @@ export class CoreContext {
     this.intro = {
       name: displayName, bio, avatar: null, accent: null, message: null, via: null, vouchedBy: null,
     };
-    if (options.sync) {
-      this.syncStore = createSyncStore(this.store, options.clock, this.key);
-      this.sync = createSyncHandler(options.sync, options.transport, options.clock, this.syncStore, {
+    if (sync && devices) {
+      this.syncStore = createSyncStore(this.store, clock, this.key, transport.self);
+      this.sync = createSyncHandler(devices, sync, transport, clock, this.syncStore, {
         finding: (sync) => {
           const detail = `device clock is ${sync.ahead} ms ahead for ${sync.kind} ${sync.id}`;
           options.onEmergent?.({ code: sync.code, detail, sync });
@@ -195,7 +213,29 @@ export class CoreContext {
       caller: PEER_CORE_CALLER,
       effects: executor,
       localProfile: this.profile,
+      originVerifier: {
+        verify: (proof) => typeof proof === "object" && proof !== null
+          ? this.originProofs.get(proof) ?? null : null,
+      },
     });
+  }
+
+  async verifyOrigin(proof: unknown, binding: SocialOriginBinding, authority?: unknown, device?: PeerKey) {
+    const devices = this.options.devices;
+    const { from } = binding.event;
+    const verify = async () => {
+      const verified = await verifyFriendOrigin(proof, binding, {
+        ...devices, device, authority, stored: await devices?.ops.list(from),
+      });
+      if (!verified) return null;
+      if (devices && verified.proved.length &&
+          (binding.immediateSender === from || isFriend(liveEdge(await this.readSender(from), from)?.status))) {
+        await devices.ops.put(from, verified.proved);
+      }
+      this.originProofs.set(verified, verified);
+      return verified;
+    };
+    return this.devices ? this.devices.serialize(from, verify) : verify();
   }
 
   get clock(): Clock { return this.options.clock; }
@@ -335,39 +375,6 @@ export class CoreContext {
       await tx.rollback().catch(() => undefined);
       throw error;
     }
-  }
-
-  /** sends one body as one stream with one frame; an undelivered friend statement goes to relays. */
-  async send(to: PeerKey, body: WireBody, explicit = false): Promise<Delivery> {
-    const mayDial = () => explicit || this.reachability !== "nobody";
-    if (!mayDial()) return "failed";
-    const decoded = decodeFriendzMessage(body);
-    const binding = decoded.kind === "core"
-      ? bindingFor(this.options.signer.key, to, decoded.message, this.clock.now())
-      : undefined;
-    const signature = binding && await this.options.signer.sign(statementBytes(binding));
-    const message = decoded.kind === "core" && signature !== undefined
-      ? { ...decoded, message: { ...decoded.message, signature } }
-      : decoded;
-    if (!mayDial()) return "failed";
-    const dialed = await this.options.transport.dial(to);
-    if (dialed.ok) {
-      try {
-        if (!mayDial()) return "failed";
-        await dialed.stream.send(encodeMessage(message));
-        if (this.trace.active && binding !== undefined && signature !== undefined) {
-          const what = binding.kind === "incoming_friend_request" ? "friend-request"
-            : binding.event.outcome === "accepted" ? "friend-accept" : "friend-reject";
-          this.trace.emit({ kind: "sent", item: binding.event.request_id, what, to });
-        }
-        return "direct";
-      } finally {
-        dialed.stream.close();
-      }
-    }
-    if (this.trace.active) this.trace.emit({ kind: "dial_failed", to, reason: dialed.error.kind });
-    if (binding === undefined || signature === undefined) return "failed";
-    return await this.relay.handOff(binding, signature) ? "relayed" : "failed";
   }
 
   private async execute(

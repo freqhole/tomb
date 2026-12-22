@@ -191,6 +191,7 @@ async fn friend_request_gets_no_auto_reply_but_is_emitted_as_an_event() {
                 expires_at: None,
                 message: None,
                 signature: None,
+                authority: None,
             }),
         )
         .await;

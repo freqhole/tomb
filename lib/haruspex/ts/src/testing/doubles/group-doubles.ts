@@ -1,12 +1,12 @@
-// plain-object double for the hub account state that the group panel reads.
+// plain-object double for the lychgate account state that the group panel reads.
 // accessors return fixed fixture data; commands resolve immediately unless
 // overridden, so scenarios and stories can pass their own spies.
 
-import type { GroupMember, GroupSummary, HubAccount } from "../../hub/client.js";
-import type { HubAccountState } from "../../solid/hub/hub-account.js";
+import type { GroupMember, GroupSummary, LychgateAccount } from "../../lychgate/client.js";
+import type { LychgateAccountState } from "../../solid/lychgate/lychgate-account.js";
 
-export interface HubAccountStateData {
-  account?: HubAccount | null;
+export interface LychgateAccountStateData {
+  account?: LychgateAccount | null;
   groups?: GroupSummary[];
   members?: GroupMember[] | null;
   selectedGroup?: string | null;
@@ -14,8 +14,8 @@ export interface HubAccountStateData {
   error?: string | null;
 }
 
-export type HubAccountStateCommands = Partial<
-  Pick<HubAccountState, "refresh" | "selectGroup" | "createGroup" | "changeMember" | "logout">
+export type LychgateAccountStateCommands = Partial<
+  Pick<LychgateAccountState, "refresh" | "selectGroup" | "createGroup" | "changeMember" | "logout">
 >;
 
 /** creates a deterministic group summary; every field is overridable. */
@@ -40,11 +40,11 @@ export function makeGroupMember(overrides: Partial<GroupMember> = {}): GroupMemb
   };
 }
 
-/** builds a hub account state from fixed data, without a hub client. */
-export function makeHubAccountState(
-  data: HubAccountStateData = {},
-  commands: HubAccountStateCommands = {},
-): HubAccountState {
+/** builds a lychgate account state from fixed data, without a lychgate client. */
+export function makeLychgateAccountState(
+  data: LychgateAccountStateData = {},
+  commands: LychgateAccountStateCommands = {},
+): LychgateAccountState {
   const resolved = () => Promise.resolve();
   return {
     account: () => data.account ?? null,
