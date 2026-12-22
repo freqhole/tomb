@@ -8,6 +8,8 @@ import * as browserTesting from "./testing/browser.js";
 import * as nodeTesting from "./testing/index.js";
 
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// building a typescript program is slow under coverage instrumentation and parallel workers.
+const PROGRAM_TIMEOUT_MS = 30_000;
 const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker"] as const;
 const packageJson: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8"));
 
@@ -45,7 +47,11 @@ function sourceEntryFor(subpath: string, exports: Record<string, unknown> = pack
   return source;
 }
 
-function exportedNames(source: string): string[] {
+let compilerOptions: ts.CompilerOptions | undefined;
+let compilerHost: ts.CompilerHost | undefined;
+
+function loadCompilerOptions(): ts.CompilerOptions {
+  if (compilerOptions) return compilerOptions;
   const configPath = join(PACKAGE_DIR, "tsconfig.json");
   const config = ts.readConfigFile(configPath, ts.sys.readFile);
   if (config.error) throw new Error(ts.flattenDiagnosticMessageText(config.error.messageText, "\n"));
@@ -57,7 +63,29 @@ function exportedNames(source: string): string[] {
       getNewLine: () => "\n",
     }));
   }
-  const program = ts.createProgram([source], { ...parsed.options, noEmit: true });
+  compilerOptions = { ...parsed.options, noEmit: true };
+  return compilerOptions;
+}
+
+// cache parsed source files so entries sharing modules parse them once per run.
+function loadCompilerHost(options: ts.CompilerOptions): ts.CompilerHost {
+  if (compilerHost) return compilerHost;
+  const host = ts.createCompilerHost(options);
+  const parsedFiles = new Map<string, ts.SourceFile | undefined>();
+  const getSourceFile = host.getSourceFile.bind(host);
+  host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) => {
+    if (!parsedFiles.has(fileName)) {
+      parsedFiles.set(fileName, getSourceFile(fileName, languageVersion, onError, shouldCreate));
+    }
+    return parsedFiles.get(fileName);
+  };
+  compilerHost = host;
+  return host;
+}
+
+function exportedNames(source: string): string[] {
+  const options = loadCompilerOptions();
+  const program = ts.createProgram([source], options, loadCompilerHost(options));
   const sourceFile = program.getSourceFile(source);
   const checker = program.getTypeChecker();
   const symbol = sourceFile && checker.getSymbolAtLocation(sourceFile);
@@ -193,7 +221,7 @@ describe("source exports", () => {
     expect(names).toEqual(expect.arrayContaining(["decodeFriendzMessage", "CoreMessage", "FriendzMessage"]));
     expect(names).toEqual([...names].sort());
     expect(new Set(names).size).toBe(names.length);
-  });
+  }, PROGRAM_TIMEOUT_MS);
 });
 
 describe.each(SUBPATHS)("public surface of %s", (subpath) => {
@@ -209,5 +237,5 @@ describe.each(SUBPATHS)("public surface of %s", (subpath) => {
       names: source ? exportedNames(source) : [],
     });
     expect(result).toBeUndefined();
-  });
+  }, PROGRAM_TIMEOUT_MS);
 });

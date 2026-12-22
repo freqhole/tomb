@@ -74,7 +74,7 @@ fn default_disclosure() {
         ProfileField::Accent,
         ProfileField::Apps,
         ProfileField::Ext(
-            crate::social::profile::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned(),
+            crate::social::profile::fields::PROFILE_PRESENTATION_NAMESPACE.to_owned(),
         ),
     ];
     assert_eq!(disclosure[0].fields, all_fields);
@@ -169,7 +169,7 @@ fn default_bound_denies_unknown_namespace() {
             ProfileField::Accent,
             ProfileField::Apps,
             ProfileField::Ext(
-                crate::social::profile::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned()
+                crate::social::profile::fields::PROFILE_PRESENTATION_NAMESPACE.to_owned()
             ),
         ]
     );
@@ -473,8 +473,10 @@ fn reject_unknown_authorization() {
         "then": "authorize"
     }))
     .is_err());
-    let mut policy = SocialPolicy::default();
-    policy.request_mode = RequestMode::Nobody;
+    let policy = SocialPolicy {
+        request_mode: RequestMode::Nobody,
+        ..Default::default()
+    };
     assert_eq!(
         effective_policy(&policy, &PolicyBounds::default())
             .unwrap()

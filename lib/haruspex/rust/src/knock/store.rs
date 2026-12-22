@@ -161,6 +161,8 @@ pub trait KnockStore: Send + Sync {
         created_at: i64,
         metadata: Option<serde_json::Value>,
     ) -> Result<KnockRecord, StoreError>;
+    // public signature; a params struct is listed for a later api change.
+    #[allow(clippy::too_many_arguments)]
     async fn create_knock_with_id(
         &self,
         id: Uuid,

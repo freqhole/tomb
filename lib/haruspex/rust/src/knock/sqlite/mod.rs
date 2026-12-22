@@ -14,7 +14,8 @@ use journal::{
     ensure_inbound_decision_ready_on, record_inbound_decision_on, record_outbound_decision_on,
 };
 use queries::{
-    create_knock_with_id_on, find_by_node_on, get_knock, get_knock_on, list_all_on, list_pending_on,
+    create_knock_with_id_on, find_by_node_on, get_knock, get_knock_on, list_all_on,
+    list_pending_on, NewKnock,
 };
 
 pub use journal::PendingDecisionState;
@@ -82,14 +83,16 @@ impl KnockStore for SqliteKnockStore {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let record = create_knock_with_id_on(
             &mut tx,
-            id,
-            node_id,
-            direction,
-            scope,
-            message,
-            created_at,
-            retry_after_seconds,
-            metadata,
+            NewKnock {
+                id,
+                node_id,
+                direction,
+                scope,
+                message,
+                created_at,
+                retry_after_seconds,
+                metadata,
+            },
         )
         .await?;
         tx.commit().await?;

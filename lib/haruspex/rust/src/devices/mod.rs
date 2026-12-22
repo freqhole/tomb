@@ -4,6 +4,7 @@
 //! transport or the social engine. to remove it, detach its consumers and drop
 //! its table in a new migration.
 
+pub mod link;
 mod memory;
 mod ops;
 mod replay;

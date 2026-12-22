@@ -230,7 +230,7 @@ impl SocialService for SocialServiceImpl {
             request.envelope.deleted_at.is_none()
                 && request.body.to.key == event.from
                 && request.body.status == super::FriendRequestStatus::Pending
-                && request.body.expires_at.map_or(true, |expiry| expiry > now)
+                && request.body.expires_at.is_none_or(|expiry| expiry > now)
         });
         let edge = live_edge(snapshot, &event.from);
         let facts = AcceptFacts {
@@ -456,7 +456,7 @@ impl SocialService for SocialServiceImpl {
                 && request.envelope.id == event.request_id.as_str()
                 && request.body.to.key == event.from
                 && request.body.status == super::FriendRequestStatus::Pending
-                && request.body.expires_at.map_or(true, |expiry| expiry > now)
+                && request.body.expires_at.is_none_or(|expiry| expiry > now)
         });
         let Some(outbound) = outbound else {
             return drop("drop_without_pending_outbound");

@@ -63,10 +63,6 @@ pub enum SharePolicyValidationError {
 }
 
 impl SharePolicy {
-    pub fn default() -> Self {
-        Self::default_policy()
-    }
-
     pub fn default_policy() -> Self {
         Self {
             max_recipients: 50,
@@ -191,6 +187,8 @@ pub trait InboxDeliveryPort: Send + Sync {
     ) -> Result<DeliveryStatus, InboxDeliveryError>;
 }
 
+// public signature; a params struct is listed for a later api change.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_share(
     input: &SendShareInput,
     sender: &PeerKey,
@@ -210,21 +208,20 @@ pub async fn send_share(
     if share_policy.max_recipients() > 50 || share_policy.default_expiry_days() > 30 {
         return Err(ShareError::TooManyRecipients);
     }
-    if now < 0 || now > 9_007_199_254_740_991 {
+    if !(0..=9_007_199_254_740_991).contains(&now) {
         return Err(ShareError::Expired);
     }
     if input
         .expires_at
-        .is_some_and(|expires| expires < 0 || expires > 9_007_199_254_740_991)
+        .is_some_and(|expires| !(0..=9_007_199_254_740_991).contains(&expires))
     {
         return Err(ShareError::Expired);
     }
     if let Some(offer) = &input.offer {
         validate_offer(offer, assertion)?;
     }
-    let default_ms = i64::try_from(share_policy.default_expiry_days())
-        .ok()
-        .and_then(|days| days.checked_mul(24 * 60 * 60 * 1000))
+    let default_ms = i64::from(share_policy.default_expiry_days())
+        .checked_mul(24 * 60 * 60 * 1000)
         .ok_or(ShareError::Expired)?;
     let default_deadline = now.checked_add(default_ms).ok_or(ShareError::Expired)?;
     let expires_at = match input.expires_at {
@@ -341,6 +338,8 @@ pub async fn send_share(
     })
 }
 
+// public signature; a params struct is listed for a later api change.
+#[allow(clippy::too_many_arguments)]
 pub async fn send_group_invite(
     input: &SendShareInput,
     sender: &PeerKey,

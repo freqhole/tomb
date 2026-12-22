@@ -23,7 +23,7 @@ fn decode(value: Value) -> Result<Box<dyn RegisteredKind>, serde_json::Error> {
     Ok(Box::new(serde_json::from_value::<Other>(value)?))
 }
 
-fn encode(message: &Box<dyn RegisteredKind>) -> Result<Value, serde_json::Error> {
+fn encode(message: &dyn RegisteredKind) -> Result<Value, serde_json::Error> {
     let message = message.as_any().downcast_ref::<Other>().ok_or_else(|| {
         <serde_json::Error as serde::ser::Error>::custom("expected registry-other")
     })?;
@@ -31,4 +31,6 @@ fn encode(message: &Box<dyn RegisteredKind>) -> Result<Value, serde_json::Error>
 }
 
 pub(super) const ENTRY: KindEntry<Box<dyn RegisteredKind>> =
-    KindEntry::new("registry-other", false, 1, decode, encode);
+    KindEntry::new("registry-other", false, 1, decode, |message| {
+        encode(message.as_ref())
+    });

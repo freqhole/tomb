@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::super::profile::profile::{validate_bio, validate_display_name};
+use super::super::profile::fields::{validate_bio, validate_display_name};
 use super::super::{ContactProfile, PendingRequest, MAX_UNIX_MILLIS};
 
 pub const ALIAS_MAX_CHARS: usize = 64;
@@ -62,14 +62,12 @@ pub(crate) fn pending_card(pending: &PendingRequest) -> Option<ContactProfile> {
         return None;
     }
     let card = pending.body.from.card.as_ref()?;
-    let accent = match card
+    let accent = card
         .ext
         .get_raw("presentation")
         .and_then(|presentation| presentation.get("accent"))
         .and_then(Value::as_number)
-    {
-        None => None,
-        Some(number) => Some(
+        .map(|number| {
             number
                 .as_i64()
                 .or_else(|| {
@@ -79,9 +77,8 @@ pub(crate) fn pending_card(pending: &PendingRequest) -> Option<ContactProfile> {
                         .map(|value| value as i64)
                 })
                 // a number that is not an integer makes the whole card invalid.
-                .unwrap_or(i64::MAX),
-        ),
-    };
+                .unwrap_or(i64::MAX)
+        });
     normalize_contact_card(&ContactCardInput {
         name: card.display_name.clone()?,
         bio: card.bio.clone(),

@@ -146,17 +146,31 @@ pub(super) async fn latest_denial_on(
     Ok(latest)
 }
 
+pub(super) struct NewKnock<'a> {
+    pub id: Uuid,
+    pub node_id: &'a str,
+    pub direction: KnockDirection,
+    pub scope: KnockScope,
+    pub message: String,
+    pub created_at: i64,
+    pub retry_after_seconds: i64,
+    pub metadata: Option<serde_json::Value>,
+}
+
 pub(super) async fn create_knock_with_id_on(
     connection: &mut sqlx::SqliteConnection,
-    id: Uuid,
-    node_id: &str,
-    direction: KnockDirection,
-    scope: KnockScope,
-    message: String,
-    created_at: i64,
-    retry_after_seconds: i64,
-    metadata: Option<serde_json::Value>,
+    new_knock: NewKnock<'_>,
 ) -> Result<KnockRecord, StoreError> {
+    let NewKnock {
+        id,
+        node_id,
+        direction,
+        scope,
+        message,
+        created_at,
+        retry_after_seconds,
+        metadata,
+    } = new_knock;
     validate_interval(retry_after_seconds)?;
     let id_str = id.to_string();
     let existing = get_knock_on(connection, id).await?;

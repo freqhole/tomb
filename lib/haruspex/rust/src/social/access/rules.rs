@@ -109,9 +109,10 @@ pub fn authorize(
         .iter()
         .filter(|grant| grant_matches(grant, caller, scope, verb))
         .collect();
-    if matching.iter().any(|grant| {
-        grant.granted_at <= now && grant.expires_at.map_or(true, |expiry| expiry > now)
-    }) {
+    if matching
+        .iter()
+        .any(|grant| grant.granted_at <= now && grant.expires_at.is_none_or(|expiry| expiry > now))
+    {
         return AuthorizationDecision::Allow;
     }
     if !matching.is_empty() {

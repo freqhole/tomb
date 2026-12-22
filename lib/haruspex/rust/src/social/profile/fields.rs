@@ -225,7 +225,7 @@ pub fn validate_avatar(value: &str) -> Result<(), ProfileRulesError> {
 
 fn valid_base64(payload: &str) -> bool {
     let bytes = payload.as_bytes();
-    if bytes.is_empty() || bytes.len() % 4 != 0 {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
         return false;
     }
     let padding = bytes.iter().rev().take_while(|byte| **byte == b'=').count();

@@ -12,7 +12,7 @@ use super::super::{
     KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore,
 };
 use super::journal::{ensure_inbound_decision_ready_on, record_decision_on};
-use super::queries::{create_knock_with_id_on, get_knock_on};
+use super::queries::{create_knock_with_id_on, get_knock_on, NewKnock};
 use super::SqliteKnockStore;
 use crate::account::sqlite::admin::register_on;
 use crate::account::sqlite::get_on;
@@ -92,7 +92,7 @@ async fn latest_account_knock_on(
                         "denied account knock lacks a processed timestamp".to_string(),
                     )
                 })?;
-                if processed_at < 0 || record.processed_by.as_deref().map_or(true, str::is_empty) {
+                if processed_at < 0 || record.processed_by.as_deref().is_none_or(str::is_empty) {
                     return Err(StoreError::Conflict(
                         "denied account knock has invalid processing data".to_string(),
                     ));
@@ -100,7 +100,7 @@ async fn latest_account_knock_on(
                 if denied
                     .as_ref()
                     .and_then(|item| item.processed_at)
-                    .map_or(true, |previous| processed_at > previous)
+                    .is_none_or(|previous| processed_at > previous)
                 {
                     denied = Some(record);
                 }
@@ -175,14 +175,16 @@ impl ManagedKnockStore for SqliteKnockStore {
         let id = Uuid::new_v4();
         let record = create_knock_with_id_on(
             &mut tx,
-            id,
-            node_id,
-            KnockDirection::Inbound,
-            scope,
-            message.to_string(),
-            now,
-            retry_after_seconds,
-            None,
+            NewKnock {
+                id,
+                node_id,
+                direction: KnockDirection::Inbound,
+                scope,
+                message: message.to_string(),
+                created_at: now,
+                retry_after_seconds,
+                metadata: None,
+            },
         )
         .await?;
         tx.commit().await.map_err(store)?;

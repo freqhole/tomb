@@ -19,13 +19,13 @@ impl ZodSchema for Scope {
     fn zod_schema() -> String {
         let dataset = format!(
             "{}.strict()",
-            zod_object(&[("kind", "z.literal('dataset')"), ("name", &zod_string())])
+            zod_object(&[("kind", "z.literal('dataset')"), ("name", zod_string())])
         );
         let namespace = format!(
             "{}.strict()",
             zod_object(&[
                 ("kind", "z.literal('ext_namespace')"),
-                ("namespace", &zod_string()),
+                ("namespace", zod_string()),
             ])
         );
         format!("z.union([{dataset}, {namespace}])")

@@ -57,6 +57,7 @@ export type OpRejection =
   | "bad_acceptance"
   | "unknown_dependency"
   | "signer_not_active"
+  | "signer_removed"
   | "wrong_identity"
   | "key_already_known"
   | "would_leave_no_devices"
@@ -82,8 +83,13 @@ export interface DeviceSet {
  *   over the same statement bytes; the key must be new (`key_already_known` otherwise, so a removed key never returns).
  * - remove_key: `by` must be active; the target may be any active device including `by` itself; removal is final;
  *   a removal that would leave no active device is `would_leave_no_devices`.
- * - an op whose `by` is not active at its turn (for example already removed by an earlier op in the order) is
- *   `signer_not_active`: concurrent mutual removal therefore resolves the same way on every replica.
+ * - removal beats concurrency (a stolen device must not be able to race its own removal, and ids can be ground):
+ *   (a) a removal R is void (`signer_not_active`) when some other removal R' targets R's signer and R is not in the
+ *   causal past of R' (the two are concurrent): mutual or cyclic concurrent removals all void, a safe standoff with no
+ *   winner chosen by id; (b) after (a), an op signed by K that is not an ancestor (through `deps`, transitively) of an
+ *   effective removal of K is void (`signer_removed`), and so is every op that depends on a void op and every add_key
+ *   whose key was added by a void op (cascade). ops the remover had seen stay valid.
+ * - ordering by op id only breaks ties among ops that no rule above makes conflict (for example two adds of different keys).
  * - every dep must be an op id present in the input; a dep outside the input is `unknown_dependency`
  *   until it arrives (the op is retried when the set grows).
  */

@@ -95,6 +95,8 @@ impl UnsupportedMessage {
 
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
+// boxing a variant changes the public enum; listed for a later api change.
+#[allow(clippy::large_enum_variant)]
 pub enum FriendzMessage {
     Core(CoreMessage),
     Unsupported(UnsupportedMessage),
@@ -143,6 +145,8 @@ impl RegisteredKind for Infallible {
 /// a decoded message from a registry containing additional core kinds.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
+// boxing a variant changes the public enum; listed for a later api change.
+#[allow(clippy::large_enum_variant)]
 pub enum RegisteredMessage<M> {
     Core(CoreMessage),
     Registered(M),

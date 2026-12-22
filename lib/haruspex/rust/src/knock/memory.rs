@@ -77,7 +77,7 @@ impl State {
                 .processed_at
                 .filter(|at| *at >= 0)
                 .ok_or_else(|| StoreError::Conflict("invalid denied knock history".to_string()))?;
-            if record.processed_by.as_deref().map_or(true, str::is_empty) {
+            if record.processed_by.as_deref().is_none_or(str::is_empty) {
                 return Err(StoreError::Conflict(
                     "invalid denied knock history".to_string(),
                 ));

@@ -130,7 +130,7 @@ impl Avatar {
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
-        super::super::profile::profile::validate_avatar(&self.profile_value())
+        super::super::profile::fields::validate_avatar(&self.profile_value())
             .map_err(|_| "invalid avatar".to_owned())
     }
 }
@@ -158,8 +158,8 @@ impl ProfileCard {
     /// normalizes profile fields using caller-selected rules, without validating extensions.
     pub fn normalize_with_profile_rules(
         &self,
-        rules: &super::super::profile::profile::ProfileRules,
-    ) -> Result<Self, super::super::profile::profile::ProfileRulesError> {
+        rules: &super::super::profile::fields::ProfileRules,
+    ) -> Result<Self, super::super::profile::fields::ProfileRulesError> {
         let mut normalized = self.clone();
         normalized.display_name = self
             .display_name
@@ -191,11 +191,11 @@ impl ProfileCard {
         registry: &ExtRegistry,
     ) -> Result<(), String> {
         if let Some(name) = &self.display_name {
-            super::super::profile::profile::validate_display_name(name)
+            super::super::profile::fields::validate_display_name(name)
                 .map_err(|_| "invalid profile display name".to_owned())?;
         }
         if let Some(bio) = &self.bio {
-            super::super::profile::profile::validate_bio(bio)
+            super::super::profile::fields::validate_bio(bio)
                 .map_err(|_| "invalid profile bio".to_owned())?;
         }
         if let Some(avatar) = &self.avatar {

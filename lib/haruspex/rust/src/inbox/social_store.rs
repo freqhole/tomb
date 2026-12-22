@@ -275,12 +275,12 @@ impl InboxStore for SocialInboxStore {
                     let mut items: Vec<_> = items
                         .into_iter()
                         .filter(|item| item.envelope.deleted_at.is_none())
-                        .filter(|item| query.app.as_ref().map_or(true, |app| &item.app == app))
+                        .filter(|item| query.app.as_ref().is_none_or(|app| &item.app == app))
                         .filter(|item| {
                             query
                                 .states
                                 .as_ref()
-                                .map_or(true, |states| states.contains(&item.state))
+                                .is_none_or(|states| states.contains(&item.state))
                         })
                         .collect();
                     items.sort_by(|left, right| {

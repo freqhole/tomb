@@ -407,6 +407,16 @@ export default defineConfig({
     projects: [
       {
         extends: true,
+        // jsdom tests resolve the browser condition, whose haruspex testing entry
+        // leaves out the vitest doubles; unit tests always use the node entry.
+        resolve: {
+          alias: [
+            {
+              find: /^@freqhole\/haruspex\/testing$/,
+              replacement: path.join(dirname, "node_modules/@freqhole/haruspex/dist/testing/index.js"),
+            },
+          ],
+        },
         test: {
           name: "unit",
           include: ["src/**/*.test.ts", "src/**/*.test.tsx"],

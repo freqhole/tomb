@@ -465,7 +465,21 @@ async fn migration_failure_rolls_back_original_table_and_data() {
     assert!(result.is_err());
     transaction.rollback().await.unwrap();
 
-    let row: (String, String, String, Option<String>, Option<String>, i64, i64, i64, Option<i64>, i64, String, String) =
+    type FriendRow = (
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+        i64,
+        i64,
+        Option<i64>,
+        i64,
+        String,
+        String,
+    );
+    let row: FriendRow =
         sqlx::query_as("SELECT node_id, status, direction, alias, group_name, created_at, updated_at, rev, deleted_at, v, ext, extra FROM friendz")
             .fetch_one(&pool)
             .await

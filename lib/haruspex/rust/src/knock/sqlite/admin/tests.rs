@@ -564,7 +564,7 @@ async fn guarded_acceptance_rolls_back_account_and_device_writes() {
             .await
             .unwrap();
     let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM device_nodez WHERE node_id = ?1")
-        .bind(&node('a'))
+        .bind(node('a'))
         .fetch_one(&w.knocks.pool)
         .await
         .unwrap();
@@ -629,7 +629,7 @@ async fn unavailable_acceptance_returns_the_api_error_without_side_effects() {
             .await
             .unwrap();
     let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM device_nodez WHERE node_id = ?1")
-        .bind(&node('a'))
+        .bind(node('a'))
         .fetch_one(&w.knocks.pool)
         .await
         .unwrap();
@@ -696,7 +696,7 @@ async fn a_concurrent_claim_and_managed_acceptance_have_one_winner() {
                     .unwrap();
             let devices: i64 =
                 sqlx::query_scalar("SELECT COUNT(*) FROM device_nodez WHERE node_id = ?1")
-                    .bind(&node('a'))
+                    .bind(node('a'))
                     .fetch_one(&w.knocks.pool)
                     .await
                     .unwrap();

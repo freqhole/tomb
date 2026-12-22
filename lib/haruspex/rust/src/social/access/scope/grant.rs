@@ -147,8 +147,10 @@ mod tests {
                     records.push(record);
                 }
                 let grants = grants_from_records(&records)?;
-                let mut policy = AuthorizationPolicy::default();
-                policy.unlisted = UnlistedAppPolicy::Deny;
+                let policy = AuthorizationPolicy {
+                    unlisted: UnlistedAppPolicy::Deny,
+                    ..Default::default()
+                };
                 let decision = authorize(
                     &policy,
                     &grants,

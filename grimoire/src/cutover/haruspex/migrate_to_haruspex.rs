@@ -59,6 +59,23 @@ const GRIMOIRE_INVITE_NAMESPACE: Uuid = Uuid::from_bytes([
     0x7f, 0x1a, 0x63, 0xd4, 0x9e, 0x22, 0x41, 0x88, 0xb0, 0x5e, 0x3c, 0x77, 0x1a, 0x44, 0x9f, 0x02,
 ]);
 
+/// node_id, direction, scope_key, scope_json, message, status, created_at, processed_at,
+/// processed_by, decisions_json, metadata_json, deleted_at.
+type ExistingKnockRow = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    String,
+    i64,
+    Option<i64>,
+    Option<String>,
+    String,
+    Option<String>,
+    Option<i64>,
+);
+
 fn knock_id_for_existing_knock(grimoire_knock_id: &str) -> Uuid {
     Uuid::new_v5(&GRIMOIRE_KNOCK_NAMESPACE, grimoire_knock_id.as_bytes())
 }
@@ -838,20 +855,7 @@ async fn migrate_knocks(
             serde_json::to_string(&serde_json::json!({ "grimoire_knock_id": row.id }))?;
         let knock_id = knock_id_for_existing_knock(&row.id);
 
-        let existing: Option<(
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            i64,
-            Option<i64>,
-            Option<String>,
-            String,
-            Option<String>,
-            Option<i64>,
-        )> = sqlx::query_as(
+        let existing: Option<ExistingKnockRow> = sqlx::query_as(
             "SELECT node_id, direction, scope_key, scope_json, message, status, created_at, \
              processed_at, processed_by, decisions_json, metadata_json, deleted_at \
              FROM knockz WHERE id = ?1",

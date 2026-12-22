@@ -60,17 +60,17 @@ pub use policy::{
 };
 pub use profile::contact::Contact;
 pub use profile::contact_profile::ContactProfile;
-pub use profile::presence::{
-    accept_presence, may_receive_presence, parse_presence_audience, PresenceAudience,
-    DEFAULT_PRESENCE_AUDIENCE,
-};
-pub use profile::profile::{
+pub use profile::fields::{
     default_profile_policy, evaluate_profile_disclosure, validate_avatar, validate_bio,
     validate_display_name, validate_handle, ProfileAudience, ProfileAudienceFacts,
     ProfileDisclosure, ProfileDisclosureError, ProfileDisclosureRule, ProfileField, ProfilePolicy,
     ProfileRules, ProfileRulesError, PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS,
     PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS, PROFILE_HANDLE_MAX_CHARS,
     PROFILE_HANDLE_MIN_CHARS, PROFILE_PRESENTATION_NAMESPACE,
+};
+pub use profile::presence::{
+    accept_presence, may_receive_presence, parse_presence_audience, PresenceAudience,
+    DEFAULT_PRESENCE_AUDIENCE,
 };
 pub use request::accept::{
     default_accept_rules, evaluate_accept_rules, AcceptAccess, AcceptAction, AcceptCondition,

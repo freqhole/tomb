@@ -39,7 +39,7 @@ enum RulesSource {
     Fixed(ProfileRules),
     Social {
         owner: PeerKey,
-        bounds: PolicyBounds,
+        bounds: Box<PolicyBounds>,
         app_rules: Arc<dyn AppProfileRulesSource>,
     },
 }
@@ -79,7 +79,7 @@ impl SqlitePeerDirectory {
             pool,
             rules: RulesSource::Social {
                 owner,
-                bounds,
+                bounds: Box::new(bounds),
                 app_rules,
             },
         }
@@ -173,7 +173,7 @@ impl PeerDirectory for SqlitePeerDirectory {
                 bounds,
                 app_rules,
             } => {
-                let policy = crate::social::load_policy_in_transaction(&mut *transaction, owner)
+                let policy = crate::social::load_policy_in_transaction(&mut transaction, owner)
                     .await
                     .map_err(|error| {
                         StoreError::Conflict(format!("could not load profile policy: {error}"))

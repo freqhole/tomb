@@ -143,6 +143,8 @@ pub enum FriendzEvent {
 /// message.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
+// boxing a variant changes the public enum; listed for a later api change.
+#[allow(clippy::large_enum_variant)]
 pub enum FriendzResponse {
     /// nothing to send back over this connection.
     None,

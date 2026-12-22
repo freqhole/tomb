@@ -1,5 +1,16 @@
 use super::*;
 
+/// direction, status, processed_at, processed_by, journal state, claim_id, claim_json.
+type PendingRow = (
+    String,
+    String,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 impl SqliteKnockStore {
     /// inspect a live inbound pending knock. this is a snapshot, not a lock or
     /// authorization; the host must authorize access to the returned data.
@@ -7,15 +18,7 @@ impl SqliteKnockStore {
         &self,
         id: Uuid,
     ) -> Result<PendingDecisionState, StoreError> {
-        let row: Option<(
-            String,
-            String,
-            Option<i64>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-            Option<String>,
-        )> = sqlx::query_as(
+        let row: Option<PendingRow> = sqlx::query_as(
             r#"SELECT k.direction, k.status, k.processed_at, k.processed_by,
                       j.state, j.claim_id, j.claim_json
                FROM knockz k LEFT JOIN knock_decision_journalz j ON j.knock_id = k.id

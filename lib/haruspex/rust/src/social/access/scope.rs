@@ -116,7 +116,7 @@ impl AppGrantBody {
     pub(super) fn valid_fields(&self) -> bool {
         !self.app.is_empty()
             && super::rules::valid_timestamp(self.granted_at)
-            && self.expires_at.map_or(true, |expiry| {
+            && self.expires_at.is_none_or(|expiry| {
                 super::rules::valid_timestamp(expiry) && expiry > self.granted_at
             })
             && self

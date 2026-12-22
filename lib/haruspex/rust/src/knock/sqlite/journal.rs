@@ -6,6 +6,9 @@ use super::super::rules::{unprocessed_inbound, validate_outbound_decision};
 use super::super::{KnockDecision, KnockDirection, KnockStatus};
 use crate::error::StoreError;
 
+/// decisions_json, status, direction, processed_at, processed_by.
+type DecisionRow = (String, String, String, Option<i64>, Option<String>);
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PendingDecisionState {
     Ready,
@@ -55,7 +58,7 @@ pub(super) async fn record_inbound_decision_on(
     decision: &KnockDecision,
 ) -> Result<(), StoreError> {
     let id_str = knock_id.to_string();
-    let existing: Option<(String, String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+    let existing: Option<DecisionRow> = sqlx::query_as(
         r#"SELECT decisions_json, status, direction, processed_at, processed_by
            FROM knockz WHERE id = ?1 AND deleted_at IS NULL"#,
     )
@@ -127,7 +130,7 @@ pub(super) async fn record_outbound_decision_on(
     decision: &KnockDecision,
 ) -> Result<(), StoreError> {
     let id = knock_id.to_string();
-    let existing: Option<(String, String, String, Option<i64>, Option<String>)> = sqlx::query_as(
+    let existing: Option<DecisionRow> = sqlx::query_as(
         r#"SELECT decisions_json, status, direction, processed_at, processed_by
            FROM knockz WHERE id = ?1 AND deleted_at IS NULL"#,
     )

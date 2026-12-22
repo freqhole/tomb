@@ -98,7 +98,7 @@ async fn gossip_context_is_scoped_to_the_stream_and_its_handshake() {
             .supports("relay"),
         Some(1)
     );
-    drive_context_stream(service.clone(), &[digest.clone()]).await;
+    drive_context_stream(service.clone(), std::slice::from_ref(&digest)).await;
     let mut forged = hello.clone();
     forged["nodeId"] = json!("another-peer");
     drive_context_stream(service.clone(), &[forged.clone(), digest.clone()]).await;

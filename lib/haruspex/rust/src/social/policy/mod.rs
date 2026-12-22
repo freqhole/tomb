@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::record::{Envelope, Ext, Extra, MAX_EXTRA_BYTES, MAX_EXTRA_DEPTH};
 
-use super::profile::profile::{
+use super::profile::fields::{
     default_profile_policy, evaluate_profile_disclosure, ProfileAudience, ProfileAudienceFacts,
     ProfileField, ProfilePolicy, ProfileRules,
 };
@@ -297,7 +297,7 @@ impl Default for RelayPolicy {
                 ProfileField::Accent,
                 ProfileField::Apps,
                 ProfileField::Ext(
-                    super::profile::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned(),
+                    super::profile::fields::PROFILE_PRESENTATION_NAMESPACE.to_owned(),
                 ),
             ],
             ttl_days: MAX_RELAY_TTL_DAYS,
@@ -482,7 +482,7 @@ impl Default for PolicyBounds {
                 ProfileField::Accent,
                 ProfileField::Apps,
                 ProfileField::Ext(
-                    super::profile::profile::PROFILE_PRESENTATION_NAMESPACE.to_owned(),
+                    super::profile::fields::PROFILE_PRESENTATION_NAMESPACE.to_owned(),
                 ),
             ],
             profile_rules: ProfileRules::default(),

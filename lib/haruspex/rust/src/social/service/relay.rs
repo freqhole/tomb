@@ -165,6 +165,8 @@ impl<'a> SocialRelayEngine<'a> {
     }
 
     /// the authenticated holder and the event origin are separate host-supplied facts.
+    // public signature; a params struct is listed for a later api change.
+    #[allow(clippy::too_many_arguments)]
     pub async fn deliver(
         &self,
         caller: &Caller,
@@ -325,6 +327,8 @@ impl<'a> SocialRelayEngine<'a> {
         settle_new(self.store, self.executor, tx, &decision, &claim_id).await
     }
 
+    // public signature; a params struct is listed for a later api change.
+    #[allow(clippy::too_many_arguments)]
     pub async fn resolve_request(
         &self,
         caller: &Caller,
@@ -433,7 +437,7 @@ impl<'a> SocialRelayEngine<'a> {
                 request.envelope.deleted_at.is_none()
                     && request.body.to.key == *peer
                     && request.body.status == FriendRequestStatus::Pending
-                    && request.body.expires_at.map_or(true, |expiry| expiry > now)
+                    && request.body.expires_at.is_none_or(|expiry| expiry > now)
             });
             if let Some(outbound) = outbound {
                 let mut answered = outbound.clone();

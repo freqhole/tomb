@@ -95,12 +95,12 @@ pub fn effective_policy(
         let filtered: Vec<_> = rule
             .fields
             .iter()
-            .cloned()
             .filter(|field| {
                 bounds.allowed_profile_fields.iter().any(|candidate| {
-                    super::super::profile::profile::equivalent_field(field, candidate)
+                    super::super::profile::fields::equivalent_field(field, candidate)
                 })
             })
+            .cloned()
             .collect();
         if filtered != rule.fields {
             rule.fields = filtered;
@@ -129,22 +129,22 @@ pub fn effective_policy(
     let app_bounded_carries: Vec<_> = relay
         .carries
         .iter()
-        .cloned()
         .filter(|field| {
             bounds
                 .allowed_profile_fields
                 .iter()
-                .any(|candidate| super::super::profile::profile::equivalent_field(field, candidate))
+                .any(|candidate| super::super::profile::fields::equivalent_field(field, candidate))
         })
+        .cloned()
         .collect();
     let carries: Vec<_> = app_bounded_carries
         .iter()
-        .cloned()
         .filter(|field| {
             relay_disclosure_fields
                 .iter()
-                .any(|candidate| super::super::profile::profile::equivalent_field(field, candidate))
+                .any(|candidate| super::super::profile::fields::equivalent_field(field, candidate))
         })
+        .cloned()
         .collect();
     if carries != relay.carries {
         relay.carries = carries;

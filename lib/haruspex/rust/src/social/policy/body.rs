@@ -280,11 +280,13 @@ mod tests {
                 let policy: SocialPolicy =
                     serde_json::from_value(serde_json::to_value(policy).unwrap())
                         .map_err(|error| error.to_string())?;
-                let mut bounds = PolicyBounds::default();
-                bounds.profile_rules = match case.app_limits {
-                    Some(value) => serde_json::from_value::<ProfileRules>(value)
-                        .map_err(|error| error.to_string())?,
-                    None => ProfileRules::default(),
+                let bounds = PolicyBounds {
+                    profile_rules: match case.app_limits {
+                        Some(value) => serde_json::from_value::<ProfileRules>(value)
+                            .map_err(|error| error.to_string())?,
+                        None => ProfileRules::default(),
+                    },
+                    ..Default::default()
                 };
                 let effective =
                     effective_policy(&policy, &bounds).map_err(|error| error.to_string())?;

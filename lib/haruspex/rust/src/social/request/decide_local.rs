@@ -61,7 +61,7 @@ pub(in crate::social) fn send_friend_request(
         request.body.to.key == event.to
             && request.body.status == FriendRequestStatus::Pending
             && request.envelope.deleted_at.is_none()
-            && request.body.expires_at.map_or(true, |expiry| expiry > now)
+            && request.body.expires_at.is_none_or(|expiry| expiry > now)
     });
     if live {
         return drop("drop_duplicate_pending");

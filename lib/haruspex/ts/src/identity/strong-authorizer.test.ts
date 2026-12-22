@@ -1,14 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { UnavailableStrongAuthorizer } from "./index.js";
 
-function fixture(name: string): string {
-  return readFileSync(
-    new URL(`../../../rust/fixtures/identity/${name}.json`, import.meta.url),
-    "utf8",
-  );
-}
+const fixtureUrl = (name: string) => new URL(`../../../rust/fixtures/identity/${name}.json`, import.meta.url);
+const fixture = (name: string) => readFileSync(fixtureUrl(name), "utf8");
 
 describe("unavailable strong authorizer", () => {
   it("denies shared cases and real captured assertions", async () => {
@@ -25,7 +21,9 @@ describe("unavailable strong authorizer", () => {
       });
     }
 
-    for (const name of ["assertions/real/passkey", "assertions/real/fido-security-key"]) {
+    // real captures are gitignored (kept local only), so a clean checkout skips them.
+    const real = ["assertions/real/passkey", "assertions/real/fido-security-key"];
+    for (const name of real.filter((name) => existsSync(fixtureUrl(name)))) {
       expect(await authorizer.requireStrong(caller, "rotate_key", { proof: fixture(name) }))
         .toEqual({ ok: false, error: { kind: "unavailable" } });
     }

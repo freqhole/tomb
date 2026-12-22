@@ -317,6 +317,18 @@ jobs:
         working-directory: lib/haruspex/ts
         run: npm run build:www
 
+      - name: install playwright chromium
+        working-directory: lib/haruspex/ts
+        run: npx playwright install --with-deps chromium
+
+      - name: build storybook
+        working-directory: lib/haruspex/ts
+        run: npm run build-storybook
+
+      - name: storybook tests (play functions + accessibility, dark and light)
+        working-directory: lib/haruspex/ts
+        run: npm run test-storybook
+
   reliquary-ts-check:
     name: reliquary (typecheck + vitest)
     if: github.head_ref != 'changeset-release/main'

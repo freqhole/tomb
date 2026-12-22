@@ -12,7 +12,7 @@ fn shared_fields() -> String {
     let summary = format!(
         "{}.passthrough()",
         zod_object(&[
-            ("title", &zod_string()),
+            ("title", zod_string()),
             ("subtitle", &optional_string),
             ("thumbnail", &optional_string),
             ("message", &optional_string),
@@ -22,20 +22,20 @@ fn shared_fields() -> String {
         "{}.passthrough()",
         zod_object(&[
             ("kind", "z.literal('resource')"),
-            ("resource", &zod_string()),
+            ("resource", zod_string()),
             ("role", &Role::zod_schema()),
         ])
     );
     let group = format!(
         "{}.passthrough()",
-        zod_object(&[("kind", "z.literal('group')"), ("group", &zod_string()),])
+        zod_object(&[("kind", "z.literal('group')"), ("group", zod_string()),])
     );
     let offer = format!("z.union([{resource}, {group}]).nullable()");
     let link = format!(
         "{}.passthrough()",
         zod_object(&[
             ("target", &zod_enum(&["app", "web"])),
-            ("url", &zod_string()),
+            ("url", zod_string()),
         ])
     );
     let expiry = format!(

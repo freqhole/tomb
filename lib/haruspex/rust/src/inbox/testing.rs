@@ -189,7 +189,7 @@ pub async fn run_inbox_store_suite(store: &dyn InboxStore) -> Result<(), InboxTe
             .get("a")
             .await
             .map_err(|error| InboxTestError::Assertion(format!("{error:?}")))?
-            .map_or(true, |row| row.envelope.deleted_at.is_some())
+            .is_none_or(|row| row.envelope.deleted_at.is_some())
     {
         return Err(InboxTestError::Assertion(
             "expiry did not preserve the record".to_owned(),

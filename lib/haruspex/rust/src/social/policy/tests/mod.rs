@@ -166,9 +166,11 @@ fn trace_original_rule_indices() {
         rule(AcceptCondition::ValidInviteCode {}, AcceptAction::Ignore),
         rule(AcceptCondition::IsFriend {}, AcceptAction::Accept),
     ];
-    let mut bounds = PolicyBounds::default();
-    bounds.allowed_accept_conditions = vec![AcceptConditionKind::IsFriend];
-    bounds.accept_minimum_action = AcceptAction::Reject;
+    let bounds = PolicyBounds {
+        allowed_accept_conditions: vec![AcceptConditionKind::IsFriend],
+        accept_minimum_action: AcceptAction::Reject,
+        ..Default::default()
+    };
 
     let effective = effective_policy(&policy, &bounds).unwrap();
     assert_eq!(effective.accept.rules.len(), 1);
@@ -208,9 +210,11 @@ fn inputs_are_unchanged() {
     policy.relay.scope = RelayScope::Groups {
         ids: vec!["home".into(), "work".into()],
     };
-    let mut bounds = PolicyBounds::default();
-    bounds.allowed_accept_conditions = vec![AcceptConditionKind::IsFriend];
-    bounds.accept_minimum_action = AcceptAction::Pending;
+    let mut bounds = PolicyBounds {
+        allowed_accept_conditions: vec![AcceptConditionKind::IsFriend],
+        accept_minimum_action: AcceptAction::Pending,
+        ..Default::default()
+    };
     bounds.relay_scope.groups = GroupIdBounds::Only {
         ids: vec!["home".into()],
     };
@@ -236,8 +240,10 @@ fn tombstone_none_bound_is_indefinite() {
     let mut policy = SocialPolicy::default();
     policy.tombstones.retain_days = Some(30);
     policy.app_bounds.min_tombstone_retain_days = Some(90);
-    let mut bounds = PolicyBounds::default();
-    bounds.min_tombstone_retain_days = Some(60);
+    let mut bounds = PolicyBounds {
+        min_tombstone_retain_days: Some(60),
+        ..Default::default()
+    };
     let finite = effective_policy(&policy, &bounds).unwrap();
     assert_eq!(finite.tombstones.retain_days, Some(90));
     assert_eq!(

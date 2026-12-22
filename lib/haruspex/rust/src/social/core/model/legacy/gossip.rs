@@ -45,16 +45,32 @@ fn unpack_gossip<T: DeserializeOwned + Serialize>(
     Ok((known, parsed.unknown))
 }
 
+/// which wire parties and timestamp prefix a gossip entry kind uses.
+struct GossipShape {
+    parties: &'static [&'static str],
+    time: &'static str,
+}
+
+const REQUEST_SHAPE: GossipShape = GossipShape {
+    parties: &["from", "to"],
+    time: "requested",
+};
+
+const OUTCOME_SHAPE: GossipShape = GossipShape {
+    parties: &["from", "resolver"],
+    time: "resolved",
+};
+
 fn from_gossip(
     wire: Value,
     mut unknown: BTreeMap<String, Value>,
     envelope: Envelope,
     request_id: RequestId,
-    parties: &[&str],
-    time: &str,
+    shape: &GossipShape,
     resolve_peer: &impl Fn(&str) -> Result<PeerKey, String>,
     parse_timestamp: &impl Fn(&str) -> Result<UnixMillis, String>,
 ) -> Result<Value, String> {
+    let GossipShape { parties, time } = *shape;
     let mut wire = wire
         .as_object()
         .cloned()
@@ -245,8 +261,7 @@ impl RelayedRequest {
             unknown,
             envelope,
             request_id,
-            &["from", "to"],
-            "requested",
+            &REQUEST_SHAPE,
             &resolve_peer,
             &parse_timestamp,
         )?;
@@ -309,8 +324,7 @@ impl RelayedOutcome {
             unknown,
             envelope,
             request_id,
-            &["from", "resolver"],
-            "resolved",
+            &OUTCOME_SHAPE,
             &resolve_peer,
             &parse_timestamp,
         )?;

@@ -70,47 +70,9 @@ export async function deriveDeviceSet(
     if (count === 0) ready.push(id);
   }
 
-  const devices = new Map<IdentityRef, DeviceEntry>();
-  const heads = new Set<string>();
-  const rejected = new Map<string, OpRejection>();
-  let active = 0;
-
-  function apply(id: string, { statement, reason }: Candidate): OpRejection | undefined {
-    if (statement === undefined) return "malformed";
-    if (statement.deps.some((dep) => !candidates.has(dep))) return "unknown_dependency";
-    if (reason === "bad_signature") return reason;
-    const { kind, key, by, deps, at, label } = statement;
-    if (statement.identity !== identity || (kind === "genesis" && id !== genesis)) return "wrong_identity";
-    if (kind !== "genesis" && devices.get(by)?.status !== "active") return "signer_not_active";
-    const entry = devices.get(key);
-    switch (kind) {
-      case "genesis":
-      case "add_key":
-        if (reason) return reason;
-        if (entry) return "key_already_known";
-        devices.set(key, {
-          key, status: "active", label: label ?? null, addedBy: kind === "genesis" ? null : by,
-          addedAt: at, removedBy: null, removedAt: null,
-        });
-        active++;
-        break;
-      case "remove_key":
-        if (entry?.status !== "active") return "malformed";
-        if (active === 1) return "would_leave_no_devices";
-        devices.set(key, { ...entry, status: "removed", removedBy: by, removedAt: at });
-        active--;
-        break;
-      default:
-        return "malformed";
-    }
-    for (const dep of deps) heads.delete(dep);
-    heads.add(id);
-    return undefined;
-  }
-
+  const order: string[] = [];
   for (let id = ready.pop(); id !== undefined; id = ready.pop()) {
-    const failure = apply(id, candidates.get(id)!);
-    if (failure) rejected.set(id, failure);
+    order.push(id);
     remaining.delete(id);
     for (const child of following.get(id) ?? []) {
       const count = remaining.get(child)! - 1;
@@ -118,6 +80,126 @@ export async function deriveDeviceSet(
       if (count === 0) ready.push(child);
     }
   }
+
+  const inactiveRemovals = new Map<string, OpRejection>();
+  function play(voided: ReadonlyMap<string, OpRejection>, probe = false) {
+    const devices = new Map<IdentityRef, DeviceEntry>();
+    const heads = new Set<string>();
+    const rejected = new Map<string, OpRejection>();
+    const applied = new Set<string>();
+    let active = 0;
+
+    function apply(id: string, { statement, reason }: Candidate): OpRejection | undefined {
+      if (statement === undefined) return "malformed";
+      if (statement.deps.some((dep) => !candidates.has(dep))) return "unknown_dependency";
+      if (reason === "bad_signature") return reason;
+      const { kind, key, by, at, label } = statement;
+      if (statement.identity !== identity || (kind === "genesis" && id !== genesis)) return "wrong_identity";
+      const blocked = voided.get(id) ?? inactiveRemovals.get(id);
+      if (blocked) return blocked;
+      if (kind !== "genesis" && devices.get(by)?.status !== "active") return "signer_not_active";
+      const entry = devices.get(key);
+      switch (kind) {
+        case "genesis":
+        case "add_key":
+          if (reason) return reason;
+          if (entry) return "key_already_known";
+          devices.set(key, {
+            key, status: "active", label: label ?? null, addedBy: kind === "genesis" ? null : by,
+            addedAt: at, removedBy: null, removedAt: null,
+          });
+          active++;
+          break;
+        case "remove_key":
+          if (entry?.status !== "active") return "malformed";
+          if (active === 1) return "would_leave_no_devices";
+          if (!probe) {
+            devices.set(key, { ...entry, status: "removed", removedBy: by, removedAt: at });
+            active--;
+          }
+          break;
+        default:
+          return "malformed";
+      }
+    }
+
+    for (const id of order) {
+      const candidate = candidates.get(id)!;
+      const failure = apply(id, candidate);
+      if (failure) rejected.set(id, failure);
+      else {
+        for (const dep of candidate.statement!.deps) heads.delete(dep);
+        heads.add(id);
+        applied.add(id);
+      }
+    }
+    return { devices, heads, rejected, applied };
+  }
+
+  // do not let id order hide either side of a potential standoff.
+  const { applied: introduced } = play(new Map(), true);
+  const statements = order.flatMap((id) => {
+    const { statement, reason } = candidates.get(id)!;
+    return statement && !reason && statement.identity === identity &&
+      statement.deps.every((dep) => candidates.has(dep)) ? [{ id, statement }] : [];
+  });
+  const removals = statements.filter(({ id, statement }) => statement.kind === "remove_key" && introduced.has(id))
+    .map((op) => {
+      const past = new Set<string>();
+      const pending = [...op.statement.deps];
+      while (pending.length > 0) {
+        const dep = pending.pop()!;
+        if (past.has(dep)) continue;
+        past.add(dep);
+        for (const parent of candidates.get(dep)?.statement?.deps ?? []) pending.push(parent);
+      }
+      return { ...op, past };
+    });
+  const conflicts = new Map<string, OpRejection>();
+  for (const op of removals) {
+    if (removals.some((other) => other.id !== op.id && other.statement.key === op.statement.by &&
+      !other.past.has(op.id) && !op.past.has(other.id))) conflicts.set(op.id, "signer_not_active");
+  }
+
+  function cascade(voided: Map<string, OpRejection>) {
+    const keys = new Set<IdentityRef>();
+    for (;;) {
+      const size = voided.size + keys.size;
+      for (const { id, statement: { key, by, kind, deps } } of statements) {
+        const add = kind === "add_key";
+        if (!voided.has(id) && (keys.has(by) || (add && keys.has(key)) ||
+          deps.some((dep) => voided.has(dep)))) voided.set(id, "signer_removed");
+        if (add && voided.has(id) && introduced.has(id)) keys.add(key);
+      }
+      if (size === voided.size + keys.size) return;
+    }
+  }
+  cascade(conflicts);
+  let result = play(conflicts);
+  for (;;) {
+    const effective = removals.filter(({ id }) => result.applied.has(id));
+    const voided = new Map(conflicts);
+    for (const removal of effective) {
+      for (const { id, statement } of statements) {
+        if (id !== removal.id && statement.by === removal.statement.key && !removal.past.has(id) && !voided.has(id)) {
+          voided.set(id, "signer_removed");
+        }
+      }
+    }
+    cascade(voided);
+    const next = play(voided);
+    const invalidated = effective.filter(({ id }) => !next.applied.has(id));
+    if (invalidated.length === 0) {
+      const stable = removals.every(({ id }) => result.applied.has(id) === next.applied.has(id));
+      result = next;
+      if (stable) break;
+      continue;
+    }
+    // discard the effects of removals that could not apply after the cascade.
+    for (const { id } of invalidated) inactiveRemovals.set(id, next.rejected.get(id)!);
+    result = play(conflicts);
+  }
+  const { devices, heads, rejected } = result;
   return {
     identity,
     devices: [...devices.values()],

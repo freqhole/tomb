@@ -86,6 +86,7 @@ pub enum OpRejection {
     BadAcceptance,
     UnknownDependency,
     SignerNotActive,
+    SignerRemoved,
     WrongIdentity,
     KeyAlreadyKnown,
     WouldLeaveNoDevices,

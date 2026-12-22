@@ -138,18 +138,87 @@ it.each([0, 1, 2, 3, 4, 5])("replays seeded history %i independently of delivery
   const child = await createAddKey(a.key, b, c, [add.id, genesis.id], UnixMillisSchema.parse(next()));
   const removeA = await createRemoveKey(a.key, b, a.key, [child.id], UnixMillisSchema.parse(next()));
   const removeB = await createRemoveKey(a.key, a, b.key, [child.id], UnixMillisSchema.parse(next()));
-  const [winner, loser] = removeA.id < removeB.id ? [removeA, removeB] : [removeB, removeA];
-  const subset = [genesis, add, child, loser];
-  const full = [...subset, winner];
+  const subset = [genesis, add, child, removeB];
+  const full = [...subset, removeA];
   const before = await deriveDeviceSet(subset);
   const after = await deriveDeviceSet(full);
   expect(before.rejected).toEqual([]);
-  expect(after.rejected).toEqual([{ id: loser.id, reason: "signer_not_active" }]);
-  expect(after.heads).toEqual([winner.id]);
+  expect(after.rejected).toEqual([removeA.id, removeB.id].sort().map((id) => ({ id, reason: "signer_not_active" })));
+  expect(after.heads).toEqual([child.id]);
   for (let round = 0; round < 8; round++) {
     expect(await deriveDeviceSet(shuffle(subset))).toEqual(before);
     expect(await deriveDeviceSet(shuffle(full))).toEqual(after);
   }
+});
+
+it("keeps the active set when a removed signer races its removal across seeded ids", async () => {
+  const base = [op("g"), op("b"), op("remove_b")];
+  const removal = id("remove_b");
+  const active = (set: Awaited<ReturnType<typeof deriveDeviceSet>>) =>
+    set.devices.filter(({ status }) => status === "active").map(({ key }) => key);
+  const expected = active(await deriveDeviceSet(base));
+  const b = signer("b");
+  const d = signer("d");
+  let seed = 0x4ea3;
+  let lower = 0;
+  for (let i = 0; i < 24; i++) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    const add = await createAddKey(peer("a"), b, d, [id("b")], UnixMillisSchema.parse(seed));
+    if (add.id < removal) lower++;
+    const result = await deriveDeviceSet([add, ...base]);
+    expect(active(result)).toEqual(expected);
+    expect(result.rejected).toEqual([{ id: add.id, reason: "signer_removed" }]);
+  }
+  expect(lower).toBeGreaterThan(0);
+  expect(lower).toBeLessThan(24);
+});
+
+// a removed key's counter-removal of a removal signer is a standoff by rule (a), so unseen removals here
+// only target keys that sign no removal.
+it.each([0, 1, 2, 3, 4, 5])("ignores unseen ops by an effectively removed key in generated set %i", async (trial) => {
+  let seed = 0x5eed0 + trial * 7919;
+  const next = () => seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  const pick = <T,>(items: readonly T[]): T => items[next() % items.length];
+  const active = (set: Awaited<ReturnType<typeof deriveDeviceSet>>) =>
+    set.devices.filter(({ status }) => status === "active").map(({ key }) => key);
+  let checked = 0;
+  for (let round = 0; round < 8; round++) {
+    const pool = Array.from({ length: 7 }, () => ed25519Signer(Uint8Array.from({ length: 32 }, () => next() >>> 24)));
+    const [a] = pool;
+    const ops: DeviceOp[] = [await createGenesis(a)];
+    const added = [a];
+    let fresh = 1;
+    for (let step = 0; step < 6; step++) {
+      const by = pick(added);
+      const deps = [...new Set([ops[ops.length - 1].id, pick(ops).id])];
+      const at = UnixMillisSchema.parse(next());
+      if (fresh < 5 && next() % 2 === 0) {
+        const key = pool[fresh++];
+        added.push(key);
+        ops.push(await createAddKey(a.key, by, key, deps, at));
+      } else {
+        ops.push(await createRemoveKey(a.key, by, pick(added).key, deps, at));
+      }
+    }
+    const base = await deriveDeviceSet(ops);
+    const rejected = new Set(base.rejected.map(({ id }) => id));
+    const effective = ops.filter(({ id, statement }) => statement.kind === "remove_key" && !rejected.has(id));
+    const removers = new Set(ops.filter(({ statement }) => statement.kind === "remove_key").map(({ statement }) => statement.by));
+    for (const removal of effective) {
+      const removed = added.find(({ key }) => key === removal.statement.key)!;
+      const deps = [...new Set([pick(ops).id, pick(ops).id])];
+      const targets = added.filter(({ key }) => !removers.has(key));
+      const extra = pool[5];
+      const unseen = [await createAddKey(a.key, removed, extra, deps, UnixMillisSchema.parse(next()))];
+      unseen.push(await createAddKey(a.key, extra, pool[6], [unseen[0].id], UnixMillisSchema.parse(next())));
+      if (targets.length > 0) unseen.push(await createRemoveKey(a.key, removed, pick(targets).key, deps, UnixMillisSchema.parse(next())));
+      const result = await deriveDeviceSet([...ops, ...unseen]);
+      expect(active(result)).toEqual(active(base));
+      expect(result.devices.some(({ key }) => key === extra.key)).toBe(false);
+      checked++;
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
 });
 
 type StoreStep =

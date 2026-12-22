@@ -67,7 +67,7 @@ pub fn list_blocked(snapshot: &SocialSnapshot, query: &BlockedQuery) -> BlockedP
             ))
         })
         .filter(|(text, item)| {
-            after.as_ref().map_or(true, |(blocked_at, peer)| {
+            after.as_ref().is_none_or(|(blocked_at, peer)| {
                 order((*blocked_at, peer), (item.blocked_at, text)) == Ordering::Less
             })
         })

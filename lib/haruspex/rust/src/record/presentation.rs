@@ -20,7 +20,7 @@ pub const PRESENTATION_SPEC: ExtSpec = ExtSpec {
             return false;
         };
         value.v == 1
-            && value.accent.map_or(true, |accent| {
+            && value.accent.is_none_or(|accent| {
                 (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&accent)
             })
     },

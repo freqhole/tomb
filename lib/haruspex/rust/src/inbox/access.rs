@@ -14,6 +14,8 @@ pub enum InboxReadError {
 }
 
 /// the caller and authorization data must come from trusted app-owned providers.
+// public signature; a params struct is listed for a later api change.
+#[allow(clippy::too_many_arguments)]
 pub async fn list_inbox_authorized(
     caller: &Caller,
     query: &InboxQuery,
@@ -60,8 +62,10 @@ mod tests {
         let store = MemoryInboxStore::new();
         store.insert_received(&item).await.unwrap();
         let caller = Caller::new("reader");
-        let mut policy = AuthorizationPolicy::default();
-        policy.unlisted = UnlistedAppPolicy::Deny;
+        let policy = AuthorizationPolicy {
+            unlisted: UnlistedAppPolicy::Deny,
+            ..Default::default()
+        };
         let registry = ExtRegistry::standard();
         let query = InboxQuery {
             app: None,
@@ -141,8 +145,10 @@ mod tests {
         let store = MemoryInboxStore::new();
         store.insert_received(&item).await.unwrap();
         let caller = Caller::new("reader");
-        let mut policy = AuthorizationPolicy::default();
-        policy.unlisted = UnlistedAppPolicy::Deny;
+        let policy = AuthorizationPolicy {
+            unlisted: UnlistedAppPolicy::Deny,
+            ..Default::default()
+        };
         let grants = [AppGrantBody::new(
             "reader",
             vec![

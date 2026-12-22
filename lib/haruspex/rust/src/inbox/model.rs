@@ -440,6 +440,7 @@ pub trait ActionHandler: Send + Sync {
     async fn handle(&self, item: &InboxItem, action: InboxAction) -> ActionResult;
 }
 
+#[derive(Default)]
 pub struct InboxRegistry {
     handlers: HashMap<String, Arc<dyn ActionHandler>>,
     apps: HashMap<String, AppEntry>,
@@ -447,10 +448,7 @@ pub struct InboxRegistry {
 
 impl InboxRegistry {
     pub fn new() -> Self {
-        Self {
-            handlers: HashMap::new(),
-            apps: HashMap::new(),
-        }
+        Self::default()
     }
 
     pub fn register_handler(
@@ -530,7 +528,7 @@ pub async fn receive_delivery(
     if message.source_item_id.is_empty() || message.kind.is_empty() {
         return Err(InboxError::InvalidItem);
     }
-    if now < 0 || now > 9_007_199_254_740_991 {
+    if !(0..=9_007_199_254_740_991).contains(&now) {
         return Err(InboxError::InvalidItem);
     }
     let own = own_keys.list().await.map_err(InboxError::Store)?;

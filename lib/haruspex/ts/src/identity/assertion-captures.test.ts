@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { loginWithPasskey, type GetCredentialFn } from "../webauthn/ceremony.js";
@@ -17,12 +17,14 @@ interface CapturedAssertion {
   challenge: string;
 }
 
+const captureUrl = (name: string) =>
+  new URL(`../../../rust/fixtures/identity/assertions/real/${name}.json`, import.meta.url);
+
+// real captures are gitignored (kept local only), so a clean checkout skips this suite.
+const captured = ["passkey", "fido-security-key"].filter((name) => existsSync(captureUrl(name)));
+
 function capture(name: string): CapturedAssertion {
-  const path = new URL(
-    `../../../rust/fixtures/identity/assertions/real/${name}.json`,
-    import.meta.url,
-  );
-  return JSON.parse(readFileSync(path, "utf8")) as CapturedAssertion;
+  return JSON.parse(readFileSync(captureUrl(name), "utf8")) as CapturedAssertion;
 }
 
 function bytes(value: string): Buffer {
@@ -60,7 +62,9 @@ function wireCredential(fixture: CapturedAssertion): ReturnType<typeof serialize
   };
 }
 
-describe.each(["passkey", "fido-security-key"])("captured %s assertion", (name) => {
+if (captured.length === 0) it.skip("real captured assertions are absent", () => {});
+
+describe.each(captured)("captured %s assertion", (name) => {
   const fixture = capture(name);
 
   it("round trips the captured browser assertion through the existing codec", () => {

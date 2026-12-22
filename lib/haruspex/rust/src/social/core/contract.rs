@@ -85,7 +85,7 @@ impl OpaqueSocialRecord {
 
     pub(crate) fn to_wire_json(&self) -> Result<String, serde_json::Error> {
         self.validate_envelope()
-            .map_err(|reason| <serde_json::Error as serde::ser::Error>::custom(reason))?;
+            .map_err(<serde_json::Error as serde::ser::Error>::custom)?;
         serde_json::to_string(&UnknownSocialRecordWire {
             kind: "unknown",
             record_kind: &self.record_kind,

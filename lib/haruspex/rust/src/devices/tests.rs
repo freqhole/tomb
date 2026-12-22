@@ -195,25 +195,23 @@ fn seeded_replay_is_order_independent_before_and_after_subset_growth() {
             create_remove_key(a.key(), &b, a.key(), vec![child.id.clone()], at(next())).unwrap();
         let remove_b =
             create_remove_key(a.key(), &a, b.key(), vec![child.id.clone()], at(next())).unwrap();
-        let (winner, loser) = if remove_a.id < remove_b.id {
-            (remove_a, remove_b)
-        } else {
-            (remove_b, remove_a)
-        };
-        let mut subset = vec![genesis, add, child, loser];
+        let child_id = child.id.clone();
+        let mut subset = vec![genesis, add, child, remove_b.clone()];
         let mut full = subset.clone();
-        full.push(winner.clone());
+        full.push(remove_a.clone());
         let before = derive_device_set(&subset).unwrap();
         let after = derive_device_set(&full).unwrap();
         assert!(before.rejected.is_empty());
+        let mut rejected_ids = [remove_a.id, remove_b.id];
+        rejected_ids.sort();
         assert_eq!(
             after.rejected,
-            [RejectedDeviceOp {
-                id: subset.last().unwrap().id.clone(),
+            rejected_ids.map(|id| RejectedDeviceOp {
+                id,
                 reason: OpRejection::SignerNotActive,
-            }]
+            })
         );
-        assert_eq!(after.heads, [winner.id]);
+        assert_eq!(after.heads, [child_id]);
         for _ in 0..8 {
             for (input, expected) in [(&mut subset, &before), (&mut full, &after)] {
                 for i in (1..input.len()).rev() {
@@ -223,6 +221,166 @@ fn seeded_replay_is_order_independent_before_and_after_subset_growth() {
             }
         }
     }
+}
+
+#[test]
+fn a_removed_signer_cannot_change_the_active_set_by_racing_its_removal() {
+    fn active(set: DeviceSet) -> Vec<IdentityRef> {
+        set.devices
+            .into_iter()
+            .filter(|entry| entry.status == DeviceStatus::Active)
+            .map(|entry| entry.key)
+            .collect()
+    }
+    let fixture = Fixture::load();
+    let base = ["g", "b", "remove_b"].map(|name| fixture.op(name));
+    let expected = active(derive_device_set(&base).unwrap());
+    let b = fixture.signer("b");
+    let d = fixture.signer("d");
+    let mut seed = 0x4ea3_u32;
+    let mut lower = 0;
+    for _ in 0..24 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let add = create_add_key(
+            fixture.peer("a"),
+            &b,
+            NewDevice::Signer(&d),
+            vec![fixture.id("b").into()],
+            at(seed),
+            None,
+        )
+        .unwrap();
+        lower += usize::from(add.id < base[2].id);
+        let mut input = base.to_vec();
+        input.push(add.clone());
+        let result = derive_device_set(&input).unwrap();
+        assert_eq!(
+            result.rejected,
+            [RejectedDeviceOp {
+                id: add.id,
+                reason: OpRejection::SignerRemoved
+            }]
+        );
+        assert_eq!(active(result), expected);
+    }
+    assert!((1..24).contains(&lower));
+}
+
+// a removed key's counter-removal of a removal signer is a standoff by rule (a), so unseen removals
+// here only target keys that sign no removal.
+#[test]
+fn unseen_ops_by_an_effectively_removed_key_never_change_generated_active_sets() {
+    fn active(set: &DeviceSet) -> Vec<IdentityRef> {
+        set.devices
+            .iter()
+            .filter(|entry| entry.status == DeviceStatus::Active)
+            .map(|entry| entry.key.clone())
+            .collect()
+    }
+    let mut seed = 0x5eed0_u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    let mut checked = 0;
+    for _ in 0..48 {
+        let pool: [Ed25519Signer; 7] = std::array::from_fn(|_| {
+            Ed25519Signer::from_seed(&std::array::from_fn(|_| (next() >> 24) as u8))
+        });
+        let identity = pool[0].key();
+        let mut ops = vec![create_genesis(&pool[0]).unwrap()];
+        let mut added = vec![0];
+        let mut fresh = 1;
+        fn deps(ops: &[DeviceOp], latest: bool, next: &mut dyn FnMut() -> u32) -> Vec<String> {
+            let first = if latest {
+                ops.len() - 1
+            } else {
+                next() as usize % ops.len()
+            };
+            let mut deps = vec![
+                ops[first].id.clone(),
+                ops[next() as usize % ops.len()].id.clone(),
+            ];
+            deps.sort();
+            deps.dedup();
+            deps
+        }
+        for _ in 0..6 {
+            let by = &pool[added[next() as usize % added.len()]];
+            let op_deps = deps(&ops, true, &mut next);
+            let time = at(next());
+            if fresh < 5 && next() % 2 == 0 {
+                let key = &pool[fresh];
+                added.push(fresh);
+                fresh += 1;
+                ops.push(
+                    create_add_key(identity, by, NewDevice::Signer(key), op_deps, time, None)
+                        .unwrap(),
+                );
+            } else {
+                let target = pool[added[next() as usize % added.len()]].key();
+                ops.push(create_remove_key(identity, by, target, op_deps, time).unwrap());
+            }
+        }
+        let base = derive_device_set(&ops).unwrap();
+        let removers: Vec<_> = ops
+            .iter()
+            .filter(|op| op.statement.kind == DeviceOpKind::RemoveKey)
+            .map(|op| op.statement.by.clone())
+            .collect();
+        let effective: Vec<_> = ops
+            .iter()
+            .filter(|op| {
+                op.statement.kind == DeviceOpKind::RemoveKey
+                    && base.rejected.iter().all(|rejected| rejected.id != op.id)
+            })
+            .cloned()
+            .collect();
+        for removal in effective {
+            let removed = pool
+                .iter()
+                .find(|signer| *signer.key() == removal.statement.key)
+                .unwrap();
+            let op_deps = deps(&ops, false, &mut next);
+            let extra = &pool[5];
+            let add = create_add_key(
+                identity,
+                removed,
+                NewDevice::Signer(extra),
+                op_deps.clone(),
+                at(next()),
+                None,
+            )
+            .unwrap();
+            let follow = create_add_key(
+                identity,
+                extra,
+                NewDevice::Signer(&pool[6]),
+                vec![add.id.clone()],
+                at(next()),
+                None,
+            )
+            .unwrap();
+            let mut input = ops.clone();
+            input.extend([add, follow]);
+            let targets: Vec<_> = added
+                .iter()
+                .map(|&index| pool[index].key())
+                .filter(|key| !removers.contains(key))
+                .collect();
+            if !targets.is_empty() {
+                let target = targets[next() as usize % targets.len()];
+                input.push(
+                    create_remove_key(identity, removed, target, op_deps, at(next())).unwrap(),
+                );
+            }
+            let result = derive_device_set(&input).unwrap();
+            assert_eq!(active(&result), active(&base));
+            assert!(result.devices.iter().all(|entry| entry.key != *extra.key()));
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
 }
 
 #[tokio::test]

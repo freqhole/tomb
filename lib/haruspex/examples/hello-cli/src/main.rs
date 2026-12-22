@@ -205,7 +205,7 @@ async fn run() -> Result<(), String> {
     loop {
         let Some(selection) = Select::new()
             .with_prompt("hello haruspex")
-            .items(&options)
+            .items(options)
             .default(0)
             .interact_opt()
             .map_err(|error| format!("could not read menu selection: {error}"))?
