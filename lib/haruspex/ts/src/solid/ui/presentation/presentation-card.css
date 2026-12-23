@@ -1,0 +1,8 @@
+.hx-person { display: flex; align-items: center; gap: var(--hx-space-3); min-inline-size: 0; }
+.hx-person__copy { display: grid; gap: var(--hx-space-1); min-inline-size: 0; overflow-wrap: anywhere; }
+.hx-person__title { display: flex; align-items: baseline; gap: var(--hx-space-2); min-inline-size: 0; margin: 0; }
+.hx-person__bio { color: var(--hx-text-muted); font-size: var(--hx-type-small); white-space: pre-wrap; }
+.hx-person__avatar-wrap { position: relative; flex: none; }
+.hx-person__avatar { overflow: hidden; outline: 2px solid var(--hx-picture-accent, transparent); }
+.hx-person__avatar:not([class*="hx-avatar--"]) { background: var(--hx-surface-raised); color: var(--hx-text); }
+.hx-person__avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }

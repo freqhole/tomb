@@ -12,7 +12,7 @@ it("searches visible entries and clears them when the host withdraws directory a
     people: [{ id: "rollo", name: "rollo", initials: "r", tone: "blue", description: "collector" }],
     apps: [{ name: "playlistz", kind: "app", version: "1.0.0", namespaces: ["org.freqhole.playlists"], notice: { kind: "ok" } }],
   });
-  const dispose = render(() => <GroupDirectory model={{ group: "record club", visibility: "members", membership: false, entries: entries() }}
+  const dispose = render(() => <GroupDirectory model={{ group: { name: "record club" }, visibility: "members", membership: false, entries: entries() }}
     onLeave={vi.fn()} />, host);
   try {
     const search = host.querySelector("input")!;

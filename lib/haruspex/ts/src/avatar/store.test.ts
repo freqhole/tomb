@@ -17,8 +17,10 @@ describe.each([
     const hash = avatarHash(data);
     await store.put(hash, data);
     expect(await store.get(hash)).toBe(data);
+    expect(await store.keys()).toEqual([hash]);
     await expect(store.put(hash, "data:image/png;base64,AQ==")).rejects.toThrow("invalid avatar data");
     await store.delete(hash);
     expect(await store.get(hash)).toBeUndefined();
+    expect(await store.keys()).toEqual([]);
   });
 });

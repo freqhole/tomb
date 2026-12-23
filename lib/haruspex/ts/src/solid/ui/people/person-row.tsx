@@ -1,5 +1,5 @@
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
-import { joinClasses } from "../join-classes.js";
+import { HxPresentationCard } from "../presentation/index.js";
 
 export interface PersonRowClasses {
   root?: string;
@@ -16,13 +16,5 @@ export interface PersonRowProps {
 }
 
 export function PersonRow(props: PersonRowProps) {
-  return (
-    <div class={joinClasses("hx-person", props.classes?.root, props.class)}>
-      <span class={joinClasses("hx-avatar", `hx-avatar--${props.person.tone}`, props.classes?.avatar)} aria-hidden="true">{props.person.initials}</span>
-      <span class={joinClasses("hx-person__copy", props.classes?.copy)}>
-        <strong class={props.classes?.name}>{props.person.name}</strong>
-        <span class={props.classes?.description}>{props.person.description}</span>
-      </span>
-    </div>
-  );
+  return <HxPresentationCard card={props.person} class={props.class} classes={props.classes} />;
 }

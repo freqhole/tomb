@@ -79,7 +79,7 @@ export function createLinks(ctx: CoreContext) {
         importBundle: async (bundle) => {
           imported = await importLinkBundle(ctx.store, bundle, ctx.key);
           // with sync configured the profile arrives as a synced record from the sibling.
-          if (imported.profile && !ctx.syncStore) Object.assign(ctx.profile, imported.profile);
+          if (imported.profile && !ctx.sync) Object.assign(ctx.profile, imported.profile);
         },
       }));
       offered = link;

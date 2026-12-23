@@ -1,13 +1,10 @@
-import { createUniqueId, Show, type JSX } from "solid-js";
+import { createUniqueId, Show, splitProps } from "solid-js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
+import { HxPresentationCard, type PresentationCard } from "../presentation/index.js";
 import { EmptyState } from "../shared/empty-state.jsx";
 
-export interface ProfileViewDetails {
-  name?: string;
-  bio?: string;
-  accent?: string;
-}
+export type ProfileViewDetails = Partial<PresentationCard>;
 
 export interface ProfileViewClasses {
   root?: string;
@@ -21,7 +18,6 @@ export interface ProfileViewClasses {
 
 export interface ProfileViewProps {
   profile?: ProfileViewDetails;
-  avatar?: JSX.Element;
   class?: string;
   classes?: ProfileViewClasses;
 }
@@ -29,18 +25,18 @@ export interface ProfileViewProps {
 export function ProfileView(props: ProfileViewProps) {
   const t = useT();
   const headingId = createUniqueId();
+  const disclosed = () => {
+    const profile = props.profile;
+    return profile?.name || profile?.bio || profile?.picture || profile?.accent ? profile : undefined;
+  };
   return (
     <section class={joinClasses("hx-profile-view", props.classes?.root, props.class)} aria-labelledby={headingId}>
       <h2 id={headingId} class={props.classes?.heading}>{t("profile-view-title")}</h2>
-      <Show
-        when={props.profile?.name || props.profile?.bio || props.profile?.accent || props.avatar}
-        fallback={<EmptyState title={t("profile-view-empty")} class={props.classes?.empty} />}
-      >
-        <Show when={props.avatar}><div class={props.classes?.avatar}>{props.avatar}</div></Show>
-        <Show when={props.profile?.name}><p class={joinClasses("hx-profile-view__name", props.classes?.name)}>{props.profile?.name}</p></Show>
-        <Show when={props.profile?.bio}><p class={joinClasses("hx-profile-view__bio", props.classes?.bio)}>{props.profile?.bio}</p></Show>
-        <Show when={props.profile?.accent}>{accent => <p class={props.classes?.accent}>{t("profile-view-accent", { accent: accent() })}</p>}</Show>
-      </Show>
+      <Show when={disclosed()} fallback={<EmptyState title={t("profile-view-empty")} class={props.classes?.empty} />}>{profile => (
+        <HxPresentationCard card={profile()} classes={splitProps(props.classes ?? {}, ["root", "heading", "empty", "accent"])[1]}>
+          <Show when={profile().accent}>{accent => <span class={props.classes?.accent}>{t("profile-view-accent", { accent: accent() })}</span>}</Show>
+        </HxPresentationCard>
+      )}</Show>
     </section>
   );
 }

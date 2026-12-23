@@ -1,10 +1,12 @@
 import { createSignal, For, Show } from "solid-js";
-import { lychgateAddress, lychgateKey } from "../../lychgate/client.js";
+import { lychgateAddress, lychgateKey, type LychgateTarget } from "../../lychgate/client.js";
 import type { LychgateSelection } from "./lychgate-selection.js";
 import { useT } from "../ui/i18n/context.jsx";
+import { HxPresentationCard, type PresentationCard } from "../ui/presentation/index.js";
 
 export interface LychgateSelectorProps {
   selection: LychgateSelection;
+  presentation?: (target: LychgateTarget) => PresentationCard | undefined;
 }
 
 export function LychgateSelector(props: LychgateSelectorProps) {
@@ -47,10 +49,11 @@ export function LychgateSelector(props: LychgateSelectorProps) {
             <li>
               <button
                 type="button"
+                title={lychgateAddress(target)}
                 aria-pressed={lychgateKey(target) === selectedKey()}
                 onClick={() => props.selection.select(target)}
               >
-                {lychgateAddress(target)}
+                <HxPresentationCard card={props.presentation?.(target) ?? { name: lychgateAddress(target) }} />
               </button>
             </li>
           )}

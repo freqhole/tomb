@@ -1,3 +1,4 @@
+AvatarStore
 DeviceNotice
 DevicePlatform
 DeviceSnapshot
@@ -19,7 +20,9 @@ PeerResult
 PeerSnapshot
 PresenceAudience
 Reachability
+createIndexedDbAvatarStore
 createLinkHost
+createMemoryAvatarStore
 createPeer
 createPeerFromLink
 randomIds

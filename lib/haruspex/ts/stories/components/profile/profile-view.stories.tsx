@@ -1,6 +1,6 @@
 import { ProfileView } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { audiencePreviews, NancyAvatar } from "./fixtures";
+import { audiencePreviews } from "./fixtures";
 
 type PreviewArgs = { audience: keyof typeof audiencePreviews };
 
@@ -10,17 +10,7 @@ const meta = {
   parameters: { castFrame: "nancy", haruspex: { flow: "F5", previewOnly: true, needs: ["peer.profileDisclosure"] } },
   args: { audience: "me" },
   argTypes: { audience: { control: "select", options: Object.keys(audiencePreviews) } },
-  render: args => {
-    const preview = () => audiencePreviews[args.audience];
-    return (
-      <main>
-        <ProfileView
-          profile={preview().profile}
-          avatar={preview().showAvatar ? <NancyAvatar /> : undefined}
-        />
-      </main>
-    );
-  },
+  render: args => <main><ProfileView profile={audiencePreviews[args.audience]} /></main>,
 } satisfies Meta<PreviewArgs>;
 
 export default meta;

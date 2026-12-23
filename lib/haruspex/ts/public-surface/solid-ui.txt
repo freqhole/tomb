@@ -141,6 +141,7 @@ HxPeerServerSummary
 HxPeerServerSummaryProps
 HxPendingConnections
 HxPendingConnectionsProps
+HxPresentationCard
 IdentityFrozen
 IdentityFrozenView
 IdentityMove
@@ -191,6 +192,7 @@ PresenceAudienceChoiceProps
 PresenceDot
 PresenceDotClasses
 PresenceDotProps
+PresentationCard
 ProfileAccentOption
 ProfileCard
 ProfileCardClasses

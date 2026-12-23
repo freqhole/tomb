@@ -1,6 +1,8 @@
 // budget frames by transport key, resolve their sender, and route admitted messages by kind.
 
 import { DeviceHistoryTooLong, DeviceRulesTooNew } from "../../devices/replay/index.js";
+import { agreesOnAvatar, isAvatarKind } from "../../avatar/messages.js";
+import { isAvatarHash } from "../../avatar/value.js";
 import { isBarred } from "../../devices/resolve.js";
 import { DeviceOpsOverQuota } from "../../devices/store.js";
 import { fromBase64url } from "../../identity/foundation/base64url.js";
@@ -143,16 +145,18 @@ async function onStatement(
 }
 
 async function onProfileResponse(ctx: CoreContext, from: PeerKey, message: ProfileResponseMessage): Promise<void> {
+  const avatar = isAvatarHash(message.avatarDataUrl) ? message.avatarDataUrl : undefined;
   const stored = await ctx.friends.storeContactCard(
     {
       peer: from,
-      card: { name: message.username, bio: message.bio, accent: message.accentColor ?? null },
+      card: { name: message.username, bio: message.bio, accent: message.accentColor ?? null, avatar },
       authenticated: true,
     },
     scopeFor(ctx.key, [from]),
     ctx.clock.now(),
   );
   if (!stored.ok) ctx.emergent("profile_response_failed", ctx.describe(stored.error), from);
+  else if (avatar !== undefined) await ctx.avatars.cleanup();
 }
 
 /** verifies and applies each item a relay pushed; returns the ids this peer is done with. */
@@ -247,6 +251,8 @@ const MAX_LINK_HELLO_BYTES = 4 * 1024;
 
 export async function handleStream(ctx: CoreContext, device: PeerKey, stream: Stream): Promise<void> {
   let agreed = false;
+  let avatarAgreed = false;
+  let avatarArrival = false;
   let arrived: PeerKey | undefined;
   let firstFrame = true;
   let handedOff = false;
@@ -296,7 +302,8 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
             return;
           }
         }
-        if (resolved?.kind === "own_sibling" && kind !== "device_ops") return;
+        const sibling = resolved?.kind === "own_sibling";
+        if (sibling && kind !== "device_ops" && kind !== "hello" && kind !== "profile") return;
         if (resolved?.kind === "friend") from = resolved.identity;
         const unresolved = resolved?.kind === "unknown";
         quiet = unresolved && ctx.reachability === "friends";
@@ -304,11 +311,14 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           ? decodeWire(frame) : undefined;
         const hasProof = candidate?.type === "haruspex:device-ops" ||
           (candidate !== undefined && "authority" in candidate && (candidate.authority?.length ?? 0) > 0);
-        const admission = resolved?.kind === "own_sibling" ? { silent: true, quiet: true }
+        const admission = sibling ? { silent: true, quiet: true }
           : await admitFrame(ctx, device, from, kind, quiet ? hasProof ? "proved_payload" : "unproved" : undefined);
         if (admission === undefined) return;
         counted = quiet;
         const message = candidate ?? decodeWire(frame);
+        if (sibling && kind === "profile" && !isAvatarKind(message?.type)) return;
+        if (sibling && kind === "hello" &&
+            (message?.type !== "hello" || !agreesOnAvatar(message.capabilities.features))) return;
         if (message !== undefined && messageClass(message.type) !== kind) {
           ctx.inboundBudget.drop(device, kind);
           return;
@@ -326,17 +336,29 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         } else if (message.type === "hello") {
           const features = message.capabilities.features;
           agreed = agrees(ctx, features);
-          await stream.send(encodeWire(hello(ctx, "hello-ok")));
-          arrived = from;
-          if (agreed && features?.[RELAY_PULL_FEATURE] === 1) {
+          avatarAgreed = agreesOnAvatar(features);
+          const answer = await hello(ctx, "hello-ok", device);
+          if (ctx.reachability === "nobody") return;
+          await stream.send(encodeWire(answer));
+          if (avatarAgreed) ctx.track(ctx.avatars.observe(device, message));
+          if (!sibling) arrived = from;
+          if (!sibling && agreed && features?.[RELAY_PULL_FEATURE] === 1) {
             await servePull(ctx, from, device, stream, frames);
             return;
+          }
+        } else if (isAvatarKind(message.type)) {
+          if (avatarAgreed && message.type === "haruspex:avatar-request" && (!admission.silent || sibling)) {
+            const reply = await ctx.avatars.reply(device, message);
+            if (ctx.reachability !== "nobody") await stream.send(encodeWire(reply));
           }
         } else if (!isRelayMessage(message)) {
           if (ctx.trace.active && "requestId" in message) item = message.requestId;
           const handled = await onCore(ctx, from, device, message, admission, unresolved);
           if (handled) await ctx.devices?.adopt(from);
-          if (handled && !admission.silent && !unresolved) arrived = from;
+          if (handled && !admission.silent && !unresolved) {
+            arrived = from;
+            avatarArrival = true;
+          }
         } else if (!agreed) {
           ctx.emergent("relay_not_agreed", `a ${message.type} on a stream that did not agree on relay-items was dropped`, from);
         } else if (message.type === "haruspex:relay-put") {
@@ -370,6 +392,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
   if (arrived === undefined) return;
   try {
     if (!await admitArrival(ctx, device, arrived)) return;
+    if (avatarArrival) ctx.track(ctx.avatars.arrived(device));
     await ctx.deviceExchange?.announce(arrived, device);
     await ctx.timers.reconcile();
     await ctx.timers.flush(arrived);

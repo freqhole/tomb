@@ -127,6 +127,7 @@ export {
 } from "./people/member-avatar-stack.jsx";
 export { PresenceDot, type PresenceDotClasses, type PresenceDotProps } from "./people/presence-dot.jsx";
 export { ProfileCard, type ProfileCardClasses, type ProfileCardProps } from "./people/profile-card.jsx";
+export { HxPresentationCard, type PresentationCard } from "./presentation/index.js";
 export { StatusBadge, type StatusBadgeClasses, type StatusBadgeProps } from "./people/status-badge.jsx";
 export {
   ProfileEditor,

@@ -3,6 +3,7 @@ import type { GroupDirectoryView } from "../../../panel/view-models/group-direct
 import { useT } from "../i18n/context.jsx";
 import { PersonRow } from "../people/person-row.jsx";
 import { VersionNotice } from "../policy/version-notice.jsx";
+import { HxPresentationCard } from "../presentation/index.js";
 
 export function GroupDirectory(props: { model: GroupDirectoryView; joinRequest?: JSX.Element; onLeave: () => void }) {
   const t = useT();
@@ -16,8 +17,8 @@ export function GroupDirectory(props: { model: GroupDirectoryView; joinRequest?:
     };
   });
   return (
-    <section class="hx-flow" aria-label={t("directory-title", { group: props.model.group })}>
-      <h2>{t("directory-title", { group: props.model.group })}</h2>
+    <section class="hx-flow" aria-label={t("directory-title", { group: props.model.group.name })}>
+      <HxPresentationCard card={props.model.group} heading kindLabel={t("directory-group-label")} />
       <p class="hx-flow__detail">{t(`directory-visibility-${props.model.visibility}`)}</p>
       <Show when={props.model.membership} fallback={props.joinRequest}>
         <aside class="hx-flow-notice">

@@ -239,6 +239,15 @@ import `HxAuthForm`, `HxLychgateSelector`, `HxLychgateAccountPanel` and their pr
 from `@freqhole/haruspex/solid/ui/accounts` rather than `./solid/ui`.
 both styled entrypoints are client-only and use `@freqhole/haruspex/theme.css`.
 
+use `HxPresentationCard` from `./solid/ui` for person, lychgate and group
+summaries. its `PresentationCard` model carries `name`, `bio`, `picture` and
+`accent`; the component also accepts an optional translated `kindLabel`.
+pictures are validated inline avatars, not fetched image or blob references.
+pass the picture to `ProfileView` as `profile.picture`, the group bio to
+`GroupDetailView` as `bio`, and the group card to `GroupDirectoryView` as `group`.
+lychgate selectors can accept presentation data for each target; otherwise
+they display its address.
+
 API, record, and social schemas are generated from Rust into their respective
 `ts/src/*/codegen/` directories. from `lib/haruspex`, run `make schemas` to
 regenerate them or `make schemas-check` to check for drift without writing.

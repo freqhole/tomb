@@ -279,10 +279,13 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       if (start !== local) await putOpaque(tx, "sync_clock", encodeHlc(local), now);
       return result;
     }, ({ accepted, skew }) => accepted.length > 0 || skew.length > 0),
-    undo: (id: string) => transact(async (tx) => {
+    undo: (id: string, hasAvatar?: (hash: unknown) => Promise<boolean>) => transact(async (tx) => {
       const allNotices = await notices(tx);
       const notice = allNotices.find((row) => row.id === id);
       if (!notice) throw new Error("sync notice not found or expired");
+      if (notice.kind === "own_profile" && notice.field === "avatar" && hasAvatar && !await hasAvatar(notice.previous)) {
+        throw new Error("the previous avatar picture is not stored");
+      }
       const change = { [notice.field]: notice.previous };
       let next: SyncRecord | undefined;
       if (notice.kind === "own_profile" || notice.kind === "peer_settings") next = await updateFields(tx, notice.kind, change, true);

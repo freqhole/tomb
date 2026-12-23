@@ -1,8 +1,9 @@
-import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
+import { createSignal, createUniqueId, For, Match, Show, splitProps, Switch } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
+import { HxPresentationCard } from "../presentation/index.js";
 
 export type FriendDetailRemoveStep = "idle" | "confirming" | "removing";
 
@@ -74,18 +75,19 @@ export function FriendDetail(props: FriendDetailProps) {
         {t("friends-detail-back")}
       </button>
 
-      <header class={joinClasses("hx-friend-detail__header", props.classes?.header)}>
-        <span class="hx-friend-detail__avatar-wrap" aria-hidden="true">
-          <span class={joinClasses("hx-avatar", `hx-avatar--${props.person.tone}`, "hx-friend-detail__avatar", props.classes?.avatar)}>{props.person.initials}</span>
-          <span class={joinClasses("hx-friend-detail__presence", props.classes?.presence)} data-presence={props.presence} />
-        </span>
-        <h2 id={`${id}-name`} class={joinClasses("hx-friend-detail__name", props.classes?.name)}>
-          {props.person.name}
+      <HxPresentationCard
+        card={props.person}
+        heading
+        nameId={`${id}-name`}
+        class={joinClasses("hx-friend-detail__header", props.classes?.header)}
+        classes={splitProps(props.classes ?? {}, ["root"])[1]}
+        avatarBadge={<span class={joinClasses("hx-friend-detail__presence", props.classes?.presence)} data-presence={props.presence} />}
+        nameSuffix={
           <Show when={props.alias}>
-            {" "}<em class={joinClasses("hx-friend-detail__alias", props.classes?.alias)}>({props.alias})</em>
+            <em class={joinClasses("hx-friend-detail__alias", props.classes?.alias)}>({props.alias})</em>
           </Show>
-        </h2>
-      </header>
+        }
+      />
 
       <dl class="hx-friend-detail__rows">
         <div class={rowClass()}>

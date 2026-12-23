@@ -1,4 +1,6 @@
 import type { PeerKey } from "../../identity/index.js";
+import { createMemoryAvatarStore } from "../../avatar/memory.js";
+import { createAvatarExchange } from "./avatar/index.js";
 import type { SocialSnapshot } from "../../social/core/contracts.js";
 import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
 import { DEFAULT_REACHABILITY, parseReachability, type Reachability } from "../../social/profile/reachability.js";
@@ -28,6 +30,7 @@ const ACTIVITY_INTERVAL_MS = 10 * 60_000;
 
 export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly snapshot: SocialSnapshot;
+  readonly avatars: Awaited<ReturnType<CoreContext["avatars"]["read"]>>;
   readonly online: ReadonlySet<PeerKey>;
   readonly audience: PresenceAudience;
   readonly reachability: Reachability;
@@ -56,7 +59,8 @@ export interface PeerCore {
   close(): Promise<void>;
   idle(): Promise<void>;
   trace: TraceFeed;
-  setSyncProfile(change: Partial<SenderProfile>): Promise<void>;
+  setSyncProfile(change: Partial<Omit<SenderProfile, "avatar">>): Promise<void>;
+  writeOwnAvatar(data: string): Promise<void>;
   setSyncRelayPolicy(policy: RelayPolicy): Promise<void>;
   listSyncNotices(): Promise<readonly SyncNotice[]>;
   undoSyncNotice(id: string): Promise<void>;
@@ -69,6 +73,7 @@ export interface PeerCore {
 export function createPeerCore(options: CoreContextOptions): PeerCore {
   const trace = createTrace(options.clock);
   const findings: EmergentItem[] = [];
+  const avatarStore = options.avatarStore ?? createMemoryAvatarStore();
   const settings: CoreContextOptions = {
     ...options,
     onEmergent: (item) => {
@@ -85,6 +90,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
   function open(): Promise<void> {
     const current = new CoreContext(settings, trace);
     ctx = current;
+    current.avatars = createAvatarExchange(current, avatarStore);
     current.send = send.bind(null, current);
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
@@ -121,6 +127,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await current.loadPeers();
       await current.timers.reconcile();
       await loaded;
+      current.track(current.avatars.cleanup());
       if (current.sync) {
         await current.writeActivity().catch((error: unknown) => {
           current.emergent("startup_error", error instanceof Error ? error.message : String(error));
@@ -158,6 +165,8 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       const work = commandTail.then(async () => {
         const current = await quiet();
         const result = await runCommand(current, command);
+        if (result.ok && (command.kind === "block" || command.kind === "remove" ||
+            (command.kind === "respondToRequest" && command.action === "block"))) await current.avatars.cleanup();
         await current.settled();
         return result;
       });
@@ -171,14 +180,14 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         for (const peer of current.presence.online()) await current.presence.prune(peer);
       }
       return {
-        snapshot, identity: options.identity, online: current.presence.online(),
+        snapshot, avatars: await current.avatars.read(snapshot), identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
         devices: {
           currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn(),
-          activity: await current.syncStore?.activity(),
+          activity: current.sync && await current.syncStore.activity(),
         },
         findings: [...findings, ...current.inboundBudget.summary()],
-        ...(current.syncStore && current.sync ? { sync: {
+        ...(current.sync ? { sync: {
           profile: { ...current.profile }, notices: await current.syncStore.notices(),
           lastSync: current.sync.lastSync(), wall: current.syncStore.wall(),
         } } : {}),
@@ -186,6 +195,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     },
     async refresh() {
       await ready;
+      await ctx.avatars.cleanup();
       await ctx.relay.refresh();
       await ctx.sync?.refresh();
       await ctx.deviceExchange?.refresh();
@@ -209,29 +219,38 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         ctx.relay.close();
         ctx.deviceExchange?.close();
         ctx.sync?.close();
+        ctx.avatars.close();
         await ctx.settled();
       }
     },
     idle: async () => { await quiet(); },
     async setSyncProfile(change) {
       await ready;
+      if (!ctx.sync) throw new Error("device sync is not configured");
+      if (Object.hasOwn(change, "avatar")) throw new Error("write the avatar picture before its reference");
       await ctx.writeSyncFields("own_profile", change);
+    },
+    async writeOwnAvatar(data) {
+      await ready;
+      await ctx.avatars.writeOwn(data);
     },
     async setSyncRelayPolicy(policy) {
       await ready;
+      if (!ctx.sync) throw new Error("device sync is not configured");
       await ctx.writeSyncFields("peer_settings", { relay_policy: policy });
     },
     async listSyncNotices() {
       await ready;
-      if (!ctx.syncStore) throw new Error("device sync is not configured");
+      if (!ctx.sync) throw new Error("device sync is not configured");
       return ctx.syncStore.notices();
     },
     async undoSyncNotice(id) {
       await ready;
-      if (!ctx.syncStore || !ctx.sync) throw new Error("device sync is not configured");
-      const next = await ctx.syncStore.undo(id);
+      if (!ctx.sync) throw new Error("device sync is not configured");
+      const next = await ctx.avatars.undo(id);
       if (next) {
         await ctx.applySyncView([next]);
+        await ctx.avatars.cleanup();
         ctx.track(ctx.sync.push([next]));
       }
     },

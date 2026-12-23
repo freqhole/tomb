@@ -1,6 +1,7 @@
 import { createSignal, For, Show } from "solid-js";
 import type { LychgateAccountState } from "../lychgate/lychgate-account.js";
 import { useT } from "../ui/i18n/context.jsx";
+import { HxPresentationCard } from "../ui/presentation/index.js";
 
 export interface GroupPanelProps {
   state: LychgateAccountState;
@@ -62,7 +63,7 @@ export function GroupPanel(props: GroupPanelProps) {
         <For each={props.state.groups()}>
           {(group) => (
             <li class={props.classes?.row}>
-              <span class={props.classes?.name}>{group.name}</span>{" "}
+              <HxPresentationCard card={group} class={props.classes?.name} />
               <Show
                 when={group.is_admin}
                 fallback={<span class={props.classes?.status}>{t("group-member")}</span>}
@@ -110,9 +111,9 @@ export function GroupPanel(props: GroupPanelProps) {
               <For each={members()}>
                 {(entry) => (
                   <li class={props.classes?.row}>
-                    <span class={props.classes?.name}>
-                      {entry.username ?? entry.identity_id} {entry.is_admin ? t("group-admin") : ""}
-                    </span>{" "}
+                    <HxPresentationCard card={{ name: entry.username ?? entry.identity_id }} class={props.classes?.name}>
+                      <Show when={entry.is_admin}><span class={props.classes?.status}>{t("group-admin")}</span></Show>
+                    </HxPresentationCard>
                     <button
                       class={props.classes?.action}
                       disabled={props.state.loading()}

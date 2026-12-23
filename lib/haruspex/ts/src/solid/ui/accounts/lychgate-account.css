@@ -16,7 +16,7 @@
 .hx-lychgate-account h3 { font-size: var(--hx-type-body); }
 .hx-lychgate-account p { color: var(--hx-text-muted); }
 .hx-lychgate-account code { color: var(--hx-text); font-size: var(--hx-type-small); overflow-wrap: anywhere; }
-.hx-lychgate-account form, .hx-lychgate-account section, .hx-lychgate-account div { display: grid; gap: var(--hx-space-4); }
+.hx-lychgate-account :is(form, section, div:not(.hx-person, .hx-person__copy)) { display: grid; gap: var(--hx-space-4); }
 .hx-lychgate-account section section { padding-top: var(--hx-space-4); border-top: 1px solid var(--hx-border); }
 .hx-lychgate-account label { display: grid; gap: var(--hx-space-2); font-weight: 600; }
 .hx-lychgate-account label small { color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 400; }

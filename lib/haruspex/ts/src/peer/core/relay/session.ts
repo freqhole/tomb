@@ -1,10 +1,11 @@
 // one relay exchange as the dialing side: hello, hello-ok, then request frames and their replies.
 // relay messages only travel on a stream whose hello and hello-ok both offered relay-items.
 
+import { AVATAR_FEATURES, AVATAR_MESSAGE_KINDS, type AvatarHello, type AvatarMessage } from "../../../avatar/messages.js";
 import { DEVICE_OPS_FEATURE, DEVICE_OPS_KINDS, DEVICE_OPS_VERSION, type DeviceOpsMessage } from "../../../devices/messages.js";
 import { isBarred } from "../../../devices/resolve.js";
 import type { PeerKey } from "../../../identity/index.js";
-import { decodeMessageWithRegistry, encodeMessageWithRegistry } from "../../../protocol/codec.js";
+import { decodeWithRegistry, encodeMessageWithRegistry } from "../../../protocol/codec.js";
 import { negotiate, type FeatureMap } from "../../../protocol/features.js";
 import type { CoreMessage } from "../../../protocol/messages.js";
 import { RELAY_ITEM_KINDS, RELAY_ITEMS_FEATURE, type RelayMessage } from "../../../relay/messages.js";
@@ -13,8 +14,9 @@ import type { Stream } from "../../../transport/ports.js";
 import type { CoreContext, RelayExchange } from "../context.js";
 import { dialDevice, dialIdentity } from "../devices/dial.js";
 
-const KINDS = [...RELAY_ITEM_KINDS, ...DEVICE_OPS_KINDS];
-export type WireMessage = CoreMessage | RelayMessage | DeviceOpsMessage;
+const KINDS = [...RELAY_ITEM_KINDS, ...DEVICE_OPS_KINDS, ...AVATAR_MESSAGE_KINDS];
+type RegisteredMessage = RelayMessage | DeviceOpsMessage | AvatarMessage;
+export type WireMessage = CoreMessage | RegisteredMessage;
 export const RELAY_PULL_FEATURE = "relay-pull";
 export const PULL_TIMEOUT_MS = 10_000;
 
@@ -26,9 +28,16 @@ export function encodeWire(message: WireMessage): Uint8Array {
   return encodeMessageWithRegistry({ kind: "core", message }, KINDS);
 }
 
-/** a core or relay message; undefined for an app extension or an unsupported message. */
+const decoder = new TextDecoder();
+
+/** a registered core message; undefined for an app extension or unsupported message. */
 export function decodeWire(frame: Uint8Array): WireMessage | undefined {
-  const decoded = decodeMessageWithRegistry<RelayMessage | DeviceOpsMessage>(frame, KINDS);
+  const raw: unknown = JSON.parse(decoder.decode(frame));
+  // tolerate a malformed optional advertisement so it cannot derail the handshake.
+  if (typeof raw === "object" && raw !== null && "type" in raw &&
+      (raw.type === "hello" || raw.type === "hello-ok") &&
+      "avatarBlobId" in raw && typeof raw.avatarBlobId !== "string") raw.avatarBlobId = "";
+  const decoded = decodeWithRegistry<RegisteredMessage>(raw, KINDS);
   return decoded.kind === "message" && decoded.message.kind === "core" ? decoded.message.message : undefined;
 }
 
@@ -36,13 +45,15 @@ export function isRelayMessage(message: WireMessage): message is RelayMessage {
   return message.type.startsWith("haruspex:relay-");
 }
 
-export function hello(ctx: CoreContext, type: "hello" | "hello-ok", pull = false): CoreMessage {
+export async function hello(ctx: CoreContext, type: AvatarHello["type"], device: PeerKey, pull = false): Promise<AvatarHello> {
   const features = {
     ...ctx.relay.features,
+    ...AVATAR_FEATURES,
     ...(ctx.devices && { [DEVICE_OPS_FEATURE]: DEVICE_OPS_VERSION }),
     ...(pull && { [RELAY_PULL_FEATURE]: 1 }),
   };
-  return { type, v: 1, nodeId: ctx.key, capabilities: { browse: "knock", features } };
+  return { type, v: 1, nodeId: ctx.key, capabilities: { browse: "knock", features },
+    ...await ctx.avatars.advertisement(device) };
 }
 
 export function agrees(ctx: CoreContext, remote: FeatureMap | undefined): boolean {
@@ -90,8 +101,9 @@ export async function openSession(
   const next = async () => (await incoming.next()).value as WireMessage | undefined;
   try {
     if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
-    await stream.send(encodeWire(hello(ctx, "hello", pulls !== undefined)));
+    await stream.send(encodeWire(await hello(ctx, "hello", device, pulls !== undefined)));
     const answer = await next();
+    if (answer?.type === "hello-ok") ctx.track(ctx.avatars.observe(device, answer));
     if (answer?.type !== "hello-ok" || !agrees(ctx, answer.capabilities.features)) {
       close();
       return answer === undefined ? "unreachable" : "silent";

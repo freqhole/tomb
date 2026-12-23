@@ -1,0 +1,18 @@
+{
+  "name": "avatar-fetched-from-friend",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "writeOwnAvatar" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "selfAvatarBytes": 26 } },
+    { "online": "sluggo" },
+    { "advance": "30s" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "avatars": { "nancy": 26 } } }
+  ]
+}

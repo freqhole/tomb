@@ -41,6 +41,7 @@ export function createSyncHandler(
     rejected(peer: PeerKey, count: number): void;
     overQuota(peer: PeerKey, count: number): void;
     applied(records: readonly SyncRecord[]): Promise<void>;
+    connected?(peer: PeerKey, receivedAvatar: unknown): void;
   },
   /** the other active devices of the own identity, so a newly linked sibling is dialed too. */
   others: () => Promise<readonly PeerKey[]> = () => Promise.resolve([]),
@@ -63,6 +64,7 @@ export function createSyncHandler(
   }
 
   async function run(peer: PeerKey, stream: Stream, incoming?: { frames: AsyncIterator<Uint8Array>; hello: Hello }, push?: SyncRecord) {
+    let receivedAvatar: unknown;
     streams.add(stream);
     const timeout = clock.schedule(UnixMillisSchema.parse(clock.now() + 30_000), () => stream.close());
     const session = syncSession({
@@ -79,7 +81,11 @@ export function createSyncHandler(
         const result = await store.apply(batch, peer, kinds);
         if (result.ignored) events.ignored(peer, result.ignored);
         for (const item of result.notOwn) events.finding({ ...item, code: "sync_record_not_own", peer });
-        if (result.accepted.length) await events.applied(result.accepted);
+        if (result.accepted.length) {
+          const own = result.accepted.find(({ kind }) => kind === "own_profile");
+          if (own) receivedAvatar = own.record.avatar;
+          await events.applied(result.accepted);
+        }
         return result;
       },
       operations: () => ops.list(identity),
@@ -129,6 +135,7 @@ export function createSyncHandler(
       else if (!await session.dial(push)) return;
       siblings.add(peer);
       lastSync = clock.now();
+      events.connected?.(peer, receivedAvatar);
     } finally {
       timeout();
       stream.close();

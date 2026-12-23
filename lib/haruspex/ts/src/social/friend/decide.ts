@@ -24,12 +24,11 @@ export type FriendLabelCommand =
   | { readonly kind: "add_tag"; readonly peer: PeerKey; readonly tag: string }
   | { readonly kind: "remove_tag"; readonly peer: PeerKey; readonly tag: string };
 
-export interface ContactCardEvent {
+export type ContactCardEvent = {
   readonly peer: PeerKey;
-  readonly card: ContactCardInput;
   /** true only when the transport proved the sender's key; a relayed or claimed card is not. */
   readonly authenticated: boolean;
-}
+} & ({ readonly card: ContactCardInput } | { readonly avatar: string | null; readonly name: string });
 
 export interface LastSeenEvent {
   readonly peer: PeerKey;
@@ -97,10 +96,9 @@ export function decideContactCard(
 ): Result<Decision, SocialError> {
   const edge = liveEdge(snapshot, event.peer);
   if (!event.authenticated || !isFriend(edge)) return { ok: true, value: claimlessDecision() };
-  const card = normalizeContactCard({
-    ...event.card,
-    avatar: event.card.avatar === undefined ? edge.card?.avatar : event.card.avatar,
-  });
+  const card = normalizeContactCard("card" in event
+    ? { ...event.card, avatar: event.card.avatar === undefined ? edge.card?.avatar : event.card.avatar }
+    : { ...(edge.card ?? { name: event.name, bio: null, accent: null }), avatar: event.avatar });
   const same = card !== null && edge.card !== null && card.name === edge.card.name &&
     card.bio === edge.card.bio && card.avatar === edge.card.avatar && card.accent === edge.card.accent;
   if (card === null || same) return { ok: true, value: claimlessDecision() };

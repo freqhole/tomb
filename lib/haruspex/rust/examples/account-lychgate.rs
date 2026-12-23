@@ -1,13 +1,18 @@
 //! local reference composition, not a production server or another package.
-#[path = "account_lychgate/http.rs"]
-mod http;
-
 use clap::Parser;
+use haruspex::{
+    challenge::sqlite::SqliteChallengeStore,
+    credential::sqlite::SqliteCredentialStore,
+    group::sqlite::SqliteGroupStore,
+    identity::sqlite::SqliteIdentityStore,
+    invite::sqlite::SqliteInviteStore,
+    lychgate_host::{router, LychgateHostConfig, LychgateHostStores},
+    registration::sqlite::SqliteRegistrationStore,
+};
 use i18n_embed::fluent::{fluent_language_loader, FluentLanguageLoader};
 use i18n_embed_fl::fl;
 use std::path::PathBuf;
-use tower_http::{cors::CorsLayer, services::ServeDir};
-use tower_sessions::{cookie::SameSite, Expiry, SessionManagerLayer};
+use tower_http::services::ServeDir;
 use tower_sessions_sqlx_store::SqliteStore;
 
 #[derive(rust_embed::RustEmbed)]
@@ -46,24 +51,35 @@ async fn main() -> anyhow::Result<()> {
             && origin.host_str() == Some("localhost"),
         "the reference example needs a localhost website origin; use a host adapter for deployment"
     );
-    let rp_id = origin
-        .host_str()
-        .ok_or_else(|| anyhow::anyhow!("origin needs a hostname"))?
-        .to_string();
+    let mut config = LychgateHostConfig::new(
+        vec![
+            format!("localhost:{}", args.port).parse()?,
+            format!("127.0.0.1:{}", args.port).parse()?,
+        ],
+        origin,
+        "localhost",
+        "haruspex",
+        format!("haruspex.example.{}", args.port),
+    )?;
+    config.session_cookie_secure = false;
+    config.allowed_origins.push(
+        args.origin
+            .replacen("://localhost", "://127.0.0.1", 1)
+            .parse()?,
+    );
     let pool = haruspex::sqlite::open(&args.data_dir).await?;
     let sessions = SqliteStore::new(pool.clone());
     sessions.migrate().await?;
-    let session_layer = SessionManagerLayer::new(sessions)
-        .with_name(format!("haruspex.example.{}", args.port))
-        .with_secure(false)
-        .with_same_site(SameSite::Strict)
-        .with_expiry(Expiry::OnInactivity(time::Duration::hours(12)));
-    let cors = CorsLayer::new()
-        .allow_origin(args.origin.parse::<axum::http::HeaderValue>()?)
-        .allow_credentials(true)
-        .allow_methods([axum::http::Method::GET, axum::http::Method::POST])
-        .allow_headers([axum::http::header::CONTENT_TYPE]);
-    let mut app = http::router(pool, args.origin, rp_id, args.port);
+    let stores = LychgateHostStores::new(
+        SqliteIdentityStore::new(pool.clone()),
+        SqliteCredentialStore::new(pool.clone()),
+        SqliteChallengeStore::new(pool.clone()),
+        SqliteInviteStore::new(pool.clone()),
+        SqliteRegistrationStore::new(pool.clone()),
+        SqliteGroupStore::new(pool),
+        async |identities, username| identities.find_by_username(&username).await,
+    );
+    let mut app = router((stores, sessions), config);
     if let Some(web_dir) = args.web_dir {
         anyhow::ensure!(
             web_dir.join("index.html").is_file(),
@@ -78,7 +94,7 @@ async fn main() -> anyhow::Result<()> {
         "{}",
         fl!(&language, "example-lychgate-ready", port = port)
     );
-    axum::serve(listener, app.layer(session_layer).layer(cors))
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             if let Err(error) = tokio::signal::ctrl_c().await {
                 tracing::error!(%error, "failed to listen for shutdown");
@@ -89,22 +105,5 @@ async fn main() -> anyhow::Result<()> {
 }
 
 #[cfg(test)]
-mod localization_tests {
-    use super::*;
-
-    #[test]
-    fn embedded_catalog_formats_shared_messages() {
-        let asset = Translations::get("en-US/haruspex.ftl").expect("embedded catalog");
-        assert!(matches!(asset.data, std::borrow::Cow::Borrowed(_)));
-        let loader = language_loader("en-US").unwrap();
-        assert_eq!(fl!(&loader, "auth-sign-in"), "sign in");
-        assert!(fl!(&loader, "example-lychgate-ready", port = "4177").contains("4177"));
-        let count = fl!(&loader, "group-member-count", count = 2);
-        assert!(count.contains('2') && count.contains("members"));
-    }
-
-    #[test]
-    fn invalid_locale_is_an_explicit_error() {
-        assert!(language_loader("not a locale").is_err());
-    }
-}
+#[path = "account_lychgate/localization_tests.rs"]
+mod localization_tests;

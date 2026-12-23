@@ -1,5 +1,5 @@
 import type { FreqholeRole } from "../../permissions/role-table.js";
-import type { PersonView } from "./add-friend.js";
+import type { PersonView, PresentationCard } from "./add-friend.js";
 import type { GrantLifetime } from "./grant-lifetime.js";
 
 export type AccessRole = Exclude<FreqholeRole, "root">;
@@ -15,14 +15,12 @@ export interface AccessApprovalView {
   scope?: "group";
 }
 
-export interface GroupView {
+export interface GroupView extends PresentationCard {
   id: string; // needs: peer.groupAccess
-  name: string; // needs: peer.groupAccess
   role: "admin" | "member"; // needs: peer.groupAccess
 }
 
 export interface GroupDetailView extends GroupView {
-  description: string; // needs: peer.groupAccess
   members: readonly { person: PersonView; role: GroupView["role"]; lifetime: GrantLifetime; canManage?: boolean }[]; // needs: peer.groupAccess, peer.grantLifetime
   invite?: { person: PersonView; role: GroupView["role"]; grants: readonly string[] }; // needs: peer.groupAccess
   leavePending?: boolean; // needs: peer.groupAccess

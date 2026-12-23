@@ -5,7 +5,7 @@ import { expect, fn, userEvent, within } from "storybook/test";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
 import {
-  audiencePreviews, avatarImageUrl, NancyAvatar, profileDrafts, swatchOptions,
+  audiencePreviews, avatarImageUrl, profileDrafts, swatchOptions,
 } from "../../components/profile/fixtures";
 
 type ScenarioArgs = {
@@ -43,13 +43,13 @@ const meta = {
         />
       </Pane>
       <Pane cast="sluggo" name={`${people.sluggo.name} · friend`}>
-        <ProfileView profile={audiencePreviews.friend.profile} avatar={<NancyAvatar />} />
+        <ProfileView profile={audiencePreviews.friend} />
       </Pane>
       <Pane cast="fritzi" name={`${people.fritzi.name} · stranger`}>
-        <ProfileView profile={audiencePreviews.stranger.profile} />
+        <ProfileView profile={audiencePreviews.stranger} />
       </Pane>
       <Pane cast="irma" name={`${people.irma.name} · requester`}>
-        <ProfileView profile={audiencePreviews.requester.profile} />
+        <ProfileView profile={audiencePreviews.requester} />
       </Pane>
     </Stage>
   ),

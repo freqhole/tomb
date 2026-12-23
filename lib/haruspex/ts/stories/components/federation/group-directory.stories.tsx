@@ -25,7 +25,7 @@ const meta = {
     return (
       <Show when={leaving()} fallback={
         <GroupDirectory model={model()} onLeave={() => { args.onLeave(); setLeaving(true); }} joinRequest={
-          <AccessRequest resource={args.model.group} name={people.nancy.name} scope="group" status={status()}
+          <AccessRequest resource={args.model.group.name} name={people.nancy.name} scope="group" status={status()}
             onSubmit={(name, message) => { args.onSubmit(name, message); setStatus("pending"); }} />
         } />
       }>

@@ -1,0 +1,13 @@
+{
+  "name": "avatar-at-cap-delivered",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "writeOwnAvatar", "args": { "bytes": 1474560 } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "avatars": { "nancy": 1474560 } } }
+  ]
+}

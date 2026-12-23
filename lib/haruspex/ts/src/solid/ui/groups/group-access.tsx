@@ -3,6 +3,7 @@ import type { GroupDetailView, GroupView } from "../../../panel/view-models/grou
 import { useT } from "../i18n/context.jsx";
 import { PersonRow } from "../people/person-row.jsx";
 import { lifetimeLabel } from "../policy/lifetime-choice.jsx";
+import { HxPresentationCard } from "../presentation/index.js";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 
@@ -15,7 +16,9 @@ export function GroupList(props: { groups: readonly GroupView[]; onOpen: (id: st
         <ul class="hx-group-panel__list">
           <For each={props.groups}>{group => (
             <li class="hx-group-panel__row">
-              <div class="hx-group-panel__name"><strong>{group.name}</strong><p class="hx-group-panel__status">{t(`groups-role-${group.role}`)}</p></div>
+              <HxPresentationCard card={group} class="hx-group-panel__name">
+                <span class="hx-group-panel__status">{t(`groups-role-${group.role}`)}</span>
+              </HxPresentationCard>
               <button type="button" class="hx-button hx-button--secondary" aria-label={t("groups-open-group", { name: group.name })} onClick={() => props.onOpen(group.id)}>{t("groups-open")}</button>
             </li>
           )}</For>
@@ -38,8 +41,7 @@ export function GroupDetail(props: {
       <div class="hx-flow__actions">
         <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("back")}>{t("groups-back")}</button>
       </div>
-      <h2>{props.group.name}</h2>
-      <p>{props.group.description}</p>
+      <HxPresentationCard card={props.group} heading kindLabel={t("presentation-card-group")} />
       <h3>{t("groups-members")}</h3>
       <ul class="hx-group-panel__list">
         <For each={props.group.members}>{member => (

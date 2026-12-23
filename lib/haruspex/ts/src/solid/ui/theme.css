@@ -1,4 +1,5 @@
 @import "./people/person-row.css";
+@import "./presentation/presentation-card.css";
 @import "./people/profile-card.css";
 @import "./people/status-badge.css";
 @import "./friends/add-friend-sheet.css";

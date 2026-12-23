@@ -5,7 +5,7 @@ import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
 
 const club: GroupDetailView = {
-  id: "record-club", name: "record club", role: "admin", description: "share listening notes and club playlists.",
+  id: "record-club", name: "record club", role: "admin", bio: "share listening notes and club playlists.",
   members: [
     { person: people.irma, role: "admin", lifetime: { kind: "never" } },
     { person: people.sluggo, role: "member", lifetime: { kind: "until", at: "2030-06-15" } },

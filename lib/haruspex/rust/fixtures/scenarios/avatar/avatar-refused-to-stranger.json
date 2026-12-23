@@ -1,0 +1,15 @@
+{
+  "name": "avatar-refused-to-stranger",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "writeOwnAvatar" },
+    { "peer": "sluggo", "do": "probeAvatar", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "avatarReply": { "advertised": false, "data": null } } },
+    { "peer": "nancy", "do": "setReachability", "args": { "reachability": "friends" } },
+    { "peer": "sluggo", "do": "probeAvatar", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "avatarReply": "silent" } },
+    { "peer": "nancy", "do": "setReachability", "args": { "reachability": "nobody" } },
+    { "peer": "sluggo", "do": "probeAvatar", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "avatarReply": "silent" } }
+  ]
+}

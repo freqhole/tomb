@@ -1,0 +1,206 @@
+/** avatar exchange over admitted streams. uses the peer and picture store ports, not app or transport adapters. */
+import { agreesOnAvatar, type AvatarHello } from "../../../avatar/messages.js";
+import type { AvatarStore } from "../../../avatar/ports.js";
+import { avatarHash, isAvatarData, isAvatarHash, validAvatarData } from "../../../avatar/value.js";
+import type { PeerKey } from "../../../identity/index.js";
+import type { SocialSnapshot } from "../../../social/core/contracts.js";
+import { UnixMillisSchema } from "../../../social/core/primitives.js";
+import { liveEdge } from "../../../social/friend/edge.js";
+import { evaluateProfileDisclosure } from "../../../social/profile/profile.js";
+import type { Stream } from "../../../transport/ports.js";
+import type { CoreContext } from "../context.js";
+import { dialDevice, targets } from "../devices/dial.js";
+import { isFriend } from "../devices/directory.js";
+import { scopeFor } from "../ids.js";
+import { decodeWire, encodeWire, hello } from "../relay/session.js";
+import type { AvatarExchange } from "./port.js";
+
+const reference = (value: unknown) => isAvatarHash(value) ? value.toLowerCase() : undefined;
+const friends = ({ edges }: SocialSnapshot) =>
+  edges.filter((edge) => edge.deleted_at == null && edge.peer_key !== null && isFriend(edge.status));
+
+export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): AvatarExchange {
+  const exchanges = new Set<PeerKey>();
+  const streams = new Set<Stream>();
+  const rejected = new Map<PeerKey, Set<string>>();
+  let closed = false;
+  let tail = Promise.resolve();
+
+  function serialize<T>(work: () => Promise<T>): Promise<T> {
+    const next = tail.then(work);
+    tail = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  const own = async () => reference((await ctx.syncStore.fieldRecord("own_profile"))?.record.avatar);
+  const enabled = () => !closed && ctx.reachability !== "nobody";
+
+  async function access(device: PeerKey) {
+    if (!enabled()) return;
+    const resolved = await ctx.devices?.resolve(device);
+    if (resolved?.kind === "removed" || resolved?.kind === "suspended") return;
+    if (ctx.devices && !(await ctx.devices.active(ctx.key)).includes(ctx.options.transport.self)) return;
+    const sibling = resolved?.kind === "own_sibling";
+    const peer = sibling ? ctx.key : resolved?.kind === "friend" ? resolved.identity : device;
+    const snapshot = await ctx.read([peer]);
+    const edge = liveEdge(snapshot, peer);
+    if (edge?.status === "blocked") return;
+    const friend = isFriend(edge?.status);
+    if (!sibling && !friend && ctx.reachability !== "open") return;
+    const disclosure = evaluateProfileDisclosure(snapshot.policy.profile,
+      { audiences: [friend || sibling ? "friend" : "stranger"], groups: [] },
+      snapshot.policy.appBounds.allowedProfileFields);
+    // a sibling is a friend for disclosure, but always has access to its own identity's picture.
+    return { peer, sibling, edge: friend ? edge : undefined,
+      allowed: sibling || (disclosure.ok && disclosure.value.fields.includes("avatar")) };
+  }
+
+  function invalid(device: PeerKey, hash?: string) {
+    if (hash !== undefined) {
+      const hashes = rejected.get(device) ?? new Set<string>();
+      hashes.add(hash);
+      rejected.set(device, hashes);
+    }
+    ctx.emergent("avatar_invalid", "an invalid avatar advertisement or reply was dropped", device);
+  }
+
+  async function sweep(snapshot: SocialSnapshot) {
+    const retained = new Set([await own(), ...friends(snapshot).map((edge) => reference(edge.card?.avatar))]);
+    for (const hash of await store.keys()) {
+      if (!retained.has(hash)) await store.delete(hash);
+    }
+  }
+
+  async function learn(device: PeerKey, message: AvatarHello) {
+    if (!agreesOnAvatar(message.capabilities.features)) return;
+    const hash = reference(message.avatarBlobId);
+    if (hash === undefined && message.avatarBlobId !== undefined) {
+      invalid(device);
+      return;
+    }
+    return serialize(async () => {
+      const sender = await access(device);
+      if (!sender || !enabled()) return;
+      // hello cannot change own_profile; device sync is the authority for that record.
+      if (sender.sibling) return hash === await own() ? hash : undefined;
+      if (!sender.edge || (hash ?? null) === (sender.edge.card?.avatar ?? null)) return sender.edge ? hash : undefined;
+      const saved = await ctx.friends.storeContactCard({
+        peer: sender.peer, authenticated: true, avatar: hash ?? null, name: sender.peer,
+      }, scopeFor(ctx.key, [sender.peer]), ctx.clock.now());
+      if (!saved.ok) {
+        ctx.emergent("profile_response_failed", ctx.describe(saved.error), sender.peer);
+        return;
+      }
+      await sweep(await ctx.read());
+      return hash;
+    });
+  }
+
+  const missing = async (device: PeerKey, hash: string | undefined): Promise<boolean> =>
+    hash !== undefined && !rejected.get(device)?.has(hash) && await store.get(hash) === undefined;
+
+  async function connect(device: PeerKey, mode: "arrival" | "learned" | "sync" | "announce", learned?: string) {
+    if (!enabled() || exchanges.has(device)) return;
+    exchanges.add(device);
+    try {
+      const sender = await access(device);
+      if (!sender || (!sender.sibling && !sender.edge) || !enabled()) return;
+      const wanted = sender.sibling ? await own() : reference(sender.edge?.card?.avatar);
+      if (mode === "learned" && (wanted !== learned || !await missing(device, learned))) return;
+      if (mode === "sync" && (!sender.sibling || !await missing(device, wanted))) return;
+      if (mode === "arrival" && !(sender.allowed && await own()) && !await missing(device, wanted)) return;
+      const stream = await dialDevice(ctx, sender.peer, device);
+      if (!stream) return;
+      streams.add(stream);
+      const cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + 10_000), () => stream.close());
+      try {
+        const frames = stream.frames()[Symbol.asyncIterator]();
+        const greeting = await hello(ctx, "hello", device);
+        if (!enabled()) return;
+        await stream.send(encodeWire(greeting));
+        const answer = await frames.next();
+        if (answer.done || !enabled() || !ctx.inboundBudget.allow(device)) return;
+        const message = decodeWire(answer.value);
+        if (message?.type !== "hello-ok" || !agreesOnAvatar(message.capabilities.features)) return;
+        const hash = await learn(device, message) ?? (mode === "sync" && wanted === learned ? wanted : undefined);
+        if (hash === undefined || !await missing(device, hash) || !enabled()) return;
+        await stream.send(encodeWire({ type: "haruspex:avatar-request", v: 1, hash }));
+        const reply = await frames.next();
+        if (reply.done || !enabled() || !ctx.inboundBudget.allow(device)) return;
+        let received;
+        try { received = decodeWire(reply.value); }
+        catch { invalid(device, hash); return; }
+        if (received?.type !== "haruspex:avatar" || reference(received.hash) !== hash ||
+            (received.data !== null && !validAvatarData(hash, received.data))) {
+          invalid(device, hash);
+          return;
+        }
+        if (received.data === null) return;
+        const data = received.data;
+        await serialize(async () => {
+          const current = await access(device);
+          if (!enabled() || !current ||
+              (current.sibling ? await own() : reference(current.edge?.card?.avatar)) !== hash) return;
+          await store.put(hash, data);
+          ctx.options.onChange?.();
+        });
+      } finally {
+        cancel();
+        stream.close();
+        streams.delete(stream);
+      }
+    } finally {
+      exchanges.delete(device);
+    }
+  }
+
+  return {
+    async advertisement(device) {
+      const hash = await own();
+      if (hash === undefined) return;
+      const recipient = await access(device);
+      if (recipient?.allowed && (recipient.sibling || recipient.edge) && await store.get(hash) !== undefined &&
+          enabled() && hash === await own()) return { avatarBlobId: hash };
+    },
+    async observe(device, message) {
+      const hash = await learn(device, message);
+      if (hash !== undefined) await connect(device, "learned", hash);
+    },
+    async reply(device, { hash }) {
+      const ref = hash.toLowerCase();
+      const data = ref === await own() && (await access(device))?.allowed ? await store.get(ref) : undefined;
+      const allowed = data !== undefined && (await access(device))?.allowed && enabled() && ref === await own();
+      return { type: "haruspex:avatar", v: 1, hash, data: allowed ? data : null };
+    },
+    arrived: (device) => connect(device, "arrival"),
+    synced: (device, receivedHash) => connect(device, "sync", reference(receivedHash)),
+    cleanup: () => serialize(async () => sweep(await ctx.read())),
+    async read(snapshot) {
+      const refs = new Map(friends(snapshot).map((edge) => [edge.peer_key!, reference(edge.card?.avatar)]));
+      refs.set(ctx.key, await own());
+      return new Map(await Promise.all([...refs].flatMap(([peer, hash]) => hash === undefined ? [] : [
+        store.get(hash).then((avatar) => [peer, avatar === undefined ? { avatarPending: true as const } : { avatar }] as const),
+      ])));
+    },
+    /** validate and store picture bytes before publishing the hash; cleanup sweeps a failed write's orphan. */
+    async writeOwn(data) {
+      if (!isAvatarData(data)) throw new Error("invalid avatar data");
+      const hash = avatarHash(data);
+      await serialize(async () => {
+        await store.put(hash, data);
+        await ctx.writeSyncFields("own_profile", { avatar: hash });
+        const snapshot = await ctx.read();
+        await sweep(snapshot);
+        for (const edge of friends(snapshot)) {
+          for (const device of await targets(ctx, edge.peer_key!)) ctx.track(connect(device, "announce"));
+        }
+      });
+    },
+    undo: (id) => serialize(() => ctx.syncStore.undo(id, async (hash) =>
+      hash === null || (isAvatarHash(hash) && await store.get(hash) !== undefined))),
+    close() {
+      closed = true;
+      for (const stream of streams) stream.close();
+    },
+  };
+}

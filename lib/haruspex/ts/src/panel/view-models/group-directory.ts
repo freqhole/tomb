@@ -1,8 +1,8 @@
-import type { PersonView } from "./add-friend.js";
+import type { PersonView, PresentationCard } from "./add-friend.js";
 import type { VersionNoticeViewModel } from "./version-notice.js";
 
 export interface GroupDirectoryView {
-  group: string; // needs: peer.groupDirectory
+  group: PresentationCard; // needs: peer.groupDirectory
   visibility: "members" | "friends" | "listed"; // needs: peer.groupDirectory
   membership: boolean; // needs: peer.groupDirectory
   entries?: { // needs: peer.groupDirectory

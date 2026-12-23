@@ -1,3 +1,4 @@
+import { isAvatarKind } from "../../../avatar/messages.js";
 import type { MessageClass } from "../../../social/profile/reachability.js";
 
 const decoder = new TextDecoder();
@@ -12,6 +13,7 @@ function readString(token: string): string | undefined {
 }
 
 export function messageClass(type: unknown): MessageClass {
+  if (isAvatarKind(type)) return "profile";
   switch (type) {
     case "hello":
     case "hello-ok": return "hello";

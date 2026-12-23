@@ -16,5 +16,6 @@ export function createMemoryAvatarStore(): AvatarStore {
       if (!isAvatarHash(hash)) throw new Error("invalid avatar hash");
       avatars.delete(hash.toLowerCase());
     },
+    async keys() { return [...avatars.keys()]; },
   };
 }

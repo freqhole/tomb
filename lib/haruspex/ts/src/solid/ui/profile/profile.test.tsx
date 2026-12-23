@@ -92,15 +92,13 @@ describe("ProfileView", () => {
   it("shows independently supplied fields and removes details when withheld by the host", () => {
     const host = document.createElement("div");
     const [profile, setProfile] = createSignal<ProfileViewDetails | undefined>({ bio: "a disclosed bio" });
-    const [showAvatar, setShowAvatar] = createSignal(false);
-    const dispose = render(() => (
-      <ProfileView profile={profile()} avatar={showAvatar() ? <span>avatar preview</span> : undefined} />
-    ), host);
+    const dispose = render(() => <ProfileView profile={profile()} />, host);
     expect(host.textContent).toBe("profilea disclosed bio");
     setProfile(undefined);
     expect(host.textContent).toBe("profileno profile details to show");
-    setShowAvatar(true);
-    expect(host.textContent).toBe("profileavatar preview");
+    const picture = "data:image/png;base64,AAAA";
+    setProfile({ picture });
+    expect(host.querySelector("img")?.getAttribute("src")).toBe(picture);
     expect(host.querySelector("form, button, input")).toBeNull();
     dispose();
   });

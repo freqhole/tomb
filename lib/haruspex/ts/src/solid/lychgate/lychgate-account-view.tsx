@@ -8,6 +8,7 @@ import { createReauthFlow } from "../auth/reauth-flow.js";
 import { GroupPanel } from "../admin/group-panel.jsx";
 import type { GroupPanelProps } from "../admin/group-panel.jsx";
 import { useT } from "../ui/i18n/context.jsx";
+import { HxPresentationCard } from "../ui/presentation/index.js";
 
 export interface LychgateAccountPanelProps {
   client: LychgateClient;
@@ -72,7 +73,7 @@ export function LychgateAccountPanel(props: LychgateAccountPanelProps) {
       >
         {(account) => (
           <>
-            <h2>{account().username}</h2>
+            <HxPresentationCard card={{ name: account().username }} heading />
             <p>
               {t("account-id")}: <code>{account().userId}</code>
             </p>

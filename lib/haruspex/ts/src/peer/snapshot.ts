@@ -3,7 +3,6 @@ import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-fr
 import type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 import type { FriendView } from "../panel/view-models/friend-list.js";
 import type { IncomingFriendRequestView, OutgoingFriendRequestView } from "../panel/view-models/friend-requests.js";
-import type { FriendEdgeRecord } from "../record/friend-edge.js";
 import { outboundIntroduction } from "../social/request/wire.js";
 import { retainNotices } from "../sync/notices.js";
 import type { PeerSnapshot } from "./api.js";
@@ -83,7 +82,7 @@ function projectDevices({ currentKey, history, now, activity }: CoreSnapshot["de
 }
 
 export function projectSnapshot(
-  { snapshot, identity, online, audience, reachability, findings, devices }: CoreSnapshot,
+  { snapshot, avatars, identity, online, audience, reachability, findings, devices }: CoreSnapshot,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -96,11 +95,6 @@ export function projectSnapshot(
   }
   cards.set(identity.key, identity.card.displayName);
   const person = (key: PeerKey) => personView(key, directory?.nameOf(key)?.trim() || cards.get(key));
-  // a friend's own stored card is the best source for who they are; the alias is shown by the ui.
-  const friendPerson = (edge: FriendEdgeRecord & { peer_key: PeerKey }) => edge.card === null
-    ? person(edge.peer_key)
-    : personView(edge.peer_key, edge.card.name, edge.card.bio ?? "");
-
   const friends: FriendView[] = [];
   const blocked: { person: PersonView; at: number }[] = [];
   for (const edge of snapshot.edges) {
@@ -110,7 +104,7 @@ export function projectSnapshot(
       blocked.push({ person: person(key), at: edge.updated_at });
     } else if (edge.status === "accepted" || edge.status === "allowed") {
       friends.push({
-        person: friendPerson({ ...edge, peer_key: key }),
+        person: { ...(edge.card ? personView(key, edge.card.name, edge.card.bio ?? "") : person(key)), ...avatars.get(key) },
         presence: friendPresence(online.has(key), edge.last_seen_at),
         ...(edge.last_seen_at === null ? {} : { lastSeenAt: edge.last_seen_at }),
         alias: edge.alias ?? undefined,
@@ -169,7 +163,7 @@ export function projectSnapshot(
   }
 
   return {
-    self: person(identity.key),
+    self: { ...person(identity.key), ...avatars.get(identity.key) },
     // sectioning by a chosen tag is a view choice; the peer hands over one list.
     friends: { groups: [{
       id: "ungrouped",

@@ -1,12 +1,20 @@
+import type { ContactProfile } from "../../social/profile/contact-profile.js";
+
 export type AddFriendTab = "link" | "nearby" | "id";
 export type AddFriendState = "composing" | "sending" | "pending" | "accepted" | "declined" | "expired" | "queued offline";
 
-export interface PersonView {
+export interface PresentationCard extends Pick<ContactProfile, "name">, Partial<Pick<ContactProfile, "bio">> {
+  picture?: ContactProfile["avatar"];
+  accent?: ContactProfile["accent"] | string;
+}
+
+export interface PersonView extends PresentationCard {
   id: string;
-  name: string;
   initials: string;
   tone: "pink" | "violet" | "blue" | "green" | "orange" | "yellow" | "teal" | "rose";
   description: string; // needs: peer.profileDisclosure
+  avatar?: string;
+  avatarPending?: boolean;
 }
 
 export interface AddFriendViewModel {

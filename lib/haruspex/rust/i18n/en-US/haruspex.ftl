@@ -224,6 +224,9 @@ friends-detail-remove-confirm-detail = they will no longer see your presence or 
 friends-detail-remove-confirm = yes, remove
 friends-detail-removing = removing
 people-shared-with-you = shared with you
+presentation-card-person = person
+presentation-card-lychgate = lychgate
+presentation-card-group = group
 people-presence-online = online
 people-presence-offline = offline
 people-presence-nearby = nearby
@@ -562,6 +565,7 @@ groups-credential-revoked = revoked; this credential no longer grants access.
 groups-renew = request renewal
 
 directory-title = { $group } directory
+directory-group-label = group directory
 directory-visibility-members = visibility: members only
 directory-visibility-friends = visibility: members and friends
 directory-visibility-listed = visibility: listed

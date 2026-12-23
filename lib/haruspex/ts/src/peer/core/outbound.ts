@@ -173,7 +173,7 @@ export async function runCommand(
       const change = command.kind === "setPresenceAudience"
         ? { audience: parsePresenceAudience(command.audience) }
         : { reachability: parseReachability(command.reachability) };
-      if (ctx.syncStore) await ctx.writeSyncFields("peer_settings", change);
+      if (ctx.sync) await ctx.writeSyncFields("peer_settings", change);
       else await saveSettings(ctx, change);
       Object.assign(ctx, change);
       if (command.kind === "setReachability") await ctx.timers.reconcile();

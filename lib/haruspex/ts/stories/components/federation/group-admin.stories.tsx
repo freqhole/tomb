@@ -1,8 +1,9 @@
 import { AccessApproval, CreateGroup, GroupDetail, GroupList, type AccessApprovalView, type GroupDetailView } from "@freqhole/haruspex/solid/ui";
 import { createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { fn } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { people } from "../../_data/cast";
+import { storyTranslator } from "../../_support/pseudo";
 import { club } from "./fixtures";
 
 const meta = {
@@ -22,7 +23,8 @@ const meta = {
           <Show when={!group()}>
             <CreateGroup status={args.screen === "failed" ? "failed" : undefined} onCreate={draft => {
               args.onCreate(draft);
-              setGroup({ ...draft, id: "new-group", role: "admin", members: [{ person: people.rollo, role: "admin", lifetime: { kind: "never" } }] });
+              const { description: bio, ...card } = draft;
+              setGroup({ ...card, bio, id: "new-group", role: "admin", members: [{ person: people.rollo, role: "admin", lifetime: { kind: "never" } }] });
             }} />
           </Show>
           <GroupList groups={group() ? [group()!] : []} onOpen={id => { args.onOpen(id); setOpen(true); }} />
@@ -66,6 +68,20 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const ManageMembersAndJoinRequests: Story = {};
-export const CreateAndOpen: Story = { args: { screen: "create" } };
+export const CreateAndOpen: Story = {
+  args: { screen: "create" },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const name = "session archives";
+    const bio = "trade recordings from late-night radio.";
+    await userEvent.type(canvas.getByRole("textbox", { name: t("groups-name") }), name);
+    await userEvent.type(canvas.getByRole("textbox", { name: t("groups-description") }), bio);
+    await userEvent.click(canvas.getByRole("button", { name: t("groups-create") }));
+    await userEvent.click(canvas.getByRole("button", { name: t("groups-open-group", { name }) }));
+    await expect(canvas.getByRole("heading", { name })).toBeVisible();
+    await expect(canvas.getByText(bio)).toBeVisible();
+  },
+};
 export const CreateFailed: Story = { args: { screen: "failed" } };
 export const ExpiredJoinRequest: Story = { args: { screen: "expired" } };

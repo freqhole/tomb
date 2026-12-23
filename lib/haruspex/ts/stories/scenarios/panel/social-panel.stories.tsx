@@ -100,7 +100,6 @@ const meta = {
           <Panel args={args} name="fritzi" requestCount={0} tab="profile">
             <ProfileView
               profile={{ name: people.fritzi.name, bio: "keeps the neighborhood tape library.", accent: people.fritzi.tone }}
-              avatar={<span class={`hx-avatar hx-avatar--${people.fritzi.tone}`} role="img" aria-label="fritzi's avatar">{people.fritzi.initials}</span>}
             />
             <AccentSwatchRow options={swatchOptions} selected={people.fritzi.tone} onSelect={args["fritzi.onAccentSelect"]} />
           </Panel>

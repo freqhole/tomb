@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { action } from "storybook/actions";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
+import { avatarImageUrl } from "../profile/fixtures";
 
 type LychgateSelection = HxLychgateSelectorProps["selection"];
 type LychgateTarget = ReturnType<LychgateSelection["targets"]>[number];
@@ -32,6 +33,9 @@ const meta = {
   parameters: { haruspex: { flow: "F12", needs: [] } },
   args: {
     selection: lychgateSelection([homeLychgate, localLychgate, peerLychgate], homeLychgate, false, null),
+    presentation: target => target === homeLychgate
+      ? { name: "community radio lychgate", bio: "accounts for the listening room.", picture: avatarImageUrl, accent: "violet" }
+      : undefined,
   },
   render: args => {
     const [, updateArgs] = useArgs();

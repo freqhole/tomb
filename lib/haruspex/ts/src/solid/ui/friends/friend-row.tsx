@@ -1,8 +1,9 @@
-import { Show } from "solid-js";
+import { Show, splitProps } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendPresence, FriendView } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
+import { HxPresentationCard } from "../presentation/index.js";
 
 export interface FriendRowClasses {
   root?: string;
@@ -38,22 +39,18 @@ export function FriendRow(props: FriendRowProps) {
       aria-current={props.selected ? "true" : undefined}
       onClick={() => props.onSelect(props.person.id)}
     >
-      <span class="hx-friend-row__avatar-wrap" aria-hidden="true">
-        <span class={joinClasses("hx-avatar", `hx-avatar--${props.person.tone}`, "hx-friend-row__avatar", props.classes?.avatar)}>{props.person.initials}</span>
-        <span class={joinClasses("hx-friend-row__presence", props.classes?.presence)} data-presence={props.presence} />
-      </span>
-      <span class={joinClasses("hx-friend-row__copy", props.classes?.copy)}>
-        <span class="hx-friend-row__title">
-          <strong class={joinClasses("hx-friend-row__name", props.classes?.name)}>{props.person.name}</strong>
+      <HxPresentationCard card={props.person} class="hx-friend-row__card"
+        classes={splitProps(props.classes ?? {}, ["root"])[1]}
+        avatarBadge={<span class={joinClasses("hx-friend-row__presence", props.classes?.presence)} data-presence={props.presence} />}
+        nameSuffix={
           <Show when={props.alias}>
             <em class={joinClasses("hx-friend-row__alias", props.classes?.alias)}>({props.alias})</em>
           </Show>
-        </span>
-        <span class={joinClasses("hx-friend-row__description", props.classes?.description)}>{props.person.description}</span>
+        }>
         <Show when={deviceStatus()}>{status => (
           <span class={joinClasses("hx-friend-row__description", props.classes?.description)}>{status()}</span>
         )}</Show>
-      </span>
+      </HxPresentationCard>
       <Show when={props.marker}>
         {marker => <span class={joinClasses("hx-friend-row__marker", props.classes?.marker)} data-marker={marker()}>{t(`friends-row-${marker()}`)}</span>}
       </Show>

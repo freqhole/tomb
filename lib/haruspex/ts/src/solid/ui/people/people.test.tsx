@@ -39,7 +39,7 @@ describe("people ui classes", () => {
     expect(host.querySelector(".hx-avatar")?.classList.contains("person-avatar")).toBe(true);
     expect(host.querySelector(".hx-person__copy")?.classList.contains("person-copy")).toBe(true);
     expect(host.querySelector(".hx-person__copy strong")?.classList.contains("person-name")).toBe(true);
-    expect(host.querySelector(".hx-person__copy span")?.classList.contains("person-description")).toBe(true);
+    expect(host.querySelector(".hx-person__bio")?.classList.contains("person-description")).toBe(true);
 
     const profile = host.querySelector(".hx-profile");
     expect(profile?.classList.contains("legacy-profile")).toBe(true);

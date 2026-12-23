@@ -41,6 +41,8 @@ pub mod inbox;
 pub mod invite;
 pub mod knock;
 pub mod lychgate_admin;
+#[cfg(feature = "webauthn")]
+pub mod lychgate_host;
 pub mod peer;
 pub mod pending_remote;
 pub mod profile;

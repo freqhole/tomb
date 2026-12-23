@@ -42,5 +42,3 @@
 .hx-profile-editor [role="alert"] { color: var(--hx-danger); }
 .hx-profile-editor [role="status"] { color: var(--hx-text-muted); }
 .hx-profile-editor [role="status"]:empty { position: absolute; }
-.hx-profile-view__name { font-weight: 700; }
-.hx-profile-view__bio { white-space: pre-wrap; }

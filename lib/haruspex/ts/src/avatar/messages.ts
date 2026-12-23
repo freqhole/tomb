@@ -1,10 +1,14 @@
 import { z } from "zod";
-import type { KindEntry } from "../protocol/messages.js";
+import { negotiate, type FeatureMap } from "../protocol/features.js";
+import type { CoreMessage, KindEntry } from "../protocol/messages.js";
 import { reserveHaruspexKinds } from "../protocol/registry.js";
 import { isAvatarHash } from "./value.js";
 
-export const PROFILE_AVATAR_FEATURE = "profile-avatar";
-export const PROFILE_AVATAR_VERSION = 1;
+const PROFILE_AVATAR_FEATURE = "profile-avatar";
+export const AVATAR_FEATURES = { [PROFILE_AVATAR_FEATURE]: 1 };
+export const agreesOnAvatar = (remote: FeatureMap | undefined) =>
+  negotiate(AVATAR_FEATURES, remote).supports(PROFILE_AVATAR_FEATURE) !== undefined;
+export type AvatarHello = Extract<CoreMessage, { type: "hello" | "hello-ok" }>;
 
 const hash = z.string().refine(isAvatarHash);
 const request = z.strictObject({
@@ -25,3 +29,6 @@ export const AVATAR_MESSAGE_KINDS: readonly KindEntry<AvatarMessage>[] = reserve
     decode: (value) => response.parse(value), encode: (value) => response.parse(value),
   },
 ]);
+
+export const isAvatarKind = (type: unknown): type is AvatarMessage["type"] =>
+  AVATAR_MESSAGE_KINDS.some(({ ty }) => type === ty);

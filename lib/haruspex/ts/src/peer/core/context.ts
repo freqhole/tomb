@@ -2,6 +2,7 @@
 // background-work tracker. the other files in this directory are functions over this context.
 
 import type { LinkWire } from "../../devices/link/wire.js";
+import type { AvatarStore } from "../../avatar/ports.js";
 import type { DeviceOptions } from "../../devices/ops.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { memoizeVerify } from "../../identity/memoize-verify.js";
@@ -43,6 +44,7 @@ import { createSyncStore } from "../../sync/store.js";
 import { profileFields, settingsFields } from "../../sync/records.js";
 import type { SyncRecord } from "../../sync/merge.js";
 import { agentToWire, parseAgent } from "../../version/agent.js";
+import type { AvatarExchange } from "./avatar/port.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
@@ -70,6 +72,8 @@ export interface CoreContextOptions {
   readonly inboundBudget?: InboundBudgetOptions;
   readonly devices?: DeviceOptions;
   readonly sync?: DeviceSyncOptions;
+  /** picture storage for this peer instance; defaults to memory. */
+  readonly avatarStore?: AvatarStore;
   /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
    * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).
@@ -153,8 +157,9 @@ export class CoreContext {
   readonly friends: FriendEdgeService;
   readonly intro: Introduction;
   readonly profile: SenderProfile;
-  readonly syncStore?: ReturnType<typeof createSyncStore>;
+  readonly syncStore: ReturnType<typeof createSyncStore>;
   readonly sync?: ReturnType<typeof createSyncHandler>;
+  avatars!: AvatarExchange;
   readonly devices?: ReturnType<typeof createDeviceDirectory>;
   readonly deviceExchange?: ReturnType<typeof createDeviceExchange>;
   send!: (to: PeerKey, body: WireBody, explicit?: boolean) => Promise<Delivery>;
@@ -186,7 +191,7 @@ export class CoreContext {
     this.audience = options.presence?.audience ?? DEFAULT_PRESENCE_AUDIENCE;
     this.relayPolicy = options.relay?.policy ?? DEFAULT_RELAY_POLICY;
     this.store = serializeStore(options.store, options.onChange, sync ? () => {
-      const { scope, prepare } = this.syncStore!;
+      const { scope, prepare } = this.syncStore;
       return { scope, prepare, pushed: (records) => { this.track(this.sync!.push(records)); } };
     } : undefined);
     const { displayName, bio } = options.identity.card;
@@ -194,8 +199,8 @@ export class CoreContext {
     this.intro = {
       name: displayName, bio, avatar: null, accent: null, message: null, via: null, vouchedBy: null,
     };
+    this.syncStore = createSyncStore(this.store, clock, this.key, transport.self);
     if (sync && devices) {
-      this.syncStore = createSyncStore(this.store, clock, this.key, transport.self);
       this.sync = createSyncHandler(devices, sync, transport, clock, this.syncStore, {
         finding: (sync) => {
           const detail = sync.code === "sync_clock_skew"
@@ -208,7 +213,13 @@ export class CoreContext {
         ignored: (peer, count) => this.emergent("sync_records_ignored", `${count} sync records were ignored`, peer),
         rejected: (peer, count) => this.emergent("device_ops_rejected", `${count} device operations were rejected`, peer),
         overQuota: (peer, count) => this.emergent("device_ops_over_quota", `${count} device operations were over quota`, peer),
-        applied: (records) => this.applySyncView(records),
+        applied: async (records) => {
+          await this.applySyncView(records);
+          if (records.some(({ kind }) => kind === "own_profile" || kind === "friend_edge")) {
+            this.track(this.avatars.cleanup());
+          }
+        },
+        connected: (peer, avatar) => { this.track(this.avatars.synced(peer, avatar)); },
       }, async () => (await this.devices!.active(this.key)).filter((key) => key !== transport.self));
     }
     this.service = this.createService();
@@ -258,7 +269,11 @@ export class CoreContext {
   get ids(): IdSource { return this.options.ids; }
 
   async loadSyncView(): Promise<void> {
-    if (!this.syncStore) return;
+    if (!this.sync) {
+      const record = await this.syncStore.fieldRecord("own_profile");
+      if (record) await this.applySyncView([record]);
+      return;
+    }
     const { records } = await this.syncStore.initialize({
       own_profile: { ...this.profile, avatar: this.profile.avatar ?? null, accent: this.profile.accent ?? null },
       peer_settings: { audience: this.audience, reachability: this.reachability, relay_policy: this.relayPolicy },
@@ -298,16 +313,15 @@ export class CoreContext {
   }
 
   async writeSyncFields(kind: "own_profile" | "peer_settings", change: Record<string, unknown>): Promise<void> {
-    if (!this.syncStore || !this.sync) throw new Error("device sync is not configured");
     const next = await this.syncStore.writeFields(kind, change);
     if (!next) return;
     await this.applySyncView([next]);
-    this.track(this.sync.push([next]));
+    if (this.sync) this.track(this.sync.push([next]));
   }
 
   /** records that this device is in use now, and tells the siblings it has synced with. */
   async writeActivity(): Promise<void> {
-    if (!this.syncStore || !this.sync) return;
+    if (!this.sync) return;
     const { agent, platform = "other" } = this.options.sync ?? {};
     // a malformed agent is absent, as it is in a hello.
     const app = parseAgent(agent);

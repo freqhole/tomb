@@ -46,6 +46,9 @@ webauthn-rs = { version = "0.6", features = [
     "danger-allow-state-serialisation",
     "conditional-ui",
 ], optional = true }
+axum = { workspace = true, optional = true }
+tower-http = { workspace = true, optional = true }
+tower-sessions = { workspace = true, optional = true }
 openssl = { workspace = true, optional = true }
 # the iroh feature's `FriendzProtocolHandler` (see `protocol::iroh_transport`)
 # - the ONLY place iroh types appear in this crate's protocol-agnostic
@@ -60,11 +63,8 @@ iroh = { workspace = true, optional = true }
 syn = { version = "2", features = ["full", "visit"] }
 tokio = { workspace = true, features = ["test-util"] }
 anyhow = { workspace = true }
-axum = { workspace = true }
 clap = { workspace = true }
 tower = { workspace = true, features = ["util"] }
-tower-http = { workspace = true }
-tower-sessions = { workspace = true }
 tower-sessions-sqlx-store = { workspace = true, features = ["sqlite"] }
 url = { workspace = true }
 data-encoding = "2"
@@ -120,10 +120,10 @@ data-encoding = { version = "2", optional = true }
 
 [features]
 default = []
-# the webauthn ceremony handlers (register/login start+finish).
+# the webauthn ceremonies and their axum lychgate host.
 # wraps webauthn-rs; off by default since not every consumer needs passkeys
 # (e.g. a pure p2p node with no browser-facing rp).
-webauthn = ["dep:webauthn-rs"]
+webauthn = ["dep:webauthn-rs", "dep:axum", "dep:tower-http", "dep:tower-sessions"]
 vendored-openssl = ["dep:openssl"]
 # the iroh ProtocolHandler shell for the friendz protocol
 # (`protocol::iroh_transport`). off by default: the message types, codec,

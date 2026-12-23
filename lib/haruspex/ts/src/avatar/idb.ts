@@ -51,5 +51,8 @@ export function createIndexedDbAvatarStore(databaseName: string): AvatarStore {
       if (!isAvatarHash(hash)) throw new Error("invalid avatar hash");
       await transaction("readwrite", (store) => store.delete(hash.toLowerCase()));
     },
+    async keys() {
+      return (await transaction("readonly", (store) => store.getAllKeys())).filter(isAvatarHash);
+    },
   };
 }

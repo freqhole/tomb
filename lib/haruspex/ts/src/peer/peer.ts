@@ -11,6 +11,9 @@ export type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.
 export type { DevicePlatform } from "../sync/records.js";
 export type { LinkOfferOptions } from "./core/devices/link.js";
 export type { PeerOptions };
+export type { AvatarStore } from "../avatar/ports.js";
+export { createIndexedDbAvatarStore } from "../avatar/idb.js";
+export { createMemoryAvatarStore } from "../avatar/memory.js";
 export { IMPLEMENTED_CAPABILITIES };
 export { randomIds, systemClock } from "./clock.js";
 export { createLinkHost, LinkHostError } from "./link-host.js";
