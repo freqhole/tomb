@@ -1,4 +1,7 @@
-use crate::protocol::{CodecError, FriendzMessage};
+use crate::protocol::{
+    decode_with_registry, encode_with_registry, kinds::avatar, CodecError, CoreMessage,
+    RegisteredKind, RegisteredMessage, RelayMessage, RELAY_ITEM_KINDS,
+};
 use serde::Serialize;
 
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -9,9 +12,51 @@ pub(super) fn encode(message: &impl Serialize) -> Result<Vec<u8>, CodecError> {
     Ok(frame)
 }
 
-pub(super) fn decode(frame: &[u8]) -> Result<FriendzMessage, CodecError> {
+pub(super) enum WireMessage {
+    Core(Box<CoreMessage>),
+    Relay(RelayMessage),
+    Avatar(avatar::AvatarMessage),
+    Other,
+}
+
+impl WireMessage {
+    pub(super) fn kind(&self) -> Option<&str> {
+        match self {
+            Self::Core(message) => Some(message.message_type()),
+            Self::Relay(message) => Some(message.message_type()),
+            Self::Avatar(message) => Some(message.message_type()),
+            Self::Other => None,
+        }
+    }
+}
+
+pub(super) fn decode_wire(frame: &[u8]) -> Result<WireMessage, CodecError> {
     check_size(frame)?;
-    Ok(serde_json::from_slice(frame)?)
+    let mut value: serde_json::Value = serde_json::from_slice(frame)?;
+    if matches!(value["type"].as_str(), Some("hello" | "hello-ok"))
+        && value.get("avatarBlobId").is_some_and(|id| !id.is_string())
+    {
+        // an invalid advertisement must not block the handshake or clear the last known hash.
+        value["avatarBlobId"] = serde_json::Value::String(String::new());
+    }
+    if avatar::KINDS.iter().any(|entry| value["type"] == entry.ty) {
+        return Ok(match decode_with_registry(value, avatar::KINDS)? {
+            RegisteredMessage::Registered(message) => WireMessage::Avatar(message),
+            _ => WireMessage::Other,
+        });
+    }
+    Ok(match decode_with_registry(value, RELAY_ITEM_KINDS)? {
+        RegisteredMessage::Core(message) => WireMessage::Core(Box::new(message)),
+        RegisteredMessage::Registered(message) => WireMessage::Relay(message),
+        _ => WireMessage::Other,
+    })
+}
+
+pub(super) fn encode_avatar(message: avatar::AvatarMessage) -> Result<Vec<u8>, CodecError> {
+    encode(&encode_with_registry(
+        &RegisteredMessage::Registered(message),
+        avatar::KINDS,
+    )?)
 }
 
 fn check_size(frame: &[u8]) -> Result<(), CodecError> {

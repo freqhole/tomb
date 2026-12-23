@@ -56,6 +56,31 @@
     "reply": { "ok": false, "error": { "code": "bad_request", "message": "unknown variant `sometimes`, expected one of `open`, `friends`, `nobody`" } }
   },
   {
+    "request": { "method": "profileUpdate", "params": { "patch": {
+      "bio": "draws comics",
+      "avatar": "data:image/png;base64,AA==",
+      "accent": 42,
+      "ext": { "game": { "v": 2, "level": 4 } }
+    } } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "profileUpdate", "params": { "patch": { "bio": null, "accent": 0.5 } } },
+    "reply": { "ok": false, "error": {
+      "code": "invalid_profile", "message": "profile not changed: accent_invalid", "profileError": "accent_invalid"
+    } }
+  },
+  {
+    "request": { "method": "profileGet", "params": {} },
+    "reply": { "ok": true, "value": {
+      "name": "nancy",
+      "bio": "draws comics",
+      "avatar": "blake3:2f60342901e9ca56597620ced103778fef4d04679987e3076512ed5c5f6afe67",
+      "accent": 42,
+      "ext": { "game": { "v": 2, "level": 4 } }
+    } }
+  },
+  {
     "request": { "method": "wave", "params": {} },
     "reply": { "ok": false, "error": { "code": "unknown_method", "message": "unknown method wave" } }
   }

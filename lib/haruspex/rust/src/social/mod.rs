@@ -60,6 +60,7 @@ pub use policy::{
 };
 pub use profile::contact::Contact;
 pub use profile::contact_profile::ContactProfile;
+pub(crate) use profile::fields::is_avatar_reference;
 pub use profile::fields::{
     default_profile_policy, evaluate_profile_disclosure, validate_avatar, validate_bio,
     validate_display_name, validate_handle, ProfileAudience, ProfileAudienceFacts,

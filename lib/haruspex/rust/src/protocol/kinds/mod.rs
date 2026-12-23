@@ -1,4 +1,5 @@
 pub(crate) mod acl;
+pub(crate) mod avatar;
 pub(crate) mod blob;
 pub(crate) mod core;
 pub(crate) mod friend;

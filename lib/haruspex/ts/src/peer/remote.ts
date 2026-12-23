@@ -3,12 +3,16 @@
 // the bridge answers raw records and this side projects them, so the view-models are built once.
 
 import { z } from "zod";
+import { isAvatarData, isAvatarHash } from "../avatar/value.js";
 import { parsePeerKey, type PeerKey } from "../identity/index.js";
+import { ProfileExtSchema } from "../protocol/shared.js";
 import { friendEdgeSchema } from "../record/friend-edge.js";
 import { outboundRequestFromWire, pendingRequestFromWire } from "../social/core/model/codec.js";
+import { ContactProfileSchema } from "../social/profile/contact-profile.js";
 import { parsePresenceAudience } from "../social/profile/presence.js";
 import { parseReachability } from "../social/profile/reachability.js";
-import type { Peer, PeerCapability, PeerResult } from "./api.js";
+import { parseSemver } from "../version/semver.js";
+import type { Peer, PeerCapability, PeerResult, ProfileUpdateError } from "./api.js";
 import type { Cancel } from "./ports.js";
 import { projectSnapshot } from "./snapshot.js";
 
@@ -19,7 +23,12 @@ export interface BridgeRequest {
 
 export type BridgeReply =
   | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly error: { readonly code: string; readonly message: string; readonly capability?: string } };
+  | { readonly ok: false; readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly capability?: string;
+    readonly profileError?: string;
+  } };
 
 export interface BridgeEvent {
   readonly type: string;
@@ -33,9 +42,33 @@ export interface Channel {
 
 export type RemotePeer = Pick<Peer,
   "snapshot" | "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
-  "setReachability" | "setPresenceAudience">;
+  "setReachability" | "setPresenceAudience" | "profile" | "capabilities">;
 
-const wireSnapshot = z.object({
+const version = z.number().int().positive();
+const wireProfile = ContactProfileSchema.extend({
+  avatar: z.string().refine(isAvatarHash).nullable(),
+  ext: ProfileExtSchema.pipe(z.record(z.string(), z.object({ v: version }).catchall(z.json()))),
+});
+const profileError = z.enum({
+  display_name_too_long: "display_name_too_long",
+  display_name_forbidden_character: "display_name_forbidden_character",
+  bio_too_long: "bio_too_long",
+  bio_too_many_lines: "bio_too_many_lines",
+  bio_forbidden_character: "bio_forbidden_character",
+  avatar_too_large: "avatar_too_large",
+  avatar_invalid: "avatar_invalid",
+  handle_invalid: "handle_invalid",
+  accent_invalid: "accent_invalid",
+  ext_invalid: "ext_invalid",
+  ext_too_large: "ext_too_large",
+} satisfies { [Code in ProfileUpdateError]: Code });
+
+const wireAvatar = z.union([
+  z.object({ avatar: z.string().refine(isAvatarData) }),
+  z.object({ avatarPending: z.literal(true) }),
+]);
+
+const baseSnapshot = z.object({
   key: z.string(),
   name: z.string(),
   edges: z.array(z.unknown()),
@@ -46,6 +79,23 @@ const wireSnapshot = z.object({
   reachability: z.unknown(),
   findings: z.array(z.object({ code: z.string(), detail: z.string() })),
 });
+const wireSnapshot = z.union([
+  baseSnapshot.extend({
+    profile: wireProfile,
+    avatars: z.record(z.string(), wireAvatar),
+    friendProfileExt: z.record(z.string(), z.record(z.string(), version)),
+    versionNotices: z.record(z.string(), z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("deprecated") }),
+      z.object({ kind: z.literal("update-required"), min: z.string().refine((value) => parseSemver(value).ok) }),
+    ])),
+  }),
+  baseSnapshot.extend({
+    profile: z.never().optional(),
+    avatars: z.never().optional(),
+    friendProfileExt: z.never().optional(),
+    versionNotices: z.never().optional(),
+  }),
+]);
 
 function peerKey(text: string): PeerKey {
   const parsed = parsePeerKey(text);
@@ -59,10 +109,24 @@ function result(reply: BridgeReply): PeerResult {
   if (code === "not_implemented" && capability !== undefined) {
     return { ok: false, reason: "not_implemented", capability: capability as PeerCapability };
   }
+  if (code === "invalid_profile") {
+    const parsed = profileError.safeParse(reply.error.profileError);
+    return parsed.success
+      ? { ok: false, reason: "invalid_profile", error: parsed.data, detail: message }
+      : { ok: false, reason: "failed", detail: `the bridge sent an invalid profile error: ${message}` };
+  }
   return { ok: false, reason: code === "refused" ? "refused" : "failed", detail: message };
 }
 
 export function createRemotePeer(channel: Channel): RemotePeer {
+  let supportsProfiles: boolean | undefined;
+
+  async function read(method: "snapshot" | "profileGet"): Promise<unknown> {
+    const reply = await channel.call({ method, params: {} });
+    if (!reply.ok) throw new Error(`${method} failed: ${reply.error.code}: ${reply.error.message}`);
+    return reply.value;
+  }
+
   async function command(method: string, params: Record<string, unknown>): Promise<PeerResult> {
     try {
       return result(await channel.call({ method, params }));
@@ -73,27 +137,30 @@ export function createRemotePeer(channel: Channel): RemotePeer {
 
   return {
     async snapshot() {
-      const reply = await channel.call({ method: "snapshot", params: {} });
-      if (!reply.ok) throw new Error(`snapshot failed: ${reply.error.code}: ${reply.error.message}`);
-      const wire = wireSnapshot.parse(reply.value);
+      const wire = wireSnapshot.parse(await read("snapshot"));
       const key = peerKey(wire.key);
       const edge = friendEdgeSchema();
-      return projectSnapshot({
+      const snapshot = projectSnapshot({
         snapshot: {
           edges: wire.edges.map((record) => edge.parse(record)),
           pendingRequests: wire.pendingRequests.map((record) => pendingRequestFromWire(record)),
           outboundRequests: wire.outboundRequests.map((record) => outboundRequestFromWire(record)),
         },
-        avatars: new Map(),
-        profiles: { own: { name: wire.name, bio: null, avatar: null, accent: null, ext: {} }, friends: new Map() },
-        identity: { key, card: { displayName: wire.name, bio: "" } },
+        avatars: new Map(Object.entries(wire.avatars ?? {}).map(([key, avatar]) => [peerKey(key), avatar])),
+        profiles: {
+          own: wire.profile ?? { name: wire.name, bio: null, avatar: null, accent: null, ext: {} },
+          friends: new Map(Object.entries(wire.friendProfileExt ?? {}).map(([key, ext]) => [peerKey(key), ext])),
+        },
+        identity: { key },
         online: new Set(wire.online.map(peerKey)),
         audience: parsePresenceAudience(wire.audience),
         reachability: parseReachability(wire.reachability),
         findings: wire.findings,
-        versionNotices: {},
+        versionNotices: wire.versionNotices ?? {},
         devices: { currentKey: key, now: 0 },
       });
+      supportsProfiles = wire.profile !== undefined;
+      return snapshot;
     },
     subscribe(listener) {
       return channel.onEvent((event) => {
@@ -106,5 +173,17 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     unblock: (personId) => command("unblock", { personId }),
     setReachability: (reachability) => command("setReachability", { reachability }),
     setPresenceAudience: (audience) => command("setPresenceAudience", { audience }),
+    profile: {
+      get: async () => wireProfile.parse(await read("profileGet")),
+      update: (patch) => supportsProfiles === false
+        ? Promise.resolve({ ok: false, reason: "not_implemented", capability: "setProfile" })
+        : command("profileUpdate", { patch }),
+    },
+    capabilities: () => new Set([
+      "addFriend", "respondToRequest", "requestInbox", "requestOutcomes", "friendDirectory",
+      "friendManagement", "friendTags", "presence", "lastSeen", "profileDisclosure",
+      "settings",
+      ...(supportsProfiles ? ["avatarBlob", "setProfile", "versionPolicy"] as const : []),
+    ]),
   };
 }

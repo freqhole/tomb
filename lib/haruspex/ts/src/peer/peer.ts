@@ -16,6 +16,7 @@ export type { AvatarStore } from "../avatar/ports.js";
 export { createIndexedDbAvatarStore } from "../avatar/idb.js";
 export { createMemoryAvatarStore } from "../avatar/memory.js";
 export { IMPLEMENTED_CAPABILITIES };
+export { peerCoreSnapshot as createPeerSocialSnapshot } from "./core/ids.js";
 export { randomIds, systemClock } from "./clock.js";
 export { createLinkHost, LinkHostError } from "./link-host.js";
 export type { LinkHost, LinkHostOptions, LinkHostResult } from "./link-host.js";

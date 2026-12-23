@@ -1,3 +1,5 @@
+#[cfg(test)]
+pub(crate) mod avatar;
 pub(crate) mod devices;
 pub(crate) mod friend;
 pub(crate) mod relay;

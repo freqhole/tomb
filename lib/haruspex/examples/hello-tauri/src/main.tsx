@@ -1,8 +1,11 @@
 import { render } from "solid-js/web";
-import { HelloApp } from "./ui.jsx";
-import { createTauriApi } from "./tauri.js";
+import { createRemotePeer } from "../../../ts/src/peer/peer.js";
+import "../../../ts/src/solid/ui/theme.css";
+import { channel } from "./shell.js";
+import { HelloTauriUi } from "./ui.jsx";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("hello root element is missing");
 
-render(() => <HelloApp api={createTauriApi()} />, root);
+const peer = createRemotePeer(channel);
+render(() => <HelloTauriUi peer={peer} />, root);

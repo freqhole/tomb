@@ -8,10 +8,10 @@ use crate::{
     identity::PeerKey,
     protocol::FriendzMessage,
     social::{
-        decision_ids_for, friend_outcome_body, record_id_lookup_key, statement_bytes, DecisionIds,
-        Effect, EffectExecutor, EffectReceipt, EffectReport, EffectStatus, FriendOutcome,
-        Introduction, PresenceAudience, Reachability, RelayOriginBinding, RequestId,
-        SendFriendRequestEvent, SendFriendRequestOutcome,
+        decision_ids_for, friend_outcome_body, record_id_lookup_key, DecisionIds, Effect,
+        EffectExecutor, EffectReceipt, EffectReport, EffectStatus, FriendOutcome, Introduction,
+        PresenceAudience, Reachability, RequestId, SendFriendRequestEvent,
+        SendFriendRequestOutcome,
     },
 };
 
@@ -132,6 +132,7 @@ impl PeerCore {
             )
             .await?;
         ctx.remember(&mut state, peer.clone()).await?;
+        ctx.sweep_avatars(&state).await?;
         ctx.reconcile(&mut state).await
     }
 
@@ -155,6 +156,7 @@ impl PeerCore {
         ctx.social()
             .remove_friend(peer, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
+        ctx.sweep_avatars(&state).await?;
         ctx.reconcile(&mut state).await
     }
 
@@ -242,15 +244,12 @@ impl Context {
         let FriendzMessage::Core(mut message) = serde_json::from_value(body)? else {
             return Err(PeerError::Invalid("send effect is not a core message"));
         };
-        let binding =
-            if let Some(event) = proof::event(self.key(), &message, self.options.clock.now())? {
-                let binding = RelayOriginBinding::new(self.key().clone(), to.clone(), event);
-                let signature = self.options.signer.sign(&statement_bytes(&binding)?)?;
-                message.set_friend_signature(signature);
-                Some(binding)
-            } else {
-                None
-            };
+        let binding = proof::sign_outbound(
+            self.options.signer.as_ref(),
+            to,
+            &mut message,
+            self.options.clock.now(),
+        )?;
         let frame = super::frame::encode(&FriendzMessage::Core(message.clone()))?;
         let stream = match self.options.transport.dial(to).await {
             Ok(stream) => stream,

@@ -287,6 +287,7 @@ async fn runtime_applies_labels_card_and_last_seen_in_one_transaction_each() {
                 card: ContactCardInput {
                     name: "Slug".to_owned(),
                     bio: None,
+                    avatar: None,
                     accent: Some(2),
                 },
                 authenticated: true,

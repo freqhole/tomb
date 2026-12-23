@@ -1,3 +1,5 @@
+pub(super) mod version;
+
 use std::collections::{BTreeMap, HashMap};
 
 use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};

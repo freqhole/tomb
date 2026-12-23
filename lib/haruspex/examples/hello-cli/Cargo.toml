@@ -5,8 +5,7 @@ edition.workspace = true
 
 [dependencies]
 clap = { workspace = true }
-dialoguer = "0.12"
 getrandom = { workspace = true }
-haruspex = { path = "../../rust" }
+haruspex = { path = "../../rust", features = ["iroh"] }
 iroh = { workspace = true }
 tokio = { workspace = true }

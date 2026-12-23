@@ -1,5 +1,6 @@
 import { createResource, createSignal, Match, onCleanup, Show, Switch } from "solid-js";
 import type { Peer, PeerResult } from "../../../peer/api.js";
+import type { RemotePeer } from "../../../peer/remote.js";
 import { useT } from "../i18n/context.jsx";
 import { PanelPopover, type PanelTab } from "../panel-shell/panel-popover.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
@@ -11,7 +12,7 @@ import { SettingsTab } from "./settings-tab.jsx";
 const requestActions = ["accept", "decline", "block"] as const;
 
 export interface SocialPanelProps {
-  peer: Peer;
+  peer: Peer | RemotePeer;
   onLinkDevice?: () => void;
 }
 
@@ -27,6 +28,7 @@ function ConnectedPanel(props: SocialPanelProps) {
   const [adding, setAdding] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
+  const profile = "profile" in props.peer ? props.peer.profile : undefined;
   onCleanup(props.peer.subscribe(() => refresh(value => value + 1)));
 
   const run = async (command: () => Promise<PeerResult>) => {
@@ -80,8 +82,11 @@ function ConnectedPanel(props: SocialPanelProps) {
                   (action, id) => { void run(() => props.peer.respondToRequest(id, action)); }} />
               </Match>
               <Match when={tab() === "profile"}>
-                <ProfileTab person={view().self} busy={busy()} canEdit={props.peer.capabilities().has("setProfile")}
-                  save={patch => run(() => props.peer.profile.update(patch))} />
+                <ProfileTab person={view().self} busy={busy()}
+                  canEdit={profile !== undefined && "capabilities" in props.peer && props.peer.capabilities().has("setProfile")}
+                  save={patch => run(() => profile?.update(patch) ?? Promise.resolve({
+                    ok: false, reason: "not_implemented", capability: "setProfile",
+                  }))} />
               </Match>
               <Match when={tab() === "settings"}>
                 <SettingsTab view={view()} onLinkDevice={props.onLinkDevice}

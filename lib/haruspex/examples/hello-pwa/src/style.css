@@ -1,115 +1,44 @@
-:root {
-  color: #e7eee9;
-  background: #101714;
-  font-family: system-ui, sans-serif;
-}
-
 body {
+  min-width: 20rem;
+  margin: 0;
+  background: var(--hx-background);
+  color: var(--hx-text);
+  font-family: var(--hx-font);
+}
+
+.hello-layout {
+  display: grid;
+  gap: var(--hx-space-6);
+  width: min(100% - 2rem, 42rem);
+  margin-inline: auto;
+  padding-block: var(--hx-space-8);
+}
+
+.hello-header {
+  display: grid;
+  gap: var(--hx-space-1);
+}
+
+.hello-header p,
+.hello-header h1 {
   margin: 0;
 }
 
-main {
-  display: grid;
-  gap: 1rem;
-  margin: 0 auto;
-  max-width: 48rem;
-  padding: 2rem 1rem 4rem;
-}
-
-section {
-  min-width: 0;
-  background: #1a2420;
-  border: 1px solid #39483f;
-  border-radius: 0.75rem;
-  padding: 1rem;
-}
-
-h1,
-h2,
-p {
-  margin-top: 0;
-}
-
-label {
-  display: grid;
-  gap: 0.35rem;
-  margin: 0.75rem 0;
-}
-
-input,
-textarea,
-button {
-  box-sizing: border-box;
-  font: inherit;
-  padding: 0.6rem;
-}
-
-input,
-textarea {
-  width: 100%;
-}
-
-button {
-  cursor: pointer;
-}
-
-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.6;
-}
-
-.copy-field {
-  min-width: 0;
-  margin: 0.75rem 0;
-}
-
-.copy-label {
-  font-weight: 600;
-}
-
-.copy-header {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-}
-
-.copy-value {
-  display: block;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  white-space: pre-wrap;
-  user-select: text;
-}
-
-.copy-header button {
-  padding: 0.15rem 0.25rem;
-  border: 0;
-  border-radius: 0.2rem;
-  background: transparent;
-  color: #b8d5c1;
-  font-size: 0.85rem;
-  text-decoration: underline;
-}
-
-.copy-header button:focus-visible {
-  outline: 2px solid #ff76d8;
-  outline-offset: 2px;
-}
-
-.copy-feedback {
-  margin: 0;
-  font-size: 0.85rem;
-}
-
-.peer-meta {
-  display: block;
-  color: #aec4b4;
-}
-
-.eyebrow {
-  color: #ff76d8;
+.hello-header p {
+  color: var(--hx-accent);
+  font-size: var(--hx-type-small);
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: lowercase;
+}
+
+.hello-header h1 {
+  font-size: var(--hx-type-heading);
+}
+
+@media (max-width: 36rem) {
+  .hello-layout {
+    width: min(100% - 1rem, 42rem);
+    padding-block: var(--hx-space-4);
+  }
 }

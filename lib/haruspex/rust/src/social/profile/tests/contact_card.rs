@@ -150,6 +150,7 @@ fn card_cases_match_shared_fixture() {
             card: ContactCardInput {
                 name: case.card.name.clone(),
                 bio: case.card.bio.clone(),
+                avatar: None,
                 accent: case.card.accent,
             },
             authenticated: case.authenticated,

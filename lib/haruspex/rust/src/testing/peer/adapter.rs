@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use serde_json::Value;
 
 use crate::social::UnixMillis;
 
@@ -39,6 +40,22 @@ pub struct ScenarioView {
     /// omitted when the adapter does not report dial counts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dials: Option<BTreeMap<String, usize>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub self_avatar_bytes: Option<usize>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub avatars: BTreeMap<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar_reply: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invalid_avatar_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Value>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cards: BTreeMap<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_reply: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_notices: Option<Vec<Value>>,
 }
 
 impl ScenarioView {

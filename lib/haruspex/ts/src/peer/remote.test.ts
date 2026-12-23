@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { createLoopbackChannel } from "../testing/peer/bridge-channel.js";
-import type { PeerResult } from "./api.js";
+import type { OwnProfile, PeerResult } from "./api.js";
 import { createRemotePeer, type BridgeReply, type BridgeRequest, type RemotePeer } from "./remote.js";
 
 const fixture = (name: string): unknown =>
@@ -18,13 +18,15 @@ const KEYS = {
 };
 
 type Params = Record<string, never>;
-const invoke: Record<string, (peer: RemotePeer, params: Params) => Promise<PeerResult>> = {
+const invoke: Record<string, (peer: RemotePeer, params: Params) => Promise<PeerResult | OwnProfile>> = {
   addFriend: (peer, { to, introduction }) => peer.addFriend(to, introduction),
   respondToRequest: (peer, { requestId, action }) => peer.respondToRequest(requestId, action),
   manageFriend: (peer, { personId, action, value }) => peer.manageFriend(personId, action, value),
   unblock: (peer, { personId }) => peer.unblock(personId),
   setReachability: (peer, { reachability }) => peer.setReachability(reachability),
   setPresenceAudience: (peer, { audience }) => peer.setPresenceAudience(audience),
+  profileGet: (peer) => peer.profile.get(),
+  profileUpdate: (peer, { patch }) => peer.profile.update(patch),
 };
 
 describe("createRemotePeer over the shared bridge fixtures", () => {
@@ -44,11 +46,13 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
       expected = call;
       const result = await run(peer, call.request.params as Params);
       if (call.reply.ok) {
-        expect(result).toEqual({ ok: true });
+        expect(result).toEqual(call.request.method === "profileGet" ? call.reply.value : { ok: true });
       } else {
-        const { code, message, capability } = call.reply.error;
+        const { code, message, capability, profileError } = call.reply.error;
         expect(result).toEqual(code === "not_implemented"
           ? { ok: false, reason: "not_implemented", capability }
+          : code === "invalid_profile"
+          ? { ok: false, reason: "invalid_profile", error: profileError, detail: message }
           : { ok: false, reason: code === "refused" ? "refused" : "failed", detail: message });
       }
     }
@@ -62,7 +66,14 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
     }));
     const snapshot = await peer.snapshot();
 
-    expect(snapshot.self).toMatchObject({ id: KEYS.nancy, name: "nancy" });
+    expect(snapshot.self).toMatchObject({
+      id: KEYS.nancy, name: "nancy", bio: "draws comics", accent: 42,
+      avatar: "data:image/png;base64,AA==", ext: { game: 2 },
+    });
+    expect(snapshot.friends.groups.flatMap((group) => group.friends)
+      .find(({ person }) => person.id === KEYS.sluggo)?.person.ext).toEqual({ game: 3 });
+    expect(snapshot.versionNotices).toEqual({ [KEYS.sluggo]: { kind: "deprecated" } });
+    expect(peer.capabilities().has("setProfile")).toBe(true);
     expect(snapshot.friends.groups.flatMap((group) => group.friends).map((friend) => ({
       id: friend.person.id, name: friend.person.name, presence: friend.presence, alias: friend.alias, tags: friend.tags,
     }))).toEqual([
@@ -90,6 +101,24 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
 });
 
 describe("createRemotePeer", () => {
+  it("keeps an older bridge read-only without accepting a malformed profile", async () => {
+    const { profile: own, avatars: _avatars, friendProfileExt: _friendExt, versionNotices: _notices, ...base } =
+      fixture("snapshot.json") as Record<string, unknown>;
+    let snapshot: unknown = base;
+    const call = vi.fn(() => ({ ok: true as const, value: snapshot }));
+    const peer = createRemotePeer(createLoopbackChannel(call));
+
+    expect((await peer.snapshot()).self.name).toBe("nancy");
+    expect(peer.capabilities().has("setProfile")).toBe(false);
+    expect(await peer.profile.update({ bio: "new bio" })).toEqual({
+      ok: false, reason: "not_implemented", capability: "setProfile",
+    });
+    expect(call).toHaveBeenCalledTimes(1);
+
+    snapshot = { ...base, profile: own };
+    await expect(peer.snapshot()).rejects.toThrow();
+  });
+
   it("calls subscribers on a changed event until cancelled", () => {
     const channel = createLoopbackChannel(() => ({ ok: true, value: null }));
     const listener = vi.fn();

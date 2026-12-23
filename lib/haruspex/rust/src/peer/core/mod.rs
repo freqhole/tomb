@@ -5,7 +5,8 @@ mod frame;
 mod inbound;
 mod outbound;
 mod presence;
-mod proof;
+mod profile;
+pub(super) mod proof;
 mod reachability;
 mod relay;
 mod settings;
@@ -14,8 +15,8 @@ mod tests;
 mod timers;
 
 use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex},
+    collections::{HashMap, HashSet},
+    sync::{Arc, Mutex, Weak},
 };
 
 use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, task::JoinSet};
@@ -24,12 +25,19 @@ use crate::{
     identity::{Ed25519Signer, PeerKey, Signature},
     relay::{RelayPolicy, RelayStore},
     social::{
-        Caller, PresenceAudience, Reachability, SenderProfile, SocialError, SocialRecordKind,
-        SocialRuntime, SocialScope, SocialServiceImpl, SocialSnapshot, SocialStore,
+        Caller, PresenceAudience, ProfilePolicy, Reachability, SenderProfile, SocialError,
+        SocialRecordKind, SocialRuntime, SocialScope, SocialServiceImpl, SocialSnapshot,
+        SocialStore,
     },
 };
 
-use super::{Cancel, Clock, DialError, IdSource, Transport};
+use super::{
+    avatar::{AvatarStore, MemoryAvatarStore},
+    Cancel, Clock, DialError, IdSource, Transport,
+};
+
+pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
+pub use reachability::version::VersionNotice;
 
 pub const PEER_CORE_APP: &str = "haruspex.peer-core";
 
@@ -58,6 +66,14 @@ pub struct PeerOptions {
     pub ids: Arc<dyn IdSource>,
     pub reachability: Reachability,
     pub relay: Option<PeerRelayOptions>,
+    /// the local picture store; use a separate store for each peer.
+    pub avatar_store: Arc<dyn AvatarStore>,
+    /// app namespaces and the audiences they may be disclosed to.
+    pub profile_disclosure: Option<ProfilePolicy>,
+    /// the self-reported app release exchanged in hello and hello-ok.
+    pub agent: Option<crate::version::AgentInfo>,
+    /// the app's receiving policy. without one, a peer's release never gates an operation.
+    pub version_policy: Option<crate::version::VersionPolicy>,
     /// called after a command, an inbound stream or a timer may have changed the snapshot. it can
     /// fire more than once per change and is not coalesced; keep it cheap and non-blocking (emit an
     /// event, then read `snapshot` elsewhere).
@@ -101,6 +117,10 @@ impl PeerOptions {
             ids,
             reachability: Reachability::default(),
             relay: None,
+            avatar_store: Arc::new(MemoryAvatarStore::default()),
+            profile_disclosure: None,
+            agent: None,
+            version_policy: None,
             on_change: None,
         }
     }
@@ -111,6 +131,10 @@ impl PeerOptions {
 pub enum PeerError {
     #[error("{0}")]
     Invalid(&'static str),
+    #[error("profile not changed: {}", .0.code())]
+    InvalidProfile(#[from] ProfileUpdateError),
+    #[error(transparent)]
+    ProfileDisclosure(#[from] crate::social::ProfileDisclosureError),
     #[error("cannot add peer: {0:?}")]
     Refused(crate::social::SendRefusal),
     #[error(transparent)]
@@ -142,13 +166,17 @@ pub struct PeerFinding {
 
 #[non_exhaustive]
 pub struct PeerSnapshot {
-    /// the configured display name of this peer.
+    /// the current display name of this peer.
     pub name: String,
     pub social: SocialSnapshot,
     pub findings: Vec<PeerFinding>,
     pub audience: PresenceAudience,
     pub reachability: Reachability,
     pub online: HashSet<PeerKey>,
+    pub avatars: HashMap<PeerKey, AvatarView>,
+    pub profile: PeerProfile,
+    pub friend_profile_ext: HashMap<PeerKey, std::collections::BTreeMap<String, u64>>,
+    pub version_notices: HashMap<PeerKey, VersionNotice>,
 }
 
 pub struct PeerCore {
@@ -166,6 +194,9 @@ struct Context {
     tasks: Mutex<JoinSet<()>>,
     relay_held: Mutex<HashSet<String>>,
     relay_watch: Mutex<Option<Cancel>>,
+    avatar_exchanges: Mutex<HashSet<PeerKey>>,
+    weak: Weak<Self>,
+    versions: reachability::version::Versions,
 }
 
 #[derive(Default)]
@@ -176,6 +207,7 @@ struct State {
     hydrated: bool,
     timers: timers::Timers,
     presence: presence::Presence,
+    rejected_avatars: HashSet<(PeerKey, String)>,
 }
 
 impl PeerCore {
@@ -186,7 +218,7 @@ impl PeerCore {
         let runtime = Handle::try_current()
             .map_err(|_| PeerError::Invalid("peer requires a Tokio runtime"))?;
         let reachability = options.reachability;
-        let inner = Arc::new(Context {
+        let inner = Arc::new_cyclic(|weak| Context {
             options,
             runtime,
             state: AsyncMutex::new(State {
@@ -198,6 +230,9 @@ impl PeerCore {
             tasks: Mutex::default(),
             relay_held: Mutex::default(),
             relay_watch: Mutex::default(),
+            avatar_exchanges: Mutex::default(),
+            weak: weak.clone(),
+            versions: reachability::version::Versions::default(),
         });
         let weak = Arc::downgrade(&inner);
         let subscription = inner
@@ -230,12 +265,18 @@ impl PeerCore {
         if let Some(finding) = self.inner.inbound_budget.lock().unwrap().summary() {
             findings.push(finding);
         }
+        let social = self
+            .inner
+            .read(self.inner.scope(state.known.iter()))
+            .await?;
+        let profile = self.inner.own_profile().await?;
         Ok(PeerSnapshot {
-            name: self.inner.options.identity.name.clone(),
-            social: self
-                .inner
-                .read(self.inner.scope(state.known.iter()))
-                .await?,
+            name: profile.card.name.clone(),
+            avatars: self.inner.avatar_views(&social, &profile.card).await?,
+            friend_profile_ext: self.inner.friend_ext_versions(&social).await?,
+            version_notices: self.inner.versions.notices(),
+            profile,
+            social,
             findings,
             audience: state.audience,
             reachability: state.reachability,
@@ -278,6 +319,7 @@ impl Context {
         if let Some(audience) = stored.audience {
             state.audience = audience;
         }
+        self.sweep_avatars(&state).await?;
         state.hydrated = true;
         Ok(())
     }

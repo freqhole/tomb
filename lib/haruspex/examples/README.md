@@ -1,6 +1,6 @@
 # hello haruspex examples
 
-the target collection is three apps: `hello-pwa`, `hello-tauri`, and `hello-cli`. `hello-pwa` is the one browser implementation, usable as a website or installed PWA. the earlier `hello-haruspex` source remains in the checkout but is not a separate target; `make haruspex` is an alias for `make pwa`.
+these examples show the same friend flow in three shells: `hello-pwa`, `hello-tauri`, and `hello-cli`. each opens a peer identity and uses the ready-made social panel or CLI commands to exchange friend requests over iroh. the Rust peer does not yet support profile editing, so that panel feature remains unavailable in Tauri.
 
 ## setup
 
@@ -12,24 +12,23 @@ make install
 
 the Rust CLI and Tauri dependencies are resolved by Cargo on first run. use `make` with no target to list commands and defaults.
 
-## run
+## run the demo
 
-start the browser app on port 5173:
+start two browser instances in separate terminals. the different ports have separate browser storage and create separate identities:
 
 ```sh
 make pwa
+make pwa PORT=5176
 ```
 
-start the desktop app and standalone CLI in separate terminals:
+in each window, copy the displayed peer key, send a friend request from the other instance, and accept it. you can also use either desktop or CLI example as a peer:
 
 ```sh
-make tauri
-make cli
+make tauri NAME=nancy
+make cli NAME=rollo
 ```
 
-the Tauri frontend uses port 5174. concurrent Tauri instances share one strict-port Vite server; subsequent instances reuse it instead of selecting another port. override the browser port with `make pwa PORT=5176`. set `NAME` to select an instance, for example `make tauri NAME=rollo-2` or `make cli NAME=nancy`.
-
-these are scaffolds, not the finished peer demo. the PWA and Tauri show local identities; their chat controls are disabled and they do not transfer files. the CLI can list saved friends and inbox items, but cannot exchange chat or files. general file transfer is parked for reliquary; profile images travel inline, with the 1,474,560-byte target tracked by AVATAR-1. see [gaps](./GAPS.md) for verified slice status and [library documentation](../docs/README.md) for current contracts.
+the Tauri frontend uses port 5174. concurrent Tauri instances share one strict-port Vite server; subsequent instances reuse it instead of selecting another port. set `NAME` to select an instance and its local data directory. see each app's README for its identity and friend-request steps, [gaps](./GAPS.md) for verified slice status, and [library documentation](../docs/README.md) for current contracts.
 
 ## local data
 

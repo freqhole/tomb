@@ -200,11 +200,8 @@ pub fn validate_avatar(value: &str) -> Result<(), ProfileRulesError> {
     if value.len() > PROFILE_AVATAR_MAX_BYTES {
         return Err(ProfileRulesError::AvatarTooLarge);
     }
-    if let Some(hex) = value.strip_prefix("blake3:") {
-        if hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
-            return Ok(());
-        }
-        return Err(ProfileRulesError::AvatarInvalid);
+    if is_avatar_reference(value) {
+        return Ok(());
     }
     if let Some(rest) = value.strip_prefix("data:") {
         if let Some((metadata, payload)) = rest.split_once(',') {
@@ -221,6 +218,12 @@ pub fn validate_avatar(value: &str) -> Result<(), ProfileRulesError> {
         }
     }
     Err(ProfileRulesError::AvatarInvalid)
+}
+
+pub(crate) fn is_avatar_reference(value: &str) -> bool {
+    value
+        .strip_prefix("blake3:")
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn valid_base64(payload: &str) -> bool {

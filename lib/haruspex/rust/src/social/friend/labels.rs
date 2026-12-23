@@ -16,13 +16,8 @@ pub const MAX_TAGS: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct InvalidLabel;
 
-/// what a sender claims about itself; only name, bio and accent are kept.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContactCardInput {
-    pub name: String,
-    pub bio: Option<String>,
-    pub accent: Option<i64>,
-}
+/// what a sender claims about itself; only an avatar reference can be kept here.
+pub type ContactCardInput = ContactProfile;
 
 /// a trimmed alias, or `None` when the input is `None` or blank (which clears it).
 pub(crate) fn normalize_alias(value: Option<&str>) -> Result<Option<String>, InvalidLabel> {
@@ -82,6 +77,7 @@ pub(crate) fn pending_card(pending: &PendingRequest) -> Option<ContactProfile> {
     normalize_contact_card(&ContactCardInput {
         name: card.display_name.clone()?,
         bio: card.bio.clone(),
+        avatar: None,
         accent,
     })
 }
@@ -108,7 +104,11 @@ pub(crate) fn normalize_contact_card(input: &ContactCardInput) -> Option<Contact
     Some(ContactProfile {
         name,
         bio,
-        avatar: None,
+        avatar: input
+            .avatar
+            .as_deref()
+            .filter(|value| super::super::is_avatar_reference(value))
+            .map(str::to_ascii_lowercase),
         accent: input.accent,
     })
 }

@@ -2,15 +2,21 @@ use std::sync::Arc;
 
 use crate::{
     identity::PeerKey,
-    protocol::{CoreMessage, FriendzMessage, RelayMessage},
+    protocol::{kinds::avatar::AvatarMessage, CoreMessage, RelayMessage},
     social::{
-        decision_ids_for, friend_outcome_body, Admission, FriendOutcome, FriendRequestStatus,
-        RelayDelivery, RelayEvent, SocialError,
+        decision_ids_for, friend_outcome_body, Admission, ContactProfile, FriendOutcome,
+        FriendRequestStatus, RelayDelivery, RelayEvent, SocialError,
     },
 };
 use serde_json::Value;
 
-use super::{frame, proof, Context, PeerError};
+use super::{
+    frame::{self, WireMessage},
+    profile::{agrees_on_avatar, AvatarExchange},
+    proof,
+    relay::RELAY_PULL_FEATURE,
+    Context, PeerError,
+};
 use crate::peer::Stream;
 
 impl Context {
@@ -22,6 +28,7 @@ impl Context {
         }
         let mut allow_flush = false;
         let mut relay_agreed = false;
+        let mut avatar_agreed = false;
         loop {
             match stream.next_frame().await {
                 Ok(Some(frame)) => {
@@ -37,13 +44,28 @@ impl Context {
                             return;
                         }
                     };
+                    let wire = match frame::decode_wire(&frame) {
+                        Ok(wire) => wire,
+                        Err(error) => {
+                            self.finding("inbound_error", error);
+                            continue;
+                        }
+                    };
+                    let silent = admission == Admission::ProcessSilently;
+                    if let Some(kind) = wire.kind() {
+                        if self.refuses_version(from, kind, stream, silent).await {
+                            stream.close();
+                            return;
+                        }
+                    }
                     match self
                         .dispatch(
                             from,
                             stream,
-                            &frame,
-                            admission == Admission::ProcessSilently,
+                            wire,
+                            silent,
                             &mut relay_agreed,
+                            &mut avatar_agreed,
                         )
                         .await
                     {
@@ -71,13 +93,22 @@ impl Context {
         self: &Arc<Self>,
         from: &PeerKey,
         stream: &dyn Stream,
-        frame: &[u8],
+        wire: WireMessage,
         silent: bool,
         relay_agreed: &mut bool,
+        avatar_agreed: &mut bool,
     ) -> Result<bool, PeerError> {
-        let message = match super::relay::decode(frame)? {
-            super::relay::WireMessage::Core(message) => *message,
-            super::relay::WireMessage::Relay(message) => {
+        let message = match wire {
+            WireMessage::Core(message) => *message,
+            WireMessage::Avatar(message) => {
+                if let AvatarMessage::Request { hash, .. } = message {
+                    if *avatar_agreed && !silent {
+                        self.serve_avatar(from, stream, hash).await?;
+                    }
+                }
+                return Ok(false);
+            }
+            WireMessage::Relay(message) => {
                 if !*relay_agreed {
                     self.finding(
                         "relay_not_agreed",
@@ -118,36 +149,92 @@ impl Context {
                     }
                 };
             }
-            super::relay::WireMessage::Other => {
+            WireMessage::Other => {
                 self.finding("unsupported_message", "ignored an unsupported core frame");
                 return Ok(false);
             }
         };
         match message {
+            CoreMessage::ProfileRequest { .. } if !silent => {
+                self.reply_profile(from, stream).await?;
+            }
+            CoreMessage::ProfileResponse {
+                username,
+                bio,
+                avatar_data_url,
+                accent_color,
+                ext,
+                ..
+            } => {
+                self.receive_profile(
+                    from,
+                    ContactProfile {
+                        name: username,
+                        bio: Some(bio),
+                        avatar: Some(avatar_data_url),
+                        accent: accent_color,
+                    },
+                    ext,
+                )
+                .await?;
+            }
             CoreMessage::Heartbeat { .. } => {
                 self.receive_presence(from, from).await?;
+                self.start_avatar_exchange(from, AvatarExchange::Arrival);
             }
-            CoreMessage::Hello { capabilities, .. } => {
+            CoreMessage::Hello {
+                capabilities,
+                avatar_blob_id,
+                ..
+            } => {
+                self.observe_version(from, &capabilities);
                 *relay_agreed = super::relay::relay_configured(self)
                     && super::relay::is_relay_feature(&capabilities.features);
-                let reply = FriendzMessage::Core(CoreMessage::HelloOk {
+                *avatar_agreed = agrees_on_avatar(&capabilities.features);
+                let avatar = if *avatar_agreed && !silent {
+                    self.advertised_avatar(from).await?
+                } else {
+                    None
+                };
+                let reply = CoreMessage::HelloOk {
                     v: 1,
                     node_id: self
                         .key()
                         .canonical_text()
                         .map_err(|_| PeerError::Invalid("invalid local key"))?,
-                    username: Some(self.options.identity.name.clone()),
-                    avatar_blob_id: None,
+                    username: None,
+                    avatar_blob_id: avatar,
                     capabilities: super::relay::local_capabilities(self),
-                });
+                };
                 stream.send(frame::encode(&reply)?).await?;
-                if *relay_agreed && capabilities.features.get("relay-pull") == Some(&1) {
-                    super::relay::serve_target(self, from, stream).await?;
-                    return Ok(true);
+                if *avatar_agreed
+                    && !silent
+                    && self
+                        .learn_avatar(from, avatar_blob_id.as_deref())
+                        .await?
+                        .is_some()
+                {
+                    self.start_avatar_exchange(from, AvatarExchange::Learned);
                 }
-                if capabilities.features.get("relay-pull") == Some(&1) {
+                if capabilities.features.get(RELAY_PULL_FEATURE) == Some(&1) {
+                    if *relay_agreed
+                        && !self
+                            .refuses_version(from, RELAY_PULL_FEATURE, stream, silent)
+                            .await
+                    {
+                        super::relay::serve_target(self, from, stream).await?;
+                        return Ok(true);
+                    }
                     stream.close();
                 }
+            }
+            CoreMessage::HelloOk {
+                capabilities,
+                avatar_blob_id,
+                ..
+            } => {
+                self.observe_version(from, &capabilities);
+                self.observe_avatar_reply(from, &capabilities, avatar_blob_id);
             }
             CoreMessage::FriendRequest {
                 request_id: None, ..

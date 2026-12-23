@@ -15,7 +15,8 @@ export interface PeerDirectory {
 }
 
 /** what the projector reads; the remote peer builds it from the bridge snapshot. */
-export type ProjectionInput = Omit<CoreSnapshot, "snapshot"> & {
+export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity"> & {
+  readonly identity: Pick<CoreSnapshot["identity"], "key">;
   readonly snapshot: Pick<SocialSnapshot, "edges" | "pendingRequests" | "outboundRequests">;
 };
 

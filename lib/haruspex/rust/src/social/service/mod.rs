@@ -388,6 +388,7 @@ impl SocialService for SocialServiceImpl {
                         normalize_contact_card(&ContactCardInput {
                             name: event.introduction.name.clone(),
                             bio: event.introduction.bio.clone(),
+                            avatar: None,
                             accent: event.introduction.accent,
                         })
                     })
@@ -491,6 +492,7 @@ impl SocialService for SocialServiceImpl {
                     normalize_contact_card(&ContactCardInput {
                         name: profile.name.clone(),
                         bio: profile.bio.clone(),
+                        avatar: None,
                         accent: profile.accent,
                     })
                 }),

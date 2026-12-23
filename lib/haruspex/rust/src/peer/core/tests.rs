@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 use crate::{
     friend::{FriendDirection, FriendEdge, FriendStatus},
-    protocol::{BrowseCapability, Capabilities, CoreMessage, FriendzMessage},
+    protocol::{BrowseCapability, Capabilities, CoreMessage},
     record::{Envelope, Enveloped},
     social::{
         claim_id_for_target, lock_target_for, AppGrantBody, Decision, DecisionClaimState,
@@ -12,6 +12,7 @@ use crate::{
         UnixMillis, Verb,
     },
     testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    version::{parse_agent, parse_policy},
 };
 
 use super::*;
@@ -284,7 +285,7 @@ async fn hello_gets_a_reply_on_the_same_stream() {
         ManualClock::default(),
     );
     peer_options.reachability = Reachability::Open;
-    let _peer = PeerCore::open(peer_options).unwrap();
+    let peer = PeerCore::open(peer_options).unwrap();
     let stream = network
         .transport_for(remote.key().clone())
         .dial(local.key())
@@ -292,12 +293,12 @@ async fn hello_gets_a_reply_on_the_same_stream() {
         .unwrap();
     stream
         .send(
-            frame::encode(&FriendzMessage::Core(CoreMessage::Hello {
-                v: 1,
-                node_id: remote.key().canonical_text().unwrap(),
-                username: None,
-                avatar_blob_id: None,
-                capabilities: Capabilities::new(BrowseCapability::Knock),
+            frame::encode(&json!({
+                "type": "hello",
+                "v": 1,
+                "nodeId": remote.key(),
+                "avatarBlobId": 123,
+                "capabilities": { "browse": "knock", "features": { "profile-avatar": 1 } },
             }))
             .unwrap(),
         )
@@ -308,13 +309,97 @@ async fn hello_gets_a_reply_on_the_same_stream() {
         .unwrap()
         .unwrap()
         .unwrap();
-    let FriendzMessage::Core(CoreMessage::HelloOk { node_id, .. }) = frame::decode(&reply).unwrap()
+    let frame::WireMessage::Core(reply) = frame::decode_wire(&reply).unwrap() else {
+        panic!("expected a core reply");
+    };
+    let CoreMessage::HelloOk {
+        node_id, username, ..
+    } = *reply
     else {
         panic!("expected hello-ok");
     };
     assert_eq!(node_id, local.key().canonical_text().unwrap());
+    assert_eq!(username, None);
     stream.close();
     network.settle().await.unwrap();
+    assert!(peer
+        .snapshot()
+        .await
+        .unwrap()
+        .findings
+        .iter()
+        .any(|finding| finding.code == "avatar_invalid"));
+}
+
+#[tokio::test]
+async fn retired_release_gets_hello_and_then_update_required() {
+    let network = LoopbackNetwork::default();
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let remote = Ed25519Signer::from_seed(&[2; 32]);
+    let mut peer_options = options(
+        Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap()),
+        &network,
+        local.clone(),
+        ManualClock::default(),
+    );
+    peer_options.reachability = Reachability::Open;
+    let agent = parse_agent(&json!({"name": "skein", "version": "1.3.0"})).unwrap();
+    peer_options.agent = Some(agent.clone());
+    peer_options.version_policy = Some(
+        parse_policy(&json!({
+            "onUnknown": "allow",
+            "rules": [{"agent": "skein", "min": "1.0.0"}],
+        }))
+        .unwrap(),
+    );
+    let peer = PeerCore::open(peer_options).unwrap();
+    let stream = network
+        .transport_for(remote.key().clone())
+        .dial(local.key())
+        .await
+        .unwrap();
+    let request = CoreMessage::ProfileRequest { v: 1 };
+    let hello = CoreMessage::Hello {
+        v: 1,
+        node_id: remote.key().canonical_text().unwrap(),
+        username: None,
+        avatar_blob_id: None,
+        capabilities: Capabilities::new(BrowseCapability::Knock)
+            .with_agent(parse_agent(&json!({"name": "skein", "version": "0.9.0"})).unwrap()),
+    };
+    for (message, kind) in [
+        (&request, "profile-response"),
+        (&hello, "hello-ok"),
+        (&request, "error"),
+    ] {
+        stream.send(frame::encode(message).unwrap()).await.unwrap();
+        let bytes = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let frame::WireMessage::Core(reply) = frame::decode_wire(&bytes).unwrap() else {
+            panic!("expected a core reply");
+        };
+        assert_eq!(reply.message_type(), kind);
+        match *reply {
+            CoreMessage::HelloOk { capabilities, .. } => {
+                assert_eq!(capabilities.agent, Some(agent.clone()))
+            }
+            CoreMessage::Error { code, message, .. } => {
+                assert_eq!(code, "update_required");
+                assert_eq!(message, "1.0.0");
+            }
+            _ => {}
+        }
+    }
+    stream.close();
+    network.settle().await.unwrap();
+    let snapshot = peer.snapshot().await.unwrap();
+    assert!(snapshot
+        .findings
+        .iter()
+        .any(|finding| finding.code == "version_refused"));
 }
 
 #[tokio::test]

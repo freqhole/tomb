@@ -1,0 +1,454 @@
+use std::collections::HashMap;
+
+use serde::Serialize;
+
+use crate::{
+    friend::FriendStatus,
+    identity::PeerKey,
+    peer::{avatar::hash, Stream},
+    protocol::{
+        kinds::avatar::{AvatarMessage, FEATURE, VERSION},
+        CoreMessage, Features,
+    },
+    social::{
+        is_avatar_reference, validate_avatar, ContactCardEvent, ContactProfile, ProfileField,
+        Reachability, SocialSnapshot, UnixMillis,
+    },
+};
+
+use super::{
+    super::{frame, relay, Context, PeerError, State},
+    friends,
+};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct AvatarView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub avatar_pending: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::peer::core) enum AvatarExchange {
+    Arrival,
+    Learned,
+    Publish,
+}
+
+pub(in crate::peer::core) fn agrees(features: &Features) -> bool {
+    features
+        .get(FEATURE)
+        .is_some_and(|&version| version >= VERSION)
+}
+
+fn reference(value: Option<&str>) -> Option<String> {
+    value
+        .filter(|value| is_avatar_reference(value))
+        .map(str::to_ascii_lowercase)
+}
+
+fn friend_hash(snapshot: &SocialSnapshot, peer: &PeerKey) -> Option<String> {
+    reference(
+        friends(snapshot)
+            .find(|edge| edge.peer_key.as_ref() == Some(peer))
+            .and_then(|edge| edge.card.as_ref()?.avatar.as_deref()),
+    )
+}
+
+impl Context {
+    pub(super) async fn put_avatar(&self, data: &str) -> Result<String, PeerError> {
+        let hash = hash(data);
+        self.options.avatar_store.put(&hash, data).await?;
+        Ok(hash)
+    }
+
+    pub(in crate::peer::core) async fn sweep_avatars(
+        &self,
+        state: &State,
+    ) -> Result<(), PeerError> {
+        let snapshot = self.read(self.scope(state.known.iter())).await?;
+        let store = &self.options.avatar_store;
+        let keys = store.keys().await?;
+        if !keys.is_empty() {
+            let own = self.own_contact().await?.avatar;
+            for hash in keys {
+                if own.as_deref() != Some(&hash)
+                    && !friends(&snapshot).any(|edge| {
+                        edge.card.as_ref().and_then(|card| card.avatar.as_deref()) == Some(&hash)
+                    })
+                {
+                    store.delete(&hash).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::peer::core) async fn avatar_views(
+        &self,
+        snapshot: &SocialSnapshot,
+        own: &ContactProfile,
+    ) -> Result<HashMap<PeerKey, AvatarView>, PeerError> {
+        let mut out = HashMap::new();
+        let refs = friends(snapshot)
+            .filter_map(|edge| {
+                Some((
+                    edge.peer_key.as_ref()?,
+                    edge.card.as_ref()?.avatar.as_deref()?,
+                ))
+            })
+            .chain(own.avatar.as_deref().map(|hash| (self.key(), hash)));
+        for (peer, value) in refs {
+            if let Some(hash) = reference(Some(value)) {
+                let avatar = self.options.avatar_store.get(&hash).await?;
+                out.insert(
+                    peer.clone(),
+                    AvatarView {
+                        avatar_pending: avatar.is_none(),
+                        avatar,
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    pub(in crate::peer::core) async fn advertised_avatar(
+        &self,
+        peer: &PeerKey,
+    ) -> Result<Option<String>, PeerError> {
+        let state = self.state.lock().await;
+        if matches!(state.reachability, Reachability::Nobody) {
+            return Ok(None);
+        }
+        let snapshot = self.read(self.scope([peer])).await?;
+        self.offered_avatar(peer, &snapshot).await
+    }
+
+    pub(in crate::peer::core) async fn offered_avatar(
+        &self,
+        peer: &PeerKey,
+        snapshot: &SocialSnapshot,
+    ) -> Result<Option<String>, PeerError> {
+        if !friends(snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer))
+            || !self
+                .disclosed_fields(snapshot, true)?
+                .contains(&ProfileField::Avatar)
+        {
+            return Ok(None);
+        }
+        let Some(hash) = reference(self.own_contact().await?.avatar.as_deref()) else {
+            return Ok(None);
+        };
+        Ok(self
+            .options
+            .avatar_store
+            .get(&hash)
+            .await?
+            .is_some()
+            .then_some(hash))
+    }
+
+    pub(in crate::peer::core) async fn serve_avatar(
+        &self,
+        peer: &PeerKey,
+        stream: &dyn Stream,
+        hash: String,
+    ) -> Result<(), PeerError> {
+        let state = self.state.lock().await;
+        let snapshot = self.read(self.scope([peer])).await?;
+        if !can_exchange(&state, &snapshot, peer) {
+            return Ok(());
+        }
+        let friend = friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer));
+        let wanted = hash.to_ascii_lowercase();
+        let data = if self
+            .disclosed_fields(&snapshot, friend)?
+            .contains(&ProfileField::Avatar)
+            && reference(self.own_contact().await?.avatar.as_deref()).as_deref() == Some(&wanted)
+        {
+            self.options.avatar_store.get(&wanted).await?
+        } else {
+            None
+        };
+        stream
+            .send(frame::encode_avatar(AvatarMessage::Reply {
+                v: VERSION,
+                hash,
+                data,
+            })?)
+            .await?;
+        Ok(())
+    }
+
+    pub(in crate::peer::core) async fn learn_avatar(
+        &self,
+        peer: &PeerKey,
+        value: Option<&str>,
+    ) -> Result<Option<String>, PeerError> {
+        let hash = reference(value);
+        if value.is_some() && hash.is_none() {
+            self.finding(
+                "avatar_invalid",
+                "an invalid avatar advertisement was dropped",
+            );
+            return Ok(None);
+        }
+        let state = self.state.lock().await;
+        let snapshot = self.read(self.scope([peer])).await?;
+        let Some(edge) = friends(&snapshot).find(|edge| edge.peer_key.as_ref() == Some(peer))
+        else {
+            return Ok(None);
+        };
+        if !can_exchange(&state, &snapshot, peer) {
+            return Ok(None);
+        }
+        if edge.card.as_ref().and_then(|card| card.avatar.as_ref()) != hash.as_ref() {
+            let mut card = match &edge.card {
+                Some(card) => card.clone(),
+                None => ContactProfile {
+                    name: peer
+                        .canonical_text()
+                        .map_err(|_| PeerError::Invalid("invalid friend key"))?,
+                    bio: None,
+                    accent: None,
+                    avatar: None,
+                },
+            };
+            card.avatar = hash.clone();
+            self.social()
+                .store_contact_card(
+                    &ContactCardEvent {
+                        peer: peer.clone(),
+                        card,
+                        authenticated: true,
+                    },
+                    &self.scope([peer]),
+                    self.options.clock.now(),
+                )
+                .await?;
+            self.sweep_avatars(&state).await?;
+        }
+        Ok(hash)
+    }
+
+    pub(in crate::peer::core) fn start_avatar_exchange(
+        &self,
+        peer: &PeerKey,
+        mode: AvatarExchange,
+    ) {
+        let ctx = self.weak.clone();
+        let peer = peer.clone();
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                if let Some(ctx) = ctx.upgrade() {
+                    let _changed = ctx.changed_on_return();
+                    if let Err(error) = ctx.exchange_avatar(&peer, mode).await {
+                        ctx.finding("avatar_exchange_failed", error);
+                    }
+                }
+            },
+            &self.runtime,
+        );
+    }
+
+    pub(in crate::peer::core) fn observe_avatar_reply(
+        &self,
+        peer: &PeerKey,
+        capabilities: &crate::protocol::Capabilities,
+        hash: Option<String>,
+    ) {
+        if !agrees(&capabilities.features) {
+            return;
+        }
+        let peer = peer.clone();
+        let ctx = self.weak.clone();
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                let Some(ctx) = ctx.upgrade() else { return };
+                let _changed = ctx.changed_on_return();
+                match ctx.learn_avatar(&peer, hash.as_deref()).await {
+                    Ok(Some(_)) => ctx.start_avatar_exchange(&peer, AvatarExchange::Learned),
+                    Ok(None) => {}
+                    Err(error) => ctx.finding("avatar_exchange_failed", error),
+                }
+            },
+            &self.runtime,
+        );
+    }
+
+    async fn exchange_avatar(&self, peer: &PeerKey, mode: AvatarExchange) -> Result<(), PeerError> {
+        let _exchange = {
+            if !self.avatar_exchanges.lock().unwrap().insert(peer.clone()) {
+                return Ok(());
+            }
+            ExchangeGuard { ctx: self, peer }
+        };
+        let wanted = {
+            let state = self.state.lock().await;
+            let snapshot = self.read(self.scope([peer])).await?;
+            if matches!(state.reachability, Reachability::Nobody)
+                || !friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer))
+            {
+                return Ok(());
+            }
+            friend_hash(&snapshot, peer)
+        };
+        let offered = self.advertised_avatar(peer).await?;
+        let announce = match mode {
+            AvatarExchange::Arrival => offered.is_some(),
+            AvatarExchange::Learned => false,
+            AvatarExchange::Publish => true,
+        };
+        if !announce && !self.missing_avatar(peer, wanted.as_deref()).await? {
+            return Ok(());
+        }
+        let stream = match self.options.transport.dial(peer).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                tracing::debug!(%error, "avatar exchange peer unavailable");
+                return Ok(());
+            }
+        };
+        let at = UnixMillis::new(
+            (self.options.clock.now().get() + 10_000).min(crate::social::MAX_UNIX_MILLIS),
+        )
+        .map_err(PeerError::Invalid)?;
+        let (expired, timeout) = tokio::sync::oneshot::channel();
+        let timer = self.options.clock.schedule(
+            at,
+            Box::new(move || {
+                let _ = expired.send(());
+            }),
+        );
+        let result = tokio::select! {
+            result = self.exchange_avatar_on(peer, stream.as_ref(), offered) => result,
+            _ = timeout => Ok(()),
+        };
+        timer.cancel();
+        stream.close();
+        result
+    }
+
+    async fn missing_avatar(
+        &self,
+        peer: &PeerKey,
+        wanted: Option<&str>,
+    ) -> Result<bool, PeerError> {
+        let Some(hash) = wanted else { return Ok(false) };
+        let state = self.state.lock().await;
+        Ok(!matches!(state.reachability, Reachability::Nobody)
+            && !state
+                .rejected_avatars
+                .contains(&(peer.clone(), hash.to_owned()))
+            && self.options.avatar_store.get(hash).await?.is_none())
+    }
+
+    async fn exchange_avatar_on(
+        &self,
+        peer: &PeerKey,
+        stream: &dyn Stream,
+        offered: Option<String>,
+    ) -> Result<(), PeerError> {
+        let hello = CoreMessage::Hello {
+            v: 1,
+            node_id: self
+                .key()
+                .canonical_text()
+                .map_err(|_| PeerError::Invalid("invalid local key"))?,
+            username: None,
+            avatar_blob_id: offered,
+            capabilities: relay::local_capabilities(self),
+        };
+        stream.send(frame::encode(&hello)?).await?;
+        let Some(payload) = stream.next_frame().await? else {
+            return Ok(());
+        };
+        let frame::WireMessage::Core(reply) = frame::decode_wire(&payload)? else {
+            return Ok(());
+        };
+        let CoreMessage::HelloOk {
+            capabilities,
+            avatar_blob_id,
+            ..
+        } = *reply
+        else {
+            return Ok(());
+        };
+        self.observe_version(peer, &capabilities);
+        if !agrees(&capabilities.features) {
+            return Ok(());
+        }
+        let wanted = self.learn_avatar(peer, avatar_blob_id.as_deref()).await?;
+        let Some(wanted) = wanted else { return Ok(()) };
+        if !self.missing_avatar(peer, Some(&wanted)).await? {
+            return Ok(());
+        }
+        let request = AvatarMessage::Request {
+            v: VERSION,
+            hash: wanted.clone(),
+        };
+        stream.send(frame::encode_avatar(request)?).await?;
+        let Some(payload) = stream.next_frame().await? else {
+            return Ok(());
+        };
+        let reply = frame::decode_wire(&payload);
+        let mut state = self.state.lock().await;
+        let snapshot = self.read(self.scope([peer])).await?;
+        if !can_exchange(&state, &snapshot, peer)
+            || friend_hash(&snapshot, peer).as_deref() != Some(&wanted)
+        {
+            return Ok(());
+        }
+        match reply {
+            Ok(frame::WireMessage::Avatar(AvatarMessage::Reply {
+                hash: received,
+                data,
+                ..
+            })) if wanted.eq_ignore_ascii_case(&received)
+                && data.as_ref().is_none_or(|data| {
+                    data.starts_with("data:")
+                        && validate_avatar(data).is_ok()
+                        && hash(data) == wanted
+                }) =>
+            {
+                if let Some(data) = data {
+                    self.options.avatar_store.put(&wanted, &data).await?;
+                }
+            }
+            _ => {
+                state.rejected_avatars.insert((peer.clone(), wanted));
+                self.finding("avatar_invalid", "an invalid avatar reply was dropped");
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn can_exchange(state: &State, snapshot: &SocialSnapshot, peer: &PeerKey) -> bool {
+    if matches!(state.reachability, Reachability::Nobody) {
+        return false;
+    }
+    let status = snapshot
+        .edges
+        .iter()
+        .find(|edge| edge.deleted_at.is_none() && edge.peer_key.as_ref() == Some(peer))
+        .map(|edge| edge.status);
+    status != Some(FriendStatus::Blocked)
+        && (matches!(state.reachability, Reachability::Open)
+            || matches!(status, Some(FriendStatus::Accepted | FriendStatus::Allowed)))
+}
+
+struct ExchangeGuard<'a> {
+    ctx: &'a Context,
+    peer: &'a PeerKey,
+}
+
+impl Drop for ExchangeGuard<'_> {
+    fn drop(&mut self) {
+        self.ctx.avatar_exchanges.lock().unwrap().remove(self.peer);
+    }
+}

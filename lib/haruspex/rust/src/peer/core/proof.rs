@@ -2,12 +2,27 @@ use crate::{
     identity::PeerKey,
     protocol::CoreMessage,
     social::{
-        FriendOutcome, FriendOutcomeProfile, FriendRequestOutcomeEvent, IncomingFriendRequest,
-        Introduction, RelayEvent, RequestId, RequestSource, UnixMillis,
+        statement_bytes, FriendOutcome, FriendOutcomeProfile, FriendRequestOutcomeEvent,
+        IncomingFriendRequest, Introduction, RelayEvent, RelayOriginBinding, RequestId,
+        RequestSource, UnixMillis,
     },
 };
 
-use super::PeerError;
+use super::{PeerError, PeerSigner};
+
+pub(crate) fn sign_outbound(
+    signer: &dyn PeerSigner,
+    to: &PeerKey,
+    message: &mut CoreMessage,
+    now: UnixMillis,
+) -> Result<Option<RelayOriginBinding>, PeerError> {
+    let Some(event) = event(signer.key(), message, now)? else {
+        return Ok(None);
+    };
+    let binding = RelayOriginBinding::new(signer.key().clone(), to.clone(), event);
+    message.set_friend_signature(signer.sign(&statement_bytes(&binding)?)?);
+    Ok(Some(binding))
+}
 
 pub(super) fn evidence(message: &CoreMessage) -> Result<Vec<u8>, serde_json::Error> {
     let Some(signature) = message.friend_signature() else {

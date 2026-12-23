@@ -1,5 +1,10 @@
 {
   "audience": "everyone",
+  "avatars": {
+    "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d": {
+      "avatar": "data:image/png;base64,AA=="
+    }
+  },
   "edges": [
     {
       "alias": null,
@@ -103,6 +108,9 @@
     }
   ],
   "findings": [],
+  "friendProfileExt": {
+    "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d": { "game": 3 }
+  },
   "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
   "name": "nancy",
   "online": [
@@ -215,5 +223,15 @@
       "vouched_by": null
     }
   ],
-  "reachability": "friends"
+  "profile": {
+    "name": "nancy",
+    "bio": "draws comics",
+    "avatar": "blake3:2f60342901e9ca56597620ced103778fef4d04679987e3076512ed5c5f6afe67",
+    "accent": 42,
+    "ext": { "game": { "v": 2, "level": 4 } }
+  },
+  "reachability": "friends",
+  "versionNotices": {
+    "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d": { "kind": "deprecated" }
+  }
 }

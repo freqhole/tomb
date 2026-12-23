@@ -6,14 +6,16 @@
 //! the contract, json with camelCase names equal to the typescript `Peer` facade's:
 //! - request `{ "method": string, "params": object }`
 //! - reply `{ "ok": true, "value": ... }` or `{ "ok": false, "error": { "code", "message" } }`,
-//!   where `code` is `not_implemented` (with `capability`), `refused`, `failed`, `bad_request` or
-//!   `unknown_method`
+//!   where `code` is `not_implemented` (with `capability`), `invalid_profile` (with
+//!   `profileError`), `refused`, `failed`, `bad_request` or `unknown_method`
 //! - event `{ "type": "changed" }`; the caller then asks for `snapshot` again
 //! - methods: `snapshot`, `addFriend {to, introduction?}`, `respondToRequest {requestId, action}`,
 //!   `manageFriend {personId, action, value?}`, `unblock {personId}`,
-//!   `setReachability {reachability}`, `setPresenceAudience {audience}`
+//!   `setReachability {reachability}`, `setPresenceAudience {audience}`, `profileGet`,
+//!   `profileUpdate {patch}`
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
-//!   outboundRequests, online, audience, reachability, findings }`, records in their wire format.
+//!   outboundRequests, online, audience, reachability, findings, profile, avatars,
+//!   friendProfileExt, versionNotices }`, records in their wire format.
 //!   the typescript projector builds the view-models, so they are written once.
 //!
 //! the whole tauri shell (tauri 2; the webview passes `invoke` and `listen` to createRemotePeer):
@@ -84,7 +86,7 @@ use crate::{
     },
 };
 
-use super::{PeerCore, PeerError};
+use super::{PeerCore, PeerError, ProfilePatch};
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
 type Method = for<'a> fn(&'a PeerCore, Value) -> Reply<'a>;
@@ -108,6 +110,10 @@ const METHODS: &[(&str, Method)] = &[
     ("setPresenceAudience", |core, params| {
         Box::pin(set_audience(core, params))
     }),
+    ("profileGet", |core, _| Box::pin(profile_get(core))),
+    ("profileUpdate", |core, params| {
+        Box::pin(profile_update(core, params))
+    }),
 ];
 
 /// a stable error for the reply; `code` is what a caller branches on.
@@ -119,6 +125,8 @@ pub struct BridgeError {
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capability: Option<&'static str>,
+    #[serde(rename = "profileError", skip_serializing_if = "Option::is_none")]
+    pub profile_error: Option<&'static str>,
 }
 
 impl BridgeError {
@@ -127,6 +135,7 @@ impl BridgeError {
             code,
             message: message.to_string(),
             capability: None,
+            profile_error: None,
         }
     }
 
@@ -144,6 +153,13 @@ impl BridgeError {
 impl From<PeerError> for BridgeError {
     fn from(error: PeerError) -> Self {
         let code = match &error {
+            PeerError::InvalidProfile(error) => {
+                let code = error.code();
+                return Self {
+                    profile_error: Some(code),
+                    ..Self::new("invalid_profile", format!("profile not changed: {code}"))
+                };
+            }
             PeerError::Refused(_) | PeerError::Invalid(_) => "refused",
             PeerError::Social(SocialError::Store(_)) => "failed",
             PeerError::Social(_) => "refused",
@@ -230,6 +246,10 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "pendingRequests": social.pending_requests,
         "outboundRequests": social.outbound_requests,
         "online": online,
+        "profile": snapshot.profile,
+        "avatars": snapshot.avatars,
+        "friendProfileExt": snapshot.friend_profile_ext,
+        "versionNotices": snapshot.version_notices,
         "audience": match snapshot.audience {
             PresenceAudience::Friends => "friends",
             PresenceAudience::Everyone => "everyone",
@@ -244,6 +264,20 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
             .map(|finding| json!({ "code": finding.code, "detail": finding.detail }))
             .collect::<Vec<_>>(),
     }))
+}
+
+async fn profile_get(core: &PeerCore) -> Result<Value, BridgeError> {
+    serde_json::to_value(core.profile_get().await?)
+        .map_err(|error| BridgeError::new("failed", error))
+}
+
+async fn profile_update(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        patch: ProfilePatch,
+    }
+    let Params { patch } = params(value)?;
+    done(core.profile_update(patch).await)
 }
 
 async fn add_friend(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {

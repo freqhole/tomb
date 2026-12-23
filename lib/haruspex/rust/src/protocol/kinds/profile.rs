@@ -33,7 +33,7 @@ where
     ext.serialize(serializer)
 }
 
-fn valid_profile_ext(ext: &Ext) -> bool {
+pub(crate) fn valid_profile_ext(ext: &Ext) -> bool {
     if !ext.is_valid() {
         return false;
     }

@@ -4,23 +4,25 @@ mod probe;
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use crate::{
     friend::FriendStatus as EdgeStatus,
     identity::{PeerKey, Signature},
     peer::{
-        Clock, IdSource, PeerCore, PeerError, PeerOptions, PeerRelayOptions, PeerSigner, Transport,
-        PEER_CORE_APP,
+        avatar::MemoryAvatarStore, Clock, IdSource, PeerCore, PeerError, PeerOptions,
+        PeerRelayOptions, PeerSigner, ProfilePatch, Transport, PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
     relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
     social::{
         parse_presence_audience, AppGrantBody, DeltaOperation, FriendRequestStatus,
-        MemorySocialStore, PresenceAudience, Reachability, RequestId, Scope, ScopedVerb,
-        SenderProfile, SocialDelta, SocialRecord, SocialStore, Verb,
+        MemorySocialStore, PresenceAudience, ProfileAudience, ProfileDisclosureRule, ProfileField,
+        ProfilePolicy, Reachability, RequestId, Scope, ScopedVerb, SenderProfile, SocialDelta,
+        SocialRecord, SocialStore, Verb,
     },
+    version::{AgentInfo, VersionPolicy},
 };
 
 use super::{
@@ -35,6 +37,8 @@ pub struct CoreScenarioPeer {
     options: CoreOptions,
     network: LoopbackNetwork,
     probe: Mutex<Option<ProbeView>>,
+    avatar_reply: Mutex<Option<Value>>,
+    profile_reply: Mutex<Option<Value>>,
 }
 
 struct CoreOptions {
@@ -46,6 +50,9 @@ struct CoreOptions {
     ids: Arc<dyn IdSource>,
     reachability: Reachability,
     relay: PeerRelayOptions,
+    avatars: Arc<MemoryAvatarStore>,
+    agent: Option<AgentInfo>,
+    version_policy: Option<VersionPolicy>,
 }
 
 impl CoreOptions {
@@ -60,6 +67,15 @@ impl CoreOptions {
         );
         options.reachability = self.reachability;
         options.relay = Some(self.relay.clone());
+        options.avatar_store = self.avatars.clone();
+        options.agent = self.agent.clone();
+        options.version_policy = self.version_policy.clone();
+        options.profile_disclosure = Some(ProfilePolicy {
+            disclosure: vec![ProfileDisclosureRule {
+                audience: ProfileAudience::Friend,
+                fields: vec![ProfileField::Ext("game".to_owned())],
+            }],
+        });
         PeerCore::open(options)
     }
 }
@@ -133,8 +149,15 @@ pub async fn build_peer_world(
             store,
             transport: Arc::new(faults::Outgoing {
                 transport: network.transport_for(member.key.clone()),
-                sends: setup.and_then(|setup| setup.sends),
-                alters: setup.and_then(|setup| setup.alters),
+                faults: faults::Faults {
+                    sends: setup.and_then(|setup| setup.sends),
+                    alters: setup.and_then(|setup| setup.alters),
+                    wrong_avatar: name == CastName::Nancy
+                        && scenario.name == "avatar-hash-mismatch-dropped",
+                    previous: setup
+                        .is_some_and(|setup| setup.previous == Some(true))
+                        .then(|| (name, clock.clone())),
+                },
             }),
             signer: Arc::new(CastSigner(name)),
             clock: Arc::new(clock.clone()),
@@ -156,6 +179,9 @@ pub async fn build_peer_world(
                     .map(|relay| cast_key(*relay).clone())
                     .collect(),
             },
+            avatars: Arc::new(MemoryAvatarStore::default()),
+            agent: setup.and_then(|setup| setup.agent.clone()),
+            version_policy: scenario.policy.clone(),
         };
         let core = options.open().map_err(display)?;
         peers.push(CoreScenarioPeer {
@@ -164,6 +190,8 @@ pub async fn build_peer_world(
             options,
             network: network.clone(),
             probe: Mutex::new(None),
+            avatar_reply: Mutex::new(None),
+            profile_reply: Mutex::new(None),
         });
     }
     Ok(ScenarioEnv::new(peers, clock, network))
@@ -209,6 +237,56 @@ impl ScenarioPeer for CoreScenarioPeer {
             }
         };
         match command {
+            "writeOwnAvatar" => {
+                let mut picture = probe::PICTURE.to_owned();
+                if let Some(bytes) = args.get("bytes") {
+                    let prefix = "data:image/png;x;base64,";
+                    let length = bytes
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .filter(|&n| {
+                            (prefix.len()..=crate::social::PROFILE_AVATAR_MAX_BYTES).contains(&n)
+                        })
+                        .ok_or("invalid avatar byte length")?;
+                    picture = prefix.to_owned() + &"A".repeat(length - prefix.len());
+                }
+                core.profile_update(ProfilePatch {
+                    avatar: Some(Some(picture)),
+                    ..ProfilePatch::default()
+                })
+                .await
+                .map_err(display)
+            }
+            "setProfile" => {
+                let patch = serde_json::from_value(
+                    args.get("patch").cloned().ok_or("profile patch required")?,
+                )
+                .map_err(display)?;
+                let actual = match core.profile_update(patch).await {
+                    Ok(()) => None,
+                    Err(PeerError::InvalidProfile(error)) => Some(error.code()),
+                    Err(error) => return Err(display(error)),
+                };
+                let expected = args.get("refused").and_then(Value::as_str);
+                if actual != expected {
+                    return Err(format!(
+                        "expected profile refusal {expected:?}, got {actual:?}"
+                    ));
+                }
+                Ok(())
+            }
+            "probeProfile" => {
+                let reply =
+                    probe::profile(&self.network, self.options.signer.key(), &key("to")?).await?;
+                *self.profile_reply.lock().await = Some(reply);
+                Ok(())
+            }
+            "probeAvatar" => {
+                let reply =
+                    probe::avatar(&self.network, self.options.signer.key(), &key("to")?).await?;
+                *self.avatar_reply.lock().await = Some(reply);
+                Ok(())
+            }
             "probe" => {
                 let result =
                     probe::send(&self.network, self.options.signer.key(), &key("to")?, args)
@@ -306,11 +384,35 @@ impl ScenarioPeer for CoreScenarioPeer {
         }
         view.dials = Some(dials);
         view.probe = self.probe.lock().await.clone();
+        view.avatar_reply = self.avatar_reply.lock().await.clone();
+        view.profile_reply = self.profile_reply.lock().await.clone();
+        let mut own = serde_json::to_value(&snapshot.profile).map_err(display)?;
+        own["ext"] = json!(probe::ext_versions(&own["ext"]));
+        view.profile = Some(own);
+        let mut notices = Vec::with_capacity(snapshot.version_notices.len());
+        for (peer, notice) in &snapshot.version_notices {
+            let mut notice = serde_json::to_value(notice).map_err(display)?;
+            notice["peer"] = json!(name_of(peer)?);
+            notices.push(notice);
+        }
+        notices.sort_by(|left, right| left["peer"].as_str().cmp(&right["peer"].as_str()));
+        view.version_notices = Some(notices);
+        view.self_avatar_bytes = snapshot
+            .avatars
+            .get(self.options.signer.key())
+            .and_then(|view| view.avatar.as_ref())
+            .map(String::len);
         view.findings = snapshot
             .findings
             .into_iter()
             .map(|finding| finding.code.to_owned())
             .collect();
+        view.invalid_avatar_count = Some(
+            view.findings
+                .iter()
+                .filter(|code| *code == "avatar_invalid")
+                .count(),
+        );
         for edge in snapshot
             .social
             .edges
@@ -333,6 +435,31 @@ impl ScenarioPeer for CoreScenarioPeer {
             friend.alias = Some(edge.alias.clone());
             friend.tags = Some(edge.tags.clone());
             if !matches!(status, FriendStatus::Blocked) {
+                let ext = snapshot
+                    .friend_profile_ext
+                    .get(&key)
+                    .into_iter()
+                    .flatten()
+                    .map(|(key, version)| format!("{key}:{version}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                view.cards.insert(
+                    friend.peer.clone(),
+                    json!({
+                        "name": friend.name,
+                        "bio": edge.card.as_ref().and_then(|card| card.bio.as_ref()),
+                        "accent": edge.card.as_ref().and_then(|card| card.accent),
+                        "ext": ext,
+                    }),
+                );
+                let avatar = snapshot.avatars.get(&key);
+                view.avatars.insert(
+                    friend.peer.clone(),
+                    match avatar {
+                        Some(view) if view.avatar_pending => json!("pending"),
+                        view => json!(view.and_then(|view| view.avatar.as_ref()).map(String::len)),
+                    },
+                );
                 friend.presence = Some(if snapshot.online.contains(&key) {
                     FriendPresence::Online
                 } else if edge.last_seen_at.is_some() {

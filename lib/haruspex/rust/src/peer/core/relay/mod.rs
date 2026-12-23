@@ -8,10 +8,10 @@ use crate::{
     identity::{signing::base64url_decode, PeerKey},
     protocol::codec::FriendSignature,
     protocol::{
-        decode_with_registry, encode_with_registry, BrowseCapability, Capabilities, CoreMessage,
-        FriendzMessage, RegisteredMessage, RelayAckReason, RelayAckResult, RelayMessage,
-        RelayWireItem, MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE,
-        RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,
+        encode_with_registry, kinds::avatar, BrowseCapability, Capabilities, CoreMessage,
+        RegisteredMessage, RelayAckReason, RelayAckResult, RelayMessage, RelayWireItem,
+        MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION,
+        RELAY_ITEM_KINDS,
     },
     relay::{relay_item_id, RelayHoldFor, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal},
     social::{
@@ -22,11 +22,14 @@ use crate::{
     },
 };
 
-use super::{Context, PeerError, PeerRelayOptions};
+use super::{
+    frame::{decode_wire as decode, encode as encode_frame, WireMessage},
+    Context, PeerError, PeerRelayOptions,
+};
 
 pub(super) const MAX_RELAYS: usize = 3;
 const WATCH_MS: i64 = 60_000;
-const RELAY_PULL_FEATURE: &str = "relay-pull";
+pub(super) const RELAY_PULL_FEATURE: &str = "relay-pull";
 const OUTBOX_POLICY: RelayPolicy = RelayPolicy {
     hold_for: RelayHoldFor::Friends,
     max_items: u64::MAX,
@@ -35,12 +38,6 @@ const OUTBOX_POLICY: RelayPolicy = RelayPolicy {
     max_payload_bytes: u64::MAX,
     max_ttl_ms: u64::MAX,
 };
-
-pub(super) enum WireMessage {
-    Core(Box<CoreMessage>),
-    Relay(RelayMessage),
-    Other,
-}
 
 #[derive(Deserialize)]
 struct FriendPayload {
@@ -90,32 +87,12 @@ struct FriendItem {
     authority: Option<Vec<DeviceOp>>,
 }
 
-pub(super) fn decode(frame: &[u8]) -> Result<WireMessage, PeerError> {
-    let value = serde_json::from_slice(frame)?;
-    Ok(match decode_with_registry(value, RELAY_ITEM_KINDS)? {
-        RegisteredMessage::Core(message) => WireMessage::Core(Box::new(message)),
-        RegisteredMessage::Registered(message) => WireMessage::Relay(message),
-        RegisteredMessage::Unsupported(_) | RegisteredMessage::AppExtension { .. } => {
-            match super::frame::decode(frame)? {
-                FriendzMessage::Core(message) => WireMessage::Core(Box::new(message)),
-                FriendzMessage::Unsupported(_) | FriendzMessage::AppExtension { .. } => {
-                    WireMessage::Other
-                }
-            }
-        }
-    })
-}
-
 pub(super) fn encode(message: &RelayMessage) -> Result<Vec<u8>, PeerError> {
     let value = encode_with_registry(
         &RegisteredMessage::Registered(message.clone()),
         RELAY_ITEM_KINDS,
     )?;
-    Ok(serde_json::to_vec(&value)?)
-}
-
-pub(super) fn encode_core(message: &CoreMessage) -> Result<Vec<u8>, PeerError> {
-    Ok(serde_json::to_vec(&FriendzMessage::Core(message.clone()))?)
+    Ok(encode_frame(&value)?)
 }
 
 fn encode_base64url(bytes: &[u8]) -> String {
@@ -636,6 +613,14 @@ pub(super) async fn hand_off(
     }
     let mut accepted = 0;
     for relay in candidates.into_iter().take(MAX_RELAYS) {
+        let avatar = if matches!(
+            stored.reachability.unwrap_or(ctx.options.reachability),
+            Reachability::Nobody
+        ) {
+            None
+        } else {
+            ctx.offered_avatar(&relay, &snapshot).await?
+        };
         let stream = match ctx.options.transport.dial(&relay).await {
             Ok(stream) => stream,
             Err(crate::peer::DialError { .. }) => continue,
@@ -648,20 +633,26 @@ pub(super) async fn hand_off(
                     .canonical_text()
                     .map_err(|_| PeerError::Invalid("invalid local key"))?,
                 username: None,
-                avatar_blob_id: None,
-                capabilities: Capabilities::new(BrowseCapability::Knock)
-                    .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION),
+                avatar_blob_id: avatar,
+                capabilities: local_capabilities(ctx),
             };
-            stream.send(encode_core(&hello)?).await?;
+            stream.send(encode_frame(&hello)?).await?;
             let Some(frame) = stream.next_frame().await? else {
                 return Ok::<_, PeerError>(None);
             };
             let WireMessage::Core(message) = decode(&frame)? else {
                 return Ok(None);
             };
-            let CoreMessage::HelloOk { capabilities, .. } = *message else {
+            let CoreMessage::HelloOk {
+                capabilities,
+                avatar_blob_id,
+                ..
+            } = *message
+            else {
                 return Ok(None);
             };
+            ctx.observe_version(&relay, &capabilities);
+            ctx.observe_avatar_reply(&relay, &capabilities, avatar_blob_id);
             if !agreed_relay(&capabilities.features) {
                 return Ok(None);
             }
@@ -754,6 +745,7 @@ pub(super) async fn refresh(
         candidates(options, ctx, &snapshot)
     };
     for peer in peers.into_iter().take(MAX_RELAYS) {
+        let avatar = ctx.advertised_avatar(&peer).await?;
         let stream = match ctx.options.transport.dial(&peer).await {
             Ok(stream) => stream,
             Err(crate::peer::DialError { .. }) => continue,
@@ -766,21 +758,26 @@ pub(super) async fn refresh(
                     .canonical_text()
                     .map_err(|_| PeerError::Invalid("invalid local key"))?,
                 username: None,
-                avatar_blob_id: None,
-                capabilities: Capabilities::new(BrowseCapability::Knock)
-                    .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
-                    .with_feature(RELAY_PULL_FEATURE, 1),
+                avatar_blob_id: avatar,
+                capabilities: local_capabilities(ctx).with_feature(RELAY_PULL_FEATURE, 1),
             };
-            stream.send(encode_core(&hello)?).await?;
+            stream.send(encode_frame(&hello)?).await?;
             let Some(frame) = stream.next_frame().await? else {
                 return Ok::<_, PeerError>(());
             };
             let WireMessage::Core(message) = decode(&frame)? else {
                 return Ok(());
             };
-            let CoreMessage::HelloOk { capabilities, .. } = *message else {
+            let CoreMessage::HelloOk {
+                capabilities,
+                avatar_blob_id,
+                ..
+            } = *message
+            else {
                 return Ok(());
             };
+            ctx.observe_version(&peer, &capabilities);
+            ctx.observe_avatar_reply(&peer, &capabilities, avatar_blob_id);
             if !agreed_relay(&capabilities.features) {
                 return Ok(());
             }
@@ -810,7 +807,9 @@ pub(super) fn watch_delay() -> i64 {
 }
 
 pub(super) fn local_capabilities(ctx: &Context) -> Capabilities {
-    let capabilities = Capabilities::new(BrowseCapability::Knock);
+    let mut capabilities =
+        Capabilities::new(BrowseCapability::Knock).with_feature(avatar::FEATURE, avatar::VERSION);
+    capabilities.agent = ctx.options.agent.clone();
     if relay_configured(ctx) {
         capabilities.with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
     } else {

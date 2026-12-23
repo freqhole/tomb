@@ -3910,7 +3910,6 @@ name = "hello-cli"
 version = "0.3.32"
 dependencies = [
  "clap",
- "dialoguer",
  "getrandom 0.4.4",
  "haruspex",
  "iroh",
@@ -3921,20 +3920,15 @@ dependencies = [
 name = "hello-tauri"
 version = "0.3.32"
 dependencies = [
- "clap",
- "futures-util",
  "getrandom 0.4.4",
  "haruspex",
- "hex",
  "iroh",
- "serde",
  "serde_json",
  "sqlx",
  "tauri",
  "tauri-build",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]

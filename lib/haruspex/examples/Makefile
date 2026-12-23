@@ -15,7 +15,7 @@ help:
 	@printf '%s\n' \
 		'hello haruspex examples:' \
 		'  make install                 install the two frontend dependency sets' \
-		'  make pwa [PORT=5173]         start hello-pwa' \
+		'  make pwa [PORT=5173]         start hello-pwa (use another port for a second identity)' \
 		'  make haruspex                legacy alias for hello-pwa' \
 		'  make tauri [NAME=nancy]      start hello-tauri (Vite on port 5174)' \
 		'  make cli [NAME=rollo]        run the standalone hello-cli' \

@@ -7,7 +7,7 @@ use crate::{
     record::RecordLimits,
     social::{
         parse_presence_audience, OpaqueSocialRecord, PresenceAudience, Reachability, RecordId,
-        SocialStore, UnixMillis,
+        SocialStore, SocialTransaction, UnixMillis,
     },
 };
 
@@ -158,6 +158,18 @@ async fn save(
     value: Value,
 ) -> Result<(), PeerError> {
     let mut tx = store.begin().await?;
+    put(tx.as_mut(), kind, id, now, value).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn put(
+    tx: &mut dyn SocialTransaction,
+    kind: &str,
+    id: &RecordId,
+    now: UnixMillis,
+    value: Value,
+) -> Result<(), PeerError> {
     let existing = tx.load_opaque(kind, id, RecordLimits::DEFAULT).await?;
     let next = next_record(kind, id.clone(), existing.as_ref(), now, value)?;
     tx.compare_exchange_opaque(
@@ -168,7 +180,6 @@ async fn save(
         RecordLimits::DEFAULT,
     )
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 

@@ -1,6 +1,13 @@
 {
   "name": "bridge-setup",
   "cast": ["nancy", "sluggo", "fritzi", "rollo", "butch", "irma", "oona", "phil"],
+  "policy": {
+    "onUnknown": "allow",
+    "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "1.2.0" }] }]
+  },
+  "peers": {
+    "sluggo": { "agent": { "name": "skein", "version": "1.1.0" } }
+  },
   "steps": [
     { "peer": "fritzi", "do": "setPresenceAudience", "args": { "audience": "nobody" } },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
@@ -12,6 +19,8 @@
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy", "introduction": "we met at the pond" } },
     { "peer": "oona", "do": "addFriend", "args": { "to": "nancy" } },
     { "peer": "phil", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "setProfile", "args": { "patch": { "ext": { "game": { "v": 3 } } } } },
     { "settle": true }
   ]
 }

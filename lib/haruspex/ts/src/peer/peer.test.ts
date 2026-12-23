@@ -1,8 +1,27 @@
 import { expect, it, vi } from "vitest";
 import { cast, castSigner, createSeqIds } from "../testing/peer/cast.js";
 import { buildWorld } from "../testing/peer/world.js";
-import { createPeer } from "./peer.js";
+import { createPeer, createPeerSocialSnapshot } from "./peer.js";
 import { createPeerCoreStore } from "./core/ids.js";
+import { createMemorySocialStore } from "../social/store/memory.js";
+
+it("seeds an app-owned social store for the peer core", async () => {
+  const { clock, peers, network } = buildWorld(["sluggo"]);
+  const { key, card } = cast.nancy;
+  const peer = createPeer({
+    identity: { key, card },
+    clock,
+    ids: createSeqIds("app-owned-store"),
+    store: createMemorySocialStore(createPeerSocialSnapshot(key)),
+    transport: network.transportFor(key),
+    signer: castSigner("nancy"),
+  });
+
+  expect(await peer.addFriend(peers.sluggo.key)).toEqual({ ok: true });
+  await network.settle();
+  expect((await peers.sluggo.snapshot()).requests.pendingCount).toBe(1);
+  await peer.close();
+});
 
 it("projects real request details, resolves by id, and preserves person tone across views", async () => {
   const { peers, network } = buildWorld(["nancy", "sluggo"]);

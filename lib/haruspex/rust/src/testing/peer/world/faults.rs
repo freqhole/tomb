@@ -5,23 +5,34 @@ use serde_json::Value;
 
 use crate::{
     identity::PeerKey,
-    peer::{Cancel, DialError, Stream, StreamHandler, Transport},
+    peer::{sign_fixture_message, Cancel, Clock, DialError, Stream, StreamHandler, Transport},
+    protocol::CoreMessage,
     relay::{RelayItem, RelayPolicy, RelayPutResult, RelayStore},
     social::UnixMillis,
 };
 
-use super::super::{Alters, Sends};
+use super::{
+    super::{Alters, CastName, ManualClock, Sends},
+    CastSigner,
+};
 
 pub(super) struct Outgoing<T> {
     pub transport: T,
+    pub faults: Faults,
+}
+
+#[derive(Clone)]
+pub(super) struct Faults {
     pub sends: Option<Sends>,
     pub alters: Option<Alters>,
+    pub wrong_avatar: bool,
+    pub previous: Option<(CastName, ManualClock)>,
 }
 
 struct AlterFrame {
     inner: Box<dyn Stream>,
-    sends: Option<Sends>,
-    alters: Option<Alters>,
+    peer: PeerKey,
+    faults: Faults,
 }
 
 const MONTH_MS: i64 = 30 * 86_400_000;
@@ -83,39 +94,40 @@ impl<T: Transport> Transport for Outgoing<T> {
 
     async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, DialError> {
         let inner = self.transport.dial(to).await?;
-        if !self.wraps_faults() {
+        if !self.faults.active() {
             return Ok(inner);
         }
         Ok(Box::new(AlterFrame {
             inner,
-            sends: self.sends,
-            alters: self.alters,
+            peer: to.clone(),
+            faults: self.faults.clone(),
         }))
     }
 
     fn on_stream(&self, handler: StreamHandler) -> Cancel {
-        if !self.wraps_faults() {
+        if !self.faults.active() {
             return self.transport.on_stream(handler);
         }
-        let sends = self.sends;
-        let alters = self.alters;
+        let faults = self.faults.clone();
         self.transport.on_stream(Arc::new(move |from, inner| {
             handler(
-                from,
+                from.clone(),
                 Box::new(AlterFrame {
                     inner,
-                    sends,
-                    alters,
+                    peer: from,
+                    faults: faults.clone(),
                 }),
             )
         }))
     }
 }
 
-impl<T> Outgoing<T> {
-    fn wraps_faults(&self) -> bool {
+impl Faults {
+    fn active(&self) -> bool {
         matches!(self.sends, Some(Sends::Unsigned | Sends::TamperedDeadline))
             || self.alters == Some(Alters::Payload)
+            || self.wrong_avatar
+            || self.previous.is_some()
     }
 }
 
@@ -123,7 +135,32 @@ impl<T> Outgoing<T> {
 impl Stream for AlterFrame {
     async fn send(&self, frame: Vec<u8>) -> io::Result<()> {
         let mut message: Value = serde_json::from_slice(&frame)?;
-        if let (Some(mode), Some(body)) = (self.sends, message.as_object_mut()) {
+        if let Some((name, clock)) = &self.faults.previous {
+            let fields = match message["type"].as_str() {
+                Some("friend-request") => Some(["sentAt", "expiresAt"]),
+                Some("friend-accept" | "friend-reject") => Some(["resolvedAt", "requestDeadline"]),
+                _ => None,
+            };
+            if let Some(fields) = fields {
+                let body = message
+                    .as_object_mut()
+                    .ok_or_else(|| io::Error::other("expected a friend frame"))?;
+                for field in fields {
+                    body.remove(field);
+                }
+                let mut core: CoreMessage = serde_json::from_value(message)?;
+                sign_fixture_message(&CastSigner(*name), &self.peer, &mut core, clock.now())
+                    .map_err(io::Error::other)?;
+                message = serde_json::to_value(core)?;
+            }
+        }
+        if self.faults.wrong_avatar
+            && message["type"] == "haruspex:avatar"
+            && message["data"].is_string()
+        {
+            message["data"] = Value::String("data:image/png;base64,AQ==".to_owned());
+        }
+        if let (Some(mode), Some(body)) = (self.faults.sends, message.as_object_mut()) {
             match mode {
                 Sends::Unsigned => {
                     body.remove("signature");
@@ -138,7 +175,7 @@ impl Stream for AlterFrame {
                 Sends::VouchedClaim => {}
             }
         }
-        if self.alters == Some(Alters::Payload)
+        if self.faults.alters == Some(Alters::Payload)
             && message.get("type").and_then(Value::as_str) == Some("haruspex:relay-items")
         {
             if let Some(items) = message.get_mut("items").and_then(Value::as_array_mut) {

@@ -2,9 +2,97 @@ use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
-    peer::Transport,
+    peer::{avatar::hash, Stream, Transport},
     testing::peer::{Fields, LoopbackNetwork, ProbeView},
 };
+
+pub(super) const PICTURE: &str = "data:image/png;base64,AA==";
+
+pub(super) fn ext_versions(value: &Value) -> String {
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some(format!("{key}:{}", value.get("v")?.as_f64()?)))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+async fn exchange(stream: &dyn Stream, message: Value) -> Result<Option<Value>, String> {
+    stream
+        .send(serde_json::to_vec(&message).map_err(|error| error.to_string())?)
+        .await
+        .map_err(|error| error.to_string())?;
+    stream
+        .next_frame()
+        .await
+        .map_err(|error| error.to_string())?
+        .map(|frame| serde_json::from_slice(&frame).map_err(|error| error.to_string()))
+        .transpose()
+}
+
+pub(super) async fn avatar(
+    network: &LoopbackNetwork,
+    from: &PeerKey,
+    to: &PeerKey,
+) -> Result<Value, String> {
+    let stream = network
+        .probe_transport_for(from.clone())
+        .dial(to)
+        .await
+        .map_err(|error| error.to_string())?;
+    let result = async {
+        let Some(hello) = exchange(
+            stream.as_ref(),
+            json!({
+                "type": "hello", "v": 1, "nodeId": from,
+                "capabilities": {"browse": "knock", "features": {"profile-avatar": 1}}
+            }),
+        )
+        .await?
+        else {
+            return Ok(json!("silent"));
+        };
+        if hello["type"] != "hello-ok" {
+            return Err("expected hello-ok".to_owned());
+        }
+        let reply = exchange(
+            stream.as_ref(),
+            json!({
+                "type": "haruspex:avatar-request", "v": 1, "hash": hash(PICTURE)
+            }),
+        )
+        .await?
+        .filter(|value| value["type"] == "haruspex:avatar")
+        .ok_or("expected a profile picture reply")?;
+        Ok(json!({"advertised": hello.get("avatarBlobId").is_some(), "data": reply["data"]}))
+    }
+    .await;
+    stream.close();
+    result
+}
+
+pub(super) async fn profile(
+    network: &LoopbackNetwork,
+    from: &PeerKey,
+    to: &PeerKey,
+) -> Result<Value, String> {
+    let stream = network
+        .probe_transport_for(from.clone())
+        .dial(to)
+        .await
+        .map_err(|error| error.to_string())?;
+    let result = exchange(stream.as_ref(), json!({"type": "profile-request", "v": 1})).await;
+    stream.close();
+    match result? {
+        None => Ok(json!("silent")),
+        Some(reply) if reply["type"] == "profile-response" => Ok(json!({
+            "name": reply["username"], "bio": reply["bio"], "avatar": reply["avatarDataUrl"],
+            "accent": reply["accentColor"], "ext": ext_versions(&reply["ext"]),
+        })),
+        Some(_) => Err("expected a profile response".to_owned()),
+    }
+}
 
 pub(super) async fn send(
     network: &LoopbackNetwork,

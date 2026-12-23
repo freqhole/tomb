@@ -1,6 +1,7 @@
 //! the peer core and its runtime ports, independent of transport adapters and hosts.
 //! remove this module with its peer consumers; the protocol and stores do not need it.
 
+pub mod avatar;
 mod bridge;
 mod clock;
 mod core;
@@ -16,9 +17,12 @@ pub use crate::social::Reachability;
 pub(crate) use bridge::handle as bridge_handle;
 pub use bridge::{changed_event, BridgeError, PeerBridge};
 pub use clock::SystemClock;
+#[cfg(any(test, feature = "test-utils"))]
+pub(crate) use core::proof::sign_outbound as sign_fixture_message;
 pub use core::{
-    ChangeHook, PeerCore, PeerError, PeerFinding, PeerOptions, PeerRelayOptions, PeerSigner,
-    PeerSnapshot, PEER_CORE_APP,
+    AvatarView, ChangeHook, PeerCore, PeerError, PeerFinding, PeerOptions, PeerProfile,
+    PeerRelayOptions, PeerSigner, PeerSnapshot, ProfilePatch, ProfileUpdateError, VersionNotice,
+    PEER_CORE_APP,
 };
 pub use ids::RandomIds;
 #[cfg(feature = "iroh")]

@@ -1,0 +1,110 @@
+//! release policy at the receiving boundary. a reported agent never grants authority.
+
+use std::{collections::HashMap, sync::Mutex};
+
+use serde::Serialize;
+
+use crate::{
+    identity::PeerKey,
+    peer::Stream,
+    protocol::{negotiate, Capabilities, CoreMessage},
+    version::{evaluate_peer, OnUnknown, Semver, Verdict},
+};
+
+use crate::peer::core::{frame, relay::local_capabilities, Context};
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum VersionNotice {
+    Deprecated,
+    UpdateRequired { min: Semver },
+}
+
+#[derive(Default)]
+pub(in crate::peer::core) struct Versions(Mutex<HashMap<PeerKey, Verdict>>);
+
+impl Versions {
+    pub(in crate::peer::core) fn notices(&self) -> HashMap<PeerKey, VersionNotice> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(peer, verdict)| {
+                let notice = match verdict {
+                    Verdict::Deprecated { .. } => VersionNotice::Deprecated,
+                    Verdict::UpdateRequired { min, .. } => {
+                        VersionNotice::UpdateRequired { min: min.clone() }
+                    }
+                    Verdict::Ok | Verdict::Unknown { .. } => return None,
+                };
+                Some((peer.clone(), notice))
+            })
+            .collect()
+    }
+}
+
+impl Context {
+    pub(in crate::peer::core) fn observe_version(&self, peer: &PeerKey, remote: &Capabilities) {
+        let Some(policy) = self.options.version_policy.as_ref() else {
+            return;
+        };
+        let agreed = negotiate(
+            Some(&local_capabilities(self).features),
+            Some(&remote.features),
+        );
+        let verdict = evaluate_peer(remote.agent.as_ref(), &agreed, policy);
+        let mut verdicts = self.versions.0.lock().unwrap();
+        if verdicts.get(peer) != Some(&verdict) {
+            verdicts.insert(peer.clone(), verdict);
+            drop(verdicts);
+            self.changed();
+        }
+    }
+
+    pub(in crate::peer::core) async fn refuses_version(
+        &self,
+        from: &PeerKey,
+        kind: &str,
+        stream: &dyn Stream,
+        silent: bool,
+    ) -> bool {
+        if matches!(kind, "hello" | "hello-ok" | "haruspex:device-ops" | "error") {
+            return false;
+        }
+        let verdict = self.versions.0.lock().unwrap().get(from).cloned();
+        let min = match verdict {
+            Some(Verdict::UpdateRequired { min, .. }) => Some(min),
+            Some(Verdict::Unknown {
+                action: OnUnknown::Deny,
+            }) => None,
+            _ => return false,
+        };
+        if !silent {
+            let release = match &min {
+                Some(min) => format!("a release below {min}"),
+                None => "a peer that reports no release".to_owned(),
+            };
+            self.finding(
+                "version_refused",
+                format!("a {kind} from {release} was refused"),
+            );
+            if let Some(min) = min {
+                let reply = CoreMessage::Error {
+                    v: 1,
+                    code: "update_required".to_owned(),
+                    message: min.to_string(),
+                };
+                match frame::encode(&reply) {
+                    Ok(frame) => {
+                        if let Err(error) = stream.send(frame).await {
+                            tracing::debug!(%error, "could not send the release refusal");
+                        }
+                    }
+                    Err(error) => self.finding("inbound_error", error),
+                }
+            }
+        }
+        true
+    }
+}

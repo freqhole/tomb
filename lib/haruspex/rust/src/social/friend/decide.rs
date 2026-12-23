@@ -124,10 +124,7 @@ pub(in crate::social) fn decide_contact_card(
     let Some(card) = normalize_contact_card(&event.card) else {
         return Ok(claimless(Vec::new()));
     };
-    let same = edge.card.as_ref().is_some_and(|stored| {
-        stored.name == card.name && stored.bio == card.bio && stored.accent == card.accent
-    });
-    if same {
+    if edge.card.as_ref() == Some(&card) {
         return Ok(claimless(Vec::new()));
     }
     updated(edge.clone(), |edge| edge.card = Some(card), now)
