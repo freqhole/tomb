@@ -1,4 +1,8 @@
 AvatarStore
+BridgeEvent
+BridgeReply
+BridgeRequest
+Channel
 DeviceNotice
 DevicePlatform
 DeviceSnapshot
@@ -9,6 +13,7 @@ LinkHostError
 LinkHostOptions
 LinkHostResult
 LinkOfferOptions
+OwnProfile
 Peer
 PeerCapability
 PeerDeviceLink
@@ -16,14 +21,19 @@ PeerDevices
 PeerFromLinkOptions
 PeerLinkOffer
 PeerOptions
+PeerProfile
 PeerResult
 PeerSnapshot
 PresenceAudience
+ProfilePatch
+ProfileUpdateError
 Reachability
+RemotePeer
 createIndexedDbAvatarStore
 createLinkHost
 createMemoryAvatarStore
 createPeer
 createPeerFromLink
+createRemotePeer
 randomIds
 systemClock

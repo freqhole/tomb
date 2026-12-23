@@ -1,0 +1,362 @@
+//! a shell-neutral bridge from a webview (or any remote caller) to one `PeerCore`. a shell needs
+//! two pieces: forward each request to `PeerBridge::handle` and its reply back, and forward
+//! `changed_event()` whenever `PeerOptions::on_change` fires. no haruspex logic and no per-method
+//! code lives in a shell. the typescript side is `createRemotePeer` on the peer subpath.
+//!
+//! the contract, json with camelCase names equal to the typescript `Peer` facade's:
+//! - request `{ "method": string, "params": object }`
+//! - reply `{ "ok": true, "value": ... }` or `{ "ok": false, "error": { "code", "message" } }`,
+//!   where `code` is `not_implemented` (with `capability`), `refused`, `failed`, `bad_request` or
+//!   `unknown_method`
+//! - event `{ "type": "changed" }`; the caller then asks for `snapshot` again
+//! - methods: `snapshot`, `addFriend {to, introduction?}`, `respondToRequest {requestId, action}`,
+//!   `manageFriend {personId, action, value?}`, `unblock {personId}`,
+//!   `setReachability {reachability}`, `setPresenceAudience {audience}`
+//! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
+//!   outboundRequests, online, audience, reachability, findings }`, records in their wire format.
+//!   the typescript projector builds the view-models, so they are written once.
+//!
+//! the whole tauri shell (tauri 2; the webview passes `invoke` and `listen` to createRemotePeer):
+//!
+//! ```text
+//! use std::sync::Arc;
+//! use haruspex::peer::{changed_event, PeerBridge, PeerCore, PeerOptions};
+//! use tauri::{Emitter, Manager, State};
+//!
+//! #[tauri::command]
+//! async fn peer_call(bridge: State<'_, PeerBridge>, request: serde_json::Value) -> Result<serde_json::Value, ()> {
+//!     Ok(bridge.handle(request).await)
+//! }
+//!
+//! pub fn run(options: impl FnOnce() -> PeerOptions + Send + 'static) {
+//!     tauri::Builder::default()
+//!         .setup(|app| {
+//!             let handle = app.handle().clone();
+//!             let mut options = options();
+//!             options.on_change = Some(Arc::new(move || { let _ = handle.emit("peer", changed_event()); }));
+//!             let core = tauri::async_runtime::block_on(async { PeerCore::open(options) })?;
+//!             app.manage(PeerBridge::new(core));
+//!             Ok(())
+//!         })
+//!         .invoke_handler(tauri::generate_handler![peer_call])
+//!         .run(tauri::generate_context!())
+//!         .expect("tauri failed to start");
+//! }
+//! // webview: createRemotePeer({ call: (request) => invoke("peer_call", { request }),
+//! //   onEvent: (listener) => { const off = listen("peer", (e) => listener(e.payload)); return () => void off.then((stop) => stop()); } })
+//! ```
+//!
+//! the whole electron shell (`peer` is any node binding over `PeerBridge::handle` and `on_change`):
+//!
+//! ```text
+//! // main.js
+//! const { app, BrowserWindow, ipcMain } = require("electron");
+//! const peer = require("./peer.node");
+//! app.whenReady().then(() => {
+//!   const win = new BrowserWindow({ webPreferences: { preload: `${__dirname}/preload.js` } });
+//!   ipcMain.handle("peer:call", (_event, request) => peer.handle(request));
+//!   peer.onChange((event) => win.webContents.send("peer:event", event));
+//!   win.loadFile("index.html");
+//! });
+//! // preload.js
+//! const { contextBridge, ipcRenderer } = require("electron");
+//! contextBridge.exposeInMainWorld("peerChannel", {
+//!   call: (request) => ipcRenderer.invoke("peer:call", request),
+//!   onEvent: (listener) => {
+//!     const forward = (_event, event) => listener(event);
+//!     ipcRenderer.on("peer:event", forward);
+//!     return () => ipcRenderer.off("peer:event", forward);
+//!   },
+//! });
+//! // renderer: const peer = createRemotePeer(window.peerChannel);
+//! ```
+
+use std::{future::Future, pin::Pin};
+
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::{
+    identity::PeerKey,
+    social::{
+        parse_presence_audience, FriendRequestStatus, PresenceAudience, Reachability, RequestId,
+        SocialError,
+    },
+};
+
+use super::{PeerCore, PeerError};
+
+type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
+type Method = for<'a> fn(&'a PeerCore, Value) -> Reply<'a>;
+
+// one line per method; adding a method is one line here and one handler below.
+const METHODS: &[(&str, Method)] = &[
+    ("snapshot", |core, _| Box::pin(snapshot(core))),
+    ("addFriend", |core, params| {
+        Box::pin(add_friend(core, params))
+    }),
+    ("respondToRequest", |core, params| {
+        Box::pin(respond(core, params))
+    }),
+    ("manageFriend", |core, params| {
+        Box::pin(manage(core, params))
+    }),
+    ("unblock", |core, params| Box::pin(unblock(core, params))),
+    ("setReachability", |core, params| {
+        Box::pin(set_reachability(core, params))
+    }),
+    ("setPresenceAudience", |core, params| {
+        Box::pin(set_audience(core, params))
+    }),
+];
+
+/// a stable error for the reply; `code` is what a caller branches on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[error("{code}: {message}")]
+#[non_exhaustive]
+pub struct BridgeError {
+    pub code: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capability: Option<&'static str>,
+}
+
+impl BridgeError {
+    fn new(code: &'static str, message: impl ToString) -> Self {
+        Self {
+            code,
+            message: message.to_string(),
+            capability: None,
+        }
+    }
+
+    fn not_implemented(capability: &'static str) -> Self {
+        Self {
+            capability: Some(capability),
+            ..Self::new(
+                "not_implemented",
+                format!("{capability} is not implemented"),
+            )
+        }
+    }
+}
+
+impl From<PeerError> for BridgeError {
+    fn from(error: PeerError) -> Self {
+        let code = match &error {
+            PeerError::Refused(_) | PeerError::Invalid(_) => "refused",
+            PeerError::Social(SocialError::Store(_)) => "failed",
+            PeerError::Social(_) => "refused",
+            _ => "failed",
+        };
+        Self::new(code, error)
+    }
+}
+
+/// the event a shell forwards each time `PeerOptions::on_change` fires.
+pub fn changed_event() -> Value {
+    json!({ "type": "changed" })
+}
+
+pub struct PeerBridge {
+    core: PeerCore,
+}
+
+impl PeerBridge {
+    pub fn new(core: PeerCore) -> Self {
+        Self { core }
+    }
+
+    pub async fn call(&self, method: &str, params: Value) -> Result<Value, BridgeError> {
+        call(&self.core, method, params).await
+    }
+
+    /// answers a request envelope with a reply envelope; never fails and never panics.
+    pub async fn handle(&self, request: Value) -> Value {
+        handle(&self.core, request).await
+    }
+}
+
+pub(crate) async fn call(
+    core: &PeerCore,
+    method: &str,
+    params: Value,
+) -> Result<Value, BridgeError> {
+    let (_, run) = METHODS
+        .iter()
+        .find(|(name, _)| *name == method)
+        .ok_or_else(|| BridgeError::new("unknown_method", format!("unknown method {method}")))?;
+    run(core, params).await
+}
+
+pub(crate) async fn handle(core: &PeerCore, request: Value) -> Value {
+    #[derive(Deserialize)]
+    struct Request {
+        method: String,
+        #[serde(default)]
+        params: Value,
+    }
+    let result = match serde_json::from_value::<Request>(request) {
+        Ok(request) => call(core, &request.method, request.params).await,
+        Err(error) => Err(BridgeError::new("bad_request", error)),
+    };
+    match result {
+        Ok(value) => json!({ "ok": true, "value": value }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    }
+}
+
+fn params<T: DeserializeOwned>(params: Value) -> Result<T, BridgeError> {
+    serde_json::from_value(params).map_err(|error| BridgeError::new("bad_request", error))
+}
+
+fn person(text: &str) -> Result<PeerKey, BridgeError> {
+    PeerKey::parse(text).map_err(|_| BridgeError::new("refused", "invalid peer key"))
+}
+
+fn done(result: Result<(), PeerError>) -> Result<Value, BridgeError> {
+    result.map(|()| Value::Null).map_err(BridgeError::from)
+}
+
+async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
+    let snapshot = core.snapshot().await?;
+    let social = &snapshot.social;
+    let mut online: Vec<_> = snapshot.online.iter().collect();
+    online.sort_by_key(|key| key.canonical_text().ok());
+    Ok(json!({
+        "key": social.local_peer,
+        "name": snapshot.name,
+        "edges": social.edges,
+        "pendingRequests": social.pending_requests,
+        "outboundRequests": social.outbound_requests,
+        "online": online,
+        "audience": match snapshot.audience {
+            PresenceAudience::Friends => "friends",
+            PresenceAudience::Everyone => "everyone",
+            PresenceAudience::Nobody => "nobody",
+        },
+        "reachability": match snapshot.reachability {
+            Reachability::Open => "open",
+            Reachability::Friends => "friends",
+            Reachability::Nobody => "nobody",
+        },
+        "findings": snapshot.findings.iter()
+            .map(|finding| json!({ "code": finding.code, "detail": finding.detail }))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+async fn add_friend(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        to: String,
+        introduction: Option<String>,
+    }
+    let Params { to, introduction } = params(value)?;
+    done(core.add_friend(person(&to)?, introduction).await)
+}
+
+async fn respond(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    enum Action {
+        Accept,
+        Decline,
+        Block,
+        Ignore,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        request_id: String,
+        action: Action,
+    }
+    let Params { request_id, action } = params(value)?;
+    let accept = match action {
+        Action::Ignore => return Err(BridgeError::not_implemented("respondToRequest")),
+        Action::Block => None,
+        Action::Accept => Some(true),
+        Action::Decline => Some(false),
+    };
+    let snapshot = core.snapshot().await?.social;
+    let from = snapshot
+        .pending_requests
+        .iter()
+        .find(|record| {
+            record.envelope.id == request_id
+                && record.envelope.deleted_at.is_none()
+                && record.body.status == FriendRequestStatus::Pending
+        })
+        .map(|record| record.body.from.key.clone())
+        .ok_or_else(|| BridgeError::new("refused", "no such pending request"))?;
+    let id = RequestId::new(request_id).map_err(|error| BridgeError::new("bad_request", error))?;
+    done(match accept {
+        Some(true) => core.accept_request(&from, &id).await,
+        Some(false) => core.decline_request(&from, &id).await,
+        None => core.block(&from).await,
+    })
+}
+
+async fn manage(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    enum Action {
+        Alias,
+        Tag,
+        Untag,
+        Block,
+        Remove,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        person_id: String,
+        action: Action,
+        value: Option<String>,
+    }
+    let Params {
+        person_id,
+        action,
+        value,
+    } = params(value)?;
+    let peer = person(&person_id)?;
+    let value = value.as_deref();
+    done(match action {
+        Action::Alias => core.set_alias(&peer, value).await,
+        Action::Tag => core.add_tag(&peer, value.unwrap_or_default()).await,
+        Action::Untag => core.remove_tag(&peer, value.unwrap_or_default()).await,
+        Action::Block => core.block(&peer).await,
+        Action::Remove => core.remove_friend(&peer).await,
+    })
+}
+
+async fn unblock(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        person_id: String,
+    }
+    let Params { person_id } = params(value)?;
+    done(core.unblock(&person(&person_id)?).await)
+}
+
+async fn set_reachability(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        reachability: Reachability,
+    }
+    let Params { reachability } = params(value)?;
+    done(core.set_reachability(reachability).await)
+}
+
+async fn set_audience(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        audience: Value,
+    }
+    let Params { audience } = params(value)?;
+    done(
+        core.set_presence_audience(parse_presence_audience(&audience))
+            .await,
+    )
+}

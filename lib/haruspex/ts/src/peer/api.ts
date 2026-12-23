@@ -9,13 +9,15 @@ import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-fr
 import type { DeviceSnapshot } from "../panel/view-models/devices.js";
 import type { FriendAction, FriendListViewModel } from "../panel/view-models/friend-list.js";
 import type { FriendRequestAction, FriendRequestListViewModel } from "../panel/view-models/friend-requests.js";
+import type { VersionNoticeViewModel } from "../panel/view-models/version-notice.js";
 import type { PresenceAudience } from "../social/profile/presence.js";
 import type { Reachability } from "../social/profile/reachability.js";
 import type { LinkOfferOptions, OpenLinkOffer } from "./core/devices/link.js";
+import type { OwnProfile, ProfilePatch, ProfileUpdateError } from "./core/profile/rules.js";
 import type { Cancel } from "./ports.js";
 import type { TraceFeed } from "./trace.js";
 
-export type { PresenceAudience, Reachability };
+export type { OwnProfile, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability };
 
 /**
  * every `needs: peer.<name>` annotation in a view-model, component or story names one of these,
@@ -79,7 +81,9 @@ export type PeerFailure =
   | { readonly ok: false; readonly reason: "refused"; readonly detail: string }
   | { readonly ok: false; readonly reason: "busy" | "bad_offer" | "expired" | "not_active" | "would_leave_no_devices"; readonly detail: string }
   /** something broke (store, transport); the state is unchanged or safely retryable. */
-  | { readonly ok: false; readonly reason: "failed"; readonly detail: string };
+  | { readonly ok: false; readonly reason: "failed"; readonly detail: string }
+  /** a profile change broke a profile rule; nothing was written. */
+  | { readonly ok: false; readonly reason: "invalid_profile"; readonly error: ProfileUpdateError; readonly detail: string };
 
 export type PeerResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
@@ -101,6 +105,16 @@ export interface PeerDevices {
   restoreDevice(key: PeerKey): Promise<PeerResult>;
 }
 
+export interface PeerProfile {
+  /** the own profile as stored, with every app namespace. */
+  get(): Promise<OwnProfile>;
+  /**
+   * validates the change with the profile rules, stores it (name, bio, avatar and accent sync to
+   * this identity's other devices) and sends the disclosed card to friends that are reachable now.
+   */
+  update(patch: ProfilePatch): Promise<PeerResult>;
+}
+
 export interface PeerSnapshot {
   /** who this peer is; its id is the peer key text. */
   readonly self: PersonView;
@@ -116,6 +130,11 @@ export interface PeerSnapshot {
   readonly attempts: Readonly<Record<string, AddFriendViewModel>>;
   /** what was dropped, unsent or not understood since the peer opened; for logs and the gaps list. */
   readonly findings: readonly { readonly code: string; readonly detail: string }[];
+  /**
+   * by person id, the notice for each peer whose reported release the app's version policy marks
+   * deprecated or too old; a peer that is simply another release has none.
+   */
+  readonly versionNotices: Readonly<Record<string, VersionNoticeViewModel>>;
 }
 
 /**
@@ -131,6 +150,7 @@ export interface Peer {
   /** typed network events as they happen; for logs, tests and the network view. */
   trace: TraceFeed;
   readonly devices: PeerDevices;
+  readonly profile: PeerProfile;
 
   addFriend(to: PeerKey, introduction?: string): Promise<PeerResult>;
   respondToRequest(requestId: string, action: FriendRequestAction): Promise<PeerResult>;

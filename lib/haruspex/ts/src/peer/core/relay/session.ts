@@ -52,7 +52,8 @@ export async function hello(ctx: CoreContext, type: AvatarHello["type"], device:
     ...(ctx.devices && { [DEVICE_OPS_FEATURE]: DEVICE_OPS_VERSION }),
     ...(pull && { [RELAY_PULL_FEATURE]: 1 }),
   };
-  return { type, v: 1, nodeId: ctx.key, capabilities: { browse: "knock", features },
+  const { agent } = ctx.versions;
+  return { type, v: 1, nodeId: ctx.key, capabilities: { browse: "knock", features, ...(agent && { agent }) },
     ...await ctx.avatars.advertisement(device) };
 }
 
@@ -103,7 +104,10 @@ export async function openSession(
     if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
     await stream.send(encodeWire(await hello(ctx, "hello", device, pulls !== undefined)));
     const answer = await next();
-    if (answer?.type === "hello-ok") ctx.track(ctx.avatars.observe(device, answer));
+    if (answer?.type === "hello-ok") {
+      ctx.versions.observe(to, answer.capabilities);
+      ctx.track(ctx.avatars.observe(device, answer));
+    }
     if (answer?.type !== "hello-ok" || !agrees(ctx, answer.capabilities.features)) {
       close();
       return answer === undefined ? "unreachable" : "silent";

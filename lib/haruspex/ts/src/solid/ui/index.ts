@@ -1,5 +1,6 @@
 export { HxGroupPanel, type HxGroupPanelProps } from "./access/group-panel.jsx";
 export { UiI18nProvider, useT } from "./i18n/context.jsx";
+export { SocialPanel, type SocialPanelProps } from "./social-panel/social-panel.jsx";
 export { HxKnockRequestFields, type HxKnockRequestFieldsProps } from "./access/knock-request-fields.jsx";
 export { AccessRequest } from "./access/access-request.jsx";
 export { AppConsent, ConnectedApps } from "./consent/app-consent.jsx";

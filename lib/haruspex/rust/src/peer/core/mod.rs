@@ -58,7 +58,13 @@ pub struct PeerOptions {
     pub ids: Arc<dyn IdSource>,
     pub reachability: Reachability,
     pub relay: Option<PeerRelayOptions>,
+    /// called after a command, an inbound stream or a timer may have changed the snapshot. it can
+    /// fire more than once per change and is not coalesced; keep it cheap and non-blocking (emit an
+    /// event, then read `snapshot` elsewhere).
+    pub on_change: Option<ChangeHook>,
 }
+
+pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone)]
 pub struct PeerRelayOptions {
@@ -95,6 +101,7 @@ impl PeerOptions {
             ids,
             reachability: Reachability::default(),
             relay: None,
+            on_change: None,
         }
     }
 }
@@ -135,6 +142,8 @@ pub struct PeerFinding {
 
 #[non_exhaustive]
 pub struct PeerSnapshot {
+    /// the configured display name of this peer.
+    pub name: String,
     pub social: SocialSnapshot,
     pub findings: Vec<PeerFinding>,
     pub audience: PresenceAudience,
@@ -199,6 +208,7 @@ impl PeerCore {
                 Box::pin(async move {
                     if let Some(ctx) = ctx {
                         ctx.inbound(&from, stream.as_ref()).await;
+                        ctx.changed();
                     } else {
                         stream.close();
                     }
@@ -221,6 +231,7 @@ impl PeerCore {
             findings.push(finding);
         }
         Ok(PeerSnapshot {
+            name: self.inner.options.identity.name.clone(),
             social: self
                 .inner
                 .read(self.inner.scope(state.known.iter()))
@@ -320,10 +331,29 @@ impl Context {
             .with_executor(self)
     }
 
+    fn changed(&self) {
+        if let Some(hook) = &self.options.on_change {
+            hook();
+        }
+    }
+
+    /// notifies when dropped, so a command reports on every return path after its state lock.
+    fn changed_on_return(&self) -> ChangedOnReturn<'_> {
+        ChangedOnReturn(self)
+    }
+
     fn finding(&self, code: &'static str, detail: impl ToString) {
         self.findings.lock().unwrap().push(PeerFinding {
             code,
             detail: detail.to_string(),
         });
+    }
+}
+
+struct ChangedOnReturn<'a>(&'a Context);
+
+impl Drop for ChangedOnReturn<'_> {
+    fn drop(&mut self) {
+        self.0.changed();
     }
 }

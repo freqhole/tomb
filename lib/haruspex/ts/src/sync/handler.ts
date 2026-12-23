@@ -12,12 +12,9 @@ import { activeDevice, syncSession, type Hello } from "./session.js";
 import type { SyncItem } from "./messages.js";
 import { parseSyncRecord, type DevicePlatform } from "./records.js";
 import type { createSyncStore } from "./store.js";
-import type { WireAgent } from "../version/agent.js";
 
 export interface DeviceSyncOptions {
   readonly siblings?: readonly PeerKey[];
-  /** the app this device runs, kept in its activity entry; usually the agent its hello reports. */
-  readonly agent?: WireAgent;
   /** the coarse platform kept in this device's activity entry; "other" when absent. */
   readonly platform?: DevicePlatform;
 }

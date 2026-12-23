@@ -7,6 +7,7 @@ import { isBarred } from "../../devices/resolve.js";
 import { DeviceOpsOverQuota } from "../../devices/store.js";
 import { fromBase64url } from "../../identity/foundation/base64url.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import type {
   FriendAcceptMessage,
   FriendRejectMessage,
@@ -28,9 +29,11 @@ import { isFriend } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
+import { profileReply, receiveProfileExt } from "./profile/index.js";
 import { admitFrame, reachabilityFor } from "./reachability/inbound.js";
 import { frameClass, messageClass } from "./reachability/frame.js";
 import { hold } from "./relay/hold.js";
+import { refuses } from "./version/boundary.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./relay/payload.js";
 import {
   agrees, decodeWire, encodeWire, hello, isRelayMessage, PULL_TIMEOUT_MS, RELAY_PULL_FEATURE, type WireMessage,
@@ -156,7 +159,10 @@ async function onProfileResponse(ctx: CoreContext, from: PeerKey, message: Profi
     ctx.clock.now(),
   );
   if (!stored.ok) ctx.emergent("profile_response_failed", ctx.describe(stored.error), from);
-  else if (avatar !== undefined) await ctx.avatars.cleanup();
+  else {
+    await receiveProfileExt(ctx, from, message.ext);
+    if (avatar !== undefined) await ctx.avatars.cleanup();
+  }
 }
 
 /** verifies and applies each item a relay pushed; returns the ids this peer is done with. */
@@ -323,6 +329,8 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           ctx.inboundBudget.drop(device, kind);
           return;
         }
+        if (message !== undefined && !sibling && await refuses(ctx, from, message.type, stream, admission.quiet,
+          "requestId" in message ? message.requestId ?? null : null)) return;
         if (message === undefined) {
           ctx.emergent("unsupported_message", "a frame that is not a supported core message was ignored", from);
         } else if (message.type === "haruspex:device-ops") {
@@ -337,12 +345,14 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           const features = message.capabilities.features;
           agreed = agrees(ctx, features);
           avatarAgreed = agreesOnAvatar(features);
+          if (!sibling) ctx.versions.observe(from, message.capabilities);
           const answer = await hello(ctx, "hello-ok", device);
           if (ctx.reachability === "nobody") return;
           await stream.send(encodeWire(answer));
           if (avatarAgreed) ctx.track(ctx.avatars.observe(device, message));
           if (!sibling) arrived = from;
           if (!sibling && agreed && features?.[RELAY_PULL_FEATURE] === 1) {
+            if (await refuses(ctx, from, RELAY_PULL_FEATURE, stream, admission.quiet)) return;
             await servePull(ctx, from, device, stream, frames);
             return;
           }
@@ -355,6 +365,10 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           if (ctx.trace.active && "requestId" in message) item = message.requestId;
           const handled = await onCore(ctx, from, device, message, admission, unresolved);
           if (handled) await ctx.devices?.adopt(from);
+          if (message.type === "profile-request" && !admission.silent) {
+            const reply = await profileReply(ctx, from);
+            if (reply && ctx.reachability !== "nobody") await stream.send(encodeMessage(decodeFriendzMessage(reply)));
+          }
           if (handled && !admission.silent && !unresolved) {
             arrived = from;
             avatarArrival = true;

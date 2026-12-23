@@ -65,6 +65,7 @@ impl Context {
         self.tasks.lock().unwrap().spawn_on(
             async move {
                 let Some(ctx) = weak.upgrade() else { return };
+                let _changed = ctx.changed_on_return();
                 if let Err(error) = ctx.ensure_hydrated().await {
                     ctx.finding("timer_failed", error);
                     return;
@@ -111,6 +112,7 @@ impl Context {
                             if let Err(error) = Box::pin(ctx.run_timer(timer)).await {
                                 ctx.finding("timer_failed", error);
                             }
+                            ctx.changed();
                         }
                     },
                     &ctx.runtime,

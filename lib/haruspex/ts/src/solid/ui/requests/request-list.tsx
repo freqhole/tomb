@@ -20,6 +20,7 @@ export interface RequestListClasses {
 export interface RequestListProps {
   model: FriendRequestListViewModel;
   ariaLabel?: string;
+  actions?: RequestCardProps["actions"];
   onAction?: RequestCardProps["onAction"];
   class?: string;
   classes?: RequestListClasses;
@@ -40,7 +41,7 @@ export function RequestList(props: RequestListProps) {
           <div class={joinClasses("hx-request-list__section", props.classes?.section)}>
             <h4 class={joinClasses("hx-request-list__section-heading", props.classes?.sectionHeading)}>{t("requests-list-incoming")}</h4>
             <ul role="list" class={joinClasses("hx-request-list__items", props.classes?.list)}>
-              <For each={props.model.incoming}>{request => <li><RequestCard request={request} onAction={props.onAction} classes={props.classes?.card} /></li>}</For>
+              <For each={props.model.incoming}>{request => <li><RequestCard request={request} actions={props.actions} onAction={props.onAction} classes={props.classes?.card} /></li>}</For>
             </ul>
           </div>
         </Show>

@@ -1,0 +1,143 @@
+// the own profile's pure rules: what a patch may change and which fields a profile reply discloses.
+
+import { isAvatarData } from "../../../avatar/value.js";
+import { ProfileExtSchema } from "../../../protocol/shared.js";
+import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../../../record/extra.js";
+import type { SocialSnapshot } from "../../../social/core/contracts.js";
+import type { JsonValue } from "../../../social/policy/types.js";
+import {
+  evaluateProfileDisclosure,
+  equivalentProfileField,
+  PROFILE_PRESENTATION_NAMESPACE,
+  type ProfileAudienceFacts,
+  type ProfileField,
+  type ProfilePolicy,
+  type ProfileRules,
+  type ProfileRulesError,
+} from "../../../social/profile/profile.js";
+import type { WireBody } from "../../../social/request/wire.js";
+
+/** one app namespace of the profile: its own version `v` and whatever the app keeps beside it. */
+export type ProfileExtValue = { readonly v: number; readonly [key: string]: JsonValue };
+
+export interface OwnProfile {
+  readonly name: string;
+  readonly bio: string | null;
+  /** the picture's content hash; the picture itself travels by the avatar exchange. */
+  readonly avatar: string | null;
+  readonly accent: number | null;
+  readonly ext: Readonly<Record<string, ProfileExtValue>>;
+}
+
+/**
+ * a change to the own profile; absent fields stay as they are. `avatar` takes a picture as a data
+ * url (null clears it), and each `ext` namespace is replaced on its own (null removes it).
+ */
+export interface ProfilePatch {
+  readonly name?: string;
+  readonly bio?: string | null;
+  readonly avatar?: string | null;
+  readonly accent?: number | null;
+  readonly ext?: Readonly<Record<string, ProfileExtValue | null>>;
+}
+
+export type ProfileUpdateError = ProfileRulesError | "accent_invalid" | "ext_invalid" | "ext_too_large";
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value) &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+
+/** validates a patch against the profile rules and the extension size limit, before anything is written. */
+export function checkPatch(patch: ProfilePatch, ext: OwnProfile["ext"], rules: ProfileRules):
+  | {
+    readonly ok: true;
+    readonly fields: Record<string, string | number | null>;
+    readonly picture?: string;
+    readonly ext?: Record<string, ProfileExtValue>;
+  }
+  | { readonly ok: false; readonly error: ProfileUpdateError } {
+  const fields: Record<string, string | number | null> = {};
+  if (patch.name !== undefined) {
+    const valid = rules.validateDisplayName(patch.name);
+    if (!valid.ok) return valid;
+    fields.name = valid.value;
+  }
+  if (patch.bio !== undefined) {
+    const valid = patch.bio === null ? { ok: true as const, value: null } : rules.validateBio(patch.bio);
+    if (!valid.ok) return valid;
+    fields.bio = valid.value;
+  }
+  if (patch.accent !== undefined) {
+    if (patch.accent !== null && !Number.isSafeInteger(patch.accent)) return { ok: false, error: "accent_invalid" };
+    fields.accent = patch.accent;
+  }
+  let picture: string | undefined;
+  if (patch.avatar === null) fields.avatar = null;
+  else if (patch.avatar !== undefined) {
+    const valid = rules.validateAvatar(patch.avatar);
+    if (!valid.ok) return valid;
+    // a hash alone names a picture this peer may not hold; a new picture is set by its data.
+    if (!isAvatarData(patch.avatar)) return { ok: false, error: "avatar_invalid" };
+    picture = patch.avatar;
+  }
+  if (patch.ext === undefined) return { ok: true, fields, picture };
+  const next: Record<string, ProfileExtValue> = { ...ext };
+  for (const [namespace, value] of Object.entries(patch.ext)) {
+    if (!namespace || namespace === PROFILE_PRESENTATION_NAMESPACE) return { ok: false, error: "ext_invalid" };
+    if (value === null) delete next[namespace];
+    else if (!isPlainObject(value) || !Number.isSafeInteger(value.v) || value.v < 1) return { ok: false, error: "ext_invalid" };
+    else next[namespace] = value;
+  }
+  try {
+    const { bytes, depth } = measureJson(next);
+    if (bytes > EXTRA_MAX_BYTES || depth > EXTRA_MAX_DEPTH) return { ok: false, error: "ext_too_large" };
+  } catch {
+    return { ok: false, error: "ext_invalid" };
+  }
+  return ProfileExtSchema.safeParse(next).success ? { ok: true, fields, picture, ext: next } : { ok: false, error: "ext_invalid" };
+}
+
+const isAppNamespace = (field: ProfileField) =>
+  field.startsWith("ext:") && field !== `ext:${PROFILE_PRESENTATION_NAMESPACE}`;
+
+/**
+ * the one disclosure rule for this peer's own profile. the person's stored policy picks the
+ * presentation fields within the app's bounds (by default friends get them and strangers get
+ * nothing). an app namespace is revealed only to an audience the stored policy shows `apps` to,
+ * only when the app registered it in `app` (`PeerOptions.profileDisclosure`), and only to the
+ * audience declared there; an unregistered namespace is never revealed to anyone.
+ */
+export function disclosedFields(
+  { profile, appBounds }: Pick<SocialSnapshot["policy"], "profile" | "appBounds">,
+  app: ProfilePolicy | undefined,
+  facts: ProfileAudienceFacts,
+): readonly ProfileField[] {
+  const own = evaluateProfileDisclosure(profile, facts, appBounds.allowedProfileFields);
+  if (!own.ok) return [];
+  const registered = app?.disclosure.flatMap(({ fields }) => fields.filter(isAppNamespace)) ?? [];
+  const ext = app && own.value.fields.includes("apps") ? evaluateProfileDisclosure(app, facts, registered) : undefined;
+  return [...own.value.fields.filter((field) => !isAppNamespace(field)), ...(ext?.ok ? ext.value.fields : [])];
+}
+
+/** a profile-response carrying only the disclosed fields; the rest go out empty, as the wire requires. */
+export function profileResponse(profile: OwnProfile, fields: readonly ProfileField[]): WireBody {
+  const has = (field: ProfileField) => fields.some((shown) => equivalentProfileField(shown, field));
+  const ext = Object.entries(profile.ext).filter(([namespace]) => fields.includes(`ext:${namespace}`));
+  return {
+    type: "profile-response",
+    v: 1,
+    username: has("name") ? profile.name : "",
+    bio: has("bio") ? profile.bio ?? "" : "",
+    avatarDataUrl: has("avatar") ? profile.avatar ?? "" : "",
+    ...(has("accent") && profile.accent !== null ? { accentColor: profile.accent } : {}),
+    ...(ext.length ? { ext: Object.fromEntries(ext) } : {}),
+  };
+}
+
+/** each namespace with its version; one without a valid version is not shown. */
+export function extVersions(ext: unknown): Readonly<Record<string, number>> {
+  if (!isPlainObject(ext)) return {};
+  return Object.fromEntries(Object.entries(ext).flatMap(([namespace, value]) =>
+    isPlainObject(value) && Number.isSafeInteger(value.v) && (value.v as number) >= 1
+      ? [[namespace, value.v as number]] : []));
+}

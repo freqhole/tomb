@@ -15,6 +15,8 @@ export interface PersonView extends PresentationCard {
   description: string; // needs: peer.profileDisclosure
   avatar?: string;
   avatarPending?: boolean;
+  /** the app namespaces this person's card carries, by version; shown as present, not interpreted. */
+  ext?: Readonly<Record<string, number>>;
 }
 
 export interface AddFriendViewModel {

@@ -77,7 +77,7 @@ export function createScenarioPeer<Name extends CastAddress>(
       }
     },
     async view() {
-      const { friends, blocked, requests, presence, reachability, findings } = await peer.snapshot();
+      const { friends, blocked, requests, presence, reachability, findings, versionNotices } = await peer.snapshot();
       const edges: ScenarioView["friends"][number][] = [
         ...friends.groups.flatMap((group) => group.friends.map(
           (friend) => ({
@@ -106,6 +106,7 @@ export function createScenarioPeer<Name extends CastAddress>(
         reachability,
         probe: probe?.read(),
         findings: findings.map((item) => item.code),
+        versionNotices: Object.entries(versionNotices).map(([id, notice]) => ({ peer: nameOf(id), ...notice })),
         dials: dials.reduce<Record<string, number>>((counts, to) => {
           const target = deviceName(to);
           counts[target] = (counts[target] ?? 0) + 1;

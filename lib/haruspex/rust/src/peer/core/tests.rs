@@ -428,3 +428,34 @@ async fn peer_settings_survive_restart() {
     assert!(matches!(snapshot.reachability, Reachability::Nobody));
     assert!(matches!(snapshot.audience, PresenceAudience::Nobody));
 }
+
+#[tokio::test]
+async fn commands_and_inbound_streams_call_the_change_hook() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let network = LoopbackNetwork::default();
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let remote = Ed25519Signer::from_seed(&[2; 32]);
+    let count = Arc::new(AtomicUsize::new(0));
+    let mut peer_options = options(
+        Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap()),
+        &network,
+        local.clone(),
+        ManualClock::default(),
+    );
+    let counted = count.clone();
+    peer_options.on_change = Some(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    }));
+    let core = PeerCore::open(peer_options).unwrap();
+    core.set_reachability(Reachability::Open).await.unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let stream = network
+        .transport_for(remote.key().clone())
+        .dial(local.key())
+        .await
+        .unwrap();
+    stream.close();
+    network.settle().await.unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}

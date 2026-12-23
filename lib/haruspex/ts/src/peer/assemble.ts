@@ -72,6 +72,10 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
       removeDevice: (key) => changeDevice("removeDevice", key),
       restoreDevice: (key) => changeDevice("restoreDevice", key),
     },
+    profile: {
+      get: async () => (await core.read()).profiles.own,
+      update: (patch) => run(() => ({ kind: "updateProfile", patch })),
+    },
     async snapshot() {
       return projectSnapshot(await core.read(), options.directory);
     },

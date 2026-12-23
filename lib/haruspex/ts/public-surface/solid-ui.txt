@@ -241,6 +241,8 @@ SettingsScreen
 SettingsScreenClasses
 SettingsScreenProps
 SettingsToggleView
+SocialPanel
+SocialPanelProps
 StatusBadge
 StatusBadgeClasses
 StatusBadgeProps

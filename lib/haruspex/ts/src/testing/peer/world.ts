@@ -60,7 +60,7 @@ export function buildAddressWorld<Name extends CastAddress>(
   names: readonly Name[],
   wrap?: (transport: Transport, name: Name) => Transport,
   setups?: Readonly<Partial<Record<Name, PeerSetup>>>,
-  deviceOptions?: (name: Name) => Pick<PeerOptions, "devices" | "sync">,
+  deviceOptions?: (name: Name) => Pick<PeerOptions, "devices" | "sync" | "profileDisclosure" | "versionPolicy">,
 ) {
   const clock = createManualClock();
   const network = createLoopbackNetwork({ clock });
@@ -83,6 +83,7 @@ export function buildAddressWorld<Name extends CastAddress>(
       ids: createSeqIds(name),
       directory: castDirectory,
       reachability: setup?.reachability === "default" ? undefined : setup?.reachability ?? "open",
+      agent: setup?.agent,
       ...deviceOptions?.(name),
       relay: {
         store: setup?.alters === "expiry" ? extendingExpiry(held[name]) : held[name],

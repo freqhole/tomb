@@ -16,7 +16,9 @@ export interface AddFriendSheetClasses {
 }
 
 export interface AddFriendSheetProps {
-  model: AddFriendViewModel;
+  model: Omit<AddFriendViewModel, "person"> & { person?: AddFriendViewModel["person"] };
+  /** only show the supported id entry method, without the static preview notice. */
+  idOnly?: boolean;
   classes?: AddFriendSheetClasses;
   ariaLabel?: string;
   navigationAriaLabel?: string;
@@ -48,7 +50,7 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
       </header>
       <Show when={!showsFeedback()} fallback={
         <div class={`hx-sheet__content hx-sheet__feedback ${props.classes?.content ?? ""}`}>
-          <PersonRow person={props.model.person} class={props.classes?.profile} />
+          <Show when={props.model.person}>{person => <PersonRow person={person()} class={props.classes?.profile} />}</Show>
           <div class={`hx-sheet__status ${props.classes?.status ?? ""}`} role="status">
             <StatusBadge text={props.model.status} />
             <Show when={props.model.feedback?.time}>
@@ -69,11 +71,11 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
           </Show>
         </div>
       }>
-        <nav class={`hx-tabs ${props.classes?.tabs ?? ""}`} aria-label={props.navigationAriaLabel ?? t("friends-add-methods")}>
+        <Show when={!props.idOnly}><nav class={`hx-tabs ${props.classes?.tabs ?? ""}`} aria-label={props.navigationAriaLabel ?? t("friends-add-methods")}>
           <For each={["link", "nearby", "id"] as const}>{tab => (
             <button type="button" aria-pressed={props.model.tab === tab} onClick={() => props.onTabChange?.(tab)} disabled={pending() || !props.onTabChange}>{t(`friends-add-${tab}`)}</button>
           )}</For>
-        </nav>
+        </nav></Show>
         <div class={`hx-sheet__content ${props.classes?.content ?? ""}`}>
           <Show when={props.model.tab === "link"}>
             <p class="hx-hint">{t("friends-add-link-hint")}</p>
@@ -88,7 +90,7 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
               <input value={props.model.peerId} onInput={event => !pending() && props.onPeerIdChange?.(event.currentTarget.value)} placeholder={t("friends-add-id")} readOnly={pending()} disabled={!pending() && !props.onPeerIdChange} />
             </label>
           </Show>
-          <ProfileCard person={props.model.person} class={props.classes?.profile} />
+          <Show when={props.model.person}>{person => <ProfileCard person={person()} class={props.classes?.profile} />}</Show>
           <label class="hx-label">
             {t("friends-add-introduction")} <span>{t("friends-add-optional")}</span>
             <textarea value={props.model.introduction} onInput={event => !pending() && props.onIntroductionChange?.(event.currentTarget.value)} placeholder={t("friends-add-introduction-placeholder")} readOnly={pending()} disabled={!pending() && !props.onIntroductionChange} />
@@ -100,7 +102,7 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
           <div class={`hx-sheet__actions ${props.classes?.actions ?? ""}`}>
             <button type="button" class="hx-button hx-button--primary" disabled={pending() || !props.onSend} onClick={() => props.onSend?.()}>{t("friends-add-send")}</button>
           </div>
-          <p class="hx-capability">{t("friends-add-preview")}</p>
+          <Show when={!props.idOnly}><p class="hx-capability">{t("friends-add-preview")}</p></Show>
         </div>
       </Show>
     </section>

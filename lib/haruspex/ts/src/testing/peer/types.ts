@@ -85,6 +85,8 @@ export interface ScenarioView {
   readonly probe?: { readonly replies: number; readonly closed: number; readonly pullAdvertised: boolean };
   /** the codes of what the peer dropped or could not do, in the order seen. */
   readonly findings: readonly string[];
+  /** each peer whose release this peer shows a notice for, with the notice. */
+  readonly versionNotices?: readonly { readonly peer: string; readonly kind: string; readonly min?: string }[];
   /** how many times this peer dialed each peer since the world was built (ts runner). */
   readonly dials?: Readonly<Record<string, number>>;
   readonly devices?: DeviceSnapshot;

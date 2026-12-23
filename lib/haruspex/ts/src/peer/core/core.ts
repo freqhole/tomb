@@ -12,6 +12,7 @@ import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
 import { createPresence } from "./presence/presence.js";
 import { loadSettings } from "./presence/settings.js";
+import { readProfiles } from "./profile/index.js";
 import { createLinks, type LinkOfferOptions, type OpenLinkOffer } from "./devices/link.js";
 import { createRelay } from "./relay/relay.js";
 import { send } from "./send.js";
@@ -31,10 +32,13 @@ const ACTIVITY_INTERVAL_MS = 10 * 60_000;
 export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly snapshot: SocialSnapshot;
   readonly avatars: Awaited<ReturnType<CoreContext["avatars"]["read"]>>;
+  readonly profiles: Awaited<ReturnType<typeof readProfiles>>;
   readonly online: ReadonlySet<PeerKey>;
   readonly audience: PresenceAudience;
   readonly reachability: Reachability;
   readonly findings: readonly EmergentItem[];
+  /** the version notice for each peer whose reported release needs one, by peer key. */
+  readonly versionNotices: ReturnType<CoreContext["versions"]["notices"]>;
   readonly devices: {
     readonly currentKey: PeerKey;
     readonly now: number;
@@ -180,13 +184,15 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         for (const peer of current.presence.online()) await current.presence.prune(peer);
       }
       return {
-        snapshot, avatars: await current.avatars.read(snapshot), identity: options.identity, online: current.presence.online(),
+        snapshot, avatars: await current.avatars.read(snapshot), profiles: await readProfiles(current, snapshot),
+        identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
         devices: {
           currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn(),
           activity: current.sync && await current.syncStore.activity(),
         },
         findings: [...findings, ...current.inboundBudget.summary()],
+        versionNotices: current.versions.notices(),
         ...(current.sync ? { sync: {
           profile: { ...current.profile }, notices: await current.syncStore.notices(),
           lastSync: current.sync.lastSync(), wall: current.syncStore.wall(),

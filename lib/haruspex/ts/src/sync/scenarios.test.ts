@@ -88,9 +88,9 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
       store, transport, clock: selfClock, signer: castSigner(name), ids: createSeqIds(name),
       presence: { audience: "nobody" },
       reachability: "open",
+      agent: scenario.peers?.[name]?.agent,
       ...(setup ? { devices: { identity, ops }, sync: {
-        siblings: setup.siblings?.map((sibling) => cast[sibling].key),
-        agent: scenario.peers?.[name]?.agent, platform: setup.platform,
+        siblings: setup.siblings?.map((sibling) => cast[sibling].key), platform: setup.platform,
       } } : {}),
     });
     cores.set(name, core);

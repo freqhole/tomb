@@ -21,6 +21,7 @@ impl PeerCore {
     /// queues a request even when the initial dial fails; delivery failures appear in findings.
     pub async fn add_friend(&self, to: PeerKey, message: Option<String>) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
         let ids = decision_ids_for(
@@ -66,6 +67,7 @@ impl PeerCore {
         outcome: FriendOutcome,
     ) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
         let ids = decision_ids_for(
@@ -110,6 +112,7 @@ impl PeerCore {
 
     pub async fn block(&self, peer: &PeerKey) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
         let event_key = ctx.options.ids.next("event");
@@ -134,6 +137,7 @@ impl PeerCore {
 
     pub async fn unblock(&self, peer: &PeerKey) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let _state = ctx.state.lock().await;
         ctx.social()
@@ -142,8 +146,21 @@ impl PeerCore {
         Ok(())
     }
 
+    /// removes a friend through the social service's existing removal.
+    pub async fn remove_friend(&self, peer: &PeerKey) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
+        ctx.ensure_hydrated().await?;
+        let mut state = ctx.state.lock().await;
+        ctx.social()
+            .remove_friend(peer, &ctx.scope([peer]), ctx.options.clock.now())
+            .await?;
+        ctx.reconcile(&mut state).await
+    }
+
     pub async fn set_alias(&self, peer: &PeerKey, alias: Option<&str>) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let _state = ctx.state.lock().await;
         ctx.social()
@@ -154,6 +171,7 @@ impl PeerCore {
 
     pub async fn add_tag(&self, peer: &PeerKey, tag: &str) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let _state = ctx.state.lock().await;
         ctx.social()
@@ -164,6 +182,7 @@ impl PeerCore {
 
     pub async fn remove_tag(&self, peer: &PeerKey, tag: &str) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let _state = ctx.state.lock().await;
         ctx.social()
@@ -174,6 +193,7 @@ impl PeerCore {
 
     pub async fn set_reachability(&self, reachability: Reachability) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
         super::settings::save_change(
@@ -189,6 +209,7 @@ impl PeerCore {
 
     pub async fn set_presence_audience(&self, audience: PresenceAudience) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
         super::settings::save_change(

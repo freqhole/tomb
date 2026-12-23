@@ -18,6 +18,7 @@ export interface RequestCardClasses {
 
 export interface RequestCardProps {
   request: FriendRequestView;
+  actions?: readonly FriendRequestAction[];
   onAction?(action: FriendRequestAction, requestId: string): void; // needs: peer.respondToRequest
   class?: string;
   classes?: RequestCardClasses;
@@ -43,7 +44,7 @@ export function RequestCard(props: RequestCardProps) {
       </Show>
       <Show when={props.request.direction === "incoming" && props.request.status === "pending"}>
         <div class={joinClasses("hx-request-card__actions", props.classes?.actions)}>
-          <For each={actions}>{action => (
+          <For each={props.actions ?? actions}>{action => (
             <button
               type="button"
               class={joinClasses("hx-button", action === "accept" ? "hx-button--primary" : "hx-button--secondary", props.classes?.action)}

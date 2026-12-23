@@ -1,0 +1,22 @@
+{
+  "name": "profile-edit-reaches-friend",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "name": "nancy ritz", "bio": "draws comics", "accent": 3 } } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "profile": { "name": "nancy ritz", "bio": "draws comics", "accent": 3, "ext": "" } } },
+    { "peer": "sluggo", "expect": {
+      "friends": [{ "peer": "nancy", "name": "nancy ritz" }],
+      "cards": { "nancy": { "name": "nancy ritz", "bio": "draws comics", "accent": 3 } }
+    } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "bio": "a\nb\nc\nd\ne\nf\ng\nh\ni" }, "refused": "bio_too_many_lines" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "accent": 1.5 }, "refused": "accent_invalid" } },
+    { "peer": "nancy", "expect": { "profile": { "bio": "draws comics", "accent": 3 } } },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "name": "nancy ritz", "bio": "draws comics", "accent": 3, "ext": "" } } }
+  ]
+}

@@ -27,13 +27,13 @@ impl<P: ScenarioPeer> ScenarioEnv<P> {
         }
     }
 
-    fn peer(&self, name: CastName) -> Result<&P, ScenarioError> {
+    pub fn peer(&self, name: CastName) -> Result<&P, ScenarioError> {
         self.peers
             .get(&name)
             .ok_or(ScenarioError::MissingPeer(name.as_str()))
     }
 
-    async fn settle(&self) -> Result<(), ScenarioError> {
+    pub async fn settle(&self) -> Result<(), ScenarioError> {
         self.network.settle().await?;
         for _ in 0..3 {
             let mut waiting: Vec<_> = self.peers.values().map(ScenarioPeer::idle).collect();

@@ -23,3 +23,11 @@
 .hx-panel-popover__body:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: -2px; }
 .hx-panel-popover__action { display: grid; padding: var(--hx-space-3) var(--hx-space-4); border-block-start: 1px solid var(--hx-border); }
 .hx-panel-popover__action > * { inline-size: 100%; }
+
+.hx-social-panel { overflow-wrap: anywhere; }
+.hx-social-panel .hx-panel-popover__tabs { flex-wrap: wrap; }
+.hx-social-panel .hx-panel-popover__tab { min-inline-size: 0; }
+.hx-peer-key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); overflow-wrap: anywhere; margin-block: var(--hx-space-3); font-size: var(--hx-type-small); }
+.hx-peer-key code { min-inline-size: 0; }
+.hx-peer-key button { padding: var(--hx-space-1) var(--hx-space-2); font-size: inherit; }
+.hx-peer-key [role="status"]:empty { position: absolute; }

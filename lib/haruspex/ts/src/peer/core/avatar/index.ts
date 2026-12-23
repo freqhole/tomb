@@ -121,7 +121,9 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
         const answer = await frames.next();
         if (answer.done || !enabled() || !ctx.inboundBudget.allow(device)) return;
         const message = decodeWire(answer.value);
-        if (message?.type !== "hello-ok" || !agreesOnAvatar(message.capabilities.features)) return;
+        if (message?.type !== "hello-ok") return;
+        if (!sender.sibling) ctx.versions.observe(sender.peer, message.capabilities);
+        if (!agreesOnAvatar(message.capabilities.features)) return;
         const hash = await learn(device, message) ?? (mode === "sync" && wanted === learned ? wanted : undefined);
         if (hash === undefined || !await missing(device, hash) || !enabled()) return;
         await stream.send(encodeWire({ type: "haruspex:avatar-request", v: 1, hash }));

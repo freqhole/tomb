@@ -1,128 +1,135 @@
-import { storyTranslator } from "../../_support/pseudo";
-import {
-  AccentSwatchRow, FriendRow, FriendTagSection, PanelPopover, PanelToolbar, ProfileView, RequestBox,
-  type PanelTab, type RequestBoxProps, type RequestItemView,
-} from "@freqhole/haruspex/solid/ui";
-import { For, type JSX } from "solid-js";
+import { SocialPanel, useT } from "@freqhole/haruspex/solid/ui";
+import { buildWorld, cast, settleScenario } from "@freqhole/haruspex/testing";
+import { For, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
-import { panelFriends, people } from "../../_data/cast";
-import { Pane, Stage } from "../../_stage/stage";
-import { friendRowArgs, type FriendName } from "../../components/friends/fixtures";
-import { panelTabs } from "../../components/panel-shell/fixtures";
-import { swatchOptions } from "../../components/profile/fixtures";
+import { expect, waitFor, within } from "storybook/test";
+import { people } from "../../_data/cast";
+import { Stage, Pane } from "../../_stage/stage";
+import { storyTranslator } from "../../_support/pseudo";
 
-type PaneName = "nancy" | "sluggo" | "fritzi";
-type ShellKey = "onRequests" | "onProfile";
-type ShellArgs = { [K in `${PaneName}.${ShellKey}`]: () => void } & { [K in `${PaneName}.onSelectTab`]: (tab: PanelTab) => void };
-type ScenarioArgs = ShellArgs & {
-  "nancy.onAddFriend": () => void;
-  "nancy.onSelectFriend": (personId: string) => void;
-  "nancy.onToggleSection": (open: boolean) => void;
-  "sluggo.onRequestAction": RequestBoxProps["onAction"];
-  "sluggo.onSelectBox": RequestBoxProps["onSelect"];
-  "sluggo.onToggleResolved": RequestBoxProps["onToggleResolved"];
-  "sluggo.onClearAll": RequestBoxProps["onClearAll"];
-  "fritzi.onAccentSelect": (value: string) => void;
-};
+const names = ["nancy", "sluggo", "fritzi"] as const;
+type Name = typeof names[number];
+type World = ReturnType<typeof buildWorld>;
 
-function Panel(props: { args: ScenarioArgs; name: PaneName; requestCount: number; tab: PanelTab; primaryAction?: JSX.Element; children: JSX.Element }) {
-  const on = (key: ShellKey) => () => props.args[`${props.name}.${key}`]();
+function LiveStage(props: { world: World }) {
+  const t = useT();
+  onCleanup(() => {
+    void Promise.all(names.map(name => props.world.peers[name].close()))
+      .catch(cause => console.error("could not close panel story peers", cause));
+  });
   return (
-    <>
-      <PanelToolbar
-        me={people[props.name]} presence="online" requestCount={props.requestCount}
-        active={props.tab === "requests" || props.tab === "profile" ? props.tab : undefined}
-        onRequests={on("onRequests")} onProfile={on("onProfile")}
-      />
-      <PanelPopover
-        ariaLabel={`${props.name}'s panel`} selected={props.tab} primaryAction={props.primaryAction}
-        tabs={panelTabs.map(tab => (tab.id === "requests" ? { ...tab, count: props.requestCount } : tab))}
-        onSelect={tab => props.args[`${props.name}.onSelectTab`](tab)}
-      >
-        {props.children}
-      </PanelPopover>
-    </>
+    <Stage ariaLabel={t("panel-stage")}>
+      <For each={names}>{name => <Pane cast={name}><SocialPanel peer={props.world.peers[name]} /></Pane>}</For>
+    </Stage>
   );
 }
 
-const friendNames = Object.keys(panelFriends) as FriendName[];
-const groupBy = "hub nodes";
-const sections = [
-  { heading: groupBy, tone: "hub" as const, names: friendNames.filter(name => panelFriends[name].tags?.includes(groupBy)) },
-  { heading: "other", tone: "default" as const, names: friendNames.filter(name => !panelFriends[name].tags?.includes(groupBy)) },
-];
-
-const tile = (person: RequestItemView["person"]) => ({ initials: person.initials, tone: person.tone });
-const sluggoInbox: readonly RequestItemView[] = [
-  { id: "in-nancy", direction: "incoming", title: "friend request", message: "saw you at the swap meet", tile: tile(people.nancy), person: people.nancy, ageLabel: "1h ago", at: "2026-12-20T19:30:00Z", status: "pending" },
-  { id: "in-irma", direction: "incoming", title: "friend request", tile: tile(people.irma), person: people.irma, ageLabel: "2d ago", at: "2026-12-18T12:00:00Z", relayed: true, status: "pending" },
-];
-
+// the world is built in a loader so play functions can drive its manual clock without a visible control
 const meta = {
   title: "Scenarios/Panel/Social panel",
-  parameters: {
-    haruspex: { flow: "panel", previewOnly: true, needs: ["peer.friendDirectory", "peer.presence", "peer.friendTags", "peer.relayMarker", "peer.requestInbox", "peer.setProfile"] },
-  },
-  args: {
-    "nancy.onRequests": fn(), "nancy.onProfile": fn(), "nancy.onSelectTab": fn(), "nancy.onAddFriend": fn(),
-    "sluggo.onRequests": fn(), "sluggo.onProfile": fn(), "sluggo.onSelectTab": fn(),
-    "fritzi.onRequests": fn(), "fritzi.onProfile": fn(), "fritzi.onSelectTab": fn(),
-    "nancy.onSelectFriend": fn(), "nancy.onToggleSection": fn(),
-    "sluggo.onRequestAction": fn(), "sluggo.onSelectBox": fn(), "sluggo.onToggleResolved": fn(), "sluggo.onClearAll": fn(),
-    "fritzi.onAccentSelect": fn(),
-  },
-  render: args => {
-    const row = (name: FriendName) => <FriendRow {...friendRowArgs(name)} onSelect={args["nancy.onSelectFriend"]} />;
-    return (
-      <Stage ariaLabel="the social panel for three people">
-        <Pane cast="nancy" name={`${people.nancy.name} · friends`}>
-          <Panel
-            args={args} name="nancy" requestCount={2} tab="friends"
-            primaryAction={<button type="button" class="hx-button hx-button--primary" style={{ width: "100%" }} onClick={() => args["nancy.onAddFriend"]()}>add friend</button>}
-          >
-            <For each={sections}>{section => (
-              <FriendTagSection heading={section.heading} count={section.names.length} open tone={section.tone} onToggle={args["nancy.onToggleSection"]}>
-                <For each={section.names}>{row}</For>
-              </FriendTagSection>
-            )}</For>
-          </Panel>
-        </Pane>
-        <Pane cast="sluggo" name={`${people.sluggo.name} · requests`}>
-          <Panel args={args} name="sluggo" requestCount={2} tab="requests">
-            <RequestBox
-              selected="inbox" inbox={sluggoInbox} outboxGroups={[]} inboxCount={sluggoInbox.length} showResolved={false}
-              onSelect={args["sluggo.onSelectBox"]} onToggleResolved={args["sluggo.onToggleResolved"]} onClearAll={args["sluggo.onClearAll"]} onAction={args["sluggo.onRequestAction"]}
-            />
-          </Panel>
-        </Pane>
-        <Pane cast="fritzi" name={`${people.fritzi.name} · profile`}>
-          <Panel args={args} name="fritzi" requestCount={0} tab="profile">
-            <ProfileView
-              profile={{ name: people.fritzi.name, bio: "keeps the neighborhood tape library.", accent: people.fritzi.tone }}
-            />
-            <AccentSwatchRow options={swatchOptions} selected={people.fritzi.tone} onSelect={args["fritzi.onAccentSelect"]} />
-          </Panel>
-        </Pane>
-      </Stage>
-    );
-  },
-} satisfies Meta<ScenarioArgs>;
+  parameters: { haruspex: { flow: "panel" } },
+  loaders: [() => ({ world: buildWorld(names) })],
+  render: (_args, { loaded }) => <LiveStage world={loaded.world as World} />,
+} satisfies Meta;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const ThreeTabs: Story = {
-  play: async ({ canvasElement, args, globals }) => {
-    const t = storyTranslator(globals.locale);
-    const canvas = within(canvasElement);
-    const nancy = within(canvas.getByRole("region", { name: "nancy's panel" }));
-    await expect(nancy.getByText("hub nodes")).toBeVisible();
-    await expect(nancy.getByText(t("friends-row-relayed"))).toBeVisible();
-    await userEvent.click(nancy.getByRole("button", { name: /^sluggo\b/ }));
-    await expect(args["nancy.onSelectFriend"]).toHaveBeenCalledWith(people.sluggo.id);
-    const sluggo = within(canvas.getByRole("region", { name: "sluggo's panel" }));
-    await userEvent.click(sluggo.getAllByRole("button", { name: t("requests-action-accept") })[0]);
-    await expect(args["sluggo.onRequestAction"]).toHaveBeenCalledWith("accept", "in-nancy");
+export const Live: Story = {};
+
+function steps({ canvasElement, globals, userEvent }: Parameters<NonNullable<Story["play"]>>[0]) {
+  const t = storyTranslator(globals.locale);
+  const pane = async (name: Name) => within(await within(canvasElement).findByRole("region", {
+    name: t("panel-region", { name: people[name].name }),
+  }));
+  const send = async (from: Name, to: Name) => {
+    const sender = await pane(from);
+    await userEvent.click(sender.getByRole("button", { name: t("friends-add-title") }));
+    await userEvent.type(sender.getByRole("textbox", { name: t("friends-add-their-id") }), cast[to].key);
+    await userEvent.click(sender.getByRole("button", { name: t("friends-add-send") }));
+    await sender.findByRole("button", { name: t("friends-add-title") });
+  };
+  const respond = async (from: Name, to: Name, action: "accept" | "decline" | "block") => {
+    const recipient = await pane(to);
+    await userEvent.click(recipient.getByRole("tab", { name: t("requests-list-title") }));
+    const request = within(await recipient.findByRole("article", {
+      name: t("requests-card-incoming", { name: people[from].name }),
+    }));
+    await userEvent.click(request.getByRole("button", { name: t(`requests-action-${action}`) }));
+  };
+  return { t, pane, send, respond };
+}
+
+export const AcceptAndPresence: Story = {
+  play: async context => {
+    const { userEvent } = context;
+    const { t, pane, send, respond } = steps(context);
+    const world = context.loaded.world as World;
+    const tick = async () => {
+      world.clock.advance(60_000);
+      await settleScenario(world.env);
+    };
+    await send("nancy", "sluggo");
+    await respond("nancy", "sluggo", "accept");
+    const nancy = await pane("nancy");
+    const sluggo = await pane("sluggo");
+    await userEvent.click(sluggo.getByRole("tab", { name: t("friends-list-title") }));
+    await expect(await nancy.findByText(people.sluggo.name)).toBeVisible();
+    await expect(await sluggo.findByText(people.nancy.name)).toBeVisible();
+
+    await tick();
+    await waitFor(() => expect(nancy.getByText(t("people-presence-online"))).toBeVisible());
+    await userEvent.click(sluggo.getByRole("tab", { name: t("settings-title") }));
+    const audience = within(sluggo.getByRole("radiogroup", { name: t("settings-presence-heading") }));
+    await userEvent.click(audience.getByRole("radio", { name: t("settings-presence-nobody") }));
+    await audience.findByRole("radio", { name: t("settings-presence-nobody"), checked: true });
+    for (let minute = 0; minute < 3; minute++) await tick();
+    await waitFor(() => expect(nancy.getByText(t("people-presence-offline"))).toBeVisible());
+  },
+};
+
+export const DeclineAndBlock: Story = {
+  play: async context => {
+    const { userEvent } = context;
+    const { t, pane, send, respond } = steps(context);
+    await send("nancy", "sluggo");
+    const nancy = await pane("nancy");
+    await userEvent.click(nancy.getByRole("tab", { name: t("requests-list-title") }));
+    const outgoing = within(await nancy.findByRole("article", {
+      name: t("requests-card-outgoing", { name: people.sluggo.name }),
+    }));
+    await expect(outgoing.getByText(t("requests-status-pending"))).toBeVisible();
+    await respond("nancy", "sluggo", "decline");
+    await expect(await nancy.findByText(t("requests-status-declined"))).toBeVisible();
+    await send("fritzi", "sluggo");
+    await respond("fritzi", "sluggo", "block");
+    const sluggo = await pane("sluggo");
+    await waitFor(() => expect(sluggo.queryByRole("button", { name: t("requests-action-block") })).toBeNull());
+    await userEvent.click(sluggo.getByRole("tab", { name: t("friends-list-title") }));
+    await expect(sluggo.getByText(t("friends-list-empty"))).toBeVisible();
+  },
+};
+
+export const EditProfile: Story = {
+  play: async context => {
+    const { userEvent } = context;
+    const { t, pane } = steps(context);
+    const fritzi = await pane("fritzi");
+    await userEvent.click(fritzi.getByRole("tab", { name: t("profile-view-title") }));
+    const key = fritzi.getByTitle(cast.fritzi.key);
+    await expect(key).toBeVisible();
+    await expect(key).toHaveTextContent(/^ed25519-v1:7d7…13c4bf$/);
+    const body = fritzi.getByRole("tabpanel");
+    await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    await expect(fritzi.getByRole("button", { name: t("panel-copy-peer-id") })).toBeVisible();
+    const bio = "keeps the neighborhood tape library";
+    const field = fritzi.getByRole("textbox", { name: t("profile-bio") });
+    await userEvent.clear(field);
+    await userEvent.type(field, bio);
+    await userEvent.click(fritzi.getByRole("button", { name: t("profile-save") }));
+    await expect(await fritzi.findByText(bio)).toBeVisible();
+    await userEvent.click(fritzi.getByRole("tab", { name: t("friends-list-title") }));
+    await userEvent.click(fritzi.getByRole("tab", { name: t("profile-view-title") }));
+    await expect(fritzi.getByRole("textbox", { name: t("profile-bio") })).toHaveValue(bio);
   },
 };

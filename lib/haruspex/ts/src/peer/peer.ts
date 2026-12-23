@@ -4,7 +4,8 @@ import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 import { LinkHostError, type LinkHost, type LinkHostResult } from "./link-host.js";
 
 export type {
-  Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerLinkOffer, PeerResult, PeerSnapshot, PresenceAudience, Reachability,
+  OwnProfile, Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerLinkOffer, PeerProfile, PeerResult, PeerSnapshot,
+  PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability,
 } from "./api.js";
 export type { LinkApprovalGate } from "../devices/link/existing.js";
 export type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
@@ -18,6 +19,8 @@ export { IMPLEMENTED_CAPABILITIES };
 export { randomIds, systemClock } from "./clock.js";
 export { createLinkHost, LinkHostError } from "./link-host.js";
 export type { LinkHost, LinkHostOptions, LinkHostResult } from "./link-host.js";
+export { createRemotePeer } from "./remote.js";
+export type { BridgeEvent, BridgeReply, BridgeRequest, Channel, RemotePeer } from "./remote.js";
 
 export function createPeer(options: PeerOptions): Peer {
   return assemblePeer(options).peer;

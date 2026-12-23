@@ -25,6 +25,7 @@ import { SocialService } from "../../social/service/service.js";
 import type { EffectExecutor } from "../../social/service/support.js";
 import { DEFAULT_PRESENCE_AUDIENCE, type PresenceAudience } from "../../social/profile/presence.js";
 import type { Reachability } from "../../social/profile/reachability.js";
+import type { ProfilePolicy } from "../../social/profile/profile.js";
 import type { WireBody } from "../../social/request/wire.js";
 import type { SenderProfile } from "../../social/request/wire.js";
 import { verifyFriendOrigin, type SocialOriginBinding, type VerifiedSocialOrigin } from "../../social/request/origin.js";
@@ -43,8 +44,8 @@ import { createSyncHandler, type DeviceSyncOptions, type SyncFinding } from "../
 import { createSyncStore } from "../../sync/store.js";
 import { profileFields, settingsFields } from "../../sync/records.js";
 import type { SyncRecord } from "../../sync/merge.js";
-import { agentToWire, parseAgent } from "../../version/agent.js";
 import type { AvatarExchange } from "./avatar/port.js";
+import { createVersionGate, type VersionOptions } from "./version/gate.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
@@ -53,7 +54,7 @@ export interface EmergentItem {
   readonly sync?: SyncFinding;
 }
 
-export interface CoreContextOptions {
+export interface CoreContextOptions extends VersionOptions {
   readonly identity: {
     readonly key: PeerKey;
     readonly card: { readonly displayName: string; readonly bio: string };
@@ -74,6 +75,13 @@ export interface CoreContextOptions {
   readonly sync?: DeviceSyncOptions;
   /** picture storage for this peer instance; defaults to memory. */
   readonly avatarStore?: AvatarStore;
+  /**
+   * who sees each of this app's profile `ext` namespaces, by audience (for example
+   * `{ disclosure: [{ audience: "friend", fields: ["ext:game"] }] }`). it only narrows: a namespace
+   * reaches an audience the person's own policy shows `apps` to, and one not named here is never
+   * sent to anyone.
+   */
+  readonly profileDisclosure?: ProfilePolicy;
   /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
    * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).
@@ -162,6 +170,7 @@ export class CoreContext {
   avatars!: AvatarExchange;
   readonly devices?: ReturnType<typeof createDeviceDirectory>;
   readonly deviceExchange?: ReturnType<typeof createDeviceExchange>;
+  readonly versions: ReturnType<typeof createVersionGate>;
   send!: (to: PeerKey, body: WireBody, explicit?: boolean) => Promise<Delivery>;
   timers!: Timers;
   presence!: Presence;
@@ -188,6 +197,7 @@ export class CoreContext {
       this.devices = createDeviceDirectory(this, devices);
       this.deviceExchange = createDeviceExchange(this, devices);
     }
+    this.versions = createVersionGate(options, () => this.relay.features, options.onChange);
     this.audience = options.presence?.audience ?? DEFAULT_PRESENCE_AUDIENCE;
     this.relayPolicy = options.relay?.policy ?? DEFAULT_RELAY_POLICY;
     this.store = serializeStore(options.store, options.onChange, sync ? () => {
@@ -322,11 +332,8 @@ export class CoreContext {
   /** records that this device is in use now, and tells the siblings it has synced with. */
   async writeActivity(): Promise<void> {
     if (!this.sync) return;
-    const { agent, platform = "other" } = this.options.sync ?? {};
-    // a malformed agent is absent, as it is in a hello.
-    const app = parseAgent(agent);
     const next = await this.syncStore.writeActivity({
-      lastActiveAt: this.clock.now(), app: app ? agentToWire(app) : null, platform,
+      lastActiveAt: this.clock.now(), app: this.versions.agent ?? null, platform: this.options.sync?.platform ?? "other",
     });
     this.options.onChange?.();
     await this.sync.push([next]);

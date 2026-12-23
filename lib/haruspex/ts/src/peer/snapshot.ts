@@ -3,14 +3,21 @@ import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-fr
 import type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 import type { FriendView } from "../panel/view-models/friend-list.js";
 import type { IncomingFriendRequestView, OutgoingFriendRequestView } from "../panel/view-models/friend-requests.js";
+import type { SocialSnapshot } from "../social/core/contracts.js";
 import { outboundIntroduction } from "../social/request/wire.js";
 import { retainNotices } from "../sync/notices.js";
 import type { PeerSnapshot } from "./api.js";
 import type { CoreSnapshot } from "./core/core.js";
+import { extVersions } from "./core/profile/rules.js";
 
 export interface PeerDirectory {
   nameOf(key: PeerKey): string | undefined;
 }
+
+/** what the projector reads; the remote peer builds it from the bridge snapshot. */
+export type ProjectionInput = Omit<CoreSnapshot, "snapshot"> & {
+  readonly snapshot: Pick<SocialSnapshot, "edges" | "pendingRequests" | "outboundRequests">;
+};
 
 const TONES: readonly PersonView["tone"][] = [
   "pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose",
@@ -28,6 +35,14 @@ function personView(key: PeerKey, name: string | undefined, description = ""): P
     description,
   };
 }
+
+/** the card fields a person shows beside the name, leaving out the ones that are empty. */
+const cardDetails = ({ bio, accent }: { bio?: string | null; accent?: number | null } = {},
+  ext: Readonly<Record<string, number>> = {}): Partial<PersonView> => ({
+  ...(bio ? { bio } : {}),
+  ...(accent != null ? { accent } : {}),
+  ...(Object.keys(ext).length ? { ext } : {}),
+});
 
 function friendPresence(online: boolean, lastSeenAt: number | null): FriendView["presence"] {
   if (online) return "online";
@@ -82,7 +97,7 @@ function projectDevices({ currentKey, history, now, activity }: CoreSnapshot["de
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, identity, online, audience, reachability, findings, devices }: CoreSnapshot,
+  { snapshot, avatars, profiles, identity, online, audience, reachability, findings, devices, versionNotices }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -93,7 +108,7 @@ export function projectSnapshot(
     const name = party.card?.display_name?.trim();
     if (name) cards.set(party.key, name);
   }
-  cards.set(identity.key, identity.card.displayName);
+  cards.set(identity.key, profiles.own.name);
   const person = (key: PeerKey) => personView(key, directory?.nameOf(key)?.trim() || cards.get(key));
   const friends: FriendView[] = [];
   const blocked: { person: PersonView; at: number }[] = [];
@@ -104,7 +119,10 @@ export function projectSnapshot(
       blocked.push({ person: person(key), at: edge.updated_at });
     } else if (edge.status === "accepted" || edge.status === "allowed") {
       friends.push({
-        person: { ...(edge.card ? personView(key, edge.card.name, edge.card.bio ?? "") : person(key)), ...avatars.get(key) },
+        person: {
+          ...(edge.card ? personView(key, edge.card.name, edge.card.bio ?? "") : person(key)),
+          ...cardDetails(edge.card ?? undefined, profiles.friends.get(key)), ...avatars.get(key),
+        },
         presence: friendPresence(online.has(key), edge.last_seen_at),
         ...(edge.last_seen_at === null ? {} : { lastSeenAt: edge.last_seen_at }),
         alias: edge.alias ?? undefined,
@@ -163,7 +181,8 @@ export function projectSnapshot(
   }
 
   return {
-    self: { ...person(identity.key), ...avatars.get(identity.key) },
+    self: { ...personView(identity.key, profiles.own.name), ...cardDetails(profiles.own, extVersions(profiles.own.ext)),
+      ...avatars.get(identity.key) },
     // sectioning by a chosen tag is a view choice; the peer hands over one list.
     friends: { groups: [{
       id: "ungrouped",
@@ -177,5 +196,6 @@ export function projectSnapshot(
     devices: projectDevices(devices),
     attempts: Object.fromEntries([...attempts].map(([id, attempt]) => [id, attempt.view])),
     findings: unmapped,
+    versionNotices,
   };
 }

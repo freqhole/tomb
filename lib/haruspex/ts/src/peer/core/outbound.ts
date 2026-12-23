@@ -12,12 +12,14 @@ import type { CoreContext } from "./context.js";
 import type { DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { saveSettings } from "./presence/settings.js";
+import { updateProfile } from "./profile/index.js";
+import type { ProfilePatch } from "./profile/rules.js";
 
 export type CommandResult = DeviceChangeResult | {
   readonly ok: false;
   readonly reason: "refused" | "failed";
   readonly detail: string;
-};
+} | Extract<Awaited<ReturnType<typeof updateProfile>>, { ok: false }>;
 
 export type CoreCommand =
   | { kind: "addFriend"; peer: PeerKey; introduction?: string }
@@ -27,6 +29,7 @@ export type CoreCommand =
   | { kind: "addTag" | "removeTag"; peer: PeerKey; tag: string }
   | { kind: "setPresenceAudience"; audience: PresenceAudience }
   | { kind: "setReachability"; reachability: Reachability }
+  | { kind: "updateProfile"; patch: ProfilePatch }
   | { kind: "removeDevice" | "restoreDevice"; key: PeerKey };
 
 const refused = (detail: string): CommandResult => ({ ok: false, reason: "refused", detail });
@@ -162,6 +165,7 @@ export async function runCommand(
       return result;
     }
     case "remove": return removeFriend(ctx, command.peer);
+    case "updateProfile": return updateProfile(ctx, command.patch);
     case "setAlias":
       return editFriend(ctx, command.peer, (scope, now) => ctx.friends.setAlias(command.peer, command.alias, scope, now));
     case "addTag":

@@ -180,6 +180,15 @@ fn name_of(peer: &PeerKey) -> Result<String, String> {
     }
 }
 
+impl CoreScenarioPeer {
+    /// answers a bridge request envelope against this peer's open core.
+    pub async fn bridge(&self, request: Value) -> Result<Value, String> {
+        let core = self.core.lock().await;
+        let core = core.as_ref().ok_or("peer is closed")?;
+        Ok(crate::peer::bridge_handle(core, request).await)
+    }
+}
+
 #[async_trait]
 impl ScenarioPeer for CoreScenarioPeer {
     fn name(&self) -> CastName {
