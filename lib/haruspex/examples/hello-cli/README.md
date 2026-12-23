@@ -19,6 +19,8 @@ In the first terminal, run `whoami` and copy its peer key. In the second, run
 `add <copied-key> <optional message>`. The first terminal receives the request while it is
 running; use `requests`, then `accept <id>`. Run `friends` in either terminal to see the saved
 name and current presence. `watch` prints snapshot changes until you type `stop`.
+Use `profile show` to print the local profile, or `profile set name <text>` and
+`profile set bio <text>` to update it.
 
 The iroh key is stored per data directory; provide the display name when starting each instance.
 Keep both terminals running during the exchange; `--data-dir` selects the exact directory, while

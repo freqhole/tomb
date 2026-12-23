@@ -2,7 +2,12 @@ import { createMemo, createSignal, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import type { PersonView, PresentationCard } from "../../../panel/view-models/add-friend.js";
 import type { ContactProfile } from "../../../social/profile/contact-profile.js";
-import { PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS, validateAvatar } from "../../../social/profile/profile.js";
+import {
+  PROFILE_BIO_MAX_CHARS,
+  PROFILE_BIO_MAX_LINES,
+  PROFILE_DISPLAY_NAME_MAX_CHARS,
+  validateAvatar,
+} from "../../../social/profile/values.js";
 import { accentToHex } from "../../../state/accent-color.js";
 import { joinClasses } from "../join-classes.js";
 import { memberInitial } from "../people/member-avatar-stack.jsx";

@@ -26,7 +26,10 @@ pub use core::{
 };
 pub use ids::RandomIds;
 #[cfg(feature = "iroh")]
-pub use iroh_transport::{IrohAddressBook, IrohTransport};
+pub use iroh_transport::{
+    load_or_create_key, open_iroh_peer, open_iroh_transport, IrohAddressBook, IrohPeer,
+    IrohTransport, IrohTransportRuntime,
+};
 pub use ports::{
     Cancel, Clock, DialError, DialErrorKind, IdSource, Stream, StreamHandler, Transport,
 };

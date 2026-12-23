@@ -187,6 +187,66 @@ impl PeerBridge {
         call(&self.core, method, params).await
     }
 
+    pub async fn snapshot(&self) -> Result<Value, BridgeError> {
+        self.call("snapshot", Value::Null).await
+    }
+
+    pub async fn add_friend(
+        &self,
+        peer: PeerKey,
+        introduction: Option<String>,
+    ) -> Result<Value, BridgeError> {
+        self.call(
+            "addFriend",
+            json!({
+                "to": peer.canonical_text().unwrap_or_default(),
+                "introduction": introduction,
+            }),
+        )
+        .await
+    }
+
+    pub async fn accept_request(&self, request_id: &str) -> Result<Value, BridgeError> {
+        self.respond_request(request_id, "accept").await
+    }
+
+    pub async fn decline_request(&self, request_id: &str) -> Result<Value, BridgeError> {
+        self.respond_request(request_id, "decline").await
+    }
+
+    pub async fn block_peer(&self, peer: PeerKey) -> Result<Value, BridgeError> {
+        self.call(
+            "manageFriend",
+            json!({
+                "personId": peer.canonical_text().unwrap_or_default(),
+                "action": "block",
+            }),
+        )
+        .await
+    }
+
+    pub async fn profile_get(&self) -> Result<Value, BridgeError> {
+        self.call("profileGet", Value::Null).await
+    }
+
+    pub async fn profile_set_name(&self, name: String) -> Result<Value, BridgeError> {
+        self.call("profileUpdate", json!({ "patch": { "name": name } }))
+            .await
+    }
+
+    pub async fn profile_set_bio(&self, bio: Option<String>) -> Result<Value, BridgeError> {
+        self.call("profileUpdate", json!({ "patch": { "bio": bio } }))
+            .await
+    }
+
+    async fn respond_request(&self, request_id: &str, action: &str) -> Result<Value, BridgeError> {
+        self.call(
+            "respondToRequest",
+            json!({ "requestId": request_id, "action": action }),
+        )
+        .await
+    }
+
     /// answers a request envelope with a reply envelope; never fails and never panics.
     pub async fn handle(&self, request: Value) -> Value {
         handle(&self.core, request).await

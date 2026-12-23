@@ -12,8 +12,8 @@ use crate::{
     friend::FriendStatus,
     identity::{foundation::KeyScheme, Ed25519Signer, PeerKey},
     peer::{
-        DialErrorKind, IrohAddressBook, IrohTransport, PeerCore, PeerOptions, Transport,
-        PEER_CORE_APP,
+        load_or_create_key, DialErrorKind, IrohAddressBook, IrohTransport, PeerCore, PeerOptions,
+        Transport, PEER_CORE_APP,
     },
     protocol::{BrowseCapability, Capabilities, CoreMessage, FriendzMessage},
     record::{Envelope, Enveloped},
@@ -31,6 +31,30 @@ impl IrohAddressBook for TestAddressBook {
     fn resolve(&self, peer: &PeerKey) -> Option<EndpointAddr> {
         self.0.get(peer).cloned()
     }
+}
+
+#[test]
+fn load_or_create_key_round_trips_and_is_private() {
+    let dir = std::env::current_dir()
+        .unwrap()
+        .join("target")
+        .join(format!("hello-cli-key-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = load_or_create_key(&dir).unwrap();
+    assert_eq!(load_or_create_key(&dir).unwrap(), key);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(dir.join("iroh-secret-key"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 async fn endpoint(secret_key: &[u8; 32]) -> Endpoint {

@@ -1,30 +1,16 @@
 use std::{
-    fs::OpenOptions,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
-
 use clap::Parser;
 use haruspex::{
-    friend::FriendStatus,
-    identity::{Ed25519Signer, PeerKey},
-    peer::{
-        IrohTransport, PeerCore, PeerOptions, PeerRelayOptions, PeerSnapshot, RandomIds,
-        SystemClock, PEER_CORE_APP,
-    },
-    record::{Envelope, Enveloped},
+    identity::PeerKey,
+    peer::{open_iroh_peer, open_iroh_transport, IrohPeer, PeerBridge},
     relay::{sqlite::SqliteRelayStore, RelayStore},
-    social::{
-        AppGrantBody, DeltaOperation, FriendRequestStatus, PresenceAudience, Reachability,
-        RequestId, Scope, ScopedVerb, SenderProfile, SocialDelta, SocialRecord, SocialStore,
-        SqliteSocialStore, Verb,
-    },
+    social::{SenderProfile, SocialStore, SqliteSocialStore},
 };
-use iroh::{endpoint::presets, Endpoint, SecretKey};
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines, Stdin},
     sync::Notify,
@@ -45,11 +31,9 @@ struct Args {
 }
 
 struct App {
-    key: PeerKey,
-    core: PeerCore,
+    peer: IrohPeer,
     changes: Arc<Notify>,
 }
-
 #[tokio::main]
 async fn main() {
     if let Err(error) = run().await {
@@ -71,48 +55,26 @@ async fn run() -> Result<(), String> {
     if args.display_name.trim().is_empty() {
         return Err("display name cannot be empty".into());
     }
-
-    // 1. choose a data directory and load or create the device key.
-    let app_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // 1. choose an instance directory.
+    let app_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let data_dir = args
         .data_dir
         .unwrap_or_else(|| app_dir.join(".data").join(&args.name));
-    tokio::fs::create_dir_all(&data_dir)
-        .await
-        .map_err(|e| format!("could not create data directory: {e}"))?;
-    let secret = load_key(&data_dir)?;
-    let signer = Arc::new(Ed25519Signer::from_seed(&secret));
-    let key = signer.key().clone();
-
-    // 2. use one sqlite pool for social records and the relay queue; peer requests live in social records.
+    // 2. open the persistent iroh transport and sqlite stores.
+    let runtime = open_iroh_transport(&data_dir).await?;
     let pool = haruspex::sqlite::open(&data_dir)
         .await
-        .map_err(|e| format!("could not open sqlite stores: {e}"))?;
+        .map_err(|error| format!("could not open sqlite stores: {error}"))?;
     let social = Arc::new(
-        SqliteSocialStore::new(pool.clone(), key.clone())
-            .map_err(|e| format!("could not initialize social store: {e}"))?,
+        SqliteSocialStore::new(pool.clone(), runtime.key.clone())
+            .map_err(|error| format!("could not initialize social store: {error}"))?,
     );
-    grant_peer_core(social.as_ref()).await?;
     let social: Arc<dyn SocialStore> = social;
     let relay: Arc<dyn RelayStore> = Arc::new(SqliteRelayStore::new(pool));
-
-    // 3. the iroh secret key is the device key; there is no second key or derivation.
-    let endpoint = Endpoint::builder(presets::Minimal)
-        .secret_key(SecretKey::from_bytes(&secret))
-        .bind()
-        .await
-        .map_err(|e| format!("could not start iroh endpoint: {e}"))?;
-
-    // 4. iroh authenticates streams using the same key as the peer signer.
-    let transport = Arc::new(
-        IrohTransport::new(endpoint, key.clone(), None)
-            .map_err(|e| format!("could not start iroh transport: {e}"))?,
-    );
-
-    // 5. inject stores, transport, signer, wall clock, and random ids into PeerCore.
     let changes = Arc::new(Notify::new());
     let changed = Arc::clone(&changes);
-    let mut options = PeerOptions::new(
+    let peer = open_iroh_peer(
+        runtime,
         SenderProfile {
             name: args.display_name,
             bio: None,
@@ -120,98 +82,16 @@ async fn run() -> Result<(), String> {
             accent: None,
         },
         social,
-        transport,
-        signer,
-        Arc::new(SystemClock::new()),
-        Arc::new(RandomIds),
-    );
-
-    // 6. reachability defaults to friends; Nobody is stricter and refuses all peers.
-    options.reachability = Reachability::Friends;
-    options.relay = Some(PeerRelayOptions::new(relay));
-    options.on_change = Some(Arc::new(move || changed.notify_one()));
-    let core = PeerCore::open(options).map_err(|e| format!("could not open peer core: {e}"))?;
-    // Presence also defaults to friends; Nobody shares presence with no one.
-    core.set_presence_audience(PresenceAudience::Friends)
-        .await
-        .map_err(|e| format!("could not set presence audience: {e}"))?;
-
-    // 7. keep the peer alive while commands are entered and incoming requests arrive.
-    println!("hello-cli ready; type `help` for commands.");
-    println!("peer key: {}", key_text(&key)?);
-    command_loop(App { key, core, changes }).await
-}
-
-fn load_key(dir: &Path) -> Result<[u8; 32], String> {
-    let path = dir.join("iroh-secret-key");
-    if let Ok(metadata) = std::fs::symlink_metadata(&path) {
-        if !metadata.file_type().is_file() {
-            return Err("device key path is not a regular file".into());
-        }
-        #[cfg(unix)]
-        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
-        return std::fs::read(path)
-            .map_err(|e| e.to_string())?
-            .try_into()
-            .map_err(|_| "stored device key has an invalid length".into());
-    }
-
-    let mut key = [0; 32];
-    getrandom::fill(&mut key).map_err(|e| e.to_string())?;
-    let mut file = OpenOptions::new();
-    file.write(true).create_new(true);
-    #[cfg(unix)]
-    file.mode(0o600);
-    let mut file = match file.open(&path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-            return std::fs::read(path)
-                .map_err(|e| e.to_string())?
-                .try_into()
-                .map_err(|_| "stored device key has an invalid length".into());
-        }
-        Err(e) => return Err(e.to_string()),
-    };
-    file.write_all(&key)
-        .and_then(|()| file.sync_all())
-        .map_err(|e| e.to_string())?;
-    Ok(key)
-}
-
-async fn grant_peer_core(store: &dyn SocialStore) -> Result<(), String> {
-    let grant = Enveloped::new(
-        Envelope::new("hello-cli-peer-core-grant", 1).map_err(|e| e.to_string())?,
-        AppGrantBody::new(
-            PEER_CORE_APP,
-            [Verb::Read, Verb::Write]
-                .into_iter()
-                .map(|verb| {
-                    ScopedVerb::new(
-                        Scope::Dataset {
-                            name: "friends".into(),
-                        },
-                        verb,
-                    )
-                })
-                .collect(),
-            1,
-            None,
-        ),
+        relay,
+        Some(Arc::new(move || changed.notify_one())),
     )
-    .map_err(|e| e.to_string())?;
-    let mut tx = store.begin().await.map_err(|e| e.to_string())?;
-    tx.apply(SocialDelta {
-        operations: vec![DeltaOperation::Upsert {
-            record: SocialRecord::AppGrant(grant),
-        }],
-        ..SocialDelta::default()
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    tx.commit().await.map_err(|e| e.to_string())
-}
+    .await?;
 
+    // 3. keep the peer alive while commands are entered and incoming requests arrive.
+    println!("hello-cli ready; type `help` for commands.");
+    println!("peer key: {}", key_text(&peer.key)?);
+    command_loop(App { peer, changes }).await
+}
 async fn command_loop(app: App) -> Result<(), String> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     loop {
@@ -225,18 +105,16 @@ async fn command_loop(app: App) -> Result<(), String> {
         let command = parts.next().unwrap_or("");
         let args = parts.next().unwrap_or("").trim();
         match command {
-            "help" => println!("whoami | add <key> [message] | requests | accept <id> | decline <id> | friends | block <key> | watch | quit"),
-            "whoami" => println!("peer key: {}\nshare this key so others can add you.", key_text(&app.key)?),
-            "add" => add_friend(&app.core, args).await,
-            "requests" => requests(&app.core).await,
-            "accept" => respond(&app.core, args, true).await,
-            "decline" => respond(&app.core, args, false).await,
-            "friends" => friends(&app.core).await,
-            "block" => match PeerKey::parse(args) {
-                Ok(peer) => result(app.core.block(&peer).await, "peer blocked"),
-                Err(e) => println!("invalid peer key: {e}"),
-            },
-            "watch" => watch(&app.core, &app.changes, &mut lines).await,
+            "help" => println!("whoami | add <key> [message] | requests | accept <id> | decline <id> | friends | block <key> | profile show | profile set <name|bio> <value> | watch | quit"),
+            "whoami" => println!("peer key: {}\nshare this key so others can add you.", key_text(&app.peer.key)?),
+            "add" => add_friend(&app.peer.bridge, args).await,
+            "requests" => requests(&app.peer.bridge).await,
+            "accept" => respond(&app.peer.bridge, args, true).await,
+            "decline" => respond(&app.peer.bridge, args, false).await,
+            "friends" => friends(&app.peer.bridge).await,
+            "block" => block(&app.peer.bridge, args).await,
+            "profile" => profile(&app.peer.bridge, args).await,
+            "watch" => watch(&app.peer.bridge, &app.changes, &mut lines).await,
             "quit" | "exit" => return Ok(()),
             "" => {}
             _ => println!("unknown command; type `help`."),
@@ -244,7 +122,7 @@ async fn command_loop(app: App) -> Result<(), String> {
     }
 }
 
-async fn add_friend(core: &PeerCore, args: &str) {
+async fn add_friend(bridge: &PeerBridge, args: &str) {
     let (text, message) = args
         .split_once(char::is_whitespace)
         .map_or((args, ""), |(key, rest)| (key, rest.trim()));
@@ -254,7 +132,8 @@ async fn add_friend(core: &PeerCore, args: &str) {
     }
     match PeerKey::parse(text) {
         Ok(peer) => result(
-            core.add_friend(peer, (!message.is_empty()).then(|| message.to_owned()))
+            bridge
+                .add_friend(peer, (!message.is_empty()).then(|| message.to_owned()))
                 .await,
             "friend request queued",
         ),
@@ -262,59 +141,34 @@ async fn add_friend(core: &PeerCore, args: &str) {
     }
 }
 
-async fn snapshot(core: &PeerCore) -> Option<PeerSnapshot> {
-    match core.snapshot().await {
-        Ok(snapshot) => Some(snapshot),
-        Err(e) => {
-            println!("could not read snapshot: {e}");
-            None
-        }
-    }
-}
-
-async fn requests(core: &PeerCore) {
-    let Some(snapshot) = snapshot(core).await else {
+async fn requests(bridge: &PeerBridge) {
+    let Ok(snapshot) = bridge.snapshot().await else {
+        println!("could not read snapshot");
         return;
     };
-    let requests: Vec<_> = snapshot
-        .social
-        .pending_requests
-        .iter()
-        .filter(|r| r.body.status == FriendRequestStatus::Pending)
-        .collect();
-    if requests.is_empty() {
+    let requests = snapshot["pendingRequests"].as_array();
+    if requests.is_none_or(|items| items.is_empty()) {
         println!("no incoming requests");
+        return;
     }
-    for r in requests {
+    for request in requests.unwrap_or(&Vec::new()) {
         println!(
             "{} from {}",
-            r.envelope.id,
-            key_text(&r.body.from.key).unwrap_or_default()
+            request["envelope"]["id"].as_str().unwrap_or(""),
+            request["body"]["from"]["key"].as_str().unwrap_or("unknown")
         );
     }
 }
 
-async fn respond(core: &PeerCore, id: &str, accept: bool) {
-    let Some(snapshot) = snapshot(core).await else {
+async fn respond(bridge: &PeerBridge, id: &str, accept: bool) {
+    if id.trim().is_empty() {
+        println!("usage: {} <id>", if accept { "accept" } else { "decline" });
         return;
-    };
-    let Some(request) = snapshot
-        .social
-        .pending_requests
-        .iter()
-        .find(|r| r.envelope.id == id.trim() && r.body.status == FriendRequestStatus::Pending)
-    else {
-        println!("pending request not found");
-        return;
-    };
-    let Ok(id) = RequestId::new(id.trim()) else {
-        println!("invalid request id");
-        return;
-    };
+    }
     let outcome = if accept {
-        core.accept_request(&request.body.from.key, &id).await
+        bridge.accept_request(id.trim()).await
     } else {
-        core.decline_request(&request.body.from.key, &id).await
+        bridge.decline_request(id.trim()).await
     };
     result(
         outcome,
@@ -326,33 +180,67 @@ async fn respond(core: &PeerCore, id: &str, accept: bool) {
     );
 }
 
-async fn friends(core: &PeerCore) {
-    let Some(snapshot) = snapshot(core).await else {
+async fn block(bridge: &PeerBridge, args: &str) {
+    match PeerKey::parse(args) {
+        Ok(peer) => result(bridge.block_peer(peer).await, "peer blocked"),
+        Err(error) => println!("invalid peer key: {error}"),
+    }
+}
+async fn profile(bridge: &PeerBridge, args: &str) {
+    match args.split_once(char::is_whitespace).unwrap_or((args, "")) {
+        ("show", _) => match bridge.profile_get().await {
+            Ok(profile) => println!("{profile:#}"),
+            Err(error) => println!("could not read profile: {error}"),
+        },
+        ("set", rest) => {
+            let (field, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            match field {
+                "name" if !value.is_empty() => result(
+                    bridge.profile_set_name(value.to_owned()).await,
+                    "profile updated",
+                ),
+                "bio" => result(
+                    bridge
+                        .profile_set_bio((!value.is_empty()).then(|| value.to_owned()))
+                        .await,
+                    "profile updated",
+                ),
+                _ => println!("usage: profile set <name|bio> <value>"),
+            }
+        }
+        _ => println!("usage: profile show | profile set <name|bio> <value>"),
+    }
+}
+
+async fn friends(bridge: &PeerBridge) {
+    let Ok(snapshot) = bridge.snapshot().await else {
+        println!("could not read snapshot");
         return;
     };
-    let friends: Vec<_> = snapshot
-        .social
-        .edges
-        .iter()
-        .filter(|e| {
-            e.deleted_at.is_none()
-                && matches!(e.status, FriendStatus::Accepted | FriendStatus::Allowed)
-                && e.peer_key.is_some()
+    let edges = snapshot["edges"].as_array();
+    let friends: Vec<_> = edges
+        .into_iter()
+        .flatten()
+        .filter(|edge| {
+            edge["deleted_at"].is_null()
+                && matches!(edge["status"].as_str(), Some("accepted") | Some("allowed"))
+                && edge["peer_key"].is_string()
         })
         .collect();
     if friends.is_empty() {
         println!("no friends yet");
+        return;
     }
+    let online = snapshot["online"].as_array();
     for edge in friends {
-        let key = edge.peer_key.as_ref().unwrap();
-        let name = edge
-            .alias
-            .as_deref()
-            .or_else(|| edge.card.as_ref().map(|c| c.name.as_str()))
+        let key = edge["peer_key"].as_str().unwrap_or("");
+        let name = edge["alias"]
+            .as_str()
+            .or_else(|| edge["card"]["name"].as_str())
             .unwrap_or("unnamed");
         println!(
             "{name} [{}]",
-            if snapshot.online.contains(key) {
+            if online.is_some_and(|items| items.iter().any(|item| item.as_str() == Some(key))) {
                 "online"
             } else {
                 "offline"
@@ -361,13 +249,13 @@ async fn friends(core: &PeerCore) {
     }
 }
 
-async fn watch(core: &PeerCore, changes: &Notify, lines: &mut Lines<BufReader<Stdin>>) {
+async fn watch(bridge: &PeerBridge, changes: &Notify, lines: &mut Lines<BufReader<Stdin>>) {
     let mut previous = String::new();
     println!("watching snapshots; type `stop` to return");
     loop {
         tokio::select! {
-            _ = changes.notified() => if let Ok(snapshot) = core.snapshot().await {
-                let current = snapshot_text(&snapshot);
+            _ = changes.notified() => if let Ok(snapshot) = bridge.snapshot().await {
+                let current = format!("{snapshot:#}");
                 if current != previous { println!("snapshot:\n{current}"); previous = current; }
             },
             line = lines.next_line() => match line {
@@ -378,17 +266,6 @@ async fn watch(core: &PeerCore, changes: &Notify, lines: &mut Lines<BufReader<St
             }
         }
     }
-}
-
-fn snapshot_text(snapshot: &PeerSnapshot) -> String {
-    format!(
-        "reachability={:?}, audience={:?}, online={:?}\nedges={:#?}\nrequests={:#?}",
-        snapshot.reachability,
-        snapshot.audience,
-        snapshot.online,
-        snapshot.social.edges,
-        snapshot.social.pending_requests
-    )
 }
 
 fn key_text(key: &PeerKey) -> Result<String, String> {

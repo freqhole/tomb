@@ -6,7 +6,9 @@
 //! proof is required. if the node and device keys diverge, use signed bind.
 
 use std::{
-    io,
+    fs::OpenOptions,
+    io::{self, Write},
+    path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc, Mutex,
@@ -14,21 +16,34 @@ use std::{
     time::Duration,
 };
 
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
+
 use async_trait::async_trait;
 use iroh::{
+    endpoint::presets,
     endpoint::{
         ConnectError, ConnectWithOptsError, ConnectingError, Connection, ConnectionError,
         RecvStream, SendStream,
     },
     protocol::{AcceptError, ProtocolHandler, Router},
-    Endpoint, EndpointAddr,
+    Endpoint, EndpointAddr, SecretKey,
 };
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
-    identity::PeerKey,
-    peer::{Cancel, DialError, DialErrorKind, Stream, StreamHandler, Transport},
+    identity::{Ed25519Signer, PeerKey},
+    peer::{
+        Cancel, ChangeHook, DialError, DialErrorKind, PeerBridge, PeerCore, PeerOptions,
+        PeerRelayOptions, RandomIds, Stream, StreamHandler, SystemClock, Transport,
+    },
     protocol::{codec, FriendzMessage},
+    record::{Envelope, Enveloped},
+    relay::RelayStore,
+    social::{
+        AppGrantBody, DeltaOperation, PresenceAudience, Reachability, Scope, ScopedVerb,
+        SenderProfile, SocialDelta, SocialRecord, SocialStore, Verb,
+    },
 };
 
 use super::iroh_key_map::{node_id_from_peer_key, peer_key_from_node_id};
@@ -40,6 +55,145 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// are available.
 pub trait IrohAddressBook: Send + Sync {
     fn resolve(&self, peer: &PeerKey) -> Option<EndpointAddr>;
+}
+
+/// a key and iroh transport opened from one persistent device key.
+pub struct IrohTransportRuntime {
+    pub secret: [u8; 32],
+    pub key: PeerKey,
+    pub transport: Arc<IrohTransport>,
+}
+
+/// loads or creates the device key and starts the iroh transport.
+pub async fn open_iroh_transport(data_dir: &Path) -> Result<IrohTransportRuntime, String> {
+    tokio::fs::create_dir_all(data_dir)
+        .await
+        .map_err(|error| format!("could not create data directory: {error}"))?;
+    let secret = load_or_create_key(data_dir)?;
+    let signer = Arc::new(Ed25519Signer::from_seed(&secret));
+    let key = signer.key().clone();
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&secret))
+        .bind()
+        .await
+        .map_err(|error| format!("could not start iroh endpoint: {error}"))?;
+    let transport = Arc::new(
+        IrohTransport::new(endpoint, key.clone(), None)
+            .map_err(|error| format!("could not start iroh transport: {error}"))?,
+    );
+    Ok(IrohTransportRuntime {
+        secret,
+        key,
+        transport,
+    })
+}
+
+/// a bridge and key opened with the standard iroh peer options.
+pub struct IrohPeer {
+    pub key: PeerKey,
+    pub bridge: PeerBridge,
+}
+
+/// opens sqlite-backed social and relay stores with a persistent iroh peer.
+pub async fn open_iroh_peer(
+    runtime: IrohTransportRuntime,
+    identity: SenderProfile,
+    social: Arc<dyn SocialStore>,
+    relay: Arc<dyn RelayStore>,
+    on_change: Option<ChangeHook>,
+) -> Result<IrohPeer, String> {
+    grant_peer_core(social.as_ref()).await?;
+    let signer = Arc::new(Ed25519Signer::from_seed(&runtime.secret));
+    let mut options = PeerOptions::new(
+        identity,
+        social,
+        runtime.transport,
+        signer,
+        Arc::new(SystemClock::new()),
+        Arc::new(RandomIds),
+    );
+    options.reachability = Reachability::Friends;
+    options.relay = Some(PeerRelayOptions::new(relay));
+    options.on_change = on_change;
+    let core =
+        PeerCore::open(options).map_err(|error| format!("could not open peer core: {error}"))?;
+    core.set_presence_audience(PresenceAudience::Friends)
+        .await
+        .map_err(|error| format!("could not set presence audience: {error}"))?;
+    Ok(IrohPeer {
+        key: runtime.key,
+        bridge: PeerBridge::new(core),
+    })
+}
+
+async fn grant_peer_core(store: &dyn SocialStore) -> Result<(), String> {
+    let grant = Enveloped::new(
+        Envelope::new("hello-cli-peer-core-grant", 1).map_err(|error| error.to_string())?,
+        AppGrantBody::new(
+            crate::peer::PEER_CORE_APP,
+            [Verb::Read, Verb::Write]
+                .into_iter()
+                .map(|verb| {
+                    ScopedVerb::new(
+                        Scope::Dataset {
+                            name: "friends".into(),
+                        },
+                        verb,
+                    )
+                })
+                .collect(),
+            1,
+            None,
+        ),
+    )
+    .map_err(|error| error.to_string())?;
+    let mut tx = store.begin().await.map_err(|error| error.to_string())?;
+    tx.apply(SocialDelta {
+        operations: vec![DeltaOperation::Upsert {
+            record: SocialRecord::AppGrant(grant),
+        }],
+        ..SocialDelta::default()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    tx.commit().await.map_err(|error| error.to_string())
+}
+
+/// loads a persisted iroh device key or creates one under `data_dir`.
+pub fn load_or_create_key(data_dir: &Path) -> Result<[u8; 32], String> {
+    let path = data_dir.join("iroh-secret-key");
+    if let Ok(metadata) = std::fs::symlink_metadata(&path) {
+        if !metadata.file_type().is_file() {
+            return Err("device key path is not a regular file".into());
+        }
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .map_err(|error| error.to_string())?;
+        return std::fs::read(path)
+            .map_err(|error| error.to_string())?
+            .try_into()
+            .map_err(|_| "stored device key has an invalid length".into());
+    }
+
+    let key = SecretKey::generate().to_bytes();
+    let mut file = OpenOptions::new();
+    file.write(true).create_new(true);
+    #[cfg(unix)]
+    file.mode(0o600);
+    let mut file = match file.open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            return std::fs::read(path)
+                .map_err(|error| error.to_string())?
+                .try_into()
+                .map_err(|_| "stored device key has an invalid length".into());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    file.write_all(&key)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| error.to_string())?;
+    Ok(key)
 }
 
 /// a peer-core transport backed by iroh's authenticated endpoint connections.
