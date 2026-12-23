@@ -8,7 +8,6 @@ import { PanelPopover } from "./panel-popover.jsx";
 import { PanelToolbar } from "./panel-toolbar.jsx";
 
 const me: PersonView = { id: "nancy", name: "nancy", initials: "N", tone: "pink", description: "" };
-const noop = () => {};
 
 function mountToolbar(requestCount: number, extra?: () => JSX.Element) {
   const host = document.createElement("div");
@@ -17,8 +16,6 @@ function mountToolbar(requestCount: number, extra?: () => JSX.Element) {
       me={me}
       presence="online"
       requestCount={requestCount}
-      onRequests={noop}
-      onProfile={noop}
       extra={extra?.()}
     />
   ), host);
@@ -26,15 +23,14 @@ function mountToolbar(requestCount: number, extra?: () => JSX.Element) {
 }
 
 describe("panel shell", () => {
-  it("draws only requests and profile by default and renders the extra slot when given", () => {
+  it("draws one avatar trigger and renders the extra slot when given", () => {
     const plain = mountToolbar(0);
     const withExtra = mountToolbar(0, () => <button type="button">notes</button>);
     try {
-      expect(plain.host.querySelectorAll("button")).toHaveLength(2);
+      expect(plain.host.querySelectorAll("button")).toHaveLength(1);
       expect(plain.host.querySelector(".hx-panel-toolbar__extra")).toBeNull();
       const buttons = withExtra.host.querySelectorAll("button");
-      expect(buttons).toHaveLength(3);
-      expect(buttons[1]?.textContent).toBe("notes");
+      expect(Array.from(buttons).some(button => button.textContent === "notes")).toBe(true);
     } finally {
       plain.dispose();
       withExtra.dispose();
@@ -47,7 +43,6 @@ describe("panel shell", () => {
     try {
       expect(empty.host.querySelector(".hx-panel-toolbar__badge")).toBeNull();
       expect(many.host.querySelector(".hx-panel-toolbar__badge")?.getAttribute("data-glyph")).toBe("99+");
-      expect(many.host.querySelector('[aria-label^="friend requests"]')?.getAttribute("aria-label")).toContain("150");
     } finally {
       empty.dispose();
       many.dispose();

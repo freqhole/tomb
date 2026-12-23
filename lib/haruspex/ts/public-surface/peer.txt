@@ -13,6 +13,8 @@ LinkHostError
 LinkHostOptions
 LinkHostResult
 LinkOfferOptions
+MiddenNodeFactory
+MiddenNodeLike
 OwnProfile
 Peer
 PeerCapability
@@ -29,6 +31,9 @@ ProfilePatch
 ProfileUpdateError
 Reachability
 RemotePeer
+WebBootstrapOptions
+WebBootstrapPorts
+WebBootstrapStores
 createIndexedDbAvatarStore
 createLinkHost
 createMemoryAvatarStore
@@ -36,5 +41,6 @@ createPeer
 createPeerFromLink
 createPeerSocialSnapshot
 createRemotePeer
+openWebBootstrap
 randomIds
 systemClock

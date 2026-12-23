@@ -14,7 +14,7 @@
 //!   `setReachability {reachability}`, `setPresenceAudience {audience}`, `profileGet`,
 //!   `profileUpdate {patch}`
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
-//!   outboundRequests, online, audience, reachability, findings, profile, avatars,
+//!   outboundRequests, online, connection, audience, reachability, findings, profile, avatars,
 //!   friendProfileExt, versionNotices }`, records in their wire format.
 //!   the typescript projector builds the view-models, so they are written once.
 //!
@@ -335,6 +335,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "key": social.local_peer,
         "deviceKey": snapshot.device_key,
         "name": snapshot.name,
+        "connection": "online",
         "edges": social.edges,
         "pendingRequests": social.pending_requests,
         "outboundRequests": social.outbound_requests,

@@ -10,12 +10,12 @@ import { Pane, Stage } from "../../_stage/stage";
 import { tagArgs, type FriendName } from "../../components/friends/fixtures";
 import { panelTabs } from "../../components/panel-shell/fixtures";
 
-const shellKeys = ["onRequests", "onProfile", "onSelectTab"] as const;
+const shellKeys = ["onSelectTab"] as const;
 const detailKeys = [
   "onBack", "onAliasEdit", "onAliasDraftChange", "onAliasSave", "onAliasCancel", "onCopyId",
   "onAddTag", "onRemoveTag", "onCreateTag", "onRemove", "onRemoveConfirm", "onRemoveCancel",
 ] as const;
-type Shell = { onRequests: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void };
+type Shell = { onSelectTab: (tab: PanelTab) => void };
 type Handlers = Shell & Pick<FriendDetailProps, (typeof detailKeys)[number]>;
 type HandlerKey = keyof Handlers;
 const prefixes = ["nancy.fritzi", "nancy.irma", "sluggo.butch"] as const;
@@ -31,7 +31,6 @@ function Panel(props: { me: PersonView; on: Handlers; children: JSX.Element }) {
     <>
       <PanelToolbar
         me={props.me} presence="online" requestCount={0}
-        onRequests={props.on.onRequests} onProfile={props.on.onProfile}
       />
       <PanelPopover ariaLabel={`${props.me.name}'s panel`} tabs={panelTabs} selected="friends" onSelect={props.on.onSelectTab}>
         {props.children}

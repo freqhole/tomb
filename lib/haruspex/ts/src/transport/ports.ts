@@ -21,8 +21,12 @@ export type DialResult =
   | { readonly ok: true; readonly stream: Stream }
   | { readonly ok: false; readonly error: DialError };
 
+export type TransportStatus = "online" | "connecting" | "offline";
+
 export interface Transport {
   readonly self: PeerKey;
+  status?(): TransportStatus;
+  subscribeStatus?(listener: (status: TransportStatus) => void): Cancel;
   dial(to: PeerKey): Promise<DialResult>;
   /**
    * `from` is authenticated by the transport (the other end's key), never taken from a

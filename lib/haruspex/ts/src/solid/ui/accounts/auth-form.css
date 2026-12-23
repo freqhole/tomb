@@ -44,7 +44,7 @@
 }
 .hx-auth-form .hx-button--primary { border-color: var(--hx-accent); background: var(--hx-accent); color: var(--hx-accent-contrast); }
 .hx-auth-form .hx-button--secondary { background: var(--hx-surface-raised); color: var(--hx-text); }
-.hx-auth-form .hx-button:disabled { opacity: 0.6; cursor: default; }
+.hx-auth-form .hx-button:disabled { opacity: 0.6; cursor: not-allowed; }
 .hx-auth-form .hx-auth-view__toggle {
   font-weight: 700;
   transition: opacity var(--hx-motion-fast);

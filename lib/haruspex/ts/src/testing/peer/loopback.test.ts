@@ -106,6 +106,24 @@ it("fails unreachable dials and closes waiting readers at both ends on disconnec
   await expect(stream.send(Uint8Array.of(1))).rejects.toThrow("closed");
 });
 
+it("reports transport status changes to subscribers", () => {
+  const { network, a } = setup();
+  const changes: string[] = [];
+  const unsubscribe = a.subscribeStatus?.(status => changes.push(status));
+  expect(a.status?.()).toBe("online");
+
+  network.setConnectionStatus(a.self, "connecting");
+  expect(a.status?.()).toBe("connecting");
+  network.setConnectionStatus(a.self, "offline");
+  expect(a.status?.()).toBe("offline");
+  network.setConnectionStatus(a.self, "online");
+  expect(changes).toEqual(["connecting", "offline", "online"]);
+
+  unsubscribe?.();
+  network.setConnectionStatus(a.self, "offline");
+  expect(changes).toEqual(["connecting", "offline", "online"]);
+});
+
 it("reports async failures from handlers spawned by a handler", async () => {
   const { network, a, b } = setup();
   const failure = new Error("handler failed");

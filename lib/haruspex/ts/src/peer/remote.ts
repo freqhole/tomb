@@ -72,6 +72,7 @@ const wireAvatar = z.union([
 const baseSnapshot = z.object({
   key: z.string(),
   deviceKey: z.string().optional(),
+  connection: z.enum(["online", "connecting", "offline"]).optional(),
   name: z.string(),
   edges: z.array(z.unknown()),
   pendingRequests: z.array(z.unknown()),
@@ -205,6 +206,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
           friends: new Map(Object.entries(wire.friendProfileExt ?? {}).map(([key, ext]) => [peerKey(key), ext])),
         },
         identity: { key },
+        connection: wire.connection ?? "online",
         online: new Set(wire.online.map(peerKey)),
         audience: parsePresenceAudience(wire.audience),
         reachability: parseReachability(wire.reachability),

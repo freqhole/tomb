@@ -1,6 +1,5 @@
-import { PanelToolbar, type PanelToolbarItem } from "@freqhole/haruspex/solid/ui";
+import { PanelToolbar } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
 
@@ -9,26 +8,13 @@ const meta = {
   component: PanelToolbar,
   tags: ["autodocs"],
   parameters: {
-    docs: { description: { component: "the compact panel launcher: requests with a count, an optional host slot and your own avatar. pressing a button only reports it to the host." } },
+    docs: { description: { component: "the compact panel launcher: your avatar, connection state, an optional host slot and a pending-request count." } },
     haruspex: { flow: "panel", previewOnly: true, needs: ["peer.requestInbox", "peer.presence"] },
   },
   args: {
     me: people.nancy,
     presence: "online",
     requestCount: 0,
-    onRequests: fn(),
-    onProfile: fn(),
-  },
-  render: args => {
-    const [, updateArgs] = useArgs();
-    const toggle = (item: PanelToolbarItem) => updateArgs({ active: args.active === item ? undefined : item });
-    return (
-      <PanelToolbar
-        {...args}
-        onRequests={() => { args.onRequests(); toggle("requests"); }}
-        onProfile={() => { args.onProfile(); toggle("profile"); }}
-      />
-    );
   },
 } satisfies Meta<typeof PanelToolbar>;
 
@@ -38,15 +24,29 @@ type Story = StoryObj<typeof meta>;
 const onNotes = fn();
 
 export const Idle: Story = {
-  parameters: { docs: { description: { story: "no waiting requests, so the request badge is hidden." } } },
+  parameters: { docs: { description: { story: "the panel is closed and the online status is visible." } } },
+};
+export const Closed: Story = {
+  args: { open: false, ariaControls: "panel-example" },
+  parameters: { docs: { description: { story: "the closed trigger reports that its panel is collapsed." } } },
+};
+export const Open: Story = {
+  args: { open: true, ariaControls: "panel-example" },
+  render: args => (
+    <>
+      <PanelToolbar {...args} />
+      <section id="panel-example" aria-label="social panel">friends requests profile settings</section>
+    </>
+  ),
+  parameters: { docs: { description: { story: "the open trigger reports the controlled panel through aria-expanded and aria-controls." } } },
 };
 export const WithRequests: Story = {
-  args: { requestCount: 3, active: "requests" },
-  parameters: { docs: { description: { story: "three waiting requests show a badge; the requests button is pressed." } } },
+  args: { requestCount: 3 },
+  parameters: { docs: { description: { story: "three waiting requests appear in the badge and trigger's accessible name." } } },
 };
 export const ManyRequests: Story = {
   args: { requestCount: 150 },
-  parameters: { docs: { description: { story: "counts above 99 are capped as 99+ in the badge; the accessible label keeps the full count." } } },
+  parameters: { docs: { description: { story: "counts above 99 are capped visually while the accessible name keeps the full count." } } },
 };
 export const WithExtraSlot: Story = {
   render: args => (
@@ -60,4 +60,8 @@ export const WithExtraSlot: Story = {
 export const Offline: Story = {
   args: { presence: "offline", requestCount: 1 },
   parameters: { docs: { description: { story: "the presence dot on your avatar turns muted while offline." } } },
+};
+export const Connecting: Story = {
+  args: { presence: "connecting" },
+  parameters: { docs: { description: { story: "the presence dot uses the warning color while connecting." } } },
 };

@@ -36,9 +36,12 @@ export interface ProfileEditorProps {
   avatarPicker?: JSX.Element;
   status?: "editing" | "saving" | "saved";
   nameError?: string;
+  errors?: Partial<Record<keyof ProfileDraft, string>>;
+  formError?: string;
   saveDisabled?: boolean;
   onFieldChange: (field: keyof ProfileDraft, value: string) => void;
   onSave: () => void;
+  onCancel?: () => void;
   class?: string;
   classes?: ProfileEditorClasses;
 }
@@ -46,7 +49,9 @@ export interface ProfileEditorProps {
 export function ProfileEditor(props: ProfileEditorProps) {
   const t = useT();
   const id = createUniqueId();
-  const disabled = () => props.status === "saving" || props.saveDisabled || Boolean(props.nameError);
+  const fieldError = (field: keyof ProfileDraft) => props.errors?.[field] ?? (field === "name" ? props.nameError : undefined);
+  const errorId = (field: keyof ProfileDraft) => `${id}-${field}-error`;
+  const disabled = () => props.status === "saving" || props.saveDisabled || Boolean(fieldError("name"));
   const controlClass = () => joinClasses("hx-profile-editor__control", props.classes?.control);
 
   return (
@@ -63,17 +68,27 @@ export function ProfileEditor(props: ProfileEditorProps) {
               class={controlClass()}
               value={props.draft.name}
               onInput={event => props.onFieldChange("name", event.currentTarget.value)}
-              aria-invalid={props.nameError ? "true" : undefined}
-              aria-describedby={props.nameError ? `${id}-name-error` : undefined}
+              aria-invalid={fieldError("name") ? "true" : undefined}
+              aria-describedby={fieldError("name") ? errorId("name") : undefined}
             />
           </label>
-          <Show when={props.nameError}>
-            <p role="alert" id={`${id}-name-error`} class={props.classes?.feedback}>{props.nameError}</p>
+          <Show when={fieldError("name")}>
+            {message => <p role="alert" id={errorId("name")} class={props.classes?.feedback}>{message()}</p>}
           </Show>
           <label class={props.classes?.field}>
             {t("profile-bio")}
-            <textarea class={controlClass()} rows={3} value={props.draft.bio} onInput={event => props.onFieldChange("bio", event.currentTarget.value)} />
+            <textarea
+              class={controlClass()}
+              rows={3}
+              value={props.draft.bio}
+              onInput={event => props.onFieldChange("bio", event.currentTarget.value)}
+              aria-invalid={fieldError("bio") ? "true" : undefined}
+              aria-describedby={fieldError("bio") ? errorId("bio") : undefined}
+            />
           </label>
+          <Show when={fieldError("bio")}>
+            {message => <p role="alert" id={errorId("bio")} class={props.classes?.feedback}>{message()}</p>}
+          </Show>
           <Show
             when={props.avatarPicker}
             fallback={
@@ -95,21 +110,38 @@ export function ProfileEditor(props: ProfileEditorProps) {
             fallback={
               <label class={props.classes?.field}>
                 {t("profile-accent")}
-                <select class={controlClass()} value={props.draft.accent} onChange={event => props.onFieldChange("accent", event.currentTarget.value)}>
+                <select
+                  class={controlClass()}
+                  value={props.draft.accent}
+                  aria-invalid={fieldError("accent") ? "true" : undefined}
+                  aria-describedby={fieldError("accent") ? errorId("accent") : undefined}
+                  onChange={event => props.onFieldChange("accent", event.currentTarget.value)}
+                >
                   <option value="">{t("profile-no-accent")}</option>
                   <For each={props.accentOptions}>{option => <option value={option.value}>{option.label}</option>}</For>
                 </select>
+                <Show when={fieldError("accent")}>
+                  {message => <p role="alert" id={errorId("accent")} class={props.classes?.feedback}>{message()}</p>}
+                </Show>
               </label>
             }
           >
             <div class={props.classes?.field}>{props.accentPicker}</div>
           </Show>
         </fieldset>
-        <button class={joinClasses("hx-profile-editor__submit", props.classes?.submit)} type="submit" disabled={disabled()}>
-          {t("profile-save")}
-        </button>
+        <Show when={props.formError}><p role="alert" class={props.classes?.feedback}>{props.formError}</p></Show>
+        <div class="hx-profile-editor__actions">
+          <button class={joinClasses("hx-profile-editor__submit", props.classes?.submit)} type="submit" disabled={disabled()}>
+            {t("profile-save")}
+          </button>
+          <Show when={props.onCancel}>
+            <button type="button" class="hx-button hx-button--secondary" disabled={props.status === "saving"} onClick={() => props.onCancel?.()}>
+              {t("profile-cancel")}
+            </button>
+          </Show>
+        </div>
       </form>
-      <p role="status" class={props.classes?.feedback}>
+      <p role="status" class={props.classes?.feedback} data-state={props.status}>
         {props.status === "saving" || props.status === "saved" ? t(`profile-${props.status}`) : ""}
       </p>
     </section>

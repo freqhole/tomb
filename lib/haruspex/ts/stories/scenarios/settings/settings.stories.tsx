@@ -11,13 +11,13 @@ import { Pane, Stage } from "../../_stage/stage";
 import { panelTabs } from "../../components/panel-shell/fixtures";
 import { confirmationWord, consequences, relayView, settingsToggles } from "../../components/settings/fixtures";
 
-const shellKeys = ["onRequests", "onProfile", "onSelectTab"] as const;
+const shellKeys = ["onSelectTab"] as const;
 const settingsKeys = [
   "onStart", "onStop", "onProfileVisibilityChange", "onIncomingRequestsChange", "onToggle",
   "onExport", "onRequestDestroy", "onTypedChange", "onConfirmDestroy", "onCancelDestroy",
 ] as const;
 const relayKeys = ["onHoldsForFriendsChange", "onAddValueChange", "onAdd", "onRemove", "onRemoveConfirm", "onRemoveCancel"] as const;
-type Shell = { onRequests: () => void; onProfile: () => void; onSelectTab: (tab: PanelTab) => void };
+type Shell = { onSelectTab: (tab: PanelTab) => void };
 type Handlers = Shell & Pick<SettingsScreenProps, (typeof settingsKeys)[number]> &
   Pick<RelaySettingsProps, (typeof relayKeys)[number]> & {
     onReachabilityChange: (value: ReachabilityView["value"]) => void;
@@ -37,7 +37,6 @@ function Panel(props: { me: PersonView; online: boolean; on: Handlers; children:
     <>
       <PanelToolbar
         me={props.me} presence={props.online ? "online" : "offline"} requestCount={0}
-        onRequests={props.on.onRequests} onProfile={props.on.onProfile}
       />
       <PanelPopover ariaLabel={t("settings-scenario-panel", { name: props.me.name })} tabs={panelTabs} selected="settings" onSelect={props.on.onSelectTab}>
         {props.children}

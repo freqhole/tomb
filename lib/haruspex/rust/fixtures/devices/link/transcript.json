@@ -1,0 +1,223 @@
+{
+  "now": 1700000000000,
+  "offer": {
+    "v": 1,
+    "key": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71",
+    "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+    "expiresAt": 1700000300000,
+    "dial": []
+  },
+  "existing_frames": [
+    {
+      "type": "hello",
+      "v": 1,
+      "nodeId": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+      "capabilities": {
+        "browse": "knock",
+        "features": { "device-link": 1 }
+      }
+    },
+    {
+      "type": "haruspex:link-request",
+      "v": 1,
+      "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "identity": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+      "existingKey": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d"
+    },
+    {
+      "type": "haruspex:link-confirm",
+      "v": 1,
+      "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "ok": true
+    },
+    {
+      "type": "haruspex:link-add",
+      "v": 1,
+      "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "statement": {
+        "identity": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+        "kind": "add_key",
+        "key": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71",
+        "by": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+        "deps": ["6ad86e8c51098d2b112e7a095e196b8e653c2020be7023ddd0c7190ab768de5c"],
+        "at": 1700000000000
+      }
+    },
+    {
+      "type": "haruspex:link-done",
+      "v": 1,
+      "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "ops": [
+        {
+          "id": "6ad86e8c51098d2b112e7a095e196b8e653c2020be7023ddd0c7190ab768de5c",
+          "statement": {
+            "identity": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "kind": "genesis",
+            "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "by": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "deps": [],
+            "at": 0
+          },
+          "signature": {
+            "suite": "ed25519-v1",
+            "value": "YSEqKe7s6zfICPVH_38tszJ3o-RPToPXuXp8-KtA2xO82CZwoYXCDHAfJxxWDOeu_mSBOAYTdajX6LrFoJWECA"
+          }
+        },
+        {
+          "id": "bf97e3cbebdde17a669fadd6ee02a7e0c09cec585fb04c32cbaa09ea6650b139",
+          "statement": {
+            "identity": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "kind": "add_key",
+            "key": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71",
+            "by": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "deps": ["6ad86e8c51098d2b112e7a095e196b8e653c2020be7023ddd0c7190ab768de5c"],
+            "at": 1700000000000
+          },
+          "signature": {
+            "suite": "ed25519-v1",
+            "value": "-vYkNPdX14ZP65LX71m4xJqlKODW1xiMJfNC95qS90Y3R4e9ESNSrKw_LxMyxIQNgv-iEs102bWvh2RQ4jJuAg"
+          },
+          "accepted": {
+            "suite": "ed25519-v1",
+            "value": "MQcj7vFQezw9rYnBywNs0nJNl9RrI8uo3iFwBQGm6_kVTWUwpg9GB_xqLBZGBbursiGmeAQp2HZPSxPMdCs_BA"
+          }
+        }
+      ],
+      "bundle": {
+        "profile": {
+          "name": "nancy",
+          "bio": "always has a plan and a spare snack to share.",
+          "avatar": null,
+          "accent": null
+        },
+        "friendEdges": [],
+        "settings": {
+          "id": "social-policy",
+          "rev": 1,
+          "updated_at": 0,
+          "deleted_at": null,
+          "v": 1,
+          "ext": {},
+          "extra": {},
+          "requestMode": "everyone",
+          "accept": {
+            "rules": [
+              { "when": { "type": "is_friend" }, "then": "accept" },
+              { "when": { "type": "has_outbound_request" }, "then": "accept" }
+            ],
+            "digestsFrom": "friends",
+            "relayedRequests": "same_as_direct",
+            "gossipInvites": "same_as_direct",
+            "sharesFrom": "friends"
+          },
+          "profile": {
+            "disclosure": [
+              { "audience": "requester", "fields": ["name", "avatar", "bio", "accent", "apps", "ext:presentation"] },
+              { "audience": "group:*", "fields": ["name", "avatar", "bio", "accent", "apps", "ext:presentation"] },
+              { "audience": "friend", "fields": ["name", "avatar", "bio", "accent", "apps", "ext:presentation"] },
+              { "audience": "relay", "fields": ["name", "avatar", "bio", "accent", "apps", "ext:presentation"] },
+              { "audience": "stranger", "fields": [] }
+            ]
+          },
+          "profileRules": {
+            "displayNameMaxChars": 64,
+            "bioMaxChars": 500,
+            "bioMaxLines": 8,
+            "avatarMaxBytes": 1474560
+          },
+          "relay": {
+            "scope": "friends",
+            "carries": ["name", "avatar", "bio", "accent", "apps", "ext:presentation"],
+            "ttlDays": 60,
+            "outcomeRetentionDays": 60,
+            "kinds": [
+              { "namespace": null, "kind": "friend-request", "rule": "pass_through" },
+              { "namespace": null, "kind": "friend-outcome", "rule": "pass_through" }
+            ],
+            "namespaces": { "defaultRule": "pass_through", "overrides": {} },
+            "maxItemBytes": 65536,
+            "maxBatchBytes": 262144
+          },
+          "limits": { "maxPendingPerPeer": 1, "requestsPerPeerPerHour": 5 },
+          "blocked": { "mode": "drop_and_withdraw" },
+          "tombstones": { "retainDays": null },
+          "knock": { "acceptFrom": "anyone", "retryAfterHours": 24, "expireAfterHours": null },
+          "apps": { "family_apps": [], "unlisted": "prompt" },
+          "appBounds": {
+            "allowedRequestModes": ["everyone", "nobody"],
+            "allowedRelayedRequests": ["same_as_direct", "drop"],
+            "allowedGossipInvites": ["same_as_direct", "drop"],
+            "allowedShareAudiences": ["friends", "groups", "nobody"],
+            "acceptMinimumAction": "accept",
+            "allowedAcceptConditions": [
+              "is_friend",
+              "has_outbound_request",
+              "friend_status_is",
+              "vouched_by",
+              "known_identity",
+              "has_access_elsewhere",
+              "relayed_by",
+              "valid_invite_code"
+            ],
+            "allowedProfileFields": ["name", "avatar", "bio", "accent", "apps", "ext:presentation"],
+            "profileRules": {
+              "displayNameMaxChars": 64,
+              "bioMaxChars": 500,
+              "bioMaxLines": 8,
+              "avatarMaxBytes": 1474560
+            },
+            "relayScope": { "friends": true, "groups": { "mode": "any" } },
+            "allowedNamespaces": { "defaultRule": "drop", "overrides": {} },
+            "allowedKinds": {
+              "defaultRule": "drop",
+              "overrides": [
+                { "namespace": null, "kind": "friend-request", "rule": "pass_through" },
+                { "namespace": null, "kind": "friend-outcome", "rule": "pass_through" }
+              ]
+            },
+            "maxItemBytes": 65536,
+            "maxBatchBytes": 262144,
+            "maxTtlDays": 60,
+            "maxOutcomeRetentionDays": 60,
+            "maxRequestsPerPeerPerHour": 5,
+            "minTombstoneRetainDays": null,
+            "allowedKnockAcceptFrom": ["friends"],
+            "maxKnockRetryAfterHours": 720
+          }
+        }
+      }
+    }
+  ],
+  "new_frames": [
+    {
+      "type": "hello-ok",
+      "v": 1,
+      "nodeId": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71",
+      "capabilities": {
+        "browse": "knock",
+        "features": { "device-link": 1 }
+      }
+    },
+    {
+      "type": "haruspex:link-confirm",
+      "v": 1,
+      "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "ok": true
+    },
+    {
+      "type": "haruspex:link-accepted",
+      "v": 1,
+      "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "accepted": {
+        "suite": "ed25519-v1",
+        "value": "MQcj7vFQezw9rYnBywNs0nJNl9RrI8uo3iFwBQGm6_kVTWUwpg9GB_xqLBZGBbursiGmeAQp2HZPSxPMdCs_BA"
+      }
+    },
+    {
+      "type": "haruspex:link-result",
+      "v": 1,
+      "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+      "ok": true
+    }
+  ]
+}

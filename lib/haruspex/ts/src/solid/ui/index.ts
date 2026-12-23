@@ -1,6 +1,14 @@
 export { HxGroupPanel, type HxGroupPanelProps } from "./access/group-panel.jsx";
 export { UiI18nProvider, useT } from "./i18n/context.jsx";
-export { SocialPanel, type SocialPanelProps } from "./social-panel/social-panel.jsx";
+export {
+  SocialPanel,
+  SocialPanelTrigger,
+  SocialPanelFlyout,
+  type SocialPanelProps,
+  type SocialPanelTriggerProps,
+  type SocialPanelFlyoutProps,
+  type SocialPanelFlyoutRenderProps,
+} from "./social-panel/social-panel.jsx";
 export { HxKnockRequestFields, type HxKnockRequestFieldsProps } from "./access/knock-request-fields.jsx";
 export { AccessRequest } from "./access/access-request.jsx";
 export { AppConsent, ConnectedApps } from "./consent/app-consent.jsx";
@@ -106,8 +114,8 @@ export {
 } from "./panel-shell/panel-popover.jsx";
 export {
   PanelToolbar,
+  type PanelConnection,
   type PanelToolbarClasses,
-  type PanelToolbarItem,
   type PanelToolbarProps,
 } from "./panel-shell/panel-toolbar.jsx";
 export {

@@ -18,6 +18,7 @@ export interface PeerDirectory {
 export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity"> & {
   readonly identity: Pick<CoreSnapshot["identity"], "key">;
   readonly snapshot: Pick<SocialSnapshot, "edges" | "pendingRequests" | "outboundRequests">;
+  readonly connection?: "online" | "connecting" | "offline";
 };
 
 const TONES: readonly PersonView["tone"][] = [
@@ -98,7 +99,7 @@ function projectDevices({ currentKey, history, now, activity }: CoreSnapshot["de
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, audience, reachability, findings, devices, versionNotices }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, audience, reachability, findings, devices, versionNotices, connection }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -182,6 +183,7 @@ export function projectSnapshot(
   }
 
   return {
+    connection: connection ?? "online",
     self: { ...personView(identity.key, profiles.own.name), ...cardDetails(profiles.own, extVersions(profiles.own.ext)),
       ...avatars.get(identity.key) },
     // sectioning by a chosen tag is a view choice; the peer hands over one list.

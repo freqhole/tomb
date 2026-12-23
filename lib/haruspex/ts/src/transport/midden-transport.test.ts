@@ -82,6 +82,21 @@ function unknownKey(): PeerKey {
 }
 
 describe("midden transport", () => {
+  it("reports startup, online and stopped connection status", async () => {
+    const { b, keyB } = pair();
+    const receiver = createMiddenTransport({ node: b, self: keyB });
+    const changes: string[] = [];
+    receiver.subscribeStatus?.(status => changes.push(status));
+    expect(receiver.status?.()).toBe("connecting");
+
+    const cancel = receiver.onStream(() => undefined);
+    expect(receiver.status?.()).toBe("online");
+    cancel();
+    expect(receiver.status?.()).toBe("offline");
+    expect(changes).toEqual(["online", "offline"]);
+    b.incoming.push(null);
+  });
+
   it("authenticates the sender and exchanges message frames in both directions", async () => {
     const { a, b, keyA, keyB } = pair();
     const hint = JSON.stringify({ id: b.id, addrs: [] });

@@ -14,9 +14,7 @@ pub use messages::{
     LinkBundle, LinkFailure, LinkMessage, DEVICE_LINK_FEATURE, DEVICE_LINK_VERSION, LINK_KINDS,
     MAX_BUNDLE_BYTES, MAX_BUNDLE_EDGES, MAX_LINK_OPS,
 };
-#[cfg(feature = "test-utils")]
-pub(crate) use offer::encode_offer;
-pub(crate) use offer::parse_offer;
+pub(crate) use offer::{encode_offer, parse_offer};
 pub use state::{
     existing_device_state, new_device_state, ExistingDevicePhase, ExistingDeviceState, LinkEffect,
     LinkEvent, LinkOffer, LinkPhase, LinkStage, LinkState, LinkStep, NewDevicePhase,

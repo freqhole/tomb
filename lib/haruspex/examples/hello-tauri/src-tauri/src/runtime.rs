@@ -11,11 +11,11 @@ use haruspex::{
     },
     social::{SenderProfile, SocialStore, SqliteSocialStore},
 };
-use iroh::{endpoint::presets, Endpoint, SecretKey};
+use iroh::{Endpoint, SecretKey, endpoint::presets};
 use sqlx::SqlitePool;
 
 pub(crate) async fn open(
-    app_data_dir: PathBuf,
+    data_dir: PathBuf,
     name: String,
     on_change: ChangeHook,
 ) -> Result<PeerBridge, String> {
@@ -24,22 +24,34 @@ pub(crate) async fn open(
     }
 
     // 1. give each named instance its own directory and persistent identity key.
-    let data_dir = app_data_dir.join(&name);
+    tracing::info!(path = %data_dir.display(), name = %name, "opening tauri peer");
+    let data_dir = data_dir;
     tokio::fs::create_dir_all(&data_dir)
         .await
-        .map_err(|error| format!("could not create instance data directory: {error}"))?;
-    let seed = load_or_create_key(&data_dir).await?;
+        .map_err(|error| {
+            tracing::error!(error = %error, path = %data_dir.display(), "could not create instance data directory");
+            format!("could not create instance data directory: {error}")
+        })?;
+    let seed = load_or_create_key(&data_dir).await.map_err(|error| {
+        tracing::error!(error = %error, "could not load or create key");
+        error
+    })?;
+    tracing::info!(path = %data_dir.display(), "instance key loaded or created");
     let secret_key = SecretKey::from_bytes(&seed);
     let signer = Arc::new(Ed25519Signer::from_seed(&seed));
     let peer_key = signer.key().clone();
 
     // 2. use the same sqlite database for the peer's social records.
-    let pool: SqlitePool = haruspex::sqlite::open(&data_dir)
-        .await
-        .map_err(|error| format!("could not open social store: {error}"))?;
+    let pool: SqlitePool = haruspex::sqlite::open(&data_dir).await.map_err(|error| {
+        tracing::error!(error = %error, "could not open social store");
+        format!("could not open social store: {error}")
+    })?;
+    tracing::info!(path = %data_dir.display(), "store opened");
     let store = Arc::new(
-        SqliteSocialStore::new(pool, peer_key.clone())
-            .map_err(|error| format!("could not initialize social store: {error}"))?,
+        SqliteSocialStore::new(pool, peer_key.clone()).map_err(|error| {
+            tracing::error!(error = %error, "could not initialize social store");
+            format!("could not initialize social store: {error}")
+        })?,
     );
     let store: Arc<dyn SocialStore> = store;
 
@@ -49,13 +61,20 @@ pub(crate) async fn open(
         .address_lookup(haruspex::augur::builder())
         .bind()
         .await
-        .map_err(|error| format!("could not start iroh endpoint: {error}"))?;
+        .map_err(|error| {
+            tracing::error!(error = %error, "could not start iroh endpoint");
+            format!("could not start iroh endpoint: {error}")
+        })?;
+    tracing::info!(node_id = %endpoint.id(), "endpoint bound");
 
     // 4. register the peer protocol on that endpoint.
     let transport = Arc::new(
-        IrohTransport::new(endpoint, peer_key, None)
-            .map_err(|error| format!("could not start peer transport: {error}"))?,
+        IrohTransport::new(endpoint, peer_key, None).map_err(|error| {
+            tracing::error!(error = %error, "could not start peer transport");
+            format!("could not start peer transport: {error}")
+        })?,
     );
+    tracing::info!("transport registered");
 
     // 5. open the peer core and expose only its generic bridge to the shell.
     let identity = SenderProfile {
@@ -77,8 +96,11 @@ pub(crate) async fn open(
     // 6. policy: friend-only reachability; no relay is configured by this example.
     options.reachability = Reachability::Friends;
     options.relay = None;
-    let core =
-        PeerCore::open(options).map_err(|error| format!("could not open peer core: {error}"))?;
+    let core = PeerCore::open(options).map_err(|error| {
+        tracing::error!(error = %error, "could not open peer core");
+        format!("could not open peer core: {error}")
+    })?;
+    tracing::info!(name = %name, "peer core opened");
     Ok(PeerBridge::new(core))
 }
 

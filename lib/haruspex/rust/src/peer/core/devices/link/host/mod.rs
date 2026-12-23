@@ -210,16 +210,19 @@ impl LinkHost {
             stopped: watch::Sender::new(false),
         });
         let weak = Arc::downgrade(&intake);
-        let subscription = intake.options.transport.on_stream(Arc::new(move |from, stream| {
-            let intake = weak.upgrade();
-            Box::pin(async move {
-                let stream = Connected(stream);
-                if let Some(intake) = intake {
-                    intake.receive(from, stream).await;
-                }
-                Ok(())
-            })
-        }));
+        let subscription = intake
+            .options
+            .transport
+            .on_stream(Arc::new(move |from, stream| {
+                let intake = weak.upgrade();
+                Box::pin(async move {
+                    let stream = Connected(stream);
+                    if let Some(intake) = intake {
+                        intake.receive(from, stream).await;
+                    }
+                    Ok(())
+                })
+            }));
         Ok(Self {
             intake,
             subscription: Some(subscription),
@@ -291,14 +294,18 @@ impl LinkHost {
     }
 
     pub fn current(&self) -> Option<NewDeviceLink> {
-        self.intake.offer.lock().unwrap().as_ref().map(|offer| offer.link.clone())
+        self.intake
+            .offer
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|offer| offer.link.clone())
     }
 
     pub fn result(&self) -> Option<Arc<LinkHostResult>> {
         let link = self.current()?;
-        (link.state.borrow().phase == NewDevicePhase::Done)
-            .then(|| link.result.get().cloned())
-            .flatten()
+        let done = link.state.borrow().phase == NewDevicePhase::Done;
+        done.then(|| link.result.get().cloned()).flatten()
     }
 
     pub fn finding(&self) -> Option<PeerFinding> {
@@ -330,11 +337,20 @@ impl Intake {
             return;
         }
         if !self.budget.lock().unwrap().allow(&from, now) {
-            self.budget.lock().unwrap().drop_frame("link_host_over_budget");
+            self.budget
+                .lock()
+                .unwrap()
+                .drop_frame("link_host_over_budget");
             return;
         }
         let deadline = UnixMillis::new((now + 30_000).min(MAX_UNIX_MILLIS)).unwrap();
-        let frame = until(self.options.clock.as_ref(), deadline, &mut stopping, stream.0.next_frame()).await;
+        let frame = until(
+            self.options.clock.as_ref(),
+            deadline,
+            &mut stopping,
+            stream.0.next_frame(),
+        )
+        .await;
         if !matches!(
             frame,
             Ok(Ok(Some(frame))) if frame.len() <= 4 * 1024 && matches!(
@@ -343,7 +359,10 @@ impl Intake {
                     if wire::agrees(&capabilities) && PeerKey::parse(&node_id).ok().as_ref() == Some(&from)
             )
         ) {
-            self.budget.lock().unwrap().drop_frame("link_host_not_link_hello");
+            self.budget
+                .lock()
+                .unwrap()
+                .drop_frame("link_host_not_link_hello");
             return;
         }
         let mut current = self.offer.lock().unwrap();
@@ -358,7 +377,10 @@ impl Intake {
                 }
             }
         }
-        self.budget.lock().unwrap().drop_frame("link_host_no_open_offer");
+        self.budget
+            .lock()
+            .unwrap()
+            .drop_frame("link_host_no_open_offer");
     }
 }
 
@@ -379,7 +401,11 @@ impl PeerCore {
         if host.subscription.is_none() {
             return Err(LinkHostError::Stopped.into());
         }
-        let result = host.current().ok_or(LinkHostError::NotCompleted)?.wait_for_result().await?;
+        let result = host
+            .current()
+            .ok_or(LinkHostError::NotCompleted)?
+            .wait_for_result()
+            .await?;
         let ports = &host.intake.options;
         let mut options = PeerOptions::new(
             profile,
@@ -400,7 +426,9 @@ impl PeerCore {
                     && devices.limits == result.devices.limits
             })
         {
-            return Err(PeerError::Invalid("peer options changed the linked ports or identity"));
+            return Err(PeerError::Invalid(
+                "peer options changed the linked ports or identity",
+            ));
         }
         Handle::try_current().map_err(|_| LinkHostError::NoRuntime)?;
         host.stop();

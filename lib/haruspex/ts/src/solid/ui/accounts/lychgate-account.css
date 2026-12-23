@@ -72,5 +72,5 @@
 .hx-lychgate-account li > span:first-child { flex: 1 1 auto; }
 .hx-lychgate-account li > span + span { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 .hx-lychgate-account li button { padding: var(--hx-space-1) var(--hx-space-3); background: var(--hx-surface); font-size: var(--hx-type-small); }
-.hx-lychgate-account button:disabled { opacity: 0.6; cursor: default; }
+.hx-lychgate-account button:disabled { opacity: 0.6; cursor: not-allowed; }
 .hx-lychgate-account button:focus-visible, .hx-lychgate-account input:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }

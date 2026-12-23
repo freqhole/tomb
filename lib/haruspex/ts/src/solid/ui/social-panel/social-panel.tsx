@@ -1,6 +1,7 @@
-import { createResource, createSignal, Match, onCleanup, Show, Switch } from "solid-js";
-import type { Peer, PeerResult } from "../../../peer/api.js";
+import { createResource, createSignal, createUniqueId, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import type { Peer, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
+import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { useT } from "../i18n/context.jsx";
 import { PanelPopover, type PanelTab } from "../panel-shell/panel-popover.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
@@ -11,17 +12,94 @@ import { SettingsTab } from "./settings-tab.jsx";
 
 const requestActions = ["accept", "decline", "block"] as const;
 
+export interface SocialPanelFlyoutRenderProps {
+  open: boolean;
+  onClose: () => void;
+  anchor: HTMLElement | undefined;
+  children: JSX.Element;
+}
+
+export interface SocialPanelTriggerProps {
+  me: PersonView;
+  connection: "online" | "connecting" | "offline";
+  requestCount: number;
+  open: boolean;
+  onToggle: () => void;
+  ariaControls: string;
+  extra?: JSX.Element;
+}
+
+export function SocialPanelTrigger(props: SocialPanelTriggerProps) {
+  return <PanelToolbar me={props.me} presence={props.connection} requestCount={props.requestCount}
+    open={props.open} onToggle={props.onToggle} ariaControls={props.ariaControls} extra={props.extra} />;
+}
+
+export interface SocialPanelFlyoutProps extends SocialPanelFlyoutRenderProps {
+  ariaLabel: string;
+  class?: string;
+  id?: string;
+}
+
+export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
+  let root: HTMLDivElement | undefined;
+  onMount(() => {
+    const outside = (event: PointerEvent) => {
+      if (props.open && root && event.target instanceof Node &&
+        !root.contains(event.target) && !props.anchor?.contains(event.target)) props.onClose();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (props.open && event.key === "Escape") {
+        event.preventDefault();
+        props.onClose();
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    onCleanup(() => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    });
+  });
+  return (
+    <div ref={element => { root = element; }} id={props.id} class={props.class} aria-label={props.ariaLabel}
+      hidden={!props.open}>
+      <Show when={props.open}>{props.children}</Show>
+    </div>
+  );
+}
+
 export interface SocialPanelProps {
   peer: Peer | RemotePeer;
   onLinkDevice?: () => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  showUnavailable?: boolean;
+  Flyout?: (props: SocialPanelFlyoutRenderProps) => JSX.Element;
 }
 
+/**
+ * `open` and `onOpenChange` control the closed-by-default panel. `Flyout` receives its state,
+ * close callback, trigger anchor and panel content so hosts can place it; the default is an
+ * anchored popover. `showUnavailable` opts into capability placeholders for development.
+ */
 export function SocialPanel(props: SocialPanelProps) {
-  return <Show keyed when={props.peer}>{peer => <ConnectedPanel peer={peer} onLinkDevice={props.onLinkDevice} />}</Show>;
+  return <Show keyed when={props.peer}>{peer => <ConnectedPanel {...props} peer={peer} />}</Show>;
 }
 
 function ConnectedPanel(props: SocialPanelProps) {
   const t = useT();
+  const flyoutId = createUniqueId();
+  let panelRoot: HTMLDivElement | undefined;
+  const [uncontrolledOpen, setUncontrolledOpen] = createSignal(props.open ?? false);
+  const open = () => props.open ?? uncontrolledOpen();
+  const setOpen = (next: boolean) => {
+    if (props.open === undefined) setUncontrolledOpen(next);
+    props.onOpenChange?.(next);
+  };
+  const close = () => {
+    setOpen(false);
+    queueMicrotask(() => panelRoot?.querySelector<HTMLButtonElement>("button")?.focus());
+  };
   const [revision, refresh] = createSignal(0);
   const [snapshot] = createResource(revision, () => props.peer.snapshot());
   const [tab, select] = createSignal<PanelTab>("friends");
@@ -47,6 +125,25 @@ function ConnectedPanel(props: SocialPanelProps) {
     setFailed(true);
     return false;
   };
+  const runProfileUpdate = async (command: () => Promise<PeerResult>): Promise<PeerResult> => {
+    if (busy()) return { ok: false, reason: "busy", detail: "another panel action is in progress" };
+    setBusy(true);
+    setFailed(false);
+    try {
+      const result = await command();
+      if (!result.ok && result.reason !== "invalid_profile") {
+        console.error("social panel profile update failed", result);
+        setFailed(true);
+      }
+      return result;
+    } catch (error) {
+      console.error("social panel profile update failed", error);
+      setFailed(true);
+      return { ok: false, reason: "failed", detail: String(error) };
+    } finally {
+      setBusy(false);
+    }
+  };
   const choose = (next: PanelTab) => {
     setAdding(false);
     setFailed(false);
@@ -58,44 +155,67 @@ function ConnectedPanel(props: SocialPanelProps) {
     { id: "profile", label: t("profile-view-title") },
     { id: "settings", label: t("settings-title") },
   ] as const;
+  const panelBody = (view: PeerSnapshot, peer: Peer | RemotePeer) => (
+    <>
+      <Show when={failed()}><p role="alert">{t("panel-command-failed")}</p></Show>
+      <Switch>
+        <Match when={tab() === "friends"}>
+          <FriendsTab model={view.friends} adding={adding()} busy={busy()} onBack={() => setAdding(false)}
+            showUnavailable={props.showUnavailable}
+            addFriend={(key, intro) => run(() => peer.addFriend(key, intro))} />
+        </Match>
+        <Match when={tab() === "requests"}>
+          <RequestList model={view.requests} actions={requestActions} onAction={busy() ? undefined :
+            (action, id) => { void run(() => peer.respondToRequest(id, action)); }} />
+        </Match>
+        <Match when={tab() === "profile"}>
+          <ProfileTab person={view.self} busy={busy()} showUnavailable={props.showUnavailable}
+            canEdit={profile !== undefined && "capabilities" in peer && peer.capabilities().has("setProfile")}
+            save={patch => runProfileUpdate(() => profile?.update(patch) ?? Promise.resolve({
+              ok: false, reason: "not_implemented", capability: "setProfile",
+            }))} />
+        </Match>
+        <Match when={tab() === "settings"}>
+          <SettingsTab view={view} onLinkDevice={props.onLinkDevice}
+            setAudience={value => { void run(() => peer.setPresenceAudience(value)); }}
+            setReachability={value => { void run(() => peer.setReachability(value)); }} />
+        </Match>
+      </Switch>
+    </>
+  );
 
   return (
     <Show when={!snapshot.error} fallback={<p role="alert">{t("panel-load-failed")}</p>}>
       <Show when={snapshot.latest} fallback={<p role="status">{t("panel-loading")}</p>}>{view => (
-        <>
-          <PanelToolbar me={view().self} presence="unknown" requestCount={view().requests.pendingCount}
-            active={tab() === "requests" ? "requests" : tab() === "profile" ? "profile" : undefined}
-            onRequests={() => choose("requests")} onProfile={() => choose("profile")} />
-          <PanelPopover class="hx-social-panel" ariaLabel={t("panel-region", { name: view().self.name })}
-            tabs={tabs} selected={tab()} onSelect={choose}
+        <div ref={element => { panelRoot = element; }} class="hx-social-panel-root">
+          <SocialPanelTrigger me={view().self} connection={view().connection} requestCount={view().requests.pendingCount}
+            open={open()} onToggle={() => setOpen(!open())} ariaControls={flyoutId} />
+          {props.Flyout
+            ? props.Flyout({
+              open: open(),
+              onClose: close,
+              anchor: panelRoot?.querySelector<HTMLButtonElement>("button") ?? undefined,
+              children: (
+                <PanelPopover class="hx-social-panel" ariaLabel={t("panel-region", { name: view().self.name })}
+                  tabs={tabs} selected={tab()} onSelect={choose}
+                  primaryAction={tab() === "friends" && !adding() ? (
+                    <button type="button" class="hx-button hx-button--primary" onClick={() => setAdding(true)}>{t("friends-add-title")}</button>
+                  ) : undefined}>
+                  {panelBody(view(), props.peer)}
+                </PanelPopover>
+              ),
+            })
+            : <SocialPanelFlyout open={open()} onClose={close} anchor={panelRoot?.querySelector<HTMLButtonElement>("button") ?? undefined}
+              id={flyoutId} ariaLabel={t("panel-region", { name: view().self.name })}>
+              <PanelPopover class="hx-social-panel" ariaLabel={t("panel-region", { name: view().self.name })}
+                tabs={tabs} selected={tab()} onSelect={choose}
             primaryAction={tab() === "friends" && !adding() ? (
               <button type="button" class="hx-button hx-button--primary" onClick={() => setAdding(true)}>{t("friends-add-title")}</button>
             ) : undefined}>
-            <Show when={failed()}><p role="alert">{t("panel-command-failed")}</p></Show>
-            <Switch>
-              <Match when={tab() === "friends"}>
-                <FriendsTab model={view().friends} adding={adding()} busy={busy()} onBack={() => setAdding(false)}
-                  addFriend={(key, intro) => run(() => props.peer.addFriend(key, intro))} />
-              </Match>
-              <Match when={tab() === "requests"}>
-                <RequestList model={view().requests} actions={requestActions} onAction={busy() ? undefined :
-                  (action, id) => { void run(() => props.peer.respondToRequest(id, action)); }} />
-              </Match>
-              <Match when={tab() === "profile"}>
-                <ProfileTab person={view().self} busy={busy()}
-                  canEdit={profile !== undefined && "capabilities" in props.peer && props.peer.capabilities().has("setProfile")}
-                  save={patch => run(() => profile?.update(patch) ?? Promise.resolve({
-                    ok: false, reason: "not_implemented", capability: "setProfile",
-                  }))} />
-              </Match>
-              <Match when={tab() === "settings"}>
-                <SettingsTab view={view()} onLinkDevice={props.onLinkDevice}
-                  setAudience={value => { void run(() => props.peer.setPresenceAudience(value)); }}
-                  setReachability={value => { void run(() => props.peer.setReachability(value)); }} />
-              </Match>
-            </Switch>
-          </PanelPopover>
-        </>
+                {panelBody(view(), props.peer)}
+              </PanelPopover>
+            </SocialPanelFlyout>}
+        </div>
       )}</Show>
     </Show>
   );

@@ -118,6 +118,8 @@ export interface PeerProfile {
 export interface PeerSnapshot {
   /** who this peer is; its id is the peer key text. */
   readonly self: PersonView;
+  /** transport state for this peer. a transport without status reports online once started. */
+  readonly connection: "online" | "connecting" | "offline";
   readonly friends: FriendListViewModel;
   readonly requests: FriendRequestListViewModel;
   /** blocked people, most recently blocked first. */

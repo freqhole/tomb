@@ -152,4 +152,22 @@ describe("peer core", () => {
     expect(await world.adapters.nancy.run("removeFriend", { peer: "sluggo" })).toEqual({ ok: true });
     expect((await world.adapters.nancy.view()).friends).toEqual([]);
   });
+
+  it("projects transport status changes into the peer snapshot and notifies subscribers", async () => {
+    const world = buildWorld(["nancy"]);
+    const peer = world.peers.nancy;
+    let changed = false;
+    const unsubscribe = peer.subscribe(() => { changed = true; });
+
+    expect((await peer.snapshot()).connection).toBe("online");
+    world.network.setConnectionStatus(cast.nancy.key, "connecting");
+    expect((await peer.snapshot()).connection).toBe("connecting");
+    world.network.setConnectionStatus(cast.nancy.key, "offline");
+    expect((await peer.snapshot()).connection).toBe("offline");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(changed).toBe(true);
+
+    unsubscribe();
+    await peer.close();
+  });
 });

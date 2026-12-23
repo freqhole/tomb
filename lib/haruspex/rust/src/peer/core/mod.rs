@@ -37,11 +37,11 @@ use super::{
     Cancel, Clock, DialError, IdSource, Transport,
 };
 
-pub(super) use devices::link::words as link_words;
 pub use devices::link::host::{
     LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions,
     NewDeviceLink,
 };
+pub(super) use devices::link::words as link_words;
 pub use devices::link::{DeviceLinkApproval, DeviceLinkError, PeerDeviceLink};
 pub use devices::sync::{DevicePlatform, PeerSyncOptions};
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};

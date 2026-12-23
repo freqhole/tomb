@@ -42,7 +42,7 @@
 }
 .hx-friend-menu__item:is(:hover, :focus-visible) { background: var(--hx-surface); }
 .hx-friend-menu__item[data-action="block"], .hx-friend-menu__item[data-action="remove"] { color: var(--hx-danger); }
-.hx-friend-menu__item:disabled { color: var(--hx-text-muted); cursor: default; }
+.hx-friend-menu__item:disabled { color: var(--hx-text-muted); cursor: not-allowed; }
 
 :is(.hx-chat-reactions, .hx-chat-reaction-picker, .hx-chat-scroll, .hx-friend-menu) :is(button, [tabindex]):focus-visible,
 .hx-chat-scroll__viewport:focus-visible {

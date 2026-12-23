@@ -17,7 +17,7 @@
 .hx-pending-connections__actions { display: flex; flex: none; gap: var(--hx-space-1); }
 .hx-pending-connections__action { display: grid; place-items: center; width: 2rem; height: 2rem; padding: 0; border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text-muted); cursor: pointer; transition: color var(--hx-motion-fast), opacity var(--hx-motion-fast); }
 .hx-pending-connections__action:hover:not(:disabled) { color: var(--hx-text); }
-.hx-pending-connections__action:disabled { opacity: 0.6; cursor: default; }
+.hx-pending-connections__action:disabled { opacity: 0.6; cursor: not-allowed; }
 /* the headless retry icon carries a fixed "animate-spin" class while testing */
 .hx-pending-connections__action .animate-spin { animation: hx-pending-connections-spin 1s linear infinite; }
 @keyframes hx-pending-connections-spin { to { transform: rotate(360deg); } }

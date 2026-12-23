@@ -1,4 +1,5 @@
 import { AccentSwatchRow, AvatarPicker, ProfileEditor, type AvatarPickerProps, type ProfileDraft, type ProfileEditorProps } from "@freqhole/haruspex/solid/ui";
+import { defaultUiTranslator } from "@freqhole/haruspex/i18n";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
@@ -25,6 +26,7 @@ const meta = {
     draft: drafts.empty,
     onFieldChange: fn(),
     onSave: fn(),
+    onCancel: fn(),
     onAvatarPick: fn(),
     onAvatarSave: fn(),
     onAvatarClear: fn(),
@@ -69,7 +71,7 @@ export const Filled: Story = { args: { draft: drafts.filled } };
 export const NameTooLong: Story = {
   args: {
     draft: { ...drafts.filled, name: "nancy from the late night record club" },
-    nameError: "display name must be 24 characters or fewer.",
+    nameError: defaultUiTranslator("profile-error-display-name-too-long"),
   },
 };
 export const Saving: Story = { args: { draft: drafts.filled, status: "saving" } };

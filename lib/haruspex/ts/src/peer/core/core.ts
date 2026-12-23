@@ -5,7 +5,7 @@ import type { SocialSnapshot } from "../../social/core/contracts.js";
 import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
 import { DEFAULT_REACHABILITY, parseReachability, type Reachability } from "../../social/profile/reachability.js";
 import type { TraceFeed } from "../trace.js";
-import type { Stream } from "../../transport/ports.js";
+import type { Stream, TransportStatus } from "../../transport/ports.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
 import type { createDeviceDirectory } from "./devices/directory.js";
 import { handleStream } from "./inbound.js";
@@ -30,6 +30,7 @@ import type { Cancel } from "../ports.js";
 const ACTIVITY_INTERVAL_MS = 10 * 60_000;
 
 export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
+  readonly connection: TransportStatus;
   readonly snapshot: SocialSnapshot;
   readonly avatars: Awaited<ReturnType<CoreContext["avatars"]["read"]>>;
   readonly profiles: Awaited<ReturnType<typeof readProfiles>>;
@@ -89,9 +90,11 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
   let ctx: CoreContext;
   let links: ReturnType<typeof createLinks>;
   let stop: () => void = () => undefined;
+  let connection: TransportStatus = "online";
   let commandTail = Promise.resolve();
 
   function open(): Promise<void> {
+    connection = options.transport.status?.() ?? "online";
     const current = new CoreContext(settings, trace);
     ctx = current;
     current.avatars = createAvatarExchange(current, avatarStore);
@@ -115,6 +118,11 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       cancelActivity = current.clock.schedule(UnixMillisSchema.parse(current.clock.now() + ACTIVITY_INTERVAL_MS),
         () => { current.track(current.writeActivity().finally(arm)); });
     };
+    const unsubscribeStatus = options.transport.subscribeStatus?.((status) => {
+      if (connection === status) return;
+      connection = status;
+      options.onChange?.();
+    });
     const unsubscribe = options.transport.onStream((from, stream) => {
       streams.add(stream);
       return current.track(loaded.then(() => handleStream(current, from, stream), () => {
@@ -124,6 +132,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     stop = () => {
       stopped = true;
       unsubscribe();
+      unsubscribeStatus?.();
       cancelActivity();
       for (const stream of streams) stream.close();
     };
@@ -184,6 +193,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         for (const peer of current.presence.online()) await current.presence.prune(peer);
       }
       return {
+        connection,
         snapshot, avatars: await current.avatars.read(snapshot), profiles: await readProfiles(current, snapshot),
         identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,

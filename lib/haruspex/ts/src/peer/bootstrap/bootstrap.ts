@@ -7,7 +7,7 @@ import type { Signer } from "../../identity/signing.js";
 import { ProfileRules, type ProfileRulesError } from "../../social/profile/profile.js";
 import type { Peer, PresenceAudience, Reachability } from "../api.js";
 import { createLinkHost, type LinkHost, type LinkHostOptions } from "../link-host.js";
-import { createPeerFromLink, type PeerFromLinkOptions } from "../peer.js";
+import { createPeerFromLink, type PeerFromLinkOptions } from "../assemble.js";
 import type { Cancel, Clock, IdSource } from "../ports.js";
 
 export interface CreateIdentityInput {

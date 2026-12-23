@@ -14,6 +14,7 @@ export function FriendsTab(props: {
   busy: boolean;
   onBack: () => void;
   addFriend: (key: PeerKey, introduction: string) => Promise<boolean>;
+  showUnavailable?: boolean;
 }) {
   const t = useT();
   const [peerId, setPeerId] = createSignal("");
@@ -62,7 +63,7 @@ export function FriendsTab(props: {
             )}</For>
           </FriendTagSection>
         )}</For>
-        <Show when={groups().size}>
+        <Show when={props.showUnavailable && groups().size}>
           {/* needs: peer.relayMarker */}
           <button type="button" class="hx-button hx-button--secondary" disabled>
             {t("panel-not-available", { capability: "peer.relayMarker" })}

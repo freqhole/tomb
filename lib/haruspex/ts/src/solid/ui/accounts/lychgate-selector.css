@@ -58,5 +58,5 @@
   cursor: pointer;
 }
 .hx-lychgate-selector li button[aria-pressed="true"] { border-color: var(--hx-accent); color: var(--hx-text); }
-.hx-lychgate-selector button:disabled { opacity: 0.6; cursor: default; }
+.hx-lychgate-selector button:disabled { opacity: 0.6; cursor: not-allowed; }
 .hx-lychgate-selector button:focus-visible, .hx-lychgate-selector input:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }

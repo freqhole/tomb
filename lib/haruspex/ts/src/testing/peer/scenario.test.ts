@@ -42,6 +42,7 @@ function fakeEnv(friends: ScenarioView["friends"] = []) {
     network: {
       transportFor: () => { throw new Error("unexpected transportFor"); },
       setOnline: (key, online) => { events.push(["setOnline", key, online]); },
+      setConnectionStatus: () => { throw new Error("unexpected setConnectionStatus"); },
       isOnline: () => { throw new Error("unexpected isOnline"); },
       async settle() {
         await Promise.resolve();

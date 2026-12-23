@@ -32,7 +32,7 @@
   border-color: var(--hx-accent);
   background: color-mix(in srgb, var(--hx-accent) 15%, var(--hx-surface));
 }
-.hx-chat-reactions__chip:disabled { cursor: default; }
+.hx-chat-reactions__chip:disabled { cursor: not-allowed; }
 .hx-chat-reactions__count { color: var(--hx-text-muted); }
 .hx-chat-reactions__chip[aria-pressed="true"] .hx-chat-reactions__count { color: var(--hx-text); }
 .hx-chat-reactions__add {

@@ -1,7 +1,7 @@
 // in-process peer transport with ordered delivery and deterministic settling.
 import type { PeerKey } from "../../identity/index.js";
 import type { Clock } from "../../peer/ports.js";
-import type { Stream, Transport } from "../../transport/ports.js";
+import type { Stream, Transport, TransportStatus } from "../../transport/ports.js";
 import type { LoopbackNetwork } from "./types.js";
 
 type Handler = Parameters<Transport["onStream"]>[0];
@@ -40,12 +40,15 @@ function inbox() {
 }
 
 export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwork {
-  const offline = new Set<PeerKey>();
+  const statuses = new Map<PeerKey, TransportStatus>();
+  const statusListeners = new Map<PeerKey, Set<(status: TransportStatus) => void>>();
   const handlers = new Map<PeerKey, Set<{ handle: Handler }>>();
   const connections = new Set<{ from: PeerKey; to: PeerKey; close: () => void }>();
   const pending = new Set<Promise<void>>();
   const errors: unknown[] = [];
   let activity = 0;
+
+  const statusFor = (peer: PeerKey) => statuses.get(peer) ?? "online";
 
   function track(work: () => void | Promise<void>, onError?: (error: unknown) => void): Promise<void> {
     activity++;
@@ -61,21 +64,34 @@ export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwo
     return result;
   }
 
-  return {
-    isOnline: peer => !offline.has(peer),
-    setOnline(peer, online) {
-      if (online) {
-        offline.delete(peer);
-      } else {
-        offline.add(peer);
-        for (const connection of connections) {
-          if (connection.from === peer || connection.to === peer) connection.close();
-        }
+  function setConnectionStatus(peer: PeerKey, status: TransportStatus): void {
+    if (statusFor(peer) === status) return;
+    statuses.set(peer, status);
+    for (const listener of statusListeners.get(peer) ?? []) listener(status);
+    if (status !== "online") {
+      for (const connection of connections) {
+        if (connection.from === peer || connection.to === peer) connection.close();
       }
-    },
+    }
+  }
+
+  return {
+    isOnline: peer => statusFor(peer) === "online",
+    setOnline: (peer, online) => setConnectionStatus(peer, online ? "online" : "offline"),
+    setConnectionStatus,
     transportFor(self) {
       return {
         self,
+        status: () => statusFor(self),
+        subscribeStatus(listener) {
+          const listeners = statusListeners.get(self) ?? new Set();
+          listeners.add(listener);
+          statusListeners.set(self, listeners);
+          return () => {
+            listeners.delete(listener);
+            if (listeners.size === 0) statusListeners.delete(self);
+          };
+        },
         onStream(handle) {
           const registration = { handle };
           const registered = handlers.get(self) ?? new Set();
@@ -87,7 +103,7 @@ export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwo
         },
         async dial(to) {
           const registered = handlers.get(to);
-          if (offline.has(self) || offline.has(to) || !registered?.size) {
+          if (statusFor(self) !== "online" || statusFor(to) !== "online" || !registered?.size) {
             return { ok: false, error: { kind: "unreachable" } };
           }
 

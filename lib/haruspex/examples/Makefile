@@ -7,7 +7,8 @@ CLI_NAME ?= $(if $(NAME),$(NAME),rollo)
 INSTANCE_NAME ?=
 DATA_ROOT ?=
 APP_ROOT ?=
-export INSTANCE_NAME DATA_ROOT APP_ROOT NAME
+RUST_LOG ?= warn,haruspex=debug,hello_cli=debug,hello_tauri=debug
+export INSTANCE_NAME DATA_ROOT APP_ROOT NAME RUST_LOG
 
 .PHONY: help install pwa haruspex check-instance tauri cli tauri-bin clean-data
 
@@ -46,13 +47,15 @@ tauri: export INSTANCE_NAME = $(TAURI_NAME)
 tauri: export DATA_ROOT = hello-tauri/.data
 tauri: export APP_ROOT = hello-tauri
 tauri: check-instance
+	@printf 'RUST_LOG=%s (raise it with make tauri RUST_LOG=trace)\n' "$(RUST_LOG)"
 	cd hello-tauri && cargo tauri dev -- -- --name "$(TAURI_NAME)" --data-dir "$(CURDIR)/hello-tauri/.data/$(TAURI_NAME)"
 
 cli: export INSTANCE_NAME = $(CLI_NAME)
 cli: export DATA_ROOT = hello-cli/.data
 cli: export APP_ROOT = hello-cli
 cli: check-instance
-	cd hello-cli && cargo run -- --name "$(CLI_NAME)" --data-dir "$(CURDIR)/hello-cli/.data/$(CLI_NAME)"
+	@printf 'RUST_LOG=%s (raise it with make cli RUST_LOG=trace)\n' "$(RUST_LOG)"
+	cd hello-cli && cargo run -- --display-name "$(CLI_NAME)" --name "$(CLI_NAME)" --data-dir "$(CURDIR)/hello-cli/.data/$(CLI_NAME)"
 
 tauri-bin:
 	cd hello-tauri && cargo tauri build --no-bundle

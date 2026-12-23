@@ -64,6 +64,8 @@ export interface AvatarPickerProps {
   tone?: string;
   state: AvatarPickerState;
   error?: string;
+  showSave?: boolean;
+  canClear?: boolean;
   maxBytes: number;
   accept?: readonly string[];
   maxPx?: number;
@@ -141,7 +143,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
           />
           {t(showImage() ? "profile-avatar-replace" : "profile-avatar-choose")}
         </label>
-        <Show when={showImage() && props.state !== "saved"}>
+        <Show when={props.showSave !== false && showImage() && props.state !== "saved"}>
           <button
             type="button"
             class={joinClasses("hx-avatar-picker__button", "hx-avatar-picker__save", props.classes?.button)}
@@ -151,7 +153,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
             {t("profile-avatar-save")}
           </button>
         </Show>
-        <Show when={showImage() || invalid()}>
+        <Show when={showImage() || invalid() || props.canClear}>
           <button
             type="button"
             class={joinClasses("hx-avatar-picker__button", props.classes?.button)}

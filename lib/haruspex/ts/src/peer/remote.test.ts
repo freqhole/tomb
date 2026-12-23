@@ -96,6 +96,7 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
     expect(snapshot.blocked.map((person) => person.id)).toEqual([KEYS.irma]);
     expect(snapshot.presence).toEqual({ audience: "everyone" });
     expect(snapshot.reachability).toBe("friends");
+    expect(snapshot.connection).toBe("online");
     expect(snapshot.findings).toEqual([]);
   });
 });

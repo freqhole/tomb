@@ -8,4 +8,6 @@ clap = { workspace = true }
 getrandom = { workspace = true }
 haruspex = { path = "../../rust", features = ["iroh"] }
 iroh = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 tokio = { workspace = true }

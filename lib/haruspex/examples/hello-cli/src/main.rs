@@ -7,8 +7,8 @@ use std::{
 use clap::Parser;
 use haruspex::{
     identity::PeerKey,
-    peer::{open_iroh_peer, open_iroh_transport, IrohPeer, PeerBridge},
-    relay::{sqlite::SqliteRelayStore, RelayStore},
+    peer::{IrohPeer, PeerBridge, open_iroh_peer, open_iroh_transport},
+    relay::{RelayStore, sqlite::SqliteRelayStore},
     social::{SenderProfile, SocialStore, SqliteSocialStore},
 };
 use tokio::{
@@ -36,6 +36,15 @@ struct App {
 }
 #[tokio::main]
 async fn main() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                tracing_subscriber::EnvFilter::new(
+                    "warn,haruspex=debug,hello_cli=debug,hello_tauri=debug",
+                )
+            }),
+        )
+        .init();
     if let Err(error) = run().await {
         eprintln!("error: {error}");
         std::process::exit(1);
@@ -44,6 +53,7 @@ async fn main() {
 
 async fn run() -> Result<(), String> {
     let args = Args::parse();
+    tracing::info!(name = %args.name, display_name = %args.display_name, "cli startup");
     if args.name.is_empty()
         || !args
             .name
@@ -60,11 +70,17 @@ async fn run() -> Result<(), String> {
     let data_dir = args
         .data_dir
         .unwrap_or_else(|| app_dir.join(".data").join(&args.name));
+    tracing::info!(path = %data_dir.display(), "cli data directory selected");
     // 2. open the persistent iroh transport and sqlite stores.
-    let runtime = open_iroh_transport(&data_dir).await?;
+    let runtime = open_iroh_transport(&data_dir).await.map_err(|error| {
+        tracing::error!(error = %error, "could not open iroh transport");
+        error
+    })?;
+    tracing::info!(node_id = %runtime.key.canonical_text().unwrap_or_else(|_| "<unknown>".to_owned()), "cli transport registered");
     let pool = haruspex::sqlite::open(&data_dir)
         .await
         .map_err(|error| format!("could not open sqlite stores: {error}"))?;
+    tracing::info!(path = %data_dir.display(), "cli stores opened");
     let social = Arc::new(
         SqliteSocialStore::new(pool.clone(), runtime.key.clone())
             .map_err(|error| format!("could not initialize social store: {error}"))?,
@@ -86,6 +102,7 @@ async fn run() -> Result<(), String> {
         Some(Arc::new(move || changed.notify_one())),
     )
     .await?;
+    tracing::info!(peer_key = %key_text(&peer.key).unwrap_or_else(|_| "<unknown>".to_owned()), "cli peer core opened");
 
     // 3. keep the peer alive while commands are entered and incoming requests arrive.
     println!("hello-cli ready; type `help` for commands.");
@@ -104,9 +121,15 @@ async fn command_loop(app: App) -> Result<(), String> {
         let mut parts = line.trim().splitn(2, char::is_whitespace);
         let command = parts.next().unwrap_or("");
         let args = parts.next().unwrap_or("").trim();
+        tracing::debug!(command, params_size = args.len(), "cli command");
         match command {
-            "help" => println!("whoami | add <key> [message] | requests | accept <id> | decline <id> | friends | block <key> | profile show | profile set <name|bio> <value> | watch | quit"),
-            "whoami" => println!("peer key: {}\nshare this key so others can add you.", key_text(&app.peer.key)?),
+            "help" => println!(
+                "whoami | add <key> [message] | requests | accept <id> | decline <id> | friends | block <key> | profile show | profile set <name|bio> <value> | watch | quit"
+            ),
+            "whoami" => println!(
+                "peer key: {}\nshare this key so others can add you.",
+                key_text(&app.peer.key)?
+            ),
             "add" => add_friend(&app.peer.bridge, args).await,
             "requests" => requests(&app.peer.bridge).await,
             "accept" => respond(&app.peer.bridge, args, true).await,

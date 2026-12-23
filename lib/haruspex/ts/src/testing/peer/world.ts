@@ -113,8 +113,12 @@ export function buildAddressWorld<Name extends CastAddress>(
 
 /** counts the dials a transport makes, to prove a peer stayed silent. */
 export function countingTransport(transport: Transport, dials: string[]): Transport {
+  const status = transport.status?.bind(transport);
+  const subscribeStatus = transport.subscribeStatus?.bind(transport);
   return {
     self: transport.self,
+    ...(status ? { status } : {}),
+    ...(subscribeStatus ? { subscribeStatus } : {}),
     onStream: (handler) => transport.onStream(handler),
     dial: (to) => {
       dials.push(to);

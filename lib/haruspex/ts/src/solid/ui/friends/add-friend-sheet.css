@@ -17,7 +17,7 @@
 .hx-tabs { display: flex; padding: 0 var(--hx-space-6); border-bottom: 1px solid var(--hx-border); gap: var(--hx-space-4); }
 .hx-tabs button { padding: var(--hx-space-3) 0; border: 0; border-bottom: 2px solid var(--hx-surface); background: var(--hx-surface); color: var(--hx-text-muted); font: inherit; cursor: pointer; }
 .hx-tabs button[aria-pressed="true"] { border-color: var(--hx-accent); color: var(--hx-text); }
-.hx-tabs button:disabled { cursor: default; }
+.hx-tabs button:disabled { cursor: not-allowed; }
 .hx-sheet__content { display: grid; gap: var(--hx-space-4); }
 .hx-sheet__content > p { margin: 0; }
 .hx-sheet__feedback { padding-top: 0; overflow-wrap: anywhere; }

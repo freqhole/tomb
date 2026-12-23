@@ -39,15 +39,18 @@ describe("avatar picker", () => {
   it("shows initials when empty and the image with an alert-free status when previewing", () => {
     const empty = mount({ state: "empty", onPick: vi.fn() });
     const preview = mount({ state: "preview", value: "data:image/png;base64,AA==", onPick: vi.fn() });
+    const embedded = mount({ state: "preview", value: "data:image/png;base64,AA==", showSave: false, onPick: vi.fn() });
     try {
       expect(empty.host.querySelector(".hx-avatar-picker__fallback")?.textContent).toBe("N");
       expect(empty.host.querySelector("img")).toBeNull();
       expect(empty.host.querySelector('[role="status"]')?.textContent).toBe("png, webp or jpeg, up to \u20682\u2069 kb");
       expect(preview.host.querySelector("img")?.getAttribute("alt")).toBe("avatar preview: \u2068nancy\u2069");
       expect(preview.host.querySelector<HTMLButtonElement>(".hx-avatar-picker__save")?.disabled).toBe(false);
+      expect(embedded.host.querySelector(".hx-avatar-picker__save")).toBeNull();
     } finally {
       empty.dispose();
       preview.dispose();
+      embedded.dispose();
     }
   });
 

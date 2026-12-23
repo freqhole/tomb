@@ -9,6 +9,7 @@ import { createPeerCore, type PeerCore } from "./core/core.js";
 import { PeerLinkError } from "./core/devices/link.js";
 import type { CoreCommand } from "./core/outbound.js";
 import { projectSnapshot, type PeerDirectory } from "./snapshot.js";
+import { LinkHostError, type LinkHost, type LinkHostResult } from "./link-host.js";
 
 export type PeerOptions = Omit<CoreContextOptions, "onChange"> & { readonly directory?: PeerDirectory };
 
@@ -114,4 +115,27 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
     close: () => core.close(),
   };
   return { peer: facade, core };
+}
+
+export type PeerFromLinkOptions = Omit<PeerOptions, "identity" | "devices" | keyof LinkHost["ports"]> & {
+  readonly card: PeerOptions["identity"]["card"];
+};
+
+/** waits for the current offer, then transfers stream intake to the full peer. */
+export async function createPeerFromLink(
+  host: LinkHost,
+  options: PeerFromLinkOptions | ((result: LinkHostResult) => PeerFromLinkOptions),
+): Promise<Peer> {
+  const result = await host.waitForResult();
+  if (result === undefined) throw new LinkHostError("not_completed");
+  const { identity, ops } = result;
+  const { verify, limits, ...ports } = host.ports;
+  const { card, ...settings } = typeof options === "function" ? options(result) : options;
+  host.stop();
+  return assemblePeer({
+    ...settings,
+    ...ports,
+    identity: { key: identity, card },
+    devices: { identity, ops, verify, limits },
+  }).peer;
 }

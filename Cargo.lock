@@ -3914,6 +3914,8 @@ dependencies = [
  "haruspex",
  "iroh",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -3929,6 +3931,7 @@ dependencies = [
  "tauri-build",
  "tokio",
  "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

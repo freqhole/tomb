@@ -2,7 +2,7 @@ import type { PeerKey } from "../identity/foundation/types.js";
 import { acceptMiddenStream, openMiddenStream } from "./midden-stream.js";
 import type { MiddenNodeLike, MiddenStream } from "./midden-stream.js";
 import { nodeIdFromPeerKey, peerKeyFromNodeId } from "./node-key.js";
-import type { DialError, Stream, Transport } from "./ports.js";
+import type { DialError, Stream, Transport, TransportStatus } from "./ports.js";
 
 export interface MiddenTransport extends Transport {
   /** incoming streams rejected because their node id has no unambiguous mapping. */
@@ -59,6 +59,14 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
   let registration: { handler: Parameters<Transport["onStream"]>[0] } | undefined;
   let accepting = false;
   let ended = false;
+  let status: TransportStatus = "connecting";
+  const statusListeners = new Set<(status: TransportStatus) => void>();
+
+  function setStatus(next: TransportStatus): void {
+    if (status === next) return;
+    status = next;
+    for (const listener of statusListeners) listener(next);
+  }
 
   async function acceptLoop(): Promise<void> {
     try {
@@ -95,18 +103,25 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
       console.error("midden accept failed", error);
     } finally {
       accepting = false;
+      setStatus(ended || !registration ? "offline" : "connecting");
     }
   }
 
   function startAccepting(): void {
     if (accepting || ended) return;
     accepting = true;
+    setStatus("online");
     void acceptLoop();
   }
 
   return {
     self,
     get unmappableNodeIds() { return unmappableNodeIds; },
+    status: () => status,
+    subscribeStatus(listener) {
+      statusListeners.add(listener);
+      return () => { statusListeners.delete(listener); };
+    },
     async dial(to) {
       const nodeId = nodeIdFromPeerKey(to);
       if (nodeId === undefined) return { ok: false, error: { kind: "refused", detail: "unsupported peer key" } };
@@ -127,8 +142,12 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
       const current = { handler: next };
       registration = current;
       startAccepting();
+      if (accepting) setStatus("online");
       return () => {
-        if (registration === current) registration = undefined;
+        if (registration === current) {
+          registration = undefined;
+          setStatus("offline");
+        }
       };
     },
   };

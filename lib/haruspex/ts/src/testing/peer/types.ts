@@ -4,7 +4,7 @@ import type { PeerKey } from "../../identity/index.js";
 import type { DeviceSnapshot, deviceViews } from "../../panel/view-models/devices.js";
 import type { Clock } from "../../peer/ports.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
-import type { Transport } from "../../transport/ports.js";
+import type { Transport, TransportStatus } from "../../transport/ports.js";
 
 export interface ManualClock extends Clock {
   /** moves time forward by `ms` and runs every callback that became due, in time order. */
@@ -19,6 +19,8 @@ export interface LoopbackNetwork {
   transportFor(self: PeerKey): Transport;
   /** an offline peer cannot be dialed (dial fails with `unreachable`) and open streams to it close. */
   setOnline(peer: PeerKey, online: boolean): void;
+  /** sets the simulated transport state and notifies peer snapshots. */
+  setConnectionStatus(peer: PeerKey, status: TransportStatus): void;
   isOnline(peer: PeerKey): boolean;
   /**
    * resolves when no delivery or handler is in flight and nothing more can happen without a

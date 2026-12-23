@@ -44,8 +44,8 @@
   --hx-border: #383838;
   --hx-text: #ffffff;
   --hx-text-muted: #b7b7b7;
-  --hx-accent: #ff4db8;
-  --hx-accent-contrast: #000000;
+  --hx-accent: #b00082;
+  --hx-accent-contrast: #ffffff;
   --hx-danger: #ff667f;
   --hx-success: #00ff88;
   --hx-warning: #ffaa00;
@@ -90,4 +90,21 @@
   --hx-success: #006d37;
   --hx-warning: #805100;
   --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.15);
+}
+
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]) {
+  cursor: pointer;
+  transition: background var(--hx-motion-fast), border-color var(--hx-motion-fast), color var(--hx-motion-fast), filter var(--hx-motion-fast);
+}
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]):not(:disabled):not([aria-disabled="true"]):hover {
+  filter: brightness(1.08);
+}
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]):disabled,
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"])[aria-disabled="true"] {
+  cursor: not-allowed;
+  filter: none;
+}
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]):focus-visible {
+  outline: 2px solid var(--hx-accent);
+  outline-offset: 2px;
 }
