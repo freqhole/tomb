@@ -8,7 +8,7 @@ const meta = {
   title: "Components/First run/Identity setup",
   component: FirstRun,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F1", previewOnly: true, needs: ["identity.onboarding"] } },
+  parameters: { haruspex: { flow: "F1" } },
   args: { model: fixtures.welcome, onNameChange: fn(), onAudienceChange: fn(), onAction: fn() },
   render: args => {
     const [, updateArgs] = useArgs();
@@ -38,33 +38,31 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Welcome: Story = {};
-export const CreateOrRestore: Story = {
+export const CreateIdentity: Story = {
   args: { model: fixtures.choice },
-  parameters: { haruspex: { needs: ["identity.onboarding", "identity.restore"] } },
 };
+export const Checking: Story = { args: { model: fixtures.checking } };
+export const Creating: Story = { args: { model: fixtures.creating } };
 export const LinkExisting: Story = {
   args: { model: fixtures.choice, onLink: fn() },
-  parameters: { haruspex: { flow: "F14", needs: ["peer.deviceLink"] } },
+  parameters: { haruspex: { flow: "F14" } },
 };
 export const NameIdentity: Story = { args: { model: fixtures.name } };
-const presenceNeeds = { haruspex: { needs: ["identity.onboarding", "peer.presence"] } };
-export const PresenceFriends: Story = { args: { model: fixtures.presence }, parameters: presenceNeeds };
+export const PresenceFriends: Story = { args: { model: fixtures.presence } };
 export const PresenceEveryone: Story = {
   args: { model: { step: "presence", audience: "everyone" } },
-  parameters: presenceNeeds,
 };
 export const PresenceNobody: Story = {
   args: { model: { step: "presence", audience: "nobody" } },
-  parameters: presenceNeeds,
 };
 export const Fresh: Story = { args: { model: fixtures.fresh } };
 export const BackupReminder: Story = { args: { model: fixtures.backup } };
 export const Restoring: Story = {
   args: { model: fixtures.restoring },
-  parameters: { haruspex: { needs: ["identity.restore"] } },
+  parameters: { haruspex: { previewOnly: true, needs: ["identity.restore"] } },
 };
 export const RestoreError: Story = {
   args: { model: fixtures.error },
-  parameters: { haruspex: { needs: ["identity.restore"] } },
+  parameters: { haruspex: { previewOnly: true, needs: ["identity.restore"] } },
 };
 export const Done: Story = { args: { model: fixtures.done } };

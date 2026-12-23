@@ -20,6 +20,21 @@ const SQLX_BASELINE: &[(&str, &str)] = &[
 ];
 const BASELINE: &[(&str, &str, &str)] = &[
     (
+        "peer/bootstrap/sqlite.rs",
+        "devices::sqlite",
+        "bootstrap assembles the on-disk device store",
+    ),
+    (
+        "peer/bootstrap/sqlite.rs",
+        "peer::avatar::sqlite",
+        "bootstrap assembles the on-disk avatar store",
+    ),
+    (
+        "peer/bootstrap/sqlite.rs",
+        "sqlite",
+        "bootstrap opens the configured store paths",
+    ),
+    (
         "knock/sqlite/admin.rs",
         "account::sqlite",
         "the accept workflow reads the account row through the account adapter",

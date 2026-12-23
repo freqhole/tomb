@@ -37,22 +37,22 @@ export function RequestList(props: RequestListProps) {
         </Show>
       </h3>
       <Show when={props.model.incoming.length || props.model.outgoing.length} fallback={<EmptyState title={t("requests-list-empty")} detail={t("requests-list-empty-detail")} classes={props.classes?.empty} />}>
-        <Show when={props.model.incoming.length}>
-          <div class={joinClasses("hx-request-list__section", props.classes?.section)}>
-            <h4 class={joinClasses("hx-request-list__section-heading", props.classes?.sectionHeading)}>{t("requests-list-incoming")}</h4>
+        <div class={joinClasses("hx-request-list__section", props.classes?.section)}>
+          <h4 class={joinClasses("hx-request-list__section-heading", props.classes?.sectionHeading)}>{t("requests-list-incoming")}</h4>
+          <Show when={props.model.incoming.length} fallback={<EmptyState title={t("requests-list-empty-incoming")} classes={props.classes?.empty} />}>
             <ul role="list" class={joinClasses("hx-request-list__items", props.classes?.list)}>
               <For each={props.model.incoming}>{request => <li><RequestCard request={request} actions={props.actions} onAction={props.onAction} classes={props.classes?.card} /></li>}</For>
             </ul>
-          </div>
-        </Show>
-        <Show when={props.model.outgoing.length}>
-          <div class={joinClasses("hx-request-list__section", props.classes?.section)}>
-            <h4 class={joinClasses("hx-request-list__section-heading", props.classes?.sectionHeading)}>{t("requests-list-outgoing")}</h4>
+          </Show>
+        </div>
+        <div class={joinClasses("hx-request-list__section", props.classes?.section)}>
+          <h4 class={joinClasses("hx-request-list__section-heading", props.classes?.sectionHeading)}>{t("requests-list-outgoing")}</h4>
+          <Show when={props.model.outgoing.length} fallback={<EmptyState title={t("requests-list-empty-outgoing")} classes={props.classes?.empty} />}>
             <ul role="list" class={joinClasses("hx-request-list__items", props.classes?.list)}>
               <For each={props.model.outgoing}>{request => <li><RequestCard request={request} classes={props.classes?.card} /></li>}</For>
             </ul>
-          </div>
-        </Show>
+          </Show>
+        </div>
       </Show>
     </section>
   );

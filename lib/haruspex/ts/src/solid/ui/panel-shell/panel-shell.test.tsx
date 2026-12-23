@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { accentToHex } from "../../../state/accent-color.js";
+import { avatarAccentStyle } from "../people/avatar-accent.js";
 import { PanelPopover } from "./panel-popover.jsx";
 import { PanelToolbar } from "./panel-toolbar.jsx";
 
@@ -66,6 +67,11 @@ describe("panel shell", () => {
     } finally {
       dispose();
     }
+  });
+
+  it("chooses an avatar initial color with AA contrast", () => {
+    expect(avatarAccentStyle(accentToHex(0x123456))["--hx-avatar-accent-text"]).toBe("var(--hx-avatar-accent-light-text)");
+    expect(avatarAccentStyle(accentToHex(0xcfb8ff))["--hx-avatar-accent-text"]).toBe("var(--hx-avatar-accent-dark-text)");
   });
 
   it("reports tab clicks and pins the primary action after the body", () => {

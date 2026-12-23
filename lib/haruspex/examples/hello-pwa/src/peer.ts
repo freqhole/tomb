@@ -1,8 +1,13 @@
 import { MiddenNode, MiddenNodeOptions } from "@freqhole/midden";
-import { openWebBootstrap, type Peer } from "@freqhole/haruspex/peer";
+import { openWebBootstrap } from "@freqhole/haruspex/peer";
 
-const bootstrap = openWebBootstrap({
+// 1. store uses IndexedDB for persistent runs and memory for a cast seed.
+// 2. generate creates the midden node and secret key after name confirmation.
+// 3. start runs the existing peer assembly steps with that saved key.
+// 4. exclusive uses navigator.locks to serialize identity creation across tabs.
+export const bootstrap = openWebBootstrap({
   appName: "hello-pwa",
+  seed: import.meta.env.VITE_HELLO_NAME || undefined,
   policy: { reachability: "friends", presence: "friends" },
   async middenFactory(secretKey) {
     const options = new MiddenNodeOptions();
@@ -11,13 +16,3 @@ const bootstrap = openWebBootstrap({
     return MiddenNode.create_with_options(options);
   },
 });
-
-export async function openPeer(): Promise<Peer> {
-  await bootstrap.open();
-  if (bootstrap.state().phase === "empty") {
-    await bootstrap.createIdentity({ name: "hello-pwa" });
-  }
-  const state = bootstrap.state();
-  if (state.phase !== "ready") throw new Error("hello-pwa could not open");
-  return state.peer;
-}

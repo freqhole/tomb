@@ -98,9 +98,9 @@ interface LinkChallengeView {
 }
 
 export type DeviceLinkView =
-  | (LinkChallengeView & { status: "code" | "waiting"; qr: string }) // needs: peer.deviceLink
+  | (Omit<LinkChallengeView, "expires"> & { status: "code" | "waiting"; qr?: string; expires?: string }) // needs: peer.deviceLink
   /** the new device compares the link words; continuing is safe only when the other device shows the same ones. */
-  | { status: "compare"; words: readonly string[]; expires: string } // needs: peer.deviceLink
+  | { status: "compare"; words: readonly string[]; expires?: string } // needs: peer.deviceLink
   /** why the new device should stop: the other device refused, or no device ever connected. */
   | { status: "stopped"; reason: "refused" | "never_connected" } // needs: peer.deviceLink
   | { status: "approved" | "denied" | "expired" } // needs: peer.deviceLink

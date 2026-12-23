@@ -73,6 +73,18 @@ function LiveStage(props: { world: World }) {
   );
 }
 
+function EmptyPanelStage(props: { world: World; name: Name }) {
+  const t = useT();
+  onCleanup(() => { void Promise.all(names.map(name => props.world.peers[name].close())); });
+  return (
+    <Stage ariaLabel={t("panel-stage")}>
+      <Pane cast={props.name}>
+        <SocialPanel peer={props.world.peers[props.name]} showUnavailable />
+      </Pane>
+    </Stage>
+  );
+}
+
 // the world is built in a loader so play functions can drive its manual clock without a visible control
 const meta = {
   title: "Scenarios/Panel/Social panel",
@@ -85,6 +97,51 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Live: Story = {};
+
+export const NoIncomingRequests: Story = {
+  render: (_args, { loaded }) => <EmptyPanelStage world={loaded.world as World} name="nancy" />,
+  play: async context => {
+    const { t, pane } = steps(context);
+    const world = context.loaded.world as World;
+    await world.peers.nancy.addFriend(cast.sluggo.key);
+    await settleScenario(world.env);
+    const nancy = await pane("nancy");
+    await context.userEvent.click(nancy.getByRole("tab", { name: t("requests-list-title") }));
+    await expect(nancy.getByText(t("requests-list-empty-incoming"))).toBeVisible();
+  },
+};
+
+export const NoOutgoingRequests: Story = {
+  render: (_args, { loaded }) => <EmptyPanelStage world={loaded.world as World} name="sluggo" />,
+  play: async context => {
+    const { t, pane } = steps(context);
+    const world = context.loaded.world as World;
+    await world.peers.nancy.addFriend(cast.sluggo.key);
+    await settleScenario(world.env);
+    const sluggo = await pane("sluggo");
+    await context.userEvent.click(sluggo.getByRole("tab", { name: t("requests-list-title") }));
+    await expect(sluggo.getByText(t("requests-list-empty-outgoing"))).toBeVisible();
+  },
+};
+
+export const NoFriends: Story = {
+  play: async context => {
+    const { t, pane } = steps(context);
+    const panel = await pane("nancy");
+    await expect(panel.getByText(t("friends-list-empty"))).toBeVisible();
+    await expect(panel.getByText(t("friends-list-empty-detail"))).toBeVisible();
+  },
+};
+
+export const NoRequests: Story = {
+  play: async context => {
+    const { t, pane } = steps(context);
+    const panel = await pane("nancy");
+    await context.userEvent.click(panel.getByRole("tab", { name: t("requests-list-title") }));
+    await expect(panel.getByText(t("requests-list-empty"))).toBeVisible();
+    await expect(panel.getByText(t("requests-list-empty-detail"))).toBeVisible();
+  },
+};
 
 export const ThreePanelsOpen: Story = {
   play: async context => {

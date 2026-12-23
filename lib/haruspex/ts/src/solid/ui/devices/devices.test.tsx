@@ -5,7 +5,7 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeviceApprovalView, DeviceListView } from "../../../panel/view-models/devices.js";
 import { DeviceList } from "./device-list.jsx";
-import { DeviceApproval } from "./device-link.jsx";
+import { DeviceApproval, DeviceLink } from "./device-link.jsx";
 import { BackupRecovery } from "./backup-recovery.jsx";
 
 let host: HTMLDivElement;
@@ -14,6 +14,31 @@ beforeEach(() => { host = document.body.appendChild(document.createElement("div"
 afterEach(() => { dispose(); host.remove(); });
 
 const button = (label: string) => Array.from(host.querySelectorAll("button")).find(element => element.textContent?.trim() === label);
+
+it("shows link words only while comparing and accepts only one answer", () => {
+  const [phase, setPhase] = createSignal<"awaiting_request" | "comparing_code">("awaiting_request");
+  const onConfirm = vi.fn();
+  const onCancel = vi.fn();
+  dispose = render(() => <DeviceLink
+    offer={{ text: "hx-link:offer", phase: phase(), words: ["one", "two", "three", "four"] }}
+    onConfirm={onConfirm} onCancel={onCancel}
+  />, host);
+  expect(button("the words match")).toBeUndefined();
+  setPhase("comparing_code");
+  expect(host.textContent).toContain("one two three four");
+  button("the words match")!.click();
+  expect(onConfirm).toHaveBeenCalledExactlyOnceWith(true);
+  expect(button("the words match")).toBeUndefined();
+  button("cancel")!.click();
+  expect(onCancel).toHaveBeenCalledOnce();
+});
+
+it("renders a text-only challenge without qr or expiry", () => {
+  dispose = render(() => <DeviceLink model={{ status: "code", code: "link text" }} onRetry={vi.fn()} />, host);
+  expect(host.querySelector("code")?.textContent).toBe("link text");
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.textContent).not.toContain("expires");
+});
 
 it("only offers removal for another device and waits for explicit confirmation", () => {
   const [model, setModel] = createSignal<DeviceListView>({

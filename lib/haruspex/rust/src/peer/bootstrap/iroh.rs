@@ -1,14 +1,29 @@
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
 use ::iroh::{endpoint::presets, Endpoint, SecretKey};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 use crate::{
     devices::{DeviceLimits, DeviceOpStore, MemoryDeviceOpStore},
+    identity::PeerKey,
     peer::{
         avatar::{AvatarStore, MemoryAvatarStore},
-        IdSource, IrohTransport, PeerDeviceOptions, PeerOptions, RandomIds, SystemClock,
+        IdSource, IrohTransport, PeerDeviceOptions, PeerOptions, PeerSyncOptions, RandomIds,
+        SystemClock,
     },
-    social::{ContactProfile, MemorySocialStore, SenderProfile, SocialStore},
+    record::RecordLimits,
+    record::{Envelope, Enveloped},
+    social::{
+        calculate_friend_request_deadline, decision_ids_for, AppGrantBody, ContactProfile,
+        DecisionIds, DeltaOperation, Effect, EffectExecutor, EffectReceipt, EffectReport,
+        EffectStatus, FriendOutcome, FriendRequestOutcomeEvent, IncomingFriendRequest,
+        Introduction, MemorySocialStore, OpaqueSocialRecord, PresenceAudience, Reachability,
+        RelayDelivery, RelayEvent, RelayOriginBinding, RequestId, RequestSource, Scope, ScopedVerb,
+        SenderProfile, SocialDelta, SocialRecord, SocialRecordKind, SocialRuntime, SocialScope,
+        SocialServiceImpl, SocialStore, UnixMillis, Verb,
+    },
 };
 
 use super::*;
@@ -28,6 +43,8 @@ pub struct BootstrapOptions {
     pub paths: BootstrapPaths,
     /// ignores all paths and uses in-memory adapters.
     pub memory: bool,
+    /// starts as this cast member with public demo keys; requires memory storage.
+    pub seed: Option<String>,
     pub on_change: Option<ChangeHook>,
     pub clock: Option<Arc<dyn Clock>>,
     pub ids: Option<Arc<dyn IdSource>>,
@@ -40,6 +57,7 @@ impl BootstrapOptions {
             data_dir: data_dir.into(),
             paths: BootstrapPaths::default(),
             memory: false,
+            seed: None,
             on_change: None,
             clock: None,
             ids: None,
@@ -49,8 +67,20 @@ impl BootstrapOptions {
 }
 
 /// opens a returning identity or reports an empty installation without creating files or starting
-/// iroh. use `configure` to replace ports before the initial read.
+/// iroh. a seed starts a named cast member in memory; use `configure` to replace ports otherwise.
 pub async fn open_bootstrap(mut options: BootstrapOptions) -> Result<Bootstrap, BootstrapError> {
+    let seed = match options.seed.take() {
+        Some(name) => {
+            if !options.memory {
+                return Err(BootstrapError::SeedRequiresMemory);
+            }
+            if options.configure.is_some() {
+                return Err(BootstrapError::SeedPortsOverride);
+            }
+            Some(CastSeed::load(name)?)
+        }
+        None => None,
+    };
     let store: Arc<dyn BootstrapStore> = if options.memory {
         Arc::new(MemoryBootstrapStore::default())
     } else {
@@ -73,6 +103,7 @@ pub async fn open_bootstrap(mut options: BootstrapOptions) -> Result<Bootstrap, 
         Arc::new(Runtime {
             options,
             clock: clock.clone(),
+            seed: seed.clone(),
         }),
         clock,
     );
@@ -82,13 +113,27 @@ pub async fn open_bootstrap(mut options: BootstrapOptions) -> Result<Bootstrap, 
         configure(&mut ports);
     }
     let bootstrap = Bootstrap::new(ports);
-    bootstrap.open().await?;
+    if let Some(seed) = seed {
+        bootstrap.open().await?;
+        let person = &seed.world.people[&seed.name];
+        let selected_settings = seed.world.settings[&seed.name];
+        let mut profile = CreateIdentityInput::new(person.name.clone());
+        profile.bio = Some(person.bio.clone());
+        profile.settings = Some(BootstrapSettings {
+            reachability: Some(selected_settings.reachability),
+            presence_audience: Some(selected_settings.presence_audience),
+        });
+        bootstrap.create_identity(profile).await?;
+    } else {
+        bootstrap.open().await?;
+    }
     Ok(bootstrap)
 }
 
 struct Runtime {
     options: BootstrapOptions,
     clock: Arc<dyn Clock>,
+    seed: Option<CastSeed>,
 }
 
 struct IrohLink;
@@ -117,7 +162,10 @@ pub(super) struct Stores {
 #[async_trait]
 impl BootstrapRuntime for Runtime {
     async fn generate(&self) -> Result<[u8; 32], BootstrapError> {
-        Ok(SecretKey::generate().to_bytes())
+        Ok(self.seed.as_ref().map_or_else(
+            || SecretKey::generate().to_bytes(),
+            |seed| cast_secret(&seed.world.people[&seed.name].seed),
+        ))
     }
 
     async fn start(
@@ -137,10 +185,6 @@ impl BootstrapRuntime for Runtime {
         } else {
             super::sqlite::stores(&self.options, &material.identity).await?
         };
-        let transport = match linked_transport {
-            Some(transport) => transport,
-            None => IrohLink.prepare(&material.key).await?,
-        };
         let admission = stores
             .devices
             .add(&material.identity, &material.ops, &DeviceLimits::default())
@@ -152,6 +196,21 @@ impl BootstrapRuntime for Runtime {
             ));
         }
         let (mut identity, settings) = profile(material)?;
+        if let Some(seed) = &self.seed {
+            identity.accent = Some(seed.world.people[&seed.name].accent);
+            seed_social(
+                seed,
+                stores.social.as_ref(),
+                material,
+                &identity,
+                &self.clock,
+            )
+            .await?;
+        }
+        let transport = match linked_transport {
+            Some(transport) => transport,
+            None => IrohLink.prepare(&material.key).await?,
+        };
         let avatar = match &material.origin {
             BootstrapOrigin::Created { .. } => identity.avatar.take().map(|data| {
                 let hash = crate::peer::avatar::hash(&data);
@@ -171,10 +230,11 @@ impl BootstrapRuntime for Runtime {
                 .clone()
                 .unwrap_or_else(|| Arc::new(RandomIds)),
         );
-        options.devices = Some(PeerDeviceOptions::new(
-            material.identity.clone(),
-            stores.devices,
-        ));
+        let mut devices = PeerDeviceOptions::new(material.identity.clone(), stores.devices);
+        if matches!(&material.origin, BootstrapOrigin::Linked { .. }) {
+            devices.sync = Some(PeerSyncOptions::default());
+        }
+        options.devices = Some(devices);
         options.avatar_store = stores.avatars.clone();
         options.reachability = settings.reachability.unwrap_or(Reachability::Friends);
         options.initial_audience = settings
@@ -206,6 +266,539 @@ impl BootstrapRuntime for Runtime {
         peer.snapshot().await.map_err(BootstrapError::failed)?;
         Ok(peer)
     }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastWorld {
+    version: u8,
+    people: BTreeMap<String, CastPerson>,
+    friends: Vec<CastFriend>,
+    requests: Vec<CastRequest>,
+    settings: BTreeMap<String, CastSettings>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastPerson {
+    name: String,
+    bio: String,
+    accent: i64,
+    seed: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastFriend {
+    from: String,
+    to: String,
+    tags: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastRequest {
+    from: String,
+    to: String,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CastSettings {
+    reachability: Reachability,
+    presence_audience: PresenceAudience,
+}
+
+#[derive(Clone)]
+struct CastSeed {
+    name: String,
+    world: CastWorld,
+}
+
+impl CastSeed {
+    fn load(name: String) -> Result<Self, BootstrapError> {
+        let world: CastWorld =
+            serde_json::from_str(include_str!("../../../fixtures/world/cast.json"))
+                .map_err(BootstrapError::failed)?;
+        if world.version != 1 {
+            return Err(BootstrapError::failed("unsupported cast world version"));
+        }
+        let names: Vec<_> = world.people.keys().cloned().collect();
+        if !world.people.contains_key(&name) {
+            return Err(BootstrapError::UnknownCastName {
+                name,
+                available: names.join(", "),
+            });
+        }
+        if world.people.len() != world.settings.len()
+            || world
+                .people
+                .keys()
+                .any(|person| !world.settings.contains_key(person))
+        {
+            return Err(BootstrapError::failed(
+                "cast settings must match the people",
+            ));
+        }
+        let mut labels = HashSet::new();
+        let mut keys = HashSet::new();
+        for person in world.people.values() {
+            if !labels.insert(person.seed.clone()) {
+                return Err(BootstrapError::failed("duplicate cast seed labels"));
+            }
+            if !keys.insert(
+                Ed25519Signer::from_seed(&cast_secret(&person.seed))
+                    .key()
+                    .clone(),
+            ) {
+                return Err(BootstrapError::failed("duplicate cast identity keys"));
+            }
+        }
+        let mut pairs = HashSet::new();
+        for (from, to) in world
+            .friends
+            .iter()
+            .map(|friend| (&friend.from, &friend.to))
+            .chain(
+                world
+                    .requests
+                    .iter()
+                    .map(|request| (&request.from, &request.to)),
+            )
+        {
+            if from == to || !world.people.contains_key(from) || !world.people.contains_key(to) {
+                return Err(BootstrapError::failed(format!(
+                    "invalid cast relationship: {from} to {to}"
+                )));
+            }
+            let pair = if from < to {
+                (from.clone(), to.clone())
+            } else {
+                (to.clone(), from.clone())
+            };
+            if !pairs.insert(pair) {
+                return Err(BootstrapError::failed("duplicate cast relationship"));
+            }
+        }
+        if world
+            .friends
+            .iter()
+            .any(|friend| !crate::social::valid_tag_list(&friend.tags))
+        {
+            return Err(BootstrapError::failed("invalid cast friend tags"));
+        }
+        Ok(Self { name, world })
+    }
+}
+
+fn cast_secret(label: &str) -> [u8; 32] {
+    Sha256::digest(format!("haruspex-cast:{label}").as_bytes()).into()
+}
+
+struct NoSeedTraffic;
+
+#[async_trait]
+impl EffectExecutor for NoSeedTraffic {
+    async fn execute(&self, effects: &[Effect]) -> Vec<EffectReport> {
+        effects
+            .iter()
+            .map(|effect| {
+                EffectReport::Executed(EffectReceipt {
+                    effect_id: effect.id.clone(),
+                    status: EffectStatus::Failed,
+                })
+            })
+            .collect()
+    }
+}
+
+fn cast_introduction(person: &CastPerson) -> Introduction {
+    Introduction {
+        name: person.name.clone(),
+        bio: Some(person.bio.clone()),
+        avatar: None,
+        accent: Some(person.accent),
+        message: None,
+        via: None,
+        vouched_by: None,
+    }
+}
+
+fn cast_peer(person: &CastPerson) -> PeerKey {
+    Ed25519Signer::from_seed(&cast_secret(&person.seed))
+        .key()
+        .clone()
+}
+
+fn cast_scope(local_peer: PeerKey, peer: PeerKey) -> SocialScope {
+    SocialScope {
+        local_peer,
+        peers: vec![peer],
+        record_kinds: vec![
+            SocialRecordKind::SocialPolicy,
+            SocialRecordKind::AppGrant,
+            SocialRecordKind::FriendEdge,
+            SocialRecordKind::PendingRequest,
+            SocialRecordKind::OutboundRequest,
+        ],
+        group_ids: Vec::new(),
+    }
+}
+
+fn ids(
+    event_key: &str,
+    kind: &str,
+    peer: &PeerKey,
+    request_id: &RequestId,
+) -> Result<DecisionIds, BootstrapError> {
+    decision_ids_for(
+        event_key,
+        kind,
+        peer,
+        request_id.as_str(),
+        Some(&format!("seed-edge:{event_key}")),
+    )
+    .map_err(BootstrapError::failed)
+}
+
+async fn receive_seed_event(
+    social: &SocialRuntime<'_>,
+    local_peer: &PeerKey,
+    remote: &Ed25519Signer,
+    scope: &SocialScope,
+    event: RelayEvent,
+    now: UnixMillis,
+    ids: &DecisionIds,
+) -> Result<(), BootstrapError> {
+    let binding = RelayOriginBinding::new(remote.key().clone(), local_peer.clone(), event.clone());
+    let evidence = serde_json::to_vec(
+        &remote.sign(&crate::social::statement_bytes(&binding).map_err(BootstrapError::failed)?),
+    )
+    .map_err(BootstrapError::failed)?;
+    social
+        .receive_direct(
+            scope,
+            remote.key(),
+            RelayDelivery::new(local_peer.clone(), &evidence),
+            event,
+            now,
+            ids,
+        )
+        .await
+        .map_err(BootstrapError::failed)?;
+    Ok(())
+}
+
+async fn seed_peer_index(
+    store: &dyn SocialStore,
+    local_peer: &PeerKey,
+    peers: &[PeerKey],
+    now: UnixMillis,
+) -> Result<(), BootstrapError> {
+    // peer core hydrates this index before it sends presence heartbeats.
+    let id = crate::social::RecordId::new("peers").map_err(BootstrapError::failed)?;
+    let mut tx = store.begin().await.map_err(BootstrapError::failed)?;
+    let existing = tx
+        .load_opaque("peer_core_index", &id, RecordLimits::DEFAULT)
+        .await
+        .map_err(BootstrapError::failed)?;
+    let mut known = existing
+        .as_ref()
+        .filter(|record| record.deleted_at.is_none())
+        .map(|record| serde_json::from_value::<HashSet<PeerKey>>(record.value.clone()))
+        .transpose()
+        .map_err(BootstrapError::failed)?
+        .unwrap_or_default();
+    known.extend(peers.iter().filter(|&peer| peer != local_peer).cloned());
+    let mut serialized = known
+        .iter()
+        .map(|peer| peer.canonical_text().map_err(BootstrapError::failed))
+        .collect::<Result<Vec<_>, _>>()?;
+    serialized.sort_unstable();
+    let revision = existing
+        .as_ref()
+        .map(|record| record.revision.checked_add(1))
+        .unwrap_or(Some(0))
+        .ok_or_else(|| BootstrapError::failed("peer index revision overflow"))?;
+    let next = OpaqueSocialRecord::new(
+        "peer_core_index".to_owned(),
+        id.clone(),
+        revision,
+        now.get(),
+        None,
+        1,
+        serde_json::Value::Array(
+            serialized
+                .into_iter()
+                .map(serde_json::Value::String)
+                .collect(),
+        ),
+    )
+    .map_err(BootstrapError::failed)?;
+    tx.compare_exchange_opaque(
+        "peer_core_index",
+        &id,
+        existing.map(|record| record.revision),
+        next,
+        RecordLimits::DEFAULT,
+    )
+    .await
+    .map_err(BootstrapError::failed)?;
+    tx.commit().await.map_err(BootstrapError::failed)
+}
+
+async fn seed_social(
+    seed: &CastSeed,
+    store: &dyn SocialStore,
+    material: &BootstrapMaterial,
+    local_profile: &SenderProfile,
+    clock: &Arc<dyn Clock>,
+) -> Result<(), BootstrapError> {
+    if seed
+        .world
+        .friends
+        .iter()
+        .any(|friend| !crate::social::valid_tag_list(&friend.tags))
+    {
+        return Err(BootstrapError::failed("invalid cast friend tags"));
+    }
+    let local_person = &seed.world.people[&seed.name];
+    let local_peer = material.identity.clone();
+    let millis_per_day = 86_400_000;
+    let now = UnixMillis::new(clock.now().get() / millis_per_day * millis_per_day)
+        .map_err(BootstrapError::failed)?;
+    let grant = Enveloped::new(
+        Envelope::new("seed-peer-core-friends-grant", now.get()).map_err(BootstrapError::failed)?,
+        AppGrantBody::new(
+            super::super::core::PEER_CORE_APP,
+            [Verb::Read, Verb::Write]
+                .into_iter()
+                .map(|verb| {
+                    ScopedVerb::new(
+                        Scope::Dataset {
+                            name: "friends".to_owned(),
+                        },
+                        verb,
+                    )
+                })
+                .collect(),
+            now.get(),
+            None,
+        ),
+    )
+    .map_err(BootstrapError::failed)?;
+    let mut tx = store.begin().await.map_err(BootstrapError::failed)?;
+    tx.apply(SocialDelta {
+        operations: vec![DeltaOperation::Upsert {
+            record: SocialRecord::AppGrant(grant),
+        }],
+        ..SocialDelta::default()
+    })
+    .await
+    .map_err(BootstrapError::failed)?;
+    tx.commit().await.map_err(BootstrapError::failed)?;
+    let runtime = SocialRuntime::new(
+        store,
+        crate::social::Caller::new(super::super::core::PEER_CORE_APP),
+    )
+    .with_decisions(SocialServiceImpl::default().with_local_profile(local_profile.clone()))
+    .with_executor(&NoSeedTraffic);
+    let mut known = Vec::new();
+
+    for friendship in &seed.world.friends {
+        if friendship.from != seed.name && friendship.to != seed.name {
+            continue;
+        }
+        let from = &seed.world.people[&friendship.from];
+        let to = &seed.world.people[&friendship.to];
+        let local_is_sender = friendship.from == seed.name;
+        let remote_person = if local_is_sender { to } else { from };
+        let remote_peer = cast_peer(remote_person);
+        let remote_signer = Ed25519Signer::from_seed(&cast_secret(&remote_person.seed));
+        let request_id = RequestId::new(format!("seed:{}:{}", friendship.from, friendship.to))
+            .map_err(BootstrapError::failed)?;
+        let event_key = format!("seed:{}:{}", friendship.from, friendship.to);
+        let scope = cast_scope(local_peer.clone(), remote_peer.clone());
+        known.push(remote_peer.clone());
+
+        if local_is_sender {
+            let sent = runtime
+                .send_friend_request(
+                    &crate::social::SendFriendRequestEvent {
+                        to: remote_peer.clone(),
+                        introduction: cast_introduction(local_person),
+                    },
+                    &scope,
+                    now,
+                    &ids(&event_key, "send_friend_request", &remote_peer, &request_id)?,
+                )
+                .await
+                .map_err(BootstrapError::failed)?;
+            if !matches!(
+                sent.outcome,
+                crate::social::SendFriendRequestOutcome::Sent { .. }
+            ) {
+                return Err(BootstrapError::failed(
+                    "cast friendship request was not sent",
+                ));
+            }
+            let deadline = sent
+                .result
+                .decision
+                .delta
+                .operations
+                .iter()
+                .find_map(|operation| match operation {
+                    DeltaOperation::Upsert {
+                        record: SocialRecord::OutboundRequest(request),
+                    } => request.body.expires_at,
+                    _ => None,
+                })
+                .ok_or_else(|| BootstrapError::failed("cast request has no deadline"))?;
+            receive_seed_event(
+                &runtime,
+                &local_peer,
+                &remote_signer,
+                &scope,
+                RelayEvent::Outcome(FriendRequestOutcomeEvent {
+                    request_id: request_id.clone(),
+                    from: remote_peer.clone(),
+                    resolved_by: remote_peer.clone(),
+                    outcome: FriendOutcome::Accepted,
+                    resolved_at: now,
+                    request_deadline: Some(deadline),
+                    profile: Some(crate::social::FriendOutcomeProfile {
+                        name: remote_person.name.clone(),
+                        bio: Some(remote_person.bio.clone()),
+                        accent: Some(remote_person.accent),
+                    }),
+                }),
+                now,
+                &ids(
+                    &event_key,
+                    "friend_request_outcome",
+                    &cast_peer(remote_person),
+                    &request_id,
+                )?,
+            )
+            .await?;
+        } else {
+            let expires_at = calculate_friend_request_deadline(
+                now,
+                Some(now),
+                None,
+                None,
+                i64::from(crate::social::SocialPolicy::default().relay.ttl_days),
+            )
+            .map_err(BootstrapError::failed)?;
+            receive_seed_event(
+                &runtime,
+                &local_peer,
+                &remote_signer,
+                &scope,
+                RelayEvent::Request(IncomingFriendRequest {
+                    request_id: request_id.clone(),
+                    from: remote_peer.clone(),
+                    introduction: cast_introduction(from),
+                    sent_at: Some(now),
+                    expires_at: Some(expires_at),
+                    relayed_by: None,
+                    source: RequestSource::Direct,
+                }),
+                now,
+                &ids(
+                    &event_key,
+                    "incoming_friend_request",
+                    &remote_peer,
+                    &request_id,
+                )?,
+            )
+            .await?;
+            runtime
+                .resolve_request(
+                    &scope,
+                    &remote_peer,
+                    &request_id,
+                    FriendOutcome::Accepted,
+                    now,
+                    &ids(&event_key, "resolve_request", &remote_peer, &request_id)?,
+                )
+                .await
+                .map_err(BootstrapError::failed)?;
+        }
+        for tag in &friendship.tags {
+            runtime
+                .add_tag(&remote_peer, tag, &scope, now)
+                .await
+                .map_err(BootstrapError::failed)?;
+        }
+    }
+
+    for request in &seed.world.requests {
+        if request.from != seed.name && request.to != seed.name {
+            continue;
+        }
+        let from = &seed.world.people[&request.from];
+        let to = &seed.world.people[&request.to];
+        let local_is_sender = request.from == seed.name;
+        let remote_person = if local_is_sender { to } else { from };
+        let remote_peer = cast_peer(remote_person);
+        let remote_signer = Ed25519Signer::from_seed(&cast_secret(&remote_person.seed));
+        let request_id = RequestId::new(format!("seed:{}:{}", request.from, request.to))
+            .map_err(BootstrapError::failed)?;
+        let event_key = format!("seed:{}:{}", request.from, request.to);
+        let scope = cast_scope(local_peer.clone(), remote_peer.clone());
+        known.push(remote_peer.clone());
+
+        if local_is_sender {
+            runtime
+                .send_friend_request(
+                    &crate::social::SendFriendRequestEvent {
+                        to: remote_peer.clone(),
+                        introduction: cast_introduction(local_person),
+                    },
+                    &scope,
+                    now,
+                    &ids(&event_key, "send_friend_request", &remote_peer, &request_id)?,
+                )
+                .await
+                .map_err(BootstrapError::failed)?;
+        } else {
+            let expires_at = calculate_friend_request_deadline(
+                now,
+                Some(now),
+                None,
+                None,
+                i64::from(crate::social::SocialPolicy::default().relay.ttl_days),
+            )
+            .map_err(BootstrapError::failed)?;
+            receive_seed_event(
+                &runtime,
+                &local_peer,
+                &remote_signer,
+                &scope,
+                RelayEvent::Request(IncomingFriendRequest {
+                    request_id: request_id.clone(),
+                    from: remote_peer.clone(),
+                    introduction: cast_introduction(from),
+                    sent_at: Some(now),
+                    expires_at: Some(expires_at),
+                    relayed_by: None,
+                    source: RequestSource::Direct,
+                }),
+                now,
+                &ids(
+                    &event_key,
+                    "incoming_friend_request",
+                    &remote_peer,
+                    &request_id,
+                )?,
+            )
+            .await?;
+        }
+    }
+
+    seed_peer_index(store, &local_peer, &known, now).await
 }
 
 fn profile(
@@ -264,3 +857,7 @@ fn profile(
         }
     }
 }
+
+#[cfg(all(test, feature = "test-utils"))]
+#[path = "iroh_tests.rs"]
+mod tests;

@@ -1,4 +1,4 @@
-import { createUniqueId, For, Show, type JSX } from "solid-js";
+import { createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
 import type { PresenceAudience } from "../../../social/profile/presence.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
@@ -8,7 +8,7 @@ import { FirstRunPresence } from "./first-run-presence.jsx";
 type IdentityPreview = { person: PersonRowProps["person"]; fingerprint?: string };
 
 export type FirstRunModel =
-  | { step: "welcome" | "choice" | "restoring" }
+  | { step: "welcome" | "choice" | "checking" | "creating" | "restoring" }
   /** "who can see me online", asked before the profile is created; friends unless the person picks another. */
   | { step: "presence"; audience: PresenceAudience }
   | { step: "name"; name: string; preview?: IdentityPreview }
@@ -35,6 +35,7 @@ export interface FirstRunProps {
   onNameChange: (value: string) => void;
   onAudienceChange?: (audience: PresenceAudience) => void;
   onAction: (action: FirstRunAction) => void;
+  onOpenExisting?: () => void;
   onLink?: () => void; // needs: peer.deviceLink
   backup?: JSX.Element; // needs: peer.sealedBackup
   class?: string;
@@ -43,11 +44,13 @@ export interface FirstRunProps {
 
 const actions: Record<FirstRunModel["step"], readonly FirstRunAction[]> = {
   welcome: ["start"],
-  choice: ["create", "restore", "back"],
+  choice: ["create"],
   presence: [],
   name: [],
   fresh: ["continue-to-backup"],
   backup: ["acknowledge-backup"],
+  checking: [],
+  creating: [],
   restoring: [],
   error: ["retry", "back"],
   done: ["finish"],
@@ -56,6 +59,7 @@ const actions: Record<FirstRunModel["step"], readonly FirstRunAction[]> = {
 export function FirstRun(props: FirstRunProps) {
   const t = useT();
   const headingId = createUniqueId();
+  const [nameTouched, setNameTouched] = createSignal(false);
   const name = () => props.model.step === "name" && props.model;
   const validName = () => {
     const model = name();
@@ -70,7 +74,7 @@ export function FirstRun(props: FirstRunProps) {
     <section class={joinClasses("hx-first-run", props.classes?.root, props.class)} aria-labelledby={headingId}>
       <h2 id={headingId} class={props.classes?.heading}>{t(`first-run-${props.model.step}-title`)}</h2>
       <Show
-        when={props.model.step === "restoring"}
+        when={props.model.step === "restoring" || props.model.step === "checking" || props.model.step === "creating"}
         fallback={<p class={joinClasses("hx-first-run__detail", props.classes?.detail)}>{detail()}</p>}
       >
         <p role="status" class={joinClasses("hx-first-run__detail", props.classes?.detail, props.classes?.feedback)}>{detail()}</p>
@@ -107,8 +111,14 @@ export function FirstRun(props: FirstRunProps) {
           }}>
             <label class={props.classes?.name}>
               {t("first-run-label-name")}
-              <input value={model().name} onInput={event => props.onNameChange(event.currentTarget.value)} />
+              <input value={model().name} onInput={event => {
+                setNameTouched(true);
+                props.onNameChange(event.currentTarget.value);
+              }} />
             </label>
+            <Show when={nameTouched() && !validName()}>
+              <p role="alert" class={props.classes?.feedback}>{t("first-run-error-invalid-name")}</p>
+            </Show>
             <div class={actionGroup()}>
               <button class={actionClass()} data-primary type="submit" disabled={!validName()}>{t("first-run-action-confirm-name")}</button>
               <button class={actionClass()} type="button" onClick={() => props.onAction("back")}>{t("first-run-action-back")}</button>
@@ -125,6 +135,11 @@ export function FirstRun(props: FirstRunProps) {
               </button>
             )}
           </For>
+          <Show when={props.model.step === "error" && props.onOpenExisting}>
+            <button class={actionClass()} type="button" onClick={() => props.onOpenExisting?.()}>
+              {t("first-run-action-open-existing")}
+            </button>
+          </Show>
           <Show when={props.model.step === "choice" && props.onLink}>
             <button class={actionClass()} type="button" onClick={() => props.onLink?.()}>{t("first-run-link-existing")}</button>
           </Show>

@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Devices/Link and inbox approval",
   component: DeviceLink,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F14 / F16", previewOnly: true, needs: ["peer.deviceLink"] } },
+  parameters: { haruspex: { flow: "F14 / F16", needs: ["peer.deviceLink"] } },
   args: { model: linkCode, approval, onRetry: fn(), onConfirm: fn(), onAction: fn() },
   render: args => (
     <Stage ariaLabel="device link states">
@@ -16,8 +16,13 @@ const meta = {
       <Pane cast="nancy" device="laptop"><DeviceApproval model={args.approval} onAction={args.onAction} /></Pane>
     </Stage>
   ),
-} satisfies Meta<{ model: DeviceLinkView; approval: DeviceApprovalView } &
-  Pick<Parameters<typeof DeviceLink>[0], "onRetry" | "onConfirm"> & Pick<Parameters<typeof DeviceApproval>[0], "onAction">>;
+} satisfies Meta<{
+  model: DeviceLinkView;
+  approval: DeviceApprovalView;
+  onRetry: () => void;
+  onConfirm: (ok: boolean) => void;
+  onAction: (action: "approve" | "deny" | "security-key") => void;
+}>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;

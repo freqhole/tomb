@@ -1,0 +1,159 @@
+import { readFileSync } from "node:fs";
+import { afterEach, expect, it, vi } from "vitest";
+import { createSeqIds } from "../../../testing/peer/cast.js";
+import { createManualClock } from "../../../testing/peer/clock.js";
+import { createLoopbackNetwork } from "../../../testing/peer/loopback.js";
+import { peerKeyFromNodeId } from "../../../transport/node-key.js";
+import type { Peer } from "../../api.js";
+import { createBootstrap } from "../bootstrap.js";
+import { castWorld } from "./cast.generated.js";
+import { seedBootstrap } from "./seed.js";
+
+function fixture(file: string): unknown {
+  return JSON.parse(readFileSync(new URL(`../../../../../rust/fixtures/world/${file}.json`, import.meta.url), "utf8"));
+}
+
+const opened: Peer[] = [];
+afterEach(async () => {
+  await Promise.all(opened.splice(0).map(peer => peer.close()));
+});
+
+function harness() {
+  const clock = createManualClock();
+  const network = createLoopbackNetwork({ clock });
+  const messages: string[] = [];
+  function ports(name: string, world: unknown = castWorld) {
+    return seedBootstrap(world, name, {
+      clock, ids: createSeqIds(name), storage: "memory",
+      transport({ node_id }) {
+        const key = peerKeyFromNodeId(node_id);
+        if (key === undefined) throw new Error("invalid test node id");
+        const transport = network.transportFor(key);
+        return {
+          ...transport,
+          async dial(to) {
+            const result = await transport.dial(to);
+            if (!result.ok) return result;
+            const { stream } = result;
+            return { ok: true, stream: { ...stream, async send(bytes) {
+              const frame: { type?: string } = JSON.parse(new TextDecoder().decode(bytes));
+              if (frame.type !== undefined) messages.push(frame.type);
+              await stream.send(bytes);
+            } } };
+          },
+        };
+      },
+    });
+  }
+  return {
+    clock, network, messages, ports,
+    async open(name: string) {
+      const bootstrap = createBootstrap(ports(name));
+      const outcome = await bootstrap.open();
+      const state = bootstrap.state();
+      if (state.phase !== "ready") throw new Error(`seed did not open: ${JSON.stringify(outcome)}`);
+      opened.push(state.peer);
+      return state.peer;
+    },
+  };
+}
+
+it("packages the same v1 cast as Rust's fixture", () => {
+  expect(castWorld).toEqual(fixture("cast"));
+});
+
+it("opens every cast member with the frozen key, profile, settings and active genesis device", async () => {
+  const { open } = harness();
+  const vectors = Object.fromEntries(await Promise.all(Object.entries(castWorld.people).map(async ([name, person]) => {
+    const peer = await open(name);
+    const snapshot = await peer.snapshot();
+    expect(await peer.profile.get()).toMatchObject({ name: person.name, bio: person.bio, accent: person.accent });
+    const settings = castWorld.settings[name as keyof typeof castWorld.settings];
+    expect(snapshot).toMatchObject({
+      reachability: settings.reachability,
+      presence: { audience: settings.presenceAudience },
+      devices: { currentKey: peer.key, entries: [{ key: peer.key, isCurrent: true, status: "active" }] },
+    });
+    expect(snapshot.devices.entries).toHaveLength(1);
+    return [name, peer.key];
+  })));
+  expect(vectors).toEqual(fixture("keys"));
+});
+
+it("seeds only the local view, including tagged friends and both views of the pending request", async () => {
+  const { open } = harness();
+  const nancy = await open("nancy");
+  const fritzi = await open("fritzi");
+  const snapshot = await nancy.snapshot();
+  expect(snapshot.friends.groups[0].friends).toMatchObject([
+    { person: { name: "rollo", accent: 3 }, tags: [] },
+    { person: { name: "sluggo", accent: 1 }, tags: ["neighbors", "record club"] },
+  ]);
+  expect(snapshot.requests.incoming.filter(request => request.status === "pending")).toMatchObject([
+    { person: { id: fritzi.key, name: "fritzi" } },
+  ]);
+  const stranger = await fritzi.snapshot();
+  expect(stranger.friends.groups[0].friends).toEqual([]);
+  expect(stranger.requests.incoming).toEqual([]);
+  expect(stranger.requests.outgoing).toMatchObject([
+    { status: "pending", person: { id: nancy.key, name: "nancy" } },
+  ]);
+});
+
+it("two independently seeded friends see each other online without sending friend requests or outcomes", async () => {
+  const { network, messages, open } = harness();
+  const nancy = await open("nancy");
+  const sluggo = await open("sluggo");
+  await network.settle();
+  expect((await nancy.snapshot()).friends.groups[0].friends).toContainEqual(
+    expect.objectContaining({ person: expect.objectContaining({ id: sluggo.key }), presence: "online" }),
+  );
+  expect((await sluggo.snapshot()).friends.groups[0].friends).toContainEqual(
+    expect.objectContaining({ person: expect.objectContaining({ id: nancy.key }), presence: "online" }),
+  );
+  expect(messages).toContain("heartbeat");
+  expect(messages.filter(message => ["friend-request", "friend-accept", "friend-reject"].includes(message))).toEqual([]);
+});
+
+it("nancy and fritzi become friends by the real add-friend flow", async () => {
+  const { open, network, messages } = harness();
+  const nancy = await open("nancy");
+  const fritzi = await open("fritzi");
+
+  expect(await nancy.addFriend(fritzi.key, "hello")).toEqual({ ok: true });
+  await network.settle();
+  expect((await nancy.snapshot()).friends.groups[0].friends.some(friend => friend.person.id === fritzi.key)).toBe(true);
+  expect((await fritzi.snapshot()).friends.groups[0].friends.some(friend => friend.person.id === nancy.key)).toBe(true);
+  expect(messages).toEqual(expect.arrayContaining(["friend-request", "friend-accept"]));
+});
+
+it("the pending request can also be accepted when the two apps boot at different times", async () => {
+  const { clock, open, network } = harness();
+  const nancy = await open("nancy");
+  clock.advance(120_000);
+  const fritzi = await open("fritzi");
+  const pending = (await nancy.snapshot()).requests.incoming.find(request => request.status === "pending");
+  if (!pending) throw new Error("missing seeded pending request");
+  expect(await nancy.respondToRequest(pending.id, "accept")).toEqual({ ok: true });
+  await network.settle();
+  expect((await fritzi.snapshot()).friends.groups[0].friends).toMatchObject([{ person: { id: nancy.key } }]);
+});
+
+it("two memory bootstraps get identical keys without sharing their state", async () => {
+  const nancy = await harness().open("nancy");
+  const other = await harness().open("nancy");
+  expect(other.key).toBe(nancy.key);
+  expect(await nancy.profile.update({ accent: 11 })).toEqual({ ok: true });
+  expect((await other.profile.get()).accent).toBe(castWorld.people.nancy.accent);
+});
+
+it("fails bootstrap before transport startup if a friend edge tag fails validation", async () => {
+  const transport = vi.fn();
+  const invalid = { ...castWorld, friends: [{ from: "nancy", to: "sluggo", tags: [" "] }] };
+  const bootstrap = createBootstrap(seedBootstrap(invalid, "nancy", {
+    clock: createManualClock(), ids: createSeqIds("nancy"), storage: "memory", transport,
+  }));
+  expect(await bootstrap.open()).toMatchObject({ ok: false, reason: "failed", detail: expect.stringContaining("a tag is 1 to 32") });
+  expect(bootstrap.state().phase).toBe("failed");
+  expect(transport).not.toHaveBeenCalled();
+});

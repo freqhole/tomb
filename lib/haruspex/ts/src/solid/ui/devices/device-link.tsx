@@ -1,9 +1,49 @@
-import { Match, Show, Switch } from "solid-js";
+import { createSignal, Match, Show, Switch } from "solid-js";
+import type { BootstrapOffer } from "../../../peer/bootstrap/bootstrap.js";
 import type { DeviceApprovalView, DeviceLinkView } from "../../../panel/view-models/devices.js";
 import { useT } from "../i18n/context.jsx";
 import { InboxAppCard } from "../inbox/app-card.jsx";
+import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
 
-export function DeviceLink(props: { model: DeviceLinkView; onRetry: () => void; onConfirm?: (ok: boolean) => void }) {
+type DeviceLinkProps =
+  | { model: DeviceLinkView; onRetry: () => void; onConfirm?: (ok: boolean) => void }
+  | { offer: BootstrapOffer; onCancel: () => void; onConfirm: (ok: boolean) => void };
+
+export function DeviceLink(props: DeviceLinkProps) {
+  return "offer" in props ? <OpenLinkOffer {...props} /> : <DeviceLinkState {...props} />;
+}
+
+function OpenLinkOffer(props: Extract<DeviceLinkProps, { offer: BootstrapOffer }>) {
+  const t = useT();
+  const [answered, setAnswered] = createSignal(false);
+  const comparing = () => props.offer.phase === "comparing_code" && !answered() && props.offer.words;
+  return (
+    <section class="hx-flow" aria-label={t("devices-link-existing")}>
+      <h2>{t("devices-link-existing")}</h2>
+      <p>{t("devices-link-share-offer")}</p>
+      <PeerKeyDisplay value={props.offer.text} kind="link-offer" />
+      <Show when={!comparing()}><p role="status">{t("devices-link-waiting")}</p></Show>
+      <Show when={comparing()}>
+        {words => (
+          <>
+            <p>{t("devices-link-words")} <code class="hx-device-code">{words().join(" ")}</code></p>
+            <p>{t("devices-link-continue-if-same")}</p>
+            <p>{t("devices-link-stop-if-refused")}</p>
+            <div class="hx-flow__actions">
+              <button type="button" class="hx-button hx-button--primary" onClick={() => { setAnswered(true); props.onConfirm(true); }}>{t("devices-link-words-match")}</button>
+              <button type="button" class="hx-button hx-button--secondary" onClick={() => { setAnswered(true); props.onConfirm(false); }}>{t("devices-link-stop")}</button>
+            </div>
+          </>
+        )}
+      </Show>
+      <div class="hx-flow__actions">
+        <button type="button" class="hx-button hx-button--secondary" onClick={props.onCancel}>{t("devices-link-cancel")}</button>
+      </div>
+    </section>
+  );
+}
+
+function DeviceLinkState(props: Extract<DeviceLinkProps, { model: DeviceLinkView }>) {
   const t = useT();
   const challenge = () => "code" in props.model && props.model;
   const compare = () => props.model.status === "compare" && props.model;
@@ -13,10 +53,10 @@ export function DeviceLink(props: { model: DeviceLinkView; onRetry: () => void; 
       <h2>{t("devices-link-existing")}</h2>
       <Show when={challenge()}>{link => (
         <>
-          <p>{t("devices-link-instructions")}</p>
-          <img class="hx-device-qr" src={link().qr} alt={t("devices-link-qr", { code: link().code })} />
+          <p>{t(link().qr ? "devices-link-instructions" : "devices-link-instructions-text")}</p>
+          <Show when={link().qr}>{qr => <img class="hx-device-qr" src={qr()} alt={t("devices-link-qr", { code: link().code })} />}</Show>
           <p>{t("devices-matching-code")} <code class="hx-device-code">{link().code}</code></p>
-          <p class="hx-flow__detail">{t("devices-expires", { when: link().expires })}</p>
+          <Show when={link().expires}>{expires => <p class="hx-flow__detail">{t("devices-expires", { when: expires() })}</p>}</Show>
         </>
       )}</Show>
       <Show when={compare()}>{link => (
@@ -24,7 +64,7 @@ export function DeviceLink(props: { model: DeviceLinkView; onRetry: () => void; 
           <p>{t("devices-link-words")} <code class="hx-device-code">{link().words.join(" ")}</code></p>
           <p>{t("devices-link-continue-if-same")}</p>
           <p>{t("devices-link-stop-if-refused")}</p>
-          <p class="hx-flow__detail">{t("devices-expires", { when: link().expires })}</p>
+          <Show when={link().expires}>{expires => <p class="hx-flow__detail">{t("devices-expires", { when: expires() })}</p>}</Show>
           <div class="hx-flow__actions">
             <button type="button" class="hx-button hx-button--primary" onClick={() => props.onConfirm?.(true)}>{t("devices-link-words-match")}</button>
             <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onConfirm?.(false)}>{t("devices-link-stop")}</button>

@@ -1,5 +1,6 @@
 .hx-device-qr { display: block; width: min(100%, 11rem); height: auto; }
 .hx-device-code { color: var(--hx-accent); font-size: 1.2rem; letter-spacing: 0.08em; }
+.hx-peer-key--offer code { white-space: normal; overflow-wrap: anywhere; }
 .hx-device-sync { color: var(--hx-text-muted); font: var(--hx-type-small)/1.5 var(--hx-font); }
 .hx-device-conflict { display: inline-block; border: 1px solid currentColor; border-radius: var(--hx-radius-sm); padding: var(--hx-space-1) var(--hx-space-2); color: var(--hx-warning); }
 .hx-device-alert { border-inline-start: 0.25rem solid var(--hx-danger); color: var(--hx-text); }

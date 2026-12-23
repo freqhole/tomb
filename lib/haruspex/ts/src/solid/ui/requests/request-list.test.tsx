@@ -65,3 +65,20 @@ it("shows incoming before outgoing outcomes and replaces both sections when empt
   expect(host.textContent).toContain("no requests");
   dispose();
 });
+
+it("labels an empty inbox or outbox while the other side has requests", () => {
+  const [model, setModel] = createSignal<FriendRequestListViewModel>({
+    pendingCount: 0,
+    incoming: [],
+    outgoing: [{ id: "request-2", direction: "outgoing", status: "accepted", person: incoming.person }],
+  });
+  const host = document.createElement("div");
+  const dispose = render(() => <RequestList model={model()} />, host);
+
+  expect(host.textContent).toContain("no incoming requests");
+  expect(host.textContent).not.toContain("no outgoing requests");
+  setModel({ pendingCount: 1, incoming: [incoming], outgoing: [] });
+  expect(host.textContent).toContain("no outgoing requests");
+  expect(host.textContent).not.toContain("no incoming requests");
+  dispose();
+});

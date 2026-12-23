@@ -149,3 +149,46 @@ it("isolates separate memory bootstraps", async () => {
   if (alphaState.phase === "ready") await alphaState.peer.close();
   if (betaState.phase === "ready") await betaState.peer.close();
 });
+
+it("opens directly as a cast member without accessing IndexedDB", async () => {
+  vi.stubGlobal("indexedDB", new Proxy({}, {
+    get() { throw new Error("a seed must not access IndexedDB"); },
+  }));
+  const middenFactory = vi.fn((seed?: Uint8Array) => {
+    if (!seed) throw new Error("expected a derived seed");
+    return fakeNode(seed);
+  });
+  const bootstrap = openWebBootstrap({ seed: "nancy", middenFactory });
+  expect(middenFactory).not.toHaveBeenCalled();
+  expect(await bootstrap.open()).toEqual({ ok: true });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready cast member");
+  try {
+    expect(middenFactory).toHaveBeenCalledTimes(1);
+    expect((await state.peer.profile.get()).name).toBe("nancy");
+    expect(await bootstrap.createIdentity({ name: "replacement" })).toMatchObject({ ok: false, reason: "identity_exists" });
+  } finally {
+    await state.peer.close();
+  }
+});
+
+it("refuses persistent storage and injected bootstrap ports before any writes or node startup", () => {
+  const middenFactory = vi.fn();
+  const write = vi.fn();
+  const find = vi.fn();
+  expect(() => openWebBootstrap({ seed: "nancy", storage: "indexeddb", middenFactory })).toThrow(
+    expect.objectContaining({ code: "persistent_seed" }),
+  );
+  expect(() => openWebBootstrap({ seed: "nancy", middenFactory, ports: { store: { find, createIfAbsent: write } } })).toThrow(
+    expect.objectContaining({ code: "seed_ports_override" }),
+  );
+  expect(middenFactory).not.toHaveBeenCalled();
+  expect(find).not.toHaveBeenCalled();
+  expect(write).not.toHaveBeenCalled();
+});
+
+it("lists cast names in the typed unknown-name error", () => {
+  expect(() => openWebBootstrap({ seed: "nobody" })).toThrow(expect.objectContaining({
+    code: "unknown_cast_name", message: expect.stringContaining("nancy, sluggo, fritzi, rollo"),
+  }));
+});

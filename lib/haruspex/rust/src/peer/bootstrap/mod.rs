@@ -107,6 +107,12 @@ pub enum BootstrapError {
     Busy,
     #[error("device linking is unavailable")]
     LinkUnavailable,
+    #[error("a cast seed requires memory storage")]
+    SeedRequiresMemory,
+    #[error("a cast seed cannot replace bootstrap ports")]
+    SeedPortsOverride,
+    #[error("unknown cast name {name}; available: {available}")]
+    UnknownCastName { name: String, available: String },
     #[error("{detail}")]
     Failed { detail: String },
     #[error("invalid {field:?}: {error}")]
@@ -125,6 +131,9 @@ impl BootstrapError {
             Self::IdentityExists => "identity_exists",
             Self::Busy => "busy",
             Self::LinkUnavailable => "link_unavailable",
+            Self::SeedRequiresMemory => "seed_requires_memory",
+            Self::SeedPortsOverride => "seed_ports_override",
+            Self::UnknownCastName { .. } => "unknown_cast_name",
             Self::Failed { .. } => "failed",
             Self::InvalidProfile { .. } => "invalid_profile",
         }

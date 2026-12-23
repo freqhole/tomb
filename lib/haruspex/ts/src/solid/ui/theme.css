@@ -45,8 +45,10 @@
   --hx-text: #ffffff;
   --hx-text-muted: #b7b7b7;
   --hx-accent: #b00082;
+  --hx-accent-text: #ec59bc;
   --hx-accent-contrast: #ffffff;
   --hx-danger: #ff667f;
+  --hx-danger-fill: #d33d57;
   --hx-success: #00ff88;
   --hx-warning: #ffaa00;
   --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.5);
@@ -115,4 +117,33 @@
 :where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]):focus-visible {
   outline: 2px solid var(--hx-accent);
   outline-offset: 2px;
+}
+
+[data-theme="dark"] :is(
+  .hx-status,
+  .hx-eyebrow,
+  .hx-device-code,
+  .hx-auth-view__toggle,
+  .hx-chat-messages__unread,
+  .hx-request-box-header__count,
+  .hx-request-box-header__tool[aria-pressed="true"],
+  .hx-outbox-group__status,
+  .hx-friend-detail__back,
+  .hx-lychgate-account p > button,
+  .hx-chat-messages__message[data-direction="own"] .hx-chat-messages__sender,
+  .hx-chat-composer__tool:hover,
+  .hx-chat-composer__tool[data-active="true"],
+  .hx-chat-reaction-trigger:hover,
+  .hx-chat-reaction-trigger[aria-expanded="true"]
+) {
+  color: var(--hx-accent-text);
+}
+
+[data-theme="dark"] .hx-auth-view__toggle {
+  color: var(--hx-accent-text) !important;
+}
+
+[data-theme="dark"] .hx-friend-detail__button--danger {
+  background: var(--hx-danger-fill);
+  color: var(--hx-accent-contrast);
 }

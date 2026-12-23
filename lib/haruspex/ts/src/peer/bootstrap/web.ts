@@ -20,6 +20,8 @@ import type { Reachability } from "../../social/profile/reachability.js";
 import type { Peer } from "../api.js";
 import type { Bootstrap, BootstrapMaterial, BootstrapPorts, BootstrapStore } from "./bootstrap.js";
 import { createBootstrap } from "./bootstrap.js";
+import { castWorld } from "./world/cast.generated.js";
+import { seedBootstrap, SeedBootstrapError } from "./world/seed.js";
 
 export interface MiddenNodeLike {
   node_id(): string;
@@ -49,6 +51,8 @@ export interface WebBootstrapOptions {
   readonly stores?: WebBootstrapStores;
   /** "indexeddb" is the default; "memory" uses isolated in-memory stores and ignores stores overrides. */
   readonly storage?: "indexeddb" | "memory";
+  /** demo-only cast name. implies memory storage; IndexedDB and bootstrap port overrides are refused. */
+  readonly seed?: string;
   readonly policy?: {
     readonly reachability?: Reachability;
     readonly presence?: PresenceAudience | { readonly audience?: PresenceAudience };
@@ -115,6 +119,29 @@ function createWebStore(databaseName: string): BootstrapStore<P2PIdentity> {
 
 export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   const appName = appPrefix(options.appName ?? "haruspex");
+  const factory = options.middenFactory ?? options.midden;
+  const clock = options.clock ?? systemClock;
+  const ids = options.ids ?? randomIds;
+  if (options.seed !== undefined && options.ports !== undefined) {
+    throw new SeedBootstrapError("seed_ports_override", "a seed cannot use bootstrap port overrides");
+  }
+  const seeded = options.seed === undefined ? undefined : seedBootstrap(castWorld, options.seed, {
+    storage: options.storage ?? "memory", clock, ids,
+    transport: async material => (await startNode(material)).transport,
+  });
+  if (!factory) throw new Error("a midden factory is required");
+  const createNode = factory;
+  if (seeded) return createBootstrap(seeded);
+
+  async function startNode(material: P2PIdentity) {
+    const node = await createNode(material.secret_key);
+    if (node.node_id() !== material.node_id) throw new Error("saved identity key does not match its node id");
+    const signer = ed25519Signer(material.secret_key);
+    const key = peerKeyFromNodeId(node.node_id());
+    if (key === undefined || signer.key !== key) throw new Error("midden secret key does not match its node id");
+    return { key, signer, transport: createMiddenTransport({ node, self: key }) };
+  }
+
   const stores = options.stores ?? {};
   const memory = options.storage === "memory";
   const identityDatabase = typeof stores.identity === "string"
@@ -134,11 +161,6 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   const memorySocial = new Map<string, ReturnType<typeof createMemorySocialStore>>();
   const memoryDevices = new Map<string, ReturnType<typeof createMemoryDeviceOpStore>>();
   const memoryAvatars = new Map<string, ReturnType<typeof createMemoryAvatarStore>>();
-  const factory = options.middenFactory ?? options.midden;
-  if (!factory) throw new Error("a midden factory is required");
-  const createNode = factory;
-  const clock = options.clock ?? systemClock;
-  const ids = options.ids ?? randomIds;
   const presence = options.policy?.presence;
   const presenceAudience = typeof presence === "string" ? presence : presence?.audience;
   const reachability = options.policy?.reachability;
@@ -155,12 +177,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   };
 
   async function start(material: BootstrapMaterial<P2PIdentity>): Promise<Peer> {
-    const node = await createNode(material.key.secret_key);
-    if (node.node_id() !== material.key.node_id) throw new Error("saved identity key does not match its node id");
-    const signer = ed25519Signer(material.key.secret_key);
-    const key = peerKeyFromNodeId(node.node_id());
-    if (key === undefined || signer.key !== key) throw new Error("midden secret key does not match its node id");
-    const transport = createMiddenTransport({ node, self: key });
+    const { key, signer, transport } = await startNode(material.key);
     const ops = memory
       ? (memoryDevices.get(material.identity) ?? (() => {
         const store = createMemoryDeviceOpStore();

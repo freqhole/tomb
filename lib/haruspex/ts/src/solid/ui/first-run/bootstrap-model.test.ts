@@ -15,10 +15,10 @@ it("keeps the empty-state wizard draft outside bootstrap", () => {
   expect(message).not.toHaveBeenCalled();
 });
 
-it("leaves transient phases to the flow and localizes the failed model through the caller", () => {
+it("maps busy phases and localizes the failed model through the caller", () => {
   const message = vi.fn(() => "setup failed");
-  expect(firstRunModelFromBootstrap({ phase: "checking" }, message)).toBeUndefined();
-  expect(firstRunModelFromBootstrap({ phase: "creating" }, message)).toBeUndefined();
+  expect(firstRunModelFromBootstrap({ phase: "checking" }, message)).toEqual({ step: "checking" });
+  expect(firstRunModelFromBootstrap({ phase: "creating" }, message)).toEqual({ step: "creating" });
   expect(firstRunModelFromBootstrap({ phase: "linking" }, message)).toBeUndefined();
   const error: BootstrapError = { ok: false, reason: "identity_exists" };
   expect(firstRunModelFromBootstrap({ phase: "failed", error }, message)).toEqual({ step: "error", message: "setup failed" });

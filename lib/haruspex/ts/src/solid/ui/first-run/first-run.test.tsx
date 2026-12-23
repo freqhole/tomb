@@ -6,18 +6,16 @@ import { describe, expect, it, vi } from "vitest";
 import { FirstRun, type FirstRunModel } from "./first-run.jsx";
 
 describe("FirstRun", () => {
-  it("reports the chosen action without transitioning until the host updates the model", () => {
+  it("does not offer restore and keeps busy and error feedback in the supplied model", () => {
     const host = document.body.appendChild(document.createElement("div"));
     const [model, setModel] = createSignal<FirstRunModel>({ step: "choice" });
     const onAction = vi.fn();
     const dispose = render(() => <FirstRun model={model()} onAction={onAction} onNameChange={vi.fn()} />, host);
-    const restore = Array.from(host.querySelectorAll("button")).find(button => button.textContent === "restore from a backup")!;
-    restore.click();
-    expect(onAction).toHaveBeenCalledExactlyOnceWith("restore");
+    expect(Array.from(host.querySelectorAll("button"), button => button.textContent)).toEqual(["create an identity"]);
     expect(host.querySelector("h2")?.textContent).toBe("set up your identity");
 
     setModel({ step: "restoring" });
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("please wait while your backup is checked.");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("this app does not currently have a restore flow.");
     expect(host.querySelector("button")).toBeNull();
 
     setModel({ step: "error", message: "backup unavailable" });
@@ -48,6 +46,10 @@ describe("FirstRun", () => {
     expect(onNameChange).toHaveBeenCalledWith("nancy");
     submit();
     expect(onAction).toHaveBeenCalledExactlyOnceWith("confirm-name");
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("enter a valid display name.");
+    expect(host.querySelector<HTMLButtonElement>('[type="submit"]')?.disabled).toBe(true);
     setName("host choice");
     expect(input.value).toBe("host choice");
     dispose();

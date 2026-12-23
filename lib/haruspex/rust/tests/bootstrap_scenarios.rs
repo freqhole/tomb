@@ -464,3 +464,217 @@ async fn bootstrap_bridge_calls() {
         );
     }
 }
+
+#[cfg(feature = "iroh")]
+mod storage {
+    use super::*;
+    use haruspex::{
+        open_bootstrap, peer::bootstrap::BootstrapOptions, peer::ProfilePatch,
+        sqlite::DEFAULT_DB_FILENAME,
+    };
+    use sqlx::SqlitePool;
+
+    const AVATAR: &str = "data:image/png;base64,AA==";
+
+    #[tokio::test]
+    async fn avatar_path_override_moves_only_the_avatar_store() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let avatars = root.path().join("pictures").join("avatars.db");
+        let mut options = BootstrapOptions::new(&data);
+        options.paths.avatars = Some(avatars.clone());
+        let bootstrap = open_bootstrap(options).await.unwrap();
+        bootstrap
+            .create_identity(CreateIdentityInput::new("nancy"))
+            .await
+            .unwrap();
+        let BootstrapState::Ready { peer } = bootstrap.state() else {
+            panic!("expected a ready peer");
+        };
+        let mut patch = ProfilePatch::default();
+        patch.name = Some("sluggo".into());
+        patch.avatar = Some(Some(AVATAR.into()));
+        peer.profile_update(patch).await.unwrap();
+
+        assert!(data.join("iroh-secret-key").is_file());
+        let default_path = data.join(DEFAULT_DB_FILENAME);
+        assert!(default_path.is_file());
+        assert!(avatars.is_file());
+        let default = SqlitePool::connect(default_path.to_str().unwrap())
+            .await
+            .unwrap();
+        let moved = SqlitePool::connect(avatars.to_str().unwrap())
+            .await
+            .unwrap();
+        for (query, expected) in [
+            ("SELECT count(*) FROM device_ops", (1, 0)),
+            (
+                "SELECT count(*) FROM social_records WHERE record_kind = 'own_profile'",
+                (1, 0),
+            ),
+            ("SELECT count(*) FROM peer_avatars", (0, 1)),
+        ] {
+            let default_count: i64 = sqlx::query_scalar(query).fetch_one(&default).await.unwrap();
+            let moved_count: i64 = sqlx::query_scalar(query).fetch_one(&moved).await.unwrap();
+            assert_eq!((default_count, moved_count), expected, "{query}");
+        }
+    }
+
+    #[cfg(feature = "iroh")]
+    mod seeded {
+        use super::*;
+        use haruspex::{
+            identity::PeerKey,
+            open_bootstrap,
+            peer::bootstrap::{BootstrapError, BootstrapOptions},
+        };
+        use std::collections::BTreeMap;
+
+        fn vectors() -> BTreeMap<String, String> {
+            serde_json::from_str(include_str!("../fixtures/world/keys.json")).unwrap()
+        }
+
+        fn options(name: &str) -> BootstrapOptions {
+            let mut options = BootstrapOptions::new("unused-seed-data");
+            options.memory = true;
+            options.seed = Some(name.to_owned());
+            options
+        }
+
+        #[tokio::test]
+        async fn all_cast_members_seed_with_the_frozen_typescript_keys() {
+            let world: Value =
+                serde_json::from_str(include_str!("../fixtures/world/cast.json")).unwrap();
+            for (name, expected) in vectors() {
+                let bootstrap = open_bootstrap(options(&name)).await.unwrap();
+                let BootstrapState::Ready { peer } = bootstrap.state() else {
+                    panic!("{name} did not reach ready");
+                };
+                let snapshot = peer.snapshot().await.unwrap();
+                assert_eq!(
+                    snapshot.device_key.canonical_text().unwrap(),
+                    expected,
+                    "{name}"
+                );
+                assert_eq!(
+                    snapshot.profile.card.name,
+                    world["people"][&name]["name"].as_str().unwrap()
+                );
+                assert_eq!(
+                    snapshot.profile.card.bio.as_deref(),
+                    world["people"][&name]["bio"].as_str()
+                );
+                assert_eq!(
+                    snapshot.profile.card.accent,
+                    world["people"][&name]["accent"].as_i64()
+                );
+                assert_eq!(
+                    serde_json::to_value(snapshot.reachability).unwrap(),
+                    world["settings"][&name]["reachability"]
+                );
+                assert_eq!(
+                    serde_json::to_value(snapshot.audience).unwrap(),
+                    world["settings"][&name]["presenceAudience"]
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn seeded_nancy_has_both_friend_edges_tags_and_fritzis_pending_request() {
+            let bootstrap = open_bootstrap(options("nancy")).await.unwrap();
+            let BootstrapState::Ready { peer } = bootstrap.state() else {
+                panic!("nancy did not reach ready");
+            };
+            let snapshot = peer.snapshot().await.unwrap();
+            let keys = vectors();
+            let friend_keys = ["sluggo", "rollo"]
+                .into_iter()
+                .map(|name| PeerKey::parse(&keys[name]).unwrap())
+                .collect::<Vec<_>>();
+            let friends = snapshot
+                .social
+                .edges
+                .iter()
+                .filter(|edge| edge.deleted_at.is_none())
+                .collect::<Vec<_>>();
+            assert_eq!(friends.len(), 2);
+            for key in friend_keys {
+                assert!(friends
+                    .iter()
+                    .any(|edge| edge.peer_key.as_ref() == Some(&key)));
+            }
+            let sluggo = PeerKey::parse(&keys["sluggo"]).unwrap();
+            assert_eq!(
+                friends
+                    .iter()
+                    .find(|edge| edge.peer_key.as_ref() == Some(&sluggo))
+                    .unwrap()
+                    .tags,
+                ["neighbors".to_owned(), "record club".to_owned()]
+            );
+            let rollo = PeerKey::parse(&keys["rollo"]).unwrap();
+            assert!(friends
+                .iter()
+                .find(|edge| edge.peer_key.as_ref() == Some(&rollo))
+                .unwrap()
+                .tags
+                .is_empty());
+            let fritzi = PeerKey::parse(&keys["fritzi"]).unwrap();
+            assert!(snapshot.social.pending_requests.iter().any(|request| {
+                request.body.from.key == fritzi
+                    && request.body.status == haruspex::social::FriendRequestStatus::Pending
+            }));
+
+            let fritzi_bootstrap = open_bootstrap(options("fritzi")).await.unwrap();
+            let BootstrapState::Ready { peer: fritzi_peer } = fritzi_bootstrap.state() else {
+                panic!("fritzi did not reach ready");
+            };
+            assert!(fritzi_peer
+                .snapshot()
+                .await
+                .unwrap()
+                .social
+                .outbound_requests
+                .iter()
+                .any(|request| {
+                    request.body.to.key == PeerKey::parse(&keys["nancy"]).unwrap()
+                        && request.body.status == haruspex::social::FriendRequestStatus::Pending
+                }));
+        }
+
+        #[tokio::test]
+        async fn cast_seed_refuses_persistent_storage_and_unknown_names_are_typed() {
+            let mut persistent = BootstrapOptions::new("unused-seed-data");
+            persistent.seed = Some("nancy".to_owned());
+            assert!(matches!(
+                open_bootstrap(persistent).await,
+                Err(BootstrapError::SeedRequiresMemory)
+            ));
+
+            assert!(matches!(
+                open_bootstrap(options("unknown")).await,
+                Err(BootstrapError::UnknownCastName { available, .. })
+                    if available == "fritzi, nancy, rollo, sluggo"
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn memory_mode_creates_no_files_even_with_path_overrides() {
+        let root = tempfile::tempdir().unwrap();
+        let mut options = BootstrapOptions::new(root.path().join("data"));
+        options.memory = true;
+        options.paths.key = Some(root.path().join("keys").join("key"));
+        options.paths.social = Some(root.path().join("social").join("store.db"));
+        options.paths.devices = Some(root.path().join("devices").join("store.db"));
+        options.paths.avatars = Some(root.path().join("avatars").join("store.db"));
+        let bootstrap = open_bootstrap(options).await.unwrap();
+        assert!(matches!(bootstrap.state(), BootstrapState::Empty));
+        assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+        let mut profile = CreateIdentityInput::new("nancy");
+        profile.avatar = Some(AVATAR.into());
+        bootstrap.create_identity(profile).await.unwrap();
+        assert!(matches!(bootstrap.state(), BootstrapState::Ready { .. }));
+        assert!(fs::read_dir(root.path()).unwrap().next().is_none());
+    }
+}

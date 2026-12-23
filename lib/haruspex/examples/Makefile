@@ -7,7 +7,7 @@ CLI_NAME ?= $(if $(NAME),$(NAME),rollo)
 INSTANCE_NAME ?=
 DATA_ROOT ?=
 APP_ROOT ?=
-RUST_LOG ?= warn,haruspex=debug,hello_cli=debug,hello_tauri=debug
+RUST_LOG ?= debug
 export INSTANCE_NAME DATA_ROOT APP_ROOT NAME RUST_LOG
 
 .PHONY: help install pwa haruspex check-instance tauri cli tauri-bin clean-data
@@ -28,7 +28,7 @@ install:
 	npm --prefix hello-tauri install
 
 pwa:
-	npm --prefix hello-pwa run dev -- --port $(PWA_PORT)
+	VITE_HELLO_NAME="$(NAME)" npm --prefix hello-pwa run dev -- --port $(PWA_PORT)
 
 haruspex: pwa
 

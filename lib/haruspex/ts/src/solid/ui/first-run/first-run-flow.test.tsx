@@ -1,0 +1,67 @@
+// @vitest-environment jsdom
+
+import { render } from "solid-js/web";
+import { expect, it, vi } from "vitest";
+import { createBootstrap } from "../../../peer/bootstrap/bootstrap.js";
+import { createRemoteBootstrap } from "../../../peer/bootstrap/remote.js";
+import type { BridgeReply, BridgeRequest } from "../../../peer/remote.js";
+import { createBootstrapTestPorts } from "../../../testing/bootstrap/ports.js";
+import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import { FirstRunFlow } from "./first-run-flow.jsx";
+
+it("renders a remote bootstrap and hands its ready peer to children", async () => {
+  const capabilities = { connectExisting: true, restore: false };
+  let phase = "empty";
+  const call = vi.fn((request: BridgeRequest): BridgeReply => {
+    if (request.method === "bootstrap_state") return { ok: true, value: { phase, capabilities } };
+    if (request.method === "bootstrap_create_identity") {
+      phase = "ready";
+      return { ok: true, value: null };
+    }
+    if (request.method === "bootstrap_cancel") return { ok: true, value: null };
+    throw new Error(`unexpected call: ${request.method}`);
+  });
+  const bootstrap = createRemoteBootstrap(createLoopbackChannel(call));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <FirstRunFlow bootstrap={bootstrap}>{() => <p>remote ready</p>}</FirstRunFlow>, host);
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item => item.textContent === text);
+  try {
+    await vi.waitFor(() => expect(button("create an identity")).toBeDefined());
+    button("create an identity")!.click();
+    button("continue")!.click();
+    const input = host.querySelector("input")!;
+    input.value = "nancy";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(host.textContent).toContain("remote ready"));
+    expect(call).toHaveBeenCalledWith({
+      method: "bootstrap_create_identity", params: { name: "nancy", settings: { presenceAudience: "friends" } },
+    });
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("does not show a busy error when a link is cancelled before its offer", async () => {
+  const { ports } = createBootstrapTestPorts("nancy.phone");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const bootstrap = createBootstrap({ ...ports, generate: async () => { await gate; return ports.generate(); } });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <FirstRunFlow bootstrap={bootstrap}>{() => <p>ready</p>}</FirstRunFlow>, host);
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item => item.textContent === text);
+  try {
+    await vi.waitFor(() => expect(button("link to an existing identity")).toBeDefined());
+    button("link to an existing identity")!.click();
+    await vi.waitFor(() => expect(button("cancel")).toBeDefined());
+    button("cancel")!.click();
+    release();
+    await vi.waitFor(() => expect(button("create an identity")).toBeDefined());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    release();
+    dispose();
+    host.remove();
+  }
+});

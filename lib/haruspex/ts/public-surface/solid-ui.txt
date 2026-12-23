@@ -94,6 +94,8 @@ FRIEND_CONTEXT_MENU_ACTIONS
 FirstRun
 FirstRunAction
 FirstRunClasses
+FirstRunFlow
+FirstRunFlowProps
 FirstRunModel
 FirstRunPresence
 FirstRunPresenceClasses

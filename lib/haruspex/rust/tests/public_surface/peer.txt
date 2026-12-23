@@ -1,4 +1,5 @@
 mod avatar
+mod bootstrap
 use AvatarView
 use BridgeError
 use Cancel
