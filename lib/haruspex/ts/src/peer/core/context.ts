@@ -42,6 +42,7 @@ import { createSyncHandler, type DeviceSyncOptions, type SyncFinding } from "../
 import { createSyncStore } from "../../sync/store.js";
 import { profileFields, settingsFields } from "../../sync/records.js";
 import type { SyncRecord } from "../../sync/merge.js";
+import { agentToWire, parseAgent } from "../../version/agent.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
@@ -197,7 +198,9 @@ export class CoreContext {
       this.syncStore = createSyncStore(this.store, clock, this.key, transport.self);
       this.sync = createSyncHandler(devices, sync, transport, clock, this.syncStore, {
         finding: (sync) => {
-          const detail = `device clock is ${sync.ahead} ms ahead for ${sync.kind} ${sync.id}`;
+          const detail = sync.code === "sync_clock_skew"
+            ? `device clock is ${sync.ahead} ms ahead for ${sync.kind} ${sync.id}`
+            : `a sibling sent another device's ${sync.kind} ${sync.id}`;
           options.onEmergent?.({ code: sync.code, detail, sync });
           if (this.trace.active) this.trace.emit({ kind: "dropped", code: sync.code, peer: sync.peer, item: sync.id, sync });
         },
@@ -278,7 +281,7 @@ export class CoreContext {
         this.audience = settings.audience ?? this.audience;
         this.reachability = settings.reachability ?? this.reachability;
         this.relayPolicy = settings.relay_policy ?? this.relayPolicy;
-      } else {
+      } else if (kind !== "device_activity") {
         const party = kind === "friend_edge" ? record.peer_key : kind === "pending_request" ? record.from : record.to;
         const text = typeof party === "object" && party !== null && "key" in party ? party.key : party;
         if (typeof text === "string") {
@@ -300,6 +303,19 @@ export class CoreContext {
     if (!next) return;
     await this.applySyncView([next]);
     this.track(this.sync.push([next]));
+  }
+
+  /** records that this device is in use now, and tells the siblings it has synced with. */
+  async writeActivity(): Promise<void> {
+    if (!this.syncStore || !this.sync) return;
+    const { agent, platform = "other" } = this.options.sync ?? {};
+    // a malformed agent is absent, as it is in a hello.
+    const app = parseAgent(agent);
+    const next = await this.syncStore.writeActivity({
+      lastActiveAt: this.clock.now(), app: app ? agentToWire(app) : null, platform,
+    });
+    this.options.onChange?.();
+    await this.sync.push([next]);
   }
 
   emergent(code: string, detail: string, peer?: PeerKey, item: string | null = null): void {

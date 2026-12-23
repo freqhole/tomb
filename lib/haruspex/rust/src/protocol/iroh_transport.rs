@@ -1,9 +1,8 @@
 //! the `iroh` feature: a thin transport shell over [`FriendzService`].
 //!
-//! every iroh-specific type (`Connection`, `ProtocolHandler`, `Endpoint`,
-//! `EndpointAddr`, `PublicKey`, `AcceptError`) lives only in this file,
-//! gated behind the `iroh` cargo feature, to keep the protocol core
-//! transport-agnostic. [`FriendzProtocolHandler::accept`] does nothing but:
+//! iroh-specific types live in the feature-gated adapters: this file for the
+//! legacy friendz handler and `peer/iroh_transport.rs` for the peer core.
+//! [`FriendzProtocolHandler::accept`] does nothing but:
 //! extract the caller's identity from the connection (`remote_id()`), read
 //! a framed message via [`super::codec`], call [`FriendzService::dispatch`]
 //! (zero iroh types in that signature), and write the response back via the

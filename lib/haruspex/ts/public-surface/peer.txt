@@ -1,4 +1,5 @@
 DeviceNotice
+DevicePlatform
 DeviceSnapshot
 IMPLEMENTED_CAPABILITIES
 LinkApprovalGate
@@ -21,3 +22,5 @@ Reachability
 createLinkHost
 createPeer
 createPeerFromLink
+randomIds
+systemClock

@@ -58,6 +58,7 @@ iroh = { workspace = true, optional = true }
 
 [dev-dependencies]
 syn = { version = "2", features = ["full", "visit"] }
+tokio = { workspace = true, features = ["test-util"] }
 anyhow = { workspace = true }
 axum = { workspace = true }
 clap = { workspace = true }

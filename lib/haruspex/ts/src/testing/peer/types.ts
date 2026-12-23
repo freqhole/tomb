@@ -112,6 +112,8 @@ export interface ScenarioView {
     readonly messages: number;
     readonly summaryPages: number;
     readonly recordBatches: number;
+    /** each device's activity entry this peer holds, with the device's cast name. */
+    readonly activity?: readonly unknown[];
   };
 }
 

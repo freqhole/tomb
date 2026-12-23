@@ -49,9 +49,15 @@ function outgoingStatus(status: string): OutgoingFriendRequestView["status"] | u
   return status === "expired" ? status : incomingStatus(status);
 }
 
-function projectDevices({ currentKey, history, now }: CoreSnapshot["devices"]): DeviceSnapshot {
+function projectDevices({ currentKey, history, now, activity }: CoreSnapshot["devices"]): DeviceSnapshot {
   const { set, ops, frozen, rulesTooNew } = history ?? { set: undefined, ops: [], frozen: false, rulesTooNew: false };
-  const entries = set?.devices.map((entry) => ({ ...entry, isCurrent: entry.key === currentKey })) ?? [];
+  const entries = set?.devices.map((entry) => {
+    const own = activity?.get(entry.key);
+    return {
+      ...entry, isCurrent: entry.key === currentKey,
+      lastActive: own?.lastActiveAt ?? null, app: own?.app ? { ...own.app } : null, platform: own?.platform ?? null,
+    };
+  }) ?? [];
   const byKey = new Map(entries.map((entry) => [entry.key, entry]));
   const currentActive = byKey.get(currentKey)?.status === "active";
   const degraded = new Set(set?.degraded);

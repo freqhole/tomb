@@ -2,7 +2,7 @@
 // must meet before it is stored. pure functions; the shared fixture decides the cases.
 
 import type { ContactProfile } from "../profile/contact-profile.js";
-import { validateBio, validateDisplayName } from "../profile/profile.js";
+import { validateAvatar, validateBio, validateDisplayName } from "../profile/profile.js";
 
 export const ALIAS_MAX_CHARS = 64;
 export const TAG_MAX_CHARS = 32;
@@ -39,10 +39,11 @@ export function validTagList(tags: readonly string[]): boolean {
   return true;
 }
 
-/** what a sender claims about itself; only name, bio and accent are kept. */
+/** what a sender claims about itself. */
 export interface ContactCardInput {
   readonly name: string;
   readonly bio: string | null;
+  readonly avatar?: string | null;
   readonly accent: number | null;
 }
 
@@ -59,5 +60,7 @@ export function normalizeContactCard(input: ContactCardInput | null | undefined)
   }
   const accent = input.accent ?? null;
   if (accent !== null && !Number.isSafeInteger(accent)) return null;
-  return { name: name.value, bio, avatar: null, accent };
+  const avatar = input.avatar ?? null;
+  if (avatar !== null && (!avatar.startsWith("blake3:") || !validateAvatar(avatar).ok)) return null;
+  return { name: name.value, bio, avatar, accent };
 }

@@ -8,9 +8,11 @@ export type {
 } from "./api.js";
 export type { LinkApprovalGate } from "../devices/link/existing.js";
 export type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
+export type { DevicePlatform } from "../sync/records.js";
 export type { LinkOfferOptions } from "./core/devices/link.js";
 export type { PeerOptions };
 export { IMPLEMENTED_CAPABILITIES };
+export { randomIds, systemClock } from "./clock.js";
 export { createLinkHost, LinkHostError } from "./link-host.js";
 export type { LinkHost, LinkHostOptions, LinkHostResult } from "./link-host.js";
 

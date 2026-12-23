@@ -1,0 +1,29 @@
+{
+  "name": "removed-device-activity-ignored",
+  "cast": ["nancy", "sluggo", "irma"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } },
+    "irma": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"], "platform": "ios" } }
+  },
+  "steps": [
+    { "peer": "irma", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "activity": [{ "device": "irma", "lastActiveAt": 1700000000000, "platform": "ios" }] } } },
+    { "peer": "nancy", "do": "removeDevice", "args": { "peer": "irma" } },
+    { "advance": "10m" },
+    { "settle": true },
+    { "peer": "irma", "do": "syncProbe", "args": { "peer": "nancy", "version": 2, "refused": true, "records": [
+      { "kind": "device_activity", "record": {
+        "id": "ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
+        "v": 1, "rev": 5, "updated_at": 1700000900000, "deleted_at": null,
+        "hlc": "0001700000900000:0000000000000000:ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
+        "origin": "ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
+        "lastActiveAt": 1700000900000, "app": null, "platform": "ios"
+      } }
+    ] } },
+    { "settle": true },
+    { "peer": "irma", "expect": { "sync": { "activity": [{ "device": "irma", "lastActiveAt": 1700000600000 }] } } },
+    { "peer": "nancy", "expect": { "findings": ["reachability_dropped"], "sync": { "activity": [{ "device": "irma", "lastActiveAt": 1700000000000, "platform": "ios" }] } } }
+  ]
+}

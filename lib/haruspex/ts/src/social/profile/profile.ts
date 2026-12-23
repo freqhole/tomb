@@ -3,7 +3,7 @@ import { z } from "zod";
 export const PROFILE_DISPLAY_NAME_MAX_CHARS = 64;
 export const PROFILE_BIO_MAX_CHARS = 500;
 export const PROFILE_BIO_MAX_LINES = 8;
-export const PROFILE_AVATAR_MAX_BYTES = 524288;
+export const PROFILE_AVATAR_MAX_BYTES = 1_474_560;
 export const PROFILE_HANDLE_MIN_CHARS = 2;
 export const PROFILE_HANDLE_MAX_CHARS = 32;
 export const PROFILE_PRESENTATION_NAMESPACE = "presentation";

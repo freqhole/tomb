@@ -5,6 +5,8 @@ import { socialRecordSchema, type SocialRecord } from "../social/core/contracts.
 import { REACHABILITY } from "../social/profile/reachability.js";
 import { validateBio, validateDisplayName } from "../social/profile/profile.js";
 import { normalizeAlias } from "../social/friend/labels.js";
+import { isAgentName } from "../version/agent.js";
+import { parseSemver } from "../version/semver.js";
 import { peerKeyText } from "../devices/wire.js";
 import { parseHlc } from "./hlc.js";
 import { SYNC_KINDS, type SyncRecord } from "./merge.js";
@@ -36,6 +38,19 @@ export const settingsFields = z.strictObject({
 }).partial();
 const profileBody = profileFields.extend({ ...envelope, field_hlc: fieldHlc });
 const settingsBody = settingsFields.extend({ ...envelope, field_hlc: fieldHlc });
+export const DEVICE_PLATFORMS = ["web", "desktop", "android", "ios", "server", "other"] as const;
+export type DevicePlatform = typeof DEVICE_PLATFORMS[number];
+/** what a device says about its own use; only the device itself writes it, so it merges as one value. */
+export const activityFields = z.strictObject({
+  lastActiveAt: z.int().nonnegative(),
+  app: z.strictObject({
+    name: z.string().refine(isAgentName),
+    version: z.string().max(64).refine((value) => parseSemver(value).ok),
+  }).nullable(),
+  platform: z.enum(DEVICE_PLATFORMS),
+});
+export type DeviceActivity = z.output<typeof activityFields>;
+const activityBody = activityFields.extend({ ...envelope, id: peerKeyText });
 const rawRecord = z.strictObject({ kind: z.enum(SYNC_KINDS), record: z.object(envelope).passthrough() });
 const social = socialRecordSchema();
 
@@ -67,7 +82,8 @@ export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): S
   let body: Record<string, unknown> = { ...local?.record, ...record };
   switch (row.kind) {
     case "own_profile":
-    case "peer_settings": return;
+    case "peer_settings":
+    case "device_activity": return;
     case "friend_edge": {
       const edge = local?.kind === "friend_edge" ? local.record : undefined;
       body = {
@@ -102,6 +118,11 @@ export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
   const parsed = rawRecord.safeParse(raw);
   if (!parsed.success) return;
   const { data } = parsed;
+  if (data.kind === "device_activity") {
+    const activity = activityBody.safeParse(data.record);
+    return activity.success && (activity.data.hlc === "" || parseHlc(activity.data.hlc)?.[2] === activity.data.id)
+      ? { kind: data.kind, record: activity.data } : undefined;
+  }
   if (data.kind === "own_profile" || data.kind === "peer_settings") {
     const schema = data.kind === "own_profile" ? profileBody : settingsBody;
     const parsed = schema.safeParse(data.record);

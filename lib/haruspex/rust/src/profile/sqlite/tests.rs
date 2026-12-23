@@ -1,6 +1,7 @@
 use super::*;
 use crate::profile::PeerDirectory;
 use crate::record::MAX_EXTRA_BYTES;
+use crate::social::PROFILE_AVATAR_MAX_BYTES;
 use crate::sqlite::test_pool;
 use serde_json::json;
 
@@ -32,6 +33,35 @@ async fn upsert_then_get_round_trips() {
 
     let fetched = store.get_profile("node-a").await.unwrap().unwrap();
     assert_eq!(fetched, p);
+}
+
+#[tokio::test]
+async fn avatar_at_the_limit_round_trips_and_one_byte_over_is_rejected() {
+    let store = store().await;
+    let prefix = "data:abc;base64,";
+    let avatar = format!(
+        "{prefix}{}",
+        "AAAA".repeat((PROFILE_AVATAR_MAX_BYTES - prefix.len()) / 4)
+    );
+    assert_eq!(avatar.len(), PROFILE_AVATAR_MAX_BYTES);
+    let mut input = profile("node-a");
+    input.avatar_blake3 = Some(avatar.clone());
+    store.upsert_profile(input.clone()).await.unwrap();
+    assert_eq!(
+        store
+            .get_profile("node-a")
+            .await
+            .unwrap()
+            .unwrap()
+            .avatar_blake3,
+        Some(avatar.clone())
+    );
+    input.avatar_blake3 = Some(format!("{avatar}x"));
+    assert!(store.upsert_profile(input).await.is_err());
+    assert_eq!(
+        crate::social::validate_avatar(&format!("{avatar}x")),
+        Err(crate::social::ProfileRulesError::AvatarTooLarge)
+    );
 }
 
 #[tokio::test]
@@ -118,7 +148,7 @@ async fn upsert_refreshes_persisted_rules_and_intersects_app_limits() {
     let owner = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
     let social = crate::social::SqliteSocialStore::new(pool.clone(), owner.clone()).unwrap();
     let mut policy = SocialPolicy::default();
-    policy.profile_rules = ProfileRules::new(6, 500, 8, 524_288).unwrap();
+    policy.profile_rules = ProfileRules::new(6, 500, 8, PROFILE_AVATAR_MAX_BYTES).unwrap();
     let apply_policy = |policy: SocialPolicy| SocialDelta {
         operations: vec![DeltaOperation::Upsert {
             record: SocialRecord::SocialPolicy(policy),
@@ -133,7 +163,7 @@ async fn upsert_refreshes_persisted_rules_and_intersects_app_limits() {
         pool.clone(),
         owner,
         PolicyBounds::default(),
-        ProfileRules::new(4, 500, 8, 524_288).unwrap(),
+        ProfileRules::new(4, 500, 8, PROFILE_AVATAR_MAX_BYTES).unwrap(),
     );
     let mut input = profile("node-a");
     input.display_name = Some("Amy".into());
@@ -141,7 +171,7 @@ async fn upsert_refreshes_persisted_rules_and_intersects_app_limits() {
     input.display_name = Some("Alice".into());
     assert!(store.upsert_profile(input.clone()).await.is_err());
 
-    policy.profile_rules = ProfileRules::new(2, 500, 8, 524_288).unwrap();
+    policy.profile_rules = ProfileRules::new(2, 500, 8, PROFILE_AVATAR_MAX_BYTES).unwrap();
     policy.envelope.rev += 1;
     let mut tx = social.begin().await.unwrap();
     tx.apply(apply_policy(policy.clone())).await.unwrap();
@@ -152,7 +182,7 @@ async fn upsert_refreshes_persisted_rules_and_intersects_app_limits() {
     let saved = store.upsert_profile(input.clone()).await.unwrap();
     assert_eq!(saved.display_name.as_deref(), Some("Al"));
 
-    policy.profile_rules = ProfileRules::new(6, 500, 8, 524_288).unwrap();
+    policy.profile_rules = ProfileRules::new(6, 500, 8, PROFILE_AVATAR_MAX_BYTES).unwrap();
     policy.envelope.rev += 1;
     let mut tx = social.begin().await.unwrap();
     tx.apply(apply_policy(policy.clone())).await.unwrap();
@@ -162,7 +192,8 @@ async fn upsert_refreshes_persisted_rules_and_intersects_app_limits() {
     input.display_name = Some("Alice".into());
     assert!(store.upsert_profile(input.clone()).await.is_err());
 
-    policy.app_bounds.profile_rules = ProfileRules::new(2, 500, 8, 524_288).unwrap();
+    policy.app_bounds.profile_rules =
+        ProfileRules::new(2, 500, 8, PROFILE_AVATAR_MAX_BYTES).unwrap();
     policy.envelope.rev += 1;
     let mut tx = social.begin().await.unwrap();
     tx.apply(apply_policy(policy)).await.unwrap();
@@ -234,7 +265,7 @@ async fn upsert_refreshes_app_owned_limits_from_policy_extension() {
     let owner = PeerKey::parse(&format!("ed25519-v1:{}", "ef".repeat(32))).unwrap();
     let social = crate::social::SqliteSocialStore::new(pool.clone(), owner.clone()).unwrap();
     let mut policy = SocialPolicy::default();
-    policy.profile_rules = ProfileRules::new(6, 500, 8, 524_288).unwrap();
+    policy.profile_rules = ProfileRules::new(6, 500, 8, PROFILE_AVATAR_MAX_BYTES).unwrap();
     let store = SqlitePeerDirectory::with_social_policy_source(
         pool,
         owner,
@@ -317,7 +348,7 @@ async fn upsert_reads_policy_after_competing_write_transaction_commits() {
         ProfileRules::default(),
     ));
     let mut lock = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    policy.profile_rules = ProfileRules::new(2, 500, 8, 524_288).unwrap();
+    policy.profile_rules = ProfileRules::new(2, 500, 8, PROFILE_AVATAR_MAX_BYTES).unwrap();
     policy.envelope.rev += 1;
     let json = serde_json::to_string(&SocialRecord::SocialPolicy(policy)).unwrap();
     sqlx::query("UPDATE social_records SET record_json = ?, rev = rev + 1 WHERE record_kind = 'social_policy'")

@@ -7,9 +7,10 @@ import type { DeltaOperation, SocialDelta, SocialSnapshot, SocialStore, SocialTr
 import { RecordIdSchema } from "../social/core/primitives.js";
 import { isJsonValue } from "../social/policy/json.js";
 import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
-import { SYNC_KINDS, mergeRecord, type SyncRecord } from "./merge.js";
+import { SYNC_KINDS, mergeRecord, type SyncKind, type SyncRecord } from "./merge.js";
 import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
-import { equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord, settingsFields, toSocialSyncRecord } from "./records.js";
+import { activityFields, equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord, settingsFields,
+  toSocialSyncRecord, type DeviceActivity } from "./records.js";
 import { itemKey } from "./summary.js";
 import type { SyncItem } from "./messages.js";
 
@@ -42,10 +43,10 @@ function delta(operations: readonly DeltaOperation[]): SocialDelta {
 }
 
 async function putOpaque(
-  tx: SocialTransaction, kind: string, value: unknown, now: number, limits = DEFAULT_RECORD_LIMITS,
+  tx: SocialTransaction, kind: string, value: unknown, now: number, limits = DEFAULT_RECORD_LIMITS, key: string = kind,
 ): Promise<void> {
   if (!isJsonValue(value)) throw new Error("invalid sync storage value");
-  const id = RecordIdSchema.parse(kind);
+  const id = RecordIdSchema.parse(key);
   const old = await tx.loadOpaque(kind, id, limits);
   await tx.compareExchangeOpaque(kind, id, old?.revision ?? null, {
     id, recordKind: kind, version: 1, value, updatedAt: now, deletedAt: null, revision: (old?.revision ?? -1) + 1,
@@ -56,6 +57,8 @@ export interface SyncApplyResult {
   ignored: number;
   accepted: SyncRecord[];
   skew: (SyncItem & { ahead: number })[];
+  /** records a sibling sent for another device's own entry; each also counts as ignored. */
+  notOwn: SyncItem[];
 }
 
 export function createSyncStore(store: SocialStore, clock: Clock, identity: IdentityRef, device: PeerKey) {
@@ -111,7 +114,16 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       const record = await readFieldRecord(tx, kind);
       if (record) records.set(rowKey(record), record);
     }
+    // a broken activity row is skipped: it only describes a device, and the next write replaces it.
+    for (const record of await activityRows(tx)) records.set(rowKey(record), record);
     return { social, records };
+  }
+
+  async function activityRows(tx: SocialTransaction): Promise<SyncRecord[]> {
+    return (await tx.listOpaque("device_activity", DEFAULT_RECORD_LIMITS)).flatMap((row) => {
+      const record = parseSyncRecord(row.value);
+      return record?.kind === "device_activity" && record.record.id === row.id ? [record] : [];
+    });
   }
 
   function mark(record: SyncRecord, now: number): SyncRecord {
@@ -204,17 +216,37 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     list: () => transact(async (tx) => [...(await all(tx)).records.values()]),
     fieldRecord: (kind: FieldsKind) => transact((tx) => readFieldRecord(tx, kind)),
     writeFields: (kind: FieldsKind, change: Record<string, unknown>) => transact((tx) => updateFields(tx, kind, change), Boolean),
+    /** replaces this device's own activity entry; nothing else writes it. */
+    writeActivity: (activity: DeviceActivity) => transact(async (tx): Promise<SyncRecord> => {
+      const held = (await activityRows(tx)).find(({ record }) => record.id === device);
+      if (held) seed([held]);
+      const now = clock.now();
+      const next = mark({ kind: "device_activity", record: {
+        ...activityFields.parse(activity), id: device, v: 1, rev: (held?.record.rev ?? -1) + 1,
+        updated_at: now, deleted_at: null, hlc: "", origin: null,
+      } }, now);
+      await putOpaque(tx, next.kind, next, now, undefined, device);
+      return next;
+    }, true),
+    /** every device's activity entry, by device key. */
+    activity: () => transact(async (tx) => new Map((await activityRows(tx)).map(({ record }) =>
+      [record.id, z.object(activityFields.shape).parse(record)]))),
     notices: () => transact(notices),
-    apply: (batch: readonly unknown[]) => transact(async (tx): Promise<SyncApplyResult> => {
+    apply: (batch: readonly unknown[], sender: PeerKey, kinds: readonly SyncKind[]) => transact(async (tx): Promise<SyncApplyResult> => {
       const { records, social } = await all(tx);
-      const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [] };
+      const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [], notOwn: [] };
       const changes: SyncNotice[] = [];
       const operations: DeltaOperation[] = [];
       const now = clock.now();
       const start = local;
       for (const raw of batch) {
         const remote = parseSyncRecord(raw);
-        if (!remote) { result.ignored++; continue; }
+        if (!remote || !kinds.includes(remote.kind)) { result.ignored++; continue; }
+        if (remote.kind === "device_activity" && remote.record.id !== sender) {
+          result.ignored++;
+          result.notOwn.push({ kind: remote.kind, id: remote.record.id });
+          continue;
+        }
         const key = rowKey(remote);
         const held = records.get(key);
         if (held && held.record.v !== 1) { result.ignored++; continue; }
@@ -230,8 +262,9 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         }
         if (!("record" in merged)) continue;
         const next = merged.record;
-        if (next.kind === "own_profile" || next.kind === "peer_settings") await putOpaque(tx, next.kind, next, now);
-        else {
+        if (next.kind === "own_profile" || next.kind === "peer_settings" || next.kind === "device_activity") {
+          await putOpaque(tx, next.kind, next, now, undefined, next.record.id);
+        } else {
           const record = toSocialSyncRecord(next, social.get(key));
           if (!record) { result.ignored++; continue; }
           operations.push({ op: "upsert", record });

@@ -30,9 +30,9 @@ const scenarios: readonly DeclaredScenario<CastAddress>[] = [
       { peer: "nancy", do: "linkDevice", args: { device: "nancy.phone" } },
       { settle: true },
       { peer: "nancy.tablet", expect: { devices: {
-        entries: [{ key: tablet, isCurrent: true, status: "active", addedBy: nancy }],
+        entries: [{ key: tablet, isCurrent: true, status: "active", addedBy: nancy, lastActive: 1_700_000_000_000, app: null, platform: "other" }],
         notices: [{ kind: "added", key: phone, origin: nancy, canUndo: false }],
-      } } },
+      }, deviceViews: { list: { devices: [{ id: tablet, lastActive: { dateTime: "2023-11-14T22:13:20.000Z" } }] } } } },
       { peer: "nancy", do: "removeDevice", args: { device: "nancy.phone" } },
       { settle: true },
       { peer: "nancy.tablet", expect: {

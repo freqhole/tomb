@@ -1,8 +1,16 @@
 // wall-clock timers for production.
 import { UnixMillisSchema } from "../social/core/primitives.js";
-import type { Clock } from "./ports.js";
+import type { Clock, IdSource } from "./ports.js";
 
 const maxTimeout = 2 ** 31 - 1;
+
+export const randomIds: IdSource = {
+  next(purpose) {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    const random = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    return `${purpose}:${random}`;
+  },
+};
 
 export const systemClock: Clock = {
   now: () => UnixMillisSchema.parse(Date.now()),

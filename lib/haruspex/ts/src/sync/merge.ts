@@ -1,6 +1,8 @@
 import { MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parseHlc } from "./hlc.js";
 
-export const SYNC_KINDS = ["friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings"] as const;
+export const SYNC_KINDS = [
+  "friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings", "device_activity",
+] as const;
 export type SyncKind = typeof SYNC_KINDS[number];
 
 const FIELDS: Partial<Record<SyncKind, readonly string[]>> = {

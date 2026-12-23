@@ -21,6 +21,7 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   outbound_request: ["status", "deleted_at"],
   own_profile: ["name", "bio", "accent", "avatar"],
   peer_settings: ["audience", "reachability", "relay_policy"],
+  device_activity: [],
 };
 
 const NOTICE_MAX_VALUE_BYTES = 4096;

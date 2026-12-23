@@ -19,6 +19,12 @@ import type { SyncNotice } from "../../sync/notices.js";
 import type { SenderProfile } from "../../social/request/wire.js";
 import type { RelayPolicy } from "../../relay/ports.js";
 import type { ExistingDeviceLink, LinkApprovalGate } from "../../devices/link/existing.js";
+import { UnixMillisSchema } from "../../social/core/primitives.js";
+import type { DeviceActivity } from "../../sync/records.js";
+import type { Cancel } from "../ports.js";
+
+// how often an open device refreshes its own activity entry, besides at start and at close.
+const ACTIVITY_INTERVAL_MS = 10 * 60_000;
 
 export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly snapshot: SocialSnapshot;
@@ -30,6 +36,8 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
     readonly currentKey: PeerKey;
     readonly now: number;
     readonly history?: Awaited<ReturnType<ReturnType<typeof createDeviceDirectory>["readOwn"]>>;
+    /** each device's own activity entry, by device key, as synced between siblings. */
+    readonly activity?: ReadonlyMap<string, DeviceActivity>;
   };
   readonly sync?: {
     readonly profile: SenderProfile;
@@ -89,6 +97,14 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await current.loadSyncView();
     });
     const streams = new Set<Stream>();
+    let stopped = false;
+    let cancelActivity: Cancel = () => undefined;
+    // the next write is armed once the last one settles, so a clock jump costs one write, not one per missed interval.
+    const arm = () => {
+      if (stopped) return;
+      cancelActivity = current.clock.schedule(UnixMillisSchema.parse(current.clock.now() + ACTIVITY_INTERVAL_MS),
+        () => { current.track(current.writeActivity().finally(arm)); });
+    };
     const unsubscribe = options.transport.onStream((from, stream) => {
       streams.add(stream);
       return current.track(loaded.then(() => handleStream(current, from, stream), () => {
@@ -96,13 +112,21 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       }).finally(() => { streams.delete(stream); }));
     });
     stop = () => {
+      stopped = true;
       unsubscribe();
+      cancelActivity();
       for (const stream of streams) stream.close();
     };
     const startup = (async () => {
       await current.loadPeers();
       await current.timers.reconcile();
       await loaded;
+      if (current.sync) {
+        await current.writeActivity().catch((error: unknown) => {
+          current.emergent("startup_error", error instanceof Error ? error.message : String(error));
+        });
+        arm();
+      }
       current.deviceExchange?.start(async (identity) => {
         if (identity === current.key) {
           current.options.onChange?.();
@@ -149,7 +173,10 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       return {
         snapshot, identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
-        devices: { currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn() },
+        devices: {
+          currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn(),
+          activity: await current.syncStore?.activity(),
+        },
         findings: [...findings, ...current.inboundBudget.summary()],
         ...(current.syncStore && current.sync ? { sync: {
           profile: { ...current.profile }, notices: await current.syncStore.notices(),
@@ -172,6 +199,8 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await commandTail;
       try {
         await ready;
+        // the last activity write is best effort: a sibling that is away learns it on the next sync.
+        await ctx.writeActivity().catch(() => undefined);
       } finally {
         stop();
         links.close();

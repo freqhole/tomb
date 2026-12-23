@@ -6,7 +6,7 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 pub const PROFILE_DISPLAY_NAME_MAX_CHARS: usize = 64;
 pub const PROFILE_BIO_MAX_CHARS: usize = 500;
 pub const PROFILE_BIO_MAX_LINES: usize = 8;
-pub const PROFILE_AVATAR_MAX_BYTES: usize = 524_288;
+pub const PROFILE_AVATAR_MAX_BYTES: usize = 1_474_560;
 pub const PROFILE_HANDLE_MIN_CHARS: usize = 2;
 pub const PROFILE_HANDLE_MAX_CHARS: usize = 32;
 pub const PROFILE_PRESENTATION_NAMESPACE: &str = "presentation";

@@ -4,17 +4,24 @@ import { DeviceOpWireSchema, peerKeyText } from "../devices/wire.js";
 import type { KindEntry } from "../protocol/messages.js";
 import { reserveHaruspexKinds } from "../protocol/registry.js";
 import { MAX_CLOCK_SKEW_MS, parseHlc } from "./hlc.js";
-import { SYNC_KINDS } from "./merge.js";
+import { SYNC_KINDS, type SyncKind } from "./merge.js";
 
 export const DEVICE_SYNC_FEATURE = "device-sync";
+/** version 2 adds `device_activity`; a session at version 1 neither sends nor accepts it. */
+export const DEVICE_SYNC_VERSION = 2;
 export const MAX_SUMMARY_ITEMS = 500;
 export const MAX_SYNC_RECORDS = 200;
 export const MAX_SYNC_BYTES = 256 * 1024;
 
-const item = z.object({ kind: z.enum(SYNC_KINDS), id: z.string().min(1).max(256) });
-const summaryItem = item.extend({ hlc: z.string().refine((text) => text === "" || parseHlc(text) !== undefined) });
-export type SyncItem = z.output<typeof item>;
-export type SummaryItem = z.output<typeof summaryItem>;
+const V1_KINDS = SYNC_KINDS.filter((kind) => kind !== "device_activity");
+export const syncKinds = (version: number): readonly SyncKind[] => version >= 2 ? SYNC_KINDS : V1_KINDS;
+
+const itemOf = (kinds: readonly SyncKind[]) =>
+  z.object({ kind: z.enum(SYNC_KINDS).refine((kind) => kinds.includes(kind)), id: z.string().min(1).max(256) });
+const summaryItemOf = (kinds: readonly SyncKind[]) =>
+  itemOf(kinds).extend({ hlc: z.string().refine((text) => text === "" || parseHlc(text) !== undefined) });
+export type SyncItem = z.output<ReturnType<typeof itemOf>>;
+export type SummaryItem = z.output<ReturnType<typeof summaryItemOf>>;
 
 const message = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
   z.object({ type: z.literal(type), v: z.literal(1).default(1), ...shape });
@@ -47,31 +54,44 @@ export function syncByteLength(value: unknown): number {
 
 const utf8 = new TextEncoder();
 
-const Summary = message("haruspex:sync-summary", {
-  identity: peerKeyText, items: z.array(summaryItem).max(MAX_SUMMARY_ITEMS),
-  more: z.boolean().optional(), page: z.int().nonnegative(),
-});
-const Want = message("haruspex:sync-want", { items: z.array(item).max(MAX_SUMMARY_ITEMS) });
-const Records = message("haruspex:sync-records", {
-  records: z.array(z.unknown()).max(MAX_SYNC_RECORDS), more: z.boolean().optional(),
-}).refine((value) => syncByteLength(value) <= MAX_SYNC_BYTES, { message: "sync record batch exceeds 256 KiB" });
-const Ops = message("haruspex:sync-ops", { ops: z.array(DeviceOpWireSchema).max(MAX_LINK_OPS) })
-  .refine((value) => syncByteLength(value) <= MAX_SYNC_BYTES, { message: "sync operations exceed 256 KiB" });
-const Skew = message("haruspex:sync-skew", {
-  items: z.array(item.extend({ ahead: z.int().min(MAX_CLOCK_SKEW_MS + 1) })).max(MAX_SYNC_RECORDS),
-});
+function messages(kinds: readonly SyncKind[]) {
+  const item = itemOf(kinds);
+  const Summary = message("haruspex:sync-summary", {
+    identity: peerKeyText, items: z.array(summaryItemOf(kinds)).max(MAX_SUMMARY_ITEMS),
+    more: z.boolean().optional(), page: z.int().nonnegative(),
+  });
+  const Want = message("haruspex:sync-want", { items: z.array(item).max(MAX_SUMMARY_ITEMS) });
+  const Records = message("haruspex:sync-records", {
+    records: z.array(z.unknown()).max(MAX_SYNC_RECORDS), more: z.boolean().optional(),
+  }).refine((value) => syncByteLength(value) <= MAX_SYNC_BYTES, { message: "sync record batch exceeds 256 KiB" });
+  const Ops = message("haruspex:sync-ops", { ops: z.array(DeviceOpWireSchema).max(MAX_LINK_OPS) })
+    .refine((value) => syncByteLength(value) <= MAX_SYNC_BYTES, { message: "sync operations exceed 256 KiB" });
+  const Skew = message("haruspex:sync-skew", {
+    items: z.array(item.extend({ ahead: z.int().min(MAX_CLOCK_SKEW_MS + 1) })).max(MAX_SYNC_RECORDS),
+  });
+  return { Summary, Want, Records, Ops, Skew };
+}
 
-export type SyncMessage = z.output<typeof Summary | typeof Want | typeof Records | typeof Ops | typeof Skew>;
+type Schemas = ReturnType<typeof messages>;
+export type SyncMessage = z.output<Schemas[keyof Schemas]>;
 
 function entry<M extends SyncMessage>(ty: M["type"], request: boolean, schema: z.ZodType<M, unknown>): KindEntry<SyncMessage> {
   const parse = (value: unknown) => schema.parse(value);
   return { ty, request, max_v: 1, decode: parse, encode: parse };
 }
 
-export const SYNC_MESSAGE_KINDS: readonly KindEntry<SyncMessage>[] = reserveHaruspexKinds([
-  entry("haruspex:sync-summary", false, Summary),
-  entry("haruspex:sync-want", true, Want),
-  entry("haruspex:sync-records", false, Records),
-  entry("haruspex:sync-ops", false, Ops),
-  entry("haruspex:sync-skew", false, Skew),
-]);
+function registry(kinds: readonly SyncKind[]): readonly KindEntry<SyncMessage>[] {
+  const { Summary, Want, Records, Ops, Skew } = messages(kinds);
+  return reserveHaruspexKinds([
+    entry("haruspex:sync-summary", false, Summary),
+    entry("haruspex:sync-want", true, Want),
+    entry("haruspex:sync-records", false, Records),
+    entry("haruspex:sync-ops", false, Ops),
+    entry("haruspex:sync-skew", false, Skew),
+  ]);
+}
+
+/** the version 1 messages, the form the shared wire fixtures describe. */
+export const SYNC_MESSAGE_KINDS = registry(syncKinds(1));
+const SYNC_MESSAGE_KINDS_V2 = registry(syncKinds(2));
+export const syncMessageKinds = (version: number) => version >= 2 ? SYNC_MESSAGE_KINDS_V2 : SYNC_MESSAGE_KINDS;

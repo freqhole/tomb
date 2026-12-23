@@ -1,0 +1,11 @@
+DialError
+DialResult
+MiddenNodeLike
+MiddenStreamLike
+MiddenTransport
+MiddenTransportOptions
+Stream
+Transport
+createMiddenTransport
+nodeIdFromPeerKey
+peerKeyFromNodeId

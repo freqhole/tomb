@@ -4,20 +4,20 @@ import { decodeMessageWithRegistry, encodeMessageWithRegistry } from "../protoco
 import { negotiate } from "../protocol/features.js";
 import type { CoreMessage } from "../protocol/messages.js";
 import type { Stream } from "../transport/ports.js";
-import { DEVICE_SYNC_FEATURE, MAX_SUMMARY_ITEMS, MAX_SYNC_BYTES, MAX_SYNC_RECORDS,
-  SYNC_MESSAGE_KINDS, syncByteLength, type SummaryItem, type SyncItem, type SyncMessage } from "./messages.js";
+import { DEVICE_SYNC_FEATURE, DEVICE_SYNC_VERSION, MAX_SUMMARY_ITEMS, MAX_SYNC_BYTES, MAX_SYNC_RECORDS,
+  syncByteLength, syncKinds, syncMessageKinds, type SummaryItem, type SyncItem, type SyncMessage } from "./messages.js";
 import { diffSummary, itemKey } from "./summary.js";
-import type { SyncRecord } from "./merge.js";
+import type { SyncKind, SyncRecord } from "./merge.js";
 import type { SyncApplyResult } from "./store.js";
 
-type Hello = Extract<CoreMessage, { type: "hello" | "hello-ok" }>;
+export type Hello = Extract<CoreMessage, { type: "hello" | "hello-ok" }>;
 type Skew = SyncApplyResult["skew"];
 type Message = CoreMessage | SyncMessage;
-const features = { [DEVICE_SYNC_FEATURE]: 1 };
+const features = { [DEVICE_SYNC_FEATURE]: DEVICE_SYNC_VERSION };
+const agreedVersion = (message: Hello) => negotiate(features, message.capabilities.features).supports(DEVICE_SYNC_FEATURE);
 
 export function offersSync(message: CoreMessage | undefined): message is Hello {
-  return (message?.type === "hello" || message?.type === "hello-ok") &&
-    negotiate(features, message.capabilities.features).supports(DEVICE_SYNC_FEATURE) === 1;
+  return (message?.type === "hello" || message?.type === "hello-ok") && agreedVersion(message) !== undefined;
 }
 
 export function activeDevice(set: DeviceSet, identity: IdentityRef, device: PeerKey): boolean {
@@ -47,7 +47,7 @@ export interface SessionPorts {
   readonly self: PeerKey;
   allowed(): Promise<boolean>;
   list(): Promise<readonly SyncRecord[]>;
-  apply(records: readonly unknown[]): Promise<SyncApplyResult>;
+  apply(records: readonly unknown[], kinds: readonly SyncKind[]): Promise<SyncApplyResult>;
   operations(): Promise<readonly DeviceOp[]>;
   admitOperations(ops: readonly DeviceOp[]): Promise<void>;
   skew(items: Skew, reportedBySibling: boolean): void;
@@ -58,10 +58,18 @@ export function syncSession(
 ) {
   const hello = (type: Hello["type"]): Hello =>
     ({ type, v: 1, nodeId: port.self, capabilities: { browse: "knock", features } });
+  // until both hellos are seen the session speaks version 1, which carries no sync records anyway.
+  let kinds = syncKinds(1);
+  let registry = syncMessageKinds(1);
+  function agree(other: Hello) {
+    const version = agreedVersion(other) ?? 1;
+    kinds = syncKinds(version);
+    registry = syncMessageKinds(version);
+  }
 
   async function send(message: Message) {
     if (!await port.allowed()) throw new Error("device sync counterparty is not active");
-    await stream.send(encodeMessageWithRegistry({ kind: "core", message }, SYNC_MESSAGE_KINDS));
+    await stream.send(encodeMessageWithRegistry({ kind: "core", message }, registry));
   }
 
   async function read(): Promise<Message> {
@@ -69,7 +77,7 @@ export function syncSession(
     if (next.done) throw new Error("device sync stream closed early");
     if (next.value.byteLength > MAX_SYNC_BYTES) throw new Error("device sync frame exceeds 256 KiB");
     if (!await port.allowed()) throw new Error("device sync counterparty is not active");
-    const decoded = decodeMessageWithRegistry(next.value, SYNC_MESSAGE_KINDS);
+    const decoded = decodeMessageWithRegistry(next.value, registry);
     if (decoded.kind !== "message" || decoded.message.kind !== "core") throw new Error("unsupported device sync message");
     return decoded.message.message;
   }
@@ -122,7 +130,7 @@ export function syncSession(
     let next = first ?? await expect("haruspex:sync-records");
     for (;;) {
       if (next.type !== "haruspex:sync-records") throw new Error("expected a device sync record batch");
-      const { skew } = await port.apply(next.records);
+      const { skew } = await port.apply(next.records, kinds);
       port.skew(skew, false);
       await send({ type: "haruspex:sync-skew", v: 1, items: skew });
       if (!next.more) return;
@@ -131,7 +139,7 @@ export function syncSession(
   }
 
   async function snapshot() {
-    const records = await port.list();
+    const records = (await port.list()).filter(({ kind }) => kinds.includes(kind));
     const byKey = new Map(records.map((row) => [itemKey({ kind: row.kind, id: row.record.id }), row]));
     return {
       items: records.map(({ kind, record: { id, hlc } }) => ({ kind, id, hlc })),
@@ -145,9 +153,11 @@ export function syncSession(
   return {
     async dial(push?: SyncRecord) {
       await send(hello("hello"));
-      if (!offersSync(await expect("hello-ok"))) return false;
+      const answer = await expect("hello-ok");
+      if (!offersSync(answer)) return false;
+      agree(answer);
       if (push) {
-        await sendRecords([push]);
+        await sendRecords(kinds.includes(push.kind) ? [push] : []);
         return true;
       }
       const local = await snapshot();
@@ -160,7 +170,9 @@ export function syncSession(
       await readRecords();
       return true;
     },
-    async answer() {
+    /** answers a dialer whose `hello` has already been read and offers sync. */
+    async answer(dialer: Hello) {
+      agree(dialer);
       await send(hello("hello-ok"));
       const first = await read();
       if (first.type === "haruspex:sync-records") {

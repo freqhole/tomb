@@ -1,0 +1,31 @@
+{
+  "name": "sibling-cannot-write-another-devices-activity",
+  "cast": ["nancy", "sluggo", "irma"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } },
+    "irma": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "syncProbe", "args": { "peer": "nancy", "version": 2, "records": [
+      { "kind": "device_activity", "record": {
+        "id": "ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
+        "v": 1, "rev": 0, "updated_at": 1700000000000, "deleted_at": null,
+        "hlc": "0001700000000000:0000000000000000:ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
+        "origin": "ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
+        "lastActiveAt": 1700000000000, "app": null, "platform": "server"
+      } },
+      { "kind": "device_activity", "record": {
+        "id": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+        "v": 1, "rev": 0, "updated_at": 1700000000000, "deleted_at": null,
+        "hlc": "0001700000000000:0000000000000000:ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+        "origin": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+        "lastActiveAt": 1700000000000, "app": null, "platform": "desktop"
+      } }
+    ] } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "findings": ["sync_record_not_own", "sync_records_ignored"] } },
+    { "peer": "nancy", "expect": { "sync": { "activity": { "$length": 2 } } } },
+    { "peer": "nancy", "expect": { "sync": { "activity": [{ "device": "nancy" }, { "device": "sluggo", "platform": "desktop" }] } } }
+  ]
+}

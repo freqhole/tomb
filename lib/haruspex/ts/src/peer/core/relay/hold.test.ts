@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { base64url } from "../../../identity/foundation/base64url.js";
 import { decodeFriendzMessage } from "../../../protocol/codec.js";
 import type { RelayMessage } from "../../../relay/messages.js";
+import { MAX_RELAY_PAYLOAD_BYTES } from "../../../relay/messages.js";
+import { PROFILE_AVATAR_MAX_BYTES } from "../../../social/profile/profile.js";
 import { statementBytes } from "../../../social/request/origin.js";
 import { friendRequestBody } from "../../../social/request/wire.js";
 import { cast, castSigner } from "../../../testing/peer/cast.js";
@@ -76,6 +78,25 @@ async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastN
 }
 
 describe("holding items for friends", () => {
+  it("omits a maximum-size introduction avatar from the relayed statement", async () => {
+    const prefix = "data:abc;base64,";
+    const avatar = prefix + "AAAA".repeat((PROFILE_AVATAR_MAX_BYTES - prefix.length) / 4);
+    const decoded = decodeFriendzMessage(friendRequestBody({
+      from: cast.nancy.key,
+      introduction: { name: "nancy", bio: null, accent: null, message: "hi", avatar, via: null, vouchedBy: null },
+      requestId: "request",
+      sentAt: 1,
+      expiresAt: 2,
+    }));
+    if (decoded.kind !== "core") throw new Error("not a core message");
+    const binding = bindingFor(cast.nancy.key, cast.sluggo.key, decoded.message, 1);
+    if (!binding) throw new Error("not a friend request");
+    const signature = await castSigner("nancy").sign(statementBytes(binding));
+    const payload = friendPayload(binding, signature);
+    expect(payload.length).toBeLessThanOrEqual(MAX_RELAY_PAYLOAD_BYTES);
+    expect(new TextDecoder().decode(payload)).not.toContain(avatar);
+  });
+
   it("stores a signed request under its signed deadline and refuses a forged one", async () => {
     const world = buildWorld(["rollo", "nancy", "sluggo"]);
     await friendsWithRollo(world, "nancy");

@@ -97,9 +97,12 @@ export function decideContactCard(
 ): Result<Decision, SocialError> {
   const edge = liveEdge(snapshot, event.peer);
   if (!event.authenticated || !isFriend(edge)) return { ok: true, value: claimlessDecision() };
-  const card = normalizeContactCard(event.card);
+  const card = normalizeContactCard({
+    ...event.card,
+    avatar: event.card.avatar === undefined ? edge.card?.avatar : event.card.avatar,
+  });
   const same = card !== null && edge.card !== null && card.name === edge.card.name &&
-    card.bio === edge.card.bio && card.accent === edge.card.accent;
+    card.bio === edge.card.bio && card.avatar === edge.card.avatar && card.accent === edge.card.accent;
   if (card === null || same) return { ok: true, value: claimlessDecision() };
   return updated(edge, { card }, now);
 }

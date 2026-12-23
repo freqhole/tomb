@@ -12,6 +12,7 @@ import { decodeWire, encodeWire, type WireMessage } from "../../peer/core/relay/
 import { negotiate } from "../../protocol/features.js";
 import type { CoreMessage } from "../../protocol/messages.js";
 import { REACHABILITY } from "../../social/profile/reachability.js";
+import { DEVICE_PLATFORMS } from "../../sync/records.js";
 import type { Stream, Transport } from "../../transport/ports.js";
 import { parseAgent } from "../../version/agent.js";
 import { evaluatePeer, parseVersionPolicy } from "../../version/policy.js";
@@ -51,6 +52,8 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
       clockAheadMs: z.int().nonnegative().optional(),
       edges: z.int().min(0).max(2_000).optional(),
       idb: z.boolean().optional(),
+      /** the coarse platform this device reports in its activity entry. */
+      platform: z.enum(DEVICE_PLATFORMS).optional(),
     }).optional(),
   }).refine((setup) => setup.agent === undefined || parseAgent(setup.agent) !== undefined, {
     message: "agent must be a name of up to 64 bytes and a strict semver",

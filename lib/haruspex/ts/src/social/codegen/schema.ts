@@ -168,7 +168,7 @@ export const ProfileRulesSchema = z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
   bio_max_chars: z.number().int().nonnegative().max(500).optional(),
   bio_max_lines: z.number().int().nonnegative().max(8).optional(),
-  avatar_max_bytes: z.number().int().nonnegative().max(524288).optional()
+  avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict();
 export type ProfileRules = z.infer<typeof ProfileRulesSchema>;
 
@@ -342,7 +342,7 @@ export const SocialPolicyBodySchema = z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
   bio_max_chars: z.number().int().nonnegative().max(500).optional(),
   bio_max_lines: z.number().int().nonnegative().max(8).optional(),
-  avatar_max_bytes: z.number().int().nonnegative().max(524288).optional()
+  avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict().optional(),
   relay: z.object({
   scope: z.union([z.literal('friends'), z.object({
@@ -391,7 +391,7 @@ export const SocialPolicyBodySchema = z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
   bio_max_chars: z.number().int().nonnegative().max(500).optional(),
   bio_max_lines: z.number().int().nonnegative().max(8).optional(),
-  avatar_max_bytes: z.number().int().nonnegative().max(524288).optional()
+  avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict().optional(),
   relay_scope: z.object({
   friends: z.boolean(),
@@ -477,7 +477,7 @@ export const SocialPolicyRecordSchema = z.intersection(z.intersection(z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
   bio_max_chars: z.number().int().nonnegative().max(500).optional(),
   bio_max_lines: z.number().int().nonnegative().max(8).optional(),
-  avatar_max_bytes: z.number().int().nonnegative().max(524288).optional()
+  avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict().optional(),
   relay: z.object({
   scope: z.union([z.literal('friends'), z.object({
@@ -526,7 +526,7 @@ export const SocialPolicyRecordSchema = z.intersection(z.intersection(z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
   bio_max_chars: z.number().int().nonnegative().max(500).optional(),
   bio_max_lines: z.number().int().nonnegative().max(8).optional(),
-  avatar_max_bytes: z.number().int().nonnegative().max(524288).optional()
+  avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict().optional(),
   relay_scope: z.object({
   friends: z.boolean(),

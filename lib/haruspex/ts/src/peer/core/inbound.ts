@@ -292,7 +292,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
             && frame.byteLength <= MAX_SYNC_BYTES && kind === "hello") {
           const first = decodeWire(frame);
           if (first?.type === "hello" && offersSync(first)) {
-            await sync.accept(device, stream, frames);
+            await sync.accept(device, stream, frames, first);
             return;
           }
         }

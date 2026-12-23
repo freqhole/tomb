@@ -8,17 +8,25 @@ import type { Clock } from "../peer/ports.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
 import type { Stream, Transport } from "../transport/ports.js";
 import type { SyncRecord } from "./merge.js";
-import { activeDevice, syncSession } from "./session.js";
+import { activeDevice, syncSession, type Hello } from "./session.js";
 import type { SyncItem } from "./messages.js";
-import { parseSyncRecord } from "./records.js";
+import { parseSyncRecord, type DevicePlatform } from "./records.js";
 import type { createSyncStore } from "./store.js";
+import type { WireAgent } from "../version/agent.js";
 
 export interface DeviceSyncOptions {
   readonly siblings?: readonly PeerKey[];
+  /** the app this device runs, kept in its activity entry; usually the agent its hello reports. */
+  readonly agent?: WireAgent;
+  /** the coarse platform kept in this device's activity entry; "other" when absent. */
+  readonly platform?: DevicePlatform;
 }
 
-export type SyncFinding = { code: "sync_clock_skew"; peer: PeerKey; reportedBySibling: boolean }
-  & SyncItem & { ahead: number };
+export type SyncFinding = { peer: PeerKey } & SyncItem & (
+  | { code: "sync_clock_skew"; reportedBySibling: boolean; ahead: number }
+  /** a sibling sent another device's own entry; only the device itself may write it. */
+  | { code: "sync_record_not_own" }
+);
 
 export function createSyncHandler(
   devices: DeviceOptions,
@@ -54,7 +62,7 @@ export function createSyncHandler(
     return activeDevice(set, identity, self) && activeDevice(set, identity, peer);
   }
 
-  async function run(peer: PeerKey, stream: Stream, incoming?: AsyncIterator<Uint8Array>, push?: SyncRecord) {
+  async function run(peer: PeerKey, stream: Stream, incoming?: { frames: AsyncIterator<Uint8Array>; hello: Hello }, push?: SyncRecord) {
     streams.add(stream);
     const timeout = clock.schedule(UnixMillisSchema.parse(clock.now() + 30_000), () => stream.close());
     const session = syncSession({
@@ -64,11 +72,13 @@ export function createSyncHandler(
         const rows = await store.list();
         const valid = rows.filter((row) => parseSyncRecord(row) !== undefined);
         if (valid.length < rows.length) events.ignored(peer, rows.length - valid.length);
-        return valid;
+        // a sibling accepts an activity entry only from the device it describes, so offer only this one's.
+        return valid.filter(({ kind, record }) => kind !== "device_activity" || record.id === self);
       },
-      async apply(batch) {
-        const result = await store.apply(batch);
+      async apply(batch, kinds) {
+        const result = await store.apply(batch, peer, kinds);
         if (result.ignored) events.ignored(peer, result.ignored);
+        for (const item of result.notOwn) events.finding({ ...item, code: "sync_record_not_own", peer });
         if (result.accepted.length) await events.applied(result.accepted);
         return result;
       },
@@ -113,9 +123,9 @@ export function createSyncHandler(
       skew(items, reportedBySibling) {
         for (const item of items) events.finding({ ...item, code: "sync_clock_skew", peer, reportedBySibling });
       },
-    }, stream, incoming);
+    }, stream, incoming?.frames);
     try {
-      if (incoming) await session.answer();
+      if (incoming) await session.answer(incoming.hello);
       else if (!await session.dial(push)) return;
       siblings.add(peer);
       lastSync = clock.now();
@@ -137,13 +147,13 @@ export function createSyncHandler(
   }
 
   return {
-    async accept(peer: PeerKey, stream: Stream, frames: AsyncIterator<Uint8Array>) {
+    async accept(peer: PeerKey, stream: Stream, frames: AsyncIterator<Uint8Array>, hello: Hello) {
       if (!await allowed(peer)) {
         events.refused(peer);
         stream.close();
         return;
       }
-      await run(peer, stream, frames);
+      await run(peer, stream, { frames, hello });
     },
     async refresh() {
       const peers = new Set([...seeds, ...await others(), ...siblings]);

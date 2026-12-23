@@ -1,10 +1,10 @@
 # hello haruspex examples
 
-these examples show the current haruspex identity and social UI surfaces. app ids match directory names; instance names such as `nancy` and `rollo` select separate local data directories and are not app ids or protocol kinds.
+the target collection is three apps: `hello-pwa`, `hello-tauri`, and `hello-cli`. `hello-pwa` is the one browser implementation, usable as a website or installed PWA. the earlier `hello-haruspex` source remains in the checkout but is not a separate target; `make haruspex` is an alias for `make pwa`.
 
 ## setup
 
-from this directory, install the three frontend dependency sets:
+from this directory, install the PWA and Tauri frontend dependencies:
 
 ```sh
 make install
@@ -14,16 +14,10 @@ the Rust CLI and Tauri dependencies are resolved by Cargo on first run. use `mak
 
 ## run
 
-start the simple browser PWA on port 5173:
+start the browser app on port 5173:
 
 ```sh
 make pwa
-```
-
-start the all-in-one browser reference app on port 5175:
-
-```sh
-make haruspex
 ```
 
 start the desktop app and standalone CLI in separate terminals:
@@ -33,13 +27,10 @@ make tauri
 make cli
 ```
 
-the Tauri frontend uses port 5174. concurrent Tauri instances share one strict-port Vite server; subsequent instances reuse it instead of selecting another port. override the browser PWA port with `make pwa PORT=5176` or the all-in-one app port with `make haruspex PORT=5176`. set `NAME` to select an instance, for example `make tauri NAME=rollo-2` or `make cli NAME=nancy`.
+the Tauri frontend uses port 5174. concurrent Tauri instances share one strict-port Vite server; subsequent instances reuse it instead of selecting another port. override the browser port with `make pwa PORT=5176`. set `NAME` to select an instance, for example `make tauri NAME=rollo-2` or `make cli NAME=nancy`.
 
-`hello-pwa` and `hello-tauri` provide a small identity, chat, and file interface. the send controls explain when delivery is unavailable instead of implying that text or files are sent. `hello-haruspex` is the all-in-one PWA and additionally shows supported hub, inbox, and access-request panels.
-
-app registry entries are presentation metadata only: they do not grant permissions or create protocol kinds. browser identities are origin-local; using the same instance name or app id does not link browser and Tauri identities or sync their data.
+these are scaffolds, not the finished peer demo. the PWA and Tauri show local identities; their chat controls are disabled and they do not transfer files. the CLI can list saved friends and inbox items, but cannot exchange chat or files. general file transfer is parked for reliquary; profile images travel inline, with the 1,474,560-byte target tracked by AVATAR-1. see [gaps](./GAPS.md) for verified slice status and [library documentation](../docs/README.md) for current contracts.
 
 ## local data
 
 `make clean-data NAME=sluggo` removes only the `sluggo` instance directories under `hello-tauri/.data` and `hello-cli/.data`. `make clean-data` removes those two data directories in full. both forms are destructive. browser IndexedDB identities are not affected.
-

@@ -12,6 +12,8 @@
     { "settle": true },
     { "peer": "sluggo", "expect": { "sync": { "profile": { "bio": "hello sibling" }, "messages": 12 } } },
     { "advance": "1h" },
-    { "peer": "sluggo", "expect": { "sync": { "messages": 12 } } }
+    { "peer": "sluggo", "expect": { "sync": { "messages": 16 } } },
+    { "advance": "1h" },
+    { "peer": "sluggo", "expect": { "sync": { "messages": 20 } } }
   ]
 }

@@ -88,7 +88,10 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
       store, transport, clock: selfClock, signer: castSigner(name), ids: createSeqIds(name),
       presence: { audience: "nobody" },
       reachability: "open",
-      ...(setup ? { devices: { identity, ops }, sync: { siblings: setup.siblings?.map((sibling) => cast[sibling].key) } } : {}),
+      ...(setup ? { devices: { identity, ops }, sync: {
+        siblings: setup.siblings?.map((sibling) => cast[sibling].key),
+        agent: scenario.peers?.[name]?.agent, platform: setup.platform,
+      } } : {}),
     });
     cores.set(name, core);
     const traceSkew: SyncFinding[] = [];
@@ -151,11 +154,11 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
                 await stream.send(encodeMessageWithRegistry({
                   kind: "core", message: {
                     type: "hello", v: 1, nodeId: args.as === undefined ? member.key : cast[castName(args.as)].key,
-                    capabilities: { browse: "knock", features: { [DEVICE_SYNC_FEATURE]: 1 } },
+                    capabilities: { browse: "knock", features: { [DEVICE_SYNC_FEATURE]: args.version === 2 ? 2 : 1 } },
                   },
                 }, SYNC_MESSAGE_KINDS));
                 const answer = await frames.next();
-                if (args.records !== undefined) {
+                if (args.records !== undefined && args.refused !== true) {
                   if (answer.done) throw new Error("sync probe was not accepted");
                   await stream.send(new TextEncoder().encode(JSON.stringify({ type: "haruspex:sync-records", v: 1, records: args.records })));
                   if ((await frames.next()).done) throw new Error("sync probe was not acknowledged");
@@ -208,6 +211,8 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
             messages: [...totals.values()].reduce((sum, count) => sum + count, 0),
             summaryPages: totals.get("haruspex:sync-summary") ?? 0,
             recordBatches: totals.get("haruspex:sync-records") ?? 0,
+            activity: [...held.devices.activity ?? []].map(([key, entry]) =>
+              ({ device: castByKey(key as typeof member.key)?.name ?? key, ...entry })),
           },
         };
       },

@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // building a typescript program is slow under coverage instrumentation and parallel workers.
 const PROGRAM_TIMEOUT_MS = 30_000;
-const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker", "./testing", "./testing/vitest"] as const;
+const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./transport", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker", "./testing", "./testing/vitest"] as const;
 const packageJson: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8"));
 
 function isObject(value: unknown): value is Record<string, unknown> {

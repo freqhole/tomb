@@ -1,7 +1,6 @@
 .DEFAULT_GOAL := help
 
 PWA_PORT ?= $(if $(PORT),$(PORT),5173)
-HARUSPEX_PORT ?= $(if $(PORT),$(PORT),5175)
 NAME ?=
 TAURI_NAME ?= $(if $(NAME),$(NAME),nancy)
 CLI_NAME ?= $(if $(NAME),$(NAME),rollo)
@@ -15,9 +14,9 @@ export INSTANCE_NAME DATA_ROOT APP_ROOT NAME
 help:
 	@printf '%s\n' \
 		'hello haruspex examples:' \
-		'  make install                 install the three frontend dependency sets' \
+		'  make install                 install the two frontend dependency sets' \
 		'  make pwa [PORT=5173]         start hello-pwa' \
-		'  make haruspex [PORT=5175]    start the all-in-one hello-haruspex PWA' \
+		'  make haruspex                legacy alias for hello-pwa' \
 		'  make tauri [NAME=nancy]      start hello-tauri (Vite on port 5174)' \
 		'  make cli [NAME=rollo]        run the standalone hello-cli' \
 		'  make tauri-bin               build the Tauri release app' \
@@ -25,14 +24,12 @@ help:
 
 install:
 	npm --prefix hello-pwa install
-	npm --prefix hello-haruspex install
 	npm --prefix hello-tauri install
 
 pwa:
 	npm --prefix hello-pwa run dev -- --port $(PWA_PORT)
 
-haruspex:
-	npm --prefix hello-haruspex run dev -- --port $(HARUSPEX_PORT)
+haruspex: pwa
 
 check-instance:
 	@set -eu; \

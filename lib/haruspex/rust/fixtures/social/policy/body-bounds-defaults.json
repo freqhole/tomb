@@ -6,7 +6,7 @@
   "accept_minimum_action": "accept",
   "allowed_accept_conditions": [],
   "allowed_profile_fields": [],
-  "profile_rules": {"display_name_max_chars":64,"bio_max_chars":500,"bio_max_lines":8,"avatar_max_bytes":524288},
+  "profile_rules": {"display_name_max_chars":64,"bio_max_chars":500,"bio_max_lines":8,"avatar_max_bytes":1474560},
   "relay_scope": {"friends":false,"groups":{"mode":"only","ids":[]}},
   "allowed_namespaces": {"default_rule":"drop","overrides":{}},
   "allowed_kinds": {"default_rule":"drop","overrides":[]},

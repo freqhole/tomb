@@ -7,6 +7,7 @@ import {
   validateDisplayName,
   validateHandle,
   ProfileRules,
+  PROFILE_AVATAR_MAX_BYTES,
   evaluateProfileDisclosure,
 } from "./profile.js";
 
@@ -89,5 +90,13 @@ describe("shared profile rules fixtures", () => {
     expect(validateBio("\udc00").ok).toBe(false);
     expect(validateAvatar("data:\ud800;base64,AA==").ok).toBe(false);
     expect(new ProfileRules(1).validateDisplayName("\ud83d\ude00").ok).toBe(true);
+  });
+
+  it("accepts an avatar at the byte cap and rejects one byte over", () => {
+    const prefix = "data:abc;base64,";
+    const avatar = prefix + "AAAA".repeat((PROFILE_AVATAR_MAX_BYTES - prefix.length) / 4);
+    expect(new TextEncoder().encode(avatar).length).toBe(PROFILE_AVATAR_MAX_BYTES);
+    expect(validateAvatar(avatar)).toEqual({ ok: true, value: undefined });
+    expect(validateAvatar(`${avatar}x`)).toEqual({ ok: false, error: "avatar_too_large" });
   });
 });

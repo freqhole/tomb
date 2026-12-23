@@ -25,7 +25,7 @@ import { defaultPolicyBounds, defaultSocialPolicy, effectivePolicy } from "../po
 import type { UnixMillis } from "../core/primitives.js";
 import { edgeOperation } from "../../testing/social/edge-operation.js";
 
-interface StoredCard { name: string; bio: string | null; avatar: null; accent: number | null }
+interface StoredCard { name: string; bio: string | null; avatar: string | null; accent: number | null }
 interface CardInput { name: string; bio: string | null; accent: number | null }
 interface ExistingEdge { status: string; deleted: boolean; card: StoredCard | null; last_seen_at: number | null }
 
@@ -144,6 +144,37 @@ function upsertedEdge(operations: readonly { op: string; record?: { kind: string
 }
 
 describe("shared contact card cases", () => {
+  it("retains a friend's avatar hash and ignores an invalid or inline avatar", () => {
+    const existing = edge({ status: "accepted", deleted: false, card: null, last_seen_at: null });
+    const hash = `blake3:${"a".repeat(64)}`;
+    const input = { name: "sluggo", bio: null, accent: null, avatar: hash };
+    const result = decideContactCard(snapshot([existing]), { peer: remote, card: input, authenticated: true }, 5000 as UnixMillis);
+    if (!result.ok) throw new Error("decision failed");
+    expect(upsertedEdge(result.value.delta.operations)?.card).toMatchObject({ avatar: hash });
+    for (const avatar of ["blake3:invalid", "data:image/png;base64,AA=="]) {
+      const invalid = decideContactCard(snapshot([existing]), {
+        peer: remote, card: { ...input, avatar }, authenticated: true,
+      }, 5000 as UnixMillis);
+      if (!invalid.ok) throw new Error("decision failed");
+      expect(invalid.value.delta.operations).toEqual([]);
+    }
+  });
+
+  it("preserves an omitted hash, and replaces or clears an explicit hash", () => {
+    const old = `blake3:${"a".repeat(64)}`;
+    const next = `blake3:${"b".repeat(64)}`;
+    const existing = edge({
+      status: "accepted", deleted: false, last_seen_at: null,
+      card: { name: "sluggo", bio: null, accent: null, avatar: old },
+    });
+    for (const [avatar, expected] of [[undefined, old], [next, next], [null, null]] as const) {
+      const card = { name: "updated", bio: null, accent: null, avatar };
+      const result = decideContactCard(snapshot([existing]), { peer: remote, card, authenticated: true }, 5000 as UnixMillis);
+      if (!result.ok) throw new Error("decision failed");
+      expect(upsertedEdge(result.value.delta.operations)?.card).toMatchObject({ avatar: expected });
+    }
+  });
+
   it.each(fixture.card_cases)("$name", (testCase) => {
     const edges = testCase.existing_edge === null ? [] : [edge(testCase.existing_edge)];
     const result = decideContactCard(

@@ -81,6 +81,10 @@ export function parsePeerKey(text: string): PeerKeyParseResult {
   };
 }
 
+export function formatPeerKey(scheme: string, publicKey: Uint8Array): PeerKeyParseResult {
+  return parsePeerKey(`${scheme}:${hexEncode(publicKey)}`);
+}
+
 function parseUnknownScheme(token: string): { id: string; version: number } | null {
   const marker = token.lastIndexOf("-v");
   if (marker <= 0) return null;

@@ -1,5 +1,14 @@
 import type { DeviceEntry, DeviceOpStatement, DeviceSet } from "../../devices/ops.js";
 import type { PeerKey } from "../../identity/index.js";
+import type { DevicePlatform } from "../../sync/records.js";
+
+/** what a device last said about itself through device sync; null until its entry arrives. */
+export interface DeviceActivityEntry {
+  /** unix ms of the device's last activity write. */
+  readonly lastActive: number | null;
+  readonly app: { readonly name: string; readonly version: string } | null;
+  readonly platform: DevicePlatform | null;
+}
 
 export interface DeviceNotice extends Pick<DeviceOpStatement, "key" | "at"> {
   readonly id: string;
@@ -12,7 +21,7 @@ export interface DeviceNotice extends Pick<DeviceOpStatement, "key" | "at"> {
 export interface DeviceSnapshot {
   readonly currentKey: PeerKey;
   /** empty when there is no device history, or when its rules cannot be read. */
-  readonly entries: readonly (DeviceEntry & { readonly isCurrent: boolean })[];
+  readonly entries: readonly (DeviceEntry & DeviceActivityEntry & { readonly isCurrent: boolean })[];
   readonly frozen: boolean;
   readonly rulesTooNew: boolean;
   /** verified removal statements targeting a suspended device, for the conflict details. */
@@ -43,12 +52,21 @@ export interface IdentityFrozenView {
 }
 
 /** the devices to list: removed keys are gone, suspended keys stay with the conflict flag. the data carries no words. */
-export function deviceListEntries(set: Pick<DeviceSet, "devices">): DeviceListView["devices"] {
+export function deviceListEntries(
+  set: { readonly devices: readonly (DeviceSet["devices"][number] & Partial<DeviceActivityEntry>)[] },
+): DeviceListView["devices"] {
   return set.devices.filter(({ status }) => status !== "removed").map(deviceListEntry);
 }
 
-function deviceListEntry({ key, label, status }: DeviceEntry): DeviceListView["devices"][number] {
-  return { id: key, name: label ?? key, lastSeen: null, ...(status === "suspended" && { conflict: true }) };
+function deviceListEntry(
+  { key, label, status, lastActive, app }: DeviceEntry & Partial<DeviceActivityEntry>,
+): DeviceListView["devices"][number] {
+  return {
+    id: key, name: label ?? key, lastSeen: null,
+    ...(typeof lastActive === "number" && { lastActive: { label: new Date(lastActive).toJSON(), dateTime: new Date(lastActive).toJSON() } }),
+    ...(app && { app: { ...app } }),
+    ...(status === "suspended" && { conflict: true }),
+  };
 }
 
 /** models for the F16 list and notices; RulesTooNewNotice has no data props. */
