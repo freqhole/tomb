@@ -3,6 +3,7 @@
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { expect, it, vi } from "vitest";
+import { accentToHex } from "../../../state/accent-color.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { ProfileTab } from "./profile-tab.jsx";
 
@@ -22,7 +23,9 @@ it("keeps the resolved profile update visible while the peer snapshot is stale",
   ), host);
 
   try {
+    expect(host.querySelector(".hx-peer-key code")?.getAttribute("title")).toBe("peer-id");
     host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    expect(host.querySelector(".hx-peer-key")).toBeNull();
     const name = host.querySelector<HTMLInputElement>('.hx-profile-editor input:not([type="color"])')!;
     name.value = "new name";
     name.dispatchEvent(new Event("input", { bubbles: true }));
@@ -31,6 +34,7 @@ it("keeps the resolved profile update visible while the peer snapshot is stale",
 
     expect(save).toHaveBeenCalledWith({ name: "new name" });
     expect(host.querySelector(".hx-person__name")?.textContent).toBe("new name");
+    expect(host.querySelector(".hx-peer-key code")?.getAttribute("title")).toBe("peer-id");
     expect(host.querySelector(".hx-profile-tab__saved")?.textContent).toBe("profile-saved");
   } finally {
     dispose();
@@ -129,6 +133,96 @@ it("keeps typed validation errors in edit mode and cancels with focus restored",
     name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await vi.waitFor(() => expect(host.querySelector(".hx-profile-tab__view")).not.toBeNull());
     await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(".hx-profile-tab__header button")));
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("edits the accent with presets, a custom color, and a clear option", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const save = vi.fn(async () => ({ ok: true as const }));
+  const dispose = render(() => (
+    <ProfileTab
+      person={{ id: "peer-id", name: "nancy", initials: "N", tone: "pink", description: "", accent: 0xff8fe0 }}
+      canEdit={true} busy={false} save={save}
+    />
+  ), host);
+
+  try {
+    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    const picker = host.querySelector<HTMLElement>(".hx-accent-picker")!;
+    for (const tone of ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"]) {
+      picker.style.setProperty(`--hx-avatar-${tone}`, accentToHex(tone === "blue" ? 0xa7d6ff : 0xff8fe0));
+    }
+    const trigger = picker.querySelector<HTMLButtonElement>(".hx-accent-picker__trigger")!;
+    const choices = picker.querySelector<HTMLElement>(".hx-accent-picker__choices")!;
+    picker.querySelector<HTMLElement>("span")!.click();
+    expect(choices.hidden).toBe(true);
+
+    trigger.click();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    picker.querySelector<HTMLButtonElement>(".hx-accent-swatch--blue")!.click();
+    expect(choices.hidden).toBe(true);
+    const expected = document.createElement("span");
+    expected.style.backgroundColor = accentToHex(0xa7d6ff);
+    expect(trigger.style.backgroundColor).toBe(expected.style.backgroundColor);
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.click();
+    picker.querySelector<HTMLButtonElement>(".hx-accent-swatch--none")!.click();
+    expect(trigger.style.backgroundColor).toBe("");
+    expect(picker.querySelector(".hx-accent-picker__trigger svg")).not.toBeNull();
+
+    trigger.click();
+    const custom = picker.querySelector<HTMLInputElement>('input[type="color"]')!;
+    expect(custom.parentElement?.hasAttribute("data-selected")).toBe(false);
+    custom.value = accentToHex(0x123456);
+    custom.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(custom.parentElement?.getAttribute("data-selected")).toBe("true");
+    expected.style.backgroundColor = custom.value;
+    expect(trigger.style.backgroundColor).toBe(expected.style.backgroundColor);
+    custom.value = accentToHex(0xa7d6ff);
+    custom.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(custom.parentElement?.hasAttribute("data-selected")).toBe(false);
+    expect(picker.querySelector(".hx-accent-swatch--blue")?.getAttribute("aria-checked")).toBe("true");
+    custom.value = accentToHex(0x123456);
+    custom.dispatchEvent(new Event("input", { bubbles: true }));
+    custom.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(choices.hidden).toBe(true);
+    expect(host.querySelector(".hx-profile-editor")).not.toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.click();
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(choices.hidden).toBe(true);
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledWith({ accent: 0x123456 }));
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("clears an existing accent", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const save = vi.fn(async () => ({ ok: true as const }));
+  const dispose = render(() => (
+    <ProfileTab
+      person={{ id: "peer-id", name: "nancy", initials: "N", tone: "pink", description: "", accent: 0xff8fe0 }}
+      canEdit={true} busy={false} save={save}
+    />
+  ), host);
+  try {
+    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    const picker = host.querySelector<HTMLElement>(".hx-accent-picker")!;
+    for (const tone of ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"]) {
+      picker.style.setProperty(`--hx-avatar-${tone}`, accentToHex(0xff8fe0));
+    }
+    host.querySelector<HTMLButtonElement>(".hx-accent-picker__trigger")!.click();
+    host.querySelector<HTMLButtonElement>(".hx-accent-swatch--none")!.click();
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(save).toHaveBeenCalledWith({ accent: null }));
   } finally {
     dispose();
     host.remove();

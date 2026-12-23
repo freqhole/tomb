@@ -28,6 +28,7 @@ export { createLinkHost, LinkHostError } from "./link-host.js";
 export type { LinkHost, LinkHostOptions, LinkHostResult } from "./link-host.js";
 export { createRemotePeer } from "./remote.js";
 export type { BridgeEvent, BridgeReply, BridgeRequest, Channel, RemotePeer } from "./remote.js";
+export { createRemoteBootstrap, type RemoteBootstrap } from "./bootstrap/remote.js";
 export { openWebBootstrap } from "./bootstrap/web.js";
 export type {
   MiddenNodeFactory,

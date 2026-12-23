@@ -1,4 +1,5 @@
 import { Show, type JSX } from "solid-js";
+import type { SocialPanelFlyoutRenderProps } from "@freqhole/haruspex/solid/ui";
 import { people, type CastName } from "../_data/cast";
 import "./cast-frame.css";
 
@@ -34,9 +35,6 @@ export function CastFrame(props: FrameProps & { class?: string }) {
       data-cast={props.cast} data-tone={tone()}
       style={tone() ? { "--sb-cast-accent": `var(--hx-avatar-${tone()})` } : undefined}>
       <h2 class="sb-cast-frame__heading">
-        <Show when={person()}>{member => (
-          <span class={`hx-avatar hx-avatar--${member().tone}`} aria-hidden="true">{member().initials}</span>
-        )}</Show>
         {props.name ?? person()?.name}
         <Show when={props.device}>{device => <small class="sb-cast-frame__device">{device()}</small>}</Show>
       </h2>
@@ -47,4 +45,12 @@ export function CastFrame(props: FrameProps & { class?: string }) {
 
 export function Pane(props: FrameProps) {
   return <CastFrame {...props} class="sb-stage-pane" />;
+}
+
+export function Flyout(props: SocialPanelFlyoutRenderProps) {
+  return (
+    <div id={props.id} class="sb-stage-flyout" hidden={!props.open}>
+      <Show when={props.open}>{props.children}</Show>
+    </div>
+  );
 }

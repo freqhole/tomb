@@ -16,6 +16,7 @@ export interface SocialPanelFlyoutRenderProps {
   open: boolean;
   onClose: () => void;
   anchor: HTMLElement | undefined;
+  id?: string;
   children: JSX.Element;
 }
 
@@ -38,13 +39,14 @@ export interface SocialPanelFlyoutProps extends SocialPanelFlyoutRenderProps {
   ariaLabel: string;
   class?: string;
   id?: string;
+  dismissOnClickOutside?: boolean;
 }
 
 export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
   let root: HTMLDivElement | undefined;
   onMount(() => {
     const outside = (event: PointerEvent) => {
-      if (props.open && root && event.target instanceof Node &&
+      if (props.dismissOnClickOutside !== false && props.open && root && event.target instanceof Node &&
         !root.contains(event.target) && !props.anchor?.contains(event.target)) props.onClose();
     };
     const escape = (event: KeyboardEvent) => {
@@ -74,13 +76,15 @@ export interface SocialPanelProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   showUnavailable?: boolean;
+  dismissOnClickOutside?: boolean;
   Flyout?: (props: SocialPanelFlyoutRenderProps) => JSX.Element;
 }
 
 /**
  * `open` and `onOpenChange` control the closed-by-default panel. `Flyout` receives its state,
  * close callback, trigger anchor and panel content so hosts can place it; the default is an
- * anchored popover. `showUnavailable` opts into capability placeholders for development.
+ * anchored popover. `dismissOnClickOutside` defaults to true for the default flyout; a custom
+ * `Flyout` controls its own dismissal. `showUnavailable` opts into capability placeholders.
  */
 export function SocialPanel(props: SocialPanelProps) {
   return <Show keyed when={props.peer}>{peer => <ConnectedPanel {...props} peer={peer} />}</Show>;
@@ -195,6 +199,7 @@ function ConnectedPanel(props: SocialPanelProps) {
               open: open(),
               onClose: close,
               anchor: panelRoot?.querySelector<HTMLButtonElement>("button") ?? undefined,
+              id: flyoutId,
               children: (
                 <PanelPopover class="hx-social-panel" ariaLabel={t("panel-region", { name: view().self.name })}
                   tabs={tabs} selected={tab()} onSelect={choose}
@@ -206,7 +211,8 @@ function ConnectedPanel(props: SocialPanelProps) {
               ),
             })
             : <SocialPanelFlyout open={open()} onClose={close} anchor={panelRoot?.querySelector<HTMLButtonElement>("button") ?? undefined}
-              id={flyoutId} ariaLabel={t("panel-region", { name: view().self.name })}>
+              id={flyoutId} ariaLabel={t("panel-region", { name: view().self.name })}
+              dismissOnClickOutside={props.dismissOnClickOutside}>
               <PanelPopover class="hx-social-panel" ariaLabel={t("panel-region", { name: view().self.name })}
                 tabs={tabs} selected={tab()} onSelect={choose}
             primaryAction={tab() === "friends" && !adding() ? (

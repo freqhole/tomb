@@ -56,6 +56,9 @@ pub mod sync;
 pub mod version;
 pub mod wordlist;
 
+#[cfg(feature = "iroh")]
+pub use peer::bootstrap::open_bootstrap;
+
 /// webauthn ceremony handlers and provider boundary. wraps `webauthn-rs`;
 /// off by default, see `Cargo.toml`'s `webauthn` feature.
 #[cfg(feature = "webauthn")]

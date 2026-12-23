@@ -87,8 +87,9 @@ use crate::{
 };
 
 use super::{
-    core::link_words, DeviceChangeRefusal, DeviceLinkError, PeerCore, PeerDeviceLink, PeerError,
-    ProfilePatch,
+    bootstrap::{Bootstrap, BootstrapError, BootstrapState},
+    core::link_words,
+    DeviceChangeRefusal, DeviceLinkError, PeerCore, PeerDeviceLink, PeerError, ProfilePatch,
 };
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
@@ -154,6 +155,8 @@ pub struct BridgeError {
     pub capability: Option<&'static str>,
     #[serde(rename = "profileError", skip_serializing_if = "Option::is_none")]
     pub profile_error: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<super::bootstrap::ProfileField>,
 }
 
 impl BridgeError {
@@ -163,6 +166,7 @@ impl BridgeError {
             message: message.to_string(),
             capability: None,
             profile_error: None,
+            field: None,
         }
     }
 
@@ -207,16 +211,111 @@ pub fn changed_event() -> Value {
 }
 
 pub struct PeerBridge {
-    core: PeerCore,
+    target: Target,
+}
+
+enum Target {
+    Peer(PeerCore),
+    Bootstrap(Bootstrap),
+}
+
+type BootstrapMethod = for<'a> fn(&'a Bootstrap, Value) -> Reply<'a>;
+
+const BOOTSTRAP_METHODS: &[(&str, BootstrapMethod)] = &[
+    ("bootstrap_state", |bootstrap, _| {
+        Box::pin(async { bootstrap_state(bootstrap) })
+    }),
+    ("bootstrap_create_identity", |bootstrap, input| {
+        Box::pin(async move {
+            bootstrap
+                .create_identity(params(input)?)
+                .await
+                .map_err(bootstrap_error)?;
+            Ok(Value::Null)
+        })
+    }),
+    ("bootstrap_connect_existing", |bootstrap, _| {
+        Box::pin(async {
+            bootstrap
+                .connect_existing()
+                .await
+                .map(Value::String)
+                .map_err(bootstrap_error)
+        })
+    }),
+    ("bootstrap_confirm_link", |bootstrap, input| {
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            struct Confirmation {
+                offer: String,
+                accepted: bool,
+            }
+            let Confirmation { offer, accepted } = params(input)?;
+            bootstrap
+                .confirm_offer(Some(&offer), accepted)
+                .map_err(bootstrap_error)?;
+            Ok(Value::Null)
+        })
+    }),
+    ("bootstrap_cancel", |bootstrap, _| {
+        Box::pin(async {
+            bootstrap.cancel().await.map_err(bootstrap_error)?;
+            Ok(Value::Null)
+        })
+    }),
+];
+
+fn bootstrap_error(error: BootstrapError) -> BridgeError {
+    let mut reply = BridgeError::new(error.code(), &error);
+    if let BootstrapError::InvalidProfile { field, error } = error {
+        reply.field = Some(field);
+        reply.message = error;
+    }
+    reply
+}
+
+fn bootstrap_state(bootstrap: &Bootstrap) -> Result<Value, BridgeError> {
+    let mut state = match bootstrap.state() {
+        BootstrapState::Checking => json!({ "phase": "checking" }),
+        BootstrapState::Empty => json!({ "phase": "empty" }),
+        BootstrapState::Creating => json!({ "phase": "creating" }),
+        BootstrapState::Linking { offer } => json!({ "phase": "linking", "offer": offer }),
+        BootstrapState::Ready { .. } => json!({ "phase": "ready" }),
+        BootstrapState::Failed { error } => json!({ "phase": "failed", "error": error }),
+    };
+    state["capabilities"] = json!({ "connectExisting": bootstrap.can_connect(), "restore": false });
+    Ok(state)
 }
 
 impl PeerBridge {
     pub fn new(core: PeerCore) -> Self {
-        Self { core }
+        Self {
+            target: Target::Peer(core),
+        }
+    }
+
+    pub fn from_bootstrap(bootstrap: Bootstrap) -> Self {
+        Self {
+            target: Target::Bootstrap(bootstrap),
+        }
     }
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, BridgeError> {
-        call(&self.core, method, params).await
+        match &self.target {
+            Target::Peer(core) => call(core, method, params).await,
+            Target::Bootstrap(bootstrap) => {
+                if let Some((_, run)) = BOOTSTRAP_METHODS.iter().find(|(name, _)| *name == method) {
+                    return run(bootstrap, params).await;
+                }
+                match bootstrap.state() {
+                    BootstrapState::Ready { peer } => call(&peer, method, params).await,
+                    _ if METHODS.iter().any(|(name, _)| *name == method) => {
+                        Err(BridgeError::new("not_ready", "no peer is ready"))
+                    }
+                    _ => Err(unknown_method(method)),
+                }
+            }
+        }
     }
 
     pub async fn snapshot(&self) -> Result<Value, BridgeError> {
@@ -281,7 +380,10 @@ impl PeerBridge {
 
     /// answers a request envelope with a reply envelope; never fails and never panics.
     pub async fn handle(&self, request: Value) -> Value {
-        handle(&self.core, request).await
+        reply(match decode_request(request) {
+            Ok(request) => self.call(&request.method, request.params).await,
+            Err(error) => Err(error),
+        })
     }
 }
 
@@ -293,21 +395,34 @@ pub(crate) async fn call(
     let (_, run) = METHODS
         .iter()
         .find(|(name, _)| *name == method)
-        .ok_or_else(|| BridgeError::new("unknown_method", format!("unknown method {method}")))?;
+        .ok_or_else(|| unknown_method(method))?;
     run(core, params).await
 }
 
+fn unknown_method(method: &str) -> BridgeError {
+    BridgeError::new("unknown_method", format!("unknown method {method}"))
+}
+
+#[derive(Deserialize)]
+struct Request {
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+fn decode_request(request: Value) -> Result<Request, BridgeError> {
+    serde_json::from_value(request).map_err(|error| BridgeError::new("bad_request", error))
+}
+
+#[cfg(any(test, feature = "test-utils"))]
 pub(crate) async fn handle(core: &PeerCore, request: Value) -> Value {
-    #[derive(Deserialize)]
-    struct Request {
-        method: String,
-        #[serde(default)]
-        params: Value,
-    }
-    let result = match serde_json::from_value::<Request>(request) {
+    reply(match decode_request(request) {
         Ok(request) => call(core, &request.method, request.params).await,
-        Err(error) => Err(BridgeError::new("bad_request", error)),
-    };
+        Err(error) => Err(error),
+    })
+}
+
+fn reply(result: Result<Value, BridgeError>) -> Value {
     match result {
         Ok(value) => json!({ "ok": true, "value": value }),
         Err(error) => json!({ "ok": false, "error": error }),

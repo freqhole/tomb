@@ -144,5 +144,46 @@ describe("add friend sheet", () => {
       expect(host.querySelector("button")?.disabled).toBe(true);
       dispose();
     });
+
+    it("cancel and send share a line and send follows trimmed text", () => {
+      const onSend = vi.fn();
+      const onCancel = vi.fn();
+      const [current, setCurrent] = createSignal<AddFriendViewModel>({
+        ...model,
+        tab: "id",
+      });
+      const dispose = render(() => (
+        <AddFriendSheet
+          idOnly
+          model={current()}
+          onPeerIdChange={value => setCurrent({ ...current(), peerId: value })}
+          onSend={onSend}
+          onCancel={onCancel}
+        />
+      ), host);
+
+      const send = host.querySelector<HTMLButtonElement>(".hx-button--primary")!;
+      const cancel = host.querySelector<HTMLButtonElement>(".hx-button--secondary")!;
+      expect(send.disabled).toBe(true);
+      expect(cancel.textContent?.trim()).toBe("cancel");
+      expect(send.parentElement?.contains(cancel)).toBe(true);
+
+      const peerId = host.querySelector<HTMLInputElement>("input")!;
+      peerId.value = "  ";
+      peerId.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      expect(send.disabled).toBe(true);
+
+      peerId.value = "  any text  ";
+      peerId.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      expect(send.disabled).toBe(false);
+      peerId.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      const form = host.querySelector("form")!;
+      form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
+      expect(onSend).toHaveBeenCalledTimes(1);
+
+      cancel.click();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+      dispose();
+    });
   });
 });

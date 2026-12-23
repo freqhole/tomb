@@ -8,8 +8,8 @@ import {
   PROFILE_DISPLAY_NAME_MAX_CHARS,
   validateAvatar,
 } from "../../../social/profile/values.js";
-import { accentToHex } from "../../../state/accent-color.js";
 import { joinClasses } from "../join-classes.js";
+import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
 import { memberInitial } from "../people/member-avatar-stack.jsx";
 
 function boundedText(value: string | null | undefined, maxChars: number, maxLines: number): string {
@@ -39,11 +39,7 @@ export function HxPresentationCard(props: {
     const value = props.card.picture === undefined ? props.card.avatar : props.card.picture;
     return value && /^data:image\//iu.test(value) && validateAvatar(value).ok ? value : undefined;
   });
-  const accent = () => {
-    const value = props.card.accent;
-    if (typeof value === "number") return value && Number.isSafeInteger(value) ? accentToHex(value) : undefined;
-    if (value && /^#[\da-f]{6}$/iu.test(value)) return value;
-  };
+  const accent = () => avatarAccent(props.card.accent);
   const tone = () => {
     const value = props.card.accent;
     return typeof value === "string" && /^(pink|violet|blue|green|orange|yellow|teal|rose)$/u.test(value) ? value : props.card.tone;
@@ -54,7 +50,7 @@ export function HxPresentationCard(props: {
       <Show when={name() || picture() || props.card.initials}>
         <span class="hx-person__avatar-wrap" aria-hidden="true">
           <span class={joinClasses("hx-avatar", "hx-person__avatar", tone() && `hx-avatar--${tone()}`, props.classes?.avatar)}
-            style={{ "--hx-picture-accent": accent() ?? (tone() ? `var(--hx-avatar-${tone()})` : undefined) }}>
+            style={{ "--hx-picture-accent": accent() ?? (tone() ? `var(--hx-avatar-${tone()})` : undefined), ...avatarAccentStyle(accent()) }}>
             <Show keyed when={picture() !== failedPicture() && picture()} fallback={props.card.initials ?? memberInitial(name())}>
               {src => <img src={src} alt="" width={48} height={48} onError={() => setFailedPicture(src)} />}
             </Show>

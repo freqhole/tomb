@@ -53,3 +53,23 @@ export const AllKinds: StoryObj<typeof meta> = {
     await expect(headers[2].querySelector(".hx-person__bio")).toHaveTextContent(/…$/u);
   },
 };
+
+export const AccentAvatars: StoryObj<typeof meta> = {
+  render: () => (
+    <main class="hx-flow">
+      <HxPresentationCard card={{ name: "light accent", accent: 0xcfb8ff }} />
+      <HxPresentationCard card={{ name: "dark accent", accent: 0x123456 }} />
+      <HxPresentationCard card={{ name: "picture", picture: avatarImageUrl, accent: 0xcfb8ff }} />
+    </main>
+  ),
+  play: async ({ canvasElement }) => {
+    const avatars = canvasElement.querySelectorAll<HTMLElement>(".hx-person__avatar");
+    await expect(avatars).toHaveLength(3);
+    await expect(getComputedStyle(avatars[0]).backgroundColor).toBe("rgb(207, 184, 255)");
+    await expect(getComputedStyle(avatars[0]).color).toBe("rgb(0, 0, 0)");
+    await expect(getComputedStyle(avatars[1]).backgroundColor).toBe("rgb(18, 52, 86)");
+    await expect(getComputedStyle(avatars[1]).color).toBe("rgb(255, 255, 255)");
+    await expect(avatars[2].querySelector("img")).toHaveAttribute("src", avatarImageUrl);
+    await expect(getComputedStyle(avatars[2]).outlineColor).toBe("rgb(207, 184, 255)");
+  },
+};

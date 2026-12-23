@@ -7,6 +7,7 @@
 .hx-panel-toolbar__badge { position: absolute; inset-block-start: calc(var(--hx-space-1) * -1); inset-inline-end: calc(var(--hx-space-1) * -1); min-inline-size: 1.1rem; padding: 0 var(--hx-space-1); border-radius: var(--hx-radius-full); background: var(--hx-accent); color: var(--hx-accent-contrast); font-size: var(--hx-type-small); font-weight: 700; line-height: 1.1rem; text-align: center; }
 .hx-panel-toolbar [data-glyph]::before { content: attr(data-glyph); }
 .hx-panel-toolbar__avatar { inline-size: 2rem; block-size: 2rem; font-size: var(--hx-type-small); }
+.hx-panel-toolbar__avatar[data-accent] { background: var(--hx-avatar-accent); color: var(--hx-avatar-accent-text); }
 .hx-panel-toolbar__presence { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: 0.6rem; block-size: 0.6rem; border: 2px solid var(--hx-surface); border-radius: var(--hx-radius-full); background: var(--hx-text-muted); }
 .hx-panel-toolbar__presence[data-presence="online"] { background: var(--hx-success); }
 .hx-panel-toolbar__presence[data-presence="connecting"] { background: var(--hx-warning); }
@@ -32,7 +33,8 @@
 .hx-social-panel { overflow-wrap: anywhere; }
 .hx-social-panel .hx-panel-popover__tabs { flex-wrap: wrap; }
 .hx-social-panel .hx-panel-popover__tab { min-inline-size: 0; }
-.hx-peer-key { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); overflow-wrap: anywhere; margin-block: var(--hx-space-3); font-size: var(--hx-type-small); }
-.hx-peer-key code { min-inline-size: 0; }
+.hx-peer-key { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--hx-space-2); overflow-wrap: anywhere; margin-block: var(--hx-space-3); font-size: var(--hx-type-small); }
+.hx-peer-key code { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hx-peer-key button { padding: var(--hx-space-1) var(--hx-space-2); font-size: inherit; }
+.hx-peer-key [role="status"] { grid-column: 1 / -1; }
 .hx-peer-key [role="status"]:empty { position: absolute; }

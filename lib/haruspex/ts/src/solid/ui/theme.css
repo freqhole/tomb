@@ -50,6 +50,7 @@
   --hx-success: #00ff88;
   --hx-warning: #ffaa00;
   --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.5);
+  /* profile accent swatches use these colors as opaque RGB values. */
   --hx-avatar-pink: #ff8fe0;
   --hx-avatar-violet: #cfb8ff;
   --hx-avatar-blue: #a7d6ff;
@@ -59,6 +60,8 @@
   --hx-avatar-teal: #a7e6df;
   --hx-avatar-rose: #ffb6c4;
   --hx-avatar-text: #101010;
+  --hx-avatar-accent-dark-text: #000000;
+  --hx-avatar-accent-light-text: #ffffff;
   --hx-space-1: 0.25rem;
   --hx-space-2: 0.5rem;
   --hx-space-3: 0.75rem;
@@ -91,6 +94,11 @@
   --hx-warning: #805100;
   --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.15);
 }
+
+.hx-button { padding: var(--hx-space-2) var(--hx-space-4); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); font: inherit; font-weight: 700; transition: opacity var(--hx-motion-fast); }
+.hx-button--primary { border-color: var(--hx-accent); background: var(--hx-accent); color: var(--hx-accent-contrast); }
+.hx-button--secondary { background: var(--hx-surface-raised); color: var(--hx-text); justify-self: start; }
+.hx-button:disabled { opacity: 0.6; }
 
 :where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]) {
   cursor: pointer;

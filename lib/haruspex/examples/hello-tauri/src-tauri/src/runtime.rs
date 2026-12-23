@@ -11,7 +11,7 @@ use haruspex::{
     },
     social::{SenderProfile, SocialStore, SqliteSocialStore},
 };
-use iroh::{Endpoint, SecretKey, endpoint::presets};
+use iroh::{endpoint::presets, Endpoint, SecretKey};
 use sqlx::SqlitePool;
 
 pub(crate) async fn open(
@@ -25,7 +25,6 @@ pub(crate) async fn open(
 
     // 1. give each named instance its own directory and persistent identity key.
     tracing::info!(path = %data_dir.display(), name = %name, "opening tauri peer");
-    let data_dir = data_dir;
     tokio::fs::create_dir_all(&data_dir)
         .await
         .map_err(|error| {

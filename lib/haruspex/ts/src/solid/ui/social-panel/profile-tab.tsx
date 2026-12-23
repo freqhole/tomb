@@ -3,6 +3,7 @@ import type { PeerResult, PeerSnapshot, ProfilePatch, ProfileUpdateError } from 
 import type { MessageKey } from "../../../i18n/generated.js";
 import { accentFromHex, accentToHex } from "../../../state/accent-color.js";
 import { useT } from "../i18n/context.jsx";
+import { AccentPicker } from "../profile/accent-picker.jsx";
 import { AvatarPicker } from "../profile/avatar-picker.jsx";
 import { ProfileEditor, type ProfileDraft } from "../profile/profile-editor.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
@@ -84,10 +85,6 @@ export function ProfileTab(props: {
   let wasEditing = false;
   const person = () => optimistic() ? savedProfile(props.person, optimistic()!) : props.person;
   const draft = () => edits() ?? draftFrom(person());
-  const accent = () => {
-    const value = person().accent;
-    return typeof value === "number" ? accentToHex(value) : value ?? undefined;
-  };
   const changed = () => {
     const start = base();
     const next = edits();
@@ -215,13 +212,7 @@ export function ProfileTab(props: {
       </header>
       <Show when={editing()} fallback={
         <div class="hx-profile-tab__view">
-          <HxPresentationCard card={person()}>
-            <Show when={person().accent !== undefined && person().accent !== null}>
-              <span class="hx-profile-tab__accent" style={{ "--hx-profile-accent": accent() }}>
-                {t("profile-view-accent", { accent: String(accent()) })}
-              </span>
-            </Show>
-          </HxPresentationCard>
+          <HxPresentationCard card={person()} />
         </div>
       }>
         <ProfileEditor
@@ -234,31 +225,13 @@ export function ProfileTab(props: {
           onSave={() => { void save(); }}
           onCancel={cancel}
           classes={{ root: "hx-profile-tab__editor" }}
-          accentPicker={
-            <label>
-              {t("profile-accent")}
-              <span class="hx-profile-tab__accent-control">
-                <input
-                  type="color"
-                  value={draft().accent}
-                  aria-invalid={errors().accent ? "true" : undefined}
-                  aria-describedby={errors().accent ? "profile-accent-error" : undefined}
-                  onInput={event => change("accent", event.currentTarget.value)}
-                />
-                <button type="button" class="hx-button hx-button--secondary" onClick={() => change("accent", "")}>
-                  {t("profile-no-accent")}
-                </button>
-              </span>
-              <Show when={errors().accent}>
-                {message => <span id="profile-accent-error" role="alert">{message()}</span>}
-              </Show>
-            </label>
-          }
+          accentPicker={<AccentPicker value={draft().accent} error={errors().accent} onChange={value => change("accent", value)} />}
           avatarPicker={
             <AvatarPicker
               name={person().name}
               initials={person().initials}
               tone={person().tone}
+              accent={draft().accent}
               state={draft().avatar.startsWith("data:image/") ? "preview" : "empty"}
               value={draft().avatar.startsWith("data:image/") ? draft().avatar : undefined}
               error={errors().avatar}
@@ -272,7 +245,7 @@ export function ProfileTab(props: {
           }
         />
       </Show>
-      <PeerKeyDisplay value={props.person.id} />
+      <Show when={!editing()}><PeerKeyDisplay value={props.person.id} /></Show>
       <p class="hx-profile-tab__saved" role="status" data-visible={saved() ? "true" : "false"}>
         {saved() ? t("profile-saved") : ""}
       </p>

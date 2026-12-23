@@ -95,6 +95,7 @@ it.each(["online", "connecting", "offline"] as const)("announces the %s connecti
       expect(button).not.toBeNull();
       return button!;
     });
+
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(trigger.getAttribute("aria-label")).toContain(`panel-status-${connection}`);
     expect(trigger.querySelector(`[data-presence="${connection}"]`)).not.toBeNull();
@@ -111,9 +112,70 @@ it.each(["online", "connecting", "offline"] as const)("announces the %s connecti
 
     trigger.click();
     await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
-    document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    trigger.click();
     await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
     expect(document.activeElement).toBe(trigger);
+
+    trigger.click();
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("can keep the default flyout open on outside clicks while retaining Escape", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} dismissOnClickOutside={false} />, host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("reports an invalid friend id instead of silently ignoring it", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => (
+    <UiI18nProvider translate={(key, ..._args) => key}><SocialPanel peer={peer} /></UiI18nProvider>
+  ), host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    const add = await vi.waitFor(() => {
+      const button = Array.from(host.querySelectorAll("button")).find(item => item.textContent === "friends-add-title");
+      expect(button).toBeDefined();
+      return button!;
+    });
+    add.click();
+    const input = host.querySelector<HTMLInputElement>(".hx-sheet input")!;
+    input.value = "not a peer id";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("panel-add-id-invalid");
+    input.value = "another id";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
   } finally {
     dispose();
     host.remove();

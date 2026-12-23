@@ -1,10 +1,10 @@
 //! admission policy over authenticated sender status, independent of presence.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::friend::FriendStatus;
 
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reachability {
     Open,

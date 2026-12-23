@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import type { JSX } from "solid-js";
+import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import { accentToHex } from "../../../state/accent-color.js";
 import { PanelPopover } from "./panel-popover.jsx";
 import { PanelToolbar } from "./panel-toolbar.jsx";
 
@@ -46,6 +47,24 @@ describe("panel shell", () => {
     } finally {
       empty.dispose();
       many.dispose();
+    }
+  });
+
+  it("updates and clears the trigger avatar accent", () => {
+    const host = document.createElement("div");
+    const [accent, setAccent] = createSignal<PersonView["accent"]>(0x123456);
+    const dispose = render(() => <PanelToolbar me={{ ...me, accent: accent() }} presence="online" requestCount={0} />, host);
+    try {
+      const avatar = host.querySelector<HTMLElement>(".hx-panel-toolbar__avatar")!;
+      expect(avatar.style.getPropertyValue("--hx-avatar-accent")).toBe(accentToHex(0x123456));
+      expect(avatar.style.getPropertyValue("--hx-avatar-accent-text")).toBe("var(--hx-avatar-accent-light-text)");
+      setAccent(accentToHex(0xcfb8ff));
+      expect(avatar.style.getPropertyValue("--hx-avatar-accent")).toBe(accentToHex(0xcfb8ff));
+      expect(avatar.style.getPropertyValue("--hx-avatar-accent-text")).toBe("var(--hx-avatar-accent-dark-text)");
+      setAccent(null);
+      expect(avatar.hasAttribute("data-accent")).toBe(false);
+    } finally {
+      dispose();
     }
   });
 

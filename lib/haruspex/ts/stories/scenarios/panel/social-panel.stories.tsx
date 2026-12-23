@@ -2,9 +2,9 @@ import { SocialPanel, useT } from "@freqhole/haruspex/solid/ui";
 import { buildWorld, cast, settleScenario } from "@freqhole/haruspex/testing";
 import { For, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { expect, waitFor, within } from "storybook/test";
+import { expect, fireEvent, waitFor, within } from "storybook/test";
 import { people } from "../../_data/cast";
-import { Stage, Pane } from "../../_stage/stage";
+import { Flyout, Stage, Pane } from "../../_stage/stage";
 import { storyTranslator } from "../../_support/pseudo";
 
 const names = ["nancy", "sluggo", "fritzi"] as const;
@@ -65,7 +65,8 @@ function LiveStage(props: { world: World }) {
     <Stage ariaLabel={t("panel-stage")}>
       <For each={names}>{name => (
         <Pane cast={name}>
-          <SocialPanel peer={name === "fritzi" ? delayProfileSnapshot(props.world.peers[name]) : props.world.peers[name]} showUnavailable />
+          <SocialPanel peer={name === "fritzi" ? delayProfileSnapshot(props.world.peers[name]) : props.world.peers[name]}
+            Flyout={Flyout} showUnavailable />
         </Pane>
       )}</For>
     </Stage>
@@ -84,6 +85,128 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Live: Story = {};
+
+export const ThreePanelsOpen: Story = {
+  play: async context => {
+    const { pane } = steps(context);
+    for (const name of names) await pane(name);
+    await context.userEvent.click(context.canvasElement);
+    for (const name of names) {
+      const frame = context.canvasElement.querySelector<HTMLElement>(`.sb-stage-pane[data-cast="${name}"]`);
+      if (!frame) throw new Error(`missing pane for ${name}`);
+      const trigger = frame.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const flyout = frame.querySelector<HTMLElement>(".sb-stage-flyout");
+      if (!trigger || !flyout) throw new Error(`missing panel for ${name}`);
+      await expect(trigger).toHaveAttribute("aria-expanded", "true");
+      await expect(flyout).toBeVisible();
+      await expect(getComputedStyle(flyout).position).toBe("static");
+      const frameBounds = frame.getBoundingClientRect();
+      const flyoutBounds = flyout.getBoundingClientRect();
+      await expect(flyoutBounds.bottom).toBeLessThanOrEqual(frameBounds.bottom);
+      await expect(flyoutBounds.right).toBeLessThanOrEqual(frameBounds.right);
+    }
+  },
+};
+
+export const AccentColors: Story = {
+  play: async context => {
+    const { t, pane } = steps(context);
+    const profile = await pane("fritzi");
+    await context.userEvent.click(profile.getByRole("tab", { name: t("profile-view-title") }));
+    await context.userEvent.click(profile.getByRole("button", { name: t("profile-edit") }));
+    const trigger = profile.getByRole("button", { name: t("profile-accent") });
+    const picker = trigger.parentElement;
+    if (!picker) throw new Error("missing accent picker");
+    picker.style.setProperty("--hx-avatar-blue", "rgb(10, 20, 30)");
+    await context.userEvent.click(profile.getByText(t("profile-accent"), { selector: "span" }));
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await context.userEvent.click(trigger);
+    const group = profile.getByRole("radiogroup", { name: t("profile-accent") });
+    await expect(within(group).getAllByRole("radio")).toHaveLength(9);
+    const blue = group.querySelector<HTMLButtonElement>(".hx-accent-swatch--blue");
+    if (!blue) throw new Error("missing blue accent");
+    await expect(blue).toHaveAttribute("title", t("profile-accent-blue"));
+    await expect(profile.getByRole("radio", { name: t("profile-no-accent") })).toHaveAttribute("title", t("profile-no-accent"));
+    const custom = profile.getByLabelText(t("profile-accent-custom"));
+    await expect(custom).toHaveAttribute("title", t("profile-accent-custom"));
+    await expect(custom.parentElement).not.toHaveAttribute("data-selected");
+    const bounds = picker.getBoundingClientRect();
+    const customBounds = custom.getBoundingClientRect();
+    await expect(customBounds.right).toBeLessThanOrEqual(bounds.right);
+    await context.userEvent.click(blue);
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(trigger).toHaveStyle({ "background-color": "rgb(10, 20, 30)" }));
+    await context.userEvent.click(trigger);
+    fireEvent.input(custom, { target: { value: "#123456" } });
+    await expect(custom.parentElement).toHaveAttribute("data-selected", "true");
+    await waitFor(() => expect(trigger).toHaveStyle({ "background-color": "rgb(18, 52, 86)" }));
+    const profileRoot = profile.getByRole("region", { name: t("profile-view-title") });
+    const preview = profileRoot.querySelector<HTMLElement>(".hx-avatar-picker__fallback");
+    if (!preview) throw new Error("missing avatar preview");
+    await expect(getComputedStyle(preview).backgroundColor).toBe("rgb(18, 52, 86)");
+    await expect(getComputedStyle(preview).color).toBe("rgb(255, 255, 255)");
+    await context.userEvent.keyboard("{Escape}");
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(profile.getByRole("button", { name: t("profile-cancel") })).toBeVisible();
+    await context.userEvent.click(profile.getByRole("button", { name: t("profile-save") }));
+    await waitFor(() => {
+      const element = profile.getByRole("region", { name: t("profile-view-title") }).querySelector<HTMLElement>(".hx-person__avatar");
+      if (!element) throw new Error("missing saved avatar");
+      expect(getComputedStyle(element).backgroundColor).toBe("rgb(18, 52, 86)");
+      const triggerAvatar = element.closest(".hx-social-panel-root")?.querySelector<HTMLElement>(".hx-panel-toolbar__avatar");
+      if (!triggerAvatar) throw new Error("missing panel trigger avatar");
+      expect(getComputedStyle(triggerAvatar).backgroundColor).toBe("rgb(18, 52, 86)");
+      expect(getComputedStyle(triggerAvatar).color).toBe("rgb(255, 255, 255)");
+    });
+    await expect(profile.queryByText(/#123456/u)).toBeNull();
+    await context.userEvent.click(profile.getByRole("button", { name: t("profile-edit") }));
+    await context.userEvent.click(profile.getByRole("button", { name: t("profile-accent") }));
+    await expect(profile.getByLabelText(t("profile-accent-custom")).parentElement).toHaveAttribute("data-selected", "true");
+    await context.userEvent.click(profile.getByRole("radio", { name: t("profile-no-accent") }));
+    await expect(profile.getByRole("button", { name: t("profile-accent") }).querySelector("svg")).not.toBeNull();
+  },
+};
+
+export const ThemeButtons: Story = {
+  play: async context => {
+    const { t, pane } = steps(context);
+    const friends = await pane("nancy");
+    const profile = await pane("fritzi");
+    const add = friends.getByRole("button", { name: t("friends-add-title") });
+    await context.userEvent.click(profile.getByRole("tab", { name: t("profile-view-title") }));
+    await context.userEvent.click(profile.getByRole("button", { name: t("profile-edit") }));
+    await context.userEvent.type(profile.getByRole("textbox", { name: t("profile-name") }), "!");
+    const save = profile.getByRole("button", { name: t("profile-save") });
+    const colors = (button: HTMLElement) => {
+      const style = getComputedStyle(button);
+      return [style.backgroundColor, style.color, style.borderRadius];
+    };
+    await expect(colors(save)).toEqual(colors(add));
+    await expect(getComputedStyle(save).color).toBe("rgb(255, 255, 255)");
+    const theme = context.canvasElement.querySelector<HTMLElement>("[data-theme]");
+    if (!theme) throw new Error("missing theme");
+    theme.style.setProperty("--hx-accent", "#163a87");
+    theme.style.setProperty("--hx-accent-contrast", "#ffffff");
+    await expect(colors(save)).toEqual(colors(add));
+    await expect(getComputedStyle(save).backgroundColor).toBe("rgb(22, 58, 135)");
+  },
+};
+
+export const PopoverPlacement: Story = {
+  name: "Panel / Popover placement",
+  render: (_args, { loaded }) => {
+    const world = loaded.world as World;
+    return (
+      <Stage ariaLabel="social panel popover placement">
+        <Pane cast="nancy" name="nancy">
+          <div style={{ "min-height": "38rem" }}>
+            <SocialPanel peer={world.peers.nancy} showUnavailable />
+          </div>
+        </Pane>
+      </Stage>
+    );
+  },
+};
 
 function steps({ canvasElement, globals, userEvent }: Parameters<NonNullable<Story["play"]>>[0]) {
   const t = storyTranslator(globals.locale);
@@ -141,7 +264,8 @@ export const AcceptAndPresence: Story = {
     await userEvent.click(sluggo.getByRole("tab", { name: t("settings-title") }));
     const audience = within(sluggo.getByRole("radiogroup", { name: t("settings-presence-heading") }));
     await userEvent.click(audience.getByRole("radio", { name: t("settings-presence-nobody") }));
-    await audience.findByRole("radio", { name: t("settings-presence-nobody"), checked: true });
+    await within(sluggo.getByRole("radiogroup", { name: t("settings-presence-heading") }))
+      .findByRole("radio", { name: t("settings-presence-nobody"), checked: true });
     for (let minute = 0; minute < 3; minute++) await tick();
     await waitFor(() => expect(nancy.getByText(t("people-presence-offline"))).toBeVisible());
   },
@@ -180,8 +304,13 @@ export const EditProfile: Story = {
     await expect(key).toHaveTextContent(/^ed25519-v1:7d7…13c4bf$/);
     const body = fritzi.getByRole("tabpanel");
     await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
-    await expect(fritzi.getByRole("button", { name: t("panel-copy-peer-id") })).toBeVisible();
+    const copy = fritzi.getByRole("button", { name: t("panel-copy-peer-id") });
+    await expect(copy).toBeVisible();
+    await expect(copy.getBoundingClientRect().top).toBeLessThan(key.getBoundingClientRect().bottom);
+    await expect(copy.getBoundingClientRect().bottom).toBeGreaterThan(key.getBoundingClientRect().top);
     await userEvent.click(fritzi.getByRole("button", { name: t("profile-edit") }));
+    await expect(fritzi.queryByTitle(cast.fritzi.key)).toBeNull();
+    await expect(fritzi.queryByRole("button", { name: t("panel-copy-peer-id") })).toBeNull();
     const name = fritzi.getByRole("textbox", { name: t("profile-name") });
     await expect(name).toHaveFocus();
     const invalidName = "n".repeat(65);
@@ -215,6 +344,7 @@ export const EditProfile: Story = {
     await userEvent.type(discarded, "discarded edit");
     await userEvent.click(fritzi.getByRole("button", { name: t("profile-cancel") }));
     await expect(await fritzi.findByText(updatedName)).toBeVisible();
+    await expect(fritzi.getByTitle(cast.fritzi.key)).toBeVisible();
     await userEvent.click(fritzi.getByRole("tab", { name: t("friends-list-title") }));
     await userEvent.click(fritzi.getByRole("tab", { name: t("profile-view-title") }));
     await expect(fritzi.getByText(updatedName)).toBeVisible();

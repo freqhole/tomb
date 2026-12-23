@@ -2,6 +2,7 @@ import { Show, type JSX } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
+import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
 
 export type PanelConnection = "online" | "connecting" | "offline";
 
@@ -55,7 +56,9 @@ export function PanelToolbar(props: PanelToolbarProps) {
         aria-controls={props.ariaControls}
         onClick={() => props.onToggle?.()}
       >
-        <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)} aria-hidden="true" data-glyph={props.me.initials} />
+        <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)}
+          aria-hidden="true" data-glyph={props.me.initials} data-accent={avatarAccent(props.me.accent) ? "" : undefined}
+          style={avatarAccentStyle(avatarAccent(props.me.accent))} />
         <span class={joinClasses("hx-panel-toolbar__presence", props.classes?.presence)} data-presence={props.presence} aria-hidden="true" />
         <Show when={props.requestCount > 0}>
           <span class={joinClasses("hx-panel-toolbar__badge", props.classes?.badge)} aria-hidden="true" data-glyph={badge()} />

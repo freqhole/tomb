@@ -2,6 +2,7 @@
 //! remove this module with its peer consumers; the protocol and stores do not need it.
 
 pub mod avatar;
+pub mod bootstrap;
 mod bridge;
 mod clock;
 mod core;

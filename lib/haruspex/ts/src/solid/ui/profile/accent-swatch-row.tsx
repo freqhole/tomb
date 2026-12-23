@@ -39,6 +39,7 @@ export function AccentSwatchRow(props: AccentSwatchRowProps) {
           role="radio"
           aria-checked={checked("")}
           aria-label={t("profile-no-accent")}
+          title={t("profile-no-accent")}
           class={swatchClass("hx-accent-swatch--none", props.classes?.none)}
           onClick={() => props.onSelect("")}
         />
@@ -49,6 +50,7 @@ export function AccentSwatchRow(props: AccentSwatchRowProps) {
           role="radio"
           aria-checked={checked(option.value)}
           aria-label={option.label}
+          title={option.label}
           class={swatchClass(`hx-accent-swatch--${option.tone}`)}
           onClick={() => props.onSelect(option.value)}
         />

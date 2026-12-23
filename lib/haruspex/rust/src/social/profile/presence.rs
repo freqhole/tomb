@@ -1,6 +1,7 @@
 //! who may see that we are online, and whether a presence message we received is acceptable.
 //! pure decisions; the transport supplies the sender's key, the message body never does.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::friend::{FriendEdge, FriendStatus};
@@ -8,7 +9,8 @@ use crate::identity::PeerKey;
 
 /// who a person shares their presence with. `network` (friends of friends and relays) is
 /// reserved and not implemented: it reads as `nobody`, as does every unknown or malformed value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PresenceAudience {
     #[default]
     Friends,

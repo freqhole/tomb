@@ -26,6 +26,7 @@ export interface AddFriendSheetProps {
   onIntroductionChange?(value: string): void;
   onPeerIdChange?(value: string): void;
   onSend?(): void;
+  onCancel?(): void;
   onNextAction?(id: string): void;
 }
 
@@ -76,7 +77,10 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
             <button type="button" aria-pressed={props.model.tab === tab} onClick={() => props.onTabChange?.(tab)} disabled={pending() || !props.onTabChange}>{t(`friends-add-${tab}`)}</button>
           )}</For>
         </nav></Show>
-        <div class={`hx-sheet__content ${props.classes?.content ?? ""}`}>
+        <form class={`hx-sheet__content ${props.classes?.content ?? ""}`} onSubmit={event => {
+          event.preventDefault();
+          if (!pending() && props.onSend && props.model.peerId.trim()) props.onSend();
+        }}>
           <Show when={props.model.tab === "link"}>
             <p class="hx-hint">{t("friends-add-link-hint")}</p>
             <button type="button" class="hx-button hx-button--secondary" disabled>{t("friends-add-scan")}</button>
@@ -100,10 +104,11 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
             <p>{props.model.detail}</p>
           </div>
           <div class={`hx-sheet__actions ${props.classes?.actions ?? ""}`}>
-            <button type="button" class="hx-button hx-button--primary" disabled={pending() || !props.onSend} onClick={() => props.onSend?.()}>{t("friends-add-send")}</button>
+            <button type="button" class="hx-button hx-button--secondary" disabled={!props.onCancel} onClick={() => props.onCancel?.()}>{t("friends-detail-cancel")}</button>
+            <button type="submit" class="hx-button hx-button--primary" disabled={pending() || !props.onSend || !props.model.peerId.trim()}>{t("friends-add-send")}</button>
           </div>
           <Show when={!props.idOnly}><p class="hx-capability">{t("friends-add-preview")}</p></Show>
-        </div>
+        </form>
       </Show>
     </section>
   );

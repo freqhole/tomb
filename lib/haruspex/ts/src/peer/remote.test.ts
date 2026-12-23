@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createLoopbackChannel } from "../testing/peer/bridge-channel.js";
 import type { OwnProfile, PeerResult } from "./api.js";
-import { createRemotePeer, type BridgeReply, type BridgeRequest, type RemotePeer } from "./remote.js";
+import {
+  createRemotePeer, type BridgeReply, type BridgeRequest, type Channel, type RemotePeer,
+} from "./remote.js";
 
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`../../../rust/fixtures/peer/${name}`, import.meta.url), "utf8"));
@@ -129,6 +131,42 @@ describe("createRemotePeer", () => {
     cancel();
     channel.emit({ type: "changed" });
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads the snapshot for the panel when the remote channel reports a change", async () => {
+    let wire = fixture("snapshot.json") as Record<string, unknown>;
+    const listeners = new Set<(event: { type: string }) => void>();
+    let snapshotReads = 0;
+    const channel: Channel = {
+      async call({ method, params }) {
+        if (method === "snapshot") {
+          snapshotReads++;
+          return { ok: true, value: wire };
+        }
+        if (method === "profileUpdate") {
+          wire = {
+            ...wire,
+            profile: { ...(wire.profile as Record<string, unknown>), ...(params.patch as object) },
+          };
+          for (const listener of listeners) listener({ type: "changed" });
+          return { ok: true, value: null };
+        }
+        return { ok: false, error: { code: "unknown_method", message: method } };
+      },
+      onEvent(listener) {
+        listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    };
+    const peer = createRemotePeer(channel);
+    let displayedName = (await peer.snapshot()).self.name;
+    const refresh = async () => { displayedName = (await peer.snapshot()).self.name; };
+    peer.subscribe(() => { void refresh(); });
+
+    await peer.profile.update({ name: "nancy ritz" });
+    await vi.waitFor(() => expect(displayedName).toBe("nancy ritz"));
+
+    expect(snapshotReads).toBe(2);
   });
 
   it("reports a broken channel as failed and a failed snapshot as an error", async () => {

@@ -131,7 +131,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
         </fieldset>
         <Show when={props.formError}><p role="alert" class={props.classes?.feedback}>{props.formError}</p></Show>
         <div class="hx-profile-editor__actions">
-          <button class={joinClasses("hx-profile-editor__submit", props.classes?.submit)} type="submit" disabled={disabled()}>
+          <button class={joinClasses("hx-button", "hx-button--primary", "hx-profile-editor__submit", props.classes?.submit)} type="submit" disabled={disabled()}>
             {t("profile-save")}
           </button>
           <Show when={props.onCancel}>

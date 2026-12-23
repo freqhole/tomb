@@ -23,6 +23,7 @@ describe("accent swatch row", () => {
       expect(radios.map(radio => [radio.getAttribute("aria-label"), radio.getAttribute("aria-checked")])).toEqual([
         ["no accent", "false"], ["pink", "true"], ["blue", "false"],
       ]);
+      expect(radios.map(radio => radio.title)).toEqual(["no accent", "pink", "blue"]);
       radios[2]?.click();
       radios[0]?.click();
       expect(onSelect.mock.calls).toEqual([["blue"], [""]]);

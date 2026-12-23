@@ -30,6 +30,7 @@ PresenceAudience
 ProfilePatch
 ProfileUpdateError
 Reachability
+RemoteBootstrap
 RemotePeer
 WebBootstrapOptions
 WebBootstrapPorts
@@ -40,6 +41,7 @@ createMemoryAvatarStore
 createPeer
 createPeerFromLink
 createPeerSocialSnapshot
+createRemoteBootstrap
 createRemotePeer
 openWebBootstrap
 randomIds

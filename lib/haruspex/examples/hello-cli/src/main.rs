@@ -7,8 +7,8 @@ use std::{
 use clap::Parser;
 use haruspex::{
     identity::PeerKey,
-    peer::{IrohPeer, PeerBridge, open_iroh_peer, open_iroh_transport},
-    relay::{RelayStore, sqlite::SqliteRelayStore},
+    peer::{open_iroh_peer, open_iroh_transport, IrohPeer, PeerBridge},
+    relay::{sqlite::SqliteRelayStore, RelayStore},
     social::{SenderProfile, SocialStore, SqliteSocialStore},
 };
 use tokio::{

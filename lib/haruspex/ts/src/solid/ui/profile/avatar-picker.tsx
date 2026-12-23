@@ -1,6 +1,7 @@
 import { createUniqueId, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
+import { avatarAccentStyle } from "../people/avatar-accent.js";
 
 export type AvatarPickerState = "empty" | "preview" | "too-big" | "wrong-type" | "resized" | "saving" | "saved";
 
@@ -62,6 +63,7 @@ export interface AvatarPickerProps {
   name: string;
   initials: string;
   tone?: string;
+  accent?: string;
   state: AvatarPickerState;
   error?: string;
   showSave?: boolean;
@@ -119,7 +121,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
       data-state={props.state}
     >
       <span id={`${id}-label`} class="hx-avatar-picker__label">{t("profile-avatar-label")}</span>
-      <div class={joinClasses("hx-avatar-picker__preview", props.classes?.preview)}>
+      <div class={joinClasses("hx-avatar-picker__preview", props.classes?.preview)} style={avatarAccentStyle(props.accent)} data-accent={props.accent ? "" : undefined}>
         <Show
           when={showImage()}
           fallback={

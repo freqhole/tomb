@@ -29,6 +29,7 @@ export type BridgeReply =
     readonly message: string;
     readonly capability?: string;
     readonly profileError?: string;
+    readonly field?: string;
   } };
 
 export interface BridgeEvent {

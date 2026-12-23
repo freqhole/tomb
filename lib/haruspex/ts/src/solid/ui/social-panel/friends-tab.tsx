@@ -71,12 +71,11 @@ export function FriendsTab(props: {
         </Show>
       </>
     }>
-      <button type="button" class="hx-button hx-button--secondary" onClick={props.onBack}>{t("friends-detail-back")}</button>
       <Show when={invalid()}><p role="alert">{t("panel-add-id-invalid")}</p></Show>
       <AddFriendSheet idOnly model={{ state: props.busy ? "pending" : "composing", tab: "id",
         introduction: intro(), peerId: peerId(), status: props.busy ? t("requests-status-sending") : "", detail: "" }}
         onPeerIdChange={value => { setPeerId(value); setInvalid(false); }} onIntroductionChange={setIntro}
-        onSend={() => { void send(); }} />
+        onSend={() => { void send(); }} onCancel={props.onBack} />
     </Show>
   );
 }

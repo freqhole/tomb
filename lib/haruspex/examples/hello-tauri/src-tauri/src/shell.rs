@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::runtime;
-use haruspex::peer::{ChangeHook, PeerBridge, changed_event};
-use serde_json::{Value, json};
+use haruspex::peer::{changed_event, ChangeHook, PeerBridge};
+use serde_json::{json, Value};
 use tauri::{Emitter, Manager, State};
 
 #[derive(Default)]
@@ -88,7 +88,9 @@ pub fn run() {
             tracing::info!(name = %name, path = %data_dir.display(), "starting tauri peer");
             app.manage(StartupError::default());
             match tauri::async_runtime::block_on(runtime::open(data_dir, name, on_change)) {
-                Ok(bridge) => app.manage(bridge),
+                Ok(bridge) => {
+                    app.manage(bridge);
+                }
                 Err(error) => {
                     tracing::error!(error = %error, "tauri peer startup failed");
                     app.manage(StartupError(std::sync::RwLock::new(Some(error))));

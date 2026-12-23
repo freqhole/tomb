@@ -4,7 +4,8 @@
 .hx-accent-swatch:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }
 .hx-accent-swatch[aria-checked="true"] { outline: 2px solid var(--hx-text); outline-offset: 2px; }
 .hx-accent-swatch[aria-checked="true"]:focus-visible { outline-color: var(--hx-accent); }
-.hx-accent-swatch--none { border: 2px dashed var(--hx-text-muted); background: transparent; }
+.hx-accent-swatch--none { background: transparent; }
+.hx-accent-swatch--none::before { content: ""; display: block; width: 100%; height: 1px; background: var(--hx-text-muted); transform: rotate(-45deg); }
 .hx-accent-swatch--pink { background: var(--hx-avatar-pink); }
 .hx-accent-swatch--violet { background: var(--hx-avatar-violet); }
 .hx-accent-swatch--blue { background: var(--hx-avatar-blue); }
