@@ -158,17 +158,35 @@ fn change_key(
     kind: DeviceOpKind,
 ) -> Result<DeviceOp, DeviceOpError> {
     sign(
-        DeviceOpStatement {
+        DeviceOpStatement::key_change(identity, signer.key(), key, deps, at, kind),
+        signer,
+        |_| None,
+    )
+}
+
+impl DeviceOpStatement {
+    pub(crate) fn key_change(
+        identity: &IdentityRef,
+        by: &PeerKey,
+        key: &PeerKey,
+        mut deps: Vec<String>,
+        at: UnixMillis,
+        kind: DeviceOpKind,
+    ) -> Self {
+        deps.sort_unstable();
+        Self {
             identity: identity.clone(),
             kind,
             key: key.clone(),
-            by: signer.key().clone(),
+            by: by.clone(),
             deps,
             at,
             label: None,
             rules: None,
-        },
-        signer,
-        |_| None,
-    )
+        }
+    }
+
+    pub(crate) fn bytes_for_signing(&self) -> Result<Vec<u8>, DeviceOpError> {
+        signing_bytes(self)
+    }
 }

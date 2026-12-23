@@ -1,6 +1,7 @@
 //! direct peer orchestration over host ports and the social service. no transport adapter or
 //! persistence implementation is required; remove with the peer facade, not the engine.
 
+mod devices;
 mod frame;
 mod inbound;
 mod outbound;
@@ -36,6 +37,14 @@ use super::{
     Cancel, Clock, DialError, IdSource, Transport,
 };
 
+pub(super) use devices::link::words as link_words;
+pub use devices::link::host::{
+    LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions,
+    NewDeviceLink,
+};
+pub use devices::link::{DeviceLinkApproval, DeviceLinkError, PeerDeviceLink};
+pub use devices::sync::{DevicePlatform, PeerSyncOptions};
+pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
 
@@ -65,7 +74,9 @@ pub struct PeerOptions {
     pub clock: Arc<dyn Clock>,
     pub ids: Arc<dyn IdSource>,
     pub reachability: Reachability,
+    pub initial_audience: PresenceAudience,
     pub relay: Option<PeerRelayOptions>,
+    pub devices: Option<PeerDeviceOptions>,
     /// the local picture store; use a separate store for each peer.
     pub avatar_store: Arc<dyn AvatarStore>,
     /// app namespaces and the audiences they may be disclosed to.
@@ -116,7 +127,9 @@ impl PeerOptions {
             clock,
             ids,
             reachability: Reachability::default(),
+            initial_audience: PresenceAudience::default(),
             relay: None,
+            devices: None,
             avatar_store: Arc::new(MemoryAvatarStore::default()),
             profile_disclosure: None,
             agent: None,
@@ -149,6 +162,14 @@ pub enum PeerError {
     Store(#[from] crate::error::StoreError),
     #[error(transparent)]
     Dial(#[from] DialError),
+    #[error(transparent)]
+    Device(#[from] crate::devices::DeviceOpError),
+    #[error(transparent)]
+    DeviceChange(#[from] DeviceChangeRefusal),
+    #[error(transparent)]
+    DeviceLink(#[from] DeviceLinkError),
+    #[error(transparent)]
+    LinkHost(#[from] LinkHostError),
 }
 
 impl From<crate::social::SocialStoreError> for PeerError {
@@ -177,6 +198,9 @@ pub struct PeerSnapshot {
     pub profile: PeerProfile,
     pub friend_profile_ext: HashMap<PeerKey, std::collections::BTreeMap<String, u64>>,
     pub version_notices: HashMap<PeerKey, VersionNotice>,
+    pub device_key: PeerKey,
+    #[cfg(feature = "test-utils")]
+    pub(crate) presence_transitions: Vec<(PeerKey, bool)>,
 }
 
 pub struct PeerCore {
@@ -193,10 +217,14 @@ struct Context {
     inbound_budget: Mutex<reachability::Budget>,
     tasks: Mutex<JoinSet<()>>,
     relay_held: Mutex<HashSet<String>>,
+    relay_pushes: Mutex<HashSet<PeerKey>>,
     relay_watch: Mutex<Option<Cancel>>,
     avatar_exchanges: Mutex<HashSet<PeerKey>>,
     weak: Weak<Self>,
     versions: reachability::version::Versions,
+    directory: devices::Directory,
+    sync: devices::sync::SyncState,
+    link: Mutex<Option<PeerDeviceLink>>,
 }
 
 #[derive(Default)]
@@ -218,21 +246,27 @@ impl PeerCore {
         let runtime = Handle::try_current()
             .map_err(|_| PeerError::Invalid("peer requires a Tokio runtime"))?;
         let reachability = options.reachability;
+        let audience = options.initial_audience;
         let inner = Arc::new_cyclic(|weak| Context {
             options,
             runtime,
             state: AsyncMutex::new(State {
                 reachability,
+                audience,
                 ..State::default()
             }),
             findings: Mutex::default(),
             inbound_budget: Mutex::default(),
             tasks: Mutex::default(),
             relay_held: Mutex::default(),
+            relay_pushes: Mutex::default(),
             relay_watch: Mutex::default(),
             avatar_exchanges: Mutex::default(),
             weak: weak.clone(),
             versions: reachability::version::Versions::default(),
+            directory: devices::Directory::default(),
+            sync: devices::sync::SyncState::default(),
+            link: Mutex::default(),
         });
         let weak = Arc::downgrade(&inner);
         let subscription = inner
@@ -252,6 +286,7 @@ impl PeerCore {
             }));
         inner.start_presence();
         inner.start_relay_watch();
+        inner.start_sync();
         Ok(Self {
             inner,
             subscription,
@@ -265,6 +300,21 @@ impl PeerCore {
         if let Some(finding) = self.inner.inbound_budget.lock().unwrap().summary() {
             findings.push(finding);
         }
+        if self
+            .inner
+            .device_set(self.inner.key())
+            .await?
+            .is_some_and(|set| {
+                !set.devices
+                    .iter()
+                    .any(|entry| entry.status == crate::devices::DeviceStatus::Active)
+            })
+        {
+            findings.push(PeerFinding {
+                code: "device_conflict",
+                detail: "a device conflict suspended all active devices".to_owned(),
+            });
+        }
         let social = self
             .inner
             .read(self.inner.scope(state.known.iter()))
@@ -275,12 +325,15 @@ impl PeerCore {
             avatars: self.inner.avatar_views(&social, &profile.card).await?,
             friend_profile_ext: self.inner.friend_ext_versions(&social).await?,
             version_notices: self.inner.versions.notices(),
+            device_key: self.inner.options.signer.key().clone(),
             profile,
             social,
             findings,
             audience: state.audience,
             reachability: state.reachability,
             online: state.presence.online(),
+            #[cfg(feature = "test-utils")]
+            presence_transitions: state.presence.transitions.clone(),
         })
     }
 
@@ -291,15 +344,26 @@ impl PeerCore {
             if tasks.is_empty() {
                 return Ok(());
             }
+
             while let Some(result) = tasks.join_next().await {
                 result?;
             }
         }
     }
+
+    #[cfg(feature = "test-utils")]
+    pub(crate) async fn remember_scenario_peer(&self, peer: &PeerKey) -> Result<(), PeerError> {
+        self.inner.ensure_hydrated().await?;
+        let mut state = self.inner.state.lock().await;
+        self.inner.remember(&mut state, peer.clone()).await
+    }
 }
 
 impl Drop for PeerCore {
     fn drop(&mut self) {
+        if let Some(link) = self.device_link() {
+            link.cancel();
+        }
         self.subscription.cancel();
         self.inner.tasks.lock().unwrap().abort_all();
     }
@@ -340,7 +404,10 @@ impl Context {
     }
 
     fn key(&self) -> &PeerKey {
-        self.options.signer.key()
+        self.options
+            .devices
+            .as_ref()
+            .map_or_else(|| self.options.signer.key(), |devices| &devices.identity)
     }
 
     fn scope<'a>(&self, peers: impl IntoIterator<Item = &'a PeerKey>) -> SocialScope {

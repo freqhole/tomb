@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, fmt};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+};
 
 use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -47,7 +50,48 @@ pub fn parse_scenario(input: &str) -> serde_json::Result<Scenario> {
     let mut json = serde_json::Deserializer::from_str(input);
     let Object(scenario) = Object::deserialize(&mut json)?;
     json.end()?;
+    validate_cast(&scenario).map_err(de::Error::custom)?;
     Ok(scenario)
+}
+
+fn validate_cast(scenario: &Scenario) -> Result<(), String> {
+    let declared: BTreeSet<_> = scenario.cast.iter().copied().collect();
+    if declared.len() != scenario.cast.len() {
+        return Err("duplicate scenario cast address".into());
+    }
+    for &address in &scenario.cast {
+        if let Some((_, device)) = address.as_str().split_once('.') {
+            if !scenario
+                .peers
+                .as_ref()
+                .and_then(|peers| peers.get(&address))
+                .is_some_and(|setup| {
+                    setup.identity == Some(address.identity())
+                        && setup.device.as_deref() == Some(device)
+                })
+            {
+                return Err(format!(
+                    "missing or mismatched device setup for {}",
+                    address.as_str()
+                ));
+            }
+        }
+    }
+    for address in scenario.steps.iter().filter_map(|step| match step {
+        ScenarioStep::Do { peer, .. } | ScenarioStep::Expect { peer, .. } => Some(peer),
+        ScenarioStep::Offline { offline } => Some(offline),
+        ScenarioStep::Online { online } => Some(online),
+        ScenarioStep::Restart { restart } => Some(restart),
+        ScenarioStep::Settle { .. } | ScenarioStep::Advance { .. } => None,
+    }) {
+        if !declared.contains(address) {
+            return Err(format!(
+                "undeclared scenario cast address {}",
+                address.as_str()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// one step in the shared JSON format. command arguments and expectation fields are open.
@@ -166,6 +210,16 @@ pub fn parse_duration(text: &str) -> Result<i64, String> {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
 pub struct PeerSetup {
+    #[serde(default, deserialize_with = "present")]
+    pub identity: Option<CastName>,
+    #[serde(default, deserialize_with = "present")]
+    pub device: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    pub linked: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub knows: Option<Vec<CastName>>,
+    #[serde(default, deserialize_with = "sync")]
+    pub sync: Option<SyncSetup>,
     #[serde(default, deserialize_with = "agent")]
     pub agent: Option<AgentInfo>,
     #[serde(default, deserialize_with = "features")]
@@ -188,10 +242,46 @@ pub struct PeerSetup {
     pub notice: Option<Fields>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct SyncSetup {
+    pub identity: CastName,
+    #[serde(default, deserialize_with = "present")]
+    pub members: Option<Vec<CastName>>,
+    #[serde(default, deserialize_with = "present")]
+    pub siblings: Option<Vec<CastName>>,
+    #[serde(default, deserialize_with = "present")]
+    pub clock_ahead_ms: Option<UnixMillis>,
+    #[serde(default, deserialize_with = "present")]
+    pub edges: Option<usize>,
+    #[serde(default, deserialize_with = "present")]
+    pub idb: Option<bool>,
+    #[serde(default, deserialize_with = "present")]
+    pub platform: Option<String>,
+}
+
+fn sync<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SyncSetup>, D::Error> {
+    let Object(setup): Object<SyncSetup> = Object::deserialize(deserializer)?;
+    if setup.edges.is_some_and(|edges| edges > 2_000) {
+        return Err(de::Error::custom("sync edge count must be at most 2,000"));
+    }
+    if setup.platform.as_deref().is_some_and(|platform| {
+        !matches!(
+            platform,
+            "web" | "desktop" | "android" | "ios" | "server" | "other"
+        )
+    }) {
+        return Err(de::Error::custom("unsupported sync platform"));
+    }
+    Ok(Some(setup))
+}
+
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Sends {
     Unsigned,
+    UnsignedFirstRetry,
     TamperedDeadline,
     VouchedClaim,
 }

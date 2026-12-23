@@ -4,13 +4,16 @@ use crate::{
     identity::PeerKey,
     protocol::{kinds::avatar::AvatarMessage, CoreMessage, RelayMessage},
     social::{
-        decision_ids_for, friend_outcome_body, Admission, ContactProfile, FriendOutcome,
-        FriendRequestStatus, RelayDelivery, RelayEvent, SocialError,
+        decision_ids_for, friend_outcome_body, Admission, ContactProfile, DirectEvent,
+        FriendOutcome, FriendRequestStatus, OriginProofError, Reachability, RelayDelivery,
+        RelayEvent, SocialError,
     },
 };
 use serde_json::Value;
 
 use super::{
+    devices::link::wire as link,
+    devices::Sender,
     frame::{self, WireMessage},
     profile::{agrees_on_avatar, AvatarExchange},
     proof,
@@ -19,31 +22,29 @@ use super::{
 };
 use crate::peer::Stream;
 
+#[derive(Default)]
+struct Session {
+    relay_agreed: bool,
+    avatar_agreed: bool,
+    started: bool,
+}
+
 impl Context {
-    pub(super) async fn inbound(self: &Arc<Self>, from: &PeerKey, stream: &dyn Stream) {
+    pub(super) async fn inbound(self: &Arc<Self>, device: &PeerKey, stream: &dyn Stream) {
         if let Err(error) = self.ensure_hydrated().await {
             self.finding("inbound_error", error);
             stream.close();
             return;
         }
-        let mut allow_flush = false;
-        let mut relay_agreed = false;
-        let mut avatar_agreed = false;
+        let mut arrived = None;
+        let mut session = Session::default();
         loop {
             match stream.next_frame().await {
                 Ok(Some(frame)) => {
-                    let admission = match self.admit(from, &frame).await {
-                        Ok(Admission::Drop) => {
-                            stream.close();
-                            return;
-                        }
-                        Ok(admission) => admission,
-                        Err(error) => {
-                            self.finding("inbound_error", error);
-                            stream.close();
-                            return;
-                        }
-                    };
+                    if !self.budget_frame(device, &frame).await {
+                        stream.close();
+                        return;
+                    }
                     let wire = match frame::decode_wire(&frame) {
                         Ok(wire) => wire,
                         Err(error) => {
@@ -51,25 +52,9 @@ impl Context {
                             continue;
                         }
                     };
-                    let silent = admission == Admission::ProcessSilently;
-                    if let Some(kind) = wire.kind() {
-                        if self.refuses_version(from, kind, stream, silent).await {
-                            stream.close();
-                            return;
-                        }
-                    }
-                    match self
-                        .dispatch(
-                            from,
-                            stream,
-                            wire,
-                            silent,
-                            &mut relay_agreed,
-                            &mut avatar_agreed,
-                        )
-                        .await
-                    {
-                        Ok(admitted) => allow_flush |= admitted,
+                    match self.route(device, stream, &mut session, &frame, wire).await {
+                        Ok(Some(from)) => arrived = Some(from),
+                        Ok(None) => {}
                         Err(error) => self.finding("inbound_error", error),
                     }
                 }
@@ -81,35 +66,146 @@ impl Context {
             }
         }
         stream.close();
-        if allow_flush {
+        if let Some(from) = arrived {
             let mut state = self.state.lock().await;
-            if let Err(error) = self.flush(&mut state, from).await {
+            if let Err(error) = self.flush(&mut state, &from).await {
                 self.finding("inbound_error", error);
             }
         }
     }
 
+    async fn route(
+        self: &Arc<Self>,
+        device: &PeerKey,
+        stream: &dyn Stream,
+        session: &mut Session,
+        frame: &[u8],
+        wire: WireMessage,
+    ) -> Result<Option<PeerKey>, PeerError> {
+        let sender = self.resolve_device(device).await?;
+        let opening = !std::mem::replace(&mut session.started, true);
+        if opening
+            && matches!(&wire, WireMessage::Core(message)
+            if matches!(message.as_ref(), CoreMessage::Hello { capabilities, .. }
+                if link::agrees(capabilities)))
+        {
+            self.drop_frame(frame);
+            stream.close();
+            return Ok(None);
+        }
+        if matches!(sender, Sender::Removed)
+            || matches!(sender, Sender::Suspended(_)) && !matches!(&wire, WireMessage::Devices(_))
+        {
+            self.drop_frame(frame);
+            stream.close();
+            return Ok(None);
+        }
+        if let WireMessage::Devices(message) = wire {
+            if !self.receive_device_ops(device, sender, message).await? {
+                self.drop_frame(frame);
+            }
+            return Ok(None);
+        }
+        let sibling = matches!(sender, Sender::Sibling);
+        if opening
+            && self.sync_options().is_some()
+            && (sibling || matches!(self.state.lock().await.reachability, Reachability::Open))
+            && frame.len() <= crate::sync::messages::MAX_BYTES
+        {
+            if let WireMessage::Core(message) = &wire {
+                if let CoreMessage::Hello { capabilities, .. } = message.as_ref() {
+                    if let Some(version) = super::devices::sync::version(capabilities) {
+                        self.accept_sync(device, stream, version).await?;
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        if sibling
+            && !matches!(&wire, WireMessage::Avatar(_))
+            && !matches!(&wire, WireMessage::Core(message)
+                if matches!(message.as_ref(), CoreMessage::Hello { capabilities, .. }
+                    if agrees_on_avatar(&capabilities.features)))
+        {
+            return Ok(None);
+        }
+        let unknown = matches!(sender, Sender::Unknown);
+        let mut from = match &sender {
+            Sender::Friend(identity) => identity,
+            Sender::Sibling => self.key(),
+            _ => device,
+        }
+        .clone();
+        let quiet =
+            unknown && matches!(self.state.lock().await.reachability, Reachability::Friends);
+        if let WireMessage::Core(message) = &wire {
+            if let Some(claim) =
+                proof::claimed_author(message).filter(|_| self.options.devices.is_some())
+            {
+                let Ok(claim) = PeerKey::parse(claim) else {
+                    self.drop_frame(frame);
+                    return Ok(None);
+                };
+                if claim == *self.key() || !unknown && from != claim {
+                    self.drop_frame(frame);
+                    return Ok(None);
+                }
+                if quiet && claim != *device && message.friend_authority().is_empty() {
+                    self.drop_frame(frame);
+                    return Ok(None);
+                }
+                from = claim;
+            }
+        }
+        let silent = if sibling {
+            true
+        } else {
+            match self.admit(&from, frame).await? {
+                Admission::Drop => {
+                    stream.close();
+                    return Ok(None);
+                }
+                Admission::Answer => quiet,
+                Admission::ProcessSilently => true,
+            }
+        };
+        if quiet {
+            self.drop_frame(frame);
+        }
+        if let Some(kind) = wire.kind() {
+            if !sibling && self.refuses_version(&from, kind, stream, silent).await {
+                stream.close();
+                return Ok(None);
+            }
+        }
+        self.dispatch(&from, device, stream, wire, (silent, quiet), session)
+            .await
+            .map(|admitted| admitted.then_some(from))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn dispatch(
         self: &Arc<Self>,
         from: &PeerKey,
+        device: &PeerKey,
         stream: &dyn Stream,
         wire: WireMessage,
-        silent: bool,
-        relay_agreed: &mut bool,
-        avatar_agreed: &mut bool,
+        (silent, quiet): (bool, bool),
+        session: &mut Session,
     ) -> Result<bool, PeerError> {
+        let sibling = from == self.key() && self.options.devices.is_some();
         let message = match wire {
             WireMessage::Core(message) => *message,
             WireMessage::Avatar(message) => {
                 if let AvatarMessage::Request { hash, .. } = message {
-                    if *avatar_agreed && !silent {
-                        self.serve_avatar(from, stream, hash).await?;
+                    if session.avatar_agreed && (!silent || sibling) {
+                        self.serve_avatar(from, device, stream, hash).await?;
                     }
                 }
                 return Ok(false);
             }
             WireMessage::Relay(message) => {
-                if !*relay_agreed {
+                if !session.relay_agreed {
                     self.finding(
                         "relay_not_agreed",
                         "a relay message on a stream that did not agree on relay-items was dropped",
@@ -149,7 +245,7 @@ impl Context {
                     }
                 };
             }
-            WireMessage::Other => {
+            WireMessage::Other | WireMessage::Devices(_) => {
                 self.finding("unsupported_message", "ignored an unsupported core frame");
                 return Ok(false);
             }
@@ -179,7 +275,7 @@ impl Context {
                 .await?;
             }
             CoreMessage::Heartbeat { .. } => {
-                self.receive_presence(from, from).await?;
+                self.receive_presence(from, device).await?;
                 self.start_avatar_exchange(from, AvatarExchange::Arrival);
             }
             CoreMessage::Hello {
@@ -188,10 +284,11 @@ impl Context {
                 ..
             } => {
                 self.observe_version(from, &capabilities);
-                *relay_agreed = super::relay::relay_configured(self)
+                session.relay_agreed = !sibling
+                    && super::relay::relay_configured(self)
                     && super::relay::is_relay_feature(&capabilities.features);
-                *avatar_agreed = agrees_on_avatar(&capabilities.features);
-                let avatar = if *avatar_agreed && !silent {
+                session.avatar_agreed = agrees_on_avatar(&capabilities.features);
+                let avatar = if session.avatar_agreed && (!silent || sibling) {
                     self.advertised_avatar(from).await?
                 } else {
                     None
@@ -207,7 +304,7 @@ impl Context {
                     capabilities: super::relay::local_capabilities(self),
                 };
                 stream.send(frame::encode(&reply)?).await?;
-                if *avatar_agreed
+                if session.avatar_agreed
                     && !silent
                     && self
                         .learn_avatar(from, avatar_blob_id.as_deref())
@@ -217,15 +314,17 @@ impl Context {
                     self.start_avatar_exchange(from, AvatarExchange::Learned);
                 }
                 if capabilities.features.get(RELAY_PULL_FEATURE) == Some(&1) {
-                    if *relay_agreed
+                    if session.relay_agreed
                         && !self
                             .refuses_version(from, RELAY_PULL_FEATURE, stream, silent)
                             .await
                     {
-                        super::relay::serve_target(self, from, stream).await?;
+                        super::relay::serve_target(self, from, device, stream).await?;
                         return Ok(true);
                     }
                     stream.close();
+                } else if session.relay_agreed && !silent && self.options.devices.is_some() {
+                    super::relay::push_on_arrival(self, from, device);
                 }
             }
             CoreMessage::HelloOk {
@@ -282,27 +381,26 @@ impl Context {
                     )
                     .map_err(PeerError::Invalid)?;
                     let request_id = id.as_str().to_owned();
-                    let result = self
-                        .social()
-                        .receive_direct(
-                            &scope,
-                            from,
-                            RelayDelivery::new(self.key().clone(), &evidence),
-                            event,
-                            now,
-                            &ids,
-                        )
-                        .await;
+                    let result = match self.prove_direct(from, device, &evidence, event).await? {
+                        Ok(proved) => {
+                            self.social()
+                                .receive_verified_direct(&scope, proved, now, &ids)
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
                     match result {
                         Err(SocialError::OriginProof(error)) => {
                             use crate::social::OriginProofError::*;
-                            self.finding(
-                                match error {
-                                    Missing => "friend_request_without_proof",
-                                    Invalid => "friend_proof_invalid",
-                                },
-                                error,
-                            );
+                            if !quiet {
+                                self.finding(
+                                    match error {
+                                        Missing => "friend_request_without_proof",
+                                        Invalid => "friend_proof_invalid",
+                                    },
+                                    error,
+                                );
+                            }
                         }
                         Err(error) => self.finding(
                             match kind {
@@ -328,6 +426,9 @@ impl Context {
                                 return Ok(false);
                             }
                             self.remember(&mut state, from.clone()).await?;
+                            if accepted {
+                                self.adopt_authority(from).await?;
+                            }
                             if !silent && replayed && kind == "incoming_friend_request" {
                                 if let Some(body) =
                                     self.resolved_duplicate(from, &request_id).await?
@@ -336,6 +437,7 @@ impl Context {
                                 }
                             }
                             self.reconcile(&mut state).await?;
+                            self.capture_local_change(&state).await;
                             if accepted && !silent {
                                 if let Err(error) = self.beat_to(&mut state, from).await {
                                     self.finding("presence_send_failed", error);
@@ -348,6 +450,30 @@ impl Context {
             }
         }
         Ok(false)
+    }
+
+    async fn prove_direct(
+        &self,
+        author: &PeerKey,
+        device: &PeerKey,
+        evidence: &[u8],
+        event: RelayEvent,
+    ) -> Result<Result<DirectEvent, SocialError>, PeerError> {
+        let _gate = self.directory.gate.lock().await;
+        let held = self.held_authority(author).await?;
+        let proof = DirectEvent::verify(
+            author,
+            device,
+            RelayDelivery::new(self.key().clone(), evidence),
+            event,
+            &held,
+        );
+        if let Ok(proved) = &proof {
+            if !self.keep_authority(author, proved.proved()).await? {
+                return Ok(Err(SocialError::OriginProof(OriginProofError::Invalid)));
+            }
+        }
+        Ok(proof)
     }
 
     async fn resolved_duplicate(

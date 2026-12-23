@@ -35,7 +35,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
     let fields: &[&str] = match remote.kind.as_str() {
         "own_profile" => &["name", "bio", "accent", "avatar"],
         "peer_settings" => &["audience", "reachability", "relay_policy"],
-        "friend_edge" | "pending_request" | "outbound_request" => &[],
+        "friend_edge" | "pending_request" | "outbound_request" | "device_activity" => &[],
         _ => return invalid,
     };
     let incoming = &remote.record;

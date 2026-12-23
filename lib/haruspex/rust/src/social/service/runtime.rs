@@ -18,6 +18,8 @@ mod friend;
 mod inbound;
 mod resolve;
 
+pub(crate) use inbound::DirectEvent;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendRefusal {
     SelfRequest,

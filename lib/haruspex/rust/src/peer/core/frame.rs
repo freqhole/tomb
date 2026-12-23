@@ -1,3 +1,4 @@
+use crate::protocol::codec::{DeviceOpsMessage, DEVICE_OPS_KINDS};
 use crate::protocol::{
     decode_with_registry, encode_with_registry, kinds::avatar, CodecError, CoreMessage,
     RegisteredKind, RegisteredMessage, RelayMessage, RELAY_ITEM_KINDS,
@@ -16,6 +17,7 @@ pub(super) enum WireMessage {
     Core(Box<CoreMessage>),
     Relay(RelayMessage),
     Avatar(avatar::AvatarMessage),
+    Devices(DeviceOpsMessage),
     Other,
 }
 
@@ -25,6 +27,7 @@ impl WireMessage {
             Self::Core(message) => Some(message.message_type()),
             Self::Relay(message) => Some(message.message_type()),
             Self::Avatar(message) => Some(message.message_type()),
+            Self::Devices(message) => Some(message.message_type()),
             Self::Other => None,
         }
     }
@@ -45,6 +48,15 @@ pub(super) fn decode_wire(frame: &[u8]) -> Result<WireMessage, CodecError> {
             _ => WireMessage::Other,
         });
     }
+    if DEVICE_OPS_KINDS
+        .iter()
+        .any(|entry| value["type"] == entry.ty)
+    {
+        return Ok(match decode_with_registry(value, DEVICE_OPS_KINDS)? {
+            RegisteredMessage::Registered(message) => WireMessage::Devices(message),
+            _ => WireMessage::Other,
+        });
+    }
     Ok(match decode_with_registry(value, RELAY_ITEM_KINDS)? {
         RegisteredMessage::Core(message) => WireMessage::Core(Box::new(message)),
         RegisteredMessage::Registered(message) => WireMessage::Relay(message),
@@ -59,7 +71,7 @@ pub(super) fn encode_avatar(message: avatar::AvatarMessage) -> Result<Vec<u8>, C
     )?)
 }
 
-fn check_size(frame: &[u8]) -> Result<(), CodecError> {
+pub(super) fn check_size(frame: &[u8]) -> Result<(), CodecError> {
     if frame.len() > MAX_FRAME_BYTES {
         return Err(CodecError::MessageTooLarge {
             size: frame.len(),

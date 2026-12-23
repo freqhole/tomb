@@ -101,7 +101,7 @@ pub(super) async fn send(
     args: &Fields,
 ) -> Result<ProbeView, String> {
     let kind = args.get("message").and_then(Value::as_str);
-    if !matches!(kind, Some("hello" | "relay-put" | "pull")) {
+    if !matches!(kind, Some("hello" | "relay-put" | "pull" | "device-link")) {
         return Err("unknown probe message".to_owned());
     }
     let count = match args.get("frames") {
@@ -116,7 +116,11 @@ pub(super) async fn send(
     let message = if kind == Some("relay-put") {
         json!({"type": "haruspex:relay-put", "v": 1, "kind": "app:probe", "target": to_text, "payload": "YQ"})
     } else {
-        let mut features = json!({"relay-items": 1});
+        let mut features = if kind == Some("device-link") {
+            json!({"device-link": 1})
+        } else {
+            json!({"relay-items": 1})
+        };
         if kind == Some("pull") {
             features["relay-pull"] = json!(1);
         }

@@ -16,10 +16,12 @@ castDirectory
 castKey
 castSigner
 countingTransport
+createBootstrapTestPorts
 createLoopbackNetwork
 createLychgateClientDouble
 createLychgateSelectionDouble
 createManualClock
+createMemoryBootstrapStore
 createScenarioStepper
 createSeqIds
 expectDeclaredNotices

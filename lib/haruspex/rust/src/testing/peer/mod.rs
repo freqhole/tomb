@@ -21,7 +21,7 @@ pub use cast::{cast_by_key, cast_key, cast_member, cast_signer, CastMember, Cast
 pub use clock::ManualClock;
 pub use format::{
     parse_duration, parse_scenario, Advance, Alters, Fields, Holds, PeerSetup, Scenario,
-    ScenarioReachability, ScenarioStep, Sends, Settle,
+    ScenarioReachability, ScenarioStep, Sends, Settle, SyncSetup,
 };
 pub use loopback::LoopbackNetwork;
 pub use runner::{

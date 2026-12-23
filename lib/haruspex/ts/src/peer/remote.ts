@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import { isAvatarData, isAvatarHash } from "../avatar/value.js";
+import type { ExistingDeviceState } from "../devices/link/machine.js";
 import { parsePeerKey, type PeerKey } from "../identity/index.js";
 import { ProfileExtSchema } from "../protocol/shared.js";
 import { friendEdgeSchema } from "../record/friend-edge.js";
@@ -12,7 +13,7 @@ import { ContactProfileSchema } from "../social/profile/contact-profile.js";
 import { parsePresenceAudience } from "../social/profile/presence.js";
 import { parseReachability } from "../social/profile/reachability.js";
 import { parseSemver } from "../version/semver.js";
-import type { Peer, PeerCapability, PeerResult, ProfileUpdateError } from "./api.js";
+import type { Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerResult, ProfileUpdateError } from "./api.js";
 import type { Cancel } from "./ports.js";
 import { projectSnapshot } from "./snapshot.js";
 
@@ -42,7 +43,7 @@ export interface Channel {
 
 export type RemotePeer = Pick<Peer,
   "snapshot" | "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
-  "setReachability" | "setPresenceAudience" | "profile" | "capabilities">;
+  "setReachability" | "setPresenceAudience" | "profile" | "devices" | "capabilities">;
 
 const version = z.number().int().positive();
 const wireProfile = ContactProfileSchema.extend({
@@ -70,6 +71,7 @@ const wireAvatar = z.union([
 
 const baseSnapshot = z.object({
   key: z.string(),
+  deviceKey: z.string().optional(),
   name: z.string(),
   edges: z.array(z.unknown()),
   pendingRequests: z.array(z.unknown()),
@@ -79,6 +81,8 @@ const baseSnapshot = z.object({
   reachability: z.unknown(),
   findings: z.array(z.object({ code: z.string(), detail: z.string() })),
 });
+
+const deviceError = z.enum(["refused", "busy", "bad_offer", "expired", "not_active", "would_leave_no_devices"]);
 const wireSnapshot = z.union([
   baseSnapshot.extend({
     profile: wireProfile,
@@ -103,8 +107,7 @@ function peerKey(text: string): PeerKey {
   return parsed.peer_key;
 }
 
-function result(reply: BridgeReply): PeerResult {
-  if (reply.ok) return { ok: true };
+function failure(reply: Extract<BridgeReply, { ok: false }>): PeerFailure {
   const { code, message, capability } = reply.error;
   if (code === "not_implemented" && capability !== undefined) {
     return { ok: false, reason: "not_implemented", capability: capability as PeerCapability };
@@ -115,7 +118,56 @@ function result(reply: BridgeReply): PeerResult {
       ? { ok: false, reason: "invalid_profile", error: parsed.data, detail: message }
       : { ok: false, reason: "failed", detail: `the bridge sent an invalid profile error: ${message}` };
   }
-  return { ok: false, reason: code === "refused" ? "refused" : "failed", detail: message };
+  const parsed = deviceError.safeParse(code);
+  return { ok: false, reason: parsed.success ? parsed.data : "failed", detail: message };
+}
+
+// controls are bound to an offer, so a stale tab cannot confirm the next ceremony.
+const linkView = z.object({
+  id: z.string().min(1),
+  state: z.custom<ExistingDeviceState>((state) =>
+    z.object({ phase: z.string(), offer: z.object({ nonce: z.string().length(22) }) }).safeParse(state).success),
+  words: z.array(z.string()).length(4).nullable(),
+});
+
+function remoteLink(channel: Channel, initial: unknown): PeerDeviceLink {
+  let view = linkView.parse(initial);
+  const params = { id: view.id };
+  const listeners = new Set<(state: ExistingDeviceState) => void>();
+  let tail = Promise.resolve();
+  const enqueue = (work: () => Promise<void>) => {
+    tail = tail.then(work).catch((error) => { console.error("device link bridge call failed", error); });
+  };
+  const call = async (method: string, extra?: Record<string, unknown>) => {
+    const reply = await channel.call({ method, params: extra === undefined ? params : { ...params, ...extra } });
+    if (!reply.ok) throw new Error(`${method} failed: ${reply.error.code}: ${reply.error.message}`);
+    return reply.value;
+  };
+  const refresh = async () => {
+    view = linkView.parse(await call("deviceLinkRead"));
+    for (const listener of listeners) listener(view.state);
+  };
+  let stop: Cancel | undefined;
+  const control = (method: string, extra?: Record<string, unknown>) => enqueue(async () => {
+    await call(method, extra);
+    await refresh();
+  });
+  return {
+    state: () => view.state,
+    words: () => view.words ?? undefined,
+    idle: () => tail,
+    confirm: (ok) => control("deviceLinkConfirm", { ok }),
+    cancel: () => control("deviceLinkCancel"),
+    subscribe(listener) {
+      listeners.add(listener);
+      stop ??= channel.onEvent(({ type }) => { if (type === "changed") enqueue(refresh); });
+      enqueue(refresh);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) { stop?.(); stop = undefined; }
+      };
+    },
+  };
 }
 
 export function createRemotePeer(channel: Channel): RemotePeer {
@@ -129,7 +181,8 @@ export function createRemotePeer(channel: Channel): RemotePeer {
 
   async function command(method: string, params: Record<string, unknown>): Promise<PeerResult> {
     try {
-      return result(await channel.call({ method, params }));
+      const reply = await channel.call({ method, params });
+      return reply.ok ? { ok: true } : failure(reply);
     } catch (error) {
       return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
     }
@@ -157,7 +210,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         reachability: parseReachability(wire.reachability),
         findings: wire.findings,
         versionNotices: wire.versionNotices ?? {},
-        devices: { currentKey: key, now: 0 },
+        devices: { currentKey: wire.deviceKey === undefined ? key : peerKey(wire.deviceKey), now: 0 },
       });
       supportsProfiles = wire.profile !== undefined;
       return snapshot;
@@ -178,6 +231,23 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       update: (patch) => supportsProfiles === false
         ? Promise.resolve({ ok: false, reason: "not_implemented", capability: "setProfile" })
         : command("profileUpdate", { patch }),
+    },
+    devices: {
+      openLinkOffer: async (options) => {
+        const answer = await command("openLinkOffer", options === undefined ? {} : { options });
+        return answer.ok ? { ok: false, reason: "failed", detail: "the bridge did not supply a link offer" } : answer;
+      },
+      async linkNewDevice(offerText, gate) {
+        if (gate !== undefined) return { ok: false, reason: "not_implemented", capability: "deviceLink" };
+        try {
+          const reply = await channel.call({ method: "linkNewDevice", params: { offerText } });
+          return reply.ok ? { ok: true, value: remoteLink(channel, reply.value) } : failure(reply);
+        } catch (error) {
+          return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+        }
+      },
+      removeDevice: (key) => command("removeDevice", { key }),
+      restoreDevice: (key) => command("restoreDevice", { key }),
     },
     capabilities: () => new Set([
       "addFriend", "respondToRequest", "requestInbox", "requestOutcomes", "friendDirectory",

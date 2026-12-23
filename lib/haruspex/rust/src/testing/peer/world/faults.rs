@@ -1,4 +1,8 @@
-use std::{io, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    sync::{Arc, Mutex},
+};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -24,9 +28,11 @@ pub(super) struct Outgoing<T> {
 #[derive(Clone)]
 pub(super) struct Faults {
     pub sends: Option<Sends>,
+    pub request_attempts: Arc<Mutex<HashMap<(PeerKey, String), u8>>>,
     pub alters: Option<Alters>,
     pub wrong_avatar: bool,
     pub previous: Option<(CastName, ManualClock)>,
+    pub sync_totals: Option<super::sync::SyncTotals>,
 }
 
 struct AlterFrame {
@@ -124,10 +130,13 @@ impl<T: Transport> Transport for Outgoing<T> {
 
 impl Faults {
     fn active(&self) -> bool {
-        matches!(self.sends, Some(Sends::Unsigned | Sends::TamperedDeadline))
-            || self.alters == Some(Alters::Payload)
+        matches!(
+            self.sends,
+            Some(Sends::Unsigned | Sends::UnsignedFirstRetry | Sends::TamperedDeadline)
+        ) || self.alters == Some(Alters::Payload)
             || self.wrong_avatar
             || self.previous.is_some()
+            || self.sync_totals.is_some()
     }
 }
 
@@ -135,6 +144,9 @@ impl Faults {
 impl Stream for AlterFrame {
     async fn send(&self, frame: Vec<u8>) -> io::Result<()> {
         let mut message: Value = serde_json::from_slice(&frame)?;
+        if let Some(totals) = &self.faults.sync_totals {
+            totals.count(&message);
+        }
         if let Some((name, clock)) = &self.faults.previous {
             let fields = match message["type"].as_str() {
                 Some("friend-request") => Some(["sentAt", "expiresAt"]),
@@ -164,6 +176,23 @@ impl Stream for AlterFrame {
             match mode {
                 Sends::Unsigned => {
                     body.remove("signature");
+                }
+                Sends::UnsignedFirstRetry => {
+                    if body.get("type").and_then(Value::as_str) == Some("friend-request")
+                        && body
+                            .get("requestId")
+                            .and_then(Value::as_str)
+                            .is_some_and(|id| {
+                                let mut attempts = self.faults.request_attempts.lock().unwrap();
+                                let count = attempts
+                                    .entry((self.peer.clone(), id.to_owned()))
+                                    .or_default();
+                                *count = count.saturating_add(1);
+                                *count == 2
+                            })
+                    {
+                        body.remove("signature");
+                    }
                 }
                 Sends::TamperedDeadline => {
                     for field in ["expiresAt", "requestDeadline"] {

@@ -93,6 +93,10 @@
             "types": "./dist/peer/peer.d.ts",
             "import": "./dist/peer/peer.js"
         },
+        "./peer/bootstrap": {
+            "types": "./dist/peer/bootstrap/bootstrap.d.ts",
+            "import": "./dist/peer/bootstrap/bootstrap.js"
+        },
         "./transport": {
             "types": "./dist/transport/index.d.ts",
             "import": "./dist/transport/index.js"

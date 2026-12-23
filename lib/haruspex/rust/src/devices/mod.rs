@@ -28,6 +28,10 @@ pub use statement::{
 };
 pub use store::DeviceOpStore;
 
+pub(crate) fn proves_op(identity: &IdentityRef, op: &DeviceOp) -> bool {
+    &op.statement.identity == identity && replay::inspect(op).1.is_none()
+}
+
 #[cfg(test)]
 mod authority_v1_tests;
 #[cfg(all(test, feature = "test-utils"))]

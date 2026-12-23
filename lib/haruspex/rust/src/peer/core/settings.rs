@@ -150,6 +150,37 @@ pub(super) async fn save_change(
     Ok(())
 }
 
+pub(super) async fn put_peers(
+    tx: &mut dyn SocialTransaction,
+    peers: &HashSet<PeerKey>,
+    now: UnixMillis,
+) -> Result<(), PeerError> {
+    let id = RecordId::new(INDEX_ID).map_err(PeerError::Invalid)?;
+    put(tx, INDEX_KIND, &id, now, serde_json::to_value(peers)?).await
+}
+
+pub(super) async fn load_values(
+    tx: &mut dyn SocialTransaction,
+) -> Result<serde_json::Map<String, Value>, PeerError> {
+    let id = RecordId::new(SETTINGS_ID).map_err(PeerError::Invalid)?;
+    Ok(tx
+        .load_opaque(SETTINGS_KIND, &id, RecordLimits::DEFAULT)
+        .await?
+        .filter(|row| row.deleted_at.is_none())
+        .map(|row| serde_json::from_value(row.value))
+        .transpose()?
+        .unwrap_or_default())
+}
+
+pub(super) async fn put_values(
+    tx: &mut dyn SocialTransaction,
+    now: UnixMillis,
+    values: serde_json::Map<String, Value>,
+) -> Result<(), PeerError> {
+    let id = RecordId::new(SETTINGS_ID).map_err(PeerError::Invalid)?;
+    put(tx, SETTINGS_KIND, &id, now, Value::Object(values)).await
+}
+
 async fn save(
     store: &dyn SocialStore,
     kind: &str,

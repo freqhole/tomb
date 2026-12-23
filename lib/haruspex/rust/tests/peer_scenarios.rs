@@ -12,67 +12,12 @@ use haruspex::{
     version::{evaluate_peer, Verdict},
 };
 
-const PASSING: &[&str] = &[
-    "arrival-flushes-outbox",
-    "avatar-at-cap-delivered",
-    "avatar-fetched-from-friend",
-    "avatar-hash-mismatch-dropped",
-    "avatar-refused-to-stranger",
-    "block-declines-pending",
-    "blocked-peer-costs-nothing",
-    "blocked-peer",
-    "blocked-then-unblocked",
-    "clock-jump-sends-one-round",
-    "connect",
-    "declined",
-    "default-is-friends",
-    "deprecated-version-warns",
-    "duplicate-copies-deduped",
-    "expired",
-    "friend-name-from-card",
-    "friend-request",
-    "friends-only-relay-put-from-stranger-dropped",
-    "goes-stale-after-timeout",
-    "nobody-answers-no-one",
-    "nobody-drops-pushed-outcome-for-own-request",
-    "nobody-pull-empty-closes",
-    "nobody-pull-without-feature-advertisement",
-    "nobody-pulls-held-outcome-from-configured-relay",
-    "offline-request-via-relay",
-    "older-and-newer-interoperate-both-ways",
-    "presence-hidden-from-stranger",
-    "presence-nobody-setting",
-    "presence-visible-to-friends",
-    "previous-peer",
-    "profile-edit-reaches-friend",
-    "profile-ext-namespaces-independent",
-    "profile-hidden-from-stranger",
-    "rate-limit-drops-flood",
-    "relay-cannot-extend-deadline",
-    "relay-cannot-forge",
-    "relay-refuses-stranger",
-    "relay-stops-retry-after-ack",
-    "request-offline-retry",
-    "retired-version-refused-with-notice",
-    "second-relay-delivers-when-first-is-gone",
-    "stranger-friend-request-still-evaluated",
-    "stranger-hello-gets-silence",
-    "tags-and-alias-survive-restart",
-    "tampered-deadline-dropped",
-    "unknown-agent-allowed-by-default",
-    "unsigned-request-dropped",
-    "vouchedby-claim-is-display-only",
-];
-
-const SKIPPED: &[(&str, &str)] = &[
-    ("avatar-syncs-to-sibling", "requires sibling device sync"),
-    ("profile-syncs-to-sibling", "requires sibling device sync"),
-];
+const SKIPPED: &[(&str, &str)] = &[];
 
 #[tokio::test]
 async fn shared_peer_scenarios() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
-    let mut paths: Vec<_> = ["", "avatar", "profile", "version"]
+    let mut paths: Vec<_> = ["", "avatar", "devices", "profile", "sync", "version"]
         .into_iter()
         .flat_map(|dir| fs::read_dir(fixtures.join(dir)).unwrap())
         .map(|entry| entry.unwrap())
@@ -85,14 +30,14 @@ async fn shared_peer_scenarios() {
         .map(|entry| entry.path())
         .collect();
     paths.sort();
-    let mut passing: BTreeSet<_> = PASSING.iter().copied().collect();
     let mut skipped: BTreeMap<_, _> = SKIPPED.iter().copied().collect();
-    assert_eq!(passing.len(), PASSING.len(), "duplicate passing scenario");
     assert_eq!(skipped.len(), SKIPPED.len(), "duplicate skipped scenario");
     println!("scenario | status | first failure or skip reason");
     let mut discrepancies = Vec::new();
+    let mut names = BTreeSet::new();
     for path in paths {
         let stem = path.file_stem().unwrap().to_str().unwrap();
+        assert!(names.insert(stem.to_owned()), "duplicate scenario: {stem}");
         if let Some(reason) = skipped.remove(stem) {
             println!("{stem} | skipped | {reason}");
             continue;
@@ -101,7 +46,14 @@ async fn shared_peer_scenarios() {
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let name = scenario.name.as_str();
         assert_eq!(stem, name);
-        let world = build_peer_world(&scenario).await.unwrap();
+        let world = match build_peer_world(&scenario).await {
+            Ok(world) => world,
+            Err(error) => {
+                println!("{name} | not passing | setup: {error}");
+                discrepancies.push(format!("{name}: {error}"));
+                continue;
+            }
+        };
         let mut stepper = ScenarioStepper::new(&scenario, &world);
         let failure = loop {
             match stepper.next().await {
@@ -110,7 +62,7 @@ async fn shared_peer_scenarios() {
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => break check_declared_releases(&scenario).err(),
-                Err(error) => panic!("{name}: {error}"),
+                Err(error) => break Some(error.to_string()),
             }
         };
         println!(
@@ -122,11 +74,10 @@ async fn shared_peer_scenarios() {
             },
             failure.as_deref().unwrap_or("-")
         );
-        if !passing.remove(name) || failure.is_some() {
-            discrepancies.push(format!("{name}: {failure:?}"));
+        if let Some(failure) = failure {
+            discrepancies.push(format!("{name}: {failure}"));
         }
     }
-    assert!(passing.is_empty(), "missing passing fixtures: {passing:?}");
     assert!(skipped.is_empty(), "missing skipped fixtures: {skipped:?}");
     assert!(discrepancies.is_empty(), "{}", discrepancies.join("\n"));
 }

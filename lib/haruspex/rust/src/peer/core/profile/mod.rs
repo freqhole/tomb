@@ -26,7 +26,7 @@ pub use avatar::AvatarView;
 pub(super) use avatar::{agrees as agrees_on_avatar, AvatarExchange};
 pub use rules::{PeerProfile, ProfilePatch, ProfileUpdateError};
 
-const OWN_PROFILE_KIND: &str = "own_profile";
+pub(super) const OWN_PROFILE_KIND: &str = "own_profile";
 const OWN_EXT: &str = "peer_core_own_ext";
 const FRIEND_EXT: &str = "peer_core_friend_ext";
 type ExtVersions = BTreeMap<String, u64>;
@@ -76,6 +76,7 @@ impl PeerCore {
                 .await?;
         }
         tx.commit().await?;
+        ctx.capture_local_change(&state).await;
         ctx.sweep_avatars(&state).await?;
         let peers: Vec<_> = friends(&snapshot)
             .filter_map(|edge| edge.peer_key.clone())
@@ -118,7 +119,7 @@ async fn load_record<T: DeserializeOwned>(
 }
 
 impl Context {
-    async fn read_contact(
+    pub(super) async fn read_contact(
         &self,
         tx: &mut dyn SocialTransaction,
     ) -> Result<ContactProfile, PeerError> {
@@ -156,7 +157,7 @@ impl Context {
         profile
     }
 
-    async fn write_profile_record(
+    pub(super) async fn write_profile_record(
         &self,
         tx: &mut dyn SocialTransaction,
         kind: &str,

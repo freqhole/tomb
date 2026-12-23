@@ -20,7 +20,7 @@ pub(super) struct Budget {
 }
 
 impl Budget {
-    fn allow(&mut self, peer: &PeerKey, now: i64) -> bool {
+    pub(super) fn allow(&mut self, peer: &PeerKey, now: i64) -> bool {
         if now >= self.resets_at {
             self.senders.clear();
             self.total = 0;
@@ -35,7 +35,7 @@ impl Budget {
         true
     }
 
-    fn drop_frame(&mut self, class: &'static str) {
+    pub(super) fn drop_frame(&mut self, class: &'static str) {
         *self.drops.entry(class).or_default() += 1;
     }
 
@@ -138,15 +138,28 @@ fn class(frame: &[u8]) -> (MessageClass, &'static str) {
 }
 
 impl Context {
+    pub(super) async fn budget_frame(&self, device: &PeerKey, frame: &[u8]) -> bool {
+        let nobody = matches!(self.state.lock().await.reachability, Reachability::Nobody);
+        let mut budget = self.inbound_budget.lock().unwrap();
+        if !budget.allow(device, self.options.clock.now().get()) {
+            budget.drop_frame("unclassified");
+            return false;
+        }
+        if nobody {
+            budget.drop_frame(class(frame).1);
+        }
+        !nobody
+    }
+
+    pub(super) fn drop_frame(&self, frame: &[u8]) {
+        self.inbound_budget
+            .lock()
+            .unwrap()
+            .drop_frame(class(frame).1);
+    }
+
     pub(super) async fn admit(&self, from: &PeerKey, frame: &[u8]) -> Result<Admission, PeerError> {
         let now = self.options.clock.now();
-        {
-            let mut budget = self.inbound_budget.lock().unwrap();
-            if !budget.allow(from, now.get()) {
-                budget.drop_frame("unclassified");
-                return Ok(Admission::Drop);
-            }
-        }
         let (kind, label) = class(frame);
         let state = self.state.lock().await;
         let decision = if matches!(state.reachability, Reachability::Nobody) {

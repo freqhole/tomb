@@ -5,13 +5,14 @@ use super::*;
 #[test]
 fn all_shared_scenarios_have_known_steps_and_setup_fields() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
-    let mut files: Vec<_> = fs::read_dir(directory)
-        .unwrap()
+    let mut files: Vec<_> = ["", "avatar", "devices", "profile", "sync", "version"]
+        .into_iter()
+        .flat_map(|folder| fs::read_dir(directory.join(folder)).unwrap())
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     files.sort();
-    assert_eq!(files.len(), 38);
+    assert_eq!(files.len(), 92);
     let mut all_kinds = BTreeSet::new();
     let mut all_setup = BTreeSet::new();
     for path in files {
@@ -42,10 +43,6 @@ fn all_shared_scenarios_have_known_steps_and_setup_fields() {
         if scenario.policy.is_some() {
             setup.insert("policy");
         }
-        println!(
-            "{}: steps {kinds:?}; setup {setup:?}",
-            path.file_name().unwrap().display()
-        );
         all_kinds.extend(kinds);
         all_setup.extend(setup.into_iter().map(str::to_owned));
     }
@@ -61,6 +58,11 @@ fn all_shared_scenarios_have_known_steps_and_setup_fields() {
         "relays",
         "reachability",
         "alters",
+        "device",
+        "identity",
+        "knows",
+        "linked",
+        "sync",
         "acceptsVouchedBy",
         "notice",
         "policy",
@@ -70,6 +72,20 @@ fn all_shared_scenarios_have_known_steps_and_setup_fields() {
             "missing fixture coverage for {field}"
         );
     }
+}
+
+#[test]
+fn address_requires_matching_device_declaration() {
+    let json = r#"{"name":"link","cast":["nancy.phone"],"peers":{"nancy.phone":{"identity":"nancy","device":"phone"}},"steps":[{"offline":"nancy.phone"}]}"#;
+    let scenario = parse_scenario(json).unwrap();
+    assert_eq!(scenario.cast, [CastName::NancyPhone]);
+    assert!(
+        parse_scenario(&json.replace("\"device\":\"phone\"", "\"device\":\"laptop\"")).is_err()
+    );
+    assert!(
+        parse_scenario(&json.replace("\"offline\":\"nancy.phone\"", "\"offline\":\"nancy\""))
+            .is_err()
+    );
 }
 
 #[test]

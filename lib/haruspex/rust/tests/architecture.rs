@@ -708,6 +708,7 @@ fn public_surface_snapshots_match() {
         "inbox",
         "knock",
         "lychgate_host",
+        "peer",
         "record",
         "relay",
         "social",

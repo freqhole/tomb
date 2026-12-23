@@ -7,21 +7,29 @@ use crate::identity::PeerKey;
 use crate::protocol::{KindEntry, RegisteredKind};
 
 pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
-const MAX_BYTES: usize = 256 * 1024;
-const MAX_ITEMS: usize = 500;
-const MAX_RECORDS: usize = 200;
+pub const DEVICE_SYNC_VERSION: u32 = 2;
+pub(crate) const MAX_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_ITEMS: usize = 500;
+pub(crate) const MAX_RECORDS: usize = 200;
 const MAX_OPS: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum SyncKind {
     FriendEdge,
     PendingRequest,
     OutboundRequest,
     OwnProfile,
     PeerSettings,
+    DeviceActivity,
 }
 
+impl SyncKind {
+    pub(crate) fn supports(&self, version: u32) -> bool {
+        *self != Self::DeviceActivity || version >= 2
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SyncItem {
     pub kind: SyncKind,
@@ -149,8 +157,16 @@ fn within_bounds(message: &SyncMessage) -> bool {
         }
 }
 
-fn checked(message: &SyncMessage) -> Result<(), serde_json::Error> {
-    if within_bounds(message) {
+fn checked(message: &SyncMessage, version: u32) -> Result<(), serde_json::Error> {
+    let supports = match &message.body {
+        SyncMessageBody::Summary { items, .. } => {
+            items.iter().all(|row| row.item.kind.supports(version))
+        }
+        SyncMessageBody::Want { items } => items.iter().all(|row| row.kind.supports(version)),
+        SyncMessageBody::Skew { items } => items.iter().all(|row| row.item.kind.supports(version)),
+        _ => true,
+    };
+    if supports && within_bounds(message) {
         Ok(())
     } else {
         Err(<serde_json::Error as serde::de::Error>::custom(
@@ -159,21 +175,56 @@ fn checked(message: &SyncMessage) -> Result<(), serde_json::Error> {
     }
 }
 
-fn decode(value: Value) -> Result<SyncMessage, serde_json::Error> {
+fn decode<const VERSION: u32>(value: Value) -> Result<SyncMessage, serde_json::Error> {
     let message = serde_json::from_value(value)?;
-    checked(&message)?;
+    checked(&message, VERSION)?;
     Ok(message)
 }
 
-fn encode(message: &SyncMessage) -> Result<Value, serde_json::Error> {
-    checked(message)?;
+fn encode<const VERSION: u32>(message: &SyncMessage) -> Result<Value, serde_json::Error> {
+    checked(message, VERSION)?;
     serde_json::to_value(message)
 }
 
-pub static SYNC_MESSAGE_KINDS: &[KindEntry<SyncMessage>] = &[
-    KindEntry::haruspex("haruspex:sync-summary", false, 1, decode, encode),
-    KindEntry::haruspex("haruspex:sync-want", true, 1, decode, encode),
-    KindEntry::haruspex("haruspex:sync-records", false, 1, decode, encode),
-    KindEntry::haruspex("haruspex:sync-ops", false, 1, decode, encode),
-    KindEntry::haruspex("haruspex:sync-skew", false, 1, decode, encode),
-];
+const fn registry<const VERSION: u32>() -> [KindEntry<SyncMessage>; 5] {
+    [
+        KindEntry::haruspex(
+            "haruspex:sync-summary",
+            false,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+        KindEntry::haruspex(
+            "haruspex:sync-want",
+            true,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+        KindEntry::haruspex(
+            "haruspex:sync-records",
+            false,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+        KindEntry::haruspex(
+            "haruspex:sync-ops",
+            false,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+        KindEntry::haruspex(
+            "haruspex:sync-skew",
+            false,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+    ]
+}
+
+pub static SYNC_MESSAGE_KINDS: &[KindEntry<SyncMessage>] = &registry::<1>();
+pub(crate) static SYNC_MESSAGE_KINDS_V2: &[KindEntry<SyncMessage>] = &registry::<2>();

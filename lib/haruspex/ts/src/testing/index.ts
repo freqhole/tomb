@@ -37,3 +37,4 @@ export { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenar
 export { buildWorld, countingTransport, castDirectory } from "./peer/world.js";
 export { expectDeclaredNotices, previousPeers, type DeclaredScenario } from "./peer/declared.js";
 export { cast, castByKey, castKey, castSigner, createSeqIds } from "./peer/cast.js";
+export { createBootstrapTestPorts, createMemoryBootstrapStore } from "./bootstrap/ports.js";

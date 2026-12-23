@@ -92,6 +92,7 @@ pub use request::wire::{friend_outcome_body, friend_request_body, SenderProfile}
 pub use service::relay::{
     RelayDelivery, RelayEvent, RelayOriginBinding, RelayOriginVerifier, SocialRelayEngine,
 };
+pub(crate) use service::runtime::DirectEvent;
 pub use service::runtime::{
     SendFriendRequestOutcome, SendRefusal, SentFriendRequest, SocialRuntime,
 };

@@ -1,0 +1,40 @@
+{
+  "setup": {
+    "name": "device-bridge",
+    "cast": ["nancy", "nancy.phone"],
+    "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+    "steps": []
+  },
+  "unconfiguredCalls": [
+    {
+      "request": { "method": "openLinkOffer", "params": {} },
+      "reply": { "ok": false, "error": { "code": "not_implemented", "message": "deviceLink is not implemented", "capability": "deviceLink" } }
+    },
+    {
+      "request": { "method": "linkNewDevice", "params": { "offerText": "invalid offer" } },
+      "reply": { "ok": false, "error": { "code": "not_implemented", "message": "deviceLink is not implemented", "capability": "deviceLink" } }
+    },
+    {
+      "request": { "method": "removeDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d" } },
+      "reply": { "ok": false, "error": { "code": "not_implemented", "message": "deviceOps is not implemented", "capability": "deviceOps" } }
+    },
+    {
+      "request": { "method": "restoreDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d" } },
+      "reply": { "ok": false, "error": { "code": "not_implemented", "message": "deviceOps is not implemented", "capability": "deviceOps" } }
+    }
+  ],
+  "calls": [
+    {
+      "request": { "method": "linkNewDevice", "params": { "offerText": "invalid offer" } },
+      "reply": { "ok": false, "error": { "code": "bad_offer", "message": "invalid device link offer" } }
+    },
+    {
+      "request": { "method": "removeDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d" } },
+      "reply": { "ok": true, "value": null }
+    },
+    {
+      "request": { "method": "restoreDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d" } },
+      "reply": { "ok": false, "error": { "code": "not_active", "message": "this device or the target is not active" } }
+    }
+  ]
+}

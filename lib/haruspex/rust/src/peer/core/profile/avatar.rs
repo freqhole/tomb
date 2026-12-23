@@ -8,7 +8,7 @@ use crate::{
     peer::{avatar::hash, Stream},
     protocol::{
         kinds::avatar::{AvatarMessage, FEATURE, VERSION},
-        CoreMessage, Features,
+        BrowseCapability, Capabilities, CoreMessage, Features,
     },
     social::{
         is_avatar_reference, validate_avatar, ContactCardEvent, ContactProfile, ProfileField,
@@ -124,6 +124,9 @@ impl Context {
         if matches!(state.reachability, Reachability::Nobody) {
             return Ok(None);
         }
+        if peer == self.key() {
+            return self.stored_own_avatar().await;
+        }
         let snapshot = self.read(self.scope([peer])).await?;
         self.offered_avatar(peer, &snapshot).await
     }
@@ -140,6 +143,10 @@ impl Context {
         {
             return Ok(None);
         }
+        self.stored_own_avatar().await
+    }
+
+    async fn stored_own_avatar(&self) -> Result<Option<String>, PeerError> {
         let Some(hash) = reference(self.own_contact().await?.avatar.as_deref()) else {
             return Ok(None);
         };
@@ -155,19 +162,22 @@ impl Context {
     pub(in crate::peer::core) async fn serve_avatar(
         &self,
         peer: &PeerKey,
+        device: &PeerKey,
         stream: &dyn Stream,
         hash: String,
     ) -> Result<(), PeerError> {
         let state = self.state.lock().await;
         let snapshot = self.read(self.scope([peer])).await?;
-        if !can_exchange(&state, &snapshot, peer) {
+        let sibling = peer == self.key() && self.require_sync_peer(device).await.is_ok();
+        if !sibling && !can_exchange(&state, &snapshot, peer) {
             return Ok(());
         }
         let friend = friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer));
         let wanted = hash.to_ascii_lowercase();
-        let data = if self
-            .disclosed_fields(&snapshot, friend)?
-            .contains(&ProfileField::Avatar)
+        let data = if (sibling
+            || self
+                .disclosed_fields(&snapshot, friend)?
+                .contains(&ProfileField::Avatar))
             && reference(self.own_contact().await?.avatar.as_deref()).as_deref() == Some(&wanted)
         {
             self.options.avatar_store.get(&wanted).await?
@@ -182,6 +192,55 @@ impl Context {
             })?)
             .await?;
         Ok(())
+    }
+
+    pub(in crate::peer::core) async fn fetch_sibling_avatar(
+        &self,
+        device: &PeerKey,
+    ) -> Result<(), PeerError> {
+        let own = self.own_contact().await?;
+        let Some(wanted) = reference(own.avatar.as_deref()) else {
+            return Ok(());
+        };
+        if self.options.avatar_store.get(&wanted).await?.is_some() {
+            return Ok(());
+        }
+        self.require_sync_peer(device).await?;
+        let Ok(stream) = self.options.transport.dial(device).await else {
+            return Ok(());
+        };
+        let result = self.with_deadline(async {
+            let hello = CoreMessage::Hello {
+                v: 1,
+                node_id: self.options.signer.key().canonical_text().map_err(|_| PeerError::Invalid("invalid device key"))?,
+                username: None,
+                avatar_blob_id: None,
+                capabilities: Capabilities::new(BrowseCapability::Knock).with_feature(FEATURE, VERSION),
+            };
+            stream.send(frame::encode(&hello)?).await?;
+            let Some(frame) = stream.next_frame().await? else { return Ok(()) };
+            if !matches!(frame::decode_wire(&frame)?, frame::WireMessage::Core(reply)
+                if matches!(reply.as_ref(), CoreMessage::HelloOk { capabilities, .. } if agrees(&capabilities.features)))
+            {
+                return Ok(());
+            }
+            stream.send(frame::encode_avatar(AvatarMessage::Request { v: VERSION, hash: wanted.clone() })?).await?;
+            let Some(frame) = stream.next_frame().await? else { return Ok(()) };
+            self.require_sync_peer(device).await?;
+            if self.own_contact().await?.avatar.as_deref() != Some(&wanted) {
+                return Ok(());
+            }
+            if let Some(data) = checked_reply(frame::decode_wire(&frame), &wanted) {
+                if let Some(data) = data {
+                    self.options.avatar_store.put(&wanted, &data).await?;
+                }
+            } else {
+                self.finding("avatar_invalid", "an invalid avatar reply was dropped");
+            }
+            Ok(())
+        }).await;
+        stream.close();
+        result
     }
 
     pub(in crate::peer::core) async fn learn_avatar(
@@ -306,7 +365,7 @@ impl Context {
         if !announce && !self.missing_avatar(peer, wanted.as_deref()).await? {
             return Ok(());
         }
-        let stream = match self.options.transport.dial(peer).await {
+        let stream = match self.dial_identity(peer).await {
             Ok(stream) => stream,
             Err(error) => {
                 tracing::debug!(%error, "avatar exchange peer unavailable");
@@ -403,28 +462,38 @@ impl Context {
         {
             return Ok(());
         }
-        match reply {
-            Ok(frame::WireMessage::Avatar(AvatarMessage::Reply {
-                hash: received,
-                data,
-                ..
-            })) if wanted.eq_ignore_ascii_case(&received)
-                && data.as_ref().is_none_or(|data| {
-                    data.starts_with("data:")
-                        && validate_avatar(data).is_ok()
-                        && hash(data) == wanted
-                }) =>
-            {
+        match checked_reply(reply, &wanted) {
+            Some(data) => {
                 if let Some(data) = data {
                     self.options.avatar_store.put(&wanted, &data).await?;
                 }
             }
-            _ => {
+            None => {
                 state.rejected_avatars.insert((peer.clone(), wanted));
                 self.finding("avatar_invalid", "an invalid avatar reply was dropped");
             }
         }
         Ok(())
+    }
+}
+
+fn checked_reply(
+    reply: Result<frame::WireMessage, crate::protocol::CodecError>,
+    wanted: &str,
+) -> Option<Option<String>> {
+    match reply {
+        Ok(frame::WireMessage::Avatar(AvatarMessage::Reply {
+            hash: received,
+            data,
+            ..
+        })) if wanted.eq_ignore_ascii_case(&received)
+            && data.as_ref().is_none_or(|data| {
+                data.starts_with("data:") && validate_avatar(data).is_ok() && hash(data) == wanted
+            }) =>
+        {
+            Some(data)
+        }
+        _ => None,
     }
 }
 

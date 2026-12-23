@@ -259,6 +259,7 @@ canvasResize
 checkAvatarFile
 createMessageReaction
 findUnreadDividerId
+firstRunModelFromBootstrap
 groupMessages
 isNearBottom
 placeReactionOverlay

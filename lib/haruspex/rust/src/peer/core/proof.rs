@@ -10,18 +10,41 @@ use crate::{
 
 use super::{PeerError, PeerSigner};
 
+#[cfg(any(test, feature = "test-utils"))]
 pub(crate) fn sign_outbound(
     signer: &dyn PeerSigner,
     to: &PeerKey,
     message: &mut CoreMessage,
     now: UnixMillis,
 ) -> Result<Option<RelayOriginBinding>, PeerError> {
-    let Some(event) = event(signer.key(), message, now)? else {
+    sign_for(signer, signer.key(), to, message, now)
+}
+
+pub(crate) fn sign_for(
+    signer: &dyn PeerSigner,
+    author: &PeerKey,
+    to: &PeerKey,
+    message: &mut CoreMessage,
+    now: UnixMillis,
+) -> Result<Option<RelayOriginBinding>, PeerError> {
+    let Some(event) = event(author, message, now)? else {
         return Ok(None);
     };
-    let binding = RelayOriginBinding::new(signer.key().clone(), to.clone(), event);
-    message.set_friend_signature(signer.sign(&statement_bytes(&binding)?)?);
+    let binding = RelayOriginBinding::new(author.clone(), to.clone(), event);
+    message.set_friend_signature(crate::protocol::codec::FriendSignature::new(
+        signer.sign(&statement_bytes(&binding)?)?,
+        (signer.key() != author).then(|| signer.key().clone()),
+    ));
     Ok(Some(binding))
+}
+
+pub(super) fn claimed_author(message: &CoreMessage) -> Option<&str> {
+    match message {
+        CoreMessage::FriendRequest { from_node_id, .. }
+        | CoreMessage::FriendAccept { from_node_id, .. }
+        | CoreMessage::FriendReject { from_node_id, .. } => Some(from_node_id),
+        _ => None,
+    }
 }
 
 pub(super) fn evidence(message: &CoreMessage) -> Result<Vec<u8>, serde_json::Error> {

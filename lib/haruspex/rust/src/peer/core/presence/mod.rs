@@ -26,11 +26,30 @@ pub(super) struct Presence {
     tick: Option<Cancel>,
     devices: HashMap<PeerKey, HashMap<PeerKey, (u64, Cancel)>>,
     generation: u64,
+    #[cfg(feature = "test-utils")]
+    pub(super) transitions: Vec<(PeerKey, bool)>,
 }
 
 impl Presence {
     pub(super) fn online(&self) -> HashSet<PeerKey> {
         self.devices.keys().cloned().collect()
+    }
+
+    pub(super) fn prune(&mut self, peer: &PeerKey, active: &[PeerKey]) {
+        if let Some(devices) = self.devices.get_mut(peer) {
+            devices.retain(|key, (_, stale)| {
+                let keep = active.contains(key);
+                if !keep {
+                    stale.cancel();
+                }
+                keep
+            });
+            if devices.is_empty() {
+                self.devices.remove(peer);
+                #[cfg(feature = "test-utils")]
+                self.transitions.push((peer.clone(), false));
+            }
+        }
     }
 
     pub(super) fn forget(&mut self, peer: &PeerKey, device: &PeerKey, generation: u64) {
@@ -45,6 +64,8 @@ impl Presence {
         }
         if devices.is_empty() {
             self.devices.remove(peer);
+            #[cfg(feature = "test-utils")]
+            self.transitions.push((peer.clone(), false));
         }
     }
 }
@@ -136,7 +157,7 @@ impl Context {
         }
     }
 
-    async fn beat_all(self: &Arc<Self>, state: &mut State) -> Result<bool, PeerError> {
+    pub(super) async fn beat_all(self: &Arc<Self>, state: &mut State) -> Result<bool, PeerError> {
         if !Self::sharing(state) {
             return Ok(false);
         }
@@ -207,6 +228,8 @@ impl Context {
             previous.cancel();
         }
         if was_offline {
+            #[cfg(feature = "test-utils")]
+            state.presence.transitions.push((peer.clone(), true));
             if let Err(error) = self.beat_to(&mut state, peer).await {
                 self.finding("presence_send_failed", error);
             }

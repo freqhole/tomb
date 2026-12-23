@@ -86,7 +86,10 @@ use crate::{
     },
 };
 
-use super::{PeerCore, PeerError, ProfilePatch};
+use super::{
+    core::link_words, DeviceChangeRefusal, DeviceLinkError, PeerCore, PeerDeviceLink, PeerError,
+    ProfilePatch,
+};
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
 type Method = for<'a> fn(&'a PeerCore, Value) -> Reply<'a>;
@@ -113,6 +116,30 @@ const METHODS: &[(&str, Method)] = &[
     ("profileGet", |core, _| Box::pin(profile_get(core))),
     ("profileUpdate", |core, params| {
         Box::pin(profile_update(core, params))
+    }),
+    ("openLinkOffer", |_, _| {
+        Box::pin(async { Err(BridgeError::not_implemented("deviceLink")) })
+    }),
+    ("linkNewDevice", |core, params| {
+        Box::pin(link_new_device(core, params))
+    }),
+    ("deviceLinkRead", |core, params| {
+        Box::pin(async move { Ok(read_link(&current_link(core, params)?)) })
+    }),
+    ("deviceLinkConfirm", |core, params| {
+        Box::pin(async move { confirm_link(core, params) })
+    }),
+    ("deviceLinkCancel", |core, params| {
+        Box::pin(async move {
+            current_link(core, params)?.cancel();
+            Ok(Value::Null)
+        })
+    }),
+    ("removeDevice", |core, params| {
+        Box::pin(change_device(core, params, false))
+    }),
+    ("restoreDevice", |core, params| {
+        Box::pin(change_device(core, params, true))
     }),
 ];
 
@@ -163,6 +190,11 @@ impl From<PeerError> for BridgeError {
             PeerError::Refused(_) | PeerError::Invalid(_) => "refused",
             PeerError::Social(SocialError::Store(_)) => "failed",
             PeerError::Social(_) => "refused",
+            PeerError::DeviceChange(reason) => match reason {
+                DeviceChangeRefusal::NotActive => "not_active",
+                DeviceChangeRefusal::WouldLeaveNoDevices => "would_leave_no_devices",
+                DeviceChangeRefusal::Refused => "refused",
+            },
             _ => "failed",
         };
         Self::new(code, error)
@@ -301,6 +333,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
     online.sort_by_key(|key| key.canonical_text().ok());
     Ok(json!({
         "key": social.local_peer,
+        "deviceKey": snapshot.device_key,
         "name": snapshot.name,
         "edges": social.edges,
         "pendingRequests": social.pending_requests,
@@ -324,6 +357,71 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
             .map(|finding| json!({ "code": finding.code, "detail": finding.detail }))
             .collect::<Vec<_>>(),
     }))
+}
+
+async fn change_device(core: &PeerCore, value: Value, restore: bool) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Device {
+        key: String,
+    }
+    if !core.devices_configured() {
+        return Err(BridgeError::not_implemented("deviceOps"));
+    }
+    let key = person(&params::<Device>(value)?.key)?;
+    done(if restore {
+        core.restore_device(&key).await
+    } else {
+        core.remove_device(&key).await
+    })
+}
+
+async fn link_new_device(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Offer {
+        offer_text: String,
+    }
+    let offer = params::<Offer>(value)?;
+    let link = core
+        .link_new_device(&offer.offer_text, None)
+        .map_err(|error| {
+            let code = match error {
+                DeviceLinkError::Busy => "busy",
+                DeviceLinkError::BadOffer => "bad_offer",
+                DeviceLinkError::Expired => "expired",
+                DeviceLinkError::NotConfigured => {
+                    return BridgeError::not_implemented("deviceLink")
+                }
+            };
+            BridgeError::new(code, error)
+        })?;
+    Ok(read_link(&link))
+}
+
+fn current_link(core: &PeerCore, value: Value) -> Result<PeerDeviceLink, BridgeError> {
+    #[derive(Deserialize)]
+    struct Link {
+        id: String,
+    }
+    let params: Link = params(value)?;
+    core.device_link()
+        .filter(|link| link.id() == params.id)
+        .ok_or_else(|| BridgeError::new("refused", "no matching device link"))
+}
+
+fn confirm_link(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    let ok = value["ok"]
+        .as_bool()
+        .ok_or_else(|| BridgeError::new("bad_request", "expected a link confirmation"))?;
+    current_link(core, value)?
+        .confirm(ok)
+        .then_some(Value::Null)
+        .ok_or_else(|| BridgeError::new("refused", "device link does not accept confirmation"))
+}
+
+fn read_link(link: &PeerDeviceLink) -> Value {
+    let state = link.state();
+    json!({ "id": link.id(), "state": state, "words": link_words(&state) })
 }
 
 async fn profile_get(core: &PeerCore) -> Result<Value, BridgeError> {

@@ -49,6 +49,7 @@ impl PeerCore {
             return Err(PeerError::Refused(reason));
         }
         ctx.remember(&mut state, to).await?;
+        ctx.capture_local_change(&state).await;
         ctx.reconcile(&mut state).await
     }
 
@@ -91,6 +92,10 @@ impl PeerCore {
             )
             .await?;
         ctx.remember(&mut state, from.clone()).await?;
+        if accepted {
+            ctx.adopt_authority(from).await?;
+        }
+        ctx.capture_local_change(&state).await;
         let body = friend_outcome_body(
             ctx.key(),
             accepted,
@@ -132,6 +137,7 @@ impl PeerCore {
             )
             .await?;
         ctx.remember(&mut state, peer.clone()).await?;
+        ctx.capture_local_change(&state).await;
         ctx.sweep_avatars(&state).await?;
         ctx.reconcile(&mut state).await
     }
@@ -140,10 +146,11 @@ impl PeerCore {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
-        let _state = ctx.state.lock().await;
+        let state = ctx.state.lock().await;
         ctx.social()
             .unblock_peer(peer, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
+        ctx.capture_local_change(&state).await;
         Ok(())
     }
 
@@ -156,6 +163,7 @@ impl PeerCore {
         ctx.social()
             .remove_friend(peer, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
+        ctx.capture_local_change(&state).await;
         ctx.sweep_avatars(&state).await?;
         ctx.reconcile(&mut state).await
     }
@@ -164,10 +172,11 @@ impl PeerCore {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
-        let _state = ctx.state.lock().await;
+        let state = ctx.state.lock().await;
         ctx.social()
             .set_alias(peer, alias, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
+        ctx.capture_local_change(&state).await;
         Ok(())
     }
 
@@ -175,10 +184,11 @@ impl PeerCore {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
-        let _state = ctx.state.lock().await;
+        let state = ctx.state.lock().await;
         ctx.social()
             .add_tag(peer, tag, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
+        ctx.capture_local_change(&state).await;
         Ok(())
     }
 
@@ -186,10 +196,11 @@ impl PeerCore {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
-        let _state = ctx.state.lock().await;
+        let state = ctx.state.lock().await;
         ctx.social()
             .remove_tag(peer, tag, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
+        ctx.capture_local_change(&state).await;
         Ok(())
     }
 
@@ -205,6 +216,7 @@ impl PeerCore {
         )
         .await?;
         state.reachability = reachability;
+        ctx.capture_local_change(&state).await;
         ctx.ensure_presence_tick(&mut state)?;
         ctx.reconcile(&mut state).await
     }
@@ -221,6 +233,7 @@ impl PeerCore {
         )
         .await?;
         state.audience = audience;
+        ctx.capture_local_change(&state).await;
         ctx.ensure_presence_tick(&mut state)?;
         Ok(())
     }
@@ -244,31 +257,60 @@ impl Context {
         let FriendzMessage::Core(mut message) = serde_json::from_value(body)? else {
             return Err(PeerError::Invalid("send effect is not a core message"));
         };
-        let binding = proof::sign_outbound(
+        let history = self.own_device_history().await?;
+        let binding = proof::sign_for(
             self.options.signer.as_ref(),
+            self.key(),
             to,
             &mut message,
             self.options.clock.now(),
         )?;
+        if binding.is_some() && !history.is_empty() {
+            if history.len() <= crate::protocol::codec::MAX_FRIEND_AUTHORITY {
+                match &mut message {
+                    crate::protocol::CoreMessage::FriendRequest { authority, .. }
+                    | crate::protocol::CoreMessage::FriendAccept { authority, .. }
+                    | crate::protocol::CoreMessage::FriendReject { authority, .. } => {
+                        *authority = Some(history);
+                    }
+                    _ => {}
+                }
+            } else {
+                self.finding(
+                    "friend_authority_too_large",
+                    "device history is too large to attach",
+                );
+            }
+        }
         let frame = super::frame::encode(&FriendzMessage::Core(message.clone()))?;
-        let stream = match self.options.transport.dial(to).await {
-            Ok(stream) => stream,
-            Err(error @ crate::peer::DialError { .. }) => {
-                if let Some(binding) = binding {
-                    if let Some(signature) = super::relay::remote_signature(&message) {
-                        let authority = super::relay::remote_authority(&message);
-                        if super::relay::hand_off(self, to, &binding, &signature, authority).await?
-                        {
-                            return Ok(());
-                        }
+        let mut delivered = false;
+        let mut error = PeerError::Invalid("identity has no active devices");
+        for device in self.active_devices(to).await? {
+            match self.options.transport.dial(&device).await {
+                Ok(stream) => {
+                    let sent = stream.send(frame.clone()).await;
+                    stream.close();
+                    match sent {
+                        Ok(()) => delivered = true,
+                        Err(failed) if self.options.devices.is_some() => error = failed.into(),
+                        Err(failed) => return Err(failed.into()),
                     }
                 }
-                return Err(error.into());
+                Err(failed) => error = failed.into(),
             }
-        };
-        let sent = stream.send(frame).await;
-        stream.close();
-        Ok(sent?)
+        }
+        if delivered {
+            return Ok(());
+        }
+        if let (Some(binding), Some(signature)) =
+            (binding, super::relay::remote_signature(&message))
+        {
+            let authority = super::relay::remote_authority(&message);
+            if super::relay::hand_off(self, to, &binding, &signature, authority).await? {
+                return Ok(());
+            }
+        }
+        Err(error)
     }
 }
 

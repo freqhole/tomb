@@ -18,11 +18,15 @@ pub(crate) use bridge::handle as bridge_handle;
 pub use bridge::{changed_event, BridgeError, PeerBridge};
 pub use clock::SystemClock;
 #[cfg(any(test, feature = "test-utils"))]
+pub(crate) use core::proof::sign_for as sign_fixture_message_for;
+#[cfg(any(test, feature = "test-utils"))]
 pub(crate) use core::proof::sign_outbound as sign_fixture_message;
 pub use core::{
-    AvatarView, ChangeHook, PeerCore, PeerError, PeerFinding, PeerOptions, PeerProfile,
-    PeerRelayOptions, PeerSigner, PeerSnapshot, ProfilePatch, ProfileUpdateError, VersionNotice,
-    PEER_CORE_APP,
+    AvatarView, ChangeHook, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError,
+    DevicePlatform, LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions, LinkHostResult,
+    LinkOfferOptions, NewDeviceLink, PeerCore, PeerDeviceLink, PeerDeviceOptions, PeerError,
+    PeerFinding, PeerOptions, PeerProfile, PeerRelayOptions, PeerSigner, PeerSnapshot,
+    PeerSyncOptions, ProfilePatch, ProfileUpdateError, VersionNotice, PEER_CORE_APP,
 };
 pub use ids::RandomIds;
 #[cfg(feature = "iroh")]

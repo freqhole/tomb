@@ -1,5 +1,8 @@
+mod devices;
 mod faults;
+mod link;
 mod probe;
+mod sync;
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -11,8 +14,8 @@ use crate::{
     friend::FriendStatus as EdgeStatus,
     identity::{PeerKey, Signature},
     peer::{
-        avatar::MemoryAvatarStore, Clock, IdSource, PeerCore, PeerError, PeerOptions,
-        PeerRelayOptions, PeerSigner, ProfilePatch, Transport, PEER_CORE_APP,
+        avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, PeerCore, PeerDeviceOptions, PeerError,
+        PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, Transport, PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
     relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
@@ -39,6 +42,9 @@ pub struct CoreScenarioPeer {
     probe: Mutex<Option<ProbeView>>,
     avatar_reply: Mutex<Option<Value>>,
     profile_reply: Mutex<Option<Value>>,
+    device_world: Arc<devices::DeviceWorld>,
+    link_world: Arc<BTreeMap<CastName, Mutex<Option<LinkHost>>>>,
+    sync_totals: Option<sync::SyncTotals>,
 }
 
 struct CoreOptions {
@@ -53,6 +59,8 @@ struct CoreOptions {
     avatars: Arc<MemoryAvatarStore>,
     agent: Option<AgentInfo>,
     version_policy: Option<VersionPolicy>,
+    devices: Option<PeerDeviceOptions>,
+    sync_fixture: bool,
 }
 
 impl CoreOptions {
@@ -65,6 +73,12 @@ impl CoreOptions {
             self.clock.clone(),
             self.ids.clone(),
         );
+        options.devices = self.devices.clone();
+        self.configure(&mut options);
+        PeerCore::open(options)
+    }
+
+    fn configure(&self, options: &mut PeerOptions) {
         options.reachability = self.reachability;
         options.relay = Some(self.relay.clone());
         options.avatar_store = self.avatars.clone();
@@ -76,7 +90,9 @@ impl CoreOptions {
                 fields: vec![ProfileField::Ext("game".to_owned())],
             }],
         });
-        PeerCore::open(options)
+        if self.sync_fixture {
+            options.initial_audience = PresenceAudience::Nobody;
+        }
     }
 }
 
@@ -98,10 +114,27 @@ pub async fn build_peer_world(
     let clock = ManualClock::default();
     let network = LoopbackNetwork::default();
     let mut peers = Vec::new();
+    let mut link_world = BTreeMap::new();
+    let device_world = Arc::new(devices::DeviceWorld::build(scenario, clock.now()).await?);
+    let sync_totals = scenario
+        .peers
+        .iter()
+        .flat_map(|peers| peers.values())
+        .any(|setup| setup.sync.is_some())
+        .then(sync::SyncTotals::default);
+    if sync_totals.is_some() {
+        for &name in &scenario.cast {
+            network.set_online(cast_key(name), false);
+        }
+    }
     for &name in &scenario.cast {
         let member = cast_member(name);
         let setup = scenario.peers.as_ref().and_then(|peers| peers.get(&name));
-        let store = Arc::new(MemorySocialStore::new(member.key.clone()).map_err(display)?);
+        let devices = device_world.options(name);
+        let identity = devices
+            .as_ref()
+            .map_or(member.key, |options| &options.identity);
+        let store = Arc::new(MemorySocialStore::new(identity.clone()).map_err(display)?);
         let relay_store = faults::relay_store(
             Arc::new(MemoryRelayStore::default()),
             setup.and_then(|setup| setup.alters),
@@ -130,10 +163,14 @@ pub async fn build_peer_world(
             ),
         )?;
         let mut tx = store.begin().await.map_err(display)?;
+        let mut operations = vec![DeltaOperation::Upsert {
+            record: SocialRecord::AppGrant(grant),
+        }];
+        operations.extend(sync::initial_edges(
+            setup.and_then(|setup| setup.sync.as_ref()),
+        ));
         tx.apply(SocialDelta {
-            operations: vec![DeltaOperation::Upsert {
-                record: SocialRecord::AppGrant(grant),
-            }],
+            operations,
             ..SocialDelta::default()
         })
         .await
@@ -141,8 +178,20 @@ pub async fn build_peer_world(
         tx.commit().await.map_err(display)?;
         let options = CoreOptions {
             identity: SenderProfile {
-                name: member.display_name.to_owned(),
-                bio: Some(member.bio.to_owned()),
+                name: if sync_totals.is_some() {
+                    "nancy"
+                } else {
+                    member.display_name
+                }
+                .to_owned(),
+                bio: Some(
+                    if sync_totals.is_some() {
+                        "baseline"
+                    } else {
+                        member.bio
+                    }
+                    .to_owned(),
+                ),
                 avatar: None,
                 accent: None,
             },
@@ -151,16 +200,23 @@ pub async fn build_peer_world(
                 transport: network.transport_for(member.key.clone()),
                 faults: faults::Faults {
                     sends: setup.and_then(|setup| setup.sends),
+                    request_attempts: Default::default(),
                     alters: setup.and_then(|setup| setup.alters),
                     wrong_avatar: name == CastName::Nancy
                         && scenario.name == "avatar-hash-mismatch-dropped",
                     previous: setup
                         .is_some_and(|setup| setup.previous == Some(true))
                         .then(|| (name, clock.clone())),
+                    sync_totals: sync_totals.clone(),
                 },
             }),
             signer: Arc::new(CastSigner(name)),
-            clock: Arc::new(clock.clone()),
+            clock: Arc::new(sync::OffsetClock(
+                clock.clone(),
+                setup
+                    .and_then(|setup| setup.sync.as_ref()?.clock_ahead_ms)
+                    .map_or(0, |time| time.get()),
+            )),
             ids: Arc::new(SeqIds::new(name.as_str())),
             reachability: match setup.and_then(|setup| setup.reachability) {
                 None | Some(ScenarioReachability::Open) => Reachability::Open,
@@ -182,9 +238,27 @@ pub async fn build_peer_world(
             avatars: Arc::new(MemoryAvatarStore::default()),
             agent: setup.and_then(|setup| setup.agent.clone()),
             version_policy: scenario.policy.clone(),
+            devices,
+            sync_fixture: sync_totals.is_some(),
         };
+        if setup.is_some_and(|setup| setup.linked == Some(false)) && options.devices.is_some() {
+            link_world.insert(name, Mutex::default());
+        }
         let core = options.open().map_err(display)?;
-        peers.push(CoreScenarioPeer {
+        if setup
+            .and_then(|setup| setup.sync.as_ref()?.edges)
+            .is_some_and(|edges| edges > 0)
+        {
+            core.remember_scenario_peer(cast_key(CastName::Fritzi))
+                .await
+                .map_err(display)?;
+        }
+        peers.push((name, core, options));
+    }
+    let link_world = Arc::new(link_world);
+    let peers = peers
+        .into_iter()
+        .map(|(name, core, options)| CoreScenarioPeer {
             name,
             core: Mutex::new(Some(core)),
             options,
@@ -192,9 +266,19 @@ pub async fn build_peer_world(
             probe: Mutex::new(None),
             avatar_reply: Mutex::new(None),
             profile_reply: Mutex::new(None),
-        });
+            device_world: device_world.clone(),
+            link_world: link_world.clone(),
+            sync_totals: sync_totals.clone(),
+        })
+        .collect::<Vec<_>>();
+    let world = ScenarioEnv::new(peers, clock, network.clone());
+    if sync_totals.is_some() {
+        world.settle().await.map_err(display)?;
+        for &name in &scenario.cast {
+            network.set_online(cast_key(name), true);
+        }
     }
-    Ok(ScenarioEnv::new(peers, clock, network))
+    Ok(world)
 }
 
 fn display(error: impl ToString) -> String {
@@ -224,14 +308,20 @@ impl ScenarioPeer for CoreScenarioPeer {
     }
 
     async fn run(&self, command: &str, args: &Fields) -> Result<(), String> {
-        let core = self.core.lock().await;
+        let mut core = self.core.lock().await;
+        if matches!(command, "openLinkOffer" | "linkFromOffer" | "confirmLink") {
+            return self.link_command(&mut core, command, args).await;
+        }
         let core = core.as_ref().ok_or("peer is closed")?;
         let key = |field| {
             let text = args
                 .get(field)
                 .and_then(Value::as_str)
                 .ok_or_else(|| format!("unknown peer for {field}"))?;
-            match CastName::ALL.into_iter().find(|name| name.as_str() == text) {
+            match CastName::ADDRESSES
+                .into_iter()
+                .find(|name| name.as_str() == text)
+            {
                 Some(name) => Ok(cast_key(name).clone()),
                 None => PeerKey::parse(text).map_err(display),
             }
@@ -296,7 +386,11 @@ impl ScenarioPeer for CoreScenarioPeer {
             }
             "addFriend" => core
                 .add_friend(
-                    key("to")?,
+                    key(if args.contains_key("to") {
+                        "to"
+                    } else {
+                        "peer"
+                    })?,
                     args.get("introduction")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
@@ -324,6 +418,7 @@ impl ScenarioPeer for CoreScenarioPeer {
             }
             "block" => core.block(&key("peer")?).await.map_err(display),
             "unblock" => core.unblock(&key("peer")?).await.map_err(display),
+            "remove" => core.remove_friend(&key("peer")?).await.map_err(display),
             "setAlias" => {
                 let peer = key("peer")?;
                 let alias = match args.get("alias") {
@@ -357,19 +452,27 @@ impl ScenarioPeer for CoreScenarioPeer {
                     parse_presence_audience(args.get("audience").unwrap_or(&Value::Null));
                 core.set_presence_audience(audience).await.map_err(display)
             }
-            _ => Err(format!("command not implemented: {command}")),
+            "hideAvatarFromFriends" => self.hide_avatar().await,
+            _ if self.sync_totals.is_some() => self.sync_command(core, command, args).await,
+            _ => self.device_command(core, command, args).await,
         }
     }
 
     async fn view(&self) -> Result<ScenarioView, String> {
         let core = self.core.lock().await;
-        let core = core.as_ref().ok_or("peer is closed")?;
+        let Some(core) = core.as_ref() else {
+            let mut view = ScenarioView::new("friends");
+            self.link_view(None, &mut view).await;
+            self.device_view(&mut view).await?;
+            return Ok(view);
+        };
         let snapshot = core.snapshot().await.map_err(display)?;
         let mut view = ScenarioView::new(match snapshot.audience {
             PresenceAudience::Friends => "friends",
             PresenceAudience::Everyone => "everyone",
             PresenceAudience::Nobody => "nobody",
         });
+        self.link_view(Some(core), &mut view).await;
         view.reachability = Some(
             match snapshot.reachability {
                 Reachability::Open => "open",
@@ -384,11 +487,26 @@ impl ScenarioPeer for CoreScenarioPeer {
         }
         view.dials = Some(dials);
         view.probe = self.probe.lock().await.clone();
+        if self.options.devices.is_some() {
+            view.presence_transitions = Some(
+                snapshot
+                    .presence_transitions
+                    .iter()
+                    .map(|(peer, online)| {
+                        name_of(peer).map(|name| json!({"peer": name, "online": online}))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            );
+        }
         view.avatar_reply = self.avatar_reply.lock().await.clone();
         view.profile_reply = self.profile_reply.lock().await.clone();
         let mut own = serde_json::to_value(&snapshot.profile).map_err(display)?;
         own["ext"] = json!(probe::ext_versions(&own["ext"]));
         view.profile = Some(own);
+        if self.sync_totals.is_some() {
+            self.sync_view(core, &snapshot.social.edges, &mut view)
+                .await?;
+        }
         let mut notices = Vec::with_capacity(snapshot.version_notices.len());
         for (peer, notice) in &snapshot.version_notices {
             let mut notice = serde_json::to_value(notice).map_err(display)?;
@@ -399,7 +517,12 @@ impl ScenarioPeer for CoreScenarioPeer {
         view.version_notices = Some(notices);
         view.self_avatar_bytes = snapshot
             .avatars
-            .get(self.options.signer.key())
+            .get(
+                self.options
+                    .devices
+                    .as_ref()
+                    .map_or_else(|| self.options.signer.key(), |devices| &devices.identity),
+            )
             .and_then(|view| view.avatar.as_ref())
             .map(String::len);
         view.findings = snapshot
@@ -503,6 +626,7 @@ impl ScenarioPeer for CoreScenarioPeer {
         view.friends.sort_by(|a, b| a.peer.cmp(&b.peer));
         view.requests.incoming.sort_by(|a, b| a.from.cmp(&b.from));
         view.requests.outgoing.sort_by(|a, b| a.to.cmp(&b.to));
+        self.device_view(&mut view).await?;
         Ok(view)
     }
 
@@ -515,10 +639,9 @@ impl ScenarioPeer for CoreScenarioPeer {
 
     async fn idle(&self) -> Result<(), String> {
         let core = self.core.lock().await;
-        core.as_ref()
-            .ok_or("peer is closed")?
-            .idle()
-            .await
-            .map_err(display)
+        if let Some(core) = core.as_ref() {
+            core.idle().await.map_err(display)?;
+        }
+        Ok(())
     }
 }

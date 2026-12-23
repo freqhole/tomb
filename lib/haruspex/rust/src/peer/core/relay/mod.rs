@@ -466,6 +466,7 @@ pub(super) async fn receive_items(
                 let mut state = ctx.state.lock().await;
                 ctx.remember(&mut state, from.clone()).await?;
                 ctx.remember(&mut state, author).await?;
+                ctx.capture_local_change(&state).await;
                 ctx.reconcile(&mut state).await?;
                 taken.push(item.id.clone());
             }
@@ -483,6 +484,7 @@ fn agreed_relay(features: &BTreeMap<String, u32>) -> bool {
 pub(super) async fn serve_target(
     ctx: &Context,
     peer: &PeerKey,
+    device: &PeerKey,
     stream: &dyn super::super::Stream,
 ) -> Result<(), PeerError> {
     let Some(options) = relay_options(ctx) else {
@@ -506,6 +508,12 @@ pub(super) async fn serve_target(
         return Ok(());
     }
     while !held.is_empty() {
+        if !matches!(
+            ctx.resolve_device(device).await?,
+            super::devices::Sender::Friend(ref identity) if identity == peer
+        ) {
+            return Ok(());
+        }
         let message = RelayMessage::Items {
             v: 1,
             items: held
@@ -539,6 +547,66 @@ pub(super) async fn serve_target(
         held = options.store.for_target(peer, MAX_RELAY_BATCH).await?;
     }
     stream.close();
+    Ok(())
+}
+
+pub(super) fn push_on_arrival(ctx: &Context, peer: &PeerKey, device: &PeerKey) {
+    let weak = ctx.weak.clone();
+    let peer = peer.clone();
+    let device = device.clone();
+    ctx.tasks.lock().unwrap().spawn_on(
+        async move {
+            let Some(ctx) = weak.upgrade() else { return };
+            if !ctx.relay_pushes.lock().unwrap().insert(peer.clone()) {
+                return;
+            }
+            let result = ctx.with_deadline(push_held(&ctx, &peer, &device)).await;
+            ctx.relay_pushes.lock().unwrap().remove(&peer);
+            if let Err(error) = result {
+                ctx.finding("relay_delivery_failed", error);
+            }
+        },
+        &ctx.runtime,
+    );
+}
+
+async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<(), PeerError> {
+    let Some(options) = relay_options(ctx) else {
+        return Ok(());
+    };
+    if options.store.for_target(peer, 1).await?.is_empty()
+        || !matches!(ctx.resolve_device(device).await?, super::devices::Sender::Friend(ref identity) if identity == peer)
+    {
+        return Ok(());
+    }
+    let stream = ctx.options.transport.dial(device).await?;
+    // a timeout must close the stream before the transport drains its handlers.
+    struct Close(Box<dyn super::super::Stream>);
+    impl Drop for Close {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+    let stream = Close(stream);
+    let hello = CoreMessage::Hello {
+        v: 1,
+        node_id: ctx
+            .key()
+            .canonical_text()
+            .map_err(|_| PeerError::Invalid("invalid local key"))?,
+        username: None,
+        avatar_blob_id: None,
+        capabilities: Capabilities::new(BrowseCapability::Knock)
+            .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION),
+    };
+    stream.0.send(encode_frame(&hello)?).await?;
+    if let Some(frame) = stream.0.next_frame().await? {
+        if matches!(decode(&frame)?, WireMessage::Core(message)
+            if matches!(message.as_ref(), CoreMessage::HelloOk { capabilities, .. } if agreed_relay(&capabilities.features)))
+        {
+            serve_target(ctx, peer, device, stream.0.as_ref()).await?;
+        }
+    }
     Ok(())
 }
 
@@ -621,9 +689,10 @@ pub(super) async fn hand_off(
         } else {
             ctx.offered_avatar(&relay, &snapshot).await?
         };
-        let stream = match ctx.options.transport.dial(&relay).await {
+        let stream = match ctx.dial_identity(&relay).await {
             Ok(stream) => stream,
-            Err(crate::peer::DialError { .. }) => continue,
+            Err(PeerError::Dial(_)) => continue,
+            Err(error) => return Err(error),
         };
         let result = async {
             let hello = CoreMessage::Hello {
@@ -746,9 +815,10 @@ pub(super) async fn refresh(
     };
     for peer in peers.into_iter().take(MAX_RELAYS) {
         let avatar = ctx.advertised_avatar(&peer).await?;
-        let stream = match ctx.options.transport.dial(&peer).await {
+        let stream = match ctx.dial_identity(&peer).await {
             Ok(stream) => stream,
-            Err(crate::peer::DialError { .. }) => continue,
+            Err(PeerError::Dial(_)) => continue,
+            Err(error) => return Err(error),
         };
         let exchange = async {
             let hello = CoreMessage::Hello {

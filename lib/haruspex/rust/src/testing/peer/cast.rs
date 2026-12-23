@@ -9,21 +9,39 @@ use crate::{
 };
 
 macro_rules! cast {
-    ($($variant:ident => ($name:literal, $display:literal, $bio:literal)),+ $(,)?) => {
+    ($($variant:ident => ($name:literal, $display:literal, $bio:literal),)+;
+        $($device:ident => ($address:literal, $owner:ident)),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-        #[serde(rename_all = "lowercase")]
-        pub enum CastName { $($variant),+ }
+        pub enum CastName {
+            $(#[serde(rename = $name)] $variant,)+
+            $(#[serde(rename = $address)] $device,)+
+        }
 
         impl CastName {
             pub const ALL: [Self; 8] = [$(Self::$variant),+];
+            pub(super) const ADDRESSES: [Self; [$(Self::$variant,)+ $(Self::$device,)+].len()] =
+                [$(Self::$variant,)+ $(Self::$device,)+];
 
             pub const fn as_str(self) -> &'static str {
-                match self { $(Self::$variant => $name),+ }
+                match self {
+                    $(Self::$variant => $name,)+
+                    $(Self::$device => $address,)+
+                }
+            }
+
+            pub(super) const fn identity(self) -> Self {
+                match self {
+                    $(Self::$device => Self::$owner,)+
+                    named => named,
+                }
             }
         }
 
         pub fn cast_member(name: CastName) -> CastMember {
-            let (display_name, bio) = match name { $(CastName::$variant => ($display, $bio)),+ };
+            let (display_name, bio) = match name.identity() {
+                $(CastName::$variant => ($display, $bio),)+
+                _ => unreachable!("a cast identity is not a device address"),
+            };
             CastMember { name, key: cast_key(name), display_name, bio }
         }
     };
@@ -38,6 +56,12 @@ cast! {
     Irma => ("irma", "irma", "brings good stories and remembers the little things."),
     Oona => ("oona", "oona goosepimple", "finds a little wonder in every ordinary day."),
     Phil => ("phil", "phil fumble", "never lets a small mishap spoil a good laugh."),
+    ;
+    NancyLaptop => ("nancy.laptop", Nancy),
+    NancyPhone => ("nancy.phone", Nancy),
+    NancyTablet => ("nancy.tablet", Nancy),
+    NancyWatch => ("nancy.watch", Nancy),
+    SluggoPhone => ("sluggo.phone", Sluggo),
 }
 
 /// a fictional test identity and its display card.
@@ -50,10 +74,10 @@ pub struct CastMember {
 
 /// signs as a fictional character using a public seed; never for real identities.
 pub fn cast_signer(name: CastName) -> &'static Ed25519Signer {
-    static SIGNERS: OnceLock<[Ed25519Signer; 8]> = OnceLock::new();
+    static SIGNERS: OnceLock<[Ed25519Signer; CastName::ADDRESSES.len()]> = OnceLock::new();
     &SIGNERS.get_or_init(|| {
-        CastName::ALL.map(|name| {
-            let seed = Sha256::digest(format!("haruspex-cast:{}", name.as_str()));
+        CastName::ADDRESSES.map(|name| {
+            let seed = Sha256::digest(format!("haruspex-cast:{}", name.as_str().replace('.', ":")));
             Ed25519Signer::from_seed(&seed.into())
         })
     })[name as usize]
@@ -64,7 +88,7 @@ pub fn cast_key(name: CastName) -> &'static PeerKey {
 }
 
 pub fn cast_by_key(key: &PeerKey) -> Option<CastMember> {
-    CastName::ALL
+    CastName::ADDRESSES
         .into_iter()
         .find(|&name| cast_key(name) == key)
         .map(cast_member)

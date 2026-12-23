@@ -34,7 +34,13 @@ async fn bridge_fixtures_match_a_scenario_run() {
     let nancy = world.peer(CastName::Nancy).unwrap();
     let mut mismatches = Vec::new();
     let calls = fixture("calls.json");
-    for call in calls.as_array().unwrap() {
+    let device_calls = fixture("device-calls.json");
+    for call in calls
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(device_calls["unconfiguredCalls"].as_array().unwrap())
+    {
         let reply = nancy.bridge(call["request"].clone()).await.unwrap();
         world.settle().await.unwrap();
         if reply != call["reply"] {
@@ -61,6 +67,23 @@ async fn bridge_fixtures_match_a_scenario_run() {
         ));
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[tokio::test]
+async fn configured_device_calls_use_the_device_directory() {
+    let suite = fixture("device-calls.json");
+    let scenario = parse_scenario(&suite["setup"].to_string()).unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    world.settle().await.unwrap();
+    let peer = world.peer(CastName::Nancy).unwrap();
+    for call in suite["calls"].as_array().unwrap() {
+        assert_eq!(
+            peer.bridge(call["request"].clone()).await.unwrap(),
+            call["reply"],
+            "{}",
+            call["request"]
+        );
+    }
 }
 
 #[tokio::test]

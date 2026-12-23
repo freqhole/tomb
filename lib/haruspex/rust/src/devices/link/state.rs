@@ -8,8 +8,9 @@ use crate::devices::{DeviceOp, DeviceOpStatement, IdentityRef};
 use crate::identity::{PeerKey, Signature};
 use crate::social::UnixMillis;
 
-/// the one-time offer the new device shows; the strict text parser lives in ts.
+/// the one-time offer the new device shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LinkOffer {
     pub v: u8,
     pub key: PeerKey,

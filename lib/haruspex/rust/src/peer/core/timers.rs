@@ -53,6 +53,7 @@ pub(super) enum Timer {
     PresenceTick,
     PresenceStale(PeerKey, PeerKey, u64),
     RelayWatch,
+    DeviceActivity,
 }
 
 impl Context {
@@ -131,6 +132,9 @@ impl Context {
 
     async fn run_timer(self: &Arc<Self>, timer: Timer) -> Result<(), PeerError> {
         self.ensure_hydrated().await?;
+        if matches!(&timer, Timer::DeviceActivity) {
+            return self.activity_tick().await;
+        }
         if matches!(&timer, Timer::RelayWatch) {
             self.relay_watch.lock().unwrap().take();
             let known = self.state.lock().await.known.clone();
@@ -187,7 +191,9 @@ impl Context {
                     result => result,
                 }
             }
-            Timer::RelayWatch => unreachable!("relay watch is handled before taking peer state"),
+            Timer::RelayWatch | Timer::DeviceActivity => {
+                unreachable!("background watches are handled before taking peer state")
+            }
         }
     }
 

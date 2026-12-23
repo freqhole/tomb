@@ -3,11 +3,49 @@ use crate::social::{
     RelayOriginBinding, RequestSource, SignedOriginVerifier, SocialError, SocialRecordKind,
     SocialScope, SocialService, SocialServiceResult, UnixMillis,
 };
-use crate::{friend::FriendStatus, identity::PeerKey};
+use crate::{devices::DeviceOp, friend::FriendStatus, identity::PeerKey};
 
 use super::super::super::{core::decide_shared::claimless, friend::edge::live_edge};
 use super::super::settle::settle_claimless;
 use super::{claim_ref, invalid, settle_existing, settle_new, Loaded, SocialRuntime};
+
+/// a direct event bound to its author, recipient and authenticated device.
+pub(crate) struct DirectEvent {
+    binding: RelayOriginBinding,
+    proved: Vec<DeviceOp>,
+}
+
+impl DirectEvent {
+    pub(crate) fn verify(
+        author: &PeerKey,
+        device: &PeerKey,
+        delivery: RelayDelivery<'_>,
+        event: RelayEvent,
+        held: &[DeviceOp],
+    ) -> Result<Self, SocialError> {
+        match &event {
+            RelayEvent::Request(request)
+                if &request.from == author
+                    && request.source == RequestSource::Direct
+                    && request.relayed_by.is_none() => {}
+            RelayEvent::Outcome(outcome)
+                if &outcome.from == author && &outcome.resolved_by == author => {}
+            _ => return Err(invalid("sender", "event does not match direct author")),
+        }
+        if delivery.evidence.is_empty() {
+            return Err(SocialError::OriginProof(OriginProofError::Missing));
+        }
+        let binding = RelayOriginBinding::new(author.clone(), delivery.target, event);
+        let proved = SignedOriginVerifier
+            .verify_evidence(delivery.evidence, &binding, Some(device), held)
+            .ok_or(SocialError::OriginProof(OriginProofError::Invalid))?;
+        Ok(Self { binding, proved })
+    }
+
+    pub(crate) fn proved(&self) -> &[DeviceOp] {
+        &self.proved
+    }
+}
 
 impl SocialRuntime<'_> {
     /// verifies the origin against the authenticated stream peer before settling a direct event.
@@ -21,26 +59,33 @@ impl SocialRuntime<'_> {
         now: UnixMillis,
         ids: &DecisionIds,
     ) -> Result<(SocialServiceResult, bool), SocialError> {
-        if delivery.target != scope.local_peer {
+        let direct = DirectEvent::verify(sender, sender, delivery, event, &[])?;
+        self.receive_verified_direct(scope, direct, now, ids).await
+    }
+
+    pub(crate) async fn receive_verified_direct(
+        &self,
+        scope: &SocialScope,
+        direct: DirectEvent,
+        now: UnixMillis,
+        ids: &DecisionIds,
+    ) -> Result<(SocialServiceResult, bool), SocialError> {
+        let binding = direct.binding;
+        if binding.target != scope.local_peer {
             return Err(invalid(
                 "target",
                 "direct target does not match local owner",
             ));
         }
-        let (phase, request_id) = match &event {
-            RelayEvent::Request(request)
-                if &request.from == sender
-                    && request.source == RequestSource::Direct
-                    && request.relayed_by.is_none() =>
-            {
-                ("incoming_friend_request", &request.request_id)
+        let (sender, phase, request_id) = match &binding.event {
+            RelayEvent::Request(request) => (
+                &request.from,
+                "incoming_friend_request",
+                &request.request_id,
+            ),
+            RelayEvent::Outcome(outcome) => {
+                (&outcome.from, "friend_request_outcome", &outcome.request_id)
             }
-            RelayEvent::Outcome(outcome)
-                if &outcome.from == sender && &outcome.resolved_by == sender =>
-            {
-                ("friend_request_outcome", &outcome.request_id)
-            }
-            _ => return Err(invalid("sender", "event does not match direct sender")),
         };
         Self::require_scope(
             scope,
@@ -54,17 +99,6 @@ impl SocialRuntime<'_> {
             ],
         )?;
         let claim = claim_ref(ids, phase, sender, request_id.as_str())?;
-        if delivery.evidence.is_empty() {
-            return Err(SocialError::OriginProof(OriginProofError::Missing));
-        }
-        let binding = RelayOriginBinding::new(sender.clone(), delivery.target, event);
-        if SignedOriginVerifier
-            .verify_evidence(delivery.evidence, &binding, Some(sender), &[])
-            .is_none()
-        {
-            return Err(SocialError::OriginProof(OriginProofError::Invalid));
-        }
-
         let Loaded {
             mut tx,
             snapshot,

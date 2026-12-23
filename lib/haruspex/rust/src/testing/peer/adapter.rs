@@ -56,6 +56,18 @@ pub struct ScenarioView {
     pub profile_reply: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version_notices: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device_sets: Option<BTreeMap<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stored_authority: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_held_for: Option<Vec<&'static str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presence_transitions: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sync: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<Value>,
 }
 
 impl ScenarioView {

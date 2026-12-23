@@ -1,0 +1,11 @@
+{
+  "name": "failed-start-after-create-keeps-identity-and-retries-open",
+  "setup": { "startFailures": 1 },
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "create", "input": { "name": "sluggo" }, "result": "failed" },
+    { "expect": { "phase": "failed", "generates": 1, "writes": 1, "starts": 1, "stored": true } },
+    { "do": "open", "result": "ok" },
+    { "expect": { "phase": "ready", "generates": 1, "writes": 1, "starts": 2, "stored": true, "name": "sluggo", "sameIdentity": true } }
+  ]
+}

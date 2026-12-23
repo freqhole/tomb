@@ -1,0 +1,516 @@
+//! the peer's device directory: resolve authenticated keys, share authority and hold proven
+//! stranger evidence without persisting it. it uses the device and transport ports, not adapters.
+//! remove it by composing peers without device options.
+
+pub(in crate::peer) mod link;
+pub(super) mod sync;
+
+use std::{collections::VecDeque, sync::Arc};
+
+use tokio::sync::Mutex;
+
+use crate::{
+    devices::{
+        derive_device_set, device_op_id, DeviceLimits, DeviceOp, DeviceOpKind, DeviceOpStatement,
+        DeviceOpStore, DeviceSet, DeviceStatus, OpRejection,
+    },
+    friend::FriendStatus,
+    identity::PeerKey,
+    peer::Stream,
+    protocol::{
+        codec::{resolve_sender, DeviceOpsMessage, SenderResolution, DEVICE_OPS_KINDS},
+        encode_with_registry, RegisteredMessage,
+    },
+    social::{may_receive_presence, UnixMillis},
+};
+
+use super::{Context, PeerCore, PeerError, State};
+
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct PeerDeviceOptions {
+    pub identity: PeerKey,
+    pub ops: Arc<dyn DeviceOpStore>,
+    pub limits: DeviceLimits,
+    pub sync: Option<sync::PeerSyncOptions>,
+}
+
+impl PeerDeviceOptions {
+    pub fn new(identity: PeerKey, ops: Arc<dyn DeviceOpStore>) -> Self {
+        Self {
+            identity,
+            ops,
+            limits: DeviceLimits::default(),
+            sync: None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Directory {
+    pub(super) gate: Mutex<()>,
+    strangers: Mutex<VecDeque<(PeerKey, UnixMillis, Vec<DeviceOp>)>>,
+}
+
+pub(super) enum Sender {
+    Sibling,
+    Friend(PeerKey),
+    Removed,
+    Suspended(PeerKey),
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DeviceChangeRefusal {
+    #[error("this device or the target is not active")]
+    NotActive,
+    #[error("cannot remove the last active device")]
+    WouldLeaveNoDevices,
+    #[error("device operation was refused")]
+    Refused,
+}
+
+impl PeerCore {
+    pub(in crate::peer) fn devices_configured(&self) -> bool {
+        self.inner.options.devices.is_some()
+    }
+
+    pub async fn remove_device(&self, device: &PeerKey) -> Result<(), PeerError> {
+        self.change_device(device, DeviceOpKind::RemoveKey).await
+    }
+
+    pub async fn restore_device(&self, device: &PeerKey) -> Result<(), PeerError> {
+        self.change_device(device, DeviceOpKind::RestoreKey).await
+    }
+
+    async fn change_device(&self, device: &PeerKey, kind: DeviceOpKind) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        let _changed = ctx.changed_on_return();
+        ctx.ensure_hydrated().await?;
+        let gate = ctx.directory.gate.lock().await;
+        let options = ctx
+            .options
+            .devices
+            .as_ref()
+            .ok_or(DeviceChangeRefusal::NotActive)?;
+        let mut held = options.ops.list(ctx.key()).await?;
+        let signer = ctx.options.signer.as_ref();
+        let set = match derive_device_set(ctx.key(), &held) {
+            Ok(set) => set,
+            Err(crate::devices::DeviceOpError::DeviceRulesTooNew { .. }) => {
+                return Err(DeviceChangeRefusal::NotActive.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        let target = status(&set, device);
+        if status(&set, signer.key()) != Some(DeviceStatus::Active)
+            || !(target == Some(DeviceStatus::Suspended)
+                || kind == DeviceOpKind::RemoveKey && target == Some(DeviceStatus::Active))
+        {
+            return Err(DeviceChangeRefusal::NotActive.into());
+        }
+        let statement = DeviceOpStatement::key_change(
+            ctx.key(),
+            signer.key(),
+            device,
+            set.heads,
+            ctx.options.clock.now(),
+            kind,
+        );
+        let bytes = statement.bytes_for_signing()?;
+        held.push(DeviceOp {
+            id: device_op_id(&bytes),
+            signature: signer.sign(&bytes)?,
+            statement,
+            accepted: None,
+        });
+        let op = held.last().unwrap();
+        let next = replay(ctx.key(), &held)?;
+        if let Some(rejected) = next.rejected.iter().find(|entry| entry.id == op.id) {
+            return Err(match rejected.reason {
+                OpRejection::WouldLeaveNoDevices => DeviceChangeRefusal::WouldLeaveNoDevices,
+                _ => DeviceChangeRefusal::Refused,
+            }
+            .into());
+        }
+        if !ctx
+            .keep_authority(ctx.key(), std::slice::from_ref(op))
+            .await?
+        {
+            return Err(DeviceChangeRefusal::Refused.into());
+        }
+        drop(gate);
+        ctx.publish_device_change().await
+    }
+}
+
+fn status(set: &DeviceSet, key: &PeerKey) -> Option<DeviceStatus> {
+    set.devices
+        .iter()
+        .find(|entry| &entry.key == key)
+        .map(|entry| entry.status)
+}
+
+fn friend(status: FriendStatus) -> bool {
+    matches!(status, FriendStatus::Accepted | FriendStatus::Allowed)
+}
+
+fn replay(identity: &PeerKey, ops: &[DeviceOp]) -> Result<DeviceSet, PeerError> {
+    let set = derive_device_set(identity, ops)?;
+    if set.devices.is_empty() {
+        return Err(PeerError::Invalid(
+            "device history does not prove its identity",
+        ));
+    }
+    Ok(set)
+}
+
+impl Context {
+    pub(super) async fn device_set(
+        &self,
+        identity: &PeerKey,
+    ) -> Result<Option<DeviceSet>, PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(None);
+        };
+        let ops = options.ops.list(identity).await?;
+        (!ops.is_empty())
+            .then(|| replay(identity, &ops))
+            .transpose()
+    }
+
+    pub(super) async fn active_devices(
+        &self,
+        identity: &PeerKey,
+    ) -> Result<Vec<PeerKey>, PeerError> {
+        let Some(set) = self.device_set(identity).await? else {
+            return Ok(vec![identity.clone()]);
+        };
+        let mut keys: Vec<_> = set
+            .devices
+            .into_iter()
+            .filter(|entry| entry.status == DeviceStatus::Active)
+            .map(|entry| entry.key)
+            .collect();
+        if let Some(position) = keys.iter().position(|key| key == identity) {
+            keys[..=position].rotate_right(1);
+        }
+        Ok(keys)
+    }
+
+    pub(super) async fn dial_identity(
+        &self,
+        identity: &PeerKey,
+    ) -> Result<Box<dyn Stream>, PeerError> {
+        let mut error = PeerError::Invalid("identity has no active devices");
+        for key in self.active_devices(identity).await? {
+            match self.options.transport.dial(&key).await {
+                Ok(stream) => return Ok(stream),
+                Err(failed) => error = failed.into(),
+            }
+        }
+        Err(error)
+    }
+
+    pub(super) async fn resolve_device(&self, device: &PeerKey) -> Result<Sender, PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(Sender::Friend(device.clone()));
+        };
+        let own = self.device_set(self.key()).await?;
+        let refs = options.ops.identities().await?;
+        let snapshot = self.read(self.scope(refs.iter().chain([device]))).await?;
+        let mut friends = Vec::new();
+        let mut fallback = false;
+        for edge in snapshot
+            .edges
+            .iter()
+            .filter(|edge| edge.deleted_at.is_none() && friend(edge.status))
+        {
+            let Some(identity) = &edge.peer_key else {
+                continue;
+            };
+            fallback |= identity == device;
+            if identity == self.key() || !refs.contains(identity) {
+                continue;
+            }
+            if let Some(set) = self.device_set(identity).await? {
+                friends.push(set);
+            }
+        }
+        Ok(
+            match resolve_sender(device, self.key(), own.as_ref(), &friends) {
+                SenderResolution::OwnSibling => Sender::Sibling,
+                SenderResolution::Friend(identity) => Sender::Friend(identity.clone()),
+                SenderResolution::Removed(_) => Sender::Removed,
+                SenderResolution::Suspended(identity) => Sender::Suspended(identity.clone()),
+                SenderResolution::Unknown
+                    if fallback
+                        && !friends.iter().any(|set| {
+                            &set.identity == device || status(set, device).is_some()
+                        }) =>
+                {
+                    Sender::Friend(device.clone())
+                }
+                SenderResolution::Unknown => Sender::Unknown,
+            },
+        )
+    }
+
+    pub(super) async fn own_device_history(&self) -> Result<Vec<DeviceOp>, PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(Vec::new());
+        };
+        let mut ops = options.ops.list(self.key()).await?;
+        if ops.is_empty() && self.key() == self.options.signer.key() {
+            return Ok(ops);
+        }
+        let set = replay(self.key(), &ops)?;
+        if status(&set, self.options.signer.key()) != Some(DeviceStatus::Active) {
+            return Err(PeerError::Invalid("this device is not active"));
+        }
+        ops.retain(|op| !set.rejected.iter().any(|entry| entry.id == op.id));
+        Ok(ops)
+    }
+
+    pub(super) async fn held_authority(
+        &self,
+        identity: &PeerKey,
+    ) -> Result<Vec<DeviceOp>, PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(Vec::new());
+        };
+        let mut held = options.ops.list(identity).await?;
+        let mut strangers = self.directory.strangers.lock().await;
+        let now = self.options.clock.now().get();
+        strangers.retain(|(_, at, _)| now - at.get() < 600_000);
+        if let Some((_, _, ops)) = strangers.iter().find(|(peer, _, _)| peer == identity) {
+            held.extend_from_slice(ops);
+        }
+        Ok(held)
+    }
+
+    pub(super) async fn keep_authority(
+        &self,
+        identity: &PeerKey,
+        proved: &[DeviceOp],
+    ) -> Result<bool, PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(true);
+        };
+        if proved.is_empty() {
+            return Ok(true);
+        }
+        let mut strangers = self.directory.strangers.lock().await;
+        let existing = strangers.iter().position(|(peer, _, _)| peer == identity);
+        if identity == self.key() || self.is_device_friend(identity).await? {
+            let mut ops = existing
+                .map(|index| strangers[index].2.clone())
+                .unwrap_or_default();
+            ops.extend_from_slice(proved);
+            let result = options.ops.add(identity, &ops, &options.limits).await?;
+            if let Some(index) = existing {
+                strangers.remove(index);
+            }
+            if !result.refused.is_empty() {
+                self.finding("device_ops_over_quota", result.refused.len());
+            }
+            return Ok(result.refused.is_empty() && result.invalid.is_empty());
+        }
+        let length = existing.map_or(0, |index| strangers[index].2.len());
+        if length + proved.len() > 64 {
+            self.finding(
+                "stranger_authority_too_large",
+                "a stranger's device history was not held",
+            );
+        } else if let Some(index) = existing {
+            strangers[index].2.extend_from_slice(proved);
+        } else {
+            if strangers.len() == 256 {
+                strangers.pop_front();
+            }
+            strangers.push_back((identity.clone(), self.options.clock.now(), proved.to_vec()));
+        }
+        Ok(true)
+    }
+
+    pub(super) async fn adopt_authority(&self, identity: &PeerKey) -> Result<(), PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(());
+        };
+        let _gate = self.directory.gate.lock().await;
+        let mut strangers = self.directory.strangers.lock().await;
+        if let Some(index) = strangers.iter().position(|(peer, _, _)| peer == identity) {
+            let (_, at, ops) = &strangers[index];
+            if self.options.clock.now().get() - at.get() < 600_000 {
+                let result = options.ops.add(identity, ops, &options.limits).await?;
+                if !result.refused.is_empty() {
+                    self.finding("device_ops_over_quota", result.refused.len());
+                }
+            }
+            strangers.remove(index);
+        }
+        Ok(())
+    }
+
+    async fn is_device_friend(&self, identity: &PeerKey) -> Result<bool, PeerError> {
+        let snapshot = self.read(self.scope([identity])).await?;
+        Ok(snapshot.edges.iter().any(|edge| {
+            edge.peer_key.as_ref() == Some(identity)
+                && edge.deleted_at.is_none()
+                && friend(edge.status)
+        }))
+    }
+
+    pub(super) async fn receive_device_ops(
+        &self,
+        device: &PeerKey,
+        sender: Sender,
+        message: DeviceOpsMessage,
+    ) -> Result<bool, PeerError> {
+        let _gate = self.directory.gate.lock().await;
+        let own = message.identity == *self.key();
+        let authenticate = match sender {
+            Sender::Removed => return Ok(false),
+            Sender::Sibling if own => Some(device),
+            Sender::Suspended(ref identity) if own && identity == self.key() => Some(device),
+            Sender::Sibling | Sender::Suspended(_) => return Ok(false),
+            Sender::Friend(ref identity) if !own && identity != &message.identity => None,
+            _ if !own => Some(device),
+            _ => return Ok(false),
+        };
+        if !own && !self.is_device_friend(&message.identity).await? {
+            return Ok(false);
+        }
+        if !self
+            .learn_device_ops(&message.identity, message.ops, authenticate)
+            .await?
+        {
+            return Ok(false);
+        }
+        let active = self.active_devices(&message.identity).await?;
+        drop(_gate);
+        self.state
+            .lock()
+            .await
+            .presence
+            .prune(&message.identity, &active);
+        Ok(true)
+    }
+
+    pub(super) async fn learn_device_ops(
+        &self,
+        identity: &PeerKey,
+        carried: Vec<DeviceOp>,
+        authenticate: Option<&PeerKey>,
+    ) -> Result<bool, PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(false);
+        };
+        if carried.is_empty()
+            || carried
+                .iter()
+                .any(|op| !crate::devices::proves_op(identity, op))
+        {
+            return Ok(false);
+        }
+        let mut held = options.ops.list(identity).await?;
+        let before = (!held.is_empty())
+            .then(|| replay(identity, &held))
+            .transpose()?;
+        let sender_status = authenticate.and_then(|key| status(before.as_ref()?, key));
+        if sender_status == Some(DeviceStatus::Removed) {
+            return Ok(false);
+        }
+        let size = held.len();
+        held.extend(carried);
+        let next = replay(identity, &held)?;
+        if authenticate.is_some_and(|key| {
+            sender_status != Some(DeviceStatus::Active)
+                && status(&next, key) != Some(DeviceStatus::Active)
+        }) || held[size..]
+            .iter()
+            .any(|op| next.rejected.iter().any(|entry| entry.id == op.id))
+        {
+            return Ok(false);
+        }
+        let kept = self.keep_authority(identity, &held[size..]).await?;
+        if kept && own_frozen(&next) {
+            self.finding(
+                "device_conflict",
+                "a device conflict suspended all active devices",
+            );
+        }
+        Ok(kept)
+    }
+
+    async fn announce_devices(
+        &self,
+        state: &State,
+        peer: &PeerKey,
+        stream: &dyn Stream,
+    ) -> Result<(), PeerError> {
+        if self.options.devices.is_none()
+            || matches!(state.reachability, crate::social::Reachability::Nobody)
+        {
+            return Ok(());
+        }
+        let snapshot = self.read(self.scope([peer])).await?;
+        let edge = snapshot.edges.iter().find(|edge| {
+            edge.peer_key.as_ref() == Some(peer) && edge.deleted_at.is_none() && friend(edge.status)
+        });
+        if edge.is_none() || !may_receive_presence(state.audience, edge) {
+            return Ok(());
+        }
+        self.send_device_history(stream, self.own_device_history().await?)
+            .await
+    }
+
+    pub(super) async fn publish_device_change(&self) -> Result<(), PeerError> {
+        if self.own_device_history().await.is_err() {
+            return Ok(());
+        }
+        let state = self.state.lock().await;
+        let snapshot = self.read(self.scope(state.known.iter())).await?;
+        for peer in snapshot
+            .edges
+            .iter()
+            .filter(|edge| {
+                edge.deleted_at.is_none()
+                    && friend(edge.status)
+                    && may_receive_presence(state.audience, Some(edge))
+            })
+            .filter_map(|edge| edge.peer_key.as_ref())
+        {
+            if let Ok(stream) = self.dial_identity(peer).await {
+                let result = self.announce_devices(&state, peer, stream.as_ref()).await;
+                stream.close();
+                if let Err(error) = result {
+                    self.finding("device_ops_send_failed", error);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn send_device_history(
+        &self,
+        stream: &dyn Stream,
+        ops: Vec<DeviceOp>,
+    ) -> Result<(), PeerError> {
+        if !ops.is_empty() {
+            let message = DeviceOpsMessage::new(self.key().clone(), ops);
+            let value =
+                encode_with_registry(&RegisteredMessage::Registered(message), DEVICE_OPS_KINDS)?;
+            stream.send(super::frame::encode(&value)?).await?;
+        }
+        Ok(())
+    }
+}
+
+fn own_frozen(set: &DeviceSet) -> bool {
+    !set.devices
+        .iter()
+        .any(|entry| entry.status == DeviceStatus::Active)
+}

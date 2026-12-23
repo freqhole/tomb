@@ -85,6 +85,7 @@ export {
 export { HxPendingConnections, type HxPendingConnectionsProps } from "./connections/pending-connections.jsx";
 export { HxPeerServerSummary, type HxPeerServerSummaryProps } from "./connections/peer-server-summary.jsx";
 export { FirstRun, type FirstRunAction, type FirstRunClasses, type FirstRunModel, type FirstRunProps } from "./first-run/first-run.jsx";
+export { firstRunModelFromBootstrap } from "./first-run/bootstrap-model.js";
 export { FirstRunPresence, type FirstRunPresenceClasses, type FirstRunPresenceProps } from "./first-run/first-run-presence.jsx";
 export { AddFriendSheet, type AddFriendSheetClasses, type AddFriendSheetProps } from "./friends/add-friend-sheet.jsx";
 export { FriendList, type FriendListClasses, type FriendListProps } from "./friends/friend-list.jsx";

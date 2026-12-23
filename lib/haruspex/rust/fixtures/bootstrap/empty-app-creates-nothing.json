@@ -1,0 +1,8 @@
+{
+  "name": "empty-app-creates-nothing",
+  "steps": [
+    { "expect": { "phase": "checking", "finds": 0, "generates": 0, "writes": 0, "starts": 0 } },
+    { "do": "open", "result": "ok" },
+    { "expect": { "phase": "empty", "finds": 1, "generates": 0, "writes": 0, "starts": 0, "stored": false } }
+  ]
+}
