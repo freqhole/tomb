@@ -1,9 +1,10 @@
 import { AppConsent, ConnectedApps, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { expect, fn, within } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
 import { people } from "../../_data/cast";
+import { storyTranslator } from "../../_support/pseudo";
 import { Pane, Stage } from "../../_stage/stage";
-import { appConsentRequest, createAppConsentExample } from "../../_stage/app-consent-example";
+import { appConsentRequest, connectedApps, createAppConsentExample } from "../../_stage/app-consent-example";
 
 function AppConsentDemo(props: Parameters<typeof AppConsent>[0] & Parameters<typeof ConnectedApps>[0]) {
   const translate = useT();
@@ -44,3 +45,22 @@ export const Expired: Story = { args: { request: { ...appConsentRequest, expires
 export const Granted: Story = { args: { request: { ...appConsentRequest, status: "granted" }, apps: [appConsentRequest] } };
 export const ReadOnly: Story = { args: { request: { ...appConsentRequest, status: "read-only" }, apps: [{ ...appConsentRequest, write: [] }] } };
 export const Declined: Story = { args: { request: { ...appConsentRequest, status: "declined" } } };
+export const ConnectedList: Story = {
+  args: { apps: connectedApps },
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("button", { name: /open .*freqhole/ }).querySelector("img")).not.toBeNull();
+    await expect(canvas.getByRole("button", { name: /open .*skein/ }).querySelector("img")).toBeNull();
+    await expect(canvas.getByText("group chat threads for your friends and groups.")).toBeVisible();
+    await expect(canvas.getByText(t("consent-reads-chip", { scopes: "saved records" }))).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: /^revoke/ })).not.toBeInTheDocument();
+    await userEvent.type(canvas.getByRole("searchbox"), "shelf");
+    await expect(canvas.queryByText("skein")).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: /open .*record shelf/ }));
+    await expect(canvas.getByRole("button", { name: t("consent-back") })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /revoke .*record shelf/ }));
+    await expect(args.onRevoke).toHaveBeenCalledWith("record-shelf");
+    await expect(canvas.queryByText("record shelf")).not.toBeInTheDocument();
+  },
+};

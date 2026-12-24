@@ -58,8 +58,58 @@ function harness() {
   };
 }
 
-it("packages the same v1 cast as Rust's fixture", () => {
+it("packages the same cast as Rust's fixture", () => {
   expect(castWorld).toEqual(fixture("cast"));
+});
+
+it("seeds owner, member, and pending-invite group views without sending group traffic", async () => {
+  const { open, network, messages } = harness();
+  const groupIds = fixture("group-keys") as Record<string, string>;
+  const nancy = await open("nancy");
+  const sluggo = await open("sluggo");
+  const rollo = await open("rollo");
+  const fritzi = await open("fritzi");
+  await network.settle();
+
+  const nancyGroups = (await nancy.snapshot()).groups;
+  expect(nancyGroups.owned).toMatchObject([{ name: "record club", members: [{ person: { name: "sluggo" } }] }]);
+  expect(nancyGroups.invites).toMatchObject([{ group: { name: "neighbors" } }]);
+  expect(nancyGroups.owned[0].id).toBe(groupIds["record club"]);
+  expect(nancyGroups.invites[0].group.id).toBe(groupIds.neighbors);
+  expect((await sluggo.snapshot()).groups.memberOf).toMatchObject([{ name: "record club" }]);
+  expect((await sluggo.snapshot()).groups.memberOf[0]).not.toHaveProperty("members");
+  expect((await rollo.snapshot()).groups.owned).toMatchObject([{ name: "neighbors" }]);
+  expect((await fritzi.snapshot()).groups).toEqual({ owned: [], memberOf: [], invites: [] });
+  expect(messages.filter(message => message.startsWith("haruspex:group-"))).toEqual([]);
+
+  const invite = nancyGroups.invites[0];
+  if (!invite) throw new Error("missing seeded group invitation");
+  expect(await nancy.groups.respondToInvite(invite.id, "accept")).toEqual({ ok: true });
+  await network.settle();
+  expect((await rollo.snapshot()).groups.owned[0].members)
+    .toMatchObject([{ person: { name: "nancy" } }]);
+  expect(messages).toContain("haruspex:group-reply");
+});
+
+it("matches the group id vectors and rejects a group member who is not the owner's friend", async () => {
+  const vectors = fixture("group-keys") as Record<string, string>;
+  expect(Object.fromEntries(castWorld.groups.map(group => [
+    group.name, `group-${group.name.toLowerCase().replaceAll(" ", "-")}`,
+  ]))).toEqual(vectors);
+
+  const transport = vi.fn();
+  const invalid = {
+    ...castWorld,
+    groups: [{ ...castWorld.groups[0], members: ["fritzi"] }],
+  };
+  const bootstrap = createBootstrap(seedBootstrap(invalid, "nancy", {
+    clock: createManualClock(), ids: createSeqIds("nancy"), storage: "memory", transport,
+  }));
+  expect(await bootstrap.open()).toMatchObject({
+    ok: false, reason: "failed", detail: expect.stringContaining("not a friend of its owner"),
+  });
+  expect(bootstrap.state().phase).toBe("failed");
+  expect(transport).not.toHaveBeenCalled();
 });
 
 it("opens every cast member with the frozen key, profile, settings and active genesis device", async () => {

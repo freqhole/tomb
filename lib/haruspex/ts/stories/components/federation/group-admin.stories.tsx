@@ -21,7 +21,7 @@ const meta = {
       <Show when={open() && group()} fallback={
         <>
           <Show when={!group()}>
-            <CreateGroup status={args.screen === "failed" ? "failed" : undefined} onCreate={draft => {
+            <CreateGroup open status={args.screen === "failed" ? "failed" : undefined} onCreate={draft => {
               args.onCreate(draft);
               const { description: bio, ...card } = draft;
               setGroup({ ...card, bio, id: "new-group", role: "admin", members: [{ person: people.rollo, role: "admin", lifetime: { kind: "never" } }] });

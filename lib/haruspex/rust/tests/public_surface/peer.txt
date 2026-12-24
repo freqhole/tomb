@@ -37,6 +37,7 @@ use PeerGroupsSnapshot
 use PeerOptions
 use PeerProfile
 use PeerRelayOptions
+use PeerSettings
 use PeerSigner
 use PeerSnapshot
 use PeerSyncOptions
@@ -44,6 +45,11 @@ use ProfilePatch
 use ProfileUpdateError
 use RandomIds
 use Reachability
+use RequestsAnswer
+use SettingLock
+use SettingLocks
+use SettingName
+use SettingsPatch
 use Stream
 use StreamHandler
 use SystemClock

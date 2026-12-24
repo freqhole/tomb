@@ -1,4 +1,21 @@
+import type { PresentationCard } from "../../../panel/view-models/add-friend.js";
 import type { MemberAvatarItem, MemberAvatarTone } from "../people/member-avatar-stack.jsx";
+import type { AvatarPresence } from "../presentation/avatar-with-status.jsx";
+
+// one conversation in the list: a person ("direct") or a group. `bio` describes a group on its card.
+export interface ChatConversation extends PresentationCard {
+  id: string;
+  kind: "direct" | "group";
+  // the other person's presence in a direct conversation.
+  presence?: AvatarPresence;
+  // a group's members, counted in its header and shown on its card.
+  members?: readonly MemberAvatarItem[];
+  // the latest message text, shown under the name.
+  lastMessage?: string;
+  // epoch milliseconds of the latest activity; the list is sorted by it, newest first.
+  lastActivityAt?: number;
+  unread?: number;
+}
 
 export type ChatMessageStatus = "pending" | "failed" | "sent" | "delivered";
 

@@ -1,8 +1,9 @@
-import { AccessApproval, GroupDetail, GroupList, type AccessApprovalView, type GrantLifetime, type GroupDetailView } from "@freqhole/haruspex/solid/ui";
+import { AccessApproval, GroupDetail, GroupList, type AccessApprovalView, type GrantLifetime, type GroupDetailView, type GroupListItem } from "@freqhole/haruspex/solid/ui";
 import { createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { fn } from "storybook/test";
+import { expect, fn, within } from "storybook/test";
 import { people } from "../../_data/cast";
+import { storyTranslator } from "../../_support/pseudo";
 
 const club: GroupDetailView = {
   id: "record-club", name: "record club", role: "admin", bio: "share listening notes and club playlists.",
@@ -13,6 +14,12 @@ const club: GroupDetailView = {
   ],
   invite: { person: people.fritzi, role: "member", grants: ["read club notes", "contribute to club playlists"] },
 };
+
+const many: GroupListItem[] = [
+  { ...club, createdAt: "2025-03-02T10:00:00Z" },
+  { id: "tape-swap", name: "tape swap", role: "member", bio: "mail a tape, get a tape.", accent: "teal", createdAt: "2025-09-14T10:00:00Z" },
+  { id: "night-shift", name: "night shift radio", role: "member", bio: "late-night show notes.", accent: "violet", createdAt: "2024-11-20T10:00:00Z" },
+];
 
 const meta = {
   title: "Components/Access/Groups",
@@ -29,7 +36,7 @@ const meta = {
     const [left, setLeft] = createSignal(false);
     return (
       <Show when={["detail", "leave"].includes(screen() ?? args.screen)} fallback={
-        <GroupList groups={left() || args.screen === "empty" ? [] : [club]} onOpen={id => {
+        <GroupList groups={left() || args.screen === "empty" ? [] : args.screen === "many" ? many : [club]} onOpen={id => {
           args.onOpen(id);
           setScreen("detail");
         }} />
@@ -52,13 +59,29 @@ const meta = {
       </Show>
     );
   },
-} satisfies Meta<{ screen: "list" | "empty" | "detail" | "leave" } &
+} satisfies Meta<{ screen: "list" | "many" | "empty" | "detail" | "leave" } &
   Pick<Parameters<typeof GroupList>[0], "onOpen"> & Pick<Parameters<typeof GroupDetail>[0], "onAction"> &
   Omit<Parameters<typeof AccessApproval>[0], "request">>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const List: Story = {};
+export const ManyGroups: Story = {
+  args: { screen: "many" },
+  play: async ({ canvasElement, globals, userEvent }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const rows = () => canvas.getAllByRole("listitem").map(row => row.querySelector(".hx-person__name")?.textContent);
+    await expect(rows()).toEqual(["tape swap", "record club", "night shift radio"]);
+    await expect(canvas.queryByRole("button", { name: t("groups-open") })).not.toBeInTheDocument();
+    await userEvent.type(canvas.getByRole("searchbox"), "night");
+    await expect(rows()).toEqual(["night shift radio"]);
+    await userEvent.clear(canvas.getByRole("searchbox"));
+    await userEvent.click(canvas.getByRole("button", { name: t("groups-open-group", { name: "record club" }) }));
+    await userEvent.click(canvas.getByRole("button", { name: t("groups-back") }));
+    await expect(canvas.getByRole("searchbox")).toBeVisible();
+  },
+};
 export const Empty: Story = { args: { screen: "empty" } };
 export const MembersAndInvite: Story = { args: { screen: "detail" } };
 export const ConfirmLeave: Story = { args: { screen: "leave" } };

@@ -8,35 +8,35 @@ interface FriendListScenarioArgs {
   nancy: FriendListProps["model"];
   sluggo: FriendListProps["model"];
   fritzi: FriendListProps["model"];
-  "nancy.friends.onAction": FriendListProps["onAction"];
-  "sluggo.friends.onAction": FriendListProps["onAction"];
-  "fritzi.friends.onAction": FriendListProps["onAction"];
+  "nancy.friends.onOpen": FriendListProps["onOpen"];
+  "sluggo.friends.onOpen": FriendListProps["onOpen"];
+  "fritzi.friends.onOpen": FriendListProps["onOpen"];
 }
 
 const meta = {
   title: "Scenarios/Friends/Friend list",
   parameters: {
-    docs: { description: { story: "compare nancy's online-first view, sluggo's offline friend, and fritzi's empty list. the fixtures supply sections, presence and last-seen labels." } },
+    docs: { description: { story: "compare nancy's online-first view, sluggo's offline friend, and fritzi's empty list. the fixtures supply presence and last-seen labels; a row click opens the friend's detail." } },
     haruspex: { flow: "F4", matrix: [6, 9] },
   },
   args: {
     nancy: friendListStage.nancy,
     sluggo: friendListStage.sluggo,
     fritzi: friendListStage.fritzi,
-    "nancy.friends.onAction": fn(),
-    "sluggo.friends.onAction": fn(),
-    "fritzi.friends.onAction": fn(),
+    "nancy.friends.onOpen": fn(),
+    "sluggo.friends.onOpen": fn(),
+    "fritzi.friends.onOpen": fn(),
   },
   render: args => (
     <Stage ariaLabel="friend list examples">
       <Pane cast="nancy">
-        <FriendList model={args.nancy} onAction={args["nancy.friends.onAction"]} ariaLabel="nancy's friends" />
+        <FriendList model={args.nancy} onOpen={args["nancy.friends.onOpen"]} ariaLabel="nancy's friends" />
       </Pane>
       <Pane cast="sluggo">
-        <FriendList model={args.sluggo} onAction={args["sluggo.friends.onAction"]} ariaLabel="sluggo's friends" />
+        <FriendList model={args.sluggo} onOpen={args["sluggo.friends.onOpen"]} ariaLabel="sluggo's friends" />
       </Pane>
       <Pane cast="fritzi">
-        <FriendList model={args.fritzi} onAction={args["fritzi.friends.onAction"]} ariaLabel="fritzi's friends" />
+        <FriendList model={args.fritzi} onOpen={args["fritzi.friends.onOpen"]} ariaLabel="fritzi's friends" />
       </Pane>
     </Stage>
   ),

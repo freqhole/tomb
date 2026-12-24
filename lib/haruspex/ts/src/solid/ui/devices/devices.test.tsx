@@ -42,14 +42,21 @@ it("renders a text-only challenge without qr or expiry", () => {
   expect(host.textContent).not.toContain("expires");
 });
 
-it("only offers removal for another device and waits for explicit confirmation", () => {
+const open = (name: string) => Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-open-row"))
+  .find(row => row.querySelector(".hx-open-row__label")?.textContent === `open \u2068${name}\u2069`)!.click();
+
+it("opens a device screen from its row; removal lives there, only for another device, after confirmation", () => {
   const [model, setModel] = createSignal<DeviceListView>({
     currentId: "laptop",
     devices: [{ id: "laptop", name: "laptop", lastSeen: null }, { id: "phone", name: "phone", lastSeen: null }],
   });
   const onRemove = vi.fn();
   dispose = render(() => <DeviceList model={model()} onLink={vi.fn()} onRemove={onRemove} />, host);
+  expect(button("remove")).toBeUndefined();
+  open("laptop");
   expect(host.querySelector('[aria-label="remove \u2068laptop\u2069"]')).toBeNull();
+  button("back to devices")!.click();
+  open("phone");
   expect(host.querySelector('[aria-label="remove \u2068phone\u2069"]')).not.toBeNull();
   expect(button("confirm removal")).toBeUndefined();
   button("remove")!.click();
@@ -59,6 +66,9 @@ it("only offers removal for another device and waits for explicit confirmation",
   setModel(value => ({ ...value, removingId: "phone" }));
   button("confirm removal")!.click();
   expect(onRemove).toHaveBeenLastCalledWith("confirm", "phone");
+  setModel(value => ({ ...value, removingId: undefined, devices: value.devices.filter(device => device.id !== "phone") }));
+  expect(button("back to devices")).toBeUndefined();
+  expect(host.querySelector(".hx-open-row__label")?.textContent).toBe("open \u2068laptop\u2069");
 });
 
 it("explains conflicts without disabling removal", () => {
@@ -66,6 +76,8 @@ it("explains conflicts without disabling removal", () => {
   dispose = render(() => <DeviceList model={{
     currentId: "laptop", devices: [{ id: "phone", name: "phone", lastSeen: null, conflict: true }],
   }} onLink={vi.fn()} onRemove={onRemove} />, host);
+  expect(host.querySelector(".hx-open-row__chip")?.textContent).toBe("device conflict");
+  open("phone");
   expect(host.querySelector('[role="note"]')?.textContent).toBe("device conflict");
   expect(host.textContent).toContain("this device and another disagree about who may remove whom. it shares nothing until a device you trust resolves it.");
   button("remove")!.click();
@@ -86,6 +98,11 @@ it("summarizes sightings and expands the complete list", () => {
       { id: "tablet", name: "tablet", lastSeen: null },
     ],
   }} onLink={vi.fn()} onRemove={vi.fn()} /></UiI18nProvider>, host);
+  const list = host.textContent!.replace(/[\u2068\u2069]/g, "");
+  expect(list).toContain("last seen yesterday");
+  expect(list).toContain("not seen yet");
+  expect(list).toContain("last active 1 minute ago");
+  open("laptop");
   const text = host.textContent!.replace(/[\u2068\u2069]/g, "");
   expect(text).toContain("this device");
   expect(text).toContain("last active 1 minute ago");
@@ -97,8 +114,6 @@ it("summarizes sightings and expands the complete list", () => {
   expect(details.querySelectorAll("p")).toHaveLength(5);
   details.open = true;
   expect(details.textContent).toContain("garden");
-  expect(text).toContain("last seen yesterday");
-  expect(text).toContain("not seen yet");
 });
 
 it("shows activity without an app or sightings and keeps the link action", () => {

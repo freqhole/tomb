@@ -273,6 +273,7 @@ export const DeviceManagementTest: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "link a device" }));
     await userEvent.click(canvas.getByRole("button", { name: "the words match" }));
     await expect(canvas.getByRole("status")).toHaveTextContent("sample linking words match");
+    await userEvent.click(canvas.getByRole("button", { name: /open .*phone/i }));
     await userEvent.click(canvas.getByRole("button", { name: /remove .*phone/i }));
     await userEvent.click(canvas.getByRole("button", { name: "confirm removal" }));
     await expect(canvas.getByRole("status")).toHaveTextContent("sample device was removed");
@@ -297,7 +298,8 @@ export const SettingsSection: Story = {
     const canvas = within(context.canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: /nancy/ }));
     await userEvent.click(canvas.getByRole("tab", { name: t("settings-title") }));
-    const security = canvas.getByRole("region", { name: t("settings-section-security") });
+    await userEvent.click(canvas.getByRole("button", { name: new RegExp(`^${t("settings-hub-security")}`) }));
+    const security = await canvas.findByRole("region", { name: t("settings-section-security") });
     await expect(within(security).getByText(t("devices-security-key-capability"))).toBeVisible();
     const phone = within(security).getByText("nancy phone").closest("li")!;
     await userEvent.click(within(phone).getByText(t("devices-actions")));
@@ -442,7 +444,8 @@ export const ProtectAccount: Story = {
 
     await userEvent.click(canvas.getByRole("button", { name: /moss/ }));
     await userEvent.click(canvas.getByRole("tab", { name: t("settings-title") }));
-    const security = canvas.getByRole("region", { name: t("settings-section-security") });
+    await userEvent.click(canvas.getByRole("button", { name: new RegExp(`^${t("settings-hub-security")}`) }));
+    const security = await canvas.findByRole("region", { name: t("settings-section-security") });
     const settingsChecklist = within(security).getByRole("region", { name: t("devices-protect-title") });
     await userEvent.click(within(settingsChecklist).getByRole("button", { name: t("devices-add-security-key") }));
     await expect(within(security).queryByRole("region", { name: t("devices-protect-title") })).not.toBeInTheDocument();

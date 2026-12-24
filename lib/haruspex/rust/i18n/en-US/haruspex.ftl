@@ -218,11 +218,15 @@ friends-list-title = friends
 friends-list-empty = no friends yet
 friends-list-empty-detail = accepted friend requests will appear here.
 friends-list-last-seen = last seen { $time }
-friends-list-actions = actions
-friends-list-actions-for = actions for { $name }
-friends-list-alias = alias
-friends-list-block = block
-friends-list-remove = remove
+friends-list-search = search friends
+friends-list-tag-filter = filter by tag
+friends-list-group-by-tag = group by tag
+friends-list-offline = offline
+friends-list-no-match = no friends match
+friends-row-tags = tags: { $list }
+friends-row-groups = groups: { $list }
+friends-row-apps = apps: { $list }
+friends-detail-added-on = added { $date }
 friends-online-on = online on { $device }
 friends-open-details-for = open details: { $name }
 friends-row-relayed = relayed
@@ -324,6 +328,10 @@ requests-list-empty-incoming = no incoming requests
 requests-list-empty-outgoing = no outgoing requests
 requests-list-incoming = incoming
 requests-list-outgoing = my requests
+requests-list-filter = filter requests
+requests-list-show-handled = show handled ({ $count })
+requests-list-hide-handled = hide handled
+requests-list-empty-filtered = no requests match this filter
 requests-boxes = request boxes
 requests-box-inbox = inbox
 requests-box-outbox = outbox
@@ -368,6 +376,17 @@ panel-copy-failed = could not copy the peer id.
 inbox-action-accept = accept
 inbox-action-decline = decline
 inbox-action-dismiss = dismiss
+inbox-shares = shares
+inbox-share-search = search shares
+inbox-share-filter = filter shares
+inbox-share-unread = unread
+inbox-share-open = open { $title }
+inbox-share-dismiss-item = dismiss { $title }
+inbox-share-dismissed = { $title } was dismissed.
+inbox-share-undo = undo
+inbox-share-empty-detail = things friends send you from other apps appear here.
+inbox-share-no-match = no shares match
+inbox-share-received = received { $when }
 
 chat-messages = conversation messages
 chat-no-messages = no messages yet
@@ -414,6 +433,17 @@ chat-friend-alias = set alias
 chat-friend-block = block
 chat-friend-unblock = unblock
 chat-friend-remove = remove friend
+chat-conversations = conversations
+chat-conversations-search = search conversations
+chat-conversations-empty = no conversations yet
+chat-conversations-empty-detail = conversations with friends and groups appear here.
+chat-conversations-no-match = no conversations match
+chat-conversations-unread =
+    { $count ->
+        [one] { $count } unread message
+       *[other] { $count } unread messages
+    }
+chat-conversations-back = back to conversations
 
 list-loading = loading more
 list-error = could not load more
@@ -424,6 +454,7 @@ list-count =
        *[other] { $count } items
     }
 list-count-of = showing { $count } of { $total }
+list-search-clear = clear search
 
 settings-title = settings
 settings-section-connection = connection
@@ -609,6 +640,13 @@ consent-no-apps = no connected apps
 consent-no-apps-detail = apps you give access to will appear here.
 consent-revoke = revoke
 consent-revoke-app = revoke { $app }
+consent-search = search apps
+consent-no-match = no apps match
+consent-reads-chip = reads: { $scopes }
+consent-changes-chip = changes: { $scopes }
+consent-open-app = open { $app }
+consent-app-detail = app details
+consent-back = back to apps
 
 # audience policy and version notices
 policy-region = audience policy
@@ -663,6 +701,10 @@ groups-deny = deny
 groups-join-approval = group join approval
 groups-join-request-for = request to join { $resource }
 groups-create = create group
+groups-new = new group
+groups-search = search groups
+groups-no-match = no groups match
+groups-created-on = created { $when }
 groups-creating = creating group
 groups-create-failed = could not create the group
 groups-name = group name
@@ -954,6 +996,9 @@ devices-rules-title = newer device rules
 devices-rules-detail = this identity uses newer device rules than this app understands. update this app to share with it again. nothing is lost.
 devices-rules-update = check for updates
 devices-remove = remove
+devices-open-device = open { $name }
+devices-detail = device details
+devices-back = back to devices
 devices-remove-device = remove { $name }
 devices-confirm-removal-of = confirm removal of { $name }
 devices-remove-question = remove { $name }?

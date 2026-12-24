@@ -15,6 +15,7 @@ use crate::{
         avatar::MemoryAvatarStore, Cancel, Clock, DialError, PeerCore, PeerDeviceOptions,
         PeerOptions, PeerSyncOptions, Stream, StreamHandler, Transport,
     },
+    protocol::GroupAnswer,
     social::{FriendRequestStatus, MemorySocialStore},
     testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
 };
@@ -222,6 +223,97 @@ async fn seeded_friends_are_online_without_request_exchange() {
         .all(|request| request.body.status != FriendRequestStatus::Pending));
 }
 
+#[tokio::test]
+async fn seeded_groups_match_vectors_and_accept_through_the_real_group_flow() {
+    let seed = CastSeed::load("nancy".to_owned()).unwrap();
+    let group_ids: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(include_str!("../../../fixtures/world/group-keys.json")).unwrap();
+    assert_eq!(
+        seed.world
+            .groups
+            .iter()
+            .map(|group| (group.name.clone(), cast_group_id(&group.name)))
+            .collect::<std::collections::BTreeMap<_, _>>(),
+        group_ids
+    );
+
+    let network = LoopbackNetwork::default();
+    let clock = Arc::new(ManualClock::default());
+    let messages = Arc::new(Mutex::new(Vec::new()));
+    let nancy = seeded_peer("nancy", &network, clock.clone(), messages.clone(), false).await;
+    let sluggo = seeded_peer("sluggo", &network, clock.clone(), messages.clone(), false).await;
+    let fritzi = seeded_peer("fritzi", &network, clock.clone(), messages.clone(), false).await;
+    let rollo = seeded_peer("rollo", &network, clock.clone(), messages.clone(), false).await;
+
+    let nancy_snapshot = nancy.snapshot().await.unwrap();
+    let sluggo_snapshot = sluggo.snapshot().await.unwrap();
+    let fritzi_snapshot = fritzi.snapshot().await.unwrap();
+    let rollo_snapshot = rollo.snapshot().await.unwrap();
+    assert_eq!(
+        nancy_snapshot.groups.owned[0].body["groupId"],
+        group_ids["record club"]
+    );
+    assert_eq!(
+        nancy_snapshot.groups.invites[0].body["groupId"],
+        group_ids["neighbors"]
+    );
+    assert_eq!(
+        nancy_snapshot.groups.owned[0].body["card"]["name"],
+        "record club"
+    );
+    assert_eq!(
+        nancy_snapshot.groups.owned[0].body["members"][0],
+        cast_peer(&seed.world.people["sluggo"])
+            .canonical_text()
+            .unwrap()
+    );
+    assert_eq!(
+        sluggo_snapshot.groups.member_of[0].body["card"]["name"],
+        "record club"
+    );
+    assert!(sluggo_snapshot.groups.member_of[0]
+        .body
+        .get("members")
+        .is_none());
+    assert_eq!(
+        rollo_snapshot.groups.owned[0].body["card"]["name"],
+        "neighbors"
+    );
+    assert!(fritzi_snapshot.groups.owned.is_empty());
+    assert!(fritzi_snapshot.groups.member_of.is_empty());
+    assert!(fritzi_snapshot.groups.invites.is_empty());
+    assert!(messages
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|kind| !kind.starts_with("haruspex:group-")));
+
+    nancy.idle().await.unwrap();
+    rollo.idle().await.unwrap();
+    clock.advance(30_000).unwrap();
+    network.settle().await.unwrap();
+    let invite_id = nancy.snapshot().await.unwrap().groups.invites[0].body["inviteId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    nancy
+        .respond_to_group_invite(&invite_id, GroupAnswer::Accept)
+        .await
+        .unwrap();
+    network.settle().await.unwrap();
+    let rollo_group = rollo.snapshot().await.unwrap().groups.owned.remove(0);
+    assert!(rollo_group.body["members"]
+        .as_array()
+        .unwrap()
+        .contains(&serde_json::json!(cast_peer(&seed.world.people["nancy"])
+            .canonical_text()
+            .unwrap())));
+    assert!(messages
+        .lock()
+        .unwrap()
+        .contains(&"haruspex:group-reply".to_owned()));
+}
+
 struct LoopbackBootstrapLink {
     network: LoopbackNetwork,
     messages: Arc<Mutex<Vec<String>>>,
@@ -370,4 +462,42 @@ async fn invalid_seed_tags_fail_before_any_friend_edge_is_stored() {
     let snapshot = tx.load(&cast_scope(material.identity, peer)).await.unwrap();
     tx.rollback().await;
     assert!(snapshot.edges.is_empty());
+}
+
+#[tokio::test]
+async fn non_friend_seed_group_members_fail_before_any_group_record_is_written() {
+    let mut seed = CastSeed::load("nancy".to_owned()).unwrap();
+    seed.world.groups[0].members = vec!["fritzi".to_owned()];
+    let person = &seed.world.people["nancy"];
+    let material =
+        BootstrapMaterial::created(cast_secret(&person.seed), CreateIdentityInput::new("nancy"))
+            .unwrap();
+    let store = MemorySocialStore::new(material.identity.clone()).unwrap();
+    let identity = SenderProfile {
+        name: person.name.clone(),
+        bio: Some(person.bio.clone()),
+        avatar: None,
+        accent: Some(person.accent),
+    };
+    let clock: Arc<dyn Clock> = Arc::new(ManualClock::default());
+    let mut options = BootstrapOptions::new("unused-seed-data");
+    options.memory = true;
+    let runtime = Runtime {
+        options,
+        clock: clock.clone(),
+        seed: Some(seed.clone()),
+    };
+    assert!(runtime.start(&material, None).await.is_err());
+
+    let error = seed_social(&seed, &store, &material, &identity, &clock)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("not a friend of its owner"));
+    let mut tx = store.begin().await.unwrap();
+    assert!(tx
+        .list_opaque("peer_group", crate::record::RecordLimits::DEFAULT)
+        .await
+        .unwrap()
+        .is_empty());
+    tx.rollback().await;
 }

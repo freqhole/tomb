@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::{
     identity::PeerKey,
     record::{Envelope, RecordLimits},
-    social::{ContactProfile, ProfileRules, SocialRecord, MAX_UNIX_MILLIS},
+    social::{ContactProfile, MAX_UNIX_MILLIS, ProfileRules, SocialRecord},
     sync::{
         hlc::parse_hlc,
         merge::{SyncBody, SyncRecord},
@@ -39,7 +39,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
         ],
         "outbound_request" => &["to", "sent_at", "expires_at", "status"],
         "own_profile" => &["name", "bio", "accent", "avatar"],
-        "peer_settings" => &["audience", "reachability", "relay_policy"],
+        "peer_settings" => &["audience", "relay_policy", "requests"],
         "device_activity" => &["lastActiveAt", "app", "platform"],
         _ => &[],
     }
@@ -216,10 +216,11 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
             .origin
             .as_deref()
             .is_some_and(|key| PeerKey::parse(key).is_err())
-        || body
-            .fields
-            .keys()
-            .any(|key| !fields(&row.kind).contains(&key.as_str()))
+        || row.kind != "peer_settings"
+            && body
+                .fields
+                .keys()
+                .any(|key| !fields(&row.kind).contains(&key.as_str()))
         || body.field_hlc.values().any(|stamp| {
             parse_hlc(stamp).is_none_or(|(_, _, origin)| PeerKey::parse(&origin).is_err())
         })
@@ -237,15 +238,14 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                         "audience" => {
                             matches!(value.as_str(), Some("everyone" | "friends" | "nobody"))
                         }
-                        "reachability" => {
-                            serde_json::from_value::<crate::social::Reachability>(value.clone())
-                                .is_ok()
+                        "requests" => {
+                            matches!(value.as_str(), Some("allowed" | "not_allowed"))
                         }
                         "relay_policy" => {
                             serde_json::from_value::<crate::relay::RelayPolicy>(value.clone())
                                 .is_ok()
                         }
-                        _ => false,
+                        _ => true,
                     })
         }
         SyncKind::DeviceActivity => {
@@ -280,4 +280,36 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
         }
     };
     valid.then_some(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse;
+    use serde_json::json;
+
+    #[test]
+    fn peer_settings_accept_unknown_and_stale_fields_but_validate_known_answers() {
+        let record = |requests| {
+            json!({
+                "kind": "peer_settings",
+                "record": {
+                    "id": "peer_settings",
+                    "v": 1,
+                    "rev": 0,
+                    "updated_at": 0,
+                    "deleted_at": null,
+                    "hlc": "",
+                    "origin": null,
+                    "audience": "friends",
+                    "requests": requests,
+                    "reachability": "nobody",
+                    "profile": { "name": "stale" },
+                    "future_setting": { "value": true },
+                },
+            })
+        };
+
+        assert!(parse(record("allowed"), 1).is_some());
+        assert!(parse(record("invalid"), 1).is_none());
+    }
 }

@@ -4,9 +4,7 @@
 .hx-friend-detail__back:hover { background: var(--hx-surface-raised); }
 .hx-friend-detail__header { gap: var(--hx-space-4); }
 .hx-friend-detail__header .hx-person__avatar { inline-size: 4.5rem; block-size: 4.5rem; font-size: var(--hx-type-heading); }
-.hx-friend-detail__presence { position: absolute; inset-block-end: var(--hx-space-1); inset-inline-end: var(--hx-space-1); inline-size: 1rem; block-size: 1rem; border: 3px solid var(--hx-surface); border-radius: var(--hx-radius-full); background: var(--hx-text-muted); }
-.hx-friend-detail__presence[data-presence="online"] { background: var(--hx-success); }
-.hx-friend-detail__presence[data-presence="nearby"] { background: var(--hx-accent); }
+.hx-friend-detail__header .hx-avatar-status__dot { inset-block-end: var(--hx-space-1); inset-inline-end: var(--hx-space-1); inline-size: 1rem; block-size: 1rem; border-width: 3px; }
 .hx-friend-detail__header h2 { font-size: var(--hx-type-heading); }
 .hx-friend-detail__alias { color: var(--hx-text-muted); font-weight: 400; }
 .hx-friend-detail__rows { display: grid; gap: var(--hx-space-3); margin: 0; }

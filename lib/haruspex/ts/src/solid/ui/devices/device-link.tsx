@@ -1,7 +1,7 @@
 import { createSignal, Match, Show, Switch } from "solid-js";
 import type { BootstrapOffer } from "../../../peer/bootstrap/bootstrap.js";
 import type { DeviceApprovalView, DeviceLinkView } from "../../../panel/view-models/devices.js";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { InboxAppCard } from "../inbox/app-card.jsx";
 import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
 
@@ -45,6 +45,7 @@ function OpenLinkOffer(props: Extract<DeviceLinkProps, { offer: BootstrapOffer }
 
 function DeviceLinkState(props: Extract<DeviceLinkProps, { model: DeviceLinkView }>) {
   const t = useT();
+  const date = useDateFormatter();
   const challenge = () => "code" in props.model && props.model;
   const compare = () => props.model.status === "compare" && props.model;
   const stopped = () => props.model.status === "stopped" && props.model;
@@ -56,7 +57,7 @@ function DeviceLinkState(props: Extract<DeviceLinkProps, { model: DeviceLinkView
           <p>{t(link().qr ? "devices-link-instructions" : "devices-link-instructions-text")}</p>
           <Show when={link().qr}>{qr => <img class="hx-device-qr" src={qr()} alt={t("devices-link-qr", { code: link().code })} />}</Show>
           <p>{t("devices-matching-code")} <code class="hx-device-code">{link().code}</code></p>
-          <Show when={link().expires}>{expires => <p class="hx-flow__detail">{t("devices-expires", { when: expires() })}</p>}</Show>
+          <Show when={link().expires}>{expires => <p class="hx-flow__detail">{t("devices-expires", { when: date(expires()) || expires() })}</p>}</Show>
         </>
       )}</Show>
       <Show when={compare()}>{link => (
@@ -64,7 +65,7 @@ function DeviceLinkState(props: Extract<DeviceLinkProps, { model: DeviceLinkView
           <p>{t("devices-link-words")} <code class="hx-device-code">{link().words.join(" ")}</code></p>
           <p>{t("devices-link-continue-if-same")}</p>
           <p>{t("devices-link-stop-if-refused")}</p>
-          <Show when={link().expires}>{expires => <p class="hx-flow__detail">{t("devices-expires", { when: expires() })}</p>}</Show>
+          <Show when={link().expires}>{expires => <p class="hx-flow__detail">{t("devices-expires", { when: date(expires()) || expires() })}</p>}</Show>
           <div class="hx-flow__actions">
             <button type="button" class="hx-button hx-button--primary" onClick={() => props.onConfirm?.(true)}>{t("devices-link-words-match")}</button>
             <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onConfirm?.(false)}>{t("devices-link-stop")}</button>
@@ -93,6 +94,7 @@ export function DeviceApproval(props: {
   onAction: (action: "approve" | "deny" | "security-key") => void;
 }) {
   const t = useT();
+  const date = useDateFormatter();
   const outcome = () => {
     const status = props.model.status;
     return status === "pending" || status === "security-key" ? undefined : t(`devices-approval-${status}`);
@@ -102,7 +104,7 @@ export function DeviceApproval(props: {
       <Show when={!outcome()} fallback={<p role="status">{outcome()}</p>}>
         <p>{t("devices-approval-check")}</p>
         <p>{t("devices-matching-code")} <code class="hx-device-code">{props.model.code}</code></p>
-        <p class="hx-flow__detail">{t("devices-expires", { when: props.model.expires })}</p>
+        <p class="hx-flow__detail">{t("devices-expires", { when: date(props.model.expires) || props.model.expires })}</p>
         <Show when={props.model.error}><p role="alert">{props.model.error}</p></Show>
         <div class="hx-flow__actions">
           <Show when={props.model.status === "security-key"} fallback={

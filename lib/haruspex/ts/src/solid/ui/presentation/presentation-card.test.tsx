@@ -4,7 +4,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it } from "vitest";
 import { PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS } from "../../../social/profile/profile.js";
-import { HxPresentationCard } from "./index.js";
+import { AvatarWithStatus, HxPresentationCard, type AvatarPresence } from "./index.js";
 
 it("uses the shared bounds for Unicode text and line breaks", () => {
   const host = document.createElement("div");
@@ -37,6 +37,34 @@ it("renders only bounded inline pictures and falls back when absent or undecodab
       expect(host.querySelector("img")).toBeNull();
       expect(host.querySelector(".hx-avatar")?.textContent).toBe("N");
     }
+  } finally {
+    dispose();
+  }
+});
+
+it("puts the presence dot on any avatar with a text alternative outside the hidden avatar", () => {
+  const host = document.createElement("div");
+  const [presence, setPresence] = createSignal<AvatarPresence | undefined>("online");
+  const [announce, setAnnounce] = createSignal(true);
+  const dispose = render(() => (
+    <>
+      <HxPresentationCard card={{ name: "nancy" }} presence={presence()} />
+      <AvatarWithStatus presence={presence()} announce={announce()} classes={{ dot: "toolbar-dot" }}><span class="plain">N</span></AvatarWithStatus>
+    </>
+  ), host);
+  try {
+    const card = host.querySelector(".hx-person")!;
+    expect(card.querySelector(".hx-avatar-status__dot")?.getAttribute("data-presence")).toBe("online");
+    expect(card.querySelector(".hx-avatar-status__text")?.textContent).toBe("online");
+    expect(card.querySelector(".hx-avatar-status__text")?.closest("[aria-hidden]")).toBeNull();
+    expect(host.querySelector(".toolbar-dot")?.getAttribute("aria-hidden")).toBe("true");
+    setPresence("connecting");
+    expect(host.querySelectorAll(".hx-avatar-status__text")[1]?.textContent).toBe("connecting");
+    setAnnounce(false);
+    expect(host.querySelectorAll(".hx-avatar-status__text")).toHaveLength(1);
+    setPresence(undefined);
+    expect(host.querySelector(".hx-avatar-status")).toBeNull();
+    expect(host.querySelector(".plain")?.textContent).toBe("N");
   } finally {
     dispose();
   }

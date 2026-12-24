@@ -1,4 +1,5 @@
 import { createResource, createSignal, createUniqueId, Match, onCleanup, onMount, Show, Switch, type JSX } from "solid-js";
+import { Dynamic } from "solid-js/web";
 import type { Peer, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
@@ -184,31 +185,33 @@ function ConnectedPanel(props: SocialPanelProps & {
       { id: "settings", label: t("settings-title") },
     ];
   };
-  const panelBody = (view: PeerSnapshot, peer: Peer | RemotePeer) => (
+  // the view is an accessor, so a new snapshot updates the open tab instead of remounting it (and losing its screen).
+  const panelBody = (view: () => PeerSnapshot, peer: Peer | RemotePeer) => (
     <>
       <Show when={failed()}><p role="alert">{t("panel-command-failed")}</p></Show>
       <Switch>
         <Match when={tab() === "friends"}>
-          <FriendsTab model={view.friends} groups={view.groups} groupApi={groupApi}
+          <FriendsTab model={view().friends} groups={view().groups} groupApi={groupApi}
             view={props.friendsView} onViewChange={props.onFriendsViewChange}
             selectedGroupId={props.selectedGroupId} onSelectedGroupChange={props.onSelectedGroupChange}
             adding={adding()} busy={busy()} onBack={() => setAdding(false)}
             showUnavailable={props.showUnavailable}
-            addFriend={(key, intro) => run(() => peer.addFriend(key, intro))} />
+            addFriend={(key, intro) => run(() => peer.addFriend(key, intro))}
+            manage={(personId, action, value) => run(() => peer.manageFriend(personId, action, value))} />
         </Match>
         <Match when={tab() === "requests"}>
-          <RequestList model={view.requests} actions={requestActions} onAction={busy() ? undefined :
+          <RequestList model={view().requests} actions={requestActions} onAction={busy() ? undefined :
             (action, id) => { void run(() => peer.respondToRequest(id, action)); }} />
         </Match>
         <Match when={tab() === "profile"}>
-          <ProfileTab person={view.self} busy={busy()} showUnavailable={props.showUnavailable}
+          <ProfileTab person={view().self} busy={busy()} showUnavailable={props.showUnavailable}
             canEdit={profile !== undefined && "capabilities" in peer && peer.capabilities().has("setProfile")}
             save={patch => runProfileUpdate(() => profile?.update(patch) ?? Promise.resolve({
               ok: false, reason: "not_implemented", capability: "setProfile",
             }))} />
         </Match>
         <Match when={tab() === "settings"}>
-          <SettingsTab view={view} onLinkDevice={props.onLinkDevice} security={props.security}
+          <SettingsTab view={view()} onLinkDevice={props.onLinkDevice} security={props.security}
             setAudience={value => { void run(() => peer.setPresenceAudience(value)); }}
             setReachability={value => { void run(() => peer.setReachability(value)); }} />
         </Match>
@@ -227,12 +230,14 @@ function ConnectedPanel(props: SocialPanelProps & {
             requestCount={view().requests.pendingCount + (groupApi ? view().groups.invites.length : 0)}
             open={open()} onToggle={() => setOpen(!open())} ariaControls={flyoutId} />
           {props.Flyout
-            ? props.Flyout({
-              open: open(),
-              onClose: close,
-              anchor: panelRoot?.querySelector<HTMLButtonElement>("button") ?? undefined,
-              id: flyoutId,
-              children: (
+            ? (
+              <Dynamic
+                component={props.Flyout}
+                open={open()}
+                onClose={close}
+                anchor={panelRoot?.querySelector<HTMLButtonElement>("button") ?? undefined}
+                id={flyoutId}
+              >
                 <PanelPopover class="hx-social-panel" ariaLabel={t("panel-region", { name: view().self.name })}
                   tabs={tabs()} selected={tab()} onSelect={choose}
                   primaryAction={tab() === "friends" && !adding() ? (
@@ -240,10 +245,10 @@ function ConnectedPanel(props: SocialPanelProps & {
                       data-tour="add-friend"
                       onClick={() => setAdding(true)}>{t("friends-add-title")}</button>
                   ) : undefined}>
-                  {panelBody(view(), props.peer)}
+                  {panelBody(view, props.peer)}
                 </PanelPopover>
-              ),
-            })
+              </Dynamic>
+            )
             : <SocialPanelFlyout open={open()} onClose={close} anchor={panelRoot?.querySelector<HTMLButtonElement>("button") ?? undefined}
               id={flyoutId} ariaLabel={t("panel-region", { name: view().self.name })}
               dismissOnClickOutside={props.dismissOnClickOutside}>
@@ -254,7 +259,7 @@ function ConnectedPanel(props: SocialPanelProps & {
                 data-tour="add-friend"
                 onClick={() => setAdding(true)}>{t("friends-add-title")}</button>
             ) : undefined}>
-                {panelBody(view(), props.peer)}
+                {panelBody(view, props.peer)}
               </PanelPopover>
             </SocialPanelFlyout>}
         </div>

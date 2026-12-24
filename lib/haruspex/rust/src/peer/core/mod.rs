@@ -3,7 +3,7 @@
 
 mod devices;
 mod frame;
-mod groups;
+pub(crate) mod groups;
 mod inbound;
 mod outbound;
 mod presence;
@@ -34,8 +34,8 @@ use crate::{
 };
 
 use super::{
-    avatar::{AvatarStore, MemoryAvatarStore},
     Cancel, Clock, DialError, IdSource, Transport,
+    avatar::{AvatarStore, MemoryAvatarStore},
 };
 
 pub use devices::link::host::{
@@ -49,6 +49,9 @@ pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
 pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
+pub use settings::{
+    PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch,
+};
 
 pub const PEER_CORE_APP: &str = "haruspex.peer-core";
 
@@ -77,6 +80,7 @@ pub struct PeerOptions {
     pub ids: Arc<dyn IdSource>,
     pub reachability: Reachability,
     pub initial_audience: PresenceAudience,
+    pub setting_locks: SettingLocks,
     pub relay: Option<PeerRelayOptions>,
     pub devices: Option<PeerDeviceOptions>,
     /// the local picture store; use a separate store for each peer.
@@ -130,6 +134,7 @@ impl PeerOptions {
             ids,
             reachability: Reachability::default(),
             initial_audience: PresenceAudience::default(),
+            setting_locks: SettingLocks::default(),
             relay: None,
             devices: None,
             avatar_store: Arc::new(MemoryAvatarStore::default()),
@@ -148,6 +153,11 @@ pub enum PeerError {
     Invalid(&'static str),
     #[error("profile not changed: {}", .0.code())]
     InvalidProfile(#[from] ProfileUpdateError),
+    #[error("{setting} is set by the app: {reason}")]
+    SettingLocked {
+        setting: settings::SettingName,
+        reason: String,
+    },
     #[error(transparent)]
     ProfileDisclosure(#[from] crate::social::ProfileDisclosureError),
     #[error("cannot add peer: {0:?}")]
@@ -195,6 +205,7 @@ pub struct PeerSnapshot {
     pub findings: Vec<PeerFinding>,
     pub audience: PresenceAudience,
     pub reachability: Reachability,
+    pub settings: PeerSettings,
     pub online: HashSet<PeerKey>,
     pub avatars: HashMap<PeerKey, AvatarView>,
     pub profile: PeerProfile,
@@ -236,6 +247,7 @@ struct State {
     known: HashSet<PeerKey>,
     audience: PresenceAudience,
     reachability: Reachability,
+    requests: Option<settings::RequestsAnswer>,
     hydrated: bool,
     timers: timers::Timers,
     presence: presence::Presence,
@@ -330,6 +342,7 @@ impl PeerCore {
             self.inner.options.clock.now(),
         )
         .await?;
+        let settings = settings::snapshot(&state, &social, &self.inner.options.setting_locks);
         Ok(PeerSnapshot {
             name: profile.card.name.clone(),
             avatars: self.inner.avatar_views(&social, &profile.card).await?,
@@ -342,6 +355,7 @@ impl PeerCore {
             findings,
             audience: state.audience,
             reachability: state.reachability,
+            settings,
             online: state.presence.online(),
             #[cfg(feature = "test-utils")]
             presence_transitions: state.presence.transitions.clone(),
@@ -403,6 +417,18 @@ impl Context {
         }
         if let Some(audience) = stored.audience {
             state.audience = audience;
+        }
+        state.requests = stored.requests;
+        if let Some(lock) = &self.options.setting_locks.presence {
+            state.audience = lock.value;
+        }
+        if let Some(lock) = &self.options.setting_locks.reachability {
+            state.reachability = lock.value;
+        }
+        if let Some(lock) = &self.options.setting_locks.requests {
+            state.requests = Some(lock.value);
+            settings::project_request_answer_store(self, lock.value, self.options.clock.now())
+                .await?;
         }
         self.sweep_avatars(&state).await?;
         state.hydrated = true;

@@ -42,6 +42,8 @@ export const DeviceConflict: Story = {
   args: { model: conflictDevices },
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
+    await expect(canvas.getByText("device conflict")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /open .*phone/ }));
     await expect(canvas.getByRole("note")).toHaveTextContent("device conflict");
     await userEvent.click(canvas.getByRole("button", { name: /remove .*phone/ }));
     await expect(args.onRemove).toHaveBeenCalledWith("ask", "phone");
@@ -53,12 +55,16 @@ export const RichRows: Story = {
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getAllByText(/last active/)).toHaveLength(2);
+    await expect(canvas.getByText("not seen yet")).toBeVisible();
+    await expect(canvas.queryByText(/seen by/)).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: /open .*phone/ }));
     await expect(canvas.getByText(/app .*skein/)).toBeVisible();
     const summary = canvas.getByText(/seen by .*4.* relays, most recently/);
     await expect(summary).toHaveTextContent("9 minutes ago");
     await userEvent.click(summary);
     await expect(canvas.getByText(/garden relay/)).toBeVisible();
-    await expect(canvas.getByText("not seen yet")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "back to devices" }));
+    await expect(canvas.getByRole("button", { name: /open .*phone/ })).toHaveFocus();
   },
 };
 export const ActivityWithoutAppOrSightings: Story = {

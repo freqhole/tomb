@@ -8,32 +8,32 @@ mod sync;
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use crate::{
     friend::FriendStatus as EdgeStatus,
     identity::{PeerKey, Signature},
     peer::{
-        avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, PeerCore, PeerDeviceOptions,
-        PeerError, PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, Transport,
-        PEER_CORE_APP,
+        Clock, IdSource, LinkHost, PEER_CORE_APP, PeerCore, PeerDeviceOptions, PeerError,
+        PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, SettingLocks, SettingsPatch,
+        Transport, avatar::MemoryAvatarStore,
     },
     record::{Envelope, Enveloped},
     relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
     social::{
-        parse_presence_audience, AppGrantBody, DeltaOperation, FriendRequestStatus,
-        MemorySocialStore, PresenceAudience, ProfileAudience, ProfileDisclosureRule, ProfileField,
-        ProfilePolicy, Reachability, RequestId, Scope, ScopedVerb, SenderProfile, SocialDelta,
-        SocialRecord, SocialStore, Verb,
+        AppGrantBody, DeltaOperation, FriendRequestStatus, MemorySocialStore, PresenceAudience,
+        ProfileAudience, ProfileDisclosureRule, ProfileField, ProfilePolicy, Reachability,
+        RequestId, Scope, ScopedVerb, SenderProfile, SocialDelta, SocialRecord, SocialStore, Verb,
+        parse_presence_audience,
     },
     version::{AgentInfo, VersionPolicy},
 };
 
 use super::{
-    cast_by_key, cast_key, cast_member, cast_signer, CastName, Fields, FriendPresence,
-    FriendStatus, FriendView, IncomingRequest, LoopbackNetwork, ManualClock, OutgoingRequest,
-    ProbeView, Scenario, ScenarioEnv, ScenarioPeer, ScenarioReachability, ScenarioView, SeqIds,
+    CastName, Fields, FriendPresence, FriendStatus, FriendView, IncomingRequest, LoopbackNetwork,
+    ManualClock, OutgoingRequest, ProbeView, Scenario, ScenarioEnv, ScenarioPeer,
+    ScenarioReachability, ScenarioView, SeqIds, cast_by_key, cast_key, cast_member, cast_signer,
 };
 
 pub struct CoreScenarioPeer {
@@ -62,6 +62,7 @@ struct CoreOptions {
     agent: Option<AgentInfo>,
     version_policy: Option<VersionPolicy>,
     devices: Option<PeerDeviceOptions>,
+    setting_locks: SettingLocks,
     sync_fixture: bool,
 }
 
@@ -82,6 +83,7 @@ impl CoreOptions {
 
     fn configure(&self, options: &mut PeerOptions) {
         options.reachability = self.reachability;
+        options.setting_locks = self.setting_locks.clone();
         options.relay = Some(self.relay.clone());
         options.avatar_store = self.avatars.clone();
         options.agent = self.agent.clone();
@@ -241,6 +243,7 @@ pub async fn build_peer_world(
             agent: setup.and_then(|setup| setup.agent.clone()),
             version_policy: scenario.policy.clone(),
             devices,
+            setting_locks: setup.map_or_else(SettingLocks::default, |setup| setup.locks.clone()),
             sync_fixture: sync_totals.is_some(),
         };
         if setup.is_some_and(|setup| setup.linked == Some(false)) && options.devices.is_some() {
@@ -457,6 +460,22 @@ impl ScenarioPeer for CoreScenarioPeer {
                     parse_presence_audience(args.get("audience").unwrap_or(&Value::Null));
                 core.set_presence_audience(audience).await.map_err(display)
             }
+            "updateSettings" => {
+                let expected = args.get("refused").and_then(Value::as_str);
+                let patch = match serde_json::from_value::<SettingsPatch>(
+                    args.get("patch").cloned().unwrap_or(Value::Null),
+                ) {
+                    Ok(patch) => patch,
+                    Err(_) if expected == Some("refused") => return Ok(()),
+                    Err(error) => return Err(display(error)),
+                };
+                match core.settings_update(patch).await {
+                    Ok(()) if expected.is_none() => Ok(()),
+                    Ok(()) => Err(format!("expected {expected:?} settings refusal")),
+                    Err(PeerError::SettingLocked { .. }) if expected == Some("locked") => Ok(()),
+                    Err(error) => Err(display(error)),
+                }
+            }
             "hideAvatarFromFriends" => self.hide_avatar().await,
             _ if self.sync_totals.is_some() => self.sync_command(core, command, args).await,
             _ => self.device_command(core, command, args).await,
@@ -486,6 +505,7 @@ impl ScenarioPeer for CoreScenarioPeer {
             }
             .to_owned(),
         );
+        view.settings = Some(serde_json::to_value(&snapshot.settings).map_err(display)?);
         view.groups =
             groups::scenario_view(&snapshot.groups, &snapshot.social.local_peer, name_of)?;
         let mut dials = BTreeMap::new();

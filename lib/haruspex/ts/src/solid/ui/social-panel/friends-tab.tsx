@@ -1,14 +1,12 @@
-import { createMemo, createSignal, For, Show } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import { parsePeerKey, type PeerKey } from "../../../identity/foundation/index.js";
-import type { FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
+import type { FriendAction, FriendListViewModel } from "../../../panel/view-models/friend-list.js";
 import { AddFriendSheet } from "../friends/add-friend-sheet.jsx";
-import { FriendTagSection } from "../friends/friend-tag-section.jsx";
+import { FriendList } from "../friends/friend-list.jsx";
 import { useT } from "../i18n/context.jsx";
 import { SegmentedChoice } from "../settings/segmented-choice.jsx";
-import { PersonRow } from "../people/person-row.jsx";
-import { PresenceDot } from "../people/presence-dot.jsx";
-import { EmptyState } from "../shared/empty-state.jsx";
 import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
+import { FriendDetailPanel } from "./friend-detail-panel.jsx";
 import { GroupsTab } from "./groups-tab.jsx";
 
 export function FriendsTab(props: {
@@ -23,26 +21,36 @@ export function FriendsTab(props: {
   busy: boolean;
   onBack: () => void;
   addFriend: (key: PeerKey, introduction: string) => Promise<boolean>;
+  /** alias, tag, untag or remove a friend; without it rows do not open a detail. */
+  manage?: (personId: string, action: FriendAction, value?: string) => Promise<boolean>;
   showUnavailable?: boolean;
 }) {
   const t = useT();
   const [peerId, setPeerId] = createSignal("");
   const [intro, setIntro] = createSignal("");
   const [invalid, setInvalid] = createSignal(false);
-  const [closed, setClosed] = createSignal<ReadonlySet<string | null>>(new Set());
-  const groups = createMemo(() => {
-    const groups = new Map<string | null, FriendView[]>();
-    for (const { friends } of props.model.groups) {
-      for (const friend of friends) {
-        for (const tag of friend.tags?.length ? friend.tags : [null]) {
-          const group = groups.get(tag);
-          if (group) group.push(friend);
-          else groups.set(tag, [friend]);
-        }
-      }
-    }
-    return groups;
+  const [opened, setOpened] = createSignal<string>();
+  const [showing, setShowing] = createSignal(false);
+  const friends = createMemo(() => props.model.groups.flatMap(group => group.friends));
+  const openFriend = createMemo(() => {
+    const id = opened();
+    return showing() && id ? friends().find(friend => friend.person.id === id) : undefined;
   });
+  let listHost: HTMLDivElement | undefined;
+  // back to the list puts focus on the row that was open.
+  const back = () => {
+    setShowing(false);
+    listHost?.querySelector('[aria-current="true"]')?.closest<HTMLElement>('[role="listitem"]')?.focus();
+  };
+  const allTags = createMemo(() => [...new Set(friends().flatMap(friend => friend.tags ?? []))].sort((a, b) => a.localeCompare(b)));
+  const sharedGroups = (personId: string) => {
+    const groups = props.groups;
+    if (!groups) return undefined;
+    return [
+      ...groups.owned.filter(group => group.members.some(member => member.person.id === personId)),
+      ...groups.memberOf.filter(group => group.owner.id === personId),
+    ].map(group => group.name ?? "").filter(Boolean);
+  };
   const send = async () => {
     const key = parsePeerKey(peerId().trim());
     setInvalid(!key.ok);
@@ -73,28 +81,21 @@ export function FriendsTab(props: {
           </div>
         </Show>
         <div hidden={Boolean(props.groupApi && props.groups && props.view() === "groups")}>
-            <For each={[...groups().keys()]} fallback={<EmptyState title={t("friends-list-empty")} detail={t("friends-list-empty-detail")} />}>{tag => (
-              <FriendTagSection heading={tag ?? t("panel-untagged")} count={groups().get(tag)?.length ?? 0}
-                open={!closed().has(tag)} onToggle={open => setClosed(previous => {
-                  const next = new Set(previous);
-                  if (open) next.delete(tag);
-                  else next.add(tag);
-                  return next;
-                })}>
-                <For each={groups().get(tag)}>{friend => (
-                  <div class="hx-friend-list__row">
-                    <PersonRow person={friend.alias ? { ...friend.person, name: friend.alias } : friend.person} />
-                    <PresenceDot presence={friend.presence} />
-                  </div>
-                )}</For>
-              </FriendTagSection>
-            )}</For>
+            {/* the list stays mounted under the detail, so its search, filters and sections survive a visit. */}
+            <div hidden={Boolean(openFriend())} ref={element => (listHost = element)}>
+              <FriendList model={props.model} selectedId={opened()} groupsOf={sharedGroups}
+                onOpen={props.manage ? personId => { setOpened(personId); setShowing(true); } : undefined} />
+            </div>
+            <Show when={openFriend()}>{friend => (
+              <FriendDetailPanel friend={friend()} allTags={allTags()} onBack={back}
+                manage={(action, value) => props.manage?.(friend().person.id, action, value) ?? Promise.resolve(false)} />
+            )}</Show>
             <Show when={props.showUnavailable && !props.groupApi}>
               <button type="button" class="hx-button hx-button--secondary" disabled>
                 {t("panel-not-available", { capability: "peer.groups" })}
               </button>
             </Show>
-            <Show when={props.showUnavailable && groups().size}>
+            <Show when={props.showUnavailable && friends().length}>
               {/* needs: peer.relayMarker */}
               <button type="button" class="hx-button hx-button--secondary" disabled>
                 {t("panel-not-available", { capability: "peer.relayMarker" })}

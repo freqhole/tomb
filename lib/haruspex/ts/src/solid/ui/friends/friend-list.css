@@ -1,8 +1,5 @@
-.hx-friend-list, .hx-friend-list__group, .hx-friend-list__details { display: grid; gap: var(--hx-space-3); }
-.hx-friend-list__heading { margin: 0; }
-.hx-friend-list__items { display: grid; gap: var(--hx-space-2); list-style: none; margin: 0; padding: 0; }
-.hx-friend-list__row { display: grid; gap: var(--hx-space-2); padding: var(--hx-space-3); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); }
-.hx-friend-list__status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); }
-.hx-friend-list__last-seen { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
-.hx-friend-list__menu-toggle { width: fit-content; cursor: pointer; color: var(--hx-text); }
-.hx-friend-list__menu-actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); margin-top: var(--hx-space-2); }
+.hx-friend-list { display: grid; gap: var(--hx-space-2); min-inline-size: 0; }
+.hx-friend-list__tools { display: grid; gap: var(--hx-space-2); }
+.hx-friend-list__filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-1); }
+.hx-friend-list__group-toggle { border-style: dashed; }
+.hx-friend-list .hx-list__row:has(> .hx-collapsible) { padding-block-start: var(--hx-space-1); }

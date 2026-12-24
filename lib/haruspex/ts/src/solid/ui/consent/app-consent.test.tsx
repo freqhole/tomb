@@ -1,0 +1,40 @@
+// @vitest-environment jsdom
+
+import { render } from "solid-js/web";
+import { afterEach, expect, it, vi } from "vitest";
+import type { ConnectedAppView } from "../../../panel/view-models/consent.js";
+import { UiI18nProvider } from "../i18n/context.jsx";
+import { ConnectedApps } from "./app-consent.jsx";
+
+const icon = `data:image/png;base64,${"A".repeat(64)}`;
+const apps: ConnectedAppView[] = [
+  { id: "player", app: "record player", read: ["profile", "friends"], write: [], expires: "never", icon, description: "x".repeat(200) },
+  { id: "notes", app: "notes", read: [], write: ["notes"], expires: "never", icon: `data:image/png;base64,${"A".repeat(70_000)}` },
+];
+
+let cleanup: (() => void) | undefined;
+afterEach(() => cleanup?.());
+
+it("shows icons with a letter fallback, one clamped line and grant chips; revoke lives on the app screen", () => {
+  const onRevoke = vi.fn();
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => (
+    <UiI18nProvider translate={(key, ...args) => args[0] ? `${key}:${Object.values(args[0]).join(",")}` : key}>
+      <ConnectedApps apps={apps} onRevoke={onRevoke} />
+    </UiI18nProvider>
+  ), host);
+  cleanup = () => { dispose(); host.remove(); };
+  const rows = host.querySelectorAll('[role="listitem"]');
+  expect(rows[0]!.querySelector("img")?.getAttribute("src")).toBe(icon);
+  expect(rows[1]!.querySelector("img")).toBeNull();
+  expect(rows[1]!.querySelector(".hx-person__avatar")?.textContent).toBe("N");
+  expect(Array.from(rows[0]!.querySelector(".hx-person__bio")!.textContent!)).toHaveLength(140);
+  expect(Array.from(rows[0]!.querySelectorAll(".hx-open-row__chip")).map(chip => chip.textContent)).toEqual(["consent-reads-chip:profile, friends"]);
+  expect(rows[1]!.querySelector(".hx-open-row__chip")?.textContent).toBe("consent-changes-chip:notes");
+  expect(host.querySelector('[aria-label="consent-revoke-app:record player"]')).toBeNull();
+
+  rows[0]!.querySelector<HTMLButtonElement>(".hx-open-row")!.click();
+  host.querySelector<HTMLButtonElement>('[aria-label="consent-revoke-app:record player"]')!.click();
+  expect(onRevoke).toHaveBeenCalledExactlyOnceWith("player");
+  expect(host.querySelector('[role="list"]')).not.toBeNull();
+});

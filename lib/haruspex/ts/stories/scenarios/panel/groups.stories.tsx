@@ -104,7 +104,7 @@ export const Empty: Story = {
   args: { state: "empty" },
   play: async context => {
     const { t, groups } = await groupsView(context);
-    await expect(groups.getAllByText(t("groups-empty"))).toHaveLength(2);
+    await expect(groups.getByText(t("groups-empty"))).toBeVisible();
     await expect(groups.getByRole("button", { name: t("groups-create") })).toBeVisible();
     const picker = groups.getByRole("button", { name: t("profile-accent") });
     picker.parentElement?.style.setProperty("--hx-avatar-blue", "rgb(10, 20, 30)");

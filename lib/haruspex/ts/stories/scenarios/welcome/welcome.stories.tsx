@@ -1,10 +1,11 @@
-import { ConnectedApps, HxInboxPanel, SocialPanel, type ConnectedAppView } from "@freqhole/haruspex/solid/ui";
+import { ConnectedApps, ShareList, SocialPanel } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
-import { mixedInbox } from "../../components/inbox/fixtures";
+import { shareItems } from "../../components/inbox/fixtures";
 import { richDevices } from "../../components/devices/fixtures";
 import { nancyAvatar } from "../../_data/cast";
+import { connectedApps } from "../../_stage/app-consent-example";
 import { DeviceManagementScenario } from "../devices/device-management-scenario";
 import { closeSocialScenarioWorld, type SocialScenarioWorld } from "../friends/scenario-world";
 import { GroupScenario } from "../groups/group-scenario";
@@ -13,13 +14,8 @@ import { WelcomeConversations } from "./welcome-conversations";
 import { createWelcomeDemoWorld } from "./welcome-world";
 import "./welcome.css";
 
-const initialApps: readonly ConnectedAppView[] = [
-  { id: "freqhole", app: "freqhole", read: ["profile", "friends"], write: ["music shares"], expires: "never" },
-  { id: "skein", app: "skein", read: ["profile", "groups"], write: ["messages"], expires: "never" },
-];
-
 function WelcomeDemo(props: { world: SocialScenarioWorld }) {
-  const [apps, setApps] = createSignal(initialApps);
+  const [apps, setApps] = createSignal(connectedApps);
   const [groupStatus, setGroupStatus] = createSignal("");
   const [deviceStatus, setDeviceStatus] = createSignal("");
   const [shareStatus, setShareStatus] = createSignal("");
@@ -28,7 +24,8 @@ function WelcomeDemo(props: { world: SocialScenarioWorld }) {
     { id: "conversations", label: "conversations", content: <WelcomeConversations /> },
     { id: "devices", label: "devices", content: <><DeviceManagementScenario initialModel={richDevices} onStatus={setDeviceStatus} /><Show when={deviceStatus()}><p role="status" class="sb-welcome__status">{deviceStatus()}</p></Show></> },
     { id: "apps", label: "apps", content: <ConnectedApps apps={apps()} onRevoke={id => setApps(current => current.filter(app => app.id !== id))} /> },
-    { id: "shares", label: "shares", content: <><HxInboxPanel input={mixedInbox} initialTab="shares" onAction={() => setShareStatus("this sample does not open another app.")} /><Show when={shareStatus()}><p role="status" class="sb-welcome__status">{shareStatus()}</p></Show></> },
+    // needs: inbox.dismiss: the peer has no inbox dismiss yet, so a dismissed sample share only stays hidden here.
+    { id: "shares", label: "shares", content: <><ShareList shares={shareItems} onAction={(_id, action) => setShareStatus(action === "open" ? "this sample does not open another app." : "the sample share was dismissed.")} /><Show when={shareStatus()}><p role="status" class="sb-welcome__status">{shareStatus()}</p></Show></> },
   ];
   return <SocialPanel peer={props.world.peers.nancy} extraTabs={tabs} />;
 }
@@ -88,6 +85,8 @@ export const LocalProfile: Story = {
     await expect(trigger.getAttribute("aria-label")?.replace(/[\u2066-\u2069]/gu, ""))
       .toContain("requests and invitations (waiting: 1)");
     const social = within(panel.getByRole("tabpanel", { name: "friends" }));
+    const offline = social.queryByRole("button", { name: new RegExp(`^${storyTranslator(context.globals.locale)("friends-list-offline")}`) });
+    if (offline?.getAttribute("aria-expanded") === "false") await context.userEvent.click(offline);
     for (const name of ["sluggo", "fritzi", "rollo", "butch", "irma", "oona", "phil"]) {
       await expect(social.getByText(new RegExp(`^${name}\\b`, "i"))).toBeVisible();
     }
@@ -105,6 +104,7 @@ export const LocalProfile: Story = {
     await expect(groups.getByText("fritzi")).toBeVisible();
     await expect(groups.getByText("irma")).toBeVisible();
     await context.userEvent.click(panel.getByRole("tab", { name: "conversations" }));
+    await context.userEvent.click(panel.getByRole("button", { name: /sluggo/ }));
     const message = panel.getByRole("textbox", { name: "message" });
     await context.userEvent.type(message, "first message{Enter}");
     await expect(await panel.findByText("sounds good, see you there")).toBeVisible();
@@ -120,22 +120,34 @@ export const LocalProfile: Story = {
     const reopened = within(canvas.getByRole("region", { name: /nancy.*social panel/i }));
     await expect(reopened.getByText("third message")).toBeVisible();
     await expect(reopened.getByRole("tab", { name: "conversations" })).toHaveAttribute("aria-selected", "true");
-    await context.userEvent.selectOptions(reopened.getByRole("combobox", { name: "conversation" }), "butch");
+    await context.userEvent.click(reopened.getByRole("button", { name: storyTranslator(context.globals.locale)("chat-conversations-back") }));
+    await context.userEvent.click(reopened.getByRole("button", { name: /butch/ }));
     await expect(reopened.getByText(/butch has blocked nancy/)).toBeVisible();
     await expect(reopened.queryByRole("textbox", { name: "message" })).not.toBeInTheDocument();
     await context.userEvent.click(reopened.getByRole("tab", { name: "devices" }));
     await expect(reopened.getByText("laptop")).toBeVisible();
     await expect(reopened.getByText("phone")).toBeVisible();
     await expect(reopened.getByText("tablet")).toBeVisible();
+    await context.userEvent.click(reopened.getByRole("button", { name: /open .*phone/i }));
+    await expect(reopened.getByRole("button", { name: /remove .*phone/i })).toBeVisible();
+    await context.userEvent.click(reopened.getByRole("button", { name: storyTranslator(context.globals.locale)("devices-back") }));
     await context.userEvent.click(reopened.getByRole("tab", { name: "apps" }));
     await expect(reopened.getByText("freqhole")).toBeVisible();
     await expect(reopened.getByText("skein")).toBeVisible();
+    await expect(reopened.getByText(storyTranslator(context.globals.locale)("consent-reads-chip", { scopes: "profile, friends" }))).toBeVisible();
+    await context.userEvent.click(reopened.getByRole("button", { name: /open .*skein/i }));
+    await context.userEvent.click(reopened.getByRole("button", { name: /revoke .*skein/i }));
+    await expect(reopened.queryByText("skein")).not.toBeInTheDocument();
     await context.userEvent.click(reopened.getByRole("tab", { name: "shares" }));
     await expect(reopened.getByText("a mix from sluggo")).toBeVisible();
     await expect(reopened.getByText("an invitation from another app")).toBeVisible();
-    const unknown = reopened.getByText("an invitation from another app").closest("li");
+    const unknown = reopened.getByText("an invitation from another app").closest<HTMLElement>('[role="listitem"]');
     if (!unknown) throw new Error("unknown sample share is missing");
-    await expect(within(unknown).queryByRole("button")).not.toBeInTheDocument();
+    await expect(within(unknown).queryByRole("button", { name: /^open/ })).not.toBeInTheDocument();
+    await context.userEvent.click(within(unknown).getByRole("button", { name: /dismiss .*another app/ }));
+    await expect(reopened.queryByText("an invitation from another app", { selector: ".hx-person__name" })).not.toBeInTheDocument();
+    await context.userEvent.click(reopened.getByRole("button", { name: storyTranslator(context.globals.locale)("inbox-share-undo") }));
+    await expect(reopened.getByText("an invitation from another app")).toBeVisible();
 
     const first = await createWelcomeDemoWorld();
     try {

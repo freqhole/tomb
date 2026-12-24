@@ -12,10 +12,10 @@
 //! - methods: `snapshot`, `addFriend {to, introduction?}`, `respondToRequest {requestId, action}`,
 //!   `manageFriend {personId, action, value?}`, `unblock {personId}`,
 //!   `setReachability {reachability}`, `setPresenceAudience {audience}`, `profileGet`,
-//!   `profileUpdate {patch}`, `groupCreate`, `groupRename`, `groupInvite`,
+//!   `settings_get`, `settings_update {patch}`, `profileUpdate {patch}`, `groupCreate`, `groupRename`, `groupInvite`,
 //!   `groupRemoveMember`, `groupDelete`, `groupRespondToInvite`, `groupLeave`
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
-//!   outboundRequests, online, connection, audience, reachability, findings, profile, avatars,
+//!   outboundRequests, online, connection, audience, reachability, settings, findings, profile, avatars,
 //!   friendProfileExt, versionNotices, groups }`, records in their wire format.
 //!   the typescript projector builds the view-models, so they are written once.
 //!
@@ -76,23 +76,23 @@
 
 use std::{future::Future, pin::Pin};
 
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 
 use crate::{
     identity::PeerKey,
     protocol::GroupAnswer,
     social::{
-        parse_presence_audience, FriendRequestStatus, PresenceAudience, Reachability, RequestId,
-        SocialError,
+        FriendRequestStatus, PresenceAudience, Reachability, RequestId, SocialError,
+        parse_presence_audience,
     },
 };
 
 use super::{
+    DeviceChangeRefusal, DeviceLinkError, GroupCreateOptions, GroupError, PeerCore, PeerDeviceLink,
+    PeerError, ProfilePatch, SettingName, SettingsPatch,
     bootstrap::{Bootstrap, BootstrapError, BootstrapState},
     core::link_words,
-    DeviceChangeRefusal, DeviceLinkError, GroupCreateOptions, GroupError, PeerCore, PeerDeviceLink,
-    PeerError, ProfilePatch,
 };
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
@@ -116,6 +116,10 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("setPresenceAudience", |core, params| {
         Box::pin(set_audience(core, params))
+    }),
+    ("settings_get", |core, _| Box::pin(settings_get(core))),
+    ("settings_update", |core, params| {
+        Box::pin(settings_update(core, params))
     }),
     ("profileGet", |core, _| Box::pin(profile_get(core))),
     ("profileUpdate", |core, params| {
@@ -181,6 +185,8 @@ pub struct BridgeError {
     pub profile_error: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<super::bootstrap::ProfileField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub setting: Option<SettingName>,
 }
 
 impl BridgeError {
@@ -191,6 +197,7 @@ impl BridgeError {
             capability: None,
             profile_error: None,
             field: None,
+            setting: None,
         }
     }
 
@@ -213,6 +220,12 @@ impl From<PeerError> for BridgeError {
                 return Self {
                     profile_error: Some(code),
                     ..Self::new("invalid_profile", format!("profile not changed: {code}"))
+                };
+            }
+            PeerError::SettingLocked { setting, .. } => {
+                return Self {
+                    setting: Some(*setting),
+                    ..Self::new("locked", error)
                 };
             }
             PeerError::Refused(_) | PeerError::Invalid(_) => "refused",
@@ -495,6 +508,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "friendProfileExt": snapshot.friend_profile_ext,
         "versionNotices": snapshot.version_notices,
         "groups": snapshot.groups,
+        "settings": snapshot.settings,
         "audience": match snapshot.audience {
             PresenceAudience::Friends => "friends",
             PresenceAudience::Everyone => "everyone",
@@ -542,7 +556,7 @@ async fn link_new_device(core: &PeerCore, value: Value) -> Result<Value, BridgeE
                 DeviceLinkError::BadOffer => "bad_offer",
                 DeviceLinkError::Expired => "expired",
                 DeviceLinkError::NotConfigured => {
-                    return BridgeError::not_implemented("deviceLink")
+                    return BridgeError::not_implemented("deviceLink");
                 }
             };
             BridgeError::new(code, error)
@@ -703,6 +717,23 @@ async fn set_audience(core: &PeerCore, value: Value) -> Result<Value, BridgeErro
         core.set_presence_audience(parse_presence_audience(&audience))
             .await,
     )
+}
+
+async fn settings_get(core: &PeerCore) -> Result<Value, BridgeError> {
+    serde_json::to_value(core.settings_get().await?)
+        .map_err(|error| BridgeError::new("failed", error))
+}
+
+async fn settings_update(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        patch: Value,
+    }
+    let Params { patch } = params(value)?;
+    let patch: SettingsPatch = serde_json::from_value(patch).map_err(|_| {
+        BridgeError::new("refused", "settings not changed: unknown setting or answer")
+    })?;
+    done(core.settings_update(patch).await)
 }
 
 async fn group_create(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {

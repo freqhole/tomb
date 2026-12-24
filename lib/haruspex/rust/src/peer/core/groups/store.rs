@@ -1,6 +1,8 @@
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
+#[cfg(feature = "iroh")]
+use crate::social::SocialStore;
 use crate::{
     identity::PeerKey,
     protocol::GroupCard,
@@ -91,6 +93,29 @@ pub struct GroupSnapshotRow {
     pub value: Value,
 }
 
+#[cfg(feature = "iroh")]
+pub(crate) struct SeedGroupRecord {
+    pub group_id: String,
+    pub card: GroupCard,
+    pub owner: PeerKey,
+    pub members: Vec<PeerKey>,
+    pub pending: Vec<(String, PeerKey)>,
+    pub membership: Option<SeedGroupMembership>,
+    pub updated_at: UnixMillis,
+}
+
+#[cfg(feature = "iroh")]
+pub(crate) struct SeedGroupMembership {
+    pub invite_id: String,
+    pub status: SeedGroupMembershipStatus,
+}
+
+#[cfg(feature = "iroh")]
+pub(crate) enum SeedGroupMembershipStatus {
+    Pending,
+    Member,
+}
+
 impl From<OpaqueSocialRecord> for GroupSnapshotRow {
     fn from(row: OpaqueSocialRecord) -> Self {
         Self {
@@ -103,6 +128,77 @@ impl From<OpaqueSocialRecord> for GroupSnapshotRow {
             value: row.value,
         }
     }
+}
+
+#[cfg(feature = "iroh")]
+pub(crate) async fn seed_groups(
+    store: &dyn SocialStore,
+    local_peer: &PeerKey,
+    groups: &[SeedGroupRecord],
+) -> Result<(), GroupError> {
+    let mut tx = store
+        .begin()
+        .await
+        .map_err(|error| GroupError::failed(error.to_string()))?;
+    for group in groups {
+        if group.owner == *local_peer {
+            let body = OwnedGroup {
+                group_id: group.group_id.clone(),
+                card: group.card.clone(),
+                members: group.members.clone(),
+                pending: group
+                    .pending
+                    .iter()
+                    .map(|(id, peer)| PendingInvite {
+                        id: id.clone(),
+                        peer: peer.clone(),
+                    })
+                    .collect(),
+            };
+            validate_owned(&body)?;
+            put(
+                tx.as_mut(),
+                OWNED_KIND,
+                &body.group_id,
+                &body,
+                None,
+                group.updated_at,
+                false,
+            )
+            .await
+            .map_err(|error| GroupError::failed(error.to_string()))?;
+        }
+        if let Some(seed) = &group.membership {
+            let body = Membership {
+                group_id: group.group_id.clone(),
+                invite_id: seed.invite_id.clone(),
+                owner: group.owner.clone(),
+                card: group.card.clone(),
+                status: match seed.status {
+                    SeedGroupMembershipStatus::Pending => MembershipStatus::Pending,
+                    SeedGroupMembershipStatus::Member => MembershipStatus::Member,
+                },
+                expires_at: None,
+            };
+            validate_membership(&body)?;
+            let id = membership_id(&body.owner, &body.invite_id);
+            put(
+                tx.as_mut(),
+                MEMBERSHIP_KIND,
+                &id,
+                &body,
+                None,
+                group.updated_at,
+                false,
+            )
+            .await
+            .map_err(|error| GroupError::failed(error.to_string()))?;
+        }
+    }
+    tx.commit()
+        .await
+        .map_err(|error| GroupError::failed(error.to_string()))?;
+    Ok(())
 }
 
 impl GroupRecords {

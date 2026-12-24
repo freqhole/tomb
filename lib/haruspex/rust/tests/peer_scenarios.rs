@@ -3,21 +3,10 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use haruspex::{
-    protocol::{negotiate, Features},
-    testing::peer::{build_peer_world, parse_scenario, Scenario, ScenarioStepper},
-    version::{evaluate_peer, Verdict},
+    protocol::{Features, negotiate},
+    testing::peer::{Scenario, ScenarioStepper, build_peer_world, parse_scenario},
+    version::{Verdict, evaluate_peer},
 };
-
-// settings scenarios the ts runner passes and rust has not built yet; POL-2r removes this list.
-const UNIMPLEMENTED: &[&str] = &[
-    "locked-setting-cannot-change",
-    "no-other-frame-admitted-under-nobody",
-    "nobody-still-syncs-with-siblings",
-    "presence-change-changes-behavior",
-    "reach-is-per-device",
-    "requests-not-allowed-drops-silently",
-    "settings-sync-to-sibling",
-];
 
 #[tokio::test]
 async fn shared_peer_scenarios() {
@@ -43,10 +32,6 @@ async fn shared_peer_scenarios() {
     for path in paths {
         let stem = path.file_stem().unwrap().to_str().unwrap();
         assert!(names.insert(stem.to_owned()), "duplicate scenario: {stem}");
-        if UNIMPLEMENTED.contains(&stem) {
-            println!("{stem} | pinned | POL-2r");
-            continue;
-        }
         let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let name = scenario.name.as_str();
@@ -63,7 +48,7 @@ async fn shared_peer_scenarios() {
         let failure = loop {
             match stepper.next().await {
                 Ok(Some(step)) if !step.ok => {
-                    break Some(format!("step {}: {}", step.index, step.message.unwrap()))
+                    break Some(format!("step {}: {}", step.index, step.message.unwrap()));
                 }
                 Ok(Some(_)) => {}
                 Ok(None) => break check_declared_releases(&scenario).err(),

@@ -1,22 +1,22 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Value};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 
 use crate::{
     identity::PeerKey,
     record::RecordLimits,
     social::{DeltaOperation, RecordId, SocialDelta, SocialRecord, SocialTransaction, UnixMillis},
     sync::{
-        hlc::{encode_hlc, parse_hlc, receive, tick, Hlc},
-        merge::{merge_record, MergeResult, SyncRecord},
+        hlc::{Hlc, encode_hlc, parse_hlc, receive, tick},
+        merge::{MergeResult, SyncRecord, merge_record},
         messages::{SkewItem, SyncKind},
-        notices::{decide_notices, SyncNotice},
+        notices::{SyncNotice, decide_notices},
     },
 };
 
-use super::{records, Context, PeerError};
-use crate::peer::core::{profile::OWN_PROFILE_KIND, settings, State};
+use super::{Context, PeerError, records};
+use crate::peer::core::{State, profile::OWN_PROFILE_KIND, settings};
 
 const MARKS: &str = "peer_core_sync_rows";
 const NOTICES: &str = "sync_notices";
@@ -184,22 +184,38 @@ impl Context {
             let mut dirty = false;
             let mut changed = Vec::new();
             let card = self.read_contact(tx.as_mut()).await?;
-            let settings = BTreeMap::from([
-                (
-                    "audience".to_owned(),
-                    json!(super::audience_text(state.audience)),
-                ),
-                (
-                    "reachability".to_owned(),
-                    json!(super::reachability_text(state.reachability)),
-                ),
-            ]);
+            let mut settings_row = records::empty(SETTINGS, SETTINGS, now.get())?;
+            let settings_key = records::key(&settings_row)?;
+            let local_settings = settings::load_values(tx.as_mut()).await?;
+            let mut settings = held
+                .get(&settings_key)
+                .map(|row| row.record.fields.clone())
+                .unwrap_or_default();
+            settings.remove("reachability");
+            settings.insert(
+                "audience".to_owned(),
+                json!(super::audience_text(
+                    local_settings
+                        .get("audience")
+                        .map(crate::social::parse_presence_audience)
+                        .unwrap_or(self.options.initial_audience)
+                )),
+            );
+            if let Some(requests) = local_settings
+                .get("requests")
+                .cloned()
+                .map(serde_json::from_value::<settings::RequestsAnswer>)
+                .transpose()?
+            {
+                settings.insert("requests".to_owned(), json!(requests.as_str()));
+            }
+            settings_row.record.fields = settings;
             for (kind, fields) in [
                 (
                     OWN_PROFILE_KIND,
                     serde_json::from_value(serde_json::to_value(card)?)?,
                 ),
-                (SETTINGS, settings),
+                (SETTINGS, settings_row.record.fields),
             ] {
                 let mut row = records::empty(kind, kind, now.get())?;
                 row.record.fields = fields;
@@ -547,7 +563,7 @@ fn retain_notices(notices: &mut Vec<SyncNotice>) {
 #[derive(Default)]
 struct Stage {
     audience: Option<crate::social::PresenceAudience>,
-    reachability: Option<crate::social::Reachability>,
+    requests: Option<settings::RequestsAnswer>,
 }
 
 impl Stage {
@@ -555,8 +571,8 @@ impl Stage {
         if let Some(audience) = self.audience {
             state.audience = audience;
         }
-        if let Some(reachability) = self.reachability {
-            state.reachability = reachability;
+        if let Some(requests) = self.requests {
+            state.requests = Some(requests);
         }
     }
 }
@@ -577,15 +593,34 @@ async fn stage_row(
         SETTINGS => {
             let before = settings::load_values(tx).await?;
             let mut values = before;
-            values.extend(next.record.fields.clone());
+            values.extend(
+                next.record
+                    .fields
+                    .iter()
+                    .filter(|(field, _)| !matches!(field.as_str(), "reachability" | "profile"))
+                    .map(|(field, value)| (field.clone(), value.clone())),
+            );
             staged.audience = values
                 .get("audience")
                 .map(crate::social::parse_presence_audience);
-            staged.reachability = values
-                .get("reachability")
+            if let Some(lock) = &ctx.options.setting_locks.presence {
+                staged.audience = Some(lock.value);
+            }
+            staged.requests = values
+                .get("requests")
                 .cloned()
                 .map(serde_json::from_value)
-                .transpose()?;
+                .transpose()?
+                .map(|answer| {
+                    ctx.options
+                        .setting_locks
+                        .requests
+                        .as_ref()
+                        .map_or(answer, |lock| lock.value)
+                });
+            if let Some(answer) = staged.requests {
+                settings::project_request_answer(ctx, tx, answer, ctx.options.clock.now()).await?;
+            }
             settings::put_values(tx, ctx.options.clock.now(), values).await?;
         }
         ACTIVITY => {}

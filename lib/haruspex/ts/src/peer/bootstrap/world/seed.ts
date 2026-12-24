@@ -6,9 +6,11 @@ import { ed25519Signer } from "../../../identity/ed25519.js";
 import type { PeerKey } from "../../../identity/index.js";
 import type { P2PIdentity } from "../../../identity/types.js";
 import { UnixMillisSchema } from "../../../social/core/primitives.js";
+import { memberships, ownedGroups } from "../../../social/group/records.js";
 import { ProfileRules } from "../../../social/profile/profile.js";
 import { REACHABILITY } from "../../../social/profile/reachability.js";
 import type { PresenceAudience } from "../../../social/profile/presence.js";
+import { GroupCardSchema } from "../../../protocol/codegen/schema.js";
 import { createMemorySocialStore } from "../../../social/store/memory.js";
 import { nodeIdFromPeerKey } from "../../../transport/node-key.js";
 import type { Transport } from "../../../transport/ports.js";
@@ -23,17 +25,103 @@ import { seedSocial } from "./social.js";
 const name = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const pair = { from: name, to: name };
 const worldSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.literal(2),
   people: z.record(name, z.strictObject({
     name: z.string(), bio: z.string(), accent: z.int(), seed: name,
   })),
   friends: z.array(z.strictObject({ ...pair, tags: z.array(z.string()) })),
   requests: z.array(z.strictObject(pair)),
+  groups: z.array(z.strictObject({
+    name: z.string(),
+    description: z.string(),
+    accent: z.int(),
+    owner: name,
+    members: z.array(name),
+    pendingInvitees: z.array(name),
+    createdAt: UnixMillisSchema,
+  })),
   settings: z.record(name, z.strictObject({
     reachability: z.enum(REACHABILITY),
     presenceAudience: z.enum(["friends", "everyone", "nobody"] satisfies readonly PresenceAudience[]),
   })),
 });
+
+// group ids are `group-` plus the lowercase name with spaces replaced by hyphens.
+const groupId = (name: string) => `group-${name.toLowerCase().replaceAll(" ", "-")}`;
+const groupInviteId = (id: string, invitee: string) => `invite-${id}-${invitee}`;
+
+async function seedGroups(
+  store: ReturnType<typeof createMemorySocialStore>,
+  groups: z.output<typeof worldSchema>["groups"],
+  people: Map<string, { profile: { name: string; bio: string; accent: number }; signer: ReturnType<typeof ed25519Signer> }>,
+  friends: readonly { from: string; to: string }[],
+  localName: string,
+) {
+  const isFriend = (owner: string, other: string) => friends.some(({ from, to }) =>
+    (from === owner && to === other) || (from === other && to === owner));
+  const ids = new Set<string>();
+  for (const group of groups) {
+    const id = groupId(group.name);
+    if (ids.has(id)) throw new Error(`duplicate seed group id: ${id}`);
+    ids.add(id);
+    if (!people.has(group.owner) || !GroupCardSchema.safeParse({
+      name: group.name, description: group.description, accent: group.accent,
+    }).success) {
+      throw new Error(`invalid seed group: ${group.name}`);
+    }
+    const roster = new Set<string>();
+    for (const name of [...group.members, ...group.pendingInvitees]) {
+      if (!people.has(name) || name === group.owner || roster.has(name)) {
+        throw new Error(`invalid seed group roster: ${group.name}`);
+      }
+      roster.add(name);
+      if (!isFriend(group.owner, name)) {
+        throw new Error(`seed group member is not a friend of its owner: ${group.owner} and ${name}`);
+      }
+    }
+  }
+
+  const tx = await store.begin();
+  let committed = false;
+  try {
+    for (const group of groups) {
+      if (group.owner !== localName &&
+          !group.members.includes(localName) &&
+          !group.pendingInvitees.includes(localName)) continue;
+      const id = groupId(group.name);
+      const at = UnixMillisSchema.parse(group.createdAt);
+      const card = GroupCardSchema.parse({
+        name: group.name, description: group.description, accent: group.accent,
+      });
+      const owner = people.get(group.owner)!;
+      if (group.owner === localName) {
+        await ownedGroups.put(tx, {
+          groupId: id,
+          card,
+          members: group.members.map(member => people.get(member)!.signer.key),
+          pending: group.pendingInvitees.map(peer => ({
+            id: groupInviteId(id, peer),
+            peer: people.get(peer)!.signer.key,
+          })),
+        }, at);
+      }
+      if (group.members.includes(localName) || group.pendingInvitees.includes(localName)) {
+        const inviteId = groupInviteId(id, localName);
+        await memberships.put(tx, {
+          groupId: id,
+          inviteId,
+          owner: owner.signer.key,
+          card,
+          status: group.members.includes(localName) ? "member" : "pending",
+        }, at);
+      }
+    }
+    await tx.commit();
+    committed = true;
+  } finally {
+    if (!committed) await tx.rollback();
+  }
+}
 
 export class SeedBootstrapError extends Error {
   constructor(readonly code: "persistent_seed" | "seed_ports_override" | "unknown_cast_name", message: string) {
@@ -118,6 +206,7 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
       await replay(`seed:${link.from}:${link.to}`, remote.signer, from.profile, to.profile, outgoing, link.tags);
       peers.set(remote.signer.key, remote.profile.name);
     }
+    await seedGroups(social, world.groups, people, world.friends, name);
     const ops = createMemoryDeviceOpStore();
     await ops.put(material.identity, material.ops);
     return { material, social, ops, peers };

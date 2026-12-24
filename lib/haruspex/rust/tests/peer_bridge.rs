@@ -4,9 +4,9 @@ use std::{fs, path::Path};
 
 use haruspex::{
     peer::PeerBridge,
-    testing::peer::{build_peer_world, cast_key, parse_scenario, CastName, ScenarioStepper},
+    testing::peer::{CastName, ScenarioStepper, build_peer_world, cast_key, parse_scenario},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 fn fixture(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -47,8 +47,15 @@ async fn bridge_fixtures_match_a_scenario_run() {
             mismatches.push(format!("{}\n  got {reply}", call["request"]));
         }
     }
+    let settings = nancy
+        .bridge(json!({ "method": "settings_get" }))
+        .await
+        .unwrap()["value"]
+        .clone();
     let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
-    let expected = json!({ "ok": true, "value": fixture("snapshot.json") });
+    let mut expected_snapshot = fixture("snapshot.json");
+    expected_snapshot["settings"] = settings;
+    let expected = json!({ "ok": true, "value": expected_snapshot });
     if snapshot != expected {
         let keys: Vec<_> = CastName::ALL
             .iter()
@@ -67,6 +74,59 @@ async fn bridge_fixtures_match_a_scenario_run() {
         ));
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+#[tokio::test]
+async fn bridge_settings_methods_share_the_snapshot_and_enforce_locks() {
+    let scenario = parse_scenario(
+        r#"{
+          "name": "bridge-settings",
+          "cast": ["nancy"],
+          "peers": {
+            "nancy": {
+              "reachability": "default",
+              "locks": { "requests": { "value": "not_allowed", "reason": "a school account" } }
+            }
+          },
+          "steps": []
+        }"#,
+    )
+    .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let settings = nancy
+        .bridge(json!({ "method": "settings_get" }))
+        .await
+        .unwrap();
+    assert_eq!(settings["ok"], true);
+    assert_eq!(settings["value"]["requests"], "not_allowed");
+    assert_eq!(
+        settings["value"]["locks"]["requests"],
+        json!({ "value": "not_allowed", "reason": "a school account" })
+    );
+
+    let refused = nancy
+        .bridge(json!({
+            "method": "settings_update",
+            "params": { "patch": { "requests": "allowed" } },
+        }))
+        .await
+        .unwrap();
+    assert_eq!(refused["ok"], false);
+    assert_eq!(refused["error"]["code"], "locked");
+    assert_eq!(refused["error"]["setting"], "requests");
+
+    let updated = nancy
+        .bridge(json!({
+            "method": "settings_update",
+            "params": { "patch": { "requests": "not_allowed", "presence": "nobody" } },
+        }))
+        .await
+        .unwrap();
+    assert_eq!(updated["ok"], true);
+    let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    assert_eq!(snapshot["value"]["settings"]["requests"], "not_allowed");
+    assert_eq!(snapshot["value"]["settings"]["presence"], "nobody");
 }
 
 #[tokio::test]

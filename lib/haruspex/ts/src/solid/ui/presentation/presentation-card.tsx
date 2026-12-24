@@ -11,6 +11,7 @@ import { joinClasses } from "../join-classes.js";
 import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
 import { avatarPicture } from "../people/avatar-picture.js";
 import { memberInitial } from "../people/member-avatar-stack.jsx";
+import { AvatarWithStatus, type AvatarPresence } from "./avatar-with-status.jsx";
 
 function boundedText(value: string | null | undefined, maxChars: number, maxLines: number): string {
   const lines = value?.split("\n", maxLines + 1) ?? [];
@@ -27,10 +28,11 @@ export function HxPresentationCard(props: {
   heading?: boolean;
   nameId?: string;
   nameSuffix?: JSX.Element;
-  avatarBadge?: JSX.Element;
+  /** draws the presence dot on the avatar, with its text alternative. */
+  presence?: AvatarPresence;
   children?: JSX.Element;
   class?: string;
-  classes?: Partial<Record<"root" | "avatar" | "copy" | "name" | "bio" | "description" | "kindLabel", string>>;
+  classes?: Partial<Record<"root" | "avatar" | "presence" | "copy" | "name" | "bio" | "description" | "kindLabel", string>>;
 }) {
   const [failedPicture, setFailedPicture] = createSignal<string>();
   const name = createMemo(() => boundedText(props.card.name, PROFILE_DISPLAY_NAME_MAX_CHARS, 1));
@@ -45,15 +47,16 @@ export function HxPresentationCard(props: {
   return (
     <Dynamic component={props.heading ? "div" : "span"} class={joinClasses("hx-person", props.classes?.root, props.class)}>
       <Show when={name() || picture() || props.card.initials}>
-        <span class="hx-person__avatar-wrap" aria-hidden="true">
-          <span class={joinClasses("hx-avatar", "hx-person__avatar", tone() && `hx-avatar--${tone()}`, props.classes?.avatar)}
-            style={{ "--hx-picture-accent": accent() ?? (tone() ? `var(--hx-avatar-${tone()})` : undefined), ...avatarAccentStyle(accent()) }}>
-            <Show keyed when={picture() !== failedPicture() && picture()} fallback={props.card.initials ?? memberInitial(name())}>
-              {src => <img src={src} alt="" width={48} height={48} onError={() => setFailedPicture(src)} />}
-            </Show>
+        <AvatarWithStatus presence={props.presence} classes={{ dot: props.classes?.presence }}>
+          <span class="hx-person__avatar-wrap" aria-hidden="true">
+            <span class={joinClasses("hx-avatar", "hx-person__avatar", tone() && `hx-avatar--${tone()}`, props.classes?.avatar)}
+              style={{ "--hx-picture-accent": accent() ?? (tone() ? `var(--hx-avatar-${tone()})` : undefined), ...avatarAccentStyle(accent()) }}>
+              <Show keyed when={picture() !== failedPicture() && picture()} fallback={props.card.initials ?? memberInitial(name())}>
+                {src => <img src={src} alt="" width={48} height={48} onError={() => setFailedPicture(src)} />}
+              </Show>
+            </span>
           </span>
-          {props.avatarBadge}
-        </span>
+        </AvatarWithStatus>
       </Show>
       <Dynamic component={props.heading ? "div" : "span"} class={joinClasses("hx-person__copy", props.classes?.copy)}>
         <Show when={props.kindLabel}><span class={joinClasses("hx-eyebrow", props.classes?.kindLabel)}>{props.kindLabel}</span></Show>

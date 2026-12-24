@@ -576,6 +576,32 @@ mod storage {
                     serde_json::to_value(snapshot.audience).unwrap(),
                     world["settings"][&name]["presenceAudience"]
                 );
+                let owned: Vec<_> = snapshot
+                    .groups
+                    .owned
+                    .iter()
+                    .map(|entry| entry.body["card"]["name"].as_str().unwrap())
+                    .collect();
+                let member_of: Vec<_> = snapshot
+                    .groups
+                    .member_of
+                    .iter()
+                    .map(|entry| entry.body["card"]["name"].as_str().unwrap())
+                    .collect();
+                let invites: Vec<_> = snapshot
+                    .groups
+                    .invites
+                    .iter()
+                    .map(|entry| entry.body["card"]["name"].as_str().unwrap())
+                    .collect();
+                let expected = match name.as_str() {
+                    "nancy" => (vec!["record club"], vec![], vec!["neighbors"]),
+                    "sluggo" => (vec![], vec!["record club"], vec![]),
+                    "rollo" => (vec!["neighbors"], vec![], vec![]),
+                    "fritzi" => (vec![], vec![], vec![]),
+                    _ => unreachable!("fixture cast member is listed above"),
+                };
+                assert_eq!((owned, member_of, invites), expected, "{name}");
             }
         }
 

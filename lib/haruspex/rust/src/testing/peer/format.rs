@@ -3,12 +3,13 @@ use std::{
     fmt,
 };
 
-use serde::{de, Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Value};
 
 use crate::{
-    social::{UnixMillis, MAX_UNIX_MILLIS},
-    version::{parse_policy, AgentInfo, Semver, VersionPolicy},
+    peer::SettingLocks,
+    social::{MAX_UNIX_MILLIS, UnixMillis},
+    version::{AgentInfo, Semver, VersionPolicy, parse_policy},
 };
 
 use super::CastName;
@@ -232,6 +233,8 @@ pub struct PeerSetup {
     pub relays: Option<Vec<CastName>>,
     #[serde(default, deserialize_with = "present")]
     pub reachability: Option<ScenarioReachability>,
+    #[serde(default)]
+    pub locks: SettingLocks,
     #[serde(default, deserialize_with = "present")]
     pub holds: Option<Holds>,
     #[serde(default, deserialize_with = "present")]

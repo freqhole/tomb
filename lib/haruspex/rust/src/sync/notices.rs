@@ -34,7 +34,7 @@ pub fn decide_notices(local: Option<&SyncRecord>, merged: &SyncRecord, at: u64) 
         "friend_edge" => &["alias", "tags", "status", "deleted_at"],
         "pending_request" | "outbound_request" => &["status", "deleted_at"],
         "own_profile" => &["name", "bio", "accent", "avatar"],
-        "peer_settings" => &["audience", "reachability", "relay_policy"],
+        "peer_settings" => &["audience", "relay_policy", "requests"],
         _ => return Vec::new(),
     };
     let old = &local.record;

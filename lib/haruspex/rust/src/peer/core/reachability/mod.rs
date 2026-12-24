@@ -6,7 +6,7 @@ use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use crate::{
     identity::PeerKey,
-    social::{decide_reachability, Admission, FriendRequestStatus, MessageClass, Reachability},
+    social::{Admission, FriendRequestStatus, MessageClass, Reachability, decide_reachability},
 };
 
 use super::{Context, PeerError, PeerFinding};
@@ -138,17 +138,13 @@ fn class(frame: &[u8]) -> (MessageClass, &'static str) {
 }
 
 impl Context {
-    pub(super) async fn budget_frame(&self, device: &PeerKey, frame: &[u8]) -> bool {
-        let nobody = matches!(self.state.lock().await.reachability, Reachability::Nobody);
+    pub(super) async fn budget_frame(&self, device: &PeerKey, _frame: &[u8]) -> bool {
         let mut budget = self.inbound_budget.lock().unwrap();
         if !budget.allow(device, self.options.clock.now().get()) {
             budget.drop_frame("unclassified");
             return false;
         }
-        if nobody {
-            budget.drop_frame(class(frame).1);
-        }
-        !nobody
+        true
     }
 
     pub(super) fn drop_frame(&self, frame: &[u8]) {

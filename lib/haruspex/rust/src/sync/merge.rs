@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER};
+use super::hlc::{MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parse_hlc};
 use crate::record::Envelope;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -34,7 +34,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
     let invalid = MergeResult::Ignore { ahead: None };
     let fields: &[&str] = match remote.kind.as_str() {
         "own_profile" => &["name", "bio", "accent", "avatar"],
-        "peer_settings" => &["audience", "reachability", "relay_policy"],
+        "peer_settings" => &["audience", "relay_policy", "requests"],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity" => &[],
         _ => return invalid,
     };
@@ -55,8 +55,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
         _ => return invalid,
     };
     for (field, stamp) in &incoming.field_hlc {
-        if !fields.contains(&field.as_str())
-            || parse_hlc(stamp).is_none_or(|(_, counter, _)| counter > MAX_WIRE_COUNTER)
+        if parse_hlc(stamp).is_none_or(|(_, counter, _)| counter > MAX_WIRE_COUNTER)
             || *stamp > env.hlc
             || !incoming.fields.contains_key(field)
         {

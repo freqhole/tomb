@@ -31,6 +31,7 @@ export const GrantAndRevokeTest: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: "grant access" }));
     await expect(canvas.getByText("sample app access: granted.")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /open .*record club player/i }));
     await userEvent.click(canvas.getByRole("button", { name: /revoke .*record club player/i }));
     await expect(canvas.getByText("sample app access was revoked.")).toBeVisible();
   },

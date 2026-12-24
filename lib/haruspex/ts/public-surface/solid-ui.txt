@@ -24,6 +24,9 @@ AvatarPicker
 AvatarPickerClasses
 AvatarPickerProps
 AvatarPickerState
+AvatarPresence
+AvatarWithStatus
+AvatarWithStatusProps
 BackupRecovery
 BackupRecoveryView
 BackupRow
@@ -34,8 +37,13 @@ ChatComposer
 ChatComposerAttachment
 ChatComposerProps
 ChatComposerState
+ChatConversation
 ChatConversationHeader
 ChatConversationHeaderProps
+ChatConversationList
+ChatConversationListProps
+ChatConversationView
+ChatConversationViewProps
 ChatMessage
 ChatMessageDay
 ChatMessageList
@@ -57,6 +65,8 @@ ChatReactionTriggerProps
 ChatReader
 ChatThread
 ChatThreadProps
+CollapsibleSection
+CollapsibleSectionProps
 ConnectedAppView
 ConnectedApps
 ConnectedInstances
@@ -67,6 +77,7 @@ ConnectionRowProps
 ConnectionStatus
 ConsentRequestView
 CreateGroup
+CreateGroupDraft
 DEFAULT_CHAT_GROUP_WINDOW_MS
 DEFAULT_CUSTOM_REACTION_MAX_LENGTH
 DEFAULT_LONG_PRESS_MOVE_TOLERANCE_PX
@@ -94,6 +105,9 @@ EmptyState
 EmptyStateClasses
 EmptyStateProps
 FRIEND_CONTEXT_MENU_ACTIONS
+FilterChipOption
+FilterChips
+FilterChipsProps
 FirstRun
 FirstRunAction
 FirstRunClasses
@@ -115,7 +129,6 @@ FriendDetailRemoveStep
 FriendDeviceNotice
 FriendDeviceNoticeProps
 FriendList
-FriendListClasses
 FriendListProps
 FriendListViewModel
 FriendPresence
@@ -124,10 +137,8 @@ FriendRequestListViewModel
 FriendRequestView
 FriendRow
 FriendRowClasses
+FriendRowDetails
 FriendRowProps
-FriendTagSection
-FriendTagSectionClasses
-FriendTagSectionProps
 FriendView
 GrantLifetime
 GrantedAccess
@@ -136,6 +147,7 @@ GroupDetailView
 GroupDirectory
 GroupDirectoryView
 GroupList
+GroupListItem
 GroupView
 GroupedChatMessage
 HxGroupPanel
@@ -165,6 +177,8 @@ KeyRotationPicker
 KeyRotationPickerProps
 LifetimeChoice
 ListDirection
+ListSearch
+ListSearchProps
 ListSource
 ListStatus
 LostDeviceFlow
@@ -185,6 +199,8 @@ NetworkMap
 NetworkPlayer
 NetworkTraceEntry
 NetworkTraceView
+OpenRow
+OpenRowProps
 OutboxGroup
 OutboxGroupClasses
 OutboxGroupProps
@@ -269,6 +285,9 @@ SettingsScreen
 SettingsScreenClasses
 SettingsScreenProps
 SettingsToggleView
+ShareItem
+ShareList
+ShareListProps
 SocialPanel
 SocialPanelFlyout
 SocialPanelFlyoutProps

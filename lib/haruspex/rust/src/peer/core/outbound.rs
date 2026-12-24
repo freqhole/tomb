@@ -8,14 +8,14 @@ use crate::{
     identity::PeerKey,
     protocol::FriendzMessage,
     social::{
-        decision_ids_for, friend_outcome_body, record_id_lookup_key, DecisionIds, Effect,
-        EffectExecutor, EffectReceipt, EffectReport, EffectStatus, FriendOutcome, Introduction,
-        PresenceAudience, Reachability, RequestId, SendFriendRequestEvent,
-        SendFriendRequestOutcome,
+        DecisionIds, Effect, EffectExecutor, EffectReceipt, EffectReport, EffectStatus,
+        FriendOutcome, Introduction, PresenceAudience, Reachability, RequestId,
+        SendFriendRequestEvent, SendFriendRequestOutcome, decision_ids_for, friend_outcome_body,
+        record_id_lookup_key,
     },
 };
 
-use super::{proof, Context, PeerCore, PeerError};
+use super::{Context, PeerCore, PeerError, proof};
 
 impl PeerCore {
     /// queues a request even when the initial dial fails; delivery failures appear in findings.
@@ -204,38 +204,112 @@ impl PeerCore {
         Ok(())
     }
 
-    pub async fn set_reachability(&self, reachability: Reachability) -> Result<(), PeerError> {
+    pub async fn settings_get(&self) -> Result<super::settings::PeerSettings, PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let state = ctx.state.lock().await;
+        let social = ctx.read(ctx.scope(state.known.iter())).await?;
+        Ok(super::settings::snapshot(
+            &state,
+            &social,
+            &ctx.options.setting_locks,
+        ))
+    }
+
+    pub async fn settings_update(
+        &self,
+        patch: super::settings::SettingsPatch,
+    ) -> Result<(), PeerError> {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
+        let locks = &ctx.options.setting_locks;
+        for (setting, changed, allowed, reason) in [
+            (
+                super::settings::SettingName::Presence,
+                patch.presence.is_some(),
+                patch
+                    .presence
+                    .zip(locks.presence.as_ref().map(|lock| lock.value))
+                    .is_none_or(|(value, locked)| value == locked),
+                locks.presence.as_ref().map(|lock| lock.reason.as_str()),
+            ),
+            (
+                super::settings::SettingName::Requests,
+                patch.requests.is_some(),
+                patch
+                    .requests
+                    .zip(locks.requests.as_ref().map(|lock| lock.value))
+                    .is_none_or(|(value, locked)| value == locked),
+                locks.requests.as_ref().map(|lock| lock.reason.as_str()),
+            ),
+            (
+                super::settings::SettingName::Reachability,
+                patch.reachability.is_some(),
+                patch
+                    .reachability
+                    .zip(locks.reachability.as_ref().map(|lock| lock.value))
+                    .is_none_or(|(value, locked)| value == locked),
+                locks.reachability.as_ref().map(|lock| lock.reason.as_str()),
+            ),
+        ] {
+            if changed && !allowed {
+                return Err(PeerError::SettingLocked {
+                    setting,
+                    reason: reason.unwrap_or_default().to_owned(),
+                });
+            }
+        }
+
+        let mut changes = Vec::new();
+        if let Some(presence) = patch.presence {
+            changes.push(super::settings::Change::Audience(presence));
+        }
+        if let Some(requests) = patch.requests {
+            changes.push(super::settings::Change::Requests(requests));
+        }
+        if let Some(reachability) = patch.reachability {
+            changes.push(super::settings::Change::Reachability(reachability));
+        }
+        if changes.is_empty() {
+            return Ok(());
+        }
+        super::settings::save_changes(ctx, &changes, ctx.options.clock.now()).await?;
         let mut state = ctx.state.lock().await;
-        super::settings::save_change(
-            ctx.options.store.as_ref(),
-            super::settings::Change::Reachability(reachability),
-            ctx.options.clock.now(),
-        )
-        .await?;
-        state.reachability = reachability;
+        if let Some(presence) = patch.presence {
+            state.audience = presence;
+        }
+        if let Some(requests) = patch.requests {
+            state.requests = Some(requests);
+        }
+        let reachability_changed = patch.reachability.is_some();
+        if let Some(reachability) = patch.reachability {
+            state.reachability = reachability;
+        }
         ctx.capture_local_change(&state).await;
-        ctx.ensure_presence_tick(&mut state)?;
-        ctx.reconcile(&mut state).await
+        if patch.presence.is_some() || reachability_changed {
+            ctx.ensure_presence_tick(&mut state)?;
+        }
+        if reachability_changed {
+            ctx.reconcile(&mut state).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn set_reachability(&self, reachability: Reachability) -> Result<(), PeerError> {
+        self.settings_update(super::settings::SettingsPatch {
+            reachability: Some(reachability),
+            ..Default::default()
+        })
+        .await
     }
 
     pub async fn set_presence_audience(&self, audience: PresenceAudience) -> Result<(), PeerError> {
-        let ctx = &self.inner;
-        let _changed = ctx.changed_on_return();
-        ctx.ensure_hydrated().await?;
-        let mut state = ctx.state.lock().await;
-        super::settings::save_change(
-            ctx.options.store.as_ref(),
-            super::settings::Change::Audience(audience),
-            ctx.options.clock.now(),
-        )
-        .await?;
-        state.audience = audience;
-        ctx.capture_local_change(&state).await;
-        ctx.ensure_presence_tick(&mut state)?;
-        Ok(())
+        self.settings_update(super::settings::SettingsPatch {
+            presence: Some(audience),
+            ..Default::default()
+        })
+        .await
     }
 }
 

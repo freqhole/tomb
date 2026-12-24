@@ -16,6 +16,13 @@ export async function createWelcomeDemoWorld() {
       await settleScenario(world.env);
     }
 
+    for (const [name, tags] of [["sluggo", ["record club", "neighbors"]], ["rollo", ["neighbors"]], ["irma", ["record club"]]] as const) {
+      for (const tag of tags) {
+        const tagged = await world.peers.nancy.manageFriend(cast[name].key, "tag", tag);
+        if (!tagged.ok) throw new Error(`could not tag ${name}: ${tagged.reason}`);
+      }
+    }
+
     const rolloGroup = await world.peers.rollo.groups.create("friends of rollo", {
       description: "a small welcome group",
     });

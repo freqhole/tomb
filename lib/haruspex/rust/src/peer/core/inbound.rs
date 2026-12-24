@@ -3,24 +3,24 @@ use std::sync::Arc;
 use crate::{
     identity::PeerKey,
     protocol::{
-        kinds::avatar::AvatarMessage, CoreMessage, RelayMessage, GROUPS_FEATURE, GROUPS_VERSION,
+        CoreMessage, GROUPS_FEATURE, GROUPS_VERSION, RelayMessage, kinds::avatar::AvatarMessage,
     },
     social::{
-        decision_ids_for, friend_outcome_body, Admission, ContactProfile, DirectEvent,
-        FriendOutcome, FriendRequestStatus, OriginProofError, Reachability, RelayDelivery,
-        RelayEvent, SocialError,
+        Admission, ContactProfile, DeltaOperation, DirectEvent, FriendOutcome, FriendRequestStatus,
+        OriginProofError, Reachability, RecordId, RelayDelivery, RelayEvent, SocialDelta,
+        SocialError, SocialRecordKind, decision_ids_for, friend_outcome_body,
     },
 };
 use serde_json::Value;
 
 use super::{
-    devices::link::wire as link,
+    Context, PeerError,
     devices::Sender,
+    devices::link::wire as link,
     frame::{self, WireMessage},
-    profile::{agrees_on_avatar, AvatarExchange},
+    profile::{AvatarExchange, agrees_on_avatar},
     proof,
     relay::RELAY_PULL_FEATURE,
-    Context, PeerError,
 };
 use crate::peer::Stream;
 
@@ -103,12 +103,6 @@ impl Context {
             stream.close();
             return Ok(None);
         }
-        if let WireMessage::Devices(message) = wire {
-            if !self.receive_device_ops(device, sender, message).await? {
-                self.drop_frame(frame);
-            }
-            return Ok(None);
-        }
         let sibling = matches!(sender, Sender::Sibling);
         if opening
             && self.sync_options().is_some()
@@ -123,6 +117,19 @@ impl Context {
                     }
                 }
             }
+        }
+        let sibling_sync =
+            sibling && self.sync_options().is_some() && matches!(&wire, WireMessage::Devices(_));
+        if matches!(self.state.lock().await.reachability, Reachability::Nobody) && !sibling_sync {
+            self.drop_frame(frame);
+            stream.close();
+            return Ok(None);
+        }
+        if let WireMessage::Devices(message) = wire {
+            if !self.receive_device_ops(device, sender, message).await? {
+                self.drop_frame(frame);
+            }
+            return Ok(None);
         }
         if sibling
             && !matches!(&wire, WireMessage::Avatar(_))
@@ -368,6 +375,7 @@ impl Context {
             _ => {
                 let now = self.options.clock.now();
                 if let Some(event) = proof::event(from, &message, now)? {
+                    let incoming_request = matches!(&event, RelayEvent::Request(_));
                     let accepted = matches!(
                         &event,
                         RelayEvent::Outcome(outcome) if outcome.outcome == FriendOutcome::Accepted
@@ -437,6 +445,10 @@ impl Context {
                                 return Ok(false);
                             }
                             self.remember(&mut state, from.clone()).await?;
+                            if incoming_request {
+                                let known = state.known.iter().cloned().collect::<Vec<_>>();
+                                self.cap_pending(&known).await?;
+                            }
                             if accepted {
                                 self.adopt_authority(from).await?;
                             }
@@ -519,5 +531,72 @@ impl Context {
                 )
             })
             .transpose()?)
+    }
+
+    async fn cap_pending(&self, known: &[PeerKey]) -> Result<(), PeerError> {
+        const MAX_PENDING_REQUESTS: usize = 100;
+
+        let scope = self.scope(known.iter());
+        let mut tx = self.options.store.begin().await?;
+        let result = async {
+            let snapshot = tx.load(&scope).await?;
+            let mut pending = snapshot
+                .pending_requests
+                .into_iter()
+                .filter(|request| {
+                    request.envelope.deleted_at.is_none()
+                        && request.body.status == FriendRequestStatus::Pending
+                })
+                .collect::<Vec<_>>();
+            pending.sort_by(|left, right| {
+                left.body
+                    .received_at
+                    .get()
+                    .cmp(&right.body.received_at.get())
+                    .then_with(|| left.envelope.id.cmp(&right.envelope.id))
+            });
+            let overflow = pending.len().saturating_sub(MAX_PENDING_REQUESTS);
+            if overflow == 0 {
+                return Ok::<_, PeerError>(Vec::new());
+            }
+            let ignored = pending.into_iter().take(overflow).collect::<Vec<_>>();
+            let now = self.options.clock.now();
+            tx.apply(SocialDelta {
+                operations: ignored
+                    .iter()
+                    .map(|request| {
+                        Ok(DeltaOperation::Tombstone {
+                            record_kind: SocialRecordKind::PendingRequest,
+                            id: RecordId::new(&request.envelope.id).map_err(PeerError::Invalid)?,
+                            expected_rev: request.envelope.rev,
+                            deleted_at: now,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, PeerError>>()?,
+                ..SocialDelta::default()
+            })
+            .await?;
+            Ok(ignored)
+        }
+        .await;
+        let ignored = match result {
+            Ok(ignored) => ignored,
+            Err(error) => {
+                tx.rollback().await;
+                return Err(error);
+            }
+        };
+        if ignored.is_empty() {
+            tx.rollback().await;
+            return Ok(());
+        }
+        tx.commit().await?;
+        for _ in ignored {
+            self.finding(
+                "pending_requests_full",
+                "the pending request list is full; the oldest request was ignored",
+            );
+        }
+        Ok(())
     }
 }

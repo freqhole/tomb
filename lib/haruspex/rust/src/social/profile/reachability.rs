@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::friend::FriendStatus;
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reachability {
     Open,

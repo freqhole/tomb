@@ -145,11 +145,13 @@ export const RemovalStandoff: Story = {
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
     const list = within(canvas.getByRole("region", { name: "my devices" }));
-    await expect(list.getByRole("note")).toHaveTextContent("device conflict");
-    await expect(list.getByRole("button", { name: /remove .*phone/ })).toBeEnabled();
+    await expect(list.getByText("device conflict")).toBeVisible();
     await expect(canvas.getByRole("heading", { name: "your identity is frozen" })).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "learn what happened" }));
     await expect(args.onDetails).toHaveBeenCalledOnce();
     await expect(canvas.getAllByRole("listitem")).toHaveLength(4);
+    await userEvent.click(list.getByRole("button", { name: /open .*phone/ }));
+    await expect(list.getByRole("note")).toHaveTextContent("device conflict");
+    await expect(list.getByRole("button", { name: /remove .*phone/ })).toBeEnabled();
   },
 };

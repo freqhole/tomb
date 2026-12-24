@@ -58,7 +58,7 @@ function mount(data: PeerGroupsSnapshot, groups = actions(), friends = friendLis
 it("shows owner controls and limits the invite picker to friends who are not members", async () => {
   const ui = mount(snapshot([ownedGroup]));
   try {
-    ui.host.querySelector<HTMLButtonElement>('[aria-label="groups-open-group"]')?.click();
+    ui.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
     expect(ui.host.textContent).toContain("sluggo");
     ui.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
     expect(ui.host.querySelector('[data-tour="group-invite-picker"]')?.textContent).toContain("groups-invite-picker");
@@ -78,11 +78,30 @@ it("shows owner controls and limits the invite picker to friends who are not mem
   }
 });
 
+it("lists owned and joined groups newest first, searchable, with no open button", () => {
+  const older = { ...groupCard, id: "older", name: "old club", createdAt: "2024-01-01T00:00:00Z" };
+  const newer = { ...groupCard, id: "newer", name: "new club", role: "member" as const, createdAt: "2025-06-01T00:00:00Z" };
+  const ui = mount(snapshot([{ ...ownedGroup, ...older }], [newer]));
+  try {
+    const names = () => Array.from(ui.host.querySelectorAll('[role="listitem"] .hx-person__name')).map(node => node.textContent);
+    expect(names()).toEqual(["new club", "old club"]);
+    expect(ui.host.textContent).toContain("groups-created-on");
+    expect(Array.from(ui.host.querySelectorAll("button")).some(button => button.textContent === "groups-open")).toBe(false);
+    const search = ui.host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    search.value = "old";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(names()).toEqual(["old club"]);
+  } finally {
+    ui.dispose();
+    ui.host.remove();
+  }
+});
+
 it("keeps member details private and lets a member leave", async () => {
   const memberGroup = { ...groupCard, role: "member" as const };
   const ui = mount(snapshot([], [memberGroup]));
   try {
-    ui.host.querySelector<HTMLButtonElement>('[aria-label="groups-open-group"]')?.click();
+    ui.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
     expect(ui.host.textContent).toContain("groups-owner");
     expect(ui.host.textContent).not.toContain("groups-members");
     ui.host.querySelector<HTMLButtonElement>(".hx-button--danger")?.click();
@@ -98,14 +117,18 @@ it("keeps member details private and lets a member leave", async () => {
 it("creates, renames, and deletes groups through their confirmation controls", async () => {
   const ui = mount(snapshot([ownedGroup]));
   try {
+    const toggle = ui.host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
     const createName = ui.host.querySelector<HTMLInputElement>("input[required]")!;
     createName.value = " new group ";
     createName.dispatchEvent(new Event("input", { bubbles: true }));
     expect(createName.value).toBe(" new group ");
     ui.host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(ui.groups.create).toHaveBeenCalledWith("new group", { description: "" }));
+    await vi.waitFor(() => expect(ui.host.querySelector("input[required]")).toBeNull());
 
-    ui.host.querySelector<HTMLButtonElement>('[aria-label="groups-open-group"]')?.click();
+    ui.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
     Array.from(ui.host.querySelectorAll<HTMLButtonElement>("button"))
       .find(button => button.textContent === "groups-rename")?.click();
     const renameName = ui.host.querySelector<HTMLInputElement>("form input")!;
@@ -139,14 +162,14 @@ it("reports invalid stored peer ids when inviting or removing", () => {
   const inviteUi = mount(snapshot([ownedGroup]), actions(), friends);
   const removeUi = mount(snapshot([badGroup]));
   try {
-    inviteUi.host.querySelector<HTMLButtonElement>('[aria-label="groups-open-group"]')?.click();
+    inviteUi.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
     inviteUi.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
     Array.from(inviteUi.host.querySelectorAll<HTMLElement>(".hx-group-panel__row"))
       .find(row => row.textContent?.includes("fritzi"))?.querySelector<HTMLButtonElement>("button")?.click();
     expect(inviteUi.host.querySelector('[role="alert"]')?.textContent).toBe("groups-error-failed");
     expect(inviteUi.groups.invite).not.toHaveBeenCalled();
 
-    removeUi.host.querySelector<HTMLButtonElement>('[aria-label="groups-open-group"]')?.click();
+    removeUi.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
     Array.from(removeUi.host.querySelectorAll<HTMLElement>(".hx-group-panel__row"))
       .find(row => row.textContent?.includes("fritzi"))?.querySelector<HTMLButtonElement>("button")?.click();
     removeUi.host.querySelector<HTMLButtonElement>(".hx-flow-notice .hx-button--danger")?.click();
@@ -180,7 +203,7 @@ it("accepts incoming invitations and retries an unreachable friend invite", asyn
     .mockResolvedValueOnce({ ok: true, value: "invite-new" });
   const ui = mount(snapshot([ownedGroup]), api);
   try {
-    ui.host.querySelector<HTMLButtonElement>('[aria-label="groups-open-group"]')?.click();
+    ui.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
     ui.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
     Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-group-panel__row"))
       .find(row => row.textContent?.includes("fritzi"))

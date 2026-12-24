@@ -466,14 +466,23 @@ export const AcceptAndPresence: Story = {
     await expect(await sluggo.findByText(people.nancy.name)).toBeVisible();
 
     await tick();
-    await waitFor(() => expect(nancy.getByText(t("people-presence-online"))).toBeVisible());
+    // the presence is the dot on sluggo's avatar in nancy's list, named by its text alternative.
+    const presenceOf = () => nancy.getByText(people.sluggo.name).closest(".hx-friend-row")?.querySelector(".hx-avatar-status");
+    await waitFor(() => {
+      expect(presenceOf()?.querySelector(".hx-avatar-status__dot")).toHaveAttribute("data-presence", "online");
+      expect(presenceOf()?.querySelector(".hx-avatar-status__text")).toHaveTextContent(t("people-presence-online"));
+    });
     await userEvent.click(sluggo.getByRole("tab", { name: t("settings-title") }));
-    const audience = within(sluggo.getByRole("radiogroup", { name: t("settings-presence-heading") }));
-    await userEvent.click(audience.getByRole("radio", { name: t("settings-presence-nobody") }));
-    await within(sluggo.getByRole("radiogroup", { name: t("settings-presence-heading") }))
-      .findByRole("radio", { name: t("settings-presence-nobody"), checked: true });
+    await userEvent.click(sluggo.getByRole("button", { name: new RegExp(`^${t("settings-hub-presence")}`) }));
+    const nobody = { name: new RegExp(`^${t("settings-hub-nobody")}`) };
+    const audience = within(await sluggo.findByRole("group", { name: t("settings-hub-presence") }));
+    await userEvent.click(audience.getByRole("radio", nobody));
+    await audience.findByRole("radio", { ...nobody, checked: true });
     for (let minute = 0; minute < 3; minute++) await tick();
-    await waitFor(() => expect(nancy.getByText(t("people-presence-offline"))).toBeVisible());
+    await waitFor(() => {
+      expect(presenceOf()?.querySelector(".hx-avatar-status__dot")).toHaveAttribute("data-presence", "offline");
+      expect(presenceOf()?.querySelector(".hx-avatar-status__text")).toHaveTextContent(t("people-presence-offline"));
+    });
   },
 };
 
@@ -489,6 +498,8 @@ export const DeclineAndBlock: Story = {
     }));
     await expect(outgoing.getByText(t("requests-status-pending"))).toBeVisible();
     await respond("nancy", "sluggo", "decline");
+    // a declined request is handled, so it waits behind the show handled toggle.
+    await userEvent.click(await nancy.findByRole("button", { name: t("requests-list-show-handled", { count: 1 }) }));
     await expect(await nancy.findByText(t("requests-status-declined"))).toBeVisible();
     await send("fritzi", "sluggo");
     await respond("fritzi", "sluggo", "block");

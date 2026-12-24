@@ -1,28 +1,58 @@
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 import type { GroupDetailView, GroupView } from "../../../panel/view-models/groups.js";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
+import { memorySource } from "../list/source.js";
+import { VirtualList } from "../list/virtual-list.jsx";
+import { ListSearch } from "../list-tools/list-search.jsx";
+import { activateRow, OpenRow } from "../shared/open-row.jsx";
 import { PersonRow } from "../people/person-row.jsx";
 import { lifetimeLabel } from "../policy/lifetime-choice.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 
-export function GroupList(props: { groups: readonly GroupView[]; onOpen: (id: string) => void }) {
+export type GroupListItem = GroupView & {
+  /** unix ms or an ISO date; without it the given order stays. */
+  createdAt?: number | string; // follow-up: groups do not expose a created date yet
+};
+
+/** searchable groups, newest first; a row opens the group's detail, where its actions live. */
+export function GroupList(props: {
+  groups: readonly GroupListItem[];
+  onOpen: (id: string) => void;
+  selectedId?: string;
+  heading?: string;
+}) {
   const t = useT();
+  const date = useDateFormatter();
+  const [query, setQuery] = createSignal("");
+  const created = (group: GroupListItem) => typeof group.createdAt === "string" ? Date.parse(group.createdAt) || 0 : group.createdAt ?? 0;
+  const rows = createMemo(() => {
+    const needle = query().trim().toLocaleLowerCase();
+    return props.groups
+      .filter(group => !needle || [group.name, group.bio].some(text => text?.toLocaleLowerCase().includes(needle)))
+      .sort((a, b) => created(b) - created(a));
+  });
+  const source = memorySource(rows);
   return (
-    <section class="hx-flow" aria-label={t("groups-list")}>
-      <h2>{t("groups-list")}</h2>
+    <section class="hx-flow" aria-label={props.heading ?? t("groups-list")}>
+      <h2>{props.heading ?? t("groups-list")}</h2>
       <Show when={props.groups.length} fallback={<EmptyState title={t("groups-empty")} detail={t("groups-empty-detail")} />}>
-        <ul class="hx-group-panel__list">
-          <For each={props.groups}>{group => (
-            <li class="hx-group-panel__row">
-              <HxPresentationCard card={group} class="hx-group-panel__name">
-                <span class="hx-group-panel__status">{t(`groups-role-${group.role}`)}</span>
-              </HxPresentationCard>
-              <button type="button" class="hx-button hx-button--secondary" aria-label={t("groups-open-group", { name: group.name })} onClick={() => props.onOpen(group.id)}>{t("groups-open")}</button>
-            </li>
-          )}</For>
-        </ul>
+        <ListSearch value={query()} onInput={setQuery} label={t("groups-search")} />
+        <div onKeyDown={activateRow}>
+          <VirtualList source={source} key={group => group.id} label={props.heading ?? t("groups-list")}
+            estimateSize={56} empty={<EmptyState title={t("groups-no-match")} />}>
+            {row => {
+              const group = row();
+              const when = group.createdAt === undefined ? "" : date(group.createdAt, "day");
+              return (
+                <OpenRow card={group} label={t("groups-open-group", { name: group.name })} secondary={group.bio}
+                  chips={[t(`groups-role-${group.role}`)]} meta={when ? t("groups-created-on", { when }) : undefined}
+                  selected={props.selectedId === group.id} tabIndex={-1} onSelect={() => props.onOpen(group.id)} />
+              );
+            }}
+          </VirtualList>
+        </div>
       </Show>
     </section>
   );

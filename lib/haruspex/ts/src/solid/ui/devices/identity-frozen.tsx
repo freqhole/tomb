@@ -1,6 +1,6 @@
 import { createSignal, createUniqueId, For, Show } from "solid-js";
 import type { IdentityFrozenView } from "../../../panel/view-models/devices.js";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 
 export function IdentityFrozen(props: {
   model: IdentityFrozenView;
@@ -8,6 +8,7 @@ export function IdentityFrozen(props: {
   onDetails: () => void;
 }) {
   const t = useT();
+  const date = useDateFormatter();
   const [detailsOpen, setDetailsOpen] = createSignal(false);
   const detailsId = createUniqueId();
   return (
@@ -25,7 +26,7 @@ export function IdentityFrozen(props: {
       <div id={detailsId} hidden={!detailsOpen()}>
         <Show when={detailsOpen()}>
           <ul>
-            <For each={props.model.removals}>{removal => <li>{t("devices-frozen-removal", removal)}</li>}</For>
+            <For each={props.model.removals}>{removal => <li>{t("devices-frozen-removal", { ...removal, when: date(removal.when) || removal.when })}</li>}</For>
           </ul>
         </Show>
       </div>

@@ -81,7 +81,7 @@ export function FriendDetail(props: FriendDetailProps) {
         nameId={`${id}-name`}
         class={joinClasses("hx-friend-detail__header", props.classes?.header)}
         classes={splitProps(props.classes ?? {}, ["root"])[1]}
-        avatarBadge={<span class={joinClasses("hx-friend-detail__presence", props.classes?.presence)} data-presence={props.presence} />}
+        presence={props.presence}
         nameSuffix={
           <Show when={props.alias}>
             <em class={joinClasses("hx-friend-detail__alias", props.classes?.alias)}>({props.alias})</em>

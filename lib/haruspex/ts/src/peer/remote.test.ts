@@ -202,6 +202,39 @@ describe("createRemotePeer", () => {
     expect(snapshotReads).toBe(2);
   });
 
+  it("reads settings and maps typed setting locks through the bridge", async () => {
+    const settings = {
+      presence: "everyone",
+      requests: "not_allowed",
+      reachability: "friends",
+      locks: { requests: { value: "not_allowed", reason: "a school account" } },
+    };
+    const snapshot = { ...(fixture("snapshot.json") as Record<string, unknown>), settings };
+    const peer = createRemotePeer(createLoopbackChannel(({ method, params }) => {
+      if (method === "settings_get") return { ok: true, value: settings };
+      if (method === "snapshot") return { ok: true, value: snapshot };
+      if (method === "settings_update") {
+        expect(params).toEqual({ patch: { requests: "allowed" } });
+        return {
+          ok: false,
+          error: {
+            code: "locked",
+            setting: "requests",
+            message: "requests is set by the app: a school account",
+          },
+        };
+      }
+      return { ok: false, error: { code: "unknown_method", message: method } };
+    }));
+
+    expect(await peer.settings.get()).toEqual(settings);
+    expect((await peer.snapshot()).settings).toEqual(settings);
+    expect(await peer.settings.update({ requests: "allowed" })).toEqual({
+      ok: false, reason: "locked", setting: "requests",
+      detail: "requests is set by the app: a school account",
+    });
+  });
+
   it("reports a broken channel as failed and a failed snapshot as an error", async () => {
     const peer = createRemotePeer(createLoopbackChannel(({ method }) => {
       if (method === "unblock") throw new Error("channel closed");

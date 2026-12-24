@@ -12,7 +12,7 @@ interface RequestScenarioArgs {
   "nancy.requests.onAction": RequestListProps["onAction"];
   "sluggo.requests.onAction": RequestListProps["onAction"];
   "nancy.accepted.requests.onAction": RequestListProps["onAction"];
-  "nancy.accepted.friends.onAction": FriendListProps["onAction"];
+  "nancy.accepted.friends.onOpen": FriendListProps["onOpen"];
 }
 
 const meta = {
@@ -29,7 +29,7 @@ const meta = {
     "nancy.requests.onAction": fn(),
     "sluggo.requests.onAction": fn(),
     "nancy.accepted.requests.onAction": fn(),
-    "nancy.accepted.friends.onAction": fn(),
+    "nancy.accepted.friends.onOpen": fn(),
   },
   render: args => (
     <Stage ariaLabel="friend request examples">
@@ -41,7 +41,7 @@ const meta = {
       </Pane>
       <Pane cast="nancy" name="nancy after acceptance">
         <RequestList model={args.accepted} onAction={args["nancy.accepted.requests.onAction"]} ariaLabel="nancy's completed requests" />
-        <FriendList model={args.acceptedFriends} onAction={args["nancy.accepted.friends.onAction"]} ariaLabel="nancy's updated friends" />
+        <FriendList model={args.acceptedFriends} onOpen={args["nancy.accepted.friends.onOpen"]} ariaLabel="nancy's updated friends" />
       </Pane>
     </Stage>
   ),

@@ -12,11 +12,15 @@ use sha2::{Digest, Sha256};
 use crate::{
     devices::{DeviceLimits, DeviceOpStore, MemoryDeviceOpStore},
     identity::PeerKey,
+    peer::core::groups::{
+        seed_groups, SeedGroupMembership, SeedGroupMembershipStatus, SeedGroupRecord,
+    },
     peer::{
         avatar::{AvatarStore, MemoryAvatarStore},
         IdSource, IrohTransport, PeerDeviceOptions, PeerOptions, PeerSyncOptions, RandomIds,
         SystemClock,
     },
+    protocol::GroupCard,
     record::RecordLimits,
     record::{Envelope, Enveloped},
     social::{
@@ -340,6 +344,7 @@ struct CastWorld {
     people: BTreeMap<String, CastPerson>,
     friends: Vec<CastFriend>,
     requests: Vec<CastRequest>,
+    groups: Vec<CastGroup>,
     settings: BTreeMap<String, CastSettings>,
 }
 
@@ -367,6 +372,18 @@ struct CastRequest {
     to: String,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CastGroup {
+    name: String,
+    description: String,
+    accent: i64,
+    owner: String,
+    members: Vec<String>,
+    pending_invitees: Vec<String>,
+    created_at: i64,
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CastSettings {
@@ -385,7 +402,7 @@ impl CastSeed {
         let world: CastWorld =
             serde_json::from_str(include_str!("../../../fixtures/world/cast.json"))
                 .map_err(BootstrapError::failed)?;
-        if world.version != 1 {
+        if world.version != 2 {
             return Err(BootstrapError::failed("unsupported cast world version"));
         }
         let names: Vec<_> = world.people.keys().cloned().collect();
@@ -452,8 +469,70 @@ impl CastSeed {
         {
             return Err(BootstrapError::failed("invalid cast friend tags"));
         }
+        validate_cast_groups(&world)?;
         Ok(Self { name, world })
     }
+}
+
+fn cast_group_id(name: &str) -> String {
+    format!("group-{}", name.to_lowercase().replace(' ', "-"))
+}
+
+fn cast_group_invite_id(group_id: &str, invitee: &str) -> String {
+    format!("invite-{group_id}-{invitee}")
+}
+
+fn validate_cast_groups(world: &CastWorld) -> Result<(), BootstrapError> {
+    let friendships: HashSet<_> = world
+        .friends
+        .iter()
+        .map(|friend| {
+            let mut pair = [friend.from.as_str(), friend.to.as_str()];
+            pair.sort_unstable();
+            pair
+        })
+        .collect();
+    let mut ids = HashSet::new();
+    for group in &world.groups {
+        let id = cast_group_id(&group.name);
+        if !ids.insert(id.clone()) {
+            return Err(BootstrapError::failed(format!(
+                "duplicate cast group id: {id}"
+            )));
+        }
+        if !world.people.contains_key(&group.owner)
+            || !GroupCard::new(
+                group.name.clone(),
+                Some(group.description.clone()),
+                Some(group.accent),
+            )
+            .within_bounds()
+        {
+            return Err(BootstrapError::failed(format!(
+                "invalid cast group: {}",
+                group.name
+            )));
+        }
+        let mut roster = HashSet::new();
+        for name in group.members.iter().chain(&group.pending_invitees) {
+            if !world.people.contains_key(name) || name == &group.owner || !roster.insert(name) {
+                return Err(BootstrapError::failed(format!(
+                    "invalid cast group roster: {}",
+                    group.name
+                )));
+            }
+            let mut pair = [group.owner.as_str(), name.as_str()];
+            pair.sort_unstable();
+            if !friendships.contains(&pair) {
+                return Err(BootstrapError::failed(format!(
+                    "cast group member is not a friend of its owner: {} and {name}",
+                    group.owner
+                )));
+            }
+        }
+        UnixMillis::new(group.created_at).map_err(BootstrapError::failed)?;
+    }
+    Ok(())
 }
 
 fn cast_secret(label: &str) -> [u8; 32] {
@@ -627,6 +706,7 @@ async fn seed_social(
     {
         return Err(BootstrapError::failed("invalid cast friend tags"));
     }
+    validate_cast_groups(&seed.world)?;
     let local_person = &seed.world.people[&seed.name];
     let local_peer = material.identity.clone();
     let millis_per_day = 86_400_000;
@@ -863,7 +943,62 @@ async fn seed_social(
         }
     }
 
-    seed_peer_index(store, &local_peer, &known, now).await
+    seed_peer_index(store, &local_peer, &known, now).await?;
+    let groups = seed
+        .world
+        .groups
+        .iter()
+        .filter(|group| {
+            group.owner == seed.name
+                || group.members.contains(&seed.name)
+                || group.pending_invitees.contains(&seed.name)
+        })
+        .map(|group| -> Result<_, BootstrapError> {
+            let group_id = cast_group_id(&group.name);
+            let membership = if group.members.contains(&seed.name) {
+                Some(SeedGroupMembership {
+                    invite_id: cast_group_invite_id(&group_id, &seed.name),
+                    status: SeedGroupMembershipStatus::Member,
+                })
+            } else if group.pending_invitees.contains(&seed.name) {
+                Some(SeedGroupMembership {
+                    invite_id: cast_group_invite_id(&group_id, &seed.name),
+                    status: SeedGroupMembershipStatus::Pending,
+                })
+            } else {
+                None
+            };
+            Ok(SeedGroupRecord {
+                group_id: group_id.clone(),
+                card: GroupCard::new(
+                    group.name.clone(),
+                    Some(group.description.clone()),
+                    Some(group.accent),
+                ),
+                owner: cast_peer(&seed.world.people[&group.owner]),
+                members: group
+                    .members
+                    .iter()
+                    .map(|name| cast_peer(&seed.world.people[name]))
+                    .collect(),
+                pending: group
+                    .pending_invitees
+                    .iter()
+                    .map(|name| {
+                        (
+                            cast_group_invite_id(&group_id, name),
+                            cast_peer(&seed.world.people[name]),
+                        )
+                    })
+                    .collect(),
+                membership,
+                updated_at: UnixMillis::new(group.created_at).map_err(BootstrapError::failed)?,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    seed_groups(store, &local_peer, &groups)
+        .await
+        .map_err(BootstrapError::failed)
 }
 
 fn profile(

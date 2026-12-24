@@ -16,7 +16,9 @@ import { parseSemver } from "../version/semver.js";
 import { GroupCardSchema } from "../protocol/codegen/schema.js";
 import type { CoreSnapshot } from "./core/core.js";
 import type { GroupResult } from "./groups.js";
-import type { Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerResult, ProfileUpdateError } from "./api.js";
+import type {
+  Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerResult, ProfileUpdateError,
+} from "./api.js";
 import type { Cancel } from "./ports.js";
 import { projectSnapshot } from "./snapshot.js";
 
@@ -33,6 +35,7 @@ export type BridgeReply =
     readonly capability?: string;
     readonly profileError?: string;
     readonly field?: string;
+    readonly setting?: string;
   } };
 
 export interface BridgeEvent {
@@ -73,6 +76,24 @@ const wireAvatar = z.union([
   z.object({ avatarPending: z.literal(true) }),
 ]);
 
+const settingNames = z.enum(["presence", "requests", "reachability"]);
+const wireSettings = z.object({
+  presence: z.enum(["everyone", "friends", "nobody"]),
+  requests: z.enum(["allowed", "not_allowed"]),
+  reachability: z.enum(["open", "friends", "nobody"]),
+  locks: z.object({
+    presence: z.object({
+      value: z.enum(["everyone", "friends", "nobody"]), reason: z.string(),
+    }).optional(),
+    requests: z.object({
+      value: z.enum(["allowed", "not_allowed"]), reason: z.string(),
+    }).optional(),
+    reachability: z.object({
+      value: z.enum(["open", "friends", "nobody"]), reason: z.string(),
+    }).optional(),
+  }),
+});
+
 const baseSnapshot = z.object({
   key: z.string(),
   deviceKey: z.string().optional(),
@@ -84,6 +105,7 @@ const baseSnapshot = z.object({
   online: z.array(z.string()),
   audience: z.unknown(),
   reachability: z.unknown(),
+  settings: wireSettings.optional(),
   findings: z.array(z.object({ code: z.string(), detail: z.string() })),
   groups: z.object({
     owned: z.array(z.object({
@@ -160,6 +182,12 @@ function failure(reply: Extract<BridgeReply, { ok: false }>): PeerFailure {
       ? { ok: false, reason: "invalid_profile", error: parsed.data, detail: message }
       : { ok: false, reason: "failed", detail: `the bridge sent an invalid profile error: ${message}` };
   }
+  if (code === "locked") {
+    const setting = settingNames.safeParse(reply.error.setting);
+    return setting.success
+      ? { ok: false, reason: "locked", setting: setting.data, detail: message }
+      : { ok: false, reason: "failed", detail: `the bridge sent an invalid setting error: ${message}` };
+  }
   const parsed = deviceError.safeParse(code);
   return { ok: false, reason: parsed.success ? parsed.data : "failed", detail: message };
 }
@@ -215,7 +243,7 @@ function remoteLink(channel: Channel, initial: unknown): PeerDeviceLink {
 export function createRemotePeer(channel: Channel): RemotePeer {
   let supportsProfiles: boolean | undefined;
 
-  async function read(method: "snapshot" | "profileGet"): Promise<unknown> {
+  async function read(method: "snapshot" | "profileGet" | "settings_get"): Promise<unknown> {
     const reply = await channel.call({ method, params: {} });
     if (!reply.ok) throw new Error(`${method} failed: ${reply.error.code}: ${reply.error.message}`);
     return reply.value;
@@ -271,8 +299,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         online: new Set(wire.online.map(peerKey)),
         audience: parsePresenceAudience(wire.audience),
         reachability: parseReachability(wire.reachability),
-        // the bridge does not send the request answer yet (POL-2r): the default.
-        settings: {
+        settings: wire.settings ?? {
           presence: parsePresenceAudience(wire.audience),
           requests: "allowed",
           reachability: parseReachability(wire.reachability),
@@ -308,8 +335,8 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     setReachability: (reachability) => command("setReachability", { reachability }),
     setPresenceAudience: (audience) => command("setPresenceAudience", { audience }),
     settings: {
-      get: async () => (await remote.snapshot()).settings,
-      update: () => Promise.resolve({ ok: false, reason: "not_implemented", capability: "settings" }),
+      get: async () => wireSettings.parse(await read("settings_get")),
+      update: (patch) => command("settings_update", { patch }),
     },
     profile: {
       get: async () => wireProfile.parse(await read("profileGet")),

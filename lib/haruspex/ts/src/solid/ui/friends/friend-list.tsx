@@ -1,96 +1,140 @@
-import { For, Show } from "solid-js";
-import type { FriendAction, FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
+import { createMemo, createSignal, Show } from "solid-js";
+import type { FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
-import { PersonRow, type PersonRowClasses } from "../people/person-row.jsx";
-import { PresenceDot, type PresenceDotClasses } from "../people/presence-dot.jsx";
-import { EmptyState, type EmptyStateClasses } from "../shared/empty-state.jsx";
-import { useT } from "../i18n/context.jsx";
-
-export interface FriendListClasses {
-  root?: string;
-  heading?: string;
-  group?: string;
-  groupHeading?: string;
-  list?: string;
-  row?: string;
-  person?: PersonRowClasses;
-  details?: string;
-  status?: string;
-  presence?: PresenceDotClasses;
-  lastSeen?: string;
-  menu?: string;
-  menuToggle?: string;
-  menuActions?: string;
-  menuAction?: string;
-  empty?: EmptyStateClasses;
-}
+import { useDateFormatter, useT } from "../i18n/context.jsx";
+import { memorySource } from "../list/source.js";
+import { VirtualList } from "../list/virtual-list.jsx";
+import { CollapsibleSection } from "../list-tools/collapsible-section.jsx";
+import { FilterChips } from "../list-tools/filter-chips.jsx";
+import { ListSearch } from "../list-tools/list-search.jsx";
+import { EmptyState } from "../shared/empty-state.jsx";
+import { FriendRow } from "./friend-row.jsx";
 
 export interface FriendListProps {
   model: FriendListViewModel;
-  /** a tag name to section by (that tag first, everyone else under "other"), or "none" to keep the model's sections. */
-  groupBy?: string;
   ariaLabel?: string;
-  onAction?(action: FriendAction, personId: string): void;
+  /** a row click opens the friend's detail, where the actions live. */
+  onOpen?(personId: string): void;
+  selectedId?: string;
+  /** names of the groups shared with a friend, shown as chips on the row. */
+  groupsOf?(personId: string): readonly string[] | undefined;
   class?: string;
-  classes?: FriendListClasses;
 }
 
-const actions = ["alias", "block", "remove"] as const;
+type Row =
+  | { kind: "section"; id: string; heading: string; count: number; open: boolean }
+  | { kind: "friend"; friend: FriendView; tags: readonly string[] };
 
-function sections(model: FriendListViewModel, tag = "none"): FriendListViewModel["groups"] {
-  if (tag === "none") return model.groups;
-  const friends = model.groups.flatMap(group => group.friends);
-  const tagged = (friend: FriendView) => friend.tags?.includes(tag) ?? false;
-  return [
-    { id: `tag:${tag}`, heading: tag, friends: friends.filter(tagged) },
-    { id: "other", heading: "other", friends: friends.filter(friend => !tagged(friend)) },
-  ];
-}
+const live = (friend: FriendView) => friend.presence === "online" || friend.presence === "nearby";
+const displayName = (friend: FriendView) => friend.alias || friend.person.name;
+const byName = (a: FriendView, b: FriendView) => displayName(a).localeCompare(displayName(b));
+const byPresenceThenName = (a: FriendView, b: FriendView) => Number(live(b)) - Number(live(a)) || byName(a, b);
+const sortedTags = (friend: FriendView) => [...new Set(friend.tags ?? [])].sort((a, b) => a.localeCompare(b));
 
+/** each friend once: online first, the rest under one "offline" section; search, tag chips and an optional tag grouping. */
 export function FriendList(props: FriendListProps) {
   const t = useT();
+  const formatDate = useDateFormatter();
+  const [query, setQuery] = createSignal("");
+  const [tagFilter, setTagFilter] = createSignal<string[]>([]);
+  const [groupByTag, setGroupByTag] = createSignal(false);
+  // section open state lives here, in memory only; undefined means the section's default.
+  const [open, setOpen] = createSignal<Record<string, boolean>>({});
+
+  const friends = createMemo(() => {
+    const seen = new Map<string, FriendView>();
+    for (const group of props.model.groups) for (const friend of group.friends) {
+      if (!seen.has(friend.person.id)) seen.set(friend.person.id, friend);
+    }
+    return [...seen.values()];
+  });
+  const allTags = createMemo(() => [...new Set(friends().flatMap(sortedTags))].sort((a, b) => a.localeCompare(b)));
+  const filtering = () => query().trim() !== "" || tagFilter().length > 0;
+  const matches = createMemo(() => {
+    const needle = query().trim().toLocaleLowerCase();
+    const tags = tagFilter();
+    return friends().filter(friend =>
+      (!needle || [friend.alias, friend.person.name].some(name => name?.toLocaleLowerCase().includes(needle)))
+      && (tags.length === 0 || tags.some(tag => friend.tags?.includes(tag))));
+  });
+
+  const section = (id: string, heading: string, members: FriendView[], defaultOpen: boolean, rowTags: (friend: FriendView) => readonly string[]): Row[] => {
+    if (members.length === 0) return [];
+    const isOpen = open()[id] ?? defaultOpen;
+    return [
+      { kind: "section", id, heading, count: members.length, open: isOpen },
+      ...(isOpen ? members.map(friend => ({ kind: "friend" as const, friend, tags: rowTags(friend) })) : []),
+    ];
+  };
+  const rows = createMemo<Row[]>(() => {
+    const list = matches();
+    if (groupByTag()) {
+      const sections = new Map<string, FriendView[]>();
+      for (const friend of list) {
+        const first = sortedTags(friend)[0] ?? "";
+        sections.set(first, [...sections.get(first) ?? [], friend]);
+      }
+      const names = [...sections.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b));
+      return [...names, ""].flatMap(name => section(`tag:${name}`, name || t("panel-untagged"),
+        (sections.get(name) ?? []).sort(byPresenceThenName), true, friend => sortedTags(friend).slice(1)));
+    }
+    const online = list.filter(live).sort(byName);
+    const offline = list.filter(friend => !live(friend)).sort(byName);
+    return [
+      ...online.map(friend => ({ kind: "friend" as const, friend, tags: sortedTags(friend) })),
+      ...section("offline", t("friends-list-offline"), offline, filtering() || online.length === 0, sortedTags),
+    ];
+  });
+  const source = memorySource(rows);
+
+  const lastSeen = (friend: FriendView) => {
+    if (live(friend)) return undefined;
+    const time = (friend.lastSeenAt !== undefined ? formatDate(friend.lastSeenAt) : "") || friend.lastSeen;
+    return time ? t("friends-list-last-seen", { time }) : undefined;
+  };
+  // the kit moves focus between rows; enter and space press the focused row's control.
+  const activate = (event: KeyboardEvent) => {
+    const row = event.target as HTMLElement;
+    if ((event.key !== "Enter" && event.key !== " ") || !row.hasAttribute("data-index")) return;
+    event.preventDefault();
+    row.querySelector("button")?.click();
+  };
+
   return (
-    <section class={joinClasses("hx-friend-list", props.classes?.root, props.class)} aria-label={props.ariaLabel ?? t("friends-list-title")}>
-      <h3 class={joinClasses("hx-friend-list__heading", props.classes?.heading)}>{t("friends-list-title")}</h3>
-      <Show when={props.model.groups.some(group => group.friends.length)} fallback={<EmptyState title={t("friends-list-empty")} detail={t("friends-list-empty-detail")} classes={props.classes?.empty} />}>
-        <For each={sections(props.model, props.groupBy)}>{group => (
-          <Show when={group.friends.length}>
-            <div class={joinClasses("hx-friend-list__group", props.classes?.group)}>
-              <h4 class={joinClasses("hx-friend-list__heading", props.classes?.groupHeading)}>{group.heading}</h4>
-              <ul role="list" class={joinClasses("hx-friend-list__items", props.classes?.list)}>
-                <For each={group.friends}>{friend => (
-                  <li class={joinClasses("hx-friend-list__row", props.classes?.row)}>
-                    <div class={joinClasses("hx-friend-list__details", props.classes?.details)}>
-                      <PersonRow person={friend.alias ? { ...friend.person, name: friend.alias } : friend.person} classes={props.classes?.person} />
-                      <div class={joinClasses("hx-friend-list__status", props.classes?.status)}>
-                        <PresenceDot presence={friend.presence} classes={props.classes?.presence} />
-                        <Show when={friend.presence === "online" && friend.onlineOn}>
-                          {device => <span>{t("friends-online-on", { device: device() })}</span>}
-                        </Show>
-                        <Show when={friend.lastSeen}>
-                          {time => <span class={joinClasses("hx-friend-list__last-seen", props.classes?.lastSeen)}>{t("friends-list-last-seen", { time: time() })}</span>}
-                        </Show>
-                      </div>
-                    </div>
-                    <details class={props.classes?.menu}>
-                      <summary class={joinClasses("hx-friend-list__menu-toggle", props.classes?.menuToggle)} aria-label={t("friends-list-actions-for", { name: friend.alias || friend.person.name })}>{t("friends-list-actions")}</summary>
-                      <div class={joinClasses("hx-friend-list__menu-actions", props.classes?.menuActions)}>
-                        <For each={actions}>{action => (
-                          <button
-                            type="button"
-                            class={joinClasses("hx-button", "hx-button--secondary", props.classes?.menuAction)}
-                            disabled={!props.onAction}
-                            onClick={() => props.onAction?.(action, friend.person.id)}
-                          >{t(`friends-list-${action}`)}</button>
-                        )}</For>
-                      </div>
-                    </details>
-                  </li>
-                )}</For>
-              </ul>
+    <section class={joinClasses("hx-friend-list", props.class)} aria-label={props.ariaLabel ?? t("friends-list-title")}>
+      <Show when={friends().length > 0} fallback={<EmptyState title={t("friends-list-empty")} detail={t("friends-list-empty-detail")} />}>
+        <div class="hx-friend-list__tools">
+          <ListSearch value={query()} onInput={setQuery} label={t("friends-list-search")} />
+          <Show when={allTags().length > 0}>
+            <div class="hx-friend-list__filters">
+              <FilterChips label={t("friends-list-tag-filter")} multiple selected={tagFilter()} onChange={setTagFilter}
+                options={allTags().map(tag => ({ value: tag, label: tag, count: friends().filter(friend => friend.tags?.includes(tag)).length }))} />
+              <button type="button" class="hx-filter-chips__chip hx-friend-list__group-toggle" aria-pressed={groupByTag()}
+                onClick={() => setGroupByTag(value => !value)}>{t("friends-list-group-by-tag")}</button>
             </div>
           </Show>
-        )}</For>
+        </div>
+        <div onKeyDown={activate}>
+          <VirtualList
+            source={source}
+            key={row => row.kind === "section" ? `section:${row.id}` : row.friend.person.id}
+            label={props.ariaLabel ?? t("friends-list-title")}
+            estimateSize={52}
+            empty={<EmptyState title={t("friends-list-no-match")} />}
+          >
+            {row => {
+              const current = row();
+              return current.kind === "section"
+                ? <CollapsibleSection heading={current.heading} count={current.count} open={current.open} tabIndex={-1}
+                    onToggle={value => setOpen(state => ({ ...state, [current.id]: value }))} />
+                : <FriendRow person={current.friend.person} presence={current.friend.presence} alias={current.friend.alias}
+                    onlineOn={current.friend.onlineOn} lastSeen={lastSeen(current.friend)} tags={current.tags}
+                    groups={props.groupsOf?.(current.friend.person.id)} apps={Object.keys(current.friend.person.ext ?? {})}
+                    selected={props.selectedId === current.friend.person.id} tabIndex={-1}
+                    onSelect={personId => props.onOpen?.(personId)} />;
+            }}
+          </VirtualList>
+        </div>
       </Show>
     </section>
   );

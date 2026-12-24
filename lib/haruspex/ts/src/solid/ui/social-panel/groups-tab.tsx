@@ -3,12 +3,12 @@ import { accentFromHex } from "../../../state/accent-color.js";
 import type { FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { parsePeerKey } from "../../../identity/index.js";
+import { CreateGroup } from "../groups/create-group.jsx";
+import { GroupList } from "../groups/group-access.jsx";
 import { useT } from "../i18n/context.jsx";
 import { PersonRow } from "../people/person-row.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
-import { EmptyState } from "../shared/empty-state.jsx";
-import { AccentPicker } from "../profile/accent-picker.jsx";
 
 type OwnedGroup = PeerGroupsSnapshot["owned"][number];
 type MemberGroup = PeerGroupsSnapshot["memberOf"][number];
@@ -31,8 +31,8 @@ export function GroupsTab(props: {
   const [removeTarget, setRemoveTarget] = createSignal<string>();
   const [deleteConfirm, setDeleteConfirm] = createSignal(false);
   const [leaveConfirm, setLeaveConfirm] = createSignal(false);
-  const [createName, setCreateName] = createSignal("");
-  const [createAccent, setCreateAccent] = createSignal("");
+  const [lastOpened, setLastOpened] = createSignal<string>();
+  let root: HTMLDivElement | undefined;
 
   const selected = () => [...props.snapshot.owned, ...props.snapshot.memberOf].find(group => group.id === props.selectedId());
   const owned = (group: Group): group is OwnedGroup => props.snapshot.owned.some(item => item.id === group.id);
@@ -100,8 +100,12 @@ export function GroupsTab(props: {
     setLeaveConfirm(false);
     setRemoveTarget(undefined);
   };
+  const back = () => {
+    closeDetail();
+    queueMicrotask(() => root?.querySelector<HTMLElement>('[aria-current="true"]')?.closest<HTMLElement>('[role="listitem"]')?.focus());
+  };
   return (
-    <div class="hx-flow">
+    <div class="hx-flow" ref={el => { root = el; }}>
       <Show when={errorText()}>{message => <p role="alert">{message()}</p>}</Show>
       <Show when={selected()} fallback={
         <>
@@ -121,63 +125,22 @@ export function GroupsTab(props: {
               </div>
             </section>
           )}</For>
-          <section class="hx-flow" aria-label={t("groups-create")}>
-            <h2>{t("groups-create")}</h2>
-            <form onSubmit={event => {
-              event.preventDefault();
-              const description = new FormData(event.currentTarget).get("description");
-              const accent = accentFromHex(createAccent());
-              void run(() => props.groups.create(createName().trim(), {
-                description: typeof description === "string" ? description.trim() : "",
+          <CreateGroup open={props.snapshot.owned.length + props.snapshot.memberOf.length === 0} withAccent
+            status={busy() ? "saving" : undefined}
+            onCreate={draft => {
+              const accent = accentFromHex(draft.accent ?? "");
+              return run(() => props.groups.create(draft.name, {
+                description: draft.description,
                 ...(accent === undefined ? {} : { accent }),
-              }), () => {
-                setCreateName("");
-                setCreateAccent("");
-              });
-            }}>
-              <label>{t("groups-name")}<input required value={createName()}
-                onInput={event => setCreateName(event.currentTarget.value)} /></label>
-              <label>{t("groups-description")}<input name="description" /></label>
-              <AccentPicker value={createAccent()} onChange={setCreateAccent} />
-              <button type="submit" class="hx-button hx-button--primary" data-tour="group-create"
-                disabled={!createName().trim() || busy()}>{t(busy() ? "groups-creating" : "groups-create")}</button>
-            </form>
-          </section>
-          <section class="hx-flow" aria-label={t("groups-owned")}>
-            <h2>{t("groups-owned")}</h2>
-            <Show when={props.snapshot.owned.length} fallback={<EmptyState title={t("groups-empty")} detail={t("groups-empty-detail")} />}>
-              <ul class="hx-group-panel__list">
-                <For each={props.snapshot.owned}>{group => (
-                  <li class="hx-group-panel__row">
-                    <HxPresentationCard card={group} class="hx-group-panel__name" kindLabel={t("groups-role-admin")} />
-                    <button type="button" class="hx-button hx-button--secondary"
-                      aria-label={t("groups-open-group", { name: group.name })} disabled={busy()}
-                      onClick={() => props.onSelectedIdChange(group.id)}>{t("groups-open")}</button>
-                  </li>
-                )}</For>
-              </ul>
-            </Show>
-          </section>
-          <section class="hx-flow" aria-label={t("groups-member-of")}>
-            <h2>{t("groups-member-of")}</h2>
-            <Show when={props.snapshot.memberOf.length} fallback={<EmptyState title={t("groups-empty")} detail={t("groups-empty-detail")} />}>
-              <ul class="hx-group-panel__list">
-                <For each={props.snapshot.memberOf}>{group => (
-                  <li class="hx-group-panel__row">
-                    <HxPresentationCard card={group} class="hx-group-panel__name" kindLabel={t("groups-role-member")} />
-                    <button type="button" class="hx-button hx-button--secondary"
-                      aria-label={t("groups-open-group", { name: group.name })} disabled={busy()}
-                      onClick={() => props.onSelectedIdChange(group.id)}>{t("groups-open")}</button>
-                  </li>
-                )}</For>
-              </ul>
-            </Show>
-          </section>
+              }));
+            }} />
+          <GroupList groups={[...props.snapshot.owned, ...props.snapshot.memberOf]} selectedId={lastOpened()}
+            onOpen={id => { setLastOpened(id); props.onSelectedIdChange(id); }} />
         </>
       }>{group => (
         <section class="hx-flow" aria-label={t("groups-detail")}>
           <div class="hx-flow__actions">
-            <button type="button" class="hx-button hx-button--secondary" onClick={closeDetail}>{t("groups-back")}</button>
+            <button type="button" class="hx-button hx-button--secondary" onClick={back}>{t("groups-back")}</button>
           </div>
           <HxPresentationCard card={group()} heading kindLabel={t("presentation-card-group")} />
           <Show when={!owned(group())}>
@@ -199,7 +162,7 @@ export function GroupsTab(props: {
             <ul class="hx-group-panel__list">
               <For each={(group() as OwnedGroup).members}>{member => (
                 <li class="hx-group-panel__row">
-                  <PersonRow person={member.person} />
+                  <PersonRow person={member.person} presence={friends().find(friend => friend.person.id === member.person.id)?.presence} />
                   <span>{t(`groups-role-${member.role}`)}</span>
                   <Show when={member.person.id !== group().owner.id}>
                     <Show when={removeTarget() === member.person.id} fallback={
@@ -231,7 +194,7 @@ export function GroupsTab(props: {
                   !(group() as OwnedGroup).pendingInvites.some(invitation => invitation.person.id === friend.person.id)
                 )} fallback={<p>{t("groups-invite-none")}</p>}>{friend => (
                   <div class="hx-group-panel__row">
-                    <PersonRow person={friend.alias ? { ...friend.person, name: friend.alias } : friend.person} />
+                    <PersonRow person={friend.alias ? { ...friend.person, name: friend.alias } : friend.person} presence={friend.presence} />
                     <button type="button" class="hx-button hx-button--primary" disabled={busy()}
                       onClick={() => { void invite(group() as OwnedGroup, friend); }}>{t("groups-send-invite")}</button>
                   </div>

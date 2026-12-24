@@ -4,6 +4,7 @@ import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
 import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
 import { avatarPicture } from "../people/avatar-picture.js";
+import { AvatarWithStatus } from "../presentation/index.js";
 
 export type PanelConnection = "online" | "connecting" | "offline";
 
@@ -61,13 +62,14 @@ export function PanelToolbar(props: PanelToolbarProps) {
         aria-controls={props.ariaControls}
         onClick={() => props.onToggle?.()}
       >
-        <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)}
-          aria-hidden="true" data-glyph={visiblePicture() ? undefined : props.me.initials}
-          data-accent={avatarAccent(props.me.accent) ? "" : undefined}
-          style={avatarAccentStyle(avatarAccent(props.me.accent))}>
-          <Show keyed when={visiblePicture()}>{src => <img src={src} alt="" onError={() => setFailedPicture(src)} />}</Show>
-        </span>
-        <span class={joinClasses("hx-panel-toolbar__presence", props.classes?.presence)} data-presence={props.presence} aria-hidden="true" />
+        <AvatarWithStatus presence={props.presence} announce={false} classes={{ dot: joinClasses("hx-panel-toolbar__presence", props.classes?.presence) }}>
+          <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)}
+            aria-hidden="true" data-glyph={visiblePicture() ? undefined : props.me.initials}
+            data-accent={avatarAccent(props.me.accent) ? "" : undefined}
+            style={avatarAccentStyle(avatarAccent(props.me.accent))}>
+            <Show keyed when={visiblePicture()}>{src => <img src={src} alt="" onError={() => setFailedPicture(src)} />}</Show>
+          </span>
+        </AvatarWithStatus>
         <Show when={props.requestCount > 0}>
           <span class={joinClasses("hx-panel-toolbar__badge", props.classes?.badge)} aria-hidden="true" data-glyph={badge()} />
         </Show>

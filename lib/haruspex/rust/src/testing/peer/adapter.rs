@@ -35,6 +35,8 @@ pub struct ScenarioView {
     /// omitted until the adapter supplies a reachability setting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reachability: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Value>,
     /// omitted when the adapter does not provide a probe.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe: Option<ProbeView>,

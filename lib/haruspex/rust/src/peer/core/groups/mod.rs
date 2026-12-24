@@ -1,6 +1,11 @@
 mod direct;
 mod store;
 
+#[cfg(feature = "iroh")]
+pub(crate) use store::{
+    seed_groups, SeedGroupMembership, SeedGroupMembershipStatus, SeedGroupRecord,
+};
+
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 

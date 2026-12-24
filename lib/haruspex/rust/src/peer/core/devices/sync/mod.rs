@@ -14,15 +14,15 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    devices::{derive_device_set, DeviceOp},
+    devices::{DeviceOp, derive_device_set},
     identity::PeerKey,
     peer::Stream,
     protocol::Capabilities,
-    social::{PresenceAudience, Reachability, UnixMillis, MAX_UNIX_MILLIS},
+    social::{MAX_UNIX_MILLIS, PresenceAudience, UnixMillis},
     sync::{merge::SyncRecord, messages::SkewItem, notices::SyncNotice},
 };
 
-use super::super::{timers::Timer, Cancel, Context, PeerCore, PeerError, State};
+use super::super::{Cancel, Context, PeerCore, PeerError, State, timers::Timer};
 
 const ACTIVITY_INTERVAL_MS: i64 = 10 * 60_000;
 
@@ -349,13 +349,5 @@ fn audience_text(audience: PresenceAudience) -> &'static str {
         PresenceAudience::Nobody => "nobody",
         PresenceAudience::Friends => "friends",
         PresenceAudience::Everyone => "everyone",
-    }
-}
-
-fn reachability_text(reachability: Reachability) -> &'static str {
-    match reachability {
-        Reachability::Nobody => "nobody",
-        Reachability::Friends => "friends",
-        Reachability::Open => "open",
     }
 }

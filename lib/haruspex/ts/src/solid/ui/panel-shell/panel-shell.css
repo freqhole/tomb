@@ -9,11 +9,6 @@
 .hx-panel-toolbar__avatar { inline-size: 2rem; block-size: 2rem; overflow: hidden; font-size: var(--hx-type-small); }
 .hx-panel-toolbar__avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 .hx-panel-toolbar__avatar[data-accent] { background: var(--hx-avatar-accent); color: var(--hx-avatar-accent-text); }
-.hx-panel-toolbar__presence { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: 0.6rem; block-size: 0.6rem; border: 2px solid var(--hx-surface); border-radius: var(--hx-radius-full); background: var(--hx-text-muted); }
-.hx-panel-toolbar__presence[data-presence="online"] { background: var(--hx-success); }
-.hx-panel-toolbar__presence[data-presence="connecting"] { background: var(--hx-warning); }
-.hx-panel-toolbar__presence[data-presence="offline"] { background: var(--hx-text-muted); }
-.hx-panel-toolbar__presence[data-presence="nearby"] { background: var(--hx-accent); }
 
 .hx-social-panel-root { position: relative; display: inline-grid; justify-items: start; gap: var(--hx-space-2); }
 .hx-social-panel-root > [id] { position: absolute; inset-block-start: calc(100% + var(--hx-space-2)); inset-inline-start: 0; z-index: 20; inline-size: min(var(--hx-social-panel-width), 100vw); }

@@ -6,3 +6,12 @@
 .hx-person__avatar { overflow: hidden; outline: 2px solid var(--hx-picture-accent, transparent); background: var(--hx-avatar-accent, var(--hx-picture-accent, var(--hx-surface-raised))); color: var(--hx-avatar-accent-text, var(--hx-avatar-text)); }
 .hx-person__avatar:not([class*="hx-avatar--"]) { background: var(--hx-avatar-accent, var(--hx-surface-raised)); color: var(--hx-avatar-accent-text, var(--hx-text)); }
 .hx-person__avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+
+/* the presence dot shared by the panel trigger, person rows, friend rows and details. */
+.hx-avatar-status { position: relative; display: inline-flex; flex: none; }
+.hx-avatar-status__dot { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: 0.6rem; block-size: 0.6rem; border: 2px solid var(--hx-surface); border-radius: var(--hx-radius-full); background: var(--hx-text-muted); }
+.hx-avatar-status__dot[data-presence="online"] { background: var(--hx-success); }
+.hx-avatar-status__dot[data-presence="connecting"] { background: var(--hx-warning); }
+.hx-avatar-status__dot[data-presence="nearby"] { background: var(--hx-accent); }
+.hx-avatar-status__dot[data-presence="unknown"] { display: none; }
+.hx-avatar-status__text { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

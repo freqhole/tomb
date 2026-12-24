@@ -5,7 +5,6 @@ import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { FriendDetail, type FriendDetailProps } from "./friend-detail.jsx";
-import { FriendTagSection } from "./friend-tag-section.jsx";
 import { FriendRow } from "./friend-row.jsx";
 
 const sluggo: PersonView = { id: "sluggo", name: "sluggo", initials: "S", tone: "violet", description: "music and good company" };
@@ -126,7 +125,7 @@ describe("friend detail", () => {
   });
 });
 
-describe("friend row and tag section", () => {
+describe("friend row", () => {
   it("shows the alias in italics beside the name, the marker, and selects by id", () => {
     const onSelect = vi.fn();
     const { host, dispose } = mount(() => (
@@ -137,7 +136,9 @@ describe("friend row and tag section", () => {
       expect(alias?.textContent).toBe("(slug)");
       expect(host.querySelector(".hx-friend-row__marker")?.textContent).toBe("relayed");
       const row = host.querySelector("button")!;
-      expect(row.title).toBe("open details: \u2068sluggo\u2069");
+      expect(row.title).toBe("open details: \u2068slug\u2069");
+      expect(host.querySelector(".hx-avatar-status__dot")?.getAttribute("data-presence")).toBe("online");
+      expect(host.querySelector(".hx-avatar-status__text")?.textContent).toBe("online");
       row.click();
       expect(onSelect).toHaveBeenCalledWith("sluggo");
     } finally {
@@ -145,15 +146,32 @@ describe("friend row and tag section", () => {
     }
   });
 
-  it("renders the heading, count and open state of a tag section", () => {
+  it("shows one secondary line: the status, else the bio, else last seen", () => {
+    const secondary = (props: { status?: string; lastSeen?: string; description?: string }) => {
+      const { host, dispose } = mount(() => (
+        <FriendRow person={{ ...sluggo, description: props.description ?? "" }} presence="offline" status={props.status} lastSeen={props.lastSeen} onSelect={vi.fn()} />
+      ));
+      const text = Array.from(host.querySelectorAll(".hx-person__bio"), line => line.textContent);
+      dispose();
+      return text;
+    };
+    expect(secondary({ status: "out walking", description: "bio", lastSeen: "last seen today" })).toEqual(["out walking"]);
+    expect(secondary({ description: "bio", lastSeen: "last seen today" })).toEqual(["bio"]);
+    expect(secondary({ lastSeen: "last seen today" })).toEqual(["last seen today"]);
+  });
+
+  it("renders at most three chips with an overflow count per width step and names them all for screen readers", () => {
     const { host, dispose } = mount(() => (
-      <FriendTagSection heading="neighbors" count={3} open tone="hub" onToggle={vi.fn()}><p>row</p></FriendTagSection>
+      <FriendRow person={sluggo} presence="offline" tags={["neighbors", "record club"]} groups={["swap meet"]} apps={["chat", "music"]} onSelect={vi.fn()} />
     ));
     try {
-      const details = host.querySelector("details")!;
-      expect(details.open).toBe(true);
-      expect(details.dataset.tone).toBe("hub");
-      expect(host.querySelector("summary")?.textContent).toBe("neighbors(3)");
+      expect(Array.from(host.querySelectorAll(".hx-friend-row__chip"), chip => `${chip.getAttribute("data-kind")}:${chip.textContent}`))
+        .toEqual(["tag:neighbors", "tag:record club", "group:swap meet"]);
+      expect(Array.from(host.querySelectorAll(".hx-friend-row__more"), more => `${more.getAttribute("data-after")}:${more.textContent}`))
+        .toEqual(["0:+5", "1:+4", "3:+2"]);
+      expect(host.querySelector(".hx-friend-row__chips")?.getAttribute("aria-hidden")).toBe("true");
+      expect(host.querySelector(".hx-friend-row__summary")?.textContent)
+        .toBe("tags: \u2068neighbors, record club\u2069; groups: \u2068swap meet\u2069; apps: \u2068chat, music\u2069");
     } finally {
       dispose();
     }
