@@ -1,0 +1,43 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>seal poc: running</title>
+<style>
+  body { font: 14px/1.4 ui-monospace, monospace; margin: 2rem; background: #111; color: #eee; }
+  .pass { color: #7fdc7f; }
+  .fail { color: #ff7a7a; }
+</style>
+<h1>sealed threads in the browser (openmls compiled to wasm)</h1>
+<pre id="out">running...</pre>
+<script type="module">
+  // serve `lib/haruspex` with any static server and open /seal/tests/browser/index.html after
+  // `wasm-pack build --target web --release --out-dir pkg-web`.
+  import init, { SealDevice } from "../../pkg-web/haruspex_seal_poc.js";
+  import { replayTranscript, runScenario } from "../shared/checks.mjs";
+
+  const out = document.getElementById("out");
+  const lines = [];
+  try {
+    const started = performance.now();
+    await init();
+    lines.push(`wasm loaded in ${(performance.now() - started).toFixed(0)} ms`);
+    const wasm = performance.getEntriesByType("resource").find((entry) => entry.name.endsWith(".wasm"));
+    if (wasm) lines.push(`wasm transfer ${wasm.transferSize} bytes, decoded ${wasm.decodedBodySize} bytes`);
+    lines.push(`engine: ${navigator.userAgent}`);
+
+    for (const suite of ["mls-1", "mls-pq-1"]) {
+      const transcript = await (await fetch(`../../../rust/fixtures/seal/transcript-${suite}.json`)).json();
+      lines.push(`transcript ${suite}: ${replayTranscript(SealDevice, transcript)} checks replayed with the recorded results`);
+    }
+    for (const suite of ["mls-1", "mls-pq-1", "mls-pq-2"]) {
+      for (const { label, ms } of runScenario(SealDevice, suite)) lines.push(`${suite}  ${label}  ${ms}`);
+    }
+    lines.push("PASS");
+    document.title = "seal poc: pass";
+    out.className = "pass";
+  } catch (error) {
+    lines.push(`FAIL: ${error.message}`);
+    document.title = "seal poc: fail";
+    out.className = "fail";
+  }
+  out.textContent = lines.join("\n");
+</script>
