@@ -3,8 +3,7 @@ import { onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { people } from "../../_data/cast";
-import { avatarImageUrl } from "./fixtures";
+import { nancyAvatar, people } from "../../_data/cast";
 
 const meta = {
   title: "Components/Profile/Avatar picker",
@@ -60,7 +59,7 @@ export const Empty: Story = {
   parameters: { docs: { description: { story: "no picture yet, so the colored initials stand in." } } },
 };
 export const Preview: Story = {
-  args: { state: "preview", value: avatarImageUrl },
+  args: { state: "preview", value: nancyAvatar },
   parameters: { docs: { description: { story: "a picked picture is previewed before it is saved." } } },
 };
 export const TooBig: Story = {
@@ -72,14 +71,14 @@ export const WrongType: Story = {
   parameters: { docs: { description: { story: "the file is not png, webp or jpeg." } } },
 };
 export const Resized: Story = {
-  args: { state: "resized", value: avatarImageUrl, resize: canvasResize },
+  args: { state: "resized", value: nancyAvatar, resize: canvasResize },
   parameters: { docs: { description: { story: "the host passed the canvas resize helper, so a large picture was scaled to 256 px and encoded as webp." } } },
 };
 export const Saving: Story = {
-  args: { state: "saving", value: avatarImageUrl },
+  args: { state: "saving", value: nancyAvatar },
   parameters: { docs: { description: { story: "controls are disabled while the picture is stored." } } },
 };
 export const Saved: Story = {
-  args: { state: "saved", value: avatarImageUrl },
+  args: { state: "saved", value: nancyAvatar },
   parameters: { docs: { description: { story: "the picture is stored and shown." } } },
 };

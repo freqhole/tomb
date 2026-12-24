@@ -2,10 +2,10 @@ import { AccentSwatchRow, AvatarPicker, ProfileEditor, ProfileView, type AvatarP
 import { storyTranslator } from "../../_support/pseudo";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, within } from "storybook/test";
-import { people } from "../../_data/cast";
+import { nancyAvatar, people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
 import {
-  audiencePreviews, avatarImageUrl, profileDrafts, swatchOptions,
+  audiencePreviews, profileDrafts, swatchOptions,
 } from "../../components/profile/fixtures";
 
 type ScenarioArgs = {
@@ -35,7 +35,7 @@ const meta = {
           avatarPicker={
             <AvatarPicker
               name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
-              state="preview" value={avatarImageUrl} maxBytes={256 * 1024}
+              state="preview" value={nancyAvatar} maxBytes={256 * 1024}
               onPick={args["nancy.onAvatarPick"]} onSave={args["nancy.onAvatarSave"]} onClear={args["nancy.onAvatarClear"]}
             />
           }

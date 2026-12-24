@@ -1,39 +1,75 @@
-use std::{
-    io::{self, Write},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{io, path::PathBuf, time::Duration};
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use haruspex::{
     identity::PeerKey,
-    peer::{open_iroh_peer, open_iroh_transport, IrohPeer, PeerBridge},
-    relay::{sqlite::SqliteRelayStore, RelayStore},
-    social::{SenderProfile, SocialStore, SqliteSocialStore},
+    peer::{
+        bootstrap::{open_bootstrap, BootstrapOptions, BootstrapState, CreateIdentityInput},
+        PeerBridge,
+    },
 };
-use tokio::{
-    io::{AsyncBufReadExt, BufReader, Lines, Stdin},
-    sync::Notify,
-};
+use tokio::time::sleep;
 
 #[derive(Parser)]
-#[command(name = "hello-cli", about = "a small terminal peer using haruspex")]
+#[command(
+    name = "hello-cli",
+    about = "a small terminal peer using haruspex",
+    disable_help_subcommand = true
+)]
 struct Args {
-    /// labels this instance and its default data directory
-    #[arg(long, env = "NAME", default_value = "hello")]
-    name: String,
-    /// the display name other peers see; choose your own
-    #[arg(long)]
-    display_name: String,
-    /// use this directory instead of the default instance directory
-    #[arg(long)]
+    #[arg(
+        long = "instance",
+        env = "NAME",
+        default_value = "default",
+        global = true
+    )]
+    instance: String,
+    #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Command,
 }
 
-struct App {
-    peer: IrohPeer,
-    changes: Arc<Notify>,
+#[derive(Subcommand)]
+enum Command {
+    Init {
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        bio: Option<String>,
+    },
+    Link,
+    Help,
+    Whoami,
+    Add {
+        key: String,
+        message: Option<String>,
+    },
+    Requests,
+    Accept {
+        id: String,
+    },
+    Decline {
+        id: String,
+    },
+    Friends,
+    Block {
+        key: String,
+    },
+    Profile {
+        #[command(subcommand)]
+        command: ProfileCommand,
+    },
+    Watch,
+    Quit,
 }
+
+#[derive(Subcommand)]
+enum ProfileCommand {
+    Show,
+    Set { field: String, value: String },
+}
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
@@ -45,259 +81,243 @@ async fn main() {
             }),
         )
         .init();
-    if let Err(error) = run().await {
-        eprintln!("error: {error}");
-        std::process::exit(1);
-    }
-}
-
-async fn run() -> Result<(), String> {
-    let args = Args::parse();
-    tracing::info!(name = %args.name, display_name = %args.display_name, "cli startup");
-    if args.name.is_empty()
-        || !args
-            .name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
-        return Err("name must contain only letters, digits, hyphens, or underscores".into());
-    }
-    if args.display_name.trim().is_empty() {
-        return Err("display name cannot be empty".into());
-    }
-    // 1. choose an instance directory.
-    let app_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let data_dir = args
-        .data_dir
-        .unwrap_or_else(|| app_dir.join(".data").join(&args.name));
-    tracing::info!(path = %data_dir.display(), "cli data directory selected");
-    // 2. open the persistent iroh transport and sqlite stores.
-    let runtime = open_iroh_transport(&data_dir).await.map_err(|error| {
-        tracing::error!(error = %error, "could not open iroh transport");
-        error
-    })?;
-    tracing::info!(node_id = %runtime.key.canonical_text().unwrap_or_else(|_| "<unknown>".to_owned()), "cli transport registered");
-    let pool = haruspex::sqlite::open(&data_dir)
-        .await
-        .map_err(|error| format!("could not open sqlite stores: {error}"))?;
-    tracing::info!(path = %data_dir.display(), "cli stores opened");
-    let social = Arc::new(
-        SqliteSocialStore::new(pool.clone(), runtime.key.clone())
-            .map_err(|error| format!("could not initialize social store: {error}"))?,
-    );
-    let social: Arc<dyn SocialStore> = social;
-    let relay: Arc<dyn RelayStore> = Arc::new(SqliteRelayStore::new(pool));
-    let changes = Arc::new(Notify::new());
-    let changed = Arc::clone(&changes);
-    let peer = open_iroh_peer(
-        runtime,
-        SenderProfile {
-            name: args.display_name,
-            bio: None,
-            avatar: None,
-            accent: None,
-        },
-        social,
-        relay,
-        Some(Arc::new(move || changed.notify_one())),
-    )
-    .await?;
-    tracing::info!(peer_key = %key_text(&peer.key).unwrap_or_else(|_| "<unknown>".to_owned()), "cli peer core opened");
-
-    // 3. keep the peer alive while commands are entered and incoming requests arrive.
-    println!("hello-cli ready; type `help` for commands.");
-    println!("peer key: {}", key_text(&peer.key)?);
-    command_loop(App { peer, changes }).await
-}
-async fn command_loop(app: App) -> Result<(), String> {
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    loop {
-        print!("hello> ");
-        io::stdout().flush().map_err(|e| e.to_string())?;
-        let line = match lines.next_line().await.map_err(|e| e.to_string())? {
-            Some(line) => line,
-            None => return Ok(()),
-        };
-        let mut parts = line.trim().splitn(2, char::is_whitespace);
-        let command = parts.next().unwrap_or("");
-        let args = parts.next().unwrap_or("").trim();
-        tracing::debug!(command, params_size = args.len(), "cli command");
-        match command {
-            "help" => println!(
-                "whoami | add <key> [message] | requests | accept <id> | decline <id> | friends | block <key> | profile show | profile set <name|bio> <value> | watch | quit"
-            ),
-            "whoami" => println!(
-                "peer key: {}\nshare this key so others can add you.",
-                key_text(&app.peer.key)?
-            ),
-            "add" => add_friend(&app.peer.bridge, args).await,
-            "requests" => requests(&app.peer.bridge).await,
-            "accept" => respond(&app.peer.bridge, args, true).await,
-            "decline" => respond(&app.peer.bridge, args, false).await,
-            "friends" => friends(&app.peer.bridge).await,
-            "block" => block(&app.peer.bridge, args).await,
-            "profile" => profile(&app.peer.bridge, args).await,
-            "watch" => watch(&app.peer.bridge, &app.changes, &mut lines).await,
-            "quit" | "exit" => return Ok(()),
-            "" => {}
-            _ => println!("unknown command; type `help`."),
+    match run().await {
+        Ok(true) => {}
+        Ok(false) => std::process::exit(1),
+        Err(error) => {
+            eprintln!("error: {error}");
+            std::process::exit(1);
         }
     }
 }
 
-async fn add_friend(bridge: &PeerBridge, args: &str) {
-    let (text, message) = args
-        .split_once(char::is_whitespace)
-        .map_or((args, ""), |(key, rest)| (key, rest.trim()));
-    if text.is_empty() {
-        println!("usage: add <peer key> [message]");
-        return;
-    }
-    match PeerKey::parse(text) {
-        Ok(peer) => result(
-            bridge
-                .add_friend(peer, (!message.is_empty()).then(|| message.to_owned()))
-                .await,
-            "friend request queued",
-        ),
-        Err(e) => println!("invalid peer key: {e}"),
-    }
-}
-
-async fn requests(bridge: &PeerBridge) {
-    let Ok(snapshot) = bridge.snapshot().await else {
-        println!("could not read snapshot");
-        return;
-    };
-    let requests = snapshot["pendingRequests"].as_array();
-    if requests.is_none_or(|items| items.is_empty()) {
-        println!("no incoming requests");
-        return;
-    }
-    for request in requests.unwrap_or(&Vec::new()) {
-        println!(
-            "{} from {}",
-            request["envelope"]["id"].as_str().unwrap_or(""),
-            request["body"]["from"]["key"].as_str().unwrap_or("unknown")
+async fn run() -> Result<bool, String> {
+    let args = Args::parse();
+    if !valid_instance_name(&args.instance) {
+        return Err(
+            "instance name must contain only letters, digits, hyphens, or underscores".into(),
         );
     }
+    let data_dir = args.data_dir.unwrap_or_else(|| {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join(".data")
+            .join(&args.instance)
+    });
+    let bootstrap = open_bootstrap(BootstrapOptions::new(data_dir))
+        .await
+        .map_err(|error| error.to_string())?;
+    if matches!(&args.command, Command::Init { .. }) {
+        return init(
+            &bootstrap,
+            match args.command {
+                Command::Init { name, bio } => (name, bio),
+                _ => unreachable!(),
+            },
+        )
+        .await
+        .map(|()| true);
+    }
+    if matches!(&args.command, Command::Link) {
+        link(&bootstrap).await?;
+        return Ok(true);
+    }
+    if !matches!(bootstrap.state(), BootstrapState::Ready { .. }) {
+        println!("no identity here; run `init` to create one or `link` to connect one.");
+        return Ok(false);
+    }
+    dispatch(PeerBridge::from_bootstrap(bootstrap), args.command).await?;
+    Ok(true)
 }
 
-async fn respond(bridge: &PeerBridge, id: &str, accept: bool) {
-    if id.trim().is_empty() {
-        println!("usage: {} <id>", if accept { "accept" } else { "decline" });
-        return;
-    }
-    let outcome = if accept {
-        bridge.accept_request(id.trim()).await
-    } else {
-        bridge.decline_request(id.trim()).await
-    };
-    result(
-        outcome,
-        if accept {
-            "request accepted"
-        } else {
-            "request declined"
-        },
-    );
-}
-
-async fn block(bridge: &PeerBridge, args: &str) {
-    match PeerKey::parse(args) {
-        Ok(peer) => result(bridge.block_peer(peer).await, "peer blocked"),
-        Err(error) => println!("invalid peer key: {error}"),
-    }
-}
-async fn profile(bridge: &PeerBridge, args: &str) {
-    match args.split_once(char::is_whitespace).unwrap_or((args, "")) {
-        ("show", _) => match bridge.profile_get().await {
-            Ok(profile) => println!("{profile:#}"),
-            Err(error) => println!("could not read profile: {error}"),
-        },
-        ("set", rest) => {
-            let (field, value) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-            match field {
-                "name" if !value.is_empty() => result(
-                    bridge.profile_set_name(value.to_owned()).await,
-                    "profile updated",
-                ),
-                "bio" => result(
-                    bridge
-                        .profile_set_bio((!value.is_empty()).then(|| value.to_owned()))
-                        .await,
-                    "profile updated",
-                ),
-                _ => println!("usage: profile set <name|bio> <value>"),
-            }
+async fn init(
+    bootstrap: &haruspex::peer::bootstrap::Bootstrap,
+    (name, bio): (Option<String>, Option<String>),
+) -> Result<(), String> {
+    let name = match name {
+        Some(name) => name,
+        None => {
+            println!("enter your name:");
+            let mut name = String::new();
+            io::stdin()
+                .read_line(&mut name)
+                .map_err(|error| error.to_string())?;
+            name.trim().to_owned()
         }
-        _ => println!("usage: profile show | profile set <name|bio> <value>"),
+    };
+    let mut profile = CreateIdentityInput::new(name);
+    profile.bio = bio;
+    bootstrap
+        .create_identity(profile)
+        .await
+        .map_err(|error| error.to_string())?;
+    println!("identity created");
+    Ok(())
+}
+
+async fn link(bootstrap: &haruspex::peer::bootstrap::Bootstrap) -> Result<(), String> {
+    let offer = bootstrap
+        .connect_existing()
+        .await
+        .map_err(|error| error.to_string())?;
+    println!("link offer: {offer}");
+    let mut confirmed = false;
+    loop {
+        match bootstrap.state() {
+            BootstrapState::Ready { .. } => {
+                println!("identity linked");
+                return Ok(());
+            }
+            BootstrapState::Failed { error } => return Err(error.to_string()),
+            BootstrapState::Empty => return Err("link cancelled".into()),
+            BootstrapState::Linking { offer: Some(offer) } if !confirmed => {
+                if let Some(words) = offer.words {
+                    println!(
+                        "compare these words with the other device: {}",
+                        words.join(" ")
+                    );
+                    println!("enter yes to accept, or anything else to reject:");
+                    let mut answer = String::new();
+                    io::stdin()
+                        .read_line(&mut answer)
+                        .map_err(|error| error.to_string())?;
+                    bootstrap
+                        .confirm_link(answer.trim() == "yes")
+                        .map_err(|error| error.to_string())?;
+                    confirmed = true;
+                }
+            }
+            _ => {}
+        }
+        sleep(Duration::from_millis(200)).await;
     }
 }
 
-async fn friends(bridge: &PeerBridge) {
-    let Ok(snapshot) = bridge.snapshot().await else {
-        println!("could not read snapshot");
-        return;
-    };
-    let edges = snapshot["edges"].as_array();
-    let friends: Vec<_> = edges
+async fn dispatch(bridge: PeerBridge, command: Command) -> Result<(), String> {
+    match command {
+        Command::Help => println!(
+            "whoami | add <key> [message] | requests | accept <id> | decline <id> | friends | block <key> | profile show | profile set <name|bio> <value> | watch | quit"
+        ),
+        Command::Whoami => {
+            let snapshot = bridge.snapshot().await.map_err(|error| error.to_string())?;
+            println!(
+                "{} ({})",
+                snapshot.get("name").and_then(|value| value.as_str()).unwrap_or("unnamed"),
+                snapshot.get("key").and_then(|value| value.as_str()).unwrap_or("unknown")
+            );
+        }
+        Command::Add { key, message } => {
+            let peer = PeerKey::parse(&key).map_err(|error| error.to_string())?;
+            bridge.add_friend(peer, message).await.map_err(|error| error.to_string())?;
+            println!("friend request queued");
+        }
+        Command::Requests => requests(&bridge).await?,
+        Command::Accept { id } => {
+            bridge.accept_request(&id).await.map_err(|error| error.to_string())?;
+            println!("request accepted");
+        }
+        Command::Decline { id } => {
+            bridge.decline_request(&id).await.map_err(|error| error.to_string())?;
+            println!("request declined");
+        }
+        Command::Friends => friends(&bridge).await?,
+        Command::Block { key } => {
+            let peer = PeerKey::parse(&key).map_err(|error| error.to_string())?;
+            bridge.block_peer(peer).await.map_err(|error| error.to_string())?;
+            println!("peer blocked");
+        }
+        Command::Profile { command } => profile(&bridge, command).await?,
+        Command::Watch => watch(&bridge).await?,
+        Command::Quit => {}
+        Command::Init { .. } | Command::Link => unreachable!(),
+    }
+    Ok(())
+}
+
+async fn requests(bridge: &PeerBridge) -> Result<(), String> {
+    let snapshot = bridge.snapshot().await.map_err(|error| error.to_string())?;
+    let requests = snapshot
+        .get("pendingRequests")
+        .and_then(|value| value.as_array());
+    if requests.is_none_or(Vec::is_empty) {
+        println!("no incoming requests");
+    } else {
+        for request in requests.into_iter().flatten() {
+            println!(
+                "{} from {}",
+                request["envelope"]["id"].as_str().unwrap_or(""),
+                request["body"]["from"]["key"].as_str().unwrap_or("unknown")
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn friends(bridge: &PeerBridge) -> Result<(), String> {
+    let snapshot = bridge.snapshot().await.map_err(|error| error.to_string())?;
+    let online = snapshot.get("online").and_then(|value| value.as_array());
+    let mut found = false;
+    for edge in snapshot
+        .get("edges")
+        .and_then(|value| value.as_array())
         .into_iter()
         .flatten()
-        .filter(|edge| {
-            edge["deleted_at"].is_null()
-                && matches!(edge["status"].as_str(), Some("accepted") | Some("allowed"))
-                && edge["peer_key"].is_string()
-        })
-        .collect();
-    if friends.is_empty() {
-        println!("no friends yet");
-        return;
-    }
-    let online = snapshot["online"].as_array();
-    for edge in friends {
+    {
+        let status = edge["status"].as_str();
         let key = edge["peer_key"].as_str().unwrap_or("");
-        let name = edge["alias"]
-            .as_str()
-            .or_else(|| edge["card"]["name"].as_str())
-            .unwrap_or("unnamed");
-        println!(
-            "{name} [{}]",
-            if online.is_some_and(|items| items.iter().any(|item| item.as_str() == Some(key))) {
+        if edge["deleted_at"].is_null() && matches!(status, Some("accepted") | Some("allowed")) {
+            found = true;
+            let name = edge["alias"]
+                .as_str()
+                .or_else(|| edge["card"]["name"].as_str())
+                .unwrap_or("unnamed");
+            let presence = if online
+                .is_some_and(|peers| peers.iter().any(|peer| peer.as_str() == Some(key)))
+            {
                 "online"
             } else {
                 "offline"
-            }
-        );
+            };
+            println!("{name} [{presence}]");
+        }
     }
+    if !found {
+        println!("no friends yet");
+    }
+    Ok(())
 }
 
-async fn watch(bridge: &PeerBridge, changes: &Notify, lines: &mut Lines<BufReader<Stdin>>) {
-    let mut previous = String::new();
-    println!("watching snapshots; type `stop` to return");
+async fn profile(bridge: &PeerBridge, command: ProfileCommand) -> Result<(), String> {
+    let result = match command {
+        ProfileCommand::Show => bridge.profile_get().await,
+        ProfileCommand::Set { field, value } => match field.as_str() {
+            "name" => bridge.profile_set_name(value).await,
+            "bio" => bridge.profile_set_bio(Some(value)).await,
+            _ => return Err("usage: profile set <name|bio> <value>".into()),
+        },
+    };
+    println!("{:#}", result.map_err(|error| error.to_string())?);
+    Ok(())
+}
+
+async fn watch(bridge: &PeerBridge) -> Result<(), String> {
+    println!("watching snapshots; press ctrl-c to stop");
     loop {
+        println!(
+            "{:#}",
+            bridge.snapshot().await.map_err(|error| error.to_string())?
+        );
         tokio::select! {
-            _ = changes.notified() => if let Ok(snapshot) = bridge.snapshot().await {
-                let current = format!("{snapshot:#}");
-                if current != previous { println!("snapshot:\n{current}"); previous = current; }
-            },
-            line = lines.next_line() => match line {
-                Ok(Some(line)) if line.trim() == "stop" => return,
-                Ok(Some(_)) => println!("type `stop` to leave watch mode"),
-                Ok(None) => return,
-                Err(e) => { println!("could not read command: {e}"); return; }
-            }
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+            _ = sleep(Duration::from_secs(2)) => {}
         }
     }
 }
 
-fn key_text(key: &PeerKey) -> Result<String, String> {
-    key.canonical_text().map_err(|e| e.to_string())
-}
-
-fn result<T, E: std::fmt::Display>(result: Result<T, E>, success: &str) {
-    match result {
-        Ok(_) => println!("{success}"),
-        Err(e) => println!("operation failed: {e}"),
-    }
+fn valid_instance_name(name: &str) -> bool {
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }

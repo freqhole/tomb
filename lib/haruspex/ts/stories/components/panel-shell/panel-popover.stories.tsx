@@ -8,7 +8,7 @@ import { panelTabs } from "./fixtures";
 
 const friendNames: readonly FriendName[] = ["sluggo", "irma", "rollo", "fritzi", "butch"];
 
-function InteractivePopover(props: { args: PanelPopoverProps; body?: () => JSX.Element; action?: () => JSX.Element }) {
+function InteractivePopover(props: { args: PanelPopoverProps<string>; body?: () => JSX.Element; action?: () => JSX.Element }) {
   const [, updateArgs] = useArgs();
   return (
     <PanelPopover

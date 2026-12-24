@@ -67,6 +67,7 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
   const facade: Peer = {
     key: core.key,
     trace: core.trace,
+    groups: core.groups,
     devices: {
       openLinkOffer: (options) => startLink(() => core.openLinkOffer(options)),
       linkNewDevice: (text, gate) => startLink(() => core.linkNewDevice(text, gate)),

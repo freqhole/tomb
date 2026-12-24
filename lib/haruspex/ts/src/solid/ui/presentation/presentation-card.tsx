@@ -6,10 +6,10 @@ import {
   PROFILE_BIO_MAX_CHARS,
   PROFILE_BIO_MAX_LINES,
   PROFILE_DISPLAY_NAME_MAX_CHARS,
-  validateAvatar,
 } from "../../../social/profile/values.js";
 import { joinClasses } from "../join-classes.js";
 import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
+import { avatarPicture } from "../people/avatar-picture.js";
 import { memberInitial } from "../people/member-avatar-stack.jsx";
 
 function boundedText(value: string | null | undefined, maxChars: number, maxLines: number): string {
@@ -35,10 +35,7 @@ export function HxPresentationCard(props: {
   const [failedPicture, setFailedPicture] = createSignal<string>();
   const name = createMemo(() => boundedText(props.card.name, PROFILE_DISPLAY_NAME_MAX_CHARS, 1));
   const bio = createMemo(() => boundedText(props.card.bio === undefined ? props.card.description : props.card.bio, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES));
-  const picture = createMemo(() => {
-    const value = props.card.picture === undefined ? props.card.avatar : props.card.picture;
-    return value && /^data:image\//iu.test(value) && validateAvatar(value).ok ? value : undefined;
-  });
+  const picture = createMemo(() => avatarPicture(props.card));
   const accent = () => avatarAccent(props.card.accent);
   const tone = () => {
     const value = props.card.accent;

@@ -1,9 +1,10 @@
-import { For, Show } from "solid-js";
+import { createEffect, createSignal, For, onMount, Show } from "solid-js";
 import type { AddFriendTab, AddFriendViewModel } from "../../../panel/view-models/add-friend.js";
 import { PersonRow } from "../people/person-row.jsx";
 import { ProfileCard } from "../people/profile-card.jsx";
 import { StatusBadge } from "../people/status-badge.jsx";
 import { useT } from "../i18n/context.jsx";
+import { PeerIdScanner } from "./peer-id-scanner.jsx";
 
 export interface AddFriendSheetClasses {
   root?: string;
@@ -32,7 +33,18 @@ export interface AddFriendSheetProps {
 
 export function AddFriendSheet(props: AddFriendSheetProps) {
   const t = useT();
+  const [cameraSupported, setCameraSupported] = createSignal(false);
+  const [scanning, setScanning] = createSignal(false);
+  let scanButton: HTMLButtonElement | undefined;
+  onMount(() => setCameraSupported(typeof navigator.mediaDevices?.getUserMedia === "function"));
+  const closeScanner = () => {
+    setScanning(false);
+    scanButton?.focus();
+  };
   const pending = () => props.model.state === "pending";
+  createEffect(() => {
+    if (pending() || props.model.tab !== "id") setScanning(false);
+  });
   const showsFeedback = () => {
     const state = props.model.state;
     return state === "accepted" || state === "declined" || state === "expired" || state === "queued offline";
@@ -89,23 +101,35 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
             <p class="hx-hint">{t("friends-add-nearby-hint")}</p>
           </Show>
           <Show when={props.model.tab === "id"}>
+            <Show when={props.onPeerIdChange && !pending()}>
+              <Show when={cameraSupported()} fallback={<p class="hx-hint">{t("friends-add-scan-camera-unavailable")}</p>}>
+                <Show when={!scanning()} fallback={<PeerIdScanner onClose={closeScanner} onScan={value => {
+                  props.onPeerIdChange?.(value);
+                  closeScanner();
+                }} />}>
+                  <button ref={element => { scanButton = element; }} type="button" class="hx-button hx-button--secondary" onClick={() => setScanning(true)}>{t("friends-add-scan")}</button>
+                </Show>
+              </Show>
+            </Show>
             <label class="hx-label">
               {t("friends-add-their-id")}
-              <input value={props.model.peerId} onInput={event => !pending() && props.onPeerIdChange?.(event.currentTarget.value)} placeholder={t("friends-add-id")} readOnly={pending()} disabled={!pending() && !props.onPeerIdChange} />
+              <input data-tour="friend-id" value={props.model.peerId} onInput={event => !pending() && props.onPeerIdChange?.(event.currentTarget.value)} placeholder={t("friends-add-id")} readOnly={pending()} disabled={!pending() && !props.onPeerIdChange} />
             </label>
           </Show>
           <Show when={props.model.person}>{person => <ProfileCard person={person()} class={props.classes?.profile} />}</Show>
           <label class="hx-label">
             {t("friends-add-introduction")} <span>{t("friends-add-optional")}</span>
-            <textarea value={props.model.introduction} onInput={event => !pending() && props.onIntroductionChange?.(event.currentTarget.value)} placeholder={t("friends-add-introduction-placeholder")} readOnly={pending()} disabled={!pending() && !props.onIntroductionChange} />
+            <textarea data-tour="friend-introduction" value={props.model.introduction} onInput={event => !pending() && props.onIntroductionChange?.(event.currentTarget.value)} placeholder={t("friends-add-introduction-placeholder")} readOnly={pending()} disabled={!pending() && !props.onIntroductionChange} />
           </label>
-          <div class={`hx-sheet__status ${props.classes?.status ?? ""}`} role="status">
-            <StatusBadge text={props.model.status} />
-            <p>{props.model.detail}</p>
-          </div>
+          <Show when={props.model.status || props.model.detail}>
+            <div class={`hx-sheet__status ${props.classes?.status ?? ""}`} role="status">
+              <Show when={props.model.status}><StatusBadge text={props.model.status} /></Show>
+              <Show when={props.model.detail}><p>{props.model.detail}</p></Show>
+            </div>
+          </Show>
           <div class={`hx-sheet__actions ${props.classes?.actions ?? ""}`}>
             <button type="button" class="hx-button hx-button--secondary" disabled={!props.onCancel} onClick={() => props.onCancel?.()}>{t("friends-detail-cancel")}</button>
-            <button type="submit" class="hx-button hx-button--primary" disabled={pending() || !props.onSend || !props.model.peerId.trim()}>{t("friends-add-send")}</button>
+            <button type="submit" data-tour="send-friend-request" class="hx-button hx-button--primary" disabled={pending() || !props.onSend || !props.model.peerId.trim()}>{t("friends-add-send")}</button>
           </div>
           <Show when={!props.idOnly}><p class="hx-capability">{t("friends-add-preview")}</p></Show>
         </form>

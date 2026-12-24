@@ -1,8 +1,9 @@
-import { Show, type JSX } from "solid-js";
+import { createMemo, createSignal, Show, type JSX } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
 import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
+import { avatarPicture } from "../people/avatar-picture.js";
 
 export type PanelConnection = "online" | "connecting" | "offline";
 
@@ -30,6 +31,9 @@ export interface PanelToolbarProps {
 
 export function PanelToolbar(props: PanelToolbarProps) {
   const t = useT();
+  const [failedPicture, setFailedPicture] = createSignal<string>();
+  const picture = createMemo(() => avatarPicture(props.me));
+  const visiblePicture = () => picture() !== failedPicture() ? picture() : undefined;
   const badge = () => (props.requestCount > 99 ? "99+" : String(props.requestCount));
   const statusName = () => props.presence === "connecting"
     ? t("panel-status-connecting")
@@ -50,6 +54,7 @@ export function PanelToolbar(props: PanelToolbarProps) {
       </Show>
       <button
         type="button"
+        data-tour="panel-trigger"
         class={joinClasses("hx-panel-toolbar__button", "hx-panel-toolbar__profile", props.classes?.button)}
         aria-label={triggerLabel()}
         aria-expanded={props.open === undefined ? undefined : props.open}
@@ -57,8 +62,11 @@ export function PanelToolbar(props: PanelToolbarProps) {
         onClick={() => props.onToggle?.()}
       >
         <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)}
-          aria-hidden="true" data-glyph={props.me.initials} data-accent={avatarAccent(props.me.accent) ? "" : undefined}
-          style={avatarAccentStyle(avatarAccent(props.me.accent))} />
+          aria-hidden="true" data-glyph={visiblePicture() ? undefined : props.me.initials}
+          data-accent={avatarAccent(props.me.accent) ? "" : undefined}
+          style={avatarAccentStyle(avatarAccent(props.me.accent))}>
+          <Show keyed when={visiblePicture()}>{src => <img src={src} alt="" onError={() => setFailedPicture(src)} />}</Show>
+        </span>
         <span class={joinClasses("hx-panel-toolbar__presence", props.classes?.presence)} data-presence={props.presence} aria-hidden="true" />
         <Show when={props.requestCount > 0}>
           <span class={joinClasses("hx-panel-toolbar__badge", props.classes?.badge)} aria-hidden="true" data-glyph={badge()} />

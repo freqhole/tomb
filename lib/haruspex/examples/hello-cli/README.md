@@ -1,33 +1,35 @@
 # hello-cli
 
-`hello-cli` is a small interactive Rust peer tutorial. It stores one iroh device key, a social
-database, and the relay queue in each instance's data directory. Choose your own `--display-name`;
-it is separate from the local `--name` directory label.
+`hello-cli` is a small persistent terminal peer. startup only checks for an existing identity;
+without one, commands explain how to create or connect and leave the data directory untouched.
 
-## two local instances
+## first run
 
-Build and start one instance in each terminal, using separate directories:
+create an identity and choose the name other peers see:
 
 ```sh
-cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- \
-  --name first --display-name "First Person" --data-dir "$HOME/.hello-cli/first"
-cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- \
-  --name second --display-name "Second Person" --data-dir "$HOME/.hello-cli/second"
+cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- init --name "first person"
 ```
 
-In the first terminal, run `whoami` and copy its peer key. In the second, run
-`add <copied-key> <optional message>`. The first terminal receives the request while it is
-running; use `requests`, then `accept <id>`. Run `friends` in either terminal to see the saved
-name and current presence. `watch` prints snapshot changes until you type `stop`.
-Use `profile show` to print the local profile, or `profile set name <text>` and
-`profile set bio <text>` to update it.
+omit `--name` to enter the name on stdin. add `--bio <text>` to set a bio. run `link` to show a
+device-link offer and wait for an existing device. compare the words before accepting.
 
-The iroh key is stored per data directory; provide the display name when starting each instance.
-Keep both terminals running during the exchange; `--data-dir` selects the exact directory, while
-omitting it uses the example's `.data/<--name>` directory.
+## commands
 
-## with the pwa or tauri app
+each command opens the saved identity, runs one operation and exits:
 
-Keep the CLI open, then use the PWA or Tauri app's friend flow to add the key printed by
-`whoami`. Accept the incoming request in the app. To initiate from the app instead, copy that
-app's peer key into `add` in the CLI and accept the request with its displayed id.
+```sh
+cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- whoami
+cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- friends
+cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- add <peer-key> [message]
+cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- requests
+cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- accept <request-id>
+cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- decline <request-id>
+cargo run --manifest-path lib/haruspex/examples/hello-cli/Cargo.toml -- profile show
+```
+
+`block`, `profile set name <text>`, `profile set bio <text>` and `watch` are available too.
+`NAME` labels the default data directory (`default`); use `DATA=<dir>` with `make cli` for another
+persistent instance. `make cli` runs `help` by default; use
+`CLI_COMMAND='init --name "your name"'` to initialize. `make clean-data` removes example data so
+the next launch shows first run again.

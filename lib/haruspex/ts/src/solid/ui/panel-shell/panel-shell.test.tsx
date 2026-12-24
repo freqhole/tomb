@@ -69,6 +69,33 @@ describe("panel shell", () => {
     }
   });
 
+  it("shows a valid profile picture and falls back to initials when cleared or invalid", () => {
+    const host = document.createElement("div");
+    const first = "data:image/png;base64,AAAA";
+    const second = "data:image/png;base64,AQID";
+    const [picture, setPicture] = createSignal<PersonView["picture"]>();
+    const dispose = render(() => <PanelToolbar me={{ ...me, avatar: first, picture: picture() }} presence="online" requestCount={0} />, host);
+    try {
+      const avatar = host.querySelector<HTMLElement>(".hx-panel-toolbar__avatar")!;
+      expect(avatar.querySelector("img")?.getAttribute("src")).toBe(first);
+      expect(avatar.hasAttribute("data-glyph")).toBe(false);
+      setPicture(null);
+      expect(avatar.querySelector("img")).toBeNull();
+      expect(avatar.getAttribute("data-glyph")).toBe("N");
+      setPicture("https://example.test/avatar.png");
+      expect(avatar.querySelector("img")).toBeNull();
+      setPicture(second);
+      expect(avatar.querySelector("img")?.getAttribute("src")).toBe(second);
+      avatar.querySelector("img")?.dispatchEvent(new Event("error"));
+      expect(avatar.querySelector("img")).toBeNull();
+      expect(avatar.getAttribute("data-glyph")).toBe("N");
+      setPicture(first);
+      expect(avatar.querySelector("img")?.getAttribute("src")).toBe(first);
+    } finally {
+      dispose();
+    }
+  });
+
   it("chooses an avatar initial color with AA contrast", () => {
     expect(avatarAccentStyle(accentToHex(0x123456))["--hx-avatar-accent-text"]).toBe("var(--hx-avatar-accent-light-text)");
     expect(avatarAccentStyle(accentToHex(0xcfb8ff))["--hx-avatar-accent-text"]).toBe("var(--hx-avatar-accent-dark-text)");

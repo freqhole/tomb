@@ -20,6 +20,39 @@ const snapshot = {
   findings: [],
 };
 
+it("switches between host-provided tabs and the regular panel", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} extraTabs={[
+    { id: "groups", label: "groups", content: <p>sample groups</p> },
+    { id: "chat", label: "chat", content: <p>sample conversation</p> },
+  ]} />, host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    const select = (name: string) => {
+      const tab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find(button => button.textContent?.trim() === name);
+      if (!tab) throw new Error(`missing tab: ${name}`);
+      tab.click();
+    };
+    select("groups");
+    expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain("sample groups");
+    select("chat");
+    expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain("sample conversation");
+    expect(host.querySelector('[role="tabpanel"]')?.textContent).not.toContain("sample groups");
+    select("friends");
+    expect(host.querySelector('[role="tabpanel"]')?.textContent).not.toContain("sample conversation");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
 it("hides unavailable profile text by default and shows it with the story flag", async () => {
   const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
   const mount = (showUnavailable: boolean) => {

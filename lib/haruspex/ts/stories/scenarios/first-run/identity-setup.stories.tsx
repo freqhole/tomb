@@ -1,17 +1,18 @@
 import { createBootstrap, type BootstrapPorts } from "@freqhole/haruspex/peer/bootstrap";
 import { createBootstrapTestPorts, createMemoryBootstrapStore } from "@freqhole/haruspex/testing";
-import { DeviceLink, FirstRunFlow, SocialPanel, useT } from "@freqhole/haruspex/solid/ui";
-import { createEffect, createSignal, onCleanup, Show } from "solid-js";
+import { FirstRunFlow, SocialPanel, useT } from "@freqhole/haruspex/solid/ui";
+import { createSignal, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
+import { setNancyAvatar } from "../../_data/cast";
 import { storyTranslator } from "../../_support/pseudo";
+import { PanelSetup } from "./panel-setup";
+import { createExistingMaterial, ExistingDevicePane, makeLinkScenario } from "./link-scenario";
 
 type TestPorts = ReturnType<typeof createBootstrapTestPorts>;
 type CastAddress = Parameters<typeof createBootstrapTestPorts>[0];
-type TestMaterial = NonNullable<Awaited<ReturnType<TestPorts["ports"]["store"]["find"]>>>;
 type TestPeer = Awaited<ReturnType<TestPorts["ports"]["start"]>>;
-type TestDeviceLink = Extract<Awaited<ReturnType<TestPeer["devices"]["linkNewDevice"]>>, { ok: true }>["value"];
 type FlowBootstrap = Parameters<typeof FirstRunFlow>[0]["bootstrap"];
 
 type StorySetup = {
@@ -28,21 +29,6 @@ function makeEmpty(address: CastAddress): StorySetup {
   };
   const bootstrap = createBootstrap({ ...ports, generate } as unknown as BootstrapPorts<CastAddress>);
   return { bootstrap: bootstrap as unknown as FlowBootstrap, generateCalls: () => generateCalls };
-}
-
-async function createExistingMaterial(): Promise<{
-  material: TestMaterial;
-  peer: TestPeer;
-  network: TestPorts["network"];
-}> {
-  const existing = createBootstrapTestPorts("nancy");
-  const bootstrap = createBootstrap(existing.ports as unknown as BootstrapPorts<CastAddress>);
-  await bootstrap.open();
-  await bootstrap.createIdentity({ name: "nancy" });
-  const state = bootstrap.state();
-  const material = await existing.ports.store.find();
-  if (state.phase !== "ready" || !material) throw new Error("could not create the existing identity");
-  return { material, peer: state.peer as unknown as TestPeer, network: existing.network };
 }
 
 async function makeExistingIdentityScenario() {
@@ -72,18 +58,6 @@ async function makeExistingIdentityScenario() {
   };
 }
 
-async function makeLinkScenario() {
-  const { peer: existingPeer, network } = await createExistingMaterial();
-  const { ports } = createBootstrapTestPorts("nancy.phone", { network });
-  let generateCalls = 0;
-  const generate = async () => {
-    generateCalls++;
-    return ports.generate();
-  };
-  const bootstrap = createBootstrap({ ...ports, generate } as unknown as BootstrapPorts<CastAddress>);
-  return { bootstrap: bootstrap as unknown as FlowBootstrap, generateCalls: () => generateCalls, existingPeer };
-}
-
 async function expectPanelReady(canvasElement: HTMLElement) {
   await waitFor(() => expect(canvasElement.querySelector(".hx-panel-toolbar__button")).not.toBeNull());
 }
@@ -92,6 +66,9 @@ async function makeReadyScenario() {
   const setup = makeEmpty("nancy");
   await setup.bootstrap.open();
   await setup.bootstrap.createIdentity({ name: "nancy" });
+  const state = setup.bootstrap.state();
+  if (state.phase !== "ready") throw new Error("could not create nancy's sample identity");
+  await setNancyAvatar(state.peer);
   return setup;
 }
 
@@ -107,59 +84,6 @@ function FlowPane(props: { bootstrap: FlowBootstrap }) {
         <FirstRunFlow bootstrap={props.bootstrap}>{peer => <SocialPanel peer={peer} />}</FirstRunFlow>
       </Pane>
     </Stage>
-  );
-}
-
-function ExistingDevicePane(props: { peer: TestPeer }) {
-  const t = useT();
-  const [offer, setOffer] = createSignal("");
-  const [link, setLink] = createSignal<TestDeviceLink>();
-  const [words, setWords] = createSignal<readonly string[]>([]);
-  const [phase, setPhase] = createSignal("");
-
-  createEffect(() => {
-    const current = link();
-    if (!current) return;
-    const update = () => {
-      setPhase(current.state().phase);
-      setWords(current.words() ?? []);
-    };
-    update();
-    onCleanup(current.subscribe(update));
-  });
-
-  onCleanup(() => {
-    const current = link();
-    current?.cancel();
-    void props.peer.close();
-  });
-
-  const start = async () => {
-    const result = await props.peer.devices.linkNewDevice(offer());
-    if (!result.ok) throw new Error(`existing device could not open the link: ${result.reason}`);
-    setLink(result.value);
-  };
-
-  return (
-    <Pane name={t("first-run-story-existing-device")}>
-      <section aria-label={t("first-run-story-existing-device")}>
-        <label>
-          {t("first-run-story-offer-label")}
-          <input value={offer()} onInput={event => setOffer(event.currentTarget.value)} />
-        </label>
-        <button type="button" onClick={() => { void start(); }}>{t("first-run-story-link-device")}</button>
-        <Show when={link() && phase() === "comparing_code"}>
-          <DeviceLink
-            model={{ status: "compare", words: words() }}
-            onRetry={() => link()?.cancel()}
-            onConfirm={accepted => link()?.confirm(accepted)}
-          />
-        </Show>
-        <Show when={link() && phase() !== "comparing_code"}>
-          <p role="status">{t("devices-link-waiting")}</p>
-        </Show>
-      </section>
-    </Pane>
   );
 }
 
@@ -186,6 +110,34 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+export const Panel: Story = {
+  name: "identity setup from the panel",
+  render: () => {
+    const [open, setOpen] = createSignal(false);
+    return (
+      <Stage ariaLabel="identity setup from the social panel">
+        <Pane cast="nancy">
+          <PanelSetup open={open()} onOpenChange={setOpen} />
+        </Pane>
+      </Stage>
+    );
+  },
+};
+
+export const PanelTest: Story = {
+  ...Panel,
+  tags: ["!dev"],
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: /set up your identity/i }));
+    await userEvent.click(await canvas.findByRole("button", { name: "create an identity" }));
+    await userEvent.click(canvas.getByRole("button", { name: "continue" }));
+    await userEvent.type(canvas.getByRole("textbox", { name: "display name" }), "nancy");
+    await userEvent.click(canvas.getByRole("button", { name: "confirm name" }));
+    await expect(await canvas.findByRole("button", { name: /nancy.*panel/i })).toBeVisible();
+  },
+};
 
 export const EmptyApp: Story = {
   loaders: [() => makeEmpty("nancy")],

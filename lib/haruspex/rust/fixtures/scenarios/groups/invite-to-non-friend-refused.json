@@ -1,0 +1,11 @@
+{
+  "name": "invite-to-non-friend-refused",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo", "reason": "not_a_friend" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "garden club", "pendingInvites": { "$length": 0 } }] } } },
+    { "peer": "sluggo", "expect": { "groups": { "invites": { "$length": 0 } } } }
+  ]
+}

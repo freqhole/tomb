@@ -92,7 +92,16 @@ export function ChatMessageList(props: ChatMessageListProps) {
           <p class="hx-chat-messages__text">
             {message.text}
             <Show when={message.direction === "own" && message.status}>
-              {status => <span class="hx-chat-messages__status" data-status={status()}>{t(`chat-${status()}`)}</span>}
+              {status => (
+                <span class="hx-chat-messages__status" data-status={status()} title={status() === "delivered" ? t("chat-delivered") : undefined}>
+                  <Show when={status() === "delivered"} fallback={t(`chat-${status()}`)}>
+                    <svg class="hx-chat-messages__delivered-icon" viewBox="0 0 16 16" aria-hidden="true">
+                      <path d="M3 8.5l3.2 3L13 4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span class="hx-chat-messages__status-label">{t("chat-delivered")}</span>
+                  </Show>
+                </span>
+              )}
             </Show>
           </p>
           {props.renderExtras?.(message)}

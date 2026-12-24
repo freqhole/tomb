@@ -22,7 +22,12 @@ export default defineMain({
       { find: "@freqhole/haruspex/solid/ui", replacement: fileURLToPath(new URL("../src/solid/ui/index.ts", import.meta.url)) },
       { find: "@freqhole/haruspex/theme.css", replacement: fileURLToPath(new URL("../src/solid/ui/theme.css", import.meta.url)) },
       { find: "@freqhole/haruspex/i18n", replacement: fileURLToPath(new URL("../src/i18n/index.ts", import.meta.url)) },
+      { find: /^@freqhole\/haruspex\/identity$/, replacement: fileURLToPath(new URL("../src/identity/index.ts", import.meta.url)) },
+      { find: /^@freqhole\/haruspex\/peer$/, replacement: fileURLToPath(new URL("../src/peer/peer.ts", import.meta.url)) },
+      { find: /^@freqhole\/haruspex\/peer\/bootstrap$/, replacement: fileURLToPath(new URL("../src/peer/bootstrap/bootstrap.ts", import.meta.url)) },
+      { find: /^@freqhole\/haruspex\/social$/, replacement: fileURLToPath(new URL("../src/social/index.ts", import.meta.url)) },
       { find: /^@freqhole\/haruspex\/testing$/, replacement: fileURLToPath(new URL("../src/testing/index.ts", import.meta.url)) },
+      { find: /^@freqhole\/haruspex\/transport$/, replacement: fileURLToPath(new URL("../src/transport/index.ts", import.meta.url)) },
     ];
     config.resolve.alias = Array.isArray(config.resolve.alias)
       ? [...aliases, ...config.resolve.alias]

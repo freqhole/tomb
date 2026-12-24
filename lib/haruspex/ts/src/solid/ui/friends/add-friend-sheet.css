@@ -20,6 +20,9 @@
 .hx-tabs button:disabled { cursor: not-allowed; }
 .hx-sheet__content { display: grid; gap: var(--hx-space-4); }
 .hx-sheet__content > p { margin: 0; }
+.hx-peer-id-scanner { display: grid; justify-items: start; gap: var(--hx-space-2); }
+.hx-peer-id-scanner p { margin: 0; }
+.hx-peer-id-scanner video { inline-size: min(100%, 20rem); border-radius: var(--hx-radius-sm); }
 .hx-sheet__feedback { padding-top: 0; overflow-wrap: anywhere; }
 .hx-sheet__feedback time { margin-inline-start: var(--hx-space-2); color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 .hx-sheet__feedback .hx-sheet__actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }

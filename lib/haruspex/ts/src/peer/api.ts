@@ -14,6 +14,7 @@ import type { PresenceAudience } from "../social/profile/presence.js";
 import type { Reachability } from "../social/profile/reachability.js";
 import type { LinkOfferOptions, OpenLinkOffer } from "./core/devices/link.js";
 import type { OwnProfile, ProfilePatch, ProfileUpdateError } from "./core/profile/rules.js";
+import type { PeerGroups, PeerGroupsSnapshot } from "./groups.js";
 import type { Cancel } from "./ports.js";
 import type { TraceFeed } from "./trace.js";
 
@@ -58,6 +59,7 @@ export type PeerCapability =
   | "appConsent"
   | "accessRequests"
   | "groupAccess"
+  | "groups"
   | "grantLifetime"
   | "extensionSupport"
   | "devices"
@@ -122,6 +124,7 @@ export interface PeerSnapshot {
   readonly connection: "online" | "connecting" | "offline";
   readonly friends: FriendListViewModel;
   readonly requests: FriendRequestListViewModel;
+  readonly groups: PeerGroupsSnapshot;
   /** blocked people, most recently blocked first. */
   readonly blocked: readonly PersonView[];
   /** who may see this peer online; changes take effect at the next heartbeat. */
@@ -153,6 +156,7 @@ export interface Peer {
   trace: TraceFeed;
   readonly devices: PeerDevices;
   readonly profile: PeerProfile;
+  readonly groups: PeerGroups;
 
   addFriend(to: PeerKey, introduction?: string): Promise<PeerResult>;
   respondToRequest(requestId: string, action: FriendRequestAction): Promise<PeerResult>;

@@ -5,6 +5,7 @@ import type { DeviceSnapshot, deviceViews } from "../../panel/view-models/device
 import type { Clock } from "../../peer/ports.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
 import type { Transport, TransportStatus } from "../../transport/ports.js";
+import type { groupScenarioView } from "./groups/adapter.js";
 
 export interface ManualClock extends Clock {
   /** moves time forward by `ms` and runs every callback that became due, in time order. */
@@ -66,6 +67,7 @@ export interface Scenario<Name extends CastAddress = CastName> {
 
 /** what an assertion sees: peers are cast names where known, otherwise the key text. */
 export interface ScenarioView {
+  readonly groups?: ReturnType<typeof groupScenarioView>;
   readonly friends: readonly {
     readonly peer: string;
     readonly status: "pending" | "accepted" | "allowed" | "blocked";

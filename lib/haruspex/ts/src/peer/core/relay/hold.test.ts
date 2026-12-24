@@ -11,6 +11,7 @@ import { cast, castSigner } from "../../../testing/peer/cast.js";
 import { runScenario } from "../../../testing/peer/scenario.js";
 import type { CastName } from "../../../testing/peer/types.js";
 import { buildWorld } from "../../../testing/peer/world.js";
+import { signGroup } from "../groups/wire.js";
 import { bindingFor } from "../proof.js";
 import { friendPayload } from "./payload.js";
 import { decodeWire, encodeWire, type WireMessage } from "./session.js";
@@ -126,5 +127,21 @@ describe("holding items for friends", () => {
     expect((await world.peers.rollo.snapshot()).findings.map((item) => item.code)).toContain("relay_not_agreed");
     expect(await toRollo(world, "nancy", opaque)).toMatchObject([{ result: "stored" }]);
     expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toMatchObject([{ kind: "app:note", from: cast.nancy.key }]);
+  });
+
+  it("does not hold unsealed group messages from friends", async () => {
+    const world = buildWorld(["rollo", "nancy", "sluggo"]);
+    try {
+      await friendsWithRollo(world, "nancy");
+      const invite = await signGroup(castSigner("nancy"), cast.sluggo.key, {
+        type: "haruspex:group-invite", v: 1, invite_id: "invite", group_id: "group", card: { name: "garden" },
+      });
+      expect(await toRollo(world, "nancy", {
+        type: "haruspex:relay-put", v: 1, kind: invite.type, target: cast.sluggo.key, payload: base64url(encodeWire(invite)),
+      })).toMatchObject([{ result: "refused", reason: "invalid" }]);
+      expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toHaveLength(0);
+    } finally {
+      await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
+    }
   });
 });

@@ -92,7 +92,7 @@
 .hx-chat-messages__message[data-direction="own"] .hx-chat-messages__sender { color: var(--hx-accent); }
 .hx-chat-messages__time { flex: none; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 /* continued rows keep the sender for screen readers only. */
-.hx-chat-messages__hidden-sender {
+.hx-chat-messages__hidden-sender, .hx-chat-messages__status-label {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
@@ -109,6 +109,7 @@
 }
 .hx-chat-messages__status[data-status="pending"] { color: var(--hx-warning); }
 .hx-chat-messages__status[data-status="failed"] { color: var(--hx-danger); }
+.hx-chat-messages__delivered-icon { inline-size: 1.15em; block-size: 1.15em; vertical-align: -0.2em; }
 .hx-chat-messages__readers {
   grid-column: 1 / -1;
   display: flex;

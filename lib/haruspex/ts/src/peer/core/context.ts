@@ -33,6 +33,7 @@ import { FriendEdgeService } from "../../social/friend/service.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { Stream, Transport } from "../../transport/ports.js";
 import type { Clock, IdSource } from "../ports.js";
+import type { GroupPort } from "../groups.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
 import type { FriendProof } from "./proof.js";
@@ -168,6 +169,7 @@ export class CoreContext {
   readonly syncStore: ReturnType<typeof createSyncStore>;
   readonly sync?: ReturnType<typeof createSyncHandler>;
   avatars!: AvatarExchange;
+  groups!: GroupPort;
   readonly devices?: ReturnType<typeof createDeviceDirectory>;
   readonly deviceExchange?: ReturnType<typeof createDeviceExchange>;
   readonly versions: ReturnType<typeof createVersionGate>;

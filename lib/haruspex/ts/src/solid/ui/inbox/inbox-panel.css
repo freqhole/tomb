@@ -9,12 +9,12 @@
   overflow: hidden;
 }
 .hx-inbox-panel *, .hx-inbox-panel *::before, .hx-inbox-panel *::after { box-sizing: border-box; }
-.hx-inbox-panel nav { display: flex; flex-wrap: wrap; gap: var(--hx-space-4); padding: 0 var(--hx-space-6); border-bottom: 1px solid var(--hx-border); }
+.hx-inbox-panel nav { display: flex; gap: var(--hx-space-4); padding: 0 var(--hx-space-6); border-bottom: 1px solid var(--hx-border); }
 .hx-inbox-panel nav button {
   padding: var(--hx-space-3) 0;
   border: 0;
   border-bottom: 2px solid var(--hx-surface);
-  background: var(--hx-surface);
+  background: transparent;
   color: var(--hx-text-muted);
   font: inherit;
   cursor: pointer;

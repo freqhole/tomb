@@ -1,14 +1,6 @@
-import { HxInboxPanel, InboxAppCard, type HxInboxPanelProps, type InboxAppCardProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { fn } from "storybook/test";
-import { Pane, Stage } from "../../_stage/stage";
-import { mixedInbox, musicShare, opaqueItem } from "../../components/inbox/fixtures";
-
-interface CrossAppInboxArgs {
-  "nancy.inbox.onAction": NonNullable<HxInboxPanelProps["onAction"]>;
-  "sluggo.music.onAction": NonNullable<InboxAppCardProps["onAction"]>;
-  "fritzi.opaque.onAction": NonNullable<InboxAppCardProps["onAction"]>;
-}
+import { expect, fn, within } from "storybook/test";
+import { CrossAppInboxScenario, type CrossAppInboxArgs } from "./cross-app-scenario";
 
 const meta = {
   title: "Scenarios/Inbox/Cross-app inbox",
@@ -21,20 +13,40 @@ const meta = {
     "sluggo.music.onAction": fn(),
     "fritzi.opaque.onAction": fn(),
   },
-  render: args => (
-    <Stage ariaLabel="inbox and cross-app card examples">
-      <Pane cast="nancy" name="nancy · mixed inbox">
-        <HxInboxPanel input={mixedInbox} initialTab="shares" onAction={args["nancy.inbox.onAction"]} />
-      </Pane>
-      <Pane cast="sluggo" name="sluggo · music share">
-        <InboxAppCard {...musicShare} onAction={args["sluggo.music.onAction"]} />
-      </Pane>
-      <Pane cast="fritzi" name="aunt fritzi · unknown app kind">
-        <InboxAppCard {...opaqueItem} onAction={args["fritzi.opaque.onAction"]} />
-      </Pane>
-    </Stage>
-  ),
+  render: args => <CrossAppInboxScenario args={args} />,
 } satisfies Meta<CrossAppInboxArgs>;
 
 export default meta;
 export const Static: StoryObj<typeof meta> = { name: "mixed inbox and app previews" };
+export const StaticTest: StoryObj<typeof meta> = {
+  tags: ["!dev"],
+  play: async ({ canvasElement, args, userEvent }) => {
+    const canvas = within(canvasElement);
+    const inert = canvas.getByText("this version cannot open it").closest("li");
+    if (!inert) throw new Error("sample unknown inbox item is missing");
+    await expect(within(inert).queryByRole("button")).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "open" }));
+    await expect(args["nancy.inbox.onAction"]).toHaveBeenCalledWith("mix", "open", 1);
+    const music = canvas.getByRole("heading", { name: "late night tapes" }).closest("article");
+    if (!music) throw new Error("sample music share is missing");
+    await userEvent.click(within(music).getByRole("button", { name: "accept" }));
+    await expect(args["sluggo.music.onAction"]).toHaveBeenCalledWith("accept", "music-share");
+    const unknown = canvas.getByRole("heading", { name: "an invitation from another app" }).closest("article");
+    if (!unknown) throw new Error("sample unknown app card is missing");
+    await userEvent.click(within(unknown).getByRole("button", { name: "decline" }));
+    await expect(args["fritzi.opaque.onAction"]).toHaveBeenCalledWith("decline", "flyer");
+    const inbox = canvasElement.querySelector<HTMLElement>(".hx-inbox-panel");
+    const tabs = inbox?.querySelector<HTMLElement>("nav");
+    if (!inbox || !tabs) throw new Error("sample inbox tabs are missing");
+    inbox.style.width = "200px";
+    const buttons = Array.from(tabs.querySelectorAll<HTMLButtonElement>("button"));
+    await expect(tabs.scrollWidth).toBeGreaterThan(tabs.clientWidth);
+    for (const button of buttons) await expect(button.getBoundingClientRect().top).toBe(buttons[0].getBoundingClientRect().top);
+    buttons.at(-1)?.focus();
+    await expect(tabs.scrollLeft).toBeGreaterThan(0);
+    await userEvent.keyboard("{Enter}");
+    await expect(buttons.at(-1)).toHaveAttribute("aria-current", "page");
+    buttons[0].focus();
+    await expect(tabs.scrollLeft).toBe(0);
+  },
+};

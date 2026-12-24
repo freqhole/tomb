@@ -3,9 +3,9 @@ import { defaultUiTranslator } from "@freqhole/haruspex/i18n";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
-import { people } from "../../_data/cast";
+import { nancyAvatar, people } from "../../_data/cast";
 import {
-  accentOptions, avatarImageUrl, avatarReference, NancyAvatar, profileDrafts as drafts, swatchOptions,
+  accentOptions, avatarReference, NancyAvatar, profileDrafts as drafts, swatchOptions,
 } from "./fixtures";
 
 type EditorArgs = ProfileEditorProps & {
@@ -51,7 +51,7 @@ const meta = {
           avatarPicker={
             <AvatarPicker
               name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
-              state={args.draft.avatar ? "preview" : "empty"} value={args.draft.avatar ? avatarImageUrl : undefined}
+              state={args.draft.avatar ? "preview" : "empty"} value={args.draft.avatar ? nancyAvatar : undefined}
               maxBytes={256 * 1024}
               onPick={args.onAvatarPick} onSave={args.onAvatarSave}
               onClear={() => { args.onAvatarClear(); change("avatar", ""); }}

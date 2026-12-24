@@ -6,6 +6,7 @@ Channel
 DeviceNotice
 DevicePlatform
 DeviceSnapshot
+GroupResult
 IMPLEMENTED_CAPABILITIES
 LinkApprovalGate
 LinkHost
@@ -21,6 +22,8 @@ PeerCapability
 PeerDeviceLink
 PeerDevices
 PeerFromLinkOptions
+PeerGroups
+PeerGroupsSnapshot
 PeerLinkOffer
 PeerOptions
 PeerProfile

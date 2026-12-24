@@ -1,5 +1,6 @@
 import { isAvatarKind } from "../../../avatar/messages.js";
 import type { MessageClass } from "../../../social/profile/reachability.js";
+import { isGroupKind } from "../groups/wire.js";
 
 const decoder = new TextDecoder();
 
@@ -14,6 +15,7 @@ function readString(token: string): string | undefined {
 
 export function messageClass(type: unknown): MessageClass {
   if (isAvatarKind(type)) return "profile";
+  if (isGroupKind(type)) return "groups";
   switch (type) {
     case "hello":
     case "hello-ok": return "hello";

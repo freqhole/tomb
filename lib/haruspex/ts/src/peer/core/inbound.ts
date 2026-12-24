@@ -26,6 +26,7 @@ import { agreesOnLink, decodeLink } from "../../devices/link/wire.js";
 import { offersSync } from "../../sync/session.js";
 import type { CoreContext } from "./context.js";
 import { isFriend } from "./devices/directory.js";
+import { agreesOnGroups } from "./groups/wire.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
@@ -258,6 +259,7 @@ const MAX_LINK_HELLO_BYTES = 4 * 1024;
 export async function handleStream(ctx: CoreContext, device: PeerKey, stream: Stream): Promise<void> {
   let agreed = false;
   let avatarAgreed = false;
+  let groupsAgreed = false;
   let avatarArrival = false;
   let arrived: PeerKey | undefined;
   let firstFrame = true;
@@ -285,6 +287,13 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           return;
         }
         const resolved = ctx.devices && await ctx.devices.resolve(device);
+        if (kind === "groups") {
+          const sender = ctx.devices ? resolved?.kind === "friend" ? resolved.identity : undefined : device;
+          if (groupsAgreed && sender !== undefined && !ctx.versions.refusal(sender)) {
+            await ctx.groups.receive(sender, device, frame);
+          }
+          continue;
+        }
         if (resolved?.kind === "removed" || (resolved?.kind === "suspended" && kind !== "device_ops")) {
           ctx.inboundBudget.drop(device, kind);
           return;
@@ -345,6 +354,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           const features = message.capabilities.features;
           agreed = agrees(ctx, features);
           avatarAgreed = agreesOnAvatar(features);
+          groupsAgreed = agreesOnGroups(features);
           if (!sibling) ctx.versions.observe(from, message.capabilities);
           const answer = await hello(ctx, "hello-ok", device);
           if (ctx.reachability === "nobody") return;

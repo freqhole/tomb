@@ -6,7 +6,8 @@
 .hx-panel-toolbar__icon { inline-size: 1.25rem; block-size: 1.25rem; }
 .hx-panel-toolbar__badge { position: absolute; inset-block-start: calc(var(--hx-space-1) * -1); inset-inline-end: calc(var(--hx-space-1) * -1); min-inline-size: 1.1rem; padding: 0 var(--hx-space-1); border-radius: var(--hx-radius-full); background: var(--hx-accent); color: var(--hx-accent-contrast); font-size: var(--hx-type-small); font-weight: 700; line-height: 1.1rem; text-align: center; }
 .hx-panel-toolbar [data-glyph]::before { content: attr(data-glyph); }
-.hx-panel-toolbar__avatar { inline-size: 2rem; block-size: 2rem; font-size: var(--hx-type-small); }
+.hx-panel-toolbar__avatar { inline-size: 2rem; block-size: 2rem; overflow: hidden; font-size: var(--hx-type-small); }
+.hx-panel-toolbar__avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 .hx-panel-toolbar__avatar[data-accent] { background: var(--hx-avatar-accent); color: var(--hx-avatar-accent-text); }
 .hx-panel-toolbar__presence { position: absolute; inset-block-end: 0; inset-inline-end: 0; inline-size: 0.6rem; block-size: 0.6rem; border: 2px solid var(--hx-surface); border-radius: var(--hx-radius-full); background: var(--hx-text-muted); }
 .hx-panel-toolbar__presence[data-presence="online"] { background: var(--hx-success); }
@@ -15,7 +16,7 @@
 .hx-panel-toolbar__presence[data-presence="nearby"] { background: var(--hx-accent); }
 
 .hx-social-panel-root { position: relative; display: inline-grid; justify-items: start; gap: var(--hx-space-2); }
-.hx-social-panel-root > [id] { position: absolute; inset-block-start: calc(100% + var(--hx-space-2)); inset-inline-start: 0; z-index: 20; min-inline-size: 20rem; }
+.hx-social-panel-root > [id] { position: absolute; inset-block-start: calc(100% + var(--hx-space-2)); inset-inline-start: 0; z-index: 20; inline-size: min(var(--hx-social-panel-width), 100vw); }
 .hx-social-panel-root > .hx-panel-popover { position: absolute; inset-block-start: calc(100% + var(--hx-space-2)); inset-inline-start: 0; z-index: 20; }
 
 .hx-panel-popover { display: flex; flex-direction: column; inline-size: 100%; max-inline-size: 38rem; border: 1px solid var(--hx-border); border-radius: var(--hx-radius-md); background: var(--hx-surface); color: var(--hx-text); font-family: var(--hx-font); overflow: hidden; }
@@ -30,11 +31,18 @@
 .hx-panel-popover__action { display: grid; padding: var(--hx-space-3) var(--hx-space-4); border-block-start: 1px solid var(--hx-border); }
 .hx-panel-popover__action > * { inline-size: 100%; }
 
-.hx-social-panel { overflow-wrap: anywhere; }
-.hx-social-panel .hx-panel-popover__tabs { flex-wrap: wrap; }
+.hx-panel-popover.hx-social-panel { box-sizing: border-box; inline-size: 100%; max-inline-size: min(var(--hx-social-panel-width), 100vw); overflow-wrap: anywhere; }
+.hx-social-panel .hx-panel-popover__body { min-inline-size: 0; }
+.hx-social-panel .hx-panel-popover__body > * { min-inline-size: 0; max-inline-size: 100%; }
+.hx-social-panel .hx-panel-popover__body > :is(.hx-profile-tab, .hx-sheet) { inline-size: 100%; }
 .hx-social-panel .hx-panel-popover__tab { min-inline-size: 0; }
 .hx-peer-key { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--hx-space-2); overflow-wrap: anywhere; margin-block: var(--hx-space-3); font-size: var(--hx-type-small); }
+.hx-peer-key:not(.hx-peer-key--offer) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .hx-peer-key code { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hx-peer-key button { padding: var(--hx-space-1) var(--hx-space-2); font-size: inherit; }
+.hx-peer-key__qr { grid-column: 1 / -1; display: grid; justify-items: start; gap: var(--hx-space-2); padding: var(--hx-space-3); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface); }
+.hx-peer-key__qr:popover-open { position: fixed; inset: 0; margin: auto; inline-size: min(20rem, calc(100vw - 2rem)); max-block-size: calc(100vh - 2rem); overflow: auto; color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-peer-key__qr p { margin: 0; }
+.hx-peer-key__qr img { display: block; max-inline-size: 100%; block-size: auto; }
 .hx-peer-key [role="status"] { grid-column: 1 / -1; }
 .hx-peer-key [role="status"]:empty { position: absolute; }

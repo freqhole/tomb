@@ -27,10 +27,14 @@ pub use codec::{
     write_message_with_registry, CodecError, GossipDigestSidecar,
 };
 pub use features::{
-    haruspex_features, negotiate, peer_relays, Agreed, Features, INBOX_FEATURE, INBOX_VERSION,
-    RELAY_FEATURE, RELAY_VERSION,
+    haruspex_features, negotiate, peer_relays, Agreed, Features, GROUPS_FEATURE, GROUPS_VERSION,
+    INBOX_FEATURE, INBOX_VERSION, RELAY_FEATURE, RELAY_VERSION,
 };
 pub use gossip::{build_gossip_digest, merge_gossip_digest, GossipMergeResult};
+pub use kinds::groups::{
+    GroupAnswer, GroupCard, GroupInvite, GroupMessage, GroupNotice, GroupNoticeKind, GroupReply,
+    GROUP_KINDS,
+};
 pub use kinds::relay_items::{
     RelayAckReason, RelayAckResult, RelayMessage, RelayWireItem, MAX_RELAY_BATCH,
     MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,

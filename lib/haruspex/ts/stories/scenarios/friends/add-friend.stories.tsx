@@ -1,15 +1,41 @@
-import { addFriendStage, addFriendStateFixtures as fixtures, storyPeople } from "@freqhole/haruspex/testing";
+import { addFriendStage, addFriendStateFixtures as fixtures, cast } from "@freqhole/haruspex/testing";
 import { storyTranslator } from "../../_support/pseudo";
-import { AddFriendSheet, type AddFriendSheetProps } from "@freqhole/haruspex/solid/ui";
+import { AddFriendSheet, SocialPanel, type AddFriendSheetProps } from "@freqhole/haruspex/solid/ui";
+import { createSignal, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
-import { Pane, Stage } from "../../_stage/stage";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { Flyout, Pane, Stage } from "../../_stage/stage";
+import { people } from "../../_data/cast";
+import { FriendRequestCast } from "./friend-request-cast";
+import { closeSocialScenarioWorld, createSocialScenarioWorld, type SocialScenarioWorld } from "./scenario-world";
 
 type PaneName = keyof typeof addFriendStage;
 type Callback = "onTabChange" | "onIntroductionChange" | "onPeerIdChange" | "onSend" | "onNextAction";
 type AddFriendScenarioArgs = Record<PaneName, AddFriendSheetProps["model"]> & {
   [Key in Callback as `${PaneName}.${Key}`]: AddFriendSheetProps[Key];
 };
+
+function LiveFriendStage(props: { world: SocialScenarioWorld }) {
+  const [status, setStatus] = createSignal("the sample is ready.");
+  let panel: HTMLElement | undefined;
+  let pending: Promise<void> | undefined;
+  onCleanup(() => {
+    void (pending ?? Promise.resolve()).then(() => closeSocialScenarioWorld(props.world))
+      .catch(error => console.error("could not close friend scenario peers", error));
+  });
+  return (
+    <Stage ariaLabel="live friend request">
+      <Pane cast="nancy">
+        <div ref={element => { panel = element; }}>
+          <SocialPanel peer={props.world.peers.nancy} Flyout={Flyout} />
+        </div>
+        <FriendRequestCast world={props.world} panel={() => panel} mode="outgoing" onStatus={setStatus}
+          onTask={task => { pending = task; }} />
+        <p role="status">{status()}</p>
+      </Pane>
+    </Stage>
+  );
+}
 
 function sheetProps(args: AddFriendScenarioArgs, pane: PaneName): AddFriendSheetProps {
   return {
@@ -30,6 +56,8 @@ const meta = {
   },
   args: {
     ...addFriendStage,
+    sluggo: { ...addFriendStage.sluggo, person: people.nancy },
+    fritzi: { ...addFriendStage.fritzi, person: people.nancy },
     "nancy.onTabChange": fn(),
     "nancy.onIntroductionChange": fn(),
     "nancy.onPeerIdChange": fn(),
@@ -83,12 +111,42 @@ export const Static: Story = {
   },
 };
 
+export const Live: Story = {
+  name: "interactive friend request",
+  parameters: {
+    haruspex: { flow: "F2", needs: [] },
+    docs: { description: { story: "an interactive request between sample peers." } },
+  },
+  loaders: [async () => ({ world: await createSocialScenarioWorld("empty") })],
+  render: (_args, { loaded }) => <LiveFriendStage world={loaded.world as SocialScenarioWorld} />,
+};
+
+export const LiveTest: Story = {
+  ...Live,
+  tags: ["!dev"],
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await waitFor(() => expect(canvas.getByRole("button", { name: /^sluggo$/ })).toBeEnabled());
+    await userEvent.click(canvas.getByRole("button", { name: /^sluggo$/ }));
+    await expect(await canvas.findByRole("textbox", { name: /their ID/i })).toHaveValue(cast.sluggo.key);
+    await expect(canvas.getByRole("textbox", { name: /introduction/i })).toHaveValue("hello sluggo, let's connect.");
+    await userEvent.clear(canvas.getByRole("textbox", { name: /their ID/i }));
+    await expect(canvas.getByRole("button", { name: /^sluggo$/ })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /^sluggo$/ }));
+    await expect(canvas.getByRole("textbox", { name: /their ID/i })).toHaveValue(cast.sluggo.key);
+    await userEvent.click(canvas.getByRole("button", { name: "send request to sluggo" }));
+    await userEvent.click(await canvas.findByRole("button", { name: "sluggo accepts" }));
+    await waitFor(() => expect(canvas.getByText("sluggo accepted nancy's request.")).toBeVisible());
+    await expect(canvas.getByRole("button", { name: "sluggo accepted" })).toBeDisabled();
+  },
+};
+
 export const Outcomes: Story = {
   name: "request outcomes",
   args: {
     nancy: fixtures.accepted,
-    sluggo: { ...fixtures.declined, person: storyPeople.fritzi },
-    fritzi: { ...fixtures.expired, person: storyPeople.nancy },
+    sluggo: { ...fixtures.declined, person: people.fritzi },
+    fritzi: { ...fixtures.expired, person: people.nancy },
   },
   parameters: { haruspex: { flow: "F2", needs: ["peer.addFriend", "peer.requestExpiry"] } },
 };

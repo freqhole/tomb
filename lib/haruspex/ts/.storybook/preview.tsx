@@ -32,7 +32,8 @@ export default definePreview({
         const frame: CastName | "person" | undefined = context.parameters.castFrame;
         return frame === "person" ? castNames.find(name => people[name].id === context.args.person?.id) : frame;
       };
-      return <div data-theme={context.globals.theme} style={{ background: "var(--hx-background)", color: "var(--hx-text)", "min-height": "100vh", padding: "var(--hx-space-6)" }}>
+      const compact = context.viewMode === "docs" && context.parameters.haruspex?.compactDocs;
+      return <div data-theme={context.globals.theme} style={{ background: compact ? "transparent" : "var(--hx-background)", color: "var(--hx-text)", "min-height": compact ? "0" : "100vh", padding: compact ? "0" : "var(--hx-space-6)" }}>
         {(context.parameters.haruspex?.previewOnly || needs().length > 0) && (
           <aside aria-label="capability gaps" style={{ border: "1px solid var(--hx-border)", "border-radius": "var(--hx-radius-sm)", background: "var(--hx-surface)", color: "var(--hx-text-muted)", font: "var(--hx-type-small)/1.5 var(--hx-font)", padding: "var(--hx-space-2) var(--hx-space-3)", "margin-bottom": "var(--hx-space-4)" }}>
             fixture preview only; no live actions.{needs().length > 0 && ` needs: ${needs().join(", ")}`}
@@ -51,6 +52,6 @@ export default definePreview({
     controls: { expanded: true },
     a11y: { test: "error", options: { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } },
     layout: "fullscreen",
-    options: { storySort: { order: ["Welcome", "what is verified", "Scenarios", "Components", "Gaps"] } },
+    options: { storySort: { order: ["Welcome", "Tour", "what is verified", "Scenarios", "Components", "Gaps"] } },
   },
 });

@@ -185,5 +185,15 @@ describe("add friend sheet", () => {
       expect(onCancel).toHaveBeenCalledTimes(1);
       dispose();
     });
+
+    it("does not render an empty status badge or status container", () => {
+      const [current, setCurrent] = createSignal<AddFriendViewModel>({ ...model, tab: "id", status: "", detail: "" });
+      const dispose = render(() => <AddFriendSheet idOnly model={current()} />, host);
+      expect(host.querySelector(".hx-sheet__status")).toBeNull();
+      setCurrent({ ...current(), detail: "waiting for a response" });
+      expect(host.querySelector('[role="status"]')?.textContent).toBe("waiting for a response");
+      expect(host.querySelector(".hx-status")).toBeNull();
+      dispose();
+    });
   });
 });

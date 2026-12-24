@@ -1,5 +1,6 @@
 import { encodeLink, linkHello } from "../../devices/link/wire.js";
 import type { PeerKey } from "../../identity/index.js";
+import { GROUP_FEATURES, type GroupMessage } from "../../peer/core/groups/wire.js";
 import { decodeWire, encodeWire, RELAY_PULL_FEATURE, type WireMessage } from "../../peer/core/relay/session.js";
 import { RELAY_ITEMS_FEATURE } from "../../relay/messages.js";
 import type { Transport } from "../../transport/ports.js";
@@ -8,6 +9,23 @@ export function createProbe(transport: Transport) {
   let last: { replies: number; closed: number; pullAdvertised: boolean } | undefined;
   return {
     read: () => last,
+    async groups(to: PeerKey, identity: PeerKey, messages: readonly GroupMessage[]) {
+      const dial = await transport.dial(to);
+      if (!dial.ok) return { ok: false as const, error: `group probe dial failed: ${dial.error.kind}` };
+      const { stream } = dial;
+      try {
+        await stream.send(encodeWire({ type: "hello", v: 1, nodeId: identity,
+          capabilities: { browse: "knock", features: GROUP_FEATURES } }));
+        for await (const frame of stream.frames()) {
+          if (decodeWire(frame)?.type !== "hello-ok") continue;
+          for (const message of messages) await stream.send(encodeWire(message));
+          break;
+        }
+        return { ok: true as const };
+      } finally {
+        stream.close();
+      }
+    },
     async send(to: PeerKey, kind: unknown, frames: unknown) {
       if (kind !== "hello" && kind !== "relay-put" && kind !== "pull" && kind !== "device-link") {
         return { ok: false as const, error: "unknown probe message" };

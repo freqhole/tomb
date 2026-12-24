@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { castKey } from "./cast.js";
 import { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./scenario.js";
+import { buildScenarioWorld } from "./scenario-world.js";
 import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "./types.js";
 
 function fakeEnv(friends: ScenarioView["friends"] = []) {
@@ -59,6 +60,20 @@ it("loads and passes the connect fixture after settlement", async () => {
   const { env, events } = fakeEnv();
   expectScenarioPasses(await runScenario(scenario, env));
   expect(events).toEqual(["settle", ["nancy", "view"]]);
+});
+
+it("builds and runs the shared friend request scenario in a loopback world", async () => {
+  const fixture = new URL("../../../../rust/fixtures/scenarios/friend-request.json", import.meta.url);
+  const scenario = parseScenario(JSON.parse(readFileSync(fixture, "utf8")));
+  const world = buildScenarioWorld(scenario);
+  try {
+    expectScenarioPasses(await runScenario(scenario, world.env));
+    expect((await world.adapters.nancy.view()).friends).toEqual(
+      expect.arrayContaining([expect.objectContaining({ peer: "sluggo", status: "accepted" })]),
+    );
+  } finally {
+    await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+  }
 });
 
 it("rejects unknown cast names, extra fields, and mixed or malformed steps", () => {

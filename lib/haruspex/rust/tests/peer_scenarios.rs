@@ -12,23 +12,44 @@ use haruspex::{
     version::{evaluate_peer, Verdict},
 };
 
-const SKIPPED: &[(&str, &str)] = &[];
+const GROUPS_NOT_IMPLEMENTED: &str = "unimplemented: GROUPS-1r";
+const SKIPPED: &[(&str, &str)] = &[
+    ("duplicate-invite-idempotent", GROUPS_NOT_IMPLEMENTED),
+    ("group-create-invite-accept", GROUPS_NOT_IMPLEMENTED),
+    ("group-device-authority", GROUPS_NOT_IMPLEMENTED),
+    ("group-notice-not-from-owner", GROUPS_NOT_IMPLEMENTED),
+    ("group-reply-not-authorized", GROUPS_NOT_IMPLEMENTED),
+    ("invite-declined", GROUPS_NOT_IMPLEMENTED),
+    ("invite-flood-bounded", GROUPS_NOT_IMPLEMENTED),
+    ("invite-from-blocked-friend-dropped", GROUPS_NOT_IMPLEMENTED),
+    ("invite-from-non-friend-dropped", GROUPS_NOT_IMPLEMENTED),
+    ("invite-to-non-friend-refused", GROUPS_NOT_IMPLEMENTED),
+    (
+        "invite-to-offline-friend-unreachable",
+        GROUPS_NOT_IMPLEMENTED,
+    ),
+    ("member-leaves", GROUPS_NOT_IMPLEMENTED),
+    ("owner-deletes-group", GROUPS_NOT_IMPLEMENTED),
+    ("owner-removes-member", GROUPS_NOT_IMPLEMENTED),
+];
 
 #[tokio::test]
 async fn shared_peer_scenarios() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
-    let mut paths: Vec<_> = ["", "avatar", "devices", "profile", "sync", "version"]
-        .into_iter()
-        .flat_map(|dir| fs::read_dir(fixtures.join(dir)).unwrap())
-        .map(|entry| entry.unwrap())
-        .filter(|entry| {
-            entry.file_type().unwrap().is_file()
-                && Path::new(&entry.file_name())
-                    .extension()
-                    .is_some_and(|ext| ext == "json")
-        })
-        .map(|entry| entry.path())
-        .collect();
+    let mut paths: Vec<_> = [
+        "", "avatar", "devices", "groups", "profile", "sync", "version",
+    ]
+    .into_iter()
+    .flat_map(|dir| fs::read_dir(fixtures.join(dir)).unwrap())
+    .map(|entry| entry.unwrap())
+    .filter(|entry| {
+        entry.file_type().unwrap().is_file()
+            && Path::new(&entry.file_name())
+                .extension()
+                .is_some_and(|ext| ext == "json")
+    })
+    .map(|entry| entry.path())
+    .collect();
     paths.sort();
     let mut skipped: BTreeMap<_, _> = SKIPPED.iter().copied().collect();
     assert_eq!(skipped.len(), SKIPPED.len(), "duplicate skipped scenario");

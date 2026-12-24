@@ -1,16 +1,20 @@
 # hello-tauri
 
-the tauri shell hosts one persistent haruspex peer behind the generic bridge. each `NAME` gets
-its own data directory and iroh key; the webview uses the shared social panel and theme.
+the tauri shell exposes the generic haruspex bridge. on first launch, choose a name to create an
+identity or connect an existing device. closing without choosing either does not create a key,
+identity or database; returning identities open directly into the social panel.
 
-build the webview with `npm run build`. from the repository root, launch the two dev instances:
-`make -C lib/haruspex/examples tauri NAME=nancy` and
-`make -C lib/haruspex/examples tauri NAME=sluggo`. they reuse one vite dev server.
+build the webview with `npm run build`. from the repository root, run
+`make -C lib/haruspex/examples tauri`. the app uses persistent storage under
+`hello-tauri/.data/default`. set `NAME=sluggo` to label another data directory, or set
+`DATA=/path/to/data` to choose its directory explicitly. `make -C lib/haruspex/examples
+clean-data` removes example data so first run appears again.
 
-the rust peer does not exchange profile or avatar data yet. its profile tab deliberately stays
-unavailable; it is not populated with pretend profile data.
+the selected profile name appears in the window title and header. the rust peer does not exchange
+profile or avatar data yet; its profile tab deliberately stays unavailable rather than showing
+pretend data.
 
-## porting this to electron: replace `shell.rs` with ... and `shell.ts` with ...
+## porting this to electron
 
 replace `shell.rs` with:
 1. an electron main-process IPC handler that forwards `haruspex_call` requests to `PeerBridge::call`.
@@ -23,5 +27,5 @@ replace `shell.ts` with:
 1. a preload-provided channel whose `call` uses `ipcRenderer.invoke`.
 2. an `onEvent` listener for the `haruspex_event` payload.
 3. an unsubscribe function that removes the IPC listener.
-4. the same `Channel` type passed to `createRemotePeer`.
+4. the same `Channel` type passed to `createRemoteBootstrap`.
 5. no electron imports in the shared panel or app view.

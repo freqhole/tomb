@@ -3,12 +3,13 @@ import type { Peer, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { useT } from "../i18n/context.jsx";
-import { PanelPopover, type PanelTab } from "../panel-shell/panel-popover.jsx";
+import { PanelPopover } from "../panel-shell/panel-popover.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
 import { RequestList } from "../requests/request-list.jsx";
 import { FriendsTab } from "./friends-tab.jsx";
 import { ProfileTab } from "./profile-tab.jsx";
 import { SettingsTab } from "./settings-tab.jsx";
+import type { SecurityDevicesSectionProps } from "../devices/security-devices.js";
 
 const requestActions = ["accept", "decline", "block"] as const;
 
@@ -73,11 +74,14 @@ export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
 export interface SocialPanelProps {
   peer: Peer | RemotePeer;
   onLinkDevice?: () => void;
+  security?: SecurityDevicesSectionProps;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   showUnavailable?: boolean;
   dismissOnClickOutside?: boolean;
   Flyout?: (props: SocialPanelFlyoutRenderProps) => JSX.Element;
+  /** host-provided sections; ids must be unique, nonempty, and contain no whitespace. */
+  extraTabs?: readonly { id: string; label: string; content: JSX.Element }[];
 }
 
 /**
@@ -106,7 +110,7 @@ function ConnectedPanel(props: SocialPanelProps) {
   };
   const [revision, refresh] = createSignal(0);
   const [snapshot] = createResource(revision, () => props.peer.snapshot());
-  const [tab, select] = createSignal<PanelTab>("friends");
+  const [tab, select] = createSignal<string>("friends");
   const [adding, setAdding] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
@@ -148,17 +152,28 @@ function ConnectedPanel(props: SocialPanelProps) {
       setBusy(false);
     }
   };
-  const choose = (next: PanelTab) => {
+  const choose = (next: string) => {
     setAdding(false);
     setFailed(false);
     select(next);
   };
-  const tabs = [
-    { id: "friends", label: t("friends-list-title") },
-    { id: "requests", label: t("requests-list-title") },
-    { id: "profile", label: t("profile-view-title") },
-    { id: "settings", label: t("settings-title") },
-  ] as const;
+  const tabs = () => {
+    const extras = props.extraTabs ?? [];
+    const ids = new Set(["friends", "requests", "profile", "settings"]);
+    for (const extra of extras) {
+      if (!extra.id || /\s/.test(extra.id) || ids.has(extra.id)) {
+        throw new Error(`invalid or duplicate social panel tab id: ${extra.id}`);
+      }
+      ids.add(extra.id);
+    }
+    return [
+      { id: "friends", label: t("friends-list-title") },
+      { id: "requests", label: t("requests-list-title") },
+      ...extras,
+      { id: "profile", label: t("profile-view-title") },
+      { id: "settings", label: t("settings-title") },
+    ];
+  };
   const panelBody = (view: PeerSnapshot, peer: Peer | RemotePeer) => (
     <>
       <Show when={failed()}><p role="alert">{t("panel-command-failed")}</p></Show>
@@ -180,9 +195,12 @@ function ConnectedPanel(props: SocialPanelProps) {
             }))} />
         </Match>
         <Match when={tab() === "settings"}>
-          <SettingsTab view={view} onLinkDevice={props.onLinkDevice}
+          <SettingsTab view={view} onLinkDevice={props.onLinkDevice} security={props.security}
             setAudience={value => { void run(() => peer.setPresenceAudience(value)); }}
             setReachability={value => { void run(() => peer.setReachability(value)); }} />
+        </Match>
+        <Match when={props.extraTabs?.some(item => item.id === tab())}>
+          <>{props.extraTabs?.find(item => item.id === tab())?.content}</>
         </Match>
       </Switch>
     </>
@@ -202,9 +220,11 @@ function ConnectedPanel(props: SocialPanelProps) {
               id: flyoutId,
               children: (
                 <PanelPopover class="hx-social-panel" ariaLabel={t("panel-region", { name: view().self.name })}
-                  tabs={tabs} selected={tab()} onSelect={choose}
+                  tabs={tabs()} selected={tab()} onSelect={choose}
                   primaryAction={tab() === "friends" && !adding() ? (
-                    <button type="button" class="hx-button hx-button--primary" onClick={() => setAdding(true)}>{t("friends-add-title")}</button>
+                    <button type="button" class="hx-button hx-button--primary"
+                      data-tour="add-friend"
+                      onClick={() => setAdding(true)}>{t("friends-add-title")}</button>
                   ) : undefined}>
                   {panelBody(view(), props.peer)}
                 </PanelPopover>
@@ -214,9 +234,11 @@ function ConnectedPanel(props: SocialPanelProps) {
               id={flyoutId} ariaLabel={t("panel-region", { name: view().self.name })}
               dismissOnClickOutside={props.dismissOnClickOutside}>
               <PanelPopover class="hx-social-panel" ariaLabel={t("panel-region", { name: view().self.name })}
-                tabs={tabs} selected={tab()} onSelect={choose}
+                tabs={tabs()} selected={tab()} onSelect={choose}
             primaryAction={tab() === "friends" && !adding() ? (
-              <button type="button" class="hx-button hx-button--primary" onClick={() => setAdding(true)}>{t("friends-add-title")}</button>
+              <button type="button" class="hx-button hx-button--primary"
+                data-tour="add-friend"
+                onClick={() => setAdding(true)}>{t("friends-add-title")}</button>
             ) : undefined}>
                 {panelBody(view(), props.peer)}
               </PanelPopover>

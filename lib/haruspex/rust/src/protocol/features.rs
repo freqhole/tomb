@@ -9,6 +9,8 @@ pub const RELAY_FEATURE: &str = "relay";
 pub const RELAY_VERSION: u32 = 1;
 pub const INBOX_FEATURE: &str = "inbox";
 pub const INBOX_VERSION: u32 = 1;
+pub const GROUPS_FEATURE: &str = "groups";
+pub const GROUPS_VERSION: u32 = 1;
 
 pub fn haruspex_features() -> Features {
     Features::from([(RELAY_FEATURE.to_string(), RELAY_VERSION)])
@@ -139,5 +141,12 @@ mod tests {
         )));
         assert!(!peer_relays(&negotiate(None, Some(&relay3))));
         assert_eq!(haruspex_features(), relay1);
+    }
+
+    #[test]
+    fn protocol_wire_support_does_not_advertise_groups_before_peer_handles_them() {
+        let remote = Features::from([(GROUPS_FEATURE.to_owned(), GROUPS_VERSION)]);
+        let agreed = negotiate(Some(&haruspex_features()), Some(&remote));
+        assert_eq!(agreed.supports(GROUPS_FEATURE), None);
     }
 }

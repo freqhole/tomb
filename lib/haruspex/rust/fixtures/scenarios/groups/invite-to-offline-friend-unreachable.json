@@ -1,0 +1,17 @@
+{
+  "name": "invite-to-offline-friend-unreachable",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo", "reason": "unreachable" } },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "garden club", "pendingInvites": { "$length": 0 } }] } } },
+    { "online": "sluggo" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": { "$length": 0 } } } }
+  ]
+}

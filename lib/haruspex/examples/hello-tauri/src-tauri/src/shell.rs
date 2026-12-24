@@ -87,7 +87,7 @@ pub fn run() {
                 });
             tracing::info!(name = %name, path = %data_dir.display(), "starting tauri peer");
             app.manage(StartupError::default());
-            match tauri::async_runtime::block_on(runtime::open(data_dir, name, on_change)) {
+            match tauri::async_runtime::block_on(runtime::open(data_dir, on_change)) {
                 Ok(bridge) => {
                     app.manage(bridge);
                 }

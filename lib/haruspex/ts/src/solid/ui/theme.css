@@ -36,6 +36,25 @@
 @import "./settings/settings.css";
 @import "./requests/request-box.css";
 
+:is(.hx-panel-popover__tabs, .hx-inbox-panel nav) {
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hx-border) transparent;
+  background:
+    linear-gradient(to right, var(--hx-surface) 30%, transparent) left / 1.5rem 100% local,
+    linear-gradient(to left, var(--hx-surface) 30%, transparent) right / 1.5rem 100% local,
+    linear-gradient(to right, color-mix(in srgb, var(--hx-text) 18%, transparent), transparent) left / 0.6rem 100% scroll,
+    linear-gradient(to left, color-mix(in srgb, var(--hx-text) 18%, transparent), transparent) right / 0.6rem 100% scroll;
+  background-repeat: no-repeat;
+}
+:is(.hx-panel-popover__tab, .hx-inbox-panel nav button) {
+  flex: none;
+  white-space: nowrap;
+}
+:is(.hx-panel-popover__tab, .hx-inbox-panel nav button):focus-visible { outline-offset: -2px; }
+
 :root, [data-theme="dark"] {
   color-scheme: dark;
   --hx-background: #000000;
@@ -70,6 +89,7 @@
   --hx-space-4: 1rem;
   --hx-space-6: 1.5rem;
   --hx-space-8: 2rem;
+  --hx-social-panel-width: 28rem;
   --hx-radius-sm: 0.375rem;
   --hx-radius-md: 0.75rem;
   --hx-radius-full: 999px;

@@ -40,6 +40,10 @@ describe("chat previews", () => {
       ]);
       expect(host.querySelector('[data-direction="theirs"]')?.textContent).toContain("sluggo");
       expect(host.querySelector('[data-direction="theirs"] [data-status]')).toBeNull();
+      const delivered = host.querySelector('[data-direction="own"] [data-status="delivered"]');
+      expect(delivered?.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+      expect(delivered?.querySelector(".hx-chat-messages__status-label")?.textContent).toBe("delivered");
+      expect(delivered?.getAttribute("title")).toBe("delivered");
       expect(Array.from(host.querySelectorAll('[data-direction="own"] [data-status]'), status => status.textContent)).toEqual([
         "delivered", "could not send", "queued", "sent",
       ]);

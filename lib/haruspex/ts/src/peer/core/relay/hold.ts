@@ -9,6 +9,7 @@ import type { RelayAck, RelayPut } from "../../../relay/messages.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import type { CoreContext } from "../context.js";
+import { isGroupKind } from "../groups/wire.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./payload.js";
 
 export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Promise<RelayAck | undefined> {
@@ -16,6 +17,7 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
   const id = relayItemId(put.kind, payload);
   const refuse = (reason: NonNullable<RelayAck["reason"]>): RelayAck =>
     ({ type: "haruspex:relay-ack", v: 1, id, result: "refused", reason });
+  if (isGroupKind(put.kind)) return refuse("invalid");
   const config = ctx.options.relay;
   const policy = ctx.relayPolicy;
   const target = parsePeerKey(put.target);

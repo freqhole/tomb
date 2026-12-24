@@ -45,6 +45,7 @@ pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
     generator.add_schema::<GossipDigestPendingFriendRequest>("GossipDigestPendingFriendRequest");
     generator.add_schema::<GossipDigestProfileEntry>("GossipDigestProfileEntry");
     generator.add_schema::<GossipDigestWire>("GossipDigest");
+    super::kinds::groups::register_types(generator);
     generator.add_schema::<HeartbeatWire>("Heartbeat");
     generator.add_schema::<HelloOkWire>("HelloOk");
     generator.add_schema::<HelloWire>("Hello");

@@ -19,7 +19,7 @@ fn schema(generator: ZodGenerator, owner: &str) -> String {
     if owner == "protocol" {
         output.replacen(
             "import * as z from 'zod';",
-            "import * as z from 'zod';\nimport { ProfileExtSchema, CapabilitiesSchema, WireKnockScopeSchema, GossipDigestPendingKnockSchema } from '../shared.js';\nimport { FriendAuthorityWireSchema, FriendSignatureWireSchema } from '../../devices/wire.js';",
+            "import * as z from 'zod';\nimport { ProfileExtSchema, CapabilitiesSchema, WireKnockScopeSchema, GossipDigestPendingKnockSchema } from '../shared.js';\nimport { FriendAuthorityWireSchema, FriendSignatureWireSchema, SignatureWireSchema } from '../../devices/wire.js';",
             1,
         )
     } else {
@@ -159,6 +159,12 @@ mod tests {
             "GossipDigestFriendRequestOutcome",
             "GossipDigestPendingFriendRequest",
             "GossipDigestProfileEntry",
+            "GroupAnswer",
+            "GroupCard",
+            "GroupInvite",
+            "GroupNotice",
+            "GroupNoticeKind",
+            "GroupReply",
             "IdentityUpdate",
             "KnockOutcome",
         ] {

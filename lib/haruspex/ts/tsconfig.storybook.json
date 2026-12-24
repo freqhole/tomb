@@ -9,7 +9,12 @@
       "@freqhole/haruspex/solid/ui/emoji-picker": ["./src/solid/ui/emoji-picker/index.ts"],
       "@freqhole/haruspex/solid/ui": ["./src/solid/ui/index.ts"],
       "@freqhole/haruspex/i18n": ["./src/i18n/index.ts"],
-      "@freqhole/haruspex/testing": ["./src/testing/index.ts"]
+      "@freqhole/haruspex/identity": ["./src/identity/index.ts"],
+      "@freqhole/haruspex/peer": ["./src/peer/peer.ts"],
+      "@freqhole/haruspex/peer/bootstrap": ["./src/peer/bootstrap/bootstrap.ts"],
+      "@freqhole/haruspex/social": ["./src/social/index.ts"],
+      "@freqhole/haruspex/testing": ["./src/testing/index.ts"],
+      "@freqhole/haruspex/transport": ["./src/transport/index.ts"]
     }
   },
   "include": [".storybook/**/*.ts", ".storybook/**/*.tsx", "stories/**/*.ts", "stories/**/*.tsx", "vitest.storybook.config.ts"]

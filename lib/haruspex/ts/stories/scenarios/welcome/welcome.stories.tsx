@@ -1,0 +1,147 @@
+import { ConnectedApps, HxInboxPanel, SocialPanel, type ConnectedAppView } from "@freqhole/haruspex/solid/ui";
+import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { expect, waitFor, within } from "storybook/test";
+import { mixedInbox } from "../../components/inbox/fixtures";
+import { richDevices } from "../../components/devices/fixtures";
+import { nancyAvatar } from "../../_data/cast";
+import { DeviceManagementScenario } from "../devices/device-management-scenario";
+import { closeSocialScenarioWorld, type SocialScenarioWorld } from "../friends/scenario-world";
+import { GroupScenario } from "../groups/group-scenario";
+import { WelcomeConversations } from "./welcome-conversations";
+import { createWelcomeDemoWorld } from "./welcome-world";
+import "./welcome.css";
+
+const initialApps: readonly ConnectedAppView[] = [
+  { id: "freqhole", app: "freqhole", read: ["profile", "friends"], write: ["music shares"], expires: "never" },
+  { id: "skein", app: "skein", read: ["profile", "groups"], write: ["messages"], expires: "never" },
+];
+
+function WelcomeDemo(props: { world: SocialScenarioWorld }) {
+  const [apps, setApps] = createSignal(initialApps);
+  const [groupStatus, setGroupStatus] = createSignal("");
+  const [deviceStatus, setDeviceStatus] = createSignal("");
+  const [shareStatus, setShareStatus] = createSignal("");
+  const tabs = [
+    { id: "groups", label: "groups", content: <><GroupScenario peer={props.world.peers.nancy} onStatus={setGroupStatus} onBusy={() => {}} /><Show when={groupStatus()}><p role="status" class="sb-welcome__status">{groupStatus()}</p></Show></> },
+    { id: "conversations", label: "conversations", content: <WelcomeConversations /> },
+    { id: "devices", label: "devices", content: <><DeviceManagementScenario initialModel={richDevices} onStatus={setDeviceStatus} /><Show when={deviceStatus()}><p role="status" class="sb-welcome__status">{deviceStatus()}</p></Show></> },
+    { id: "apps", label: "apps", content: <ConnectedApps apps={apps()} onRevoke={id => setApps(current => current.filter(app => app.id !== id))} /> },
+    { id: "shares", label: "shares", content: <><HxInboxPanel input={mixedInbox} initialTab="shares" onAction={() => setShareStatus("this sample does not open another app.")} /><Show when={shareStatus()}><p role="status" class="sb-welcome__status">{shareStatus()}</p></Show></> },
+  ];
+  return <SocialPanel peer={props.world.peers.nancy} extraTabs={tabs} />;
+}
+
+function WelcomePanel() {
+  const [world, setWorld] = createSignal<SocialScenarioWorld>();
+  const [error, setError] = createSignal<string>();
+  let disposed = false;
+  onMount(() => {
+    void createWelcomeDemoWorld().then(async current => {
+      if (disposed) await closeSocialScenarioWorld(current);
+      else setWorld(current);
+    }).catch(cause => {
+      console.error("could not prepare welcome sample", cause);
+      if (!disposed) setError(cause instanceof Error ? cause.message : String(cause));
+    });
+  });
+  onCleanup(() => {
+    disposed = true;
+    const current = world();
+    if (current) void closeSocialScenarioWorld(current).catch(cause => console.error("could not close welcome sample", cause));
+  });
+  return (
+    <div class="sb-welcome">
+      <Show when={!error()} fallback={<p role="alert">{error()}</p>}>
+        <Show when={world()} fallback={<p role="status">preparing nancy's sample</p>}>
+          {current => <WelcomeDemo world={current()} />}
+        </Show>
+      </Show>
+    </div>
+  );
+}
+
+const meta = {
+  title: "Welcome",
+  parameters: {
+    haruspex: { flow: "welcome", previewOnly: false, needs: [], compactDocs: true },
+    docs: { description: { story: "explore nancy's sample identity. all data and simulated interactions stay in memory." } },
+  },
+} satisfies Meta;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const LocalProfile: Story = {
+  tags: ["!dev"],
+  render: () => <WelcomePanel />,
+  play: async context => {
+    const canvas = within(context.canvasElement);
+    const trigger = await canvas.findByRole("button", { name: /nancy.*panel/i }, { timeout: 30000 });
+    await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    const avatar = trigger.querySelector<HTMLImageElement>(".hx-panel-toolbar__avatar img");
+    await expect(avatar).toHaveAttribute("src", nancyAvatar);
+    await waitFor(() => expect(avatar?.naturalWidth).toBeGreaterThan(0));
+    await context.userEvent.click(trigger);
+    const panel = within(canvas.getByRole("region", { name: /nancy.*social panel/i }));
+    const social = within(panel.getByRole("tabpanel", { name: "friends" }));
+    for (const name of ["sluggo", "fritzi", "rollo", "butch", "irma", "oona", "phil"]) {
+      await expect(social.getByText(new RegExp(`^${name}\\b`, "i"))).toBeVisible();
+    }
+    await context.userEvent.click(panel.getByRole("tab", { name: "profile" }));
+    await expect(panel.getByRole("tabpanel", { name: "profile" }).querySelector(".hx-person__avatar img")).toHaveAttribute("src", nancyAvatar);
+    await context.userEvent.click(panel.getByRole("tab", { name: "groups" }));
+    const groups = within(panel.getByRole("tabpanel", { name: "groups" }));
+    await expect(groups.getByText("record club")).toBeVisible();
+    await expect(groups.getByText("neighbors")).toBeVisible();
+    await context.userEvent.click(groups.getByRole("button", { name: /open .*record club/i }));
+    await expect(groups.getByText("fritzi")).toBeVisible();
+    await expect(groups.getByText("irma")).toBeVisible();
+    await context.userEvent.click(panel.getByRole("tab", { name: "conversations" }));
+    const message = panel.getByRole("textbox", { name: "message" });
+    await context.userEvent.type(message, "first message{Enter}");
+    await expect(await panel.findByText("sounds good, see you there")).toBeVisible();
+    await context.userEvent.type(message, "second message{Enter}");
+    await waitFor(() => {
+      const row = panel.getByText("second message").closest("[data-message-id]");
+      expect(row?.querySelector(".hx-chat-reactions__chip")).not.toBeNull();
+    });
+    await context.userEvent.type(message, "third message{Enter}");
+    await waitFor(() => expect(panel.getAllByText("sounds good, see you there")).toHaveLength(2));
+    await context.userEvent.click(trigger);
+    await context.userEvent.click(trigger);
+    const reopened = within(canvas.getByRole("region", { name: /nancy.*social panel/i }));
+    await expect(reopened.getByText("third message")).toBeVisible();
+    await expect(reopened.getByRole("tab", { name: "conversations" })).toHaveAttribute("aria-selected", "true");
+    await context.userEvent.selectOptions(reopened.getByRole("combobox", { name: "conversation" }), "butch");
+    await expect(reopened.getByText(/butch has blocked nancy/)).toBeVisible();
+    await expect(reopened.queryByRole("textbox", { name: "message" })).not.toBeInTheDocument();
+    await context.userEvent.click(reopened.getByRole("tab", { name: "devices" }));
+    await expect(reopened.getByText("laptop")).toBeVisible();
+    await expect(reopened.getByText("phone")).toBeVisible();
+    await expect(reopened.getByText("tablet")).toBeVisible();
+    await context.userEvent.click(reopened.getByRole("tab", { name: "apps" }));
+    await expect(reopened.getByText("freqhole")).toBeVisible();
+    await expect(reopened.getByText("skein")).toBeVisible();
+    await context.userEvent.click(reopened.getByRole("tab", { name: "shares" }));
+    await expect(reopened.getByText("a mix from sluggo")).toBeVisible();
+    await expect(reopened.getByText("an invitation from another app")).toBeVisible();
+    const unknown = reopened.getByText("an invitation from another app").closest("li");
+    if (!unknown) throw new Error("unknown sample share is missing");
+    await expect(within(unknown).queryByRole("button")).not.toBeInTheDocument();
+
+    const first = await createWelcomeDemoWorld();
+    try {
+      expect((await first.peers.nancy.profile.update({ name: "changed sample" })).ok).toBe(true);
+      const second = await createWelcomeDemoWorld();
+      try {
+        expect((await second.peers.nancy.snapshot()).self.name).toBe("nancy");
+        expect((await second.peers.butch.snapshot()).blocked.some(person => person.id === second.peers.nancy.key)).toBe(true);
+      } finally {
+        await closeSocialScenarioWorld(second);
+      }
+    } finally {
+      await closeSocialScenarioWorld(first);
+    }
+  },
+};

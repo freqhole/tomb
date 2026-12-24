@@ -25,6 +25,8 @@ import type { ExistingDeviceLink, LinkApprovalGate } from "../../devices/link/ex
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { DeviceActivity } from "../../sync/records.js";
 import type { Cancel } from "../ports.js";
+import { groupFailure, type GroupResult, type PeerGroups } from "../groups.js";
+import { createGroups } from "./groups/service.js";
 
 // how often an open device refreshes its own activity entry, besides at start and at close.
 const ACTIVITY_INTERVAL_MS = 10 * 60_000;
@@ -33,6 +35,7 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly connection: TransportStatus;
   readonly snapshot: SocialSnapshot;
   readonly avatars: Awaited<ReturnType<CoreContext["avatars"]["read"]>>;
+  readonly groups: Awaited<ReturnType<CoreContext["groups"]["read"]>>;
   readonly profiles: Awaited<ReturnType<typeof readProfiles>>;
   readonly online: ReadonlySet<PeerKey>;
   readonly audience: PresenceAudience;
@@ -57,6 +60,7 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
 
 export interface PeerCore {
   readonly key: PeerKey;
+  readonly groups: PeerGroups;
   run(command: CoreCommand): Promise<CommandResult>;
   read(): Promise<CoreSnapshot>;
   refresh(): Promise<void>;
@@ -98,6 +102,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     const current = new CoreContext(settings, trace);
     ctx = current;
     current.avatars = createAvatarExchange(current, avatarStore);
+    current.groups = createGroups(current);
     current.send = send.bind(null, current);
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
@@ -171,11 +176,37 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     return ctx;
   }
 
+  function enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const next = commandTail.then(work);
+    commandTail = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  function groupCommand<T>(work: (groups: PeerGroups) => Promise<GroupResult<T>>): Promise<GroupResult<T>> {
+    return enqueue(async () => {
+      try {
+        await ready;
+        return await work(ctx.groups.api);
+      } catch (error) {
+        return groupFailure("failed", error instanceof Error ? error.message : String(error));
+      }
+    });
+  }
+
   return {
     key: options.identity.key,
     trace: trace.subscribe,
+    groups: {
+      create: (...args) => groupCommand<string>((groups) => groups.create(...args)),
+      invite: (...args) => groupCommand<string>((groups) => groups.invite(...args)),
+      rename: (...args) => groupCommand<void>((groups) => groups.rename(...args)),
+      removeMember: (...args) => groupCommand<void>((groups) => groups.removeMember(...args)),
+      delete: (...args) => groupCommand<void>((groups) => groups.delete(...args)),
+      respondToInvite: (...args) => groupCommand<void>((groups) => groups.respondToInvite(...args)),
+      leave: (...args) => groupCommand<void>((groups) => groups.leave(...args)),
+    },
     run(command) {
-      const work = commandTail.then(async () => {
+      return enqueue(async () => {
         const current = await quiet();
         const result = await runCommand(current, command);
         if (result.ok && (command.kind === "block" || command.kind === "remove" ||
@@ -183,8 +214,6 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         await current.settled();
         return result;
       });
-      commandTail = work.then(() => undefined, () => undefined);
-      return work;
     },
     async read() {
       const current = await quiet();
@@ -195,6 +224,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       return {
         connection,
         snapshot, avatars: await current.avatars.read(snapshot), profiles: await readProfiles(current, snapshot),
+        groups: await current.groups.read(),
         identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
         devices: {

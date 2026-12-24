@@ -8,7 +8,8 @@ import { expect, fn, userEvent, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
 import { approval, conflictDevices, frozenIdentity, linkChallenge, linkCode } from "../../components/devices/fixtures";
 import { firstRunFixtures } from "../../components/first-run/fixtures";
-import { accentOptions, profileDrafts } from "../../components/profile/fixtures";
+import { nancyAvatar } from "../../_data/cast";
+import { accentOptions, avatarReference, profileDrafts } from "../../components/profile/fixtures";
 
 const meta = {
   title: "Scenarios/Devices/Link and sync",
@@ -75,7 +76,7 @@ const meta = {
                 setPrevious(undefined);
               }} />
             )}</Show>
-            <ProfileView profile={profile()} />
+            <ProfileView profile={{ ...profile(), picture: profile().avatar === avatarReference ? nancyAvatar : undefined }} />
           </Show>
         </Pane>
         <Pane cast="nancy" device="phone">

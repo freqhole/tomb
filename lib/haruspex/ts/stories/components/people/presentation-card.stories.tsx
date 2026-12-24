@@ -3,13 +3,14 @@ import { For } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, within } from "storybook/test";
 import { avatarImageUrl } from "../profile/fixtures";
+import { nancyAvatar } from "../../_data/cast";
 
 const cards = [
   {
     kind: "person",
     name: "nancy, collector of late-night independent radio sessions",
     bio: "collects recordings and annotates the gaps between tracks. ".repeat(3).trim(),
-    picture: avatarImageUrl,
+    picture: nancyAvatar,
     accent: "violet",
   },
   {
@@ -47,7 +48,7 @@ export const AllKinds: StoryObj<typeof meta> = {
     for (const card of cards) await expect(canvas.getByRole("heading", { name: card.name })).toBeVisible();
     const headers = canvasElement.querySelectorAll(".hx-person");
     await expect(headers).toHaveLength(3);
-    await expect(headers[0].querySelector("img")).toHaveAttribute("src", avatarImageUrl);
+    await expect(headers[0].querySelector("img")).toHaveAttribute("src", nancyAvatar);
     await expect(headers[1].querySelector("img")).toBeNull();
     await expect(headers[1].querySelector(".hx-avatar")).toHaveTextContent("C");
     await expect(headers[2].querySelector(".hx-person__bio")).toHaveTextContent(/…$/u);

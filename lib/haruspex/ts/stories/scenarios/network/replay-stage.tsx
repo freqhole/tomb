@@ -1,12 +1,12 @@
 import { FriendList, NetworkPlayer, RequestList, useT } from "@freqhole/haruspex/solid/ui";
-import { buildWorld, cast, createScenarioStepper, previousPeers, settleScenario, type DeclaredScenario } from "@freqhole/haruspex/testing";
+import { buildScenarioWorld, cast, createScenarioStepper, settleScenario, type DeclaredScenario } from "@freqhole/haruspex/testing";
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
 
 type Controls = Pick<Parameters<typeof NetworkPlayer>[0], "onPlay" | "onPause" | "onStep" | "onReset" | "onAdvance">;
 type Step = DeclaredScenario["steps"][number];
-type ReplayWorld = ReturnType<typeof buildWorld>;
+type ReplayWorld = ReturnType<typeof buildScenarioWorld>;
 
 function caption(t: ReturnType<typeof useT>, step: Step) {
   if ("do" in step) {
@@ -42,7 +42,7 @@ function PeerPane(props: { name: keyof typeof people; peer: ReplayWorld["peers"]
 export function ReplayStage(props: { scenario: DeclaredScenario; controls: Controls }) {
   const t = useT();
   const relays = createMemo(() => new Set(Object.values(props.scenario.peers ?? {}).flatMap(setup => setup?.relays ?? [])));
-  const newWorld = (scenario: DeclaredScenario) => buildWorld(scenario.cast, previousPeers(scenario), scenario.peers);
+  const newWorld = (scenario: DeclaredScenario) => buildScenarioWorld(scenario);
   const [world, setWorld] = createSignal(newWorld(props.scenario));
   const [revision, refresh] = createSignal(0);
   const [busy, setBusy] = createSignal(false);

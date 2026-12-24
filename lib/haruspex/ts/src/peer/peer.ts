@@ -11,6 +11,7 @@ export type {
   OwnProfile, Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerLinkOffer, PeerProfile, PeerResult, PeerSnapshot,
   PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability,
 } from "./api.js";
+export type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "./groups.js";
 export type { LinkApprovalGate } from "../devices/link/existing.js";
 export type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 export type { DevicePlatform } from "../sync/records.js";

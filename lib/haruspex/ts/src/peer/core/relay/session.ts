@@ -13,9 +13,10 @@ import type { UnixMillis } from "../../../social/core/primitives.js";
 import type { Stream } from "../../../transport/ports.js";
 import type { CoreContext, RelayExchange } from "../context.js";
 import { dialDevice, dialIdentity } from "../devices/dial.js";
+import { GROUP_FEATURES, GROUP_KINDS, type GroupMessage } from "../groups/wire.js";
 
-const KINDS = [...RELAY_ITEM_KINDS, ...DEVICE_OPS_KINDS, ...AVATAR_MESSAGE_KINDS];
-type RegisteredMessage = RelayMessage | DeviceOpsMessage | AvatarMessage;
+const KINDS = [...RELAY_ITEM_KINDS, ...DEVICE_OPS_KINDS, ...AVATAR_MESSAGE_KINDS, ...GROUP_KINDS];
+type RegisteredMessage = RelayMessage | DeviceOpsMessage | AvatarMessage | GroupMessage;
 export type WireMessage = CoreMessage | RegisteredMessage;
 export const RELAY_PULL_FEATURE = "relay-pull";
 export const PULL_TIMEOUT_MS = 10_000;
@@ -49,6 +50,7 @@ export async function hello(ctx: CoreContext, type: AvatarHello["type"], device:
   const features = {
     ...ctx.relay.features,
     ...AVATAR_FEATURES,
+    ...GROUP_FEATURES,
     ...(ctx.devices && { [DEVICE_OPS_FEATURE]: DEVICE_OPS_VERSION }),
     ...(pull && { [RELAY_PULL_FEATURE]: 1 }),
   };

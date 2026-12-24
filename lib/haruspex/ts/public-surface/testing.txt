@@ -9,6 +9,7 @@ PendingRemote
 SavedRemote
 addFriendStage
 addFriendStateFixtures
+buildScenarioWorld
 buildWorld
 cast
 castByKey

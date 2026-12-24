@@ -3,7 +3,7 @@ import { buildWorld, cast, settleScenario } from "@freqhole/haruspex/testing";
 import { For, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fireEvent, waitFor, within } from "storybook/test";
-import { people } from "../../_data/cast";
+import { people, setNancyAvatar } from "../../_data/cast";
 import { Flyout, Stage, Pane } from "../../_stage/stage";
 import { storyTranslator } from "../../_support/pseudo";
 
@@ -89,7 +89,16 @@ function EmptyPanelStage(props: { world: World; name: Name }) {
 const meta = {
   title: "Scenarios/Panel/Social panel",
   parameters: { haruspex: { flow: "panel" } },
-  loaders: [() => ({ world: buildWorld(names) })],
+  loaders: [async () => {
+    const world = buildWorld(names);
+    try {
+      await setNancyAvatar(world.peers.nancy);
+      return { world };
+    } catch (error) {
+      await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+      throw error;
+    }
+  }],
   render: (_args, { loaded }) => <LiveStage world={loaded.world as World} />,
 } satisfies Meta;
 
@@ -140,6 +149,82 @@ export const NoRequests: Story = {
     await context.userEvent.click(panel.getByRole("tab", { name: t("requests-list-title") }));
     await expect(panel.getByText(t("requests-list-empty"))).toBeVisible();
     await expect(panel.getByText(t("requests-list-empty-detail"))).toBeVisible();
+  },
+};
+
+export const ConsistentWidth: Story = {
+  render: (_args, { loaded }) => <EmptyPanelStage world={loaded.world as World} name="nancy" />,
+  play: async context => {
+    const { t, pane } = steps(context);
+    const world = context.loaded.world as World;
+    await expect(await world.peers.nancy.profile.update({ bio: `https://example.com/${"long".repeat(40)}` }))
+      .toMatchObject({ ok: true });
+    await world.peers.sluggo.addFriend(cast.nancy.key);
+    await settleScenario(world.env);
+    const panel = await pane("nancy");
+    const root = context.canvasElement.querySelector<HTMLElement>(".hx-social-panel-root");
+    const popover = root?.querySelector<HTMLElement>(".hx-social-panel");
+    if (!root || !popover) throw new Error("missing social panel");
+    const body = panel.getByRole("tabpanel");
+    const tabs = ["friends-list-title", "requests-list-title", "profile-view-title", "settings-title"] as const;
+    const width = popover.getBoundingClientRect().width;
+    await expect(width).toBe(448);
+    for (const key of tabs) {
+      await context.userEvent.click(panel.getByRole("tab", { name: t(key) }));
+      await expect(popover.getBoundingClientRect().width).toBe(width);
+      await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    }
+    await context.userEvent.click(panel.getByRole("tab", { name: t("profile-view-title") }));
+    await context.userEvent.click(panel.getByRole("button", { name: t("profile-edit") }));
+    await expect(popover.getBoundingClientRect().width).toBe(width);
+    await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    await context.userEvent.click(panel.getByRole("tab", { name: t("friends-list-title") }));
+    await context.userEvent.click(panel.getByRole("button", { name: t("friends-add-title") }));
+    await context.userEvent.type(panel.getByRole("textbox", { name: t("friends-add-their-id") }), cast.sluggo.key);
+    await expect(popover.getBoundingClientRect().width).toBe(width);
+    await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    root.style.setProperty("--hx-social-panel-width", "24rem");
+    await expect(popover.getBoundingClientRect().width).toBe(384);
+    for (const key of tabs) {
+      await context.userEvent.click(panel.getByRole("tab", { name: t(key) }));
+      await expect(popover.getBoundingClientRect().width).toBe(384);
+    }
+    root.style.setProperty("--hx-social-panel-width", "36rem");
+    await context.userEvent.click(panel.getByRole("tab", { name: t("profile-view-title") }));
+    const card = body.querySelector<HTMLElement>(".hx-profile-tab");
+    if (!card) throw new Error("missing profile card");
+    await expect(popover.getBoundingClientRect().width).toBe(576);
+    await expect(card.getBoundingClientRect().width).toBe(body.clientWidth - 16);
+    root.style.setProperty("--hx-social-panel-width", "200vw");
+    await expect(popover.getBoundingClientRect().width).toBe(window.innerWidth);
+  },
+};
+
+export const ConsistentWidthCustomFlyout: Story = {
+  play: async context => {
+    const { t, pane } = steps(context);
+    const panel = await pane("nancy");
+    const root = context.canvasElement.querySelector<HTMLElement>('[data-cast="nancy"] .hx-social-panel-root');
+    const popover = root?.querySelector<HTMLElement>(".hx-social-panel");
+    if (!root || !popover) throw new Error("missing social panel");
+    const width = popover.getBoundingClientRect().width;
+    await expect(width).toBeGreaterThan(0);
+    for (const key of ["requests-list-title", "profile-view-title", "settings-title", "friends-list-title"] as const) {
+      await context.userEvent.click(panel.getByRole("tab", { name: t(key) }));
+      await expect(popover.getBoundingClientRect().width).toBe(width);
+    }
+    root.style.setProperty("--hx-social-panel-width", "16rem");
+    await expect(popover.getBoundingClientRect().width).toBe(256);
+    root.style.setProperty("--hx-social-panel-width", "12rem");
+    const tabs = popover.querySelector<HTMLElement>('[role="tablist"]');
+    if (!tabs) throw new Error("missing panel tabs");
+    const buttons = Array.from(tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    await expect(tabs.scrollWidth).toBeGreaterThan(tabs.clientWidth);
+    for (const button of buttons) await expect(button.getBoundingClientRect().top).toBe(buttons[0].getBoundingClientRect().top);
+    buttons.at(-1)?.focus();
+    await waitFor(() => expect(tabs.scrollLeft).toBeGreaterThan(0));
+    buttons[0].focus();
+    await waitFor(() => expect(tabs.scrollLeft).toBe(0));
   },
 };
 

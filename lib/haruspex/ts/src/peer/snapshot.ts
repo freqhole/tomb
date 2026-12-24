@@ -8,6 +8,7 @@ import { outboundIntroduction } from "../social/request/wire.js";
 import { retainNotices } from "../sync/notices.js";
 import type { PeerSnapshot } from "./api.js";
 import type { CoreSnapshot } from "./core/core.js";
+import { projectGroups } from "./core/groups/view.js";
 import { extVersions } from "./core/profile/rules.js";
 
 export interface PeerDirectory {
@@ -15,9 +16,10 @@ export interface PeerDirectory {
 }
 
 /** what the projector reads; the remote peer builds it from the bridge snapshot. */
-export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity"> & {
+export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "groups"> & {
   readonly identity: Pick<CoreSnapshot["identity"], "key">;
   readonly snapshot: Pick<SocialSnapshot, "edges" | "pendingRequests" | "outboundRequests">;
+  readonly groups?: CoreSnapshot["groups"];
   readonly connection?: "online" | "connecting" | "offline";
 };
 
@@ -99,7 +101,7 @@ function projectDevices({ currentKey, history, now, activity }: CoreSnapshot["de
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, audience, reachability, findings, devices, versionNotices, connection }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, groups, audience, reachability, findings, devices, versionNotices, connection }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -182,6 +184,7 @@ export function projectSnapshot(
     }
   }
 
+  const friendCards = new Map(friends.map(({ person }) => [person.id, person]));
   return {
     connection: connection ?? "online",
     self: { ...personView(identity.key, profiles.own.name), ...cardDetails(profiles.own, extVersions(profiles.own.ext)),
@@ -193,6 +196,7 @@ export function projectSnapshot(
       friends: friends.sort((a, b) => a.person.name.localeCompare(b.person.name)),
     }] },
     requests: { incoming, outgoing, pendingCount: incoming.filter((request) => request.status === "pending").length },
+    groups: projectGroups(groups, identity.key, (key) => friendCards.get(key) ?? person(key)),
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),
     presence: { audience },
     reachability,

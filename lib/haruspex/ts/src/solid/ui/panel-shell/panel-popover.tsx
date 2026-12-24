@@ -3,8 +3,8 @@ import { joinClasses } from "../join-classes.js";
 
 export type PanelTab = "friends" | "requests" | "profile" | "settings";
 
-export interface PanelPopoverTabOption {
-  id: PanelTab;
+export interface PanelPopoverTabOption<Tab extends string = PanelTab> {
+  id: Tab;
   label: string;
   count?: number;
 }
@@ -18,10 +18,10 @@ export interface PanelPopoverClasses {
   action?: string;
 }
 
-export interface PanelPopoverProps {
-  tabs: readonly PanelPopoverTabOption[];
-  selected: PanelTab;
-  onSelect: (tab: PanelTab) => void;
+export interface PanelPopoverProps<Tab extends string = PanelTab> {
+  tabs: readonly PanelPopoverTabOption<Tab>[];
+  selected: Tab;
+  onSelect: (tab: Tab) => void;
   children?: JSX.Element;
   bodyMaxHeight?: string;
   primaryAction?: JSX.Element;
@@ -30,7 +30,7 @@ export interface PanelPopoverProps {
   classes?: PanelPopoverClasses;
 }
 
-export function PanelPopover(props: PanelPopoverProps) {
+export function PanelPopover<Tab extends string = PanelTab>(props: PanelPopoverProps<Tab>) {
   const id = createUniqueId();
 
   return (
@@ -40,6 +40,7 @@ export function PanelPopover(props: PanelPopoverProps) {
           <button
             type="button"
             role="tab"
+            data-tour={`tab-${tab.id}`}
             id={`${id}-tab-${tab.id}`}
             class={joinClasses("hx-panel-popover__tab", props.classes?.tab)}
             aria-selected={props.selected === tab.id ? "true" : "false"}

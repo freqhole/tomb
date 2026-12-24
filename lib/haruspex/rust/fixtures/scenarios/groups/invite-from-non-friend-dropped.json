@@ -1,0 +1,9 @@
+{
+  "name": "invite-from-non-friend-dropped",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": { "$length": 0 } }, "findings": { "$length": 0 } } }
+  ]
+}

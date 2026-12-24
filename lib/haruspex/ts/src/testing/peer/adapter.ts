@@ -2,6 +2,7 @@ import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import type { Peer, PeerResult, PresenceAudience } from "../../peer/api.js";
 import { parseReachability } from "../../social/profile/reachability.js";
 import { addressIdentity, cast, castAddressSigner, castByKey, isCastAddress } from "./cast.js";
+import { groupScenarioView, isGroupCommand, runGroupScenario } from "./groups/adapter.js";
 import type { createProbe } from "./probe.js";
 import type { CastAddress, ScenarioPeer, ScenarioView } from "./types.js";
 
@@ -31,6 +32,7 @@ export function createScenarioPeer<Name extends CastAddress>(
   return {
     name,
     async run(command, args) {
+      if (isGroupCommand(command)) return runGroupScenario(command, args, peer, keyOf, castAddressSigner(name), probe);
       switch (command) {
         case "probe": {
           const to = keyOf(args.to, true);
@@ -77,7 +79,7 @@ export function createScenarioPeer<Name extends CastAddress>(
       }
     },
     async view() {
-      const { friends, blocked, requests, presence, reachability, findings, versionNotices } = await peer.snapshot();
+      const { friends, blocked, requests, presence, reachability, findings, versionNotices, groups } = await peer.snapshot();
       const edges: ScenarioView["friends"][number][] = [
         ...friends.groups.flatMap((group) => group.friends.map(
           (friend) => ({
@@ -94,6 +96,7 @@ export function createScenarioPeer<Name extends CastAddress>(
       ];
       return {
         friends: edges.sort((a, b) => a.peer.localeCompare(b.peer)),
+        groups: groupScenarioView(groups, nameOf),
         requests: {
           incoming: requests.incoming.map((request) => ({
             from: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,

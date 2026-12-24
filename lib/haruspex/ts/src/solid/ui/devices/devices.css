@@ -5,3 +5,34 @@
 .hx-device-conflict { display: inline-block; border: 1px solid currentColor; border-radius: var(--hx-radius-sm); padding: var(--hx-space-1) var(--hx-space-2); color: var(--hx-warning); }
 .hx-device-alert { border-inline-start: 0.25rem solid var(--hx-danger); color: var(--hx-text); }
 .hx-device-removed summary { cursor: pointer; }
+.hx-security-devices, .hx-security-flow { display: grid; gap: var(--hx-space-4); min-inline-size: 0; color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-security-devices h3, .hx-security-flow h2, .hx-security-flow p { margin: 0; }
+.hx-security-device { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--hx-space-3); min-inline-size: 0; }
+.hx-security-device__icon { display: grid; place-items: center; inline-size: 2rem; block-size: 2rem; border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); color: var(--hx-accent); font-size: var(--hx-type-heading); }
+.hx-security-device__icon::before { content: "●"; }
+.hx-security-device[data-kind="laptop"] .hx-security-device__icon::before { content: "▱"; }
+.hx-security-device[data-kind="phone"] .hx-security-device__icon::before { content: "▯"; }
+.hx-security-device[data-kind="security-key"] .hx-security-device__icon::before { content: "◇"; }
+.hx-security-device__info { display: grid; gap: var(--hx-space-1); min-inline-size: 0; overflow-wrap: anywhere; }
+.hx-security-device__info > span { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-security-device__menu, .hx-security-device__rename { grid-column: 2; justify-self: start; }
+.hx-security-device__menu summary { cursor: pointer; color: var(--hx-text); }
+.hx-security-device__actions, .hx-security-device__rename { display: flex; flex-wrap: wrap; align-items: end; gap: var(--hx-space-2); }
+.hx-security-device__actions { padding-block-start: var(--hx-space-2); }
+.hx-security-device__rename label, .hx-security-flow label { display: grid; gap: var(--hx-space-2); min-inline-size: 0; }
+.hx-security-device__rename input, .hx-security-flow input:not([type="checkbox"]):not([type="radio"]), .hx-security-flow select { min-inline-size: 0; max-inline-size: 100%; padding: var(--hx-space-2) var(--hx-space-3); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; }
+.hx-security-flow__confirm { display: flex !important; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.hx-security-flow__confirm input { margin-block-start: 0.35em; }
+.hx-security-flow__choices { display: grid; gap: var(--hx-space-2); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.hx-security-flow__choices label { display: flex; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--hx-space-2); }
+.hx-security-flow__choices input:disabled { opacity: 0.6; }
+.hx-protect-account { display: grid; gap: var(--hx-space-3); padding: var(--hx-space-3); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-md); background: var(--hx-surface-raised); }
+.hx-protect-account h4, .hx-protect-account p { margin: 0; }
+.hx-protect-account ul { display: grid; gap: var(--hx-space-3); margin: 0; padding: 0; list-style: none; }
+.hx-protect-account li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--hx-space-2); }
+.hx-protect-account li > span { color: var(--hx-text-muted); }
+.hx-protect-account > p:last-child { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-rotation-status { position: sticky; inset-block-start: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--hx-space-3); padding: var(--hx-space-3); border: 1px solid var(--hx-accent); border-radius: var(--hx-radius-md); background: var(--hx-surface); color: var(--hx-text); }
+.hx-rotation-status p { margin: 0; }
+.hx-device-change-notice { margin: 0; padding: var(--hx-space-3); border-inline-start: 0.2rem solid var(--hx-accent); background: var(--hx-surface-raised); color: var(--hx-text); }
+.hx-security-flow input:focus-visible, .hx-security-device input:focus-visible, .hx-security-device summary:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }

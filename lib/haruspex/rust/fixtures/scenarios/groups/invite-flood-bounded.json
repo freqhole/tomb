@@ -1,0 +1,19 @@
+{
+  "name": "invite-flood-bounded",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite", "count": 12 } },
+    { "settle": true },
+    { "advance": "1m" },
+    { "peer": "nancy", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite", "start": 12, "count": 12 } },
+    { "settle": true },
+    { "advance": "1m" },
+    { "peer": "nancy", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite", "start": 24, "count": 9 } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": { "$length": 32 } }, "findings": ["group_limit_reached"] } }
+  ]
+}

@@ -1,8 +1,20 @@
 // static cast data shared by the panel stories. ids and dates are made up and fixed so stories stay stable.
 import { castKey, storyPeople } from "@freqhole/haruspex/testing";
+import type { Peer } from "@freqhole/haruspex/peer";
+import type { PersonView } from "@freqhole/haruspex/solid/ui";
+import nancyAvatar from "./nancy.png?inline";
 
-export const people = storyPeople;
 export type CastName = keyof typeof storyPeople;
+export { nancyAvatar };
+export const people: Record<CastName, PersonView> = {
+  ...storyPeople,
+  nancy: { ...storyPeople.nancy, picture: nancyAvatar },
+};
+
+export async function setNancyAvatar(peer: Pick<Peer, "profile">) {
+  const result = await peer.profile.update({ avatar: nancyAvatar });
+  if (!result.ok) throw new Error(`could not set nancy's sample avatar: ${result.reason}`);
+}
 
 export const castRoles: Record<CastName, string> = {
   nancy: "you, the main viewpoint",

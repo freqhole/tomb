@@ -15,6 +15,31 @@ export { AppConsent, ConnectedApps } from "./consent/app-consent.jsx";
 export { BackupRecovery } from "./devices/backup-recovery.jsx";
 export { DeviceList } from "./devices/device-list.jsx";
 export { DeviceApproval, DeviceLink } from "./devices/device-link.jsx";
+export {
+  SecurityDevicesSection,
+  ProtectAccountChecklist,
+  type AccountProtectionView,
+  type ProtectAccountChecklistProps,
+  type SecurityDeviceItem,
+  type SecurityDeviceKind,
+  type SecurityDevicesSectionProps,
+} from "./devices/security-devices.jsx";
+export {
+  AddSecurityKeyFlow,
+  DeviceNameStep,
+  DeviceRemovalFlow,
+  FriendDeviceNotice,
+  KeyRotationPicker,
+  LostDeviceFlow,
+  RotationStatusCard,
+  type AddSecurityKeyProps,
+  type DeviceNameStepProps,
+  type DeviceRemovalFlowProps,
+  type FriendDeviceNoticeProps,
+  type KeyRotationPickerProps,
+  type LostDeviceFlowProps,
+  type RotationInterval,
+} from "./devices/security-flows.jsx";
 export { DeviceSyncNotice, DeviceSyncStatus } from "./devices/device-sync.jsx";
 export { IdentityMove } from "./devices/identity-move.jsx";
 export { IdentityFrozen } from "./devices/identity-frozen.jsx";
