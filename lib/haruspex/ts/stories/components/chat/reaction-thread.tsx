@@ -7,7 +7,7 @@ import {
   type ChatThreadProps,
 } from "@freqhole/haruspex/solid/ui";
 import { EmojiFullPicker } from "@freqhole/haruspex/solid/ui/emoji-picker";
-import { createMemo, Show, splitProps } from "solid-js";
+import { createMemo, Show, splitProps, untrack } from "solid-js";
 import { people } from "../../_data/cast";
 import { quickReactionOptions } from "./fixtures";
 
@@ -30,7 +30,8 @@ export function ReactionThread(props: ChatThreadProps) {
   const selected = (messageId: string) =>
     messages().find(message => message.id === messageId)?.reactions?.filter(reaction => reaction.mine).map(reaction => reaction.key);
 
-  const extras = (message: ChatMessage) => (
+  const extras = (message: ChatMessage) => (<>
+    {untrack(() => threadProps.renderExtras?.(message))}
     <ChatReactionRow
       messageId={message.id}
       reactions={message.reactions}
@@ -38,7 +39,7 @@ export function ReactionThread(props: ChatThreadProps) {
       onUnreact={own.onUnreact}
       onOpenPicker={reactions.open}
     />
-  );
+  </>);
 
   return (
     <div {...reactions.handlers()}>
@@ -48,7 +49,7 @@ export function ReactionThread(props: ChatThreadProps) {
           <ChatReactionOverlay
             messageId={active().messageId}
             anchor={active().anchor}
-            boundary={active().anchor.closest<HTMLElement>(".hx-chat-thread__viewport") ?? undefined}
+            boundary={active().anchor.closest<HTMLElement>(".hx-thread-list__viewport") ?? undefined}
             returnFocusTo={active().trigger}
             quickOptions={quickReactionOptions}
             renderFullPicker={EmojiFullPicker}

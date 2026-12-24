@@ -11,8 +11,10 @@ import type { createDeviceDirectory } from "./devices/directory.js";
 import { handleStream } from "./inbound.js";
 import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
 import { createPresence } from "./presence/presence.js";
-import { loadSettings } from "./presence/settings.js";
+import { loadSettings, storedRequests } from "./presence/settings.js";
 import { readProfiles } from "./profile/index.js";
+import { readSettings } from "./settings/index.js";
+import type { PeerSettings } from "./settings/rules.js";
 import { createLinks, type LinkOfferOptions, type OpenLinkOffer } from "./devices/link.js";
 import { createRelay } from "./relay/relay.js";
 import { send } from "./send.js";
@@ -40,6 +42,8 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly online: ReadonlySet<PeerKey>;
   readonly audience: PresenceAudience;
   readonly reachability: Reachability;
+  /** the privacy answers in effect, with the app's locks. */
+  readonly settings: PeerSettings;
   readonly findings: readonly EmergentItem[];
   /** the version notice for each peer whose reported release needs one, by peer key. */
   readonly versionNotices: ReturnType<CoreContext["versions"]["notices"]>;
@@ -109,10 +113,14 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     current.relay = createRelay(current);
     links = current.links = createLinks(current);
     const loaded = loadSettings(current).then(async (saved) => {
-      current.reachability = parseReachability(Object.hasOwn(saved, "reachability")
-        ? saved.reachability : options.reachability ?? DEFAULT_REACHABILITY);
-      if (Object.hasOwn(saved, "audience")) current.audience = parsePresenceAudience(saved.audience);
+      current.storeSettings({
+        reachability: parseReachability(Object.hasOwn(saved, "reachability")
+          ? saved.reachability : options.reachability ?? DEFAULT_REACHABILITY),
+        ...(Object.hasOwn(saved, "audience") ? { presence: parsePresenceAudience(saved.audience) } : {}),
+        requests: storedRequests(saved) ?? options.settings?.requests,
+      });
       await current.loadSyncView();
+      await current.projectAnswers();
     });
     const streams = new Set<Stream>();
     let stopped = false;
@@ -227,6 +235,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         groups: await current.groups.read(),
         identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
+        settings: readSettings(current, snapshot.policy),
         devices: {
           currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn(),
           activity: current.sync && await current.syncStore.activity(),

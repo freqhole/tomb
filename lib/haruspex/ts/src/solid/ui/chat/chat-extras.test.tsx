@@ -7,7 +7,6 @@ import { FriendContextMenu } from "./friend-context-menu.jsx";
 import { ChatReactionRow } from "./reactions/reaction-row.jsx";
 import { groupMessages } from "./thread/group-messages.js";
 import { ChatMessageList } from "./thread/message-list.jsx";
-import { ChatScrollArea, isNearBottom } from "./thread/scroll-area.jsx";
 import type { ChatMessage, ChatReaction } from "./types.js";
 
 const minute = 60_000;
@@ -44,13 +43,15 @@ describe("groupMessages", () => {
     expect(groupMessages(messages, minute).map(entry => entry.continued)).toEqual([false, false, false]);
     expect(groupMessages(messages, 0).map(entry => entry.continued)).toEqual([false, false, false]);
   });
-});
 
-describe("isNearBottom", () => {
-  it("compares the gap below the viewport with the threshold", () => {
-    expect(isNearBottom({ scrollTop: 552, scrollHeight: 1000, clientHeight: 400 })).toBe(true);
-    expect(isNearBottom({ scrollTop: 551, scrollHeight: 1000, clientHeight: 400 })).toBe(false);
-    expect(isNearBottom({ scrollTop: 500, scrollHeight: 1000, clientHeight: 400 }, 100)).toBe(true);
+  it("marks continued messages in the same clock minute so only the first shows its time", () => {
+    const flags = groupMessages([
+      theirs("a", "nancy", 10 * minute + 5_000),
+      theirs("b", "nancy", 10 * minute + 50_000),
+      theirs("c", "nancy", 11 * minute + 1_000),
+      theirs("d", "sluggo", 11 * minute + 2_000),
+    ]).map(entry => entry.sameMinute);
+    expect(flags).toEqual([false, true, false, false]);
   });
 });
 
@@ -121,39 +122,6 @@ describe("chat reactions", () => {
 
       setReactions([]);
       expect(host.querySelector(".hx-chat-reactions__chip")).toBeNull();
-    } finally {
-      dispose();
-    }
-  });
-});
-
-describe("chat scroll area", () => {
-  it("follows new messages at the bottom and offers a jump button after the reader scrolls up", () => {
-    const [count, setCount] = createSignal(3);
-    const onJump = vi.fn();
-    const { host, dispose } = mount(() => (
-      <ChatScrollArea itemCount={count()} onJumpToLatest={onJump}>
-        <p>history</p>
-      </ChatScrollArea>
-    ));
-    try {
-      const viewport = host.querySelector<HTMLDivElement>(".hx-chat-scroll__viewport")!;
-      Object.defineProperty(viewport, "scrollHeight", { configurable: true, get: () => 1000 });
-      Object.defineProperty(viewport, "clientHeight", { configurable: true, get: () => 400 });
-      setCount(4);
-      expect(viewport.scrollTop).toBe(1000);
-      expect(host.querySelector(".hx-chat-scroll__jump")).toBeNull();
-
-      viewport.scrollTop = 100;
-      viewport.dispatchEvent(new Event("scroll"));
-      setCount(5);
-      expect(viewport.scrollTop).toBe(100);
-      const jump = host.querySelector<HTMLButtonElement>(".hx-chat-scroll__jump")!;
-      expect(jump.textContent).toBe("new messages");
-      jump.click();
-      expect(viewport.scrollTop).toBe(1000);
-      expect(onJump).toHaveBeenCalledOnce();
-      expect(host.querySelector(".hx-chat-scroll__jump")).toBeNull();
     } finally {
       dispose();
     }

@@ -1,21 +1,19 @@
-import { createEffect, createMemo, createSignal, on, onCleanup, Show, splitProps, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
-import { ChatMessageList, type ChatMessageListProps } from "./message-list.jsx";
 import { useT } from "../../i18n/context.jsx";
+import { EmptyState } from "../../shared/empty-state.jsx";
+import type { ListSource } from "../../list/source.js";
+import { ThreadList, type ThreadStart } from "../../list/thread-list.jsx";
+import type { ChatMessage } from "../types.js";
+import { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages } from "./group-messages.js";
+import type { ChatMessageListProps } from "./message-list.jsx";
+import { ChatDayLabel, ChatMessageRow } from "./message-row.jsx";
 import {
-  anchoredScrollTop,
   countAppended,
-  DEFAULT_CHAT_THREAD_BOTTOM_THRESHOLD_PX,
-  DEFAULT_CHAT_TOP_THRESHOLD_PX,
   DEFAULT_CHAT_UNREAD_DISMISS_MS,
-  distanceFromBottom,
   findUnreadDividerId,
   flattenMessageDays,
-  isNearTop,
-  pickScrollAnchor,
-  showsJumpToLatest,
-  type ChatRowBox,
-  type ChatScrollAnchor,
+  placeReadReceipts,
 } from "./thread-logic.js";
 
 export interface ChatThreadProps extends Omit<ChatMessageListProps, "unreadBeforeId" | "unreadLabel" | "class"> {
@@ -39,9 +37,22 @@ export interface ChatThreadProps extends Omit<ChatMessageListProps, "unreadBefor
   class?: string;
 }
 
+interface ChatThreadEntry {
+  message: ChatMessage;
+  // set on the first message of a day.
+  day?: { date: string; label: string };
+  continued: boolean;
+  sameMinute: boolean;
+  unread: boolean;
+  // the space above the entry: a new run of messages or a new day.
+  gap?: "run" | "day";
+}
+
 /*
- * opening a conversation: restore `savedScrollTop` when given, else scroll so the "new" line sits at the top,
- * else go to the latest message.
+ * a virtualized ChatMessageList: one row per message, newest at the bottom.
+ *
+ * opening a conversation: restore `savedScrollTop` when given, else put the "new" line at the top, else go to
+ * the latest message.
  *
  * reading: once the reader reaches the bottom, onReadUpTo gets the latest id and, after `unreadDismissMs` at the
  * bottom, the "new" line collapses (the marker moves to the latest message). scrolling away cancels the collapse.
@@ -51,215 +62,129 @@ export interface ChatThreadProps extends Omit<ChatMessageListProps, "unreadBefor
  * someone else once the old line has collapsed) and the jump button counts the arrivals. a message you send
  * always brings you to the bottom.
  *
- * paging: near the top, the first visible message is remembered with its offset; after older messages are
- * prepended the scroll position is moved so that message stays exactly where it was.
+ * paging: near the top, onLoadOlder asks for older messages; when they are prepended the visible message stays
+ * where it was, as it does when a message above it changes height (a late image).
  */
 export function ChatThread(props: ChatThreadProps) {
+  return (
+    <Show when={props.conversationId} keyed>
+      {conversationId => <Conversation {...props} conversationId={conversationId} />}
+    </Show>
+  );
+}
+
+function Conversation(props: ChatThreadProps) {
   const t = useT();
-  let viewport: HTMLDivElement | undefined;
   const messages = createMemo(() => flattenMessageDays(props.groups));
   const lastId = () => messages().at(-1)?.id;
-  const firstId = () => messages()[0]?.id;
-
   const [marker, setMarker] = createSignal<string | undefined>(untrack(() => props.lastReadId));
-  const [unseen, setUnseen] = createSignal(0);
-  const [jump, setJump] = createSignal(false);
+  const [atEnd, setAtEnd] = createSignal(false);
   const unreadBeforeId = createMemo(() => findUnreadDividerId(messages(), marker()));
+  const receipts = createMemo(() => placeReadReceipts(messages()));
 
-  let positioned = false;
-  let positionQueued = false;
-  let atBottom = true;
-  let previousLastId: string | undefined;
-  let reportedReadId: string | undefined;
-  let anchor: (ChatScrollAnchor & { firstId: string | undefined }) | undefined;
-  let loadRequested = false;
+  const entries = createMemo(() => {
+    const unread = unreadBeforeId();
+    const window = props.groupWindowMs ?? DEFAULT_CHAT_GROUP_WINDOW_MS;
+    return props.groups.flatMap((group, groupIndex) => groupMessages(group.messages, window).map(({ message, continued, sameMinute }, index): ChatThreadEntry => {
+      const first = index === 0;
+      const isUnread = message.id === unread;
+      return {
+        message,
+        day: first ? { date: group.date, label: group.label } : undefined,
+        continued: continued && !isUnread,
+        sameMinute: sameMinute && !isUnread,
+        unread: isUnread,
+        gap: first ? (groupIndex > 0 ? "day" : undefined) : continued && !isUnread ? undefined : "run",
+      };
+    }));
+  });
+  const newest = createMemo(() => entries().slice().reverse());
+
   let dismissTimer: ReturnType<typeof setTimeout> | undefined;
-
   const clearDismiss = () => {
     if (dismissTimer !== undefined) clearTimeout(dismissTimer);
     dismissTimer = undefined;
   };
   onCleanup(clearDismiss);
-
-  const relativeTop = (element: Element) => element.getBoundingClientRect().top - viewport!.getBoundingClientRect().top;
-  const rowBoxes = (): ChatRowBox[] => Array.from(viewport!.querySelectorAll<HTMLElement>("[data-message-id]"), row => {
-    const top = relativeTop(row);
-    return { id: row.dataset.messageId ?? "", top, bottom: top + row.getBoundingClientRect().height };
-  });
-  const rowById = (id: string) => Array.from(viewport!.querySelectorAll<HTMLElement>("[data-message-id]")).find(row => row.dataset.messageId === id);
-  const scrollToBottom = () => {
-    if (viewport) viewport.scrollTop = viewport.scrollHeight;
-    atBottom = true;
+  const collapseUnread = () => {
+    clearDismiss();
+    setMarker(lastId());
   };
 
+  let reportedReadId: string | undefined;
   const reportRead = () => {
     const id = lastId();
     if (id === undefined || id === reportedReadId) return;
     reportedReadId = id;
     if (id !== props.lastReadId) props.onReadUpTo?.(id);
   };
-  const collapseUnread = () => {
-    clearDismiss();
-    setMarker(lastId());
-  };
-
-  const maybeLoadOlder = () => {
-    if (!viewport || !positioned || !props.hasOlder || props.loadingOlder || loadRequested) return;
-    if (!isNearTop(viewport, props.topThreshold ?? DEFAULT_CHAT_TOP_THRESHOLD_PX)) return;
-    const picked = pickScrollAnchor(rowBoxes());
-    anchor = picked && { ...picked, firstId: firstId() };
-    loadRequested = true;
-    props.onLoadOlder();
-  };
-
-  // reacts to the current scroll position: read state, the "new" line timer, the jump button and paging.
-  const sync = () => {
-    if (!viewport) return;
-    atBottom = distanceFromBottom(viewport) <= (props.bottomThreshold ?? DEFAULT_CHAT_THREAD_BOTTOM_THRESHOLD_PX);
-    if (atBottom) {
-      setUnseen(0);
-      reportRead();
-      if (unreadBeforeId() !== undefined && dismissTimer === undefined) {
-        dismissTimer = setTimeout(collapseUnread, props.unreadDismissMs ?? DEFAULT_CHAT_UNREAD_DISMISS_MS);
-      }
-    } else {
-      clearDismiss();
-    }
-    setJump(showsJumpToLatest(viewport, unseen()));
-    maybeLoadOlder();
-  };
-
-  const position = () => {
-    positionQueued = false;
-    if (!viewport || positioned || messages().length === 0) return;
-    positioned = true;
-    const divider = viewport.querySelector(".hx-chat-messages__unread");
-    if (props.savedScrollTop !== undefined) viewport.scrollTop = props.savedScrollTop;
-    else if (divider) viewport.scrollTop += relativeTop(divider);
-    else scrollToBottom();
-    sync();
-  };
-  // waits for the "new" line of a fresh conversation to render before measuring.
-  const schedulePosition = () => {
-    if (positionQueued) return;
-    positionQueued = true;
-    queueMicrotask(position);
-  };
-
-  createEffect(on(() => props.conversationId, () => {
-    clearDismiss();
-    positioned = false;
-    atBottom = true;
-    anchor = undefined;
-    loadRequested = false;
-    reportedReadId = undefined;
-    previousLastId = untrack(lastId);
-    setUnseen(0);
-    setJump(false);
-    setMarker(untrack(() => props.lastReadId));
-    schedulePosition();
-  }));
 
   // a marker that arrives after the conversation opened still places the line.
   createEffect(on(() => props.lastReadId, id => {
     if (id !== undefined && untrack(marker) === undefined) setMarker(id);
   }, { defer: true }));
 
+  createEffect(() => {
+    if (!atEnd()) return clearDismiss();
+    reportRead();
+    if (unreadBeforeId() !== undefined && dismissTimer === undefined) {
+      dismissTimer = setTimeout(collapseUnread, props.unreadDismissMs ?? DEFAULT_CHAT_UNREAD_DISMISS_MS);
+    }
+  });
+
+  // arrivals while at the bottom, or your own, are read at once.
+  let previousLastId = untrack(lastId);
   createEffect(on(messages, list => {
     const appended = countAppended(list, previousLastId);
-    const wasAtBottom = atBottom;
     previousLastId = lastId();
-    if (!positioned) {
-      schedulePosition();
-      return;
-    }
-    if (anchor && anchor.firstId !== firstId()) {
-      const row = rowById(anchor.id);
-      if (viewport && row) viewport.scrollTop = anchoredScrollTop(viewport.scrollTop, relativeTop(row), anchor.offset);
-      anchor = undefined;
-      loadRequested = false;
-    }
-    if (appended > 0) {
-      const arrivals = list.slice(-appended);
-      if (wasAtBottom || arrivals.at(-1)?.direction === "own") {
-        scrollToBottom();
-        collapseUnread();
-        setUnseen(0);
-      } else {
-        setUnseen(count => count + arrivals.filter(message => message.direction === "theirs").length);
-      }
-    }
-    sync();
+    if (appended > 0 && (untrack(atEnd) || list.at(-1)?.direction === "own")) collapseUnread();
   }, { defer: true }));
 
-  createEffect(on(() => props.loadingOlder, (loading, previous) => {
-    if (loading || !previous) return;
-    queueMicrotask(() => {
-      anchor = undefined;
-      loadRequested = false;
-      sync();
-    });
-  }, { defer: true }));
+  const source: ListSource<ChatThreadEntry> = {
+    items: newest,
+    hasMore: direction => direction === "end" && props.hasOlder,
+    loadMore: async () => props.onLoadOlder(),
+    status: () => (props.loadingOlder ? "loading" : "idle"),
+  };
 
-  createEffect(on(() => props.hasOlder, () => queueMicrotask(maybeLoadOlder), { defer: true }));
-
-  const [listProps] = splitProps(props, [
-    "groups",
-    "groupWindowMs",
-    "avatar",
-    "showReactions",
-    "reactionOptions",
-    "onReact",
-    "onUnreact",
-    "showReaderNames",
-    "renderExtras",
-    "onMessagePointer",
-  ]);
+  const startAt = untrack((): ThreadStart | undefined => {
+    if (props.savedScrollTop !== undefined) return { offset: props.savedScrollTop };
+    const unread = unreadBeforeId();
+    return unread === undefined ? undefined : { key: unread };
+  });
 
   return (
-    <div class={joinClasses("hx-chat-thread", props.class)}>
-      <div
-        ref={element => (viewport = element)}
-        class="hx-chat-thread__viewport"
-        role="region"
-        aria-label={t("chat-history")}
-        tabIndex={0}
-        onScroll={event => {
-          props.onScrollPositionChange?.(props.conversationId, event.currentTarget.scrollTop);
-          sync();
-        }}
-      >
-        <Show when={messages().length > 0}>
-          <Show
-            when={props.hasOlder}
-            fallback={<p class="hx-chat-thread__edge" data-edge="start">{t("chat-start")}</p>}
-          >
-            <p class="hx-chat-thread__edge" data-edge="older" aria-live="polite">
-              {props.loadingOlder ? t("chat-loading-older") : ""}
-            </p>
+    <ThreadList
+      class={joinClasses("hx-chat-thread", props.class)}
+      source={source}
+      key={entry => entry.message.id}
+      label={t("chat-history")}
+      listLabel={t("chat-messages")}
+      empty={<EmptyState title={t("chat-no-messages")} />}
+      startAt={startAt}
+      follows={entry => entry.message.direction === "own"}
+      counts={entry => entry.message.direction === "theirs"}
+      threshold={props.topThreshold}
+      endThreshold={props.bottomThreshold}
+      onEndChange={setAtEnd}
+      onOffsetChange={offset => props.onScrollPositionChange?.(props.conversationId, offset)}
+    >
+      {entry => (
+        <div class="hx-chat-thread__entry" data-gap={entry().gap}>
+          <Show when={entry().day}>{day => <ChatDayLabel day={day()} />}</Show>
+          <Show when={entry().unread}>
+            <div class="hx-chat-messages__unread">{t("chat-unread")}</div>
           </Show>
-        </Show>
-        <ChatMessageList
-          {...listProps}
-          unreadBeforeId={unreadBeforeId()}
-          unreadLabel={t("chat-unread")}
-        />
-      </div>
-      <Show when={jump()}>
-        <button
-          type="button"
-          class="hx-chat-thread__jump"
-          data-count={unseen() > 0 ? unseen() : undefined}
-          onClick={() => {
-            scrollToBottom();
-            setUnseen(0);
-            setJump(false);
-            sync();
-          }}
-        >
-          {t("chat-jump-to-latest", { count: unseen() })}
-        </button>
-      </Show>
-    </div>
+          <ChatMessageRow
+            {...props}
+            element="div"
+            message={entry().message}
+            continued={entry().continued}
+            sameMinute={entry().sameMinute}
+            readers={receipts().get(entry().message.id)}
+          />
+        </div>
+      )}
+    </ThreadList>
   );
 }

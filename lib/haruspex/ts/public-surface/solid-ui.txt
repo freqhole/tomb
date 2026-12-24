@@ -55,9 +55,6 @@ ChatReactionRowProps
 ChatReactionTrigger
 ChatReactionTriggerProps
 ChatReader
-ChatScrollArea
-ChatScrollAreaProps
-ChatScrollMetrics
 ChatThread
 ChatThreadProps
 ConnectedAppView
@@ -70,7 +67,6 @@ ConnectionRowProps
 ConnectionStatus
 ConsentRequestView
 CreateGroup
-DEFAULT_CHAT_BOTTOM_THRESHOLD_PX
 DEFAULT_CHAT_GROUP_WINDOW_MS
 DEFAULT_CUSTOM_REACTION_MAX_LENGTH
 DEFAULT_LONG_PRESS_MOVE_TOLERANCE_PX
@@ -168,6 +164,9 @@ InstanceTrustView
 KeyRotationPicker
 KeyRotationPickerProps
 LifetimeChoice
+ListDirection
+ListSource
+ListStatus
 LostDeviceFlow
 LostDeviceFlowProps
 MemberAvatarItem
@@ -177,6 +176,7 @@ MemberAvatarStackSize
 MemberAvatarTone
 MembershipCredential
 MembershipCredentialView
+MemorySourceOptions
 MessageReactionController
 MessageReactionHandlers
 MessageReactionOptions
@@ -260,6 +260,11 @@ SegmentedChoice
 SegmentedChoiceClasses
 SegmentedChoiceOption
 SegmentedChoiceProps
+SettingsHub
+SettingsHubProps
+SettingsHubScreen
+SettingsReachability
+SettingsRequests
 SettingsScreen
 SettingsScreenClasses
 SettingsScreenProps
@@ -275,6 +280,9 @@ StatusBadge
 StatusBadgeClasses
 StatusBadgeProps
 SyncNoticeView
+ThreadList
+ThreadListProps
+ThreadStart
 ToggleRow
 ToggleRowClasses
 ToggleRowProps
@@ -283,13 +291,15 @@ TrustedGroupGrant
 UiI18nProvider
 VersionNotice
 VersionNoticeViewModel
+VirtualList
+VirtualListProps
 canvasResize
 checkAvatarFile
 createMessageReaction
 findUnreadDividerId
 firstRunModelFromBootstrap
 groupMessages
-isNearBottom
+memorySource
 placeReactionOverlay
 placeReadReceipts
 useT

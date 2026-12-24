@@ -38,7 +38,8 @@
 .hx-chat-messages__unread::before, .hx-chat-messages__unread::after { background: var(--hx-accent); }
 .hx-chat-messages ol { display: grid; margin: 0; padding: 0; list-style: none; }
 .hx-chat-messages__message {
-  --hx-chat-gutter: 2rem;
+  --hx-chat-avatar: 2rem;
+  --hx-chat-gutter: 3.25rem;
   position: relative;
   display: grid;
   grid-template-columns: var(--hx-chat-gutter) minmax(0, 1fr);
@@ -53,18 +54,33 @@
 .hx-chat-messages__message:not([data-continued="true"]):not(:first-child) { margin-block-start: var(--hx-space-3); }
 .hx-chat-messages__message[data-continued="true"] { padding-block: 0.125rem; }
 .hx-chat-messages__message:is(:hover, :focus-within) { background: var(--hx-surface-raised); }
-.hx-chat-messages__gutter { display: grid; justify-items: center; min-inline-size: 0; }
+/* the lane under the avatar: the avatar and status on the first row of a run, the time and status on later rows. */
+/* the status keeps one column at the inner edge on every row, so the marks line up down the thread. */
+.hx-chat-messages__gutter {
+  --hx-chat-status: 0.875rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--hx-chat-status);
+  align-items: center;
+  column-gap: 0.25rem;
+  row-gap: 0.125rem;
+  min-inline-size: 0;
+}
+.hx-chat-messages__gutter > .hx-avatar { grid-column: 1 / -1; justify-self: center; }
+.hx-chat-messages__gutter > .hx-chat-messages__status { grid-column: 2; }
+.hx-chat-messages__message[data-continued="true"] .hx-chat-messages__gutter { block-size: 1.5rem; }
 .hx-chat-messages__gutter > .hx-avatar {
   box-sizing: border-box;
-  inline-size: var(--hx-chat-gutter);
-  block-size: var(--hx-chat-gutter);
+  flex: none;
+  inline-size: var(--hx-chat-avatar);
+  block-size: var(--hx-chat-avatar);
   overflow: hidden;
   font-size: var(--hx-type-small);
 }
 .hx-chat-messages__gutter > .hx-avatar:not([class*="hx-avatar--"]) { background: var(--hx-surface-raised); color: var(--hx-text-muted); }
 .hx-chat-messages__gutter-time {
-  align-self: center;
-  max-inline-size: 100%;
+  grid-column: 1;
+  justify-self: end;
+  min-inline-size: 0;
   overflow: hidden;
   color: var(--hx-text-muted);
   font-size: 0.65rem;
@@ -73,7 +89,9 @@
   opacity: 0;
   transition: opacity var(--hx-motion-fast);
 }
-.hx-chat-messages__message:is(:hover, :focus-within) .hx-chat-messages__gutter-time { opacity: 1; }
+.hx-chat-messages__message:is(:hover, :focus-within) .hx-chat-messages__gutter-time:not([data-same-minute="true"]) { opacity: 1; }
+/* a message in the same minute as the one above shares its time; the exact time stays in the title. */
+.hx-chat-messages__gutter-time[data-same-minute="true"] { visibility: hidden; }
 .hx-chat-messages__body { min-inline-size: 0; }
 .hx-chat-messages__header {
   display: flex;
@@ -101,15 +119,10 @@
   white-space: nowrap;
 }
 .hx-chat-messages__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.hx-chat-messages__status {
-  margin-inline-start: var(--hx-space-2);
-  color: var(--hx-text-muted);
-  font-size: var(--hx-type-small);
-  white-space: nowrap;
-}
-.hx-chat-messages__status[data-status="pending"] { color: var(--hx-warning); }
+.hx-chat-messages__status { display: inline-flex; flex: none; color: var(--hx-text-muted); }
+.hx-chat-messages__status[data-status="delivered"] { color: var(--hx-accent); }
 .hx-chat-messages__status[data-status="failed"] { color: var(--hx-danger); }
-.hx-chat-messages__delivered-icon { inline-size: 1.15em; block-size: 1.15em; vertical-align: -0.2em; }
+.hx-chat-messages__status-icon { inline-size: var(--hx-chat-status); block-size: var(--hx-chat-status); }
 .hx-chat-messages__readers {
   grid-column: 1 / -1;
   display: flex;

@@ -101,7 +101,7 @@ function projectDevices({ currentKey, history, now, activity }: CoreSnapshot["de
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, groups, audience, reachability, findings, devices, versionNotices, connection }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, groups, audience, reachability, settings, findings, devices, versionNotices, connection }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -200,6 +200,7 @@ export function projectSnapshot(
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),
     presence: { audience },
     reachability,
+    settings,
     devices: projectDevices(devices),
     attempts: Object.fromEntries([...attempts].map(([id, attempt]) => [id, attempt.view])),
     findings: unmapped,

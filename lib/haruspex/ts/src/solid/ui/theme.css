@@ -10,6 +10,7 @@
 @import "./accounts/auth-form.css";
 @import "./accounts/lychgate-selector.css";
 @import "./accounts/lychgate-account.css";
+@import "./list/list.css";
 @import "./chat/chat.css";
 @import "./chat/chat-extras.css";
 @import "./chat/reactions/reactions.css";
@@ -34,6 +35,7 @@
 @import "./network/network.css";
 @import "./devices/devices.css";
 @import "./settings/settings.css";
+@import "./settings/hub/settings-hub.css";
 @import "./requests/request-box.css";
 
 :is(.hx-panel-popover__tabs, .hx-inbox-panel nav) {

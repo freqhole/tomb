@@ -1,0 +1,21 @@
+{
+  "name": "locked-setting-cannot-change",
+  "cast": ["nancy", "butch"],
+  "peers": { "nancy": {
+    "reachability": "default",
+    "locks": { "requests": { "value": "not_allowed", "reason": "a school account" } }
+  } },
+  "steps": [
+    { "peer": "nancy", "expect": { "settings": {
+      "requests": "not_allowed", "locks": { "requests": { "value": "not_allowed", "reason": "a school account" } }
+    } } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "requests": "allowed" }, "refused": "locked" } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "requests": "allowed", "presence": "nobody" }, "refused": "locked" } },
+    { "peer": "nancy", "expect": { "settings": { "requests": "not_allowed", "presence": "friends" } } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "requests": "not_allowed", "presence": "nobody" } } },
+    { "peer": "nancy", "expect": { "settings": { "requests": "not_allowed", "presence": "nobody" } } },
+    { "peer": "butch", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "incoming": { "$length": 0 } } } }
+  ]
+}

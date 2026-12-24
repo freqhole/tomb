@@ -2,7 +2,6 @@ import { z } from "zod";
 import { canonicalJson, CanonicalJsonError } from "../record/canonical.js";
 import { DEFAULT_RECORD_LIMITS, measureJson } from "../record/extra.js";
 import { socialRecordSchema, type SocialRecord } from "../social/core/contracts.js";
-import { REACHABILITY } from "../social/profile/reachability.js";
 import { validateBio, validateDisplayName } from "../social/profile/profile.js";
 import { normalizeAlias } from "../social/friend/labels.js";
 import { isAgentName } from "../version/agent.js";
@@ -28,16 +27,19 @@ export const profileFields = z.strictObject({
   accent: z.int().nullable(),
   avatar: z.string().regex(/^blake3:[a-f0-9]{64}$/i).nullable(),
 }).partial();
+// reachability is per device and no longer synced: a record from an older release that still carries
+// it keeps the field as sent, and it is never read.
 export const settingsFields = z.strictObject({
   audience: z.enum(["nobody", "friends", "everyone"]),
-  reachability: z.enum(REACHABILITY),
   relay_policy: z.strictObject({
     holdFor: z.enum(["friends", "nobody"]),
     maxItems: cap, maxPerPeer: cap, maxPerTarget: cap, maxPayloadBytes: cap, maxTtlMs: cap,
   }),
+  requests: z.enum(["allowed", "not_allowed"]),
 }).partial();
-const profileBody = profileFields.extend({ ...envelope, field_hlc: fieldHlc });
-const settingsBody = settingsFields.extend({ ...envelope, field_hlc: fieldHlc });
+// a field added by a later release is kept as sent and not read; the known fields still merge.
+const profileBody = z.object({ ...profileFields.shape, ...envelope, field_hlc: fieldHlc }).passthrough();
+const settingsBody = z.object({ ...settingsFields.shape, ...envelope, field_hlc: fieldHlc }).passthrough();
 export const DEVICE_PLATFORMS = ["web", "desktop", "android", "ios", "server", "other"] as const;
 export type DevicePlatform = typeof DEVICE_PLATFORMS[number];
 /** what a device says about its own use; only the device itself writes it, so it merges as one value. */

@@ -1,9 +1,10 @@
 import { Show } from "solid-js";
 import type { MembershipCredentialView } from "../../../panel/view-models/groups.js";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 
 export function MembershipCredential(props: { model: MembershipCredentialView; onRenew: () => void }) {
   const t = useT();
+  const date = useDateFormatter();
   const caption = () => {
     const lifetime = props.model.lifetime;
     if (!lifetime) return t("groups-credential-away-default");
@@ -20,7 +21,7 @@ export function MembershipCredential(props: { model: MembershipCredentialView; o
         <dt>{t("groups-issued-by")}</dt><dd>{props.model.issuer}</dd>
         <dt>{t("groups-credential-lifetime")}</dt><dd>{caption()}</dd>
         <Show when={props.model.lifetime?.kind !== "never" && props.model.expires}>{expires => (
-          <><dt>{t("groups-expires")}</dt><dd><time dateTime={expires().dateTime}>{expires().label}</time></dd></>
+          <><dt>{t("groups-expires")}</dt><dd><time dateTime={expires().dateTime}>{date(expires().dateTime) || expires().label}</time></dd></>
         )}</Show>
       </dl>
       <p role="status">{t(`groups-credential-${props.model.status}`)}</p>

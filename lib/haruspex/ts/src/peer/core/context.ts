@@ -47,6 +47,9 @@ import { profileFields, settingsFields } from "../../sync/records.js";
 import type { SyncRecord } from "../../sync/merge.js";
 import type { AvatarExchange } from "./avatar/port.js";
 import { createVersionGate, type VersionOptions } from "./version/gate.js";
+import {
+  lockedValue, projectPolicy, type RequestsAnswer, type SettingLocks, type SettingValues,
+} from "./settings/rules.js";
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export interface EmergentItem {
@@ -83,6 +86,12 @@ export interface CoreContextOptions extends VersionOptions {
    * sent to anyone.
    */
   readonly profileDisclosure?: ProfilePolicy;
+  /**
+   * `locks`: settings the app fixes, each with the reason the person sees; the person's own answers
+   * stay stored underneath. `requests`: the starting answer to whether strangers may send friend
+   * requests, used until an answer is stored.
+   */
+  readonly settings?: { readonly locks?: SettingLocks; readonly requests?: RequestsAnswer };
   /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
    * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).
@@ -178,8 +187,11 @@ export class CoreContext {
   presence!: Presence;
   relay!: Relay;
   links?: LinkIntake;
+  /** the settings as the person chose them; `audience`, `reachability` and `requests` are them with the app's locks. */
+  readonly chosen: Partial<SettingValues>;
   audience: PresenceAudience;
   reachability: Reachability = "nobody";
+  requests?: RequestsAnswer;
   relayPolicy: RelayPolicy;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
@@ -201,6 +213,7 @@ export class CoreContext {
     }
     this.versions = createVersionGate(options, () => this.relay.features, options.onChange);
     this.audience = options.presence?.audience ?? DEFAULT_PRESENCE_AUDIENCE;
+    this.chosen = { presence: this.audience };
     this.relayPolicy = options.relay?.policy ?? DEFAULT_RELAY_POLICY;
     this.store = serializeStore(options.store, options.onChange, sync ? () => {
       const { scope, prepare } = this.syncStore;
@@ -288,7 +301,10 @@ export class CoreContext {
     }
     const { records } = await this.syncStore.initialize({
       own_profile: { ...this.profile, avatar: this.profile.avatar ?? null, accent: this.profile.accent ?? null },
-      peer_settings: { audience: this.audience, reachability: this.reachability, relay_policy: this.relayPolicy },
+      peer_settings: {
+        audience: this.chosen.presence, relay_policy: this.relayPolicy,
+        ...(this.chosen.requests === undefined ? {} : { requests: this.chosen.requests }),
+      },
     });
     await this.applySyncView(records);
   }
@@ -302,12 +318,12 @@ export class CoreContext {
         Object.assign(this.profile, profile);
         Object.assign(this.intro, profile);
       } else if (kind === "peer_settings") {
-        const settings = settingsFields.parse(Object.fromEntries(
+        const { relay_policy, audience, requests } = settingsFields.parse(Object.fromEntries(
           Object.entries(record).filter(([key]) => Object.hasOwn(settingsFields.shape, key)),
         ));
-        this.audience = settings.audience ?? this.audience;
-        this.reachability = settings.reachability ?? this.reachability;
-        this.relayPolicy = settings.relay_policy ?? this.relayPolicy;
+        this.relayPolicy = relay_policy ?? this.relayPolicy;
+        this.storeSettings({ presence: audience, requests });
+        await this.projectAnswers();
       } else if (kind !== "device_activity") {
         const party = kind === "friend_edge" ? record.peer_key : kind === "pending_request" ? record.from : record.to;
         const text = typeof party === "object" && party !== null && "key" in party ? party.key : party;
@@ -322,6 +338,35 @@ export class CoreContext {
     }
     this.presence.ensureTicking();
     this.options.onChange?.();
+  }
+
+  /** takes the person's settings and applies the app's locks over them. */
+  storeSettings(change: Partial<SettingValues>): void {
+    for (const [key, value] of Object.entries(change)) if (value !== undefined) Object.assign(this.chosen, { [key]: value });
+    const locks = this.options.settings?.locks;
+    const { presence = this.audience, reachability = this.reachability, requests } = this.chosen;
+    this.audience = lockedValue("presence", presence, locks);
+    this.reachability = lockedValue("reachability", reachability, locks);
+    this.requests = locks?.requests?.value ?? requests;
+  }
+
+  /** writes the request answer into the stored social policy, when it changes it. */
+  async projectAnswers(): Promise<void> {
+    const requests = this.requests;
+    if (requests === undefined) return;
+    const tx = await this.store.begin();
+    try {
+      const { policy } = await tx.load(scopeFor(this.key, [], ["social_policy"]));
+      const next = projectPolicy(policy, requests);
+      if (next !== policy) {
+        const record = { ...next, rev: policy.rev + 1, updated_at: this.clock.now() };
+        await tx.apply({ operations: [{ op: "upsert", record: { kind: "social_policy", record } }], claim: null, rateWindows: [], policyTrace: [] });
+      }
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback().catch(() => undefined);
+      throw error;
+    }
   }
 
   async writeSyncFields(kind: "own_profile" | "peer_settings", change: Record<string, unknown>): Promise<void> {

@@ -293,6 +293,16 @@ impl Bootstrap {
         self.0.ports.link.is_some()
     }
 
+    /// cancels linking and closes the active peer, if any.
+    pub async fn shutdown(&self) -> Result<(), BootstrapError> {
+        self.cancel().await?;
+        let _active = self.begin()?;
+        if let BootstrapState::Ready { peer } = self.state() {
+            peer.shutdown().await.map_err(BootstrapError::failed)?;
+        }
+        Ok(())
+    }
+
     fn publish(&self, state: BootstrapState) {
         self.0.state.send_replace(state);
         if let Some(changed) = &self.0.ports.on_change {

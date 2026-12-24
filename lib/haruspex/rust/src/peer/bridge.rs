@@ -324,6 +324,17 @@ impl PeerBridge {
         }
     }
 
+    /// closes the active peer and its transport.
+    pub async fn shutdown(&self) -> Result<(), BridgeError> {
+        match &self.target {
+            Target::Peer(core) => core
+                .shutdown()
+                .await
+                .map_err(|error| BridgeError::new("failed", error)),
+            Target::Bootstrap(bootstrap) => bootstrap.shutdown().await.map_err(bootstrap_error),
+        }
+    }
+
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, BridgeError> {
         match &self.target {
             Target::Peer(core) => call(core, method, params).await,

@@ -362,6 +362,16 @@ impl PeerCore {
         }
     }
 
+    /// stops inbound work and closes the transport.
+    pub async fn shutdown(&self) -> std::io::Result<()> {
+        if let Some(link) = self.device_link() {
+            link.cancel();
+        }
+        self.subscription.cancel();
+        self.inner.tasks.lock().unwrap().abort_all();
+        self.inner.options.transport.shutdown().await
+    }
+
     #[cfg(feature = "test-utils")]
     pub(crate) async fn remember_scenario_peer(&self, peer: &PeerKey) -> Result<(), PeerError> {
         self.inner.ensure_hydrated().await?;

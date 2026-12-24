@@ -2,11 +2,13 @@ import { encodeLink, linkHello } from "../../devices/link/wire.js";
 import type { PeerKey } from "../../identity/index.js";
 import { GROUP_FEATURES, type GroupMessage } from "../../peer/core/groups/wire.js";
 import { decodeWire, encodeWire, RELAY_PULL_FEATURE, type WireMessage } from "../../peer/core/relay/session.js";
+import type { ProfileResponseMessage } from "../../protocol/messages.js";
 import { RELAY_ITEMS_FEATURE } from "../../relay/messages.js";
 import type { Transport } from "../../transport/ports.js";
 
 export function createProbe(transport: Transport) {
   let last: { replies: number; closed: number; pullAdvertised: boolean } | undefined;
+  let profileReply: unknown;
   return {
     read: () => last,
     async groups(to: PeerKey, identity: PeerKey, messages: readonly GroupMessage[]) {
@@ -67,5 +69,27 @@ export function createProbe(transport: Transport) {
       }
       return { ok: true as const };
     },
+    /** asks `to` for its profile as this probe's key would see it: the reply, or "silent". */
+    async profile(to: PeerKey) {
+      const dial = await transport.dial(to);
+      if (!dial.ok) return { ok: false as const, error: "could not dial profile probe" };
+      try {
+        await dial.stream.send(encodeWire({ type: "profile-request", v: 1 }));
+        const response = await dial.stream.frames()[Symbol.asyncIterator]().next();
+        const reply = response.done ? undefined : decodeWire(response.value) as ProfileResponseMessage | undefined;
+        profileReply = reply === undefined ? "silent" : {
+          name: reply.username, bio: reply.bio, avatar: reply.avatarDataUrl, accent: reply.accentColor ?? null,
+          ext: extVersions(reply.ext as Record<string, { v: number }> | undefined),
+        };
+      } finally {
+        dial.stream.close();
+      }
+      return { ok: true as const };
+    },
+    readProfile: () => profileReply,
   };
 }
+
+/** profile ext namespaces as "name:version", sorted and comma-joined, for compact expectations. */
+export const extVersions = (ext: Readonly<Record<string, { v: number } | number>> = {}) =>
+  Object.entries(ext).map(([namespace, value]) => `${namespace}:${typeof value === "number" ? value : value.v}`).sort().join(",");

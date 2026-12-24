@@ -8,11 +8,22 @@ use haruspex::{
     version::{evaluate_peer, Verdict},
 };
 
+// settings scenarios the ts runner passes and rust has not built yet; POL-2r removes this list.
+const UNIMPLEMENTED: &[&str] = &[
+    "locked-setting-cannot-change",
+    "no-other-frame-admitted-under-nobody",
+    "nobody-still-syncs-with-siblings",
+    "presence-change-changes-behavior",
+    "reach-is-per-device",
+    "requests-not-allowed-drops-silently",
+    "settings-sync-to-sibling",
+];
+
 #[tokio::test]
 async fn shared_peer_scenarios() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
     let mut paths: Vec<_> = [
-        "", "avatar", "devices", "groups", "profile", "sync", "version",
+        "", "avatar", "devices", "groups", "profile", "settings", "sync", "version",
     ]
     .into_iter()
     .flat_map(|dir| fs::read_dir(fixtures.join(dir)).unwrap())
@@ -32,6 +43,10 @@ async fn shared_peer_scenarios() {
     for path in paths {
         let stem = path.file_stem().unwrap().to_str().unwrap();
         assert!(names.insert(stem.to_owned()), "duplicate scenario: {stem}");
+        if UNIMPLEMENTED.contains(&stem) {
+            println!("{stem} | pinned | POL-2r");
+            continue;
+        }
         let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let name = scenario.name.as_str();

@@ -3,7 +3,7 @@ import type { AddFriendTab, AddFriendViewModel } from "../../../panel/view-model
 import { PersonRow } from "../people/person-row.jsx";
 import { ProfileCard } from "../people/profile-card.jsx";
 import { StatusBadge } from "../people/status-badge.jsx";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { PeerIdScanner } from "./peer-id-scanner.jsx";
 
 export interface AddFriendSheetClasses {
@@ -33,6 +33,7 @@ export interface AddFriendSheetProps {
 
 export function AddFriendSheet(props: AddFriendSheetProps) {
   const t = useT();
+  const date = useDateFormatter();
   const [cameraSupported, setCameraSupported] = createSignal(false);
   const [scanning, setScanning] = createSignal(false);
   let scanButton: HTMLButtonElement | undefined;
@@ -67,7 +68,7 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
           <div class={`hx-sheet__status ${props.classes?.status ?? ""}`} role="status">
             <StatusBadge text={props.model.status} />
             <Show when={props.model.feedback?.time}>
-              {time => <time dateTime={time().dateTime}>{time().label}</time>}
+              {time => <time dateTime={time().dateTime}>{date(time().dateTime) || time().label}</time>}
             </Show>
             <p>{props.model.detail}</p>
           </div>

@@ -12,8 +12,8 @@ use crate::{
     friend::FriendStatus,
     identity::{foundation::KeyScheme, Ed25519Signer, PeerKey},
     peer::{
-        load_or_create_key, DialErrorKind, IrohAddressBook, IrohTransport, PeerCore, PeerOptions,
-        Transport, PEER_CORE_APP,
+        load_or_create_key, DialErrorKind, IrohAddressBook, IrohTransport, PeerBridge, PeerCore,
+        PeerOptions, Transport, PEER_CORE_APP,
     },
     protocol::{BrowseCapability, Capabilities, CoreMessage, FriendzMessage},
     record::{Envelope, Enveloped},
@@ -164,6 +164,66 @@ async fn send_hello(transport: &IrohTransport, from: &PeerKey, to: &PeerKey) {
     };
     assert_eq!(node_id, to.canonical_text().unwrap());
     stream.close();
+}
+
+#[tokio::test]
+async fn shutdown_is_idempotent_and_stops_inbound_frames() {
+    let signer_a = Ed25519Signer::from_seed(&[21; 32]);
+    let signer_b = Ed25519Signer::from_seed(&[22; 32]);
+    let endpoint_a = endpoint(&[21; 32]).await;
+    let endpoint_b = endpoint(&[22; 32]).await;
+    let mut book = TestAddressBook::default();
+    book.0
+        .insert(signer_b.key().clone(), direct_addr(&endpoint_b));
+    let transport_a =
+        IrohTransport::new(endpoint_a, signer_a.key().clone(), Some(Arc::new(book))).unwrap();
+    let transport_b = IrohTransport::new(endpoint_b, signer_b.key().clone(), None).unwrap();
+    let (delivered, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let _registration = transport_b.on_stream(Arc::new(move |_, stream| {
+        let delivered = delivered.clone();
+        Box::pin(async move {
+            while stream.next_frame().await?.is_some() {
+                let _ = delivered.send(());
+            }
+            Ok(())
+        })
+    }));
+    let stream = transport_a.dial(signer_b.key()).await.unwrap();
+    let frame = serde_json::to_vec(&FriendzMessage::Core(CoreMessage::Hello {
+        v: 1,
+        node_id: signer_a.key().canonical_text().unwrap(),
+        username: None,
+        avatar_blob_id: None,
+        capabilities: Capabilities::new(BrowseCapability::Knock),
+    }))
+    .unwrap();
+    stream.send(frame.clone()).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .unwrap()
+        .unwrap();
+
+    transport_b.shutdown().await.unwrap();
+    transport_b.shutdown().await.unwrap();
+    let _ = stream.send(frame).await;
+    assert!(transport_a.dial(signer_b.key()).await.is_err());
+    assert!(received.try_recv().is_err());
+    transport_a.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn bridge_shutdown_closes_the_peer_endpoint() {
+    let signer = Arc::new(Ed25519Signer::from_seed(&[23; 32]));
+    let endpoint = endpoint(&[23; 32]).await;
+    let transport =
+        Arc::new(IrohTransport::new(endpoint.clone(), signer.key().clone(), None).unwrap());
+    let store = social_store(signer.key()).await;
+    let core = peer(signer.key(), "shutdown", store, transport, signer.clone());
+    let bridge = PeerBridge::new(core);
+
+    bridge.shutdown().await.unwrap();
+    assert!(endpoint.is_closed());
+    bridge.shutdown().await.unwrap();
 }
 
 async fn wait_for_incoming_request(core: &PeerCore, from: &PeerKey) -> String {

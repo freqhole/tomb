@@ -28,6 +28,7 @@ import type { CoreContext } from "./context.js";
 import { isFriend } from "./devices/directory.js";
 import { agreesOnGroups } from "./groups/wire.js";
 import { decisionIds, scopeFor } from "./ids.js";
+import { capPending } from "./pending-cap.js";
 import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
 import { profileReply, receiveProfileExt } from "./profile/index.js";
@@ -104,7 +105,10 @@ async function handleFriend(
   }
   if (event.type === "incoming_friend_request") {
     // a dropped request leaves no row, so the peer is not added to what this peer reads.
-    if (result.value.decision.delta.operations.length > 0) await ctx.remember(from);
+    if (result.value.decision.delta.operations.length > 0) {
+      await ctx.remember(from);
+      await capPending(ctx);
+    }
   } else if (!silent && event.event.outcome === "accepted") {
     // a new friend should see us online without waiting for the next heartbeat.
     ctx.track(ctx.presence.beatTo(from));
@@ -283,6 +287,14 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       let from = device;
       try {
         if (quiet) {
+          // under nobody the only stream taken is device sync from a verified sibling; nothing else.
+          const sibling = sync && kind === "hello" && frame.byteLength <= MAX_SYNC_BYTES
+            && (await ctx.devices?.resolve(device))?.kind === "own_sibling";
+          const first = sibling ? decodeWire(frame) : undefined;
+          if (sync && first?.type === "hello" && offersSync(first)) {
+            await sync.accept(device, stream, frames, first);
+            return;
+          }
           ctx.inboundBudget.drop(device, kind);
           return;
         }

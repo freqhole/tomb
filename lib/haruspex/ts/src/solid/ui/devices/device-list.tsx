@@ -1,10 +1,13 @@
 import { For, Show } from "solid-js";
 import type { DeviceListView } from "../../../panel/view-models/devices.js";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 
 function DeviceInfo(props: { device: DeviceListView["devices"][number]; current?: boolean; removed?: boolean }) {
   const t = useT();
+  const date = useDateFormatter();
   const sightings = () => props.device.seenBy ?? [];
+  const latest = () => sightings().reduce((best, item) =>
+    (Date.parse(item.dateTime) || 0) > (Date.parse(best.dateTime) || 0) ? item : best);
   return (
     <div>
       <strong>{props.device.name}</strong>
@@ -13,12 +16,12 @@ function DeviceInfo(props: { device: DeviceListView["devices"][number]; current?
         <Show when={!props.current}>
           <p class="hx-flow__detail">
             <Show when={props.device.lastSeen} fallback={t("devices-not-seen")}>{seen => (
-              <time dateTime={seen().dateTime}>{t("devices-last-seen", { when: seen().label })}</time>
+              <time dateTime={seen().dateTime}>{t("devices-last-seen", { when: date(seen().dateTime) || seen().label })}</time>
             )}</Show>
           </p>
         </Show>
       }>{active => (
-        <p class="hx-flow__detail"><time dateTime={active().dateTime}>{t("devices-activity-last-active", { when: active().label })}</time></p>
+        <p class="hx-flow__detail"><time dateTime={active().dateTime}>{t("devices-activity-last-active", { when: date(active().dateTime) || active().label })}</time></p>
       )}</Show>
       <Show when={props.device.app}>{app => (
         <p class="hx-flow__detail">{t("devices-activity-app", app())}</p>
@@ -27,17 +30,21 @@ function DeviceInfo(props: { device: DeviceListView["devices"][number]; current?
         <span class="hx-device-conflict" role="note">{t("devices-conflict-badge")}</span>
         <p class="hx-flow__detail">{t("devices-conflict-detail")}</p>
       </Show>
-      <For each={sightings().slice(0, 3)}>{sighting => (
-        <p class="hx-flow__detail">{t("devices-sightings-seen", {
-          who: sighting.label, when: sighting.dateTime,
-        })}</p>
-      )}</For>
-      <Show when={sightings().length > 3}>
-        <p class="hx-flow__detail">{t("devices-sightings-more", { n: sightings().length - 3 })}</p>
+      <Show when={sightings().length}>
+        <details>
+          <summary>{t("devices-sightings-summary", {
+            n: sightings().length, when: date(latest().dateTime) || latest().dateTime,
+          })}</summary>
+          <For each={sightings()}>{sighting => (
+            <p class="hx-flow__detail">{t("devices-sightings-seen", {
+              who: sighting.label, when: date(sighting.dateTime) || sighting.dateTime,
+            })}</p>
+          )}</For>
+        </details>
       </Show>
       <Show when={props.removed && props.device.afterRemoval && sightings()[0]}>{sighting => (
         <p class="hx-flow-notice hx-device-alert" role="alert">{t("devices-sightings-after-removal", {
-          who: sighting().label, when: sighting().dateTime,
+          who: sighting().label, when: date(sighting().dateTime) || sighting().dateTime,
         })}</p>
       )}</Show>
     </div>

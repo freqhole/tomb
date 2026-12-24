@@ -102,13 +102,9 @@ export { ChatReactionRow, type ChatReactionRowProps } from "./chat/reactions/rea
 export { ChatThread, type ChatThreadProps } from "./chat/thread/thread.jsx";
 export { findUnreadDividerId, placeReadReceipts } from "./chat/thread/thread-logic.js";
 export type { ChatReaction, ChatReactionOption, ChatReader } from "./chat/types.js";
-export {
-  ChatScrollArea,
-  DEFAULT_CHAT_BOTTOM_THRESHOLD_PX,
-  isNearBottom,
-  type ChatScrollAreaProps,
-  type ChatScrollMetrics,
-} from "./chat/thread/scroll-area.jsx";
+export { memorySource, type ListDirection, type ListSource, type ListStatus, type MemorySourceOptions } from "./list/source.js";
+export { VirtualList, type VirtualListProps } from "./list/virtual-list.jsx";
+export { ThreadList, type ThreadListProps, type ThreadStart } from "./list/thread-list.jsx";
 export {
   FRIEND_CONTEXT_MENU_ACTIONS,
   FriendContextMenu,
@@ -211,6 +207,13 @@ export {
   type SettingsScreenProps,
   type SettingsToggleView,
 } from "./settings/settings-screen.jsx";
+export {
+  SettingsHub,
+  type SettingsHubProps,
+  type SettingsHubScreen,
+  type SettingsReachability,
+  type SettingsRequests,
+} from "./settings/hub/settings-hub.jsx";
 export { RequestBoxHeader, type RequestBoxHeaderClasses, type RequestBoxHeaderProps, type RequestBoxName } from "./requests/request-box-header.jsx";
 export {
   RequestItem,

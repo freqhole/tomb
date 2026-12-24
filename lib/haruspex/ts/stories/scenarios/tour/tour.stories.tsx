@@ -16,6 +16,7 @@ import { closeSocialScenarioWorld, createSocialScenarioWorld, type SocialScenari
 import { FriendRequestCast } from "../friends/friend-request-cast";
 import { createPanelScenarioControls } from "../panel/scenario-controls";
 import { ConversationScenario } from "../chat/conversation-scenario";
+import { GroupConversationScenario } from "../chat/group-conversation-scenario";
 import { CrossAppInboxScenario } from "../inbox/cross-app-scenario";
 import "./tour.css";
 
@@ -36,6 +37,7 @@ const slides: readonly {
   { id: "add", title: "add a friend", detail: "a request uses the other person's peer ID and an optional introduction. the sample cast supplies both fields and can respond to the request.", seed: "empty", tab: "friends", adding: true },
   { id: "groups", title: "groups", detail: "groups bring people together around a shared activity. a group can be created and friends can be invited.", seed: "friends" },
   { id: "chat", title: "conversation", detail: "messages and reactions appear in a conversation. the guide can simulate a message from sluggo; delivery and read receipts are simulated.", seed: "friends" },
+  { id: "group-chat", title: "group conversation", detail: "a group has a shared conversation. after a message is sent, someone in the sample record club may reply, react, or stay quiet; the replies are simulated.", seed: "friends" },
   { id: "devices", title: "linked devices", detail: "devices can share an identity. this preview shows device management and the matching-words step used when linking.", seed: "friends" },
   { id: "apps", title: "app connections", detail: "apps can request specific access. this preview shows a sample consent request and connected apps.", seed: "friends" },
   { id: "inbox", title: "cross-app inbox", detail: "an inbox can show items from different apps. these sample cards only report selected actions; they do not open or deliver content.", seed: "friends" },
@@ -82,7 +84,7 @@ function GuidedTour() {
     timer = undefined;
   };
   const pause = () => {
-    if (["link", "chat", "inbox"].includes(slides[index()].id)) return;
+    if (["link", "chat", "group-chat", "inbox"].includes(slides[index()].id)) return;
     if (driving || (busy() && !operation)) return;
     cancel();
     setStatus("automatic navigation paused.");
@@ -105,7 +107,7 @@ function GuidedTour() {
     cancel();
     setError(undefined);
     const slide = slides[index()];
-    if (["setup", "link", "chat", "groups", "apps", "inbox", "devices"].includes(slide.id)) {
+    if (["setup", "link", "chat", "group-chat", "groups", "apps", "inbox", "devices"].includes(slide.id)) {
       setStatus(slide.id === "setup" ? "identity setup can create or link a profile." : "the sample is ready.");
       return;
     }
@@ -220,7 +222,7 @@ function GuidedTour() {
   return (
     <main class="sb-tour">
       <section ref={element => { panel = element; }} class="sb-tour__panel"
-        aria-label={["chat", "inbox"].includes(slides[index()].id) ? "sample scenario" : "sample social panel"}
+        aria-label={["chat", "group-chat", "inbox"].includes(slides[index()].id) ? "sample scenario" : "sample social panel"}
         onPointerDown={pause} onKeyDown={pause}
         onClick={event => {
           if (driving) return;
@@ -228,7 +230,7 @@ function GuidedTour() {
           if (target?.dataset.tour === "panel-trigger" && slides[index()].id !== "setup") setStatus("the avatar controls the social panel.");
           else if (target?.dataset.tour?.startsWith("tab-")) setStatus(`the ${target.dataset.tour.slice(4)} tab is open.`);
         }}>
-        <Show when={["chat", "inbox"].includes(slides[index()].id)} fallback={<Pane cast="nancy">
+        <Show when={["chat", "group-chat", "inbox"].includes(slides[index()].id)} fallback={<Pane cast="nancy">
           <Show when={slides[index()].id === "setup"} fallback={
             <Show keyed when={world()} fallback={<p role="status">preparing the sample world</p>}>
               {current => slides[index()].id === "link"
@@ -249,7 +251,11 @@ function GuidedTour() {
           </Show>
         </Pane>}>
           <Show when={actionsMount()}>{mount => (
-            <Show when={slides[index()].id === "chat"} fallback={<CrossAppInboxScenario actionsMount={mount()} onStatus={setStatus} />}>
+            <Show when={slides[index()].id === "chat"} fallback={
+              <Show when={slides[index()].id === "group-chat"} fallback={<CrossAppInboxScenario actionsMount={mount()} onStatus={setStatus} />}>
+                <GroupConversationScenario onStatus={setStatus} />
+              </Show>
+            }>
               <ConversationScenario actionsMount={mount()} onStatus={setStatus} />
             </Show>
           )}</Show>
@@ -380,6 +386,11 @@ export const Guided: Story = {
     await expect(guide.getByRole("status")).toHaveTextContent("nancy added a sample reaction");
     await context.userEvent.type(nancyChat.getByRole("textbox", { name: "message" }), "one more note{Enter}");
     await expect(guide.getByRole("status")).toHaveTextContent("nancy's sample message is queued");
+    await context.userEvent.click(guide.getByRole("button", { name: "next" }));
+    await expect(await guide.findByRole("heading", { name: "group conversation" })).toBeVisible();
+    await context.userEvent.type(await canvas.findByRole("textbox", { name: "message" }), "who is bringing the deck?{Enter}");
+    await waitFor(() => expect(guide.getByRole("status")).toHaveTextContent("nancy's message was delivered"), { timeout: 3000 });
+    await waitFor(() => expect(guide.getByRole("status")).toHaveTextContent(/replied|reacted|nobody answered/), { timeout: 4000 });
     await context.userEvent.click(guide.getByRole("button", { name: "next" }));
     await expect(await guide.findByRole("heading", { name: "linked devices" })).toBeVisible();
     await delay(900, new AbortController().signal);

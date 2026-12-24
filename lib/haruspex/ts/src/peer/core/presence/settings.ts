@@ -1,11 +1,21 @@
-// one small stored setting of the peer core: who may see it online. it lives in an opaque social
-// record, so it survives a restart and needs no schema of its own.
+// the peer core's settings kept on this device: its reachability always, and who may see it online
+// and the request answer when device sync is off. they live in an opaque social record, so they
+// survive a restart and need no schema of their own.
 
 import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
 import type { PresenceAudience } from "../../../social/profile/presence.js";
 import type { Reachability } from "../../../social/profile/reachability.js";
 import { RecordIdSchema } from "../../../social/core/primitives.js";
+import { settingsFields } from "../../../sync/records.js";
 import type { CoreContext } from "../context.js";
+import type { RequestsAnswer } from "../settings/rules.js";
+
+/** what the local record holds; the names are the stored ones, kept from earlier releases. */
+export interface LocalSettings {
+  readonly audience?: PresenceAudience;
+  readonly reachability?: Reachability;
+  readonly requests?: RequestsAnswer;
+}
 
 const SETTING_KIND = "peer_core_setting";
 const POLICY_ID = RecordIdSchema.parse("presence_audience");
@@ -26,8 +36,14 @@ export async function loadSettings(ctx: CoreContext): Promise<Record<string, unk
   }
 }
 
+/** the request answer a saved record holds; one that does not parse counts as unanswered. */
+export function storedRequests(saved: Record<string, unknown>): RequestsAnswer | undefined {
+  const requests = settingsFields.shape.requests.safeParse(saved.requests);
+  return requests.success ? requests.data : undefined;
+}
+
 export async function saveSettings(
-  ctx: CoreContext, change: { audience: PresenceAudience } | { reachability: Reachability },
+  ctx: Pick<CoreContext, "store" | "clock">, change: LocalSettings,
 ): Promise<void> {
   const tx = await ctx.store.begin();
   try {

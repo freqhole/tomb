@@ -1,32 +1,37 @@
-import { Show } from "solid-js";
+import { createSignal } from "solid-js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";
-import { useT } from "../i18n/context.jsx";
-import { PresenceAudienceChoice } from "../settings/presence-audience-choice.jsx";
-import { ReachabilityChoice } from "../settings/reachability-choice.jsx";
-import { SecurityDevicesSection, type SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
+import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
+import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "../settings/hub/settings-hub.jsx";
+import type { DangerZoneProps } from "../settings/danger-zone.jsx";
 
 export function SettingsTab(props: {
   view: Pick<PeerSnapshot, "presence" | "reachability">;
   onLinkDevice?: () => void;
   security?: SecurityDevicesSectionProps;
+  requests?: SettingsHubProps["requests"];
+  connections?: SettingsHubProps["connections"];
+  danger?: DangerZoneProps;
   setAudience: (...args: Parameters<Peer["setPresenceAudience"]>) => void;
   setReachability: (...args: Parameters<Peer["setReachability"]>) => void;
 }) {
-  const t = useT();
+  const [screen, setScreen] = createSignal<SettingsHubScreen | null>(null);
   return (
-    <div class="hx-settings">
-      <section class="hx-settings__section" data-section="connection">
-        <h3 class="hx-settings__section-heading">{t("settings-section-connection")}</h3>
-        <ReachabilityChoice value={props.view.reachability} onChange={props.setReachability} />
-      </section>
-      <section class="hx-settings__section" data-section="privacy">
-        <h3 class="hx-settings__section-heading">{t("settings-section-privacy")}</h3>
-        <PresenceAudienceChoice value={props.view.presence.audience} onChange={props.setAudience} />
-      </section>
-      <Show when={props.security}>{security => <SecurityDevicesSection {...security()} />}</Show>
-      <Show when={props.onLinkDevice && !props.security}>
-        <button type="button" class="hx-button hx-button--primary" onClick={() => props.onLinkDevice?.()}>{t("devices-link-device")}</button>
-      </Show>
-    </div>
+    <SettingsHub
+      screen={screen()}
+      onScreenChange={setScreen}
+      reachability={{
+        value: props.view.reachability === "open" ? "everyone" : props.view.reachability,
+        onChange: value => props.setReachability(value === "everyone" ? "open" : value),
+      }}
+      presence={{
+        value: props.view.presence.audience,
+        onChange: props.setAudience,
+      }}
+      onLinkDevice={props.onLinkDevice}
+      requests={props.requests}
+      connections={props.connections}
+      security={props.security}
+      danger={props.danger}
+    />
   );
 }

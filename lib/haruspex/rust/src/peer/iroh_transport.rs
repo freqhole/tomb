@@ -94,6 +94,13 @@ pub struct IrohPeer {
     pub bridge: PeerBridge,
 }
 
+impl IrohPeer {
+    /// closes the peer and its transport.
+    pub async fn shutdown(&self) -> Result<(), super::BridgeError> {
+        self.bridge.shutdown().await
+    }
+}
+
 /// opens sqlite-backed social and relay stores with a persistent iroh peer.
 pub async fn open_iroh_peer(
     runtime: IrohTransportRuntime,
@@ -204,7 +211,8 @@ pub struct IrohTransport {
     handler: Arc<Mutex<Option<(u64, StreamHandler)>>>,
     next_handler_id: AtomicU64,
     unmapped_node_id_count: Arc<AtomicU64>,
-    _router: Router,
+    router: Router,
+    shutdown_lock: AsyncMutex<()>,
 }
 
 impl IrohTransport {
@@ -246,7 +254,8 @@ impl IrohTransport {
             handler,
             next_handler_id: AtomicU64::new(0),
             unmapped_node_id_count,
-            _router: router,
+            router,
+            shutdown_lock: AsyncMutex::new(()),
         })
     }
 
@@ -254,6 +263,32 @@ impl IrohTransport {
     /// be represented by the configured key-scheme table.
     pub fn unmapped_node_id_count(&self) -> u64 {
         self.unmapped_node_id_count.load(Ordering::Relaxed)
+    }
+
+    /// closes the listener and all active connections.
+    pub async fn shutdown(&self) -> io::Result<()> {
+        let _guard = self.shutdown_lock.lock().await;
+        let result = self.router.shutdown().await.map_err(io::Error::other);
+        self.endpoint.close().await;
+        result
+    }
+}
+
+impl Drop for IrohTransport {
+    fn drop(&mut self) {
+        if self.endpoint.is_closed() {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let router = self.router.clone();
+            runtime.spawn(async move {
+                if let Err(error) = router.shutdown().await {
+                    tracing::error!(%error, "could not shut down iroh transport");
+                }
+            });
+        } else {
+            tracing::warn!("iroh transport dropped without a runtime for shutdown");
+        }
     }
 }
 
@@ -324,6 +359,10 @@ impl Transport for IrohTransport {
                 }
             }
         })
+    }
+
+    async fn shutdown(&self) -> io::Result<()> {
+        IrohTransport::shutdown(self).await
     }
 }
 

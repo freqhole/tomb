@@ -86,6 +86,21 @@ export const pagedThread: readonly ChatMessage[] = Array.from({ length: PAGED_TO
   return index % 5 < 2 ? own(`p${index}`, sentAt, text) : theirs(`p${index}`, people.sluggo, sentAt, text);
 });
 
+// a very long conversation for the endless stories, oldest first: a message every seven minutes from january 1,
+// so days change every 200 or so; every eleventh message is a longer one and every ninth carries a picture.
+export const LONG_TOTAL = 10_000;
+const LONG_START = Date.UTC(2025, 0, 1, 8, 0);
+export function longThread(count = LONG_TOTAL, prefix = "l"): ChatMessage[] {
+  return Array.from({ length: count }, (_, index) => {
+    const sentAt = LONG_START + index * 7 * 60 * 1000;
+    const phrase = PAGED_PHRASES[index % PAGED_PHRASES.length];
+    const text = index % 11 === 0 ? `${phrase}. ${PAGED_PHRASES.join(", ")} (${index + 1})` : `${phrase} (${index + 1})`;
+    const author = [people.sluggo, people.irma, people.fritzi][index % 3];
+    return index % 4 === 0 ? own(`${prefix}${index}`, sentAt, text) : theirs(`${prefix}${index}`, author, sentAt, text);
+  });
+}
+export const hasPicture = (message: ChatMessage) => Number(/\d+$/.exec(message.id)?.[0] ?? 1) % 9 === 0;
+
 // a short day with sluggo; the unread stories move the stored last-read marker through it.
 export const unreadThread = byDay([
   theirs("u0", people.sluggo, at(14, 11, 0), "morning, are you up?"),
@@ -158,3 +173,31 @@ export const quickReactionOptions = options("fire", "heart", "thumbs up", "laugh
 export const reactionOptions = options(
   "fire", "purple heart", "eyes", "note", "sparkles", "raised hands", "skull", "mind blown", "clap", "notes", "heart", "heart eyes",
 );
+
+// the newest stretch of the full conversation story, the day after the long history ends: same-minute bursts,
+// reactions, read receipts, a long name and url, an unbroken word, a picture and every outgoing status.
+const TAIL_DAY = Date.UTC(2025, 1, 20);
+const tailAt = (hour: number, minute: number, second = 0) => TAIL_DAY + ((hour * 60 + minute) * 60 + second) * 1000;
+export const conversationTail: readonly ChatMessage[] = [
+  theirs("t0", people.irma, tailAt(18, 0, 5), "record club this saturday. bring one tape you can part with.", {
+    reactions: [{ key: reactionKeys["thumbs up"], count: 2, mine: true, senders: ["nancy", "fritzi"] }],
+  }),
+  theirs("t1", people.irma, tailAt(18, 0, 20), "doors at six"),
+  theirs("t2", people.irma, tailAt(18, 0, 40), "swap at seven"),
+  own("t3", tailAt(18, 2), "i'll bring the folding table", { readers: [reader(people.irma)] }),
+  theirs("t4", people.oona, tailAt(18, 9), "the hub will mirror the swap list overnight: https://tapes.example.org/record-club/2025/february/saturday-swap-list?sort=oldest&side=a", {
+    sender: `${people.oona.name} from the third street listening society`,
+    reactions: [{ key: reactionKeys.eyes, count: 1, mine: false, senders: ["rollo"] }],
+  }),
+  theirs("t5", people.fritzi, tailAt(18, 12), "my tape is labeled reeltoreelbootlegcompilationvolumeseventeenthirdpressingdonotrecordover"),
+  theirs("t6", people.sluggo, tailAt(18, 20, 3), "here is the box of loose reels (9)"),
+  theirs("t7", people.sluggo, tailAt(18, 20, 30), "nobody has played these in years", {
+    reactions: [{ key: reactionKeys.laughing, count: 3, mine: true, senders: ["nancy", "rollo", "irma"] }, { key: reactionKeys.fire, count: 1, mine: false, senders: ["fritzi"] }],
+  }),
+  own("t8", tailAt(18, 24, 2), "see everyone at six", { status: "delivered", readers: [people.sluggo, people.rollo, people.butch, people.oona, people.phil].map(reader) }),
+  own("t9", tailAt(18, 24, 30), "and i found the long extension cord", { status: "sent" }),
+  own("t10", tailAt(18, 25, 10), "same room as last time?", { status: "failed" }),
+  own("t11", tailAt(18, 25, 40), "saving a spot by the window", { status: "pending" }),
+];
+// the reader last saw nancy's folding table reply, so the "new" line sits before oona's message.
+export const conversationTailLastRead = "t3";

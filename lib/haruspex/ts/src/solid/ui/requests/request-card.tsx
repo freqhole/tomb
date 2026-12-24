@@ -24,7 +24,7 @@ export interface RequestCardProps {
   classes?: RequestCardClasses;
 }
 
-const actions: readonly FriendRequestAction[] = ["accept", "decline", "block", "ignore"];
+const actions: readonly FriendRequestAction[] = ["accept", "decline", "block", "ignore"]; // needs: peer.ignoreRequest
 
 export function RequestCard(props: RequestCardProps) {
   const t = useT();

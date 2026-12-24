@@ -1,124 +1,109 @@
-import { storyTranslator } from "../../_support/pseudo";
-import {
-  PanelPopover, PanelToolbar, SettingsScreen, useT, type PanelTab, type PersonView,
-  type ReachabilityView, type RelaySettingsProps, type SettingsScreenProps,
-} from "@freqhole/haruspex/solid/ui";
-import { createSignal, type JSX } from "solid-js";
+import { PanelPopover, PanelToolbar, SettingsHub, useT, type SettingsHubScreen } from "@freqhole/haruspex/solid/ui";
+import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, userEvent, within } from "storybook/test";
 import { people } from "../../_data/cast";
+import { storyTranslator } from "../../_support/pseudo";
 import { Pane, Stage } from "../../_stage/stage";
 import { panelTabs } from "../../components/panel-shell/fixtures";
-import { confirmationWord, consequences, relayView, settingsToggles } from "../../components/settings/fixtures";
 
-const shellKeys = ["onSelectTab"] as const;
-const settingsKeys = [
-  "onStart", "onStop", "onProfileVisibilityChange", "onIncomingRequestsChange", "onToggle",
-  "onExport", "onRequestDestroy", "onTypedChange", "onConfirmDestroy", "onCancelDestroy",
-] as const;
-const relayKeys = ["onHoldsForFriendsChange", "onAddValueChange", "onAdd", "onRemove", "onRemoveConfirm", "onRemoveCancel"] as const;
-type Shell = { onSelectTab: (tab: PanelTab) => void };
-type Handlers = Shell & Pick<SettingsScreenProps, (typeof settingsKeys)[number]> &
-  Pick<RelaySettingsProps, (typeof relayKeys)[number]> & {
-    onReachabilityChange: (value: ReachabilityView["value"]) => void;
-  };
-type HandlerKey = keyof Handlers;
-const panes = ["nancy", "sluggo"] as const;
-type PaneName = (typeof panes)[number];
-type ScenarioArgs = { [K in `${PaneName}.${HandlerKey}`]: K extends `${PaneName}.${infer H extends HandlerKey}` ? Handlers[H] : never };
-
-const handlerKeys = [...shellKeys, ...settingsKeys, ...relayKeys, "onReachabilityChange"] as const;
-const scenarioArgs = Object.fromEntries(panes.flatMap(p => handlerKeys.map(k => [`${p}.${k}`, fn()]))) as Record<keyof ScenarioArgs, ReturnType<typeof fn>>;
-const handlers = (args: ScenarioArgs, p: PaneName) => Object.fromEntries(handlerKeys.map(k => [k, args[`${p}.${k}`]])) as Handlers;
-
-function Panel(props: { me: PersonView; online: boolean; on: Handlers; children: JSX.Element }) {
+function SettingsPanel(props: { initialReachability?: "everyone" | "friends" | "nobody" }) {
   const t = useT();
+  const [screen, setScreen] = createSignal<SettingsHubScreen | null>(null);
+  const [reachability, setReachability] = createSignal<"everyone" | "friends" | "nobody">(props.initialReachability ?? "friends");
+  const [presence, setPresence] = createSignal<"everyone" | "friends" | "nobody">("friends");
+  const [requests, setRequests] = createSignal<"allowed" | "not_allowed">("allowed");
+  const [relays, setRelays] = createSignal([
+    { id: "relay", label: "city relay", mayDeliverRequests: true },
+    { id: "lychgate", label: "family lychgate", mayDeliverRequests: false },
+  ]);
   return (
     <>
-      <PanelToolbar
-        me={props.me} presence={props.online ? "online" : "offline"} requestCount={0}
-      />
-      <PanelPopover ariaLabel={t("settings-scenario-panel", { name: props.me.name })} tabs={panelTabs} selected="settings" onSelect={props.on.onSelectTab}>
-        {props.children}
+      <PanelToolbar me={people.nancy} presence="online" requestCount={0} />
+      <PanelPopover
+        ariaLabel={t("settings-scenario-panel", { name: people.nancy.name })}
+        tabs={panelTabs}
+        selected="settings"
+        onSelect={() => setScreen(null)}
+      >
+        <SettingsHub
+          screen={screen()}
+          onScreenChange={setScreen}
+          reachability={{ value: reachability(), onChange: setReachability }}
+          presence={{ value: presence(), onChange: setPresence }}
+          requests={{ value: requests(), onChange: setRequests }}
+          connections={{
+            relays: relays(),
+            onRelayChange: (id, mayDeliverRequests) => setRelays(values =>
+              values.map(relay => relay.id === id ? { ...relay, mayDeliverRequests } : relay)),
+          }}
+          security={{
+            devices: [
+              { id: "laptop", name: "nancy's laptop", kind: "this-device", active: true, current: true },
+              { id: "phone", name: "nancy's phone", kind: "phone", active: true },
+            ],
+            onLinkDevice: () => {},
+            onRename: () => {},
+            onReplaceKey: () => {},
+            onRemove: () => {},
+            onLostOrStolen: () => {},
+            onAddSecurityKey: () => {},
+          }}
+        />
       </PanelPopover>
     </>
   );
 }
 
-function Settings(props: { args: ScenarioArgs; name: PaneName; online: boolean; confirmOpen: boolean; typed: string }) {
+function SettingsStage(props: { initialReachability?: "everyone" | "friends" | "nobody" }) {
   const t = useT();
-  const on = handlers(props.args, props.name);
-  const [reachability, setReachability] = createSignal<ReachabilityView["value"]>("friends");
-  const [typed, setTyped] = createSignal(props.typed);
   return (
-    <Panel me={people[props.name]} online={props.online} on={on}>
-      <SettingsScreen
-        {...on}
-        connection={props.online ? { status: "online", address: "198.51.100.24:7420" } : { status: "offline" }}
-        profileVisibility="friends" incomingRequests="everyone" toggles={settingsToggles(t)}
-        reachability={{
-          value: reachability(), relayCount: 0,
-          onChange: value => { on.onReachabilityChange(value); setReachability(value); },
-        }}
-        relays={{ ...relayView, relays: [], addValue: "", ...on }}
-        backup={{ lastExportLabel: t("settings-backup-last-export", { date: "nov 2, 2026" }) }}
-        danger={{ confirmOpen: props.confirmOpen, typed: typed(), confirmationWord, consequences }}
-        onTypedChange={value => { on.onTypedChange(value); setTyped(value); }}
-        hideHeading
-      />
-    </Panel>
+    <Stage ariaLabel={t("settings-title")}>
+      <Pane cast="nancy" name={t("settings-scenario-pane", { name: people.nancy.name })}>
+        <SettingsPanel initialReachability={props.initialReachability} />
+      </Pane>
+    </Stage>
   );
 }
 
 const meta = {
-  title: "Scenarios/Settings/Settings and destroy",
-  parameters: { haruspex: { flow: "settings", previewOnly: true, needs: ["peer.settings", "peer.connectionControl", "peer.backupExport", "peer.destroyIdentity", "peer.relayPolicy", "peer.relayList"] } },
-  args: scenarioArgs,
-  render: args => {
-    const t = useT();
-    return <Stage ariaLabel={t("settings-scenario-heading")}>
-      <Pane cast="nancy" name={t("settings-scenario-pane", { name: people.nancy.name })}>
-        <Settings args={args} name="nancy" online confirmOpen={false} typed="" />
-      </Pane>
-      <Pane cast="sluggo" name={t("settings-scenario-pane", { name: people.sluggo.name })}>
-        <Settings args={args} name="sluggo" online={false} confirmOpen typed="" />
-      </Pane>
-    </Stage>;
-  },
-} satisfies Meta<ScenarioArgs>;
+  title: "Scenarios/Settings/Settings tab",
+  parameters: { haruspex: { flow: "settings", previewOnly: true, needs: ["peer.settings"] } },
+} satisfies Meta;
 
 export default meta;
-type Story = StoryObj<typeof meta>;
+type Story = StoryObj;
 
-export const StopAndDestroy: Story = {
-  play: async ({ canvasElement, args, globals }) => {
+export const Home: Story = {
+  render: () => <SettingsStage />,
+};
+
+export const NobodyOnThisDevice: Story = {
+  render: () => <SettingsStage initialReachability="nobody" />,
+};
+
+export const StablePanelSize: Story = {
+  render: () => <SettingsStage />,
+  play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
-    const canvas = within(canvasElement);
-    const sluggo = within(canvas.getByRole("region", { name: t("settings-scenario-panel", { name: people.sluggo.name }) }));
-    const sheet = within(sluggo.getByRole("alertdialog"));
-    const destroy = sheet.getByRole("button", { name: t("settings-danger-confirm-action") });
-    await expect(destroy).toBeDisabled();
-    await userEvent.type(sheet.getByRole("textbox"), confirmationWord);
-    await expect(destroy).toBeEnabled();
-    await userEvent.click(destroy);
-    await expect(args["sluggo.onConfirmDestroy"]).toHaveBeenCalledTimes(1);
-    await userEvent.click(within(canvas.getByRole("region", { name: t("settings-scenario-panel", { name: people.nancy.name }) })).getByRole("button", { name: t("settings-connection-stop") }));
-    await expect(args["nancy.onStop"]).toHaveBeenCalledTimes(1);
+    const panel = within(canvasElement).getByRole("region", { name: t("settings-scenario-panel", { name: people.nancy.name }) });
+    const initial = panel.getBoundingClientRect();
+    await userEvent.click(within(panel).getByRole("button", { name: /who can reach this device/ }));
+    await expect(within(panel).getByRole("heading", { name: "who can reach this device" })).toBeVisible();
+    const focused = panel.getBoundingClientRect();
+    await expect(Math.round(focused.width)).toBe(Math.round(initial.width));
+    await expect(Math.round(focused.height)).toBe(Math.round(initial.height));
   },
 };
 
-export const NobodyWithWarning: Story = {
-  play: async ({ canvasElement, args, globals }) => {
+export const NobodyShowsBanner: Story = {
+  ...NobodyOnThisDevice,
+  play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
-    const canvas = within(canvasElement);
-    const nancy = within(canvas.getByRole("region", { name: t("settings-scenario-panel", { name: people.nancy.name }) }));
-    const sluggo = within(canvas.getByRole("region", { name: t("settings-scenario-panel", { name: people.sluggo.name }) }));
-    const choice = within(nancy.getByRole("radiogroup", { name: t("settings-reachability-heading") }));
-    await userEvent.click(choice.getByRole("radio", { name: t("settings-reachability-nobody") }));
-    await expect(args["nancy.onReachabilityChange"]).toHaveBeenCalledWith("nobody");
-    await expect(nancy.getByRole("note")).toHaveTextContent(t("settings-reachability-nobody-warning"));
-    await expect(nancy.getByRole("note")).toHaveTextContent(t("settings-reachability-no-relays"));
-    await expect(sluggo.queryByRole("note")).not.toBeInTheDocument();
-    await expect(args["sluggo.onReachabilityChange"]).not.toHaveBeenCalled();
+    const panel = within(canvasElement).getByRole("region", {
+      name: t("settings-scenario-panel", { name: people.nancy.name }),
+    });
+    await expect(within(panel).getByRole("note")).toHaveTextContent("this device is not answering anyone");
+    await expect(within(panel).getByRole("button", { name: /friend requests/ })).toBeDisabled();
   },
 };

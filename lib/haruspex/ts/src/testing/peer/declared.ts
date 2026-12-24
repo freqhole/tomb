@@ -12,12 +12,14 @@ import { decodeWire, encodeWire, type WireMessage } from "../../peer/core/relay/
 import { negotiate } from "../../protocol/features.js";
 import type { CoreMessage } from "../../protocol/messages.js";
 import { REACHABILITY } from "../../social/profile/reachability.js";
-import { DEVICE_PLATFORMS } from "../../sync/records.js";
+import { DEVICE_PLATFORMS, settingsFields } from "../../sync/records.js";
 import type { Stream, Transport } from "../../transport/ports.js";
 import { parseAgent } from "../../version/agent.js";
 import { evaluatePeer, parseVersionPolicy } from "../../version/policy.js";
 import { castSigner, addressIdentity } from "./cast.js";
 import type { CastAddress, CastName, Scenario } from "./types.js";
+
+const lock = <Value extends z.ZodType>(value: Value) => z.strictObject({ value, reason: z.string().min(1) });
 
 function peerSetupSchema(names: z.ZodType<CastName>) {
   return z.strictObject({
@@ -37,6 +39,12 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
     /** the peers it hands undelivered items to first, before its reachable friends. */
     relays: z.array(names).optional(),
     reachability: z.enum([...REACHABILITY, "default"]).optional(),
+    /** settings the app fixes, each with the reason the person sees. */
+    locks: z.strictObject({
+      presence: lock(settingsFields.shape.audience.unwrap()),
+      requests: lock(settingsFields.shape.requests.unwrap()),
+      reachability: lock(z.enum(REACHABILITY)),
+    }).partial().optional(),
     /** whether it holds items for its friends (the default) or for nobody. */
     holds: z.enum(["friends", "nobody"]).optional(),
     /** as a relay, it changes the statements it passes on, or extends the expiry it stores. */

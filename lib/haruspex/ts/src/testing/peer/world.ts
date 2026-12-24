@@ -83,6 +83,7 @@ export function buildAddressWorld<Name extends CastAddress>(
       ids: createSeqIds(name),
       directory: castDirectory,
       reachability: setup?.reachability === "default" ? undefined : setup?.reachability ?? "open",
+      ...(setup?.locks === undefined ? {} : { settings: { locks: setup.locks } }),
       agent: setup?.agent,
       ...deviceOptions?.(name),
       relay: {

@@ -78,6 +78,10 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
       get: async () => (await core.read()).profiles.own,
       update: (patch) => run(() => ({ kind: "updateProfile", patch })),
     },
+    settings: {
+      get: async () => (await core.read()).settings,
+      update: (patch) => run(() => ({ kind: "updateSettings", patch })),
+    },
     async snapshot() {
       return projectSnapshot(await core.read(), options.directory);
     },

@@ -106,27 +106,31 @@ async fn run() -> Result<bool, String> {
     let bootstrap = open_bootstrap(BootstrapOptions::new(data_dir))
         .await
         .map_err(|error| error.to_string())?;
-    if matches!(&args.command, Command::Init { .. }) {
-        return init(
-            &bootstrap,
-            match args.command {
-                Command::Init { name, bio } => (name, bio),
-                _ => unreachable!(),
-            },
-        )
+    let result = async {
+        match args.command {
+            Command::Init { name, bio } => init(&bootstrap, (name, bio)).await.map(|()| true),
+            Command::Link => link(&bootstrap).await.map(|()| true),
+            command if matches!(bootstrap.state(), BootstrapState::Ready { .. }) => {
+                dispatch(PeerBridge::from_bootstrap(bootstrap.clone()), command)
+                    .await
+                    .map(|()| true)
+            }
+            _ => {
+                println!("no identity here; run `init` to create one or `link` to connect one.");
+                Ok(false)
+            }
+        }
+    }
+    .await;
+    let shutdown = bootstrap
+        .shutdown()
         .await
-        .map(|()| true);
+        .map_err(|error| error.to_string());
+    match (result, shutdown) {
+        (Err(error), Err(shutdown)) => Err(format!("{error}; shutdown failed: {shutdown}")),
+        (result, Ok(())) => result,
+        (Ok(_), Err(error)) => Err(error),
     }
-    if matches!(&args.command, Command::Link) {
-        link(&bootstrap).await?;
-        return Ok(true);
-    }
-    if !matches!(bootstrap.state(), BootstrapState::Ready { .. }) {
-        println!("no identity here; run `init` to create one or `link` to connect one.");
-        return Ok(false);
-    }
-    dispatch(PeerBridge::from_bootstrap(bootstrap), args.command).await?;
-    Ok(true)
 }
 
 async fn init(

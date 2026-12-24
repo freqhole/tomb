@@ -1,0 +1,24 @@
+{
+  "name": "requests-not-allowed-drops-silently",
+  "cast": ["nancy", "sluggo", "butch", "fritzi"],
+  "peers": { "nancy": { "reachability": "default" } },
+  "steps": [
+    { "peer": "nancy", "expect": { "settings": { "requests": "allowed" } } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "requests": "not_allowed" } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "settings": { "requests": "not_allowed" }, "reachability": "friends" } },
+    { "peer": "butch", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "incoming": { "$length": 0 } } } },
+    { "peer": "butch", "expect": { "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] } } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }] } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "requests": "allowed" } } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "incoming": [{ "from": "fritzi", "status": "pending" }] } } }
+  ]
+}

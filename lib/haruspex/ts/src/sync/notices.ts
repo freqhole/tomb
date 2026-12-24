@@ -20,7 +20,7 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   pending_request: ["status", "deleted_at"],
   outbound_request: ["status", "deleted_at"],
   own_profile: ["name", "bio", "accent", "avatar"],
-  peer_settings: ["audience", "reachability", "relay_policy"],
+  peer_settings: ["audience", "relay_policy", "requests"],
   device_activity: [],
 };
 

@@ -7,7 +7,7 @@ export type SyncKind = typeof SYNC_KINDS[number];
 
 const FIELDS: Partial<Record<SyncKind, readonly string[]>> = {
   own_profile: ["name", "bio", "accent", "avatar"],
-  peer_settings: ["audience", "reachability", "relay_policy"],
+  peer_settings: ["audience", "relay_policy", "requests"],
 };
 
 export interface SyncRecord {
@@ -42,7 +42,8 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
   const ahead = (stamp?.[0] ?? 0) - now;
   for (const [field, text] of Object.entries(incoming.field_hlc ?? {})) {
     const clock = parseHlc(text);
-    if (!fields?.includes(field) || !clock || clock[1] > MAX_WIRE_COUNTER || text > incoming.hlc || !Object.hasOwn(incoming, field)) {
+    // a field this release does not know is skipped by the merge below, but its clock must still be sound.
+    if (!fields || !clock || clock[1] > MAX_WIRE_COUNTER || text > incoming.hlc || !Object.hasOwn(incoming, field)) {
       return { action: "ignore" };
     }
   }

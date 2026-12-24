@@ -1,10 +1,11 @@
 import { createSignal, For, Show } from "solid-js";
 import type { ConnectedInstancesView } from "../../../panel/view-models/instances.js";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
 
 export function ConnectedInstances(props: { model: ConnectedInstancesView; onRemove: (id: string) => void }) {
   const t = useT();
+  const date = useDateFormatter();
   const [removing, setRemoving] = createSignal<string>();
   return (
     <section class="hx-flow" aria-label={t("instances-connected")}>
@@ -16,7 +17,7 @@ export function ConnectedInstances(props: { model: ConnectedInstancesView; onRem
             <h3>{instance.name}</h3>
             <p class="hx-flow__detail">
               <Show when={instance.lastSeen} fallback={t("devices-not-seen")}>{seen => (
-                <time dateTime={seen().dateTime}>{t("devices-last-seen", { when: seen().label })}</time>
+                <time dateTime={seen().dateTime}>{t("devices-last-seen", { when: date(seen().dateTime) || seen().label })}</time>
               )}</Show>
             </p>
             <Show when={instance.accepts.length} fallback={<p>{t("instances-accepts-none")}</p>}>

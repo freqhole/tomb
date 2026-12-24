@@ -1,7 +1,11 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 
-use ::iroh::{endpoint::presets, Endpoint, SecretKey};
+use ::iroh::{
+    address_lookup::{PkarrPublisher, PkarrResolver},
+    endpoint::{presets, Builder as EndpointBuilder},
+    Endpoint, RelayMode, RelayUrl, SecretKey,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -49,6 +53,13 @@ pub struct BootstrapOptions {
     pub clock: Option<Arc<dyn Clock>>,
     pub ids: Option<Arc<dyn IdSource>>,
     pub configure: Option<Box<dyn FnOnce(&mut BootstrapPorts) + Send + Sync>>,
+    /// endpoint networking options: `None` uses the public n0 relays and
+    /// pkarr discovery. custom relays replace that relay list; a discovery
+    /// callback replaces the n0 pkarr publisher and resolver. public relays
+    /// and discovery services can observe connection metadata and published
+    /// node addresses, but iroh transport content is end-to-end encrypted.
+    pub relays: Option<Vec<RelayUrl>>,
+    pub discovery: Option<Arc<dyn Fn(EndpointBuilder) -> EndpointBuilder + Send + Sync>>,
 }
 
 impl BootstrapOptions {
@@ -62,6 +73,8 @@ impl BootstrapOptions {
             clock: None,
             ids: None,
             configure: None,
+            relays: None,
+            discovery: None,
         }
     }
 }
@@ -98,6 +111,7 @@ pub async fn open_bootstrap(mut options: BootstrapOptions) -> Result<Bootstrap, 
         .unwrap_or_else(|| Arc::new(SystemClock::new()));
     let on_change = options.on_change.clone();
     let configure = options.configure.take();
+    let endpoint_options = IrohEndpointOptions::from(&options);
     let mut ports = BootstrapPorts::new(
         store,
         Arc::new(Runtime {
@@ -107,7 +121,7 @@ pub async fn open_bootstrap(mut options: BootstrapOptions) -> Result<Bootstrap, 
         }),
         clock,
     );
-    ports.link = Some(Arc::new(IrohLink));
+    ports.link = Some(Arc::new(IrohLink { endpoint_options }));
     ports.on_change = on_change;
     if let Some(configure) = configure {
         configure(&mut ports);
@@ -136,15 +150,60 @@ struct Runtime {
     seed: Option<CastSeed>,
 }
 
-struct IrohLink;
+const N0_DEFAULT_RELAY_URLS: &[&str] = &[
+    "https://use1-1.relay.n0.iroh.link/",
+    "https://usw1-1.relay.n0.iroh.link/",
+    "https://euc1-1.relay.n0.iroh.link/",
+    "https://aps1-1.relay.n0.iroh.link/",
+];
+
+#[derive(Clone, Default)]
+struct IrohEndpointOptions {
+    relays: Option<Vec<RelayUrl>>,
+    discovery: Option<Arc<dyn Fn(EndpointBuilder) -> EndpointBuilder + Send + Sync>>,
+}
+
+impl From<&BootstrapOptions> for IrohEndpointOptions {
+    fn from(options: &BootstrapOptions) -> Self {
+        Self {
+            relays: options.relays.clone(),
+            discovery: options.discovery.clone(),
+        }
+    }
+}
+
+fn endpoint_builder(options: &IrohEndpointOptions, key: &[u8; 32]) -> EndpointBuilder {
+    let relays = options.relays.clone().unwrap_or_else(|| {
+        N0_DEFAULT_RELAY_URLS
+            .iter()
+            .map(|url| url.parse().expect("n0 relay url is valid"))
+            .collect()
+    });
+    let builder = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(key))
+        .relay_mode(RelayMode::custom(relays));
+    let builder = match &options.discovery {
+        None => builder
+            .address_lookup(PkarrPublisher::n0_dns())
+            .address_lookup(PkarrResolver::n0_dns()),
+        Some(discovery) => discovery(builder),
+    };
+    #[cfg(feature = "augur")]
+    let builder = builder.address_lookup(crate::augur::builder());
+    builder
+}
+
+struct IrohLink {
+    endpoint_options: IrohEndpointOptions,
+}
 
 #[async_trait]
 impl BootstrapLink for IrohLink {
     async fn prepare(&self, key: &[u8; 32]) -> Result<Arc<dyn Transport>, BootstrapError> {
-        let endpoint = Endpoint::builder(presets::Minimal).secret_key(SecretKey::from_bytes(key));
-        #[cfg(feature = "augur")]
-        let endpoint = endpoint.address_lookup(crate::augur::builder());
-        let endpoint = endpoint.bind().await.map_err(BootstrapError::failed)?;
+        let endpoint = endpoint_builder(&self.endpoint_options, key)
+            .bind()
+            .await
+            .map_err(BootstrapError::failed)?;
         let signer = Ed25519Signer::from_seed(key);
         Ok(Arc::new(
             IrohTransport::new(endpoint, signer.key().clone(), None)
@@ -209,7 +268,13 @@ impl BootstrapRuntime for Runtime {
         }
         let transport = match linked_transport {
             Some(transport) => transport,
-            None => IrohLink.prepare(&material.key).await?,
+            None => {
+                IrohLink {
+                    endpoint_options: IrohEndpointOptions::from(&self.options),
+                }
+                .prepare(&material.key)
+                .await?
+            }
         };
         let avatar = match &material.origin {
             BootstrapOrigin::Created { .. } => identity.avatar.take().map(|data| {

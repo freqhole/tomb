@@ -2,6 +2,7 @@
 
 import type { PeerKey } from "../../identity/index.js";
 import type { DeviceSnapshot, deviceViews } from "../../panel/view-models/devices.js";
+import type { PeerSettings } from "../../peer/api.js";
 import type { Clock } from "../../peer/ports.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
 import type { Transport, TransportStatus } from "../../transport/ports.js";
@@ -86,7 +87,11 @@ export interface ScenarioView {
   /** who may see this peer online. */
   readonly audience: string;
   readonly reachability?: string;
+  /** the privacy answers in effect, with the app's locks. */
+  readonly settings?: PeerSettings;
   readonly probe?: { readonly replies: number; readonly closed: number; readonly pullAdvertised: boolean };
+  /** the last profile reply this peer's probe got: the shown fields, or "silent". */
+  readonly profileReply?: unknown;
   /** the codes of what the peer dropped or could not do, in the order seen. */
   readonly findings: readonly string[];
   /** each peer whose release this peer shows a notice for, with the notice. */

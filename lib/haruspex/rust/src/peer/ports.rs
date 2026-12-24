@@ -62,6 +62,12 @@ pub trait Transport: Send + Sync {
 
     /// registers for inbound streams with the remote key authenticated by the transport.
     fn on_stream(&self, handler: StreamHandler) -> Cancel;
+
+    /// closes transport resources; safe to call more than once.
+    /// transports that own resources must override the default no-op.
+    async fn shutdown(&self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// the reason a transport could not open a stream.

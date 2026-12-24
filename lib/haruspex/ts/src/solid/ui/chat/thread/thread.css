@@ -1,40 +1,13 @@
-.hx-chat-thread { position: relative; display: grid; min-height: 0; border: 1px solid var(--hx-border); border-radius: var(--hx-radius-md); background: var(--hx-surface); overflow: hidden; }
-.hx-chat-thread .hx-chat-messages { border: 0; border-radius: 0; padding-block-start: 0; }
-.hx-chat-thread__viewport {
-  min-height: 0;
-  max-block-size: var(--hx-chat-thread-height, 32rem);
-  overflow-y: auto;
-  overflow-anchor: none;
-  overscroll-behavior: contain;
-}
-.hx-chat-thread__viewport:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }
-.hx-chat-thread__edge {
-  display: grid;
-  place-items: center;
-  min-block-size: 1.75rem;
-  margin: 0;
-  padding: var(--hx-space-1) var(--hx-space-3);
-  color: var(--hx-text-muted);
-  font: var(--hx-type-small)/1.5 var(--hx-font);
-  text-align: center;
-}
-.hx-chat-thread__jump {
-  position: absolute;
-  inset-block-end: var(--hx-space-3);
-  inset-inline-start: 50%;
-  transform: translateX(-50%);
-  max-inline-size: calc(100% - 2 * var(--hx-space-3));
-  min-block-size: 2.75rem;
-  padding: var(--hx-space-1) var(--hx-space-4);
+.hx-chat-thread {
+  --hx-thread-list-height: var(--hx-chat-thread-height, 32rem);
   border: 1px solid var(--hx-border);
-  border-radius: var(--hx-radius-full);
-  background: var(--hx-surface-raised);
-  color: var(--hx-text);
-  font: var(--hx-type-small)/1.5 var(--hx-font);
-  white-space: nowrap;
+  border-radius: var(--hx-radius-md);
+  background: var(--hx-surface);
   overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
 }
-.hx-chat-thread__jump[data-count] { border-color: var(--hx-accent); background: var(--hx-accent); color: var(--hx-accent-contrast); }
-.hx-chat-thread__jump:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }
+.hx-chat-thread .hx-thread-list__body { padding-block-end: var(--hx-space-4); }
+.hx-chat-thread .hx-empty-state { margin: var(--hx-space-4); }
+.hx-chat-thread__entry { padding-inline: var(--hx-space-4); }
+.hx-chat-thread__entry[data-gap="run"] { padding-block-start: var(--hx-space-3); }
+.hx-chat-thread__entry[data-gap="day"] { padding-block-start: var(--hx-space-4); }
+.hx-chat-thread .hx-chat-thread__entry > .hx-chat-messages__message { margin-block-start: 0; }

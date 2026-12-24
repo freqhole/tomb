@@ -21,6 +21,41 @@ use crate::{
 
 use super::*;
 
+#[test]
+fn endpoint_defaults_to_middens_n0_relays_and_pkarr_discovery() {
+    let options = IrohEndpointOptions::default();
+    let builder = format!("{:?}", endpoint_builder(&options, &[7; 32]));
+    for relay in [
+        "https://use1-1.relay.n0.iroh.link/",
+        "https://usw1-1.relay.n0.iroh.link/",
+        "https://euc1-1.relay.n0.iroh.link/",
+        "https://aps1-1.relay.n0.iroh.link/",
+    ] {
+        assert!(builder.contains(relay), "missing relay {relay}");
+    }
+    assert!(builder.contains("PkarrPublisherBuilder"));
+    assert!(builder.contains("PkarrResolverBuilder"));
+}
+
+#[test]
+fn endpoint_overrides_relay_and_discovery_defaults_when_configured() {
+    let discovery_called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let callback_flag = Arc::clone(&discovery_called);
+    let options = IrohEndpointOptions {
+        relays: Some(vec!["https://relay.example/".parse().unwrap()]),
+        discovery: Some(Arc::new(move |builder| {
+            callback_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            builder
+        })),
+    };
+    let builder = format!("{:?}", endpoint_builder(&options, &[7; 32]));
+    assert!(discovery_called.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(builder.contains("https://relay.example/"));
+    assert!(!builder.contains("relay.n0.iroh.link"));
+    assert!(!builder.contains("PkarrPublisherBuilder"));
+    assert!(!builder.contains("PkarrResolverBuilder"));
+}
+
 struct RecordingTransport {
     inner: Arc<dyn Transport>,
     messages: Arc<Mutex<Vec<String>>>,

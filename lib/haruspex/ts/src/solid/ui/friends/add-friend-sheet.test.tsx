@@ -5,6 +5,8 @@ import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AddFriendViewModel, PersonView } from "../../../panel/view-models/add-friend.js";
 import { AddFriendSheet } from "./add-friend-sheet.jsx";
+import { UiI18nProvider } from "../i18n/context.jsx";
+import { defaultUiTranslator } from "../../../i18n/index.js";
 
 const person: PersonView = {
   id: "nancy",
@@ -56,7 +58,7 @@ describe("add friend sheet", () => {
         const onSend = vi.fn();
         const time = { label: "today at 10:15 am", dateTime: "2026-12-20T10:15:00Z" };
         const dispose = render(() => (
-          <AddFriendSheet
+          <UiI18nProvider translate={defaultUiTranslator} locale="en-US" timeZone="UTC" now={() => Date.parse("2026-12-20T12:00:00Z")}><AddFriendSheet
             model={{
               ...model,
               state,
@@ -69,14 +71,14 @@ describe("add friend sheet", () => {
             }}
             onNextAction={onNextAction}
             onSend={onSend}
-          />
+          /></UiI18nProvider>
         ), host);
 
         expect(host.querySelector("strong")?.textContent).toBe("nancy");
         expect(host.querySelector('[role="status"]')?.textContent).toContain(state);
         expect(host.querySelector('[role="status"]')?.textContent).toContain("request update");
         expect(host.querySelector("time")?.dateTime).toBe(time.dateTime);
-        expect(host.querySelector("time")?.textContent).toBe(time.label);
+        expect(host.querySelector("time")?.textContent).toBe("1 hour ago");
         expect(host.querySelector("nav, input, textarea")).toBeNull();
 
         const actions = Array.from(host.querySelectorAll("button"));

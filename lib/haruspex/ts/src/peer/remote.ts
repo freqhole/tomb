@@ -47,7 +47,7 @@ export interface Channel {
 
 export type RemotePeer = Pick<Peer,
   "snapshot" | "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
-  "setReachability" | "setPresenceAudience" | "profile" | "devices" | "groups" | "capabilities">;
+  "setReachability" | "setPresenceAudience" | "profile" | "settings" | "devices" | "groups" | "capabilities">;
 
 const version = z.number().int().positive();
 const wireProfile = ContactProfileSchema.extend({
@@ -249,7 +249,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     }
   }
 
-  return {
+  const remote: RemotePeer = {
     async snapshot() {
       const wire = wireSnapshot.parse(await read("snapshot"));
       const key = peerKey(wire.key);
@@ -271,6 +271,13 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         online: new Set(wire.online.map(peerKey)),
         audience: parsePresenceAudience(wire.audience),
         reachability: parseReachability(wire.reachability),
+        // the bridge does not send the request answer yet (POL-2r): the default.
+        settings: {
+          presence: parsePresenceAudience(wire.audience),
+          requests: "allowed",
+          reachability: parseReachability(wire.reachability),
+          locks: {},
+        },
         findings: wire.findings,
         versionNotices: wire.versionNotices ?? {},
         devices: { currentKey: wire.deviceKey === undefined ? key : peerKey(wire.deviceKey), now: 0 },
@@ -300,6 +307,10 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     },
     setReachability: (reachability) => command("setReachability", { reachability }),
     setPresenceAudience: (audience) => command("setPresenceAudience", { audience }),
+    settings: {
+      get: async () => (await remote.snapshot()).settings,
+      update: () => Promise.resolve({ ok: false, reason: "not_implemented", capability: "settings" }),
+    },
     profile: {
       get: async () => wireProfile.parse(await read("profileGet")),
       update: (patch) => supportsProfiles === false
@@ -330,4 +341,5 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       ...(supportsProfiles ? ["avatarBlob", "setProfile", "versionPolicy"] as const : []),
     ]),
   };
+  return remote;
 }

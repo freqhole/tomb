@@ -103,6 +103,15 @@ pub fn run() {
             startup_error,
             log_from_webview
         ])
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                if let Some(bridge) = window.try_state::<PeerBridge>() {
+                    if let Err(error) = tauri::async_runtime::block_on(bridge.shutdown()) {
+                        tracing::error!(%error, "could not shut down peer");
+                    }
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("failed to start hello-tauri");
 }

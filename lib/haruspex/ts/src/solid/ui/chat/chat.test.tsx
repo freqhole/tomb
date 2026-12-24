@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 import { ChatComposer, type ChatComposerState } from "./composer/composer.jsx";
 import { ChatConversationHeader } from "./conversation-header.jsx";
 import { ChatMessageList, type ChatMessageDay } from "./thread/message-list.jsx";
+import { UiI18nProvider } from "../i18n/context.jsx";
+import { defaultUiTranslator } from "../../../i18n/index.js";
 
 describe("chat previews", () => {
   it("shows supplied days in order and only describes delivery for own messages", () => {
@@ -14,7 +16,9 @@ describe("chat previews", () => {
     const dispose = render(() => (
       <>
         <ChatConversationHeader name="sluggo" presence="nearby" />
-        <ChatMessageList groups={groups()} />
+        <UiI18nProvider translate={defaultUiTranslator} locale="en-US" timeZone="UTC" now={() => Date.parse("2026-12-22T12:00:00Z")}>
+          <ChatMessageList groups={groups()} />
+        </UiI18nProvider>
       </>
     ), host);
     try {
@@ -35,8 +39,8 @@ describe("chat previews", () => {
           ],
         },
       ]);
-      expect(Array.from(host.querySelectorAll("time"), time => [time.dateTime, time.textContent])).toEqual([
-        ["2026-02-12", "first day"], ["2026-02-13", "second day"],
+      expect(Array.from(host.querySelectorAll<HTMLTimeElement>(".hx-chat-messages__day-label time"), time => [time.dateTime, time.textContent])).toEqual([
+        ["2026-02-12", "february 12"], ["2026-02-13", "february 13"],
       ]);
       expect(host.querySelector('[data-direction="theirs"]')?.textContent).toContain("sluggo");
       expect(host.querySelector('[data-direction="theirs"] [data-status]')).toBeNull();
@@ -47,6 +51,8 @@ describe("chat previews", () => {
       expect(Array.from(host.querySelectorAll('[data-direction="own"] [data-status]'), status => status.textContent)).toEqual([
         "delivered", "could not send", "queued", "sent",
       ]);
+      const ownTimes = Array.from(host.querySelectorAll<HTMLTimeElement>('[data-direction="own"] time'), time => time.textContent);
+      expect(ownTimes).toEqual(["10:01", "10:00", "10:01", "10:02"]);
     } finally {
       dispose();
     }

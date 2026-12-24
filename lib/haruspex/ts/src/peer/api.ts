@@ -14,11 +14,17 @@ import type { PresenceAudience } from "../social/profile/presence.js";
 import type { Reachability } from "../social/profile/reachability.js";
 import type { LinkOfferOptions, OpenLinkOffer } from "./core/devices/link.js";
 import type { OwnProfile, ProfilePatch, ProfileUpdateError } from "./core/profile/rules.js";
+import type {
+  PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
+} from "./core/settings/rules.js";
 import type { PeerGroups, PeerGroupsSnapshot } from "./groups.js";
 import type { Cancel } from "./ports.js";
 import type { TraceFeed } from "./trace.js";
 
 export type { OwnProfile, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability };
+export type {
+  PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
+};
 
 /**
  * every `needs: peer.<name>` annotation in a view-model, component or story names one of these,
@@ -29,6 +35,7 @@ export type { OwnProfile, PresenceAudience, ProfilePatch, ProfileUpdateError, Re
 export type PeerCapability =
   | "addFriend"
   | "respondToRequest"
+  | "ignoreRequest"
   | "friendManagement"
   | "friendDirectory"
   | "friendTags"
@@ -89,7 +96,9 @@ export type PeerFailure =
   /** something broke (store, transport); the state is unchanged or safely retryable. */
   | { readonly ok: false; readonly reason: "failed"; readonly detail: string }
   /** a profile change broke a profile rule; nothing was written. */
-  | { readonly ok: false; readonly reason: "invalid_profile"; readonly error: ProfileUpdateError; readonly detail: string };
+  | { readonly ok: false; readonly reason: "invalid_profile"; readonly error: ProfileUpdateError; readonly detail: string }
+  /** the app has fixed this setting; `detail` carries the app's reason. nothing was written. */
+  | { readonly ok: false; readonly reason: "locked"; readonly setting: SettingName; readonly detail: string };
 
 export type PeerResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
@@ -121,6 +130,17 @@ export interface PeerProfile {
   update(patch: ProfilePatch): Promise<PeerResult>;
 }
 
+export interface PeerSettingsApi {
+  /** the privacy settings in effect, and which of them the app has locked. */
+  get(): Promise<PeerSettings>;
+  /**
+   * changes any of the settings. presence and the request answer sync to this identity's other
+   * devices; reachability is this device's own and does not. a locked setting can only be set to
+   * its locked value.
+   */
+  update(patch: SettingsPatch): Promise<PeerResult>;
+}
+
 export interface PeerSnapshot {
   /** who this peer is; its id is the peer key text. */
   readonly self: PersonView;
@@ -134,6 +154,8 @@ export interface PeerSnapshot {
   /** who may see this peer online; changes take effect at the next heartbeat. */
   readonly presence: { readonly audience: PresenceAudience };
   readonly reachability: Reachability;
+  /** the privacy settings in effect and the app's locks. */
+  readonly settings: PeerSettings;
   readonly devices: DeviceSnapshot;
   /** the state of this peer's add-friend attempt to each person it has asked, by person id. */
   readonly attempts: Readonly<Record<string, AddFriendViewModel>>;
@@ -160,6 +182,7 @@ export interface Peer {
   trace: TraceFeed;
   readonly devices: PeerDevices;
   readonly profile: PeerProfile;
+  readonly settings: PeerSettingsApi;
   readonly groups: PeerGroups;
 
   addFriend(to: PeerKey, introduction?: string): Promise<PeerResult>;
@@ -173,6 +196,7 @@ export interface Peer {
   unblock(personId: string): Promise<PeerResult>;
   /** who may see this peer online (friends by default); an unknown value reads as nobody. */
   setPresenceAudience(audience: PresenceAudience): Promise<PeerResult>;
+  /** who may open a connection to this device; set per device and never synced. */
   setReachability(reachability: Reachability): Promise<PeerResult>;
 
   /** the capabilities this build can do; everything annotated in the view-models and not listed is a gap. */

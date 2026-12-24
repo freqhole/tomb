@@ -1,0 +1,23 @@
+{
+  "name": "presence-change-changes-behavior",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "presence": "nobody" } } },
+    { "peer": "nancy", "expect": { "audience": "nobody", "settings": { "presence": "nobody" } } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "presence": "online" }] } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "unknown", "lastSeen": null }] } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "settings": { "presence": "nobody" } } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "presence": "friends" } } },
+    { "advance": "30s" },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "online" }] } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "presence": "network" }, "refused": "refused" } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "profile": "nobody" }, "refused": "refused" } },
+    { "peer": "nancy", "expect": { "settings": { "presence": "friends" } } }
+  ]
+}

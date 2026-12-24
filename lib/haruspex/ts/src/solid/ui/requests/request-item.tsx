@@ -1,7 +1,7 @@
 import { createUniqueId, Match, Show, Switch } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { joinClasses } from "../join-classes.js";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 
 export type RequestItemStatus = "pending" | "sending" | "waiting" | "expired" | "failed" | "accepted" | "declined";
 
@@ -44,6 +44,7 @@ export interface RequestItemProps {
 
 export function RequestItem(props: RequestItemProps) {
   const t = useT();
+  const date = useDateFormatter();
   const id = createUniqueId();
   const item = () => props.item;
   const outgoing = () => item().direction === "outgoing";
@@ -83,7 +84,7 @@ export function RequestItem(props: RequestItemProps) {
           </span>
           <span>{t(outgoing() ? "requests-item-to" : "requests-item-from", { name: item().person.name })}</span>
           <span aria-hidden="true">·</span>
-          <time dateTime={item().at}>{item().ageLabel}</time>
+          <time dateTime={item().at}>{date(item().at) || item().ageLabel}</time>
           {/* needs: peer.relayMarker */}
           <Show when={item().relayed}>
             <span aria-hidden="true">·</span>

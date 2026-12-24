@@ -1,26 +1,35 @@
-import { ChatThread } from "@freqhole/haruspex/solid/ui";
+import { ChatComposer, ChatThread, type ChatMessage } from "@freqhole/haruspex/solid/ui";
 import { storyTranslator } from "../../_support/pseudo";
-import { createSignal, type JSX } from "solid-js";
+import { createMemo, createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import {
   byDay,
+  conversationTail,
+  conversationTailLastRead,
   groupedThread,
+  hasPicture,
+  LONG_TOTAL,
+  longThread,
+  own,
   PAGED_TOTAL,
   pagedThread,
   reactionThread,
   receiptsThread,
+  theirs,
   unreadThread,
 } from "./fixtures";
+import { createLiveChat } from "./live-chat";
+import { PlaceholderPicture } from "./placeholder-picture";
 import { castAvatar, ReactionThread } from "./reaction-thread";
+import { people } from "../../_data/cast";
 
 const PAGE = 20;
 // long enough that the "new" line stays while you look at the story.
 const KEEP_UNREAD_MS = 10 * 60 * 1000;
-const frame = { "--hx-chat-thread-height": "24rem", "max-inline-size": "40rem" };
+// every thread stays shorter than the window, so the page never scrolls instead of the thread.
+const frame = { "--hx-chat-thread-height": "min(24rem, 60dvh)", "max-inline-size": "40rem" };
 const about = (story: string) => ({ docs: { description: { story } } });
-// short fixtures render at full height so every row is in the screenshot.
-const fullHeight = (Story: () => JSX.Element) => <div style={{ "--hx-chat-thread-height": "none" }}><Story /></div>;
 
 const meta = {
   title: "Components/Chat/Thread",
@@ -47,9 +56,18 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const FullConversation: Story = {
+  name: "full conversation",
+  args: { conversationId: "record-club-full", hasOlder: true, lastReadId: conversationTailLastRead, unreadDismissMs: KEEP_UNREAD_MS, onReact: fn(), onUnreact: fn() },
+  parameters: {
+    ...about("everything at once: a 10,000 message history that pages in as you scroll up, day separators, runs that share an avatar, bursts within one minute that share a time, the \"new\" line, reactions with the shared overlay, read receipts, pictures that finish loading late, a long name, url and unbroken word, and every outgoing status in the lane under the avatar. hover a row for its time; the time's title has the exact day. send a message and, a moment later, someone may reply, react or stay quiet."),
+    haruspex: { needs: ["peer.sendMessage", "peer.chatHistory", "peer.chatDelivery", "peer.readMarkers", "peer.reactions"] },
+  },
+  render: args => <EndlessThread {...args} tail={conversationTail} pictures reactions live />,
+};
+
 export const Grouped: Story = {
   name: "grouped thread",
-  decorators: [fullHeight],
   args: { onReact: fn(), onUnreact: fn() },
   parameters: {
     ...about("several senders over two days. runs from one author within five minutes share one avatar and name; fritzi's later message starts a new run. covers a long display name, a long unbroken word, a url and every outgoing status. the add chip or a long press opens the reaction overlay, and \"more reactions\" opens the full emoji picker."),
@@ -93,6 +111,106 @@ export const Paging: Story = {
   },
 };
 
+const LONG_PAGE = 50;
+const longHistory = longThread();
+const storyButton = "hx-button hx-button--secondary";
+const controls = { display: "flex", gap: "var(--hx-space-2)", "margin-block-end": "var(--hx-space-2)", "font-family": "var(--hx-font)" };
+
+// an endless conversation: older pages come from a 10,000 message history. new ones arrive from the buttons, or with
+// `live`, from the composer, where nancy's messages may get a reply or reactions from the cast a moment later.
+function EndlessThread(props: Parameters<typeof ChatThread>[0] & { pictures?: boolean; reactions?: boolean; live?: boolean; tail?: readonly ChatMessage[] }) {
+  const [loaded, setLoaded] = createSignal(LONG_PAGE);
+  const [loading, setLoading] = createSignal(false);
+  const [arrived, setArrived] = createSignal<ChatMessage[]>([]);
+  const [draft, setDraft] = createSignal("");
+  const history = () => props.tail?.at(-1)?.sentAt ?? longHistory.at(-1)?.sentAt ?? 0;
+  const live = createLiveChat({ cast: [people.sluggo, people.irma, people.fritzi, people.oona], after: history() });
+  const arrive = (mine: boolean) => {
+    const sentAt = (arrived().at(-1)?.sentAt ?? history()) + 60 * 1000;
+    const id = `n${arrived().length}`;
+    const text = `a new message (${arrived().length + 1})`;
+    setArrived(list => [...list, mine ? own(id, sentAt, text) : theirs(id, people.sluggo, sentAt, text)]);
+  };
+  const messages = createMemo(() => [...longHistory.slice(LONG_TOTAL - loaded()), ...(props.tail ?? []), ...arrived(), ...live.messages()].map(live.withReactions));
+  const react = (add: boolean) => (id: string, key: string) => {
+    (add ? props.onReact : props.onUnreact)?.(id, key);
+    const message = messages().find(candidate => candidate.id === id);
+    if (message) live.react(message, key, add);
+  };
+  const thread = {
+    get groups() { return byDay(messages()); },
+    get hasOlder() { return loaded() < LONG_TOTAL; },
+    get loadingOlder() { return loading(); },
+    renderExtras: props.pictures
+      ? (message: ChatMessage) => hasPicture(message) || live.hasPicture(message) ? <PlaceholderPicture seed={message.id} late /> : undefined
+      : undefined,
+    onReact: react(true),
+    onUnreact: react(false),
+    onLoadOlder: () => {
+      props.onLoadOlder?.();
+      setLoading(true);
+      setTimeout(() => {
+        setLoaded(count => Math.min(LONG_TOTAL, count + LONG_PAGE));
+        setLoading(false);
+      }, 500);
+    },
+  };
+  return (
+    <div style={{ display: "grid", gap: "var(--hx-space-2)" }}>
+      <Show when={!props.live}>
+        <div style={controls}>
+          <button type="button" class={storyButton} onClick={() => arrive(false)}>sluggo sends one</button>
+          <button type="button" class={storyButton} onClick={() => arrive(true)}>nancy sends one</button>
+        </div>
+      </Show>
+      <Show when={props.reactions} fallback={<ChatThread {...props} {...thread} />}>
+        <ReactionThread {...props} {...thread} />
+      </Show>
+      <Show when={props.live}>
+        <ChatComposer
+          draft={draft()}
+          state="ready"
+          onDraftChange={setDraft}
+          onSend={value => {
+            live.send(value.trim());
+            setDraft("");
+          }}
+        />
+      </Show>
+    </div>
+  );
+}
+
+export const Endless: Story = {
+  name: "endless thread",
+  args: { conversationId: "sluggo-endless", hasOlder: true },
+  parameters: {
+    ...about("a 10,000 message history that loads 50 older messages at a time half a second after you near the top; only the rows on screen are rendered. the buttons add new messages: at the bottom the thread follows them, further up the jump button counts sluggo's, and nancy's own always scroll into view."),
+    haruspex: { needs: ["peer.sendMessage", "peer.chatHistory"] },
+  },
+  render: args => <EndlessThread {...args} />,
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const region = await within(canvasElement).findByRole("region", { name: t("chat-history") });
+    await waitFor(() => expect(region.querySelector(`[data-message-id="l${LONG_TOTAL - 1}"]`)).not.toBeNull());
+    const before = region.querySelectorAll("[data-index]").length;
+    region.scrollTop = 0;
+    await waitFor(() => expect(args.onLoadOlder).toHaveBeenCalled());
+    await waitFor(() => expect(region.scrollHeight).toBeGreaterThan(region.clientHeight * 2), { timeout: 3000 });
+    await expect(region.querySelectorAll("[data-index]").length).toBeLessThan(before + LONG_PAGE + 1);
+  },
+};
+
+export const LatePictures: Story = {
+  name: "endless thread with late pictures",
+  args: { conversationId: "sluggo-pictures", hasOlder: true },
+  parameters: {
+    ...about("every ninth message carries a picture that grows to full size a moment after it renders, like an attachment that finishes loading. the message you are reading stays put while rows above it grow and while older pages arrive."),
+    haruspex: { needs: ["peer.sendMessage", "peer.chatHistory"] },
+  },
+  render: args => <EndlessThread {...args} pictures />,
+};
+
 export const LoadingOlder: Story = {
   name: "loading older",
   args: { conversationId: "sluggo-loading", groups: byDay(pagedThread.slice(-PAGE)), hasOlder: true, loadingOlder: true, savedScrollTop: 0 },
@@ -130,7 +248,6 @@ export const NoUnread: Story = {
 
 export const ReadReceipts: Story = {
   name: "read receipts",
-  decorators: [fullHeight],
   args: { conversationId: "record-club-receipts", groups: receiptsThread },
   parameters: {
     ...about("each reader shows once, under the latest message they read. fritzi stopped early; six others read the last message, so the stack ends in an overflow count."),
@@ -140,7 +257,6 @@ export const ReadReceipts: Story = {
 
 export const ReactionOverlayOpen: Story = {
   name: "reaction overlay open",
-  decorators: [fullHeight],
   args: { conversationId: "sluggo-reactions", groups: reactionThread, onReact: fn(), onUnreact: fn() },
   parameters: {
     ...about("chips show counts and highlight the ones nancy added. the play step opens the shared overlay from the add chip on one of her messages; a long press on a message opens it too. reacting only logs an action."),
@@ -165,7 +281,7 @@ async function openReactionOverlay(canvasElement: HTMLElement, t: ReturnType<typ
 export const NarrowWidth: Story = {
   name: "narrow width",
   args: { conversationId: "record-club-narrow" },
-  decorators: [Story => <div style={{ "inline-size": "320px", "max-inline-size": "100%", "--hx-chat-thread-height": "none" }}><Story /></div>],
+  decorators: [Story => <div style={{ "inline-size": "320px", "max-inline-size": "100%" }}><Story /></div>],
   parameters: {
     ...about("the grouped thread in a 320px column: long names truncate, long words and urls wrap."),
     haruspex: { needs: ["peer.sendMessage", "peer.chatDelivery"] },

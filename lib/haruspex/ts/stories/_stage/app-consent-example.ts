@@ -3,7 +3,7 @@ import type { ConnectedAppView, ConsentRequestView } from "@freqhole/haruspex/so
 
 export const appConsentRequest: ConsentRequestView = {
   id: "record-club-player", app: "record club player", reason: "show your saved records and let you update the list from the player.",
-  read: ["saved records"], write: ["saved records"], expires: "dec 28, 2026", status: "pending",
+  read: ["saved records"], write: ["saved records"], expires: "2026-12-25", status: "pending",
 };
 
 export function createAppConsentExample(

@@ -19,7 +19,11 @@ function contractNames(): string[] {
 const scan = JSON.parse(execFileSync(process.execPath, ["scripts/capabilities.mjs", "--json"], {
   cwd: new URL("../../", import.meta.url),
   encoding: "utf8",
-})) as { annotated: Record<string, string[]>; implemented: string[] };
+})) as {
+  annotated: Record<string, string[]>;
+  implemented: string[];
+  gaps: { capability: string; files: string[] }[];
+};
 
 it("names only capabilities of the contract in every needs annotation", () => {
   const known = new Set(contractNames());
@@ -37,6 +41,15 @@ it("accounts for every peer capability: implemented, or annotated somewhere as a
 it("implements only capabilities that exist", () => {
   const known = new Set(contractNames());
   expect([...IMPLEMENTED_CAPABILITIES].filter((name) => !known.has(name))).toEqual([]);
+});
+
+it("lists ignoring requests as a gap without marking other responses unavailable", () => {
+  expect(scan.implemented).toContain("respondToRequest");
+  expect(scan.gaps).toContainEqual(expect.objectContaining({
+    capability: "peer.ignoreRequest",
+    files: expect.arrayContaining(["src/solid/ui/requests/request-card.tsx"]),
+  }));
+  expect(scan.gaps).not.toContainEqual(expect.objectContaining({ capability: "peer.respondToRequest" }));
 });
 
 it("keeps no duplicate capability names in the contract", () => {

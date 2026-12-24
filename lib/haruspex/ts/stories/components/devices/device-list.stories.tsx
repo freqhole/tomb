@@ -1,4 +1,4 @@
-import { DeviceList, DeviceSyncStatus, PanelPopover, useT, type DeviceListView, type DeviceSyncView, type PanelPopoverProps } from "@freqhole/haruspex/solid/ui";
+import { DeviceList, DeviceSyncStatus, PanelPopover, UiI18nProvider, useT, type DeviceListView, type DeviceSyncView, type PanelPopoverProps } from "@freqhole/haruspex/solid/ui";
 import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
@@ -15,13 +15,15 @@ const meta = {
     const [model, setModel] = createSignal<DeviceListView>(args.model);
     return (
       <PanelPopover ariaLabel={laptopPane} tabs={[{ id: "settings", label: t("devices-my-devices") }]} selected="settings" onSelect={args.onSelect}>
-        <DeviceList model={model()} onLink={args.onLink} onRemove={(action, id) => {
-          args.onRemove(action, id);
-          setModel(view => ({
-            ...view, removingId: action === "ask" ? id : undefined,
-            devices: action === "confirm" ? view.devices.filter(device => device.id !== id) : view.devices,
-          }));
-        }} />
+        <UiI18nProvider translate={t} locale="en-US" timeZone="America/New_York" now={() => Date.parse("2026-12-22T17:00:00Z")}>
+          <DeviceList model={model()} onLink={args.onLink} onRemove={(action, id) => {
+            args.onRemove(action, id);
+            setModel(view => ({
+              ...view, removingId: action === "ask" ? id : undefined,
+              devices: action === "confirm" ? view.devices.filter(device => device.id !== id) : view.devices,
+            }));
+          }} />
+        </UiI18nProvider>
         <DeviceSyncStatus model={args.sync} />
       </PanelPopover>
     );
@@ -52,8 +54,10 @@ export const RichRows: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getAllByText(/last active/)).toHaveLength(2);
     await expect(canvas.getByText(/app .*skein/)).toBeVisible();
-    await expect(canvas.getAllByText(/seen by/)).toHaveLength(3);
-    await expect(canvas.getByText(/and .*1.* more/)).toBeVisible();
+    const summary = canvas.getByText(/seen by .*4.* relays, most recently/);
+    await expect(summary).toHaveTextContent("9 minutes ago");
+    await userEvent.click(summary);
+    await expect(canvas.getByText(/garden relay/)).toBeVisible();
     await expect(canvas.getByText("not seen yet")).toBeVisible();
   },
 };

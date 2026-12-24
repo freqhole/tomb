@@ -2,7 +2,9 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { people } from "../../_data/cast";
 import { storyTranslator } from "../../_support/pseudo";
+import { createSignal } from "solid-js";
 import { ConversationScenario, type ConversationArgs } from "./conversation-scenario";
+import { GroupConversationScenario } from "./group-conversation-scenario";
 
 const meta = {
   title: "Scenarios/Chat/Conversation",
@@ -55,5 +57,35 @@ export const TwoSides: StoryObj<typeof meta> = {
     await waitFor(() => expect(row().querySelector("[data-status]")?.getAttribute("data-status")).toBe("sent"), { timeout: 3000 });
     await waitFor(() => expect(sluggo.getByText(TYPED)).toBeInTheDocument(), { timeout: 3000 });
     await waitFor(() => expect(within(row()).getByText(t("chat-read-by", { name: people.sluggo.name }))).toBeInTheDocument(), { timeout: 3000 });
+  },
+};
+
+const GROUP_TYPED = "who is bringing the deck?";
+
+export const Group: StoryObj<typeof meta> = {
+  name: "group conversation",
+  parameters: {
+    docs: { description: { story: "the record club group chat from nancy's side. send a message and, a moment later, someone in the club may reply, sometimes twice or with a picture, react to it, or stay quiet. the replies are faked in the story." } },
+  },
+  render: () => {
+    const [status, setStatus] = createSignal("");
+    return (
+      <>
+        <GroupConversationScenario onStatus={setStatus} />
+        <p role="status" style={{ "font-family": "var(--hx-font)", color: "var(--hx-text-muted)" }}>{status()}</p>
+      </>
+    );
+  },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await userEvent.type(canvas.getByRole("textbox", { name: t("chat-message") }), `${GROUP_TYPED}{Enter}`);
+    const row = () => {
+      const element = canvas.getByText(GROUP_TYPED).closest<HTMLElement>("[data-message-id]");
+      if (!element) throw new Error("sent row missing");
+      return element;
+    };
+    await waitFor(() => expect(row().querySelector("[data-status]")?.getAttribute("data-status")).toBe("delivered"), { timeout: 3000 });
+    await waitFor(() => expect(canvas.getByRole("status")).toHaveTextContent(/replied|reacted|nobody answered/), { timeout: 4000 });
   },
 };

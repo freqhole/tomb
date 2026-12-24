@@ -6,7 +6,12 @@ export interface GroupedChatMessage {
   message: ChatMessage;
   // true when the message continues the previous one's run, so its avatar and name can collapse.
   continued: boolean;
+  // a continued message sent in the same minute as the previous one; it shares that message's time.
+  sameMinute: boolean;
 }
+
+const MINUTE_MS = 60 * 1000;
+const minute = (message?: ChatMessage) => message?.sentAt === undefined ? undefined : Math.floor(message.sentAt / MINUTE_MS);
 
 function authorKey(message: ChatMessage): string {
   return message.direction === "own" ? "own" : `theirs:${message.authorId ?? message.sender}`;
@@ -20,6 +25,8 @@ export function groupMessages(messages: readonly ChatMessage[], windowMs = DEFAU
     const gap = previous?.sentAt !== undefined && message.sentAt !== undefined ? message.sentAt - previous.sentAt : undefined;
     const continued = windowMs > 0 && previous !== undefined && gap !== undefined && gap >= 0 && gap <= windowMs &&
       authorKey(previous) === authorKey(message);
-    return { message, continued };
+    // continued implies both times are known.
+    const sameMinute = continued && minute(message) === minute(previous);
+    return { message, continued, sameMinute };
   });
 }

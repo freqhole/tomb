@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { splitAvatarStack } from "../../people/member-avatar-stack.jsx";
 import type { ChatMessage } from "../types.js";
-import { anchoredScrollTop, countAppended, findUnreadDividerId, isNearTop, pickScrollAnchor, placeReadReceipts, showsJumpToLatest } from "./thread-logic.js";
+import { countAppended, findUnreadDividerId, placeReadReceipts } from "./thread-logic.js";
 
 const theirs = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "theirs", sender: "sluggo", text: id, timeLabel: "6:00 pm", readers });
 const own = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "own", text: id, timeLabel: "6:00 pm", readers });
@@ -31,27 +31,6 @@ describe("thread logic", () => {
     expect(countAppended(messages, "c")).toBe(0);
     expect(countAppended(messages, "gone")).toBe(0);
     expect(countAppended(messages, undefined)).toBe(0);
-  });
-
-  it("anchors on the first visible row and keeps it in place after a prepend", () => {
-    const anchor = pickScrollAnchor([
-      { id: "a", top: -80, bottom: -10 },
-      { id: "b", top: -10, bottom: 40 },
-      { id: "c", top: 40, bottom: 90 },
-    ]);
-    expect(anchor).toEqual({ id: "b", offset: -10 });
-    expect(pickScrollAnchor([{ id: "a", top: -50, bottom: 0 }])).toBeUndefined();
-    // 300px of older messages pushed "b" down to 290 while scrollTop stayed at 20.
-    expect(anchoredScrollTop(20, 290, anchor!.offset)).toBe(320);
-  });
-
-  it("checks the top threshold and when to offer the jump button", () => {
-    expect(isNearTop({ scrollTop: 99 })).toBe(true);
-    expect(isNearTop({ scrollTop: 100 })).toBe(false);
-    expect(isNearTop({ scrollTop: 30 }, 20)).toBe(false);
-    expect(showsJumpToLatest({ scrollTop: 0, scrollHeight: 1000, clientHeight: 300 }, 0)).toBe(true);
-    expect(showsJumpToLatest({ scrollTop: 200, scrollHeight: 1000, clientHeight: 300 }, 0)).toBe(false);
-    expect(showsJumpToLatest({ scrollTop: 700, scrollHeight: 1000, clientHeight: 300 }, 2)).toBe(true);
   });
 
   it("splits an avatar stack into visible members and an overflow count", () => {

@@ -25,7 +25,7 @@ export const IncomingPending: Story = {
   name: "incoming pending",
   parameters: {
     docs: { description: { story: "an introduction and mutual friends help you decide whether to accept, decline, block or ignore." } },
-    haruspex: { flow: "F3", matrix: [6] },
+    haruspex: { flow: "F3", matrix: [6], needs: ["peer.ignoreRequest"] },
   },
 };
 export const IncomingAccepted: Story = {

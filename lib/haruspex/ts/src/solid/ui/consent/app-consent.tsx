@@ -1,16 +1,17 @@
 import { For, Show } from "solid-js";
 import type { ConnectedAppView, ConsentRequestView } from "../../../panel/view-models/consent.js";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 
 function Scopes(props: { read: readonly string[]; write: readonly string[]; expires: string }) {
   const t = useT();
+  const date = useDateFormatter();
   const scopes = (list: readonly string[]) => list.join(", ") || t("consent-nothing");
   return (
     <>
       <p>{t("consent-read", { scopes: scopes(props.read) })}</p>
       <p>{t("consent-change", { scopes: scopes(props.write) })}</p>
-      <p class="hx-flow__detail">{t("consent-expires", { when: props.expires })}</p>
+      <p class="hx-flow__detail">{t("consent-expires", { when: date(props.expires) || props.expires })}</p>
     </>
   );
 }

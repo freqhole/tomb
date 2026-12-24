@@ -11,15 +11,16 @@ import { friendOutcomeBody } from "../../social/request/wire.js";
 import type { CoreContext } from "./context.js";
 import type { DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
-import { saveSettings } from "./presence/settings.js";
 import { updateProfile } from "./profile/index.js";
 import type { ProfilePatch } from "./profile/rules.js";
+import { updateSettings, writeSettings, type SettingsResult } from "./settings/index.js";
+import type { SettingsPatch } from "./settings/rules.js";
 
 export type CommandResult = DeviceChangeResult | {
   readonly ok: false;
   readonly reason: "refused" | "failed";
   readonly detail: string;
-} | Extract<Awaited<ReturnType<typeof updateProfile>>, { ok: false }>;
+} | Extract<Awaited<ReturnType<typeof updateProfile>>, { ok: false }> | SettingsResult;
 
 export type CoreCommand =
   | { kind: "addFriend"; peer: PeerKey; introduction?: string }
@@ -29,6 +30,7 @@ export type CoreCommand =
   | { kind: "addTag" | "removeTag"; peer: PeerKey; tag: string }
   | { kind: "setPresenceAudience"; audience: PresenceAudience }
   | { kind: "setReachability"; reachability: Reachability }
+  | { kind: "updateSettings"; patch: SettingsPatch }
   | { kind: "updateProfile"; patch: ProfilePatch }
   | { kind: "removeDevice" | "restoreDevice"; key: PeerKey };
 
@@ -173,18 +175,12 @@ export async function runCommand(
     case "removeTag":
       return editFriend(ctx, command.peer, (scope, now) => ctx.friends.removeTag(command.peer, command.tag, scope, now));
     case "setPresenceAudience":
-    case "setReachability": {
-      const change = command.kind === "setPresenceAudience"
-        ? { audience: parsePresenceAudience(command.audience) }
-        : { reachability: parseReachability(command.reachability) };
-      if (ctx.sync) await ctx.writeSyncFields("peer_settings", change);
-      else await saveSettings(ctx, change);
-      Object.assign(ctx, change);
-      if (command.kind === "setReachability") await ctx.timers.reconcile();
-      ctx.presence.ensureTicking();
-      ctx.options.onChange?.();
+      await writeSettings(ctx, { presence: parsePresenceAudience(command.audience) });
       return { ok: true };
-    }
+    case "setReachability":
+      await writeSettings(ctx, { reachability: parseReachability(command.reachability) });
+      return { ok: true };
+    case "updateSettings": return updateSettings(ctx, command.patch);
   }
 }
 

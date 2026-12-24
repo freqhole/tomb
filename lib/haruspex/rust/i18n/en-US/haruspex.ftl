@@ -376,6 +376,7 @@ chat-pending = queued
 chat-failed = could not send
 chat-sent = sent
 chat-delivered = delivered
+chat-sent-at = { $day }, { $time }
 chat-message = message
 chat-send = send
 chat-sending = sending message
@@ -387,7 +388,6 @@ chat-history = conversation history
 chat-unread = new
 chat-loading-older = loading older messages
 chat-start = this is the start of the conversation
-chat-new-messages = new messages
 chat-jump-to-latest =
     { $count ->
         [0] back to current
@@ -414,6 +414,16 @@ chat-friend-alias = set alias
 chat-friend-block = block
 chat-friend-unblock = unblock
 chat-friend-remove = remove friend
+
+list-loading = loading more
+list-error = could not load more
+list-retry = try again
+list-count =
+    { $count ->
+        [one] { $count } item
+       *[other] { $count } items
+    }
+list-count-of = showing { $count } of { $total }
 
 settings-title = settings
 settings-section-connection = connection
@@ -486,6 +496,62 @@ settings-toggle-sounds-detail = play a short sound when a message arrives.
 settings-toggle-nearby = show me to nearby friends
 settings-toggle-previews = link previews
 settings-toggle-previews-detail = fetch a preview for links friends send you.
+settings-hub-reachability = who can reach this device
+settings-hub-presence = who can see me online
+settings-hub-requests = friend requests
+settings-hub-connections = connections
+settings-hub-security = security and devices
+settings-hub-backup = backup
+settings-hub-erase = erase this device
+settings-hub-account = account
+settings-hub-navigation = settings sections
+settings-hub-back = back to settings
+settings-hub-device-group = this device
+settings-hub-this-device = this device only
+settings-hub-all-devices = all your devices
+settings-hub-everyone = everyone
+settings-hub-friends = friends
+settings-hub-nobody = nobody
+settings-hub-allowed = allowed
+settings-hub-not-allowed = not allowed
+settings-hub-not-set = not set up
+settings-hub-preview = preview
+settings-hub-relay-count = { $count ->
+    [one] { $count } connection
+   *[other] { $count } connections
+}
+settings-hub-device-count = { $count ->
+    [one] { $count } device
+   *[other] { $count } devices
+}
+settings-hub-reach-everyone-detail = anyone with your id gets an answer.
+settings-hub-reach-friends-detail = people you have added get an answer; friend requests can still come through if allowed.
+settings-hub-reach-nobody-detail = this device appears offline to everyone; your own devices keep syncing.
+settings-hub-presence-everyone-detail = everyone can see when you are online.
+settings-hub-presence-friends-detail = only your friends can see when you are online.
+settings-hub-presence-nobody-detail = no one can see when you are online.
+settings-hub-requests-allowed-detail = people you have not added can send a request.
+settings-hub-requests-not-allowed-detail = requests from people you have not added are dropped without a notice.
+settings-hub-requests-disabled = friend requests are unavailable while this device is set to nobody.
+settings-hub-summary-reach-everyone = this device answers anyone with your id.
+settings-hub-summary-reach-friends = this device answers people you have added.
+settings-hub-summary-reach-nobody = this device is not answering anyone; your own devices still sync.
+settings-hub-summary-presence-everyone = everyone can see when you are online.
+settings-hub-summary-presence-friends = only your friends can see when you are online.
+settings-hub-summary-presence-nobody = no one can see when you are online.
+settings-hub-summary-requests-allowed = people you have not added can send a request.
+settings-hub-summary-requests-not-allowed = requests from people you have not added are dropped without a notice.
+settings-hub-locked = locked
+settings-hub-locked-reason = locked by this app: { $reason }
+settings-hub-not-configured = this setting is not connected here yet.
+settings-hub-relay-delivery = may deliver friend requests from people i have not added.
+settings-hub-connections-detail = relay deliveries are separate from the direct reach setting above.
+settings-hub-backup-detail = backup export is a preview and is not available here yet.
+settings-hub-erase-detail = erase this device is a preview until the erase flow is connected.
+settings-hub-nobody-banner = this device is not answering anyone; your own devices still sync.
+settings-hub-step-one = question 1 of 2
+settings-hub-step-two = question 2 of 2
+settings-hub-continue = continue
 settings-danger-title = danger zone
 settings-danger-detail = destroying your identity removes it from this device for good.
 settings-danger-action = destroy identity…
@@ -867,6 +933,14 @@ devices-conflict-detail = this device and another disagree about who may remove 
 devices-activity-last-active = last active { $when }
 devices-activity-app = app { $name } { $version }
 devices-activity-removed = removed devices
+date-just-now = just now
+date-today-at = today at { $time }
+date-never = never
+devices-sightings-summary =
+    { $n ->
+        [one] seen by { $n } relay, most recently { $when }
+       *[other] seen by { $n } relays, most recently { $when }
+    }
 devices-sightings-seen = seen by { $who } { $when }
 devices-sightings-more = and { $n } more
 devices-sightings-after-removal = this removed device was seen again { $when } by { $who }. it may be in someone else's hands. if you did not expect this, change your passwords and review what this device could access.

@@ -105,7 +105,7 @@ export function ChatReactionOverlay(props: ChatReactionOverlayProps) {
 
   const bounds = (): ChatReactionOverlayRect => {
     const viewport = { top: 0, left: 0, right: window.innerWidth, bottom: window.innerHeight };
-    const boundary = props.boundary ?? props.anchor.closest<HTMLElement>(".hx-chat-scroll__viewport");
+    const boundary = props.boundary ?? props.anchor.closest<HTMLElement>(".hx-thread-list__viewport");
     if (!boundary) return viewport;
     const rect = boundary.getBoundingClientRect();
     if (rect.width === 0 && rect.height === 0) return viewport;
