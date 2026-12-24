@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Devices/Link and inbox approval",
   component: DeviceLink,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F14 / F16", needs: ["peer.deviceLink"] } },
+  parameters: { haruspex: { flow: "F14 / F16" } },
   args: { model: linkCode, approval, onRetry: fn(), onConfirm: fn(), onAction: fn() },
   render: args => (
     <Stage ariaLabel="device link states">

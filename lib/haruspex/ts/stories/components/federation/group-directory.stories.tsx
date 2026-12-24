@@ -11,7 +11,7 @@ const meta = {
   title: "Components/Federation/Group directory",
   component: GroupDirectory,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F19", previewOnly: true, needs: ["peer.groupDirectory", "peer.groupAccess", "peer.accessRequests", "peer.versionPolicy", "peer.extensionSupport"] } },
+  parameters: { haruspex: { flow: "F19", previewOnly: true, needs: ["peer.groupDirectory", "peer.groupAccess", "peer.accessRequests"] } },
   args: { model: directory, requestStatus: "draft", onSubmit: fn(), onLeave: fn(), onAction: fn() },
   render: args => {
     const [status, setStatus] = createSignal(args.requestStatus);

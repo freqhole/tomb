@@ -7,9 +7,7 @@ and your copyable peer key are the ready-made haruspex panel. chat and file deli
 part of this example.
 
 run `make pwa` for a persistent first-run app. to start fresh again, clear this site's data in
-your browser settings. run `make pwa NAME=sluggo` to open the seeded `sluggo` cast member in
-memory; seeds are demos, not personal identities, and restart resets their state. other cast
-names are `nancy`, `fritzi` and `rollo`; an unknown name reports the available cast.
+your browser settings.
 
 ## run two instances and become friends
 

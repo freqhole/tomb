@@ -128,7 +128,7 @@ export interface LostDeviceFlowProps {
   onContinue: () => void;
   onConfirm: () => void; // needs: peer.emergencyRemoval
   onReplaceKeys: () => void; // needs: peer.keyRotation
-  onAddDevice: () => void; // needs: peer.deviceLink
+  onAddDevice: () => void;
   onAddSecurityKey: () => void; // needs: peer.securityKeys
 }
 

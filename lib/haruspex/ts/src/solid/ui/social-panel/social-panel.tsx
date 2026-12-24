@@ -91,10 +91,19 @@ export interface SocialPanelProps {
  * `Flyout` controls its own dismissal. `showUnavailable` opts into capability placeholders.
  */
 export function SocialPanel(props: SocialPanelProps) {
-  return <Show keyed when={props.peer}>{peer => <ConnectedPanel {...props} peer={peer} />}</Show>;
+  const [friendsView, setFriendsView] = createSignal<"friends" | "groups">("friends");
+  const [selectedGroupId, setSelectedGroupId] = createSignal<string>();
+  return <Show keyed when={props.peer}>{peer => <ConnectedPanel {...props} peer={peer}
+    friendsView={friendsView} onFriendsViewChange={setFriendsView}
+    selectedGroupId={selectedGroupId} onSelectedGroupChange={setSelectedGroupId} />}</Show>;
 }
 
-function ConnectedPanel(props: SocialPanelProps) {
+function ConnectedPanel(props: SocialPanelProps & {
+  friendsView: () => "friends" | "groups";
+  onFriendsViewChange: (view: "friends" | "groups") => void;
+  selectedGroupId: () => string | undefined;
+  onSelectedGroupChange: (id: string | undefined) => void;
+}) {
   const t = useT();
   const flyoutId = createUniqueId();
   let panelRoot: HTMLDivElement | undefined;
@@ -115,6 +124,7 @@ function ConnectedPanel(props: SocialPanelProps) {
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
   const profile = "profile" in props.peer ? props.peer.profile : undefined;
+  const groupApi = "groups" in props.peer ? props.peer.groups : undefined;
   onCleanup(props.peer.subscribe(() => refresh(value => value + 1)));
 
   const run = async (command: () => Promise<PeerResult>) => {
@@ -179,7 +189,10 @@ function ConnectedPanel(props: SocialPanelProps) {
       <Show when={failed()}><p role="alert">{t("panel-command-failed")}</p></Show>
       <Switch>
         <Match when={tab() === "friends"}>
-          <FriendsTab model={view.friends} adding={adding()} busy={busy()} onBack={() => setAdding(false)}
+          <FriendsTab model={view.friends} groups={view.groups} groupApi={groupApi}
+            view={props.friendsView} onViewChange={props.onFriendsViewChange}
+            selectedGroupId={props.selectedGroupId} onSelectedGroupChange={props.onSelectedGroupChange}
+            adding={adding()} busy={busy()} onBack={() => setAdding(false)}
             showUnavailable={props.showUnavailable}
             addFriend={(key, intro) => run(() => peer.addFriend(key, intro))} />
         </Match>
@@ -210,7 +223,8 @@ function ConnectedPanel(props: SocialPanelProps) {
     <Show when={!snapshot.error} fallback={<p role="alert">{t("panel-load-failed")}</p>}>
       <Show when={snapshot.latest} fallback={<p role="status">{t("panel-loading")}</p>}>{view => (
         <div ref={element => { panelRoot = element; }} class="hx-social-panel-root">
-          <SocialPanelTrigger me={view().self} connection={view().connection} requestCount={view().requests.pendingCount}
+          <SocialPanelTrigger me={view().self} connection={view().connection}
+            requestCount={view().requests.pendingCount + (groupApi ? view().groups.invites.length : 0)}
             open={open()} onToggle={() => setOpen(!open())} ariaControls={flyoutId} />
           {props.Flyout
             ? props.Flyout({

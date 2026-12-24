@@ -12,7 +12,7 @@ const meta = {
       <StatusBadge {...args} />
     </main>
   ),
-  parameters: { haruspex: { flow: "F2", needs: ["peer.addFriend"] }, docs: { description: { story: "a compact request status." } } },
+  parameters: { haruspex: { flow: "F2" }, docs: { description: { story: "a compact request status." } } },
 } satisfies Meta<typeof StatusBadge>;
 export default meta;
 export const Default: StoryObj<typeof meta> = {};

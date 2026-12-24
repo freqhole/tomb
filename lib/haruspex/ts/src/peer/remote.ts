@@ -13,6 +13,9 @@ import { ContactProfileSchema } from "../social/profile/contact-profile.js";
 import { parsePresenceAudience } from "../social/profile/presence.js";
 import { parseReachability } from "../social/profile/reachability.js";
 import { parseSemver } from "../version/semver.js";
+import { GroupCardSchema } from "../protocol/codegen/schema.js";
+import type { CoreSnapshot } from "./core/core.js";
+import type { GroupResult } from "./groups.js";
 import type { Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerResult, ProfileUpdateError } from "./api.js";
 import type { Cancel } from "./ports.js";
 import { projectSnapshot } from "./snapshot.js";
@@ -44,7 +47,7 @@ export interface Channel {
 
 export type RemotePeer = Pick<Peer,
   "snapshot" | "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
-  "setReachability" | "setPresenceAudience" | "profile" | "devices" | "capabilities">;
+  "setReachability" | "setPresenceAudience" | "profile" | "devices" | "groups" | "capabilities">;
 
 const version = z.number().int().positive();
 const wireProfile = ContactProfileSchema.extend({
@@ -82,9 +85,46 @@ const baseSnapshot = z.object({
   audience: z.unknown(),
   reachability: z.unknown(),
   findings: z.array(z.object({ code: z.string(), detail: z.string() })),
+  groups: z.object({
+    owned: z.array(z.object({
+      row: z.unknown(),
+      body: z.object({
+        groupId: z.string(),
+        card: GroupCardSchema,
+        members: z.array(z.string()),
+        pending: z.array(z.object({ id: z.string(), peer: z.string() })),
+      }),
+    })),
+    memberOf: z.array(z.object({
+      row: z.unknown(),
+      body: z.object({
+        groupId: z.string(),
+        inviteId: z.string(),
+        owner: z.string(),
+        card: GroupCardSchema,
+        status: z.enum(["pending", "member"]),
+        expiresAt: z.number().optional(),
+      }),
+    })),
+    invites: z.array(z.object({
+      row: z.unknown(),
+      body: z.object({
+        groupId: z.string(),
+        inviteId: z.string(),
+        owner: z.string(),
+        card: GroupCardSchema,
+        status: z.enum(["pending", "member"]),
+        expiresAt: z.number().optional(),
+      }),
+    })),
+  }).optional(),
 });
 
 const deviceError = z.enum(["refused", "busy", "bad_offer", "expired", "not_active", "would_leave_no_devices"]);
+const groupError = z.enum([
+  "already_invited", "already_member", "failed", "invalid_answer", "invalid_card", "limit_reached",
+  "not_a_friend", "not_active", "not_found", "unreachable", "unsupported",
+]);
 const wireSnapshot = z.union([
   baseSnapshot.extend({
     profile: wireProfile,
@@ -190,6 +230,25 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     }
   }
 
+  async function groupCommand<T>(
+    method: string,
+    params: Record<string, unknown>,
+    hasValue = false,
+  ): Promise<GroupResult<T>> {
+    try {
+      const reply = await channel.call({ method, params });
+      if (reply.ok) {
+        return (hasValue ? { ok: true, value: reply.value as T } : { ok: true }) as GroupResult<T>;
+      }
+      const reason = groupError.safeParse(reply.error.code);
+      return reason.success
+        ? { ok: false, reason: reason.data, detail: reply.error.message }
+        : { ok: false, reason: "failed", detail: reply.error.message };
+    } catch (error) {
+      return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   return {
     async snapshot() {
       const wire = wireSnapshot.parse(await read("snapshot"));
@@ -201,6 +260,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
           pendingRequests: wire.pendingRequests.map((record) => pendingRequestFromWire(record)),
           outboundRequests: wire.outboundRequests.map((record) => outboundRequestFromWire(record)),
         },
+        groups: (wire.groups ?? { owned: [], memberOf: [], invites: [] }) as CoreSnapshot["groups"],
         avatars: new Map(Object.entries(wire.avatars ?? {}).map(([key, avatar]) => [peerKey(key), avatar])),
         profiles: {
           own: wire.profile ?? { name: wire.name, bio: null, avatar: null, accent: null, ext: {} },
@@ -227,6 +287,17 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     respondToRequest: (requestId, action) => command("respondToRequest", { requestId, action }),
     manageFriend: (personId, action, value) => command("manageFriend", { personId, action, value }),
     unblock: (personId) => command("unblock", { personId }),
+    groups: {
+      create: (name, options) => groupCommand("groupCreate", {
+        name, ...(options === undefined ? {} : { options }),
+      }, true),
+      rename: (groupId, name) => groupCommand("groupRename", { groupId, name }),
+      invite: (groupId, friend) => groupCommand("groupInvite", { groupId, friend }, true),
+      removeMember: (groupId, friend) => groupCommand("groupRemoveMember", { groupId, friend }),
+      delete: (groupId) => groupCommand("groupDelete", { groupId }),
+      respondToInvite: (inviteId, answer) => groupCommand("groupRespondToInvite", { inviteId, answer }),
+      leave: (groupId) => groupCommand("groupLeave", { groupId }),
+    },
     setReachability: (reachability) => command("setReachability", { reachability }),
     setPresenceAudience: (audience) => command("setPresenceAudience", { audience }),
     profile: {
@@ -255,7 +326,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     capabilities: () => new Set([
       "addFriend", "respondToRequest", "requestInbox", "requestOutcomes", "friendDirectory",
       "friendManagement", "friendTags", "presence", "lastSeen", "profileDisclosure",
-      "settings",
+      "settings", "groups",
       ...(supportsProfiles ? ["avatarBlob", "setProfile", "versionPolicy"] as const : []),
     ]),
   };

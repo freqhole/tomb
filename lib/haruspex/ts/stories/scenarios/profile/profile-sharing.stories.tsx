@@ -19,7 +19,7 @@ type ScenarioArgs = {
 
 const meta = {
   title: "Scenarios/Profile/Profile sharing",
-  parameters: { haruspex: { flow: "F5", previewOnly: true, needs: ["peer.setProfile", "peer.profileDisclosure", "peer.avatarBlob"] } },
+  parameters: { haruspex: { flow: "F5", previewOnly: true } },
   args: { "nancy.onFieldChange": fn(), "nancy.onSave": fn(), "nancy.onCancel": fn(), "nancy.onAvatarPick": fn(), "nancy.onAvatarSave": fn(), "nancy.onAvatarClear": fn() },
   render: args => (
     <Stage ariaLabel="editing and viewing nancy's profile">

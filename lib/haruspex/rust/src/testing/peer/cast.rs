@@ -61,6 +61,7 @@ cast! {
     NancyPhone => ("nancy.phone", Nancy),
     NancyTablet => ("nancy.tablet", Nancy),
     NancyWatch => ("nancy.watch", Nancy),
+    NancySpare => ("nancy.spare", Nancy),
     SluggoPhone => ("sluggo.phone", Sluggo),
 }
 

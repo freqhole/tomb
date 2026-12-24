@@ -84,7 +84,7 @@ impl GroupCard {
         }
     }
 
-    fn within_bounds(&self) -> bool {
+    pub(crate) fn within_bounds(&self) -> bool {
         !self.name.is_empty()
             && self.name.chars().count() <= PROFILE_DISPLAY_NAME_MAX_CHARS
             && self.description.as_ref().is_none_or(|text| {

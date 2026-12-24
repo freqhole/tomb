@@ -251,7 +251,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const DeviceManagement: Story = {
-  parameters: { haruspex: { flow: "F16", previewOnly: true, needs: ["peer.devices", "peer.deviceLink"] } },
+  parameters: { haruspex: { flow: "F16", previewOnly: true } },
   render: () => {
     const [status, setStatus] = createSignal("the sample is ready.");
     return (
@@ -311,7 +311,7 @@ export const SettingsSection: Story = {
 };
 
 export const LinkNewDevice: Story = {
-  parameters: { haruspex: { flow: "F2", previewOnly: true, needs: ["peer.deviceLink"] } },
+  parameters: { haruspex: { flow: "F2", previewOnly: true } },
   render: () => <LinkNewDeviceStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -372,7 +372,7 @@ export const LostOrStolen: Story = {
 };
 
 export const LostOnlyDeviceNoKey: Story = {
-  parameters: { haruspex: { flow: "F5", previewOnly: true, needs: ["peer.deviceLink", "peer.securityKeys"] } },
+  parameters: { haruspex: { flow: "F5", previewOnly: true, needs: ["peer.securityKeys"] } },
   render: () => <LostOnlyDeviceStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -410,7 +410,7 @@ export const CappedOverlap: Story = {
 };
 
 export const FriendNotices: Story = {
-  parameters: { haruspex: { flow: "F7", previewOnly: true, needs: ["peer.deviceActivity"] } },
+  parameters: { haruspex: { flow: "F7", previewOnly: true } },
   render: () => <FriendNoticeStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -423,7 +423,7 @@ export const FriendNotices: Story = {
 };
 
 export const ProtectAccount: Story = {
-  parameters: { haruspex: { flow: "F8", previewOnly: true, needs: ["peer.deviceLink", "peer.securityKeys"] } },
+  parameters: { haruspex: { flow: "F8", previewOnly: true, needs: ["peer.securityKeys"] } },
   loaders: [async () => ({ world: createWelcomeWorld() })],
   render: (_args, { loaded }) => <ProtectAccountStory world={loaded.world as ReturnType<typeof createWelcomeWorld>} />,
   play: async context => {

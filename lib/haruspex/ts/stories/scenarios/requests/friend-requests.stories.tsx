@@ -19,7 +19,7 @@ const meta = {
   title: "Scenarios/Requests/Friend requests",
   parameters: {
     docs: { description: { story: "nancy's incoming request, sluggo's outgoing outcomes and nancy's post-acceptance view are separate fixtures. the buttons log actions and do not change any pane." } },
-    haruspex: { flow: "F3", matrix: [6], needs: ["peer.requestInbox", "peer.requestOutcomes", "peer.profileDisclosure", "peer.introductions", "peer.respondToRequest", "peer.friendDirectory", "peer.presence", "peer.friendManagement"] },
+    haruspex: { flow: "F3", matrix: [6] },
   },
   args: {
     nancy: friendRequestsStage.nancy,

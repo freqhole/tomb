@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Friends/Add friend sheet",
   component: AddFriendSheet,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F2", needs: ["peer.addFriend", "peer.profileDisclosure"] } },
+  parameters: { haruspex: { flow: "F2" } },
   args: {
     model: fixtures.composing,
     onTabChange: fn(),
@@ -46,35 +46,35 @@ type Story = StoryObj<typeof meta>;
 
 export const Composing: Story = {
   name: "composing",
-  parameters: { docs: { description: { story: "review the disclosed profile and add an optional introduction." } }, haruspex: { flow: "F2", needs: ["peer.addFriend", "peer.profileDisclosure"] } },
+  parameters: { docs: { description: { story: "review the disclosed profile and add an optional introduction." } }, haruspex: { flow: "F2" } },
 };
 export const Sending: Story = {
   name: "sending",
   args: { model: fixtures.sending },
-  parameters: { docs: { description: { story: "the request is being sent." } }, haruspex: { flow: "F2", needs: ["peer.addFriend"] } },
+  parameters: { docs: { description: { story: "the request is being sent." } }, haruspex: { flow: "F2" } },
 };
 export const Pending: Story = {
   name: "pending",
   args: { model: fixtures.pending },
-  parameters: { docs: { description: { story: "the sent request stays read-only while awaiting a response." } }, haruspex: { flow: "F2", needs: ["peer.addFriend"] } },
+  parameters: { docs: { description: { story: "the sent request stays read-only while awaiting a response." } }, haruspex: { flow: "F2" } },
 };
 export const Accepted: Story = {
   name: "accepted",
   args: { model: fixtures.accepted },
-  parameters: { docs: { description: { story: "the other person accepted the request." } }, haruspex: { flow: "F2", needs: ["peer.addFriend"] } },
+  parameters: { docs: { description: { story: "the other person accepted the request." } }, haruspex: { flow: "F2" } },
 };
 export const Declined: Story = {
   name: "declined",
   args: { model: fixtures.declined },
-  parameters: { docs: { description: { story: "the other person declined the request." } }, haruspex: { flow: "F2", needs: ["peer.addFriend"] } },
+  parameters: { docs: { description: { story: "the other person declined the request." } }, haruspex: { flow: "F2" } },
 };
 export const Expired: Story = {
   name: "expired",
   args: { model: fixtures.expired },
-  parameters: { docs: { description: { story: "the request expired." } }, haruspex: { flow: "F2", needs: ["peer.addFriend", "peer.requestExpiry"] } },
+  parameters: { docs: { description: { story: "the request expired." } }, haruspex: { flow: "F2" } },
 };
 export const QueuedOffline: Story = {
   name: "queued offline",
   args: { model: fixtures["queued offline"] },
-  parameters: { docs: { description: { story: "the request is queued until connectivity returns." } }, haruspex: { flow: "F2", needs: ["peer.addFriend", "peer.retry"] } },
+  parameters: { docs: { description: { story: "the request is queued until connectivity returns." } }, haruspex: { flow: "F2" } },
 };

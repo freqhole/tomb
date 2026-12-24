@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use crate::{
     identity::PeerKey,
-    protocol::{kinds::avatar::AvatarMessage, CoreMessage, RelayMessage},
+    protocol::{
+        kinds::avatar::AvatarMessage, CoreMessage, RelayMessage, GROUPS_FEATURE, GROUPS_VERSION,
+    },
     social::{
         decision_ids_for, friend_outcome_body, Admission, ContactProfile, DirectEvent,
         FriendOutcome, FriendRequestStatus, OriginProofError, Reachability, RelayDelivery,
@@ -26,6 +28,7 @@ use crate::peer::Stream;
 struct Session {
     relay_agreed: bool,
     avatar_agreed: bool,
+    groups_agreed: bool,
     started: bool,
 }
 
@@ -196,6 +199,12 @@ impl Context {
         let sibling = from == self.key() && self.options.devices.is_some();
         let message = match wire {
             WireMessage::Core(message) => *message,
+            WireMessage::Group(message) => {
+                if session.groups_agreed && !silent {
+                    super::groups::receive(self, from, device, &message).await?;
+                }
+                return Ok(false);
+            }
             WireMessage::Avatar(message) => {
                 if let AvatarMessage::Request { hash, .. } = message {
                     if session.avatar_agreed && (!silent || sibling) {
@@ -288,6 +297,8 @@ impl Context {
                     && super::relay::relay_configured(self)
                     && super::relay::is_relay_feature(&capabilities.features);
                 session.avatar_agreed = agrees_on_avatar(&capabilities.features);
+                session.groups_agreed =
+                    capabilities.features.get(GROUPS_FEATURE) == Some(&GROUPS_VERSION);
                 let avatar = if session.avatar_agreed && (!silent || sibling) {
                     self.advertised_avatar(from).await?
                 } else {

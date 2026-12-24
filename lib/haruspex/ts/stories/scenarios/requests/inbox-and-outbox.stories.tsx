@@ -64,7 +64,7 @@ function Requests(props: { args: ScenarioArgs; name: PaneName; requestCount: num
 
 const meta = {
   title: "Scenarios/Requests/Inbox and outbox",
-  parameters: { haruspex: { flow: "F3", needs: ["peer.requestInbox", "peer.requestOutcomes", "peer.requestExpiry", "peer.resendRequest", "peer.relayMarker"] } },
+  parameters: { haruspex: { flow: "F3", needs: ["peer.resendRequest", "peer.relayMarker"] } },
   args: scenarioArgs,
   render: args => (
     <Stage ariaLabel="request inboxes and outboxes">

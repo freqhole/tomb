@@ -1,6 +1,5 @@
 import { useT } from "../i18n/context.jsx";
 
-// needs: peer.devices
 export function RulesTooNewNotice(props: { onCheckUpdate: () => void }) {
   const t = useT();
   return (

@@ -14,7 +14,7 @@ const meta = {
   args: { request: incoming, onAction: fn() },
   parameters: {
     docs: { description: { component: "shows a request and its supplied outcome. only pending incoming requests expose response actions." } },
-    haruspex: { flow: "F3", matrix: [6], needs: ["peer.requestInbox", "peer.requestOutcomes", "peer.profileDisclosure"] },
+    haruspex: { flow: "F3", matrix: [6] },
   },
 } satisfies Meta<typeof RequestCard>;
 
@@ -25,7 +25,7 @@ export const IncomingPending: Story = {
   name: "incoming pending",
   parameters: {
     docs: { description: { story: "an introduction and mutual friends help you decide whether to accept, decline, block or ignore." } },
-    haruspex: { flow: "F3", matrix: [6], needs: ["peer.requestInbox", "peer.profileDisclosure", "peer.introductions", "peer.respondToRequest"] },
+    haruspex: { flow: "F3", matrix: [6] },
   },
 };
 export const IncomingAccepted: Story = {
@@ -68,7 +68,7 @@ export const OutgoingExpired: Story = {
   args: { request: { ...outgoing, status: "expired" } },
   parameters: {
     docs: { description: { story: "the request expired before a response." } },
-    haruspex: { flow: "F3", matrix: [6], needs: ["peer.requestOutcomes", "peer.profileDisclosure", "peer.requestExpiry"] },
+    haruspex: { flow: "F3", matrix: [6] },
   },
 };
 export const OutgoingQueuedOffline: Story = {
@@ -76,6 +76,6 @@ export const OutgoingQueuedOffline: Story = {
   args: { request: { ...outgoing, status: "queued offline" } },
   parameters: {
     docs: { description: { story: "the request is waiting for a connection before it can be sent." } },
-    haruspex: { flow: "F3", matrix: [6], needs: ["peer.requestOutcomes", "peer.profileDisclosure", "peer.retry"] },
+    haruspex: { flow: "F3", matrix: [6] },
   },
 };

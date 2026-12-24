@@ -81,6 +81,34 @@
     } }
   },
   {
+    "request": { "method": "groupCreate", "params": { "name": " " } },
+    "reply": { "ok": false, "error": { "code": "invalid_card", "message": "group card is outside its bounds" } }
+  },
+  {
+    "request": { "method": "groupRename", "params": { "groupId": "missing", "name": "garden" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupInvite", "params": { "groupId": "missing", "friend": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupRemoveMember", "params": { "groupId": "missing", "friend": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupDelete", "params": { "groupId": "missing" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupRespondToInvite", "params": { "inviteId": "missing", "answer": "decline" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupLeave", "params": { "groupId": "missing" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
     "request": { "method": "wave", "params": {} },
     "reply": { "ok": false, "error": { "code": "unknown_method", "message": "unknown method wave" } }
   }

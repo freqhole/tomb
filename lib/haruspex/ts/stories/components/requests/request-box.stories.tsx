@@ -10,7 +10,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "inbox and outbox of requests; the host decides what is shown, including resolved and expired items." } },
-    haruspex: { flow: "F3", previewOnly: true, needs: ["peer.requestInbox", "peer.requestOutcomes", "peer.requestExpiry", "peer.resendRequest"] },
+    haruspex: { flow: "F3", previewOnly: true, needs: ["peer.resendRequest"] },
   },
   args: {
     selected: "inbox",

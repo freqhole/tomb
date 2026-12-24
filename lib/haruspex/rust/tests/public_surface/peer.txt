@@ -11,6 +11,9 @@ use DeviceLinkError
 use DevicePlatform
 use DialError
 use DialErrorKind
+use GroupCreateOptions
+use GroupError
+use GroupErrorCode
 use IdSource
 use IrohAddressBook
 use IrohPeer
@@ -30,6 +33,7 @@ use PeerDeviceLink
 use PeerDeviceOptions
 use PeerError
 use PeerFinding
+use PeerGroupsSnapshot
 use PeerOptions
 use PeerProfile
 use PeerRelayOptions

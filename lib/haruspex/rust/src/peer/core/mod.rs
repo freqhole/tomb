@@ -3,6 +3,7 @@
 
 mod devices;
 mod frame;
+mod groups;
 mod inbound;
 mod outbound;
 mod presence;
@@ -45,6 +46,7 @@ pub(super) use devices::link::words as link_words;
 pub use devices::link::{DeviceLinkApproval, DeviceLinkError, PeerDeviceLink};
 pub use devices::sync::{DevicePlatform, PeerSyncOptions};
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
+pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
 pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
 
@@ -198,6 +200,7 @@ pub struct PeerSnapshot {
     pub profile: PeerProfile,
     pub friend_profile_ext: HashMap<PeerKey, std::collections::BTreeMap<String, u64>>,
     pub version_notices: HashMap<PeerKey, VersionNotice>,
+    pub groups: PeerGroupsSnapshot,
     pub device_key: PeerKey,
     #[cfg(feature = "test-utils")]
     pub(crate) presence_transitions: Vec<(PeerKey, bool)>,
@@ -213,6 +216,7 @@ struct Context {
     runtime: Handle,
     // settle each command before an eager reply can read its still-unapplied outbound record.
     state: AsyncMutex<State>,
+    group_lock: AsyncMutex<()>,
     findings: Mutex<Vec<PeerFinding>>,
     inbound_budget: Mutex<reachability::Budget>,
     tasks: Mutex<JoinSet<()>>,
@@ -255,6 +259,7 @@ impl PeerCore {
                 audience,
                 ..State::default()
             }),
+            group_lock: AsyncMutex::new(()),
             findings: Mutex::default(),
             inbound_budget: Mutex::default(),
             tasks: Mutex::default(),
@@ -320,11 +325,17 @@ impl PeerCore {
             .read(self.inner.scope(state.known.iter()))
             .await?;
         let profile = self.inner.own_profile().await?;
+        let groups = groups::snapshot(
+            self.inner.options.store.as_ref(),
+            self.inner.options.clock.now(),
+        )
+        .await?;
         Ok(PeerSnapshot {
             name: profile.card.name.clone(),
             avatars: self.inner.avatar_views(&social, &profile.card).await?,
             friend_profile_ext: self.inner.friend_ext_versions(&social).await?,
             version_notices: self.inner.versions.notices(),
+            groups,
             device_key: self.inner.options.signer.key().clone(),
             profile,
             social,

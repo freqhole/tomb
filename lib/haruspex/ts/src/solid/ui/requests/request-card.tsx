@@ -19,7 +19,7 @@ export interface RequestCardClasses {
 export interface RequestCardProps {
   request: FriendRequestView;
   actions?: readonly FriendRequestAction[];
-  onAction?(action: FriendRequestAction, requestId: string): void; // needs: peer.respondToRequest
+  onAction?(action: FriendRequestAction, requestId: string): void;
   class?: string;
   classes?: RequestCardClasses;
 }

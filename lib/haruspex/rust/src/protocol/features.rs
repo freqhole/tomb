@@ -13,7 +13,10 @@ pub const GROUPS_FEATURE: &str = "groups";
 pub const GROUPS_VERSION: u32 = 1;
 
 pub fn haruspex_features() -> Features {
-    Features::from([(RELAY_FEATURE.to_string(), RELAY_VERSION)])
+    Features::from([
+        (GROUPS_FEATURE.to_string(), GROUPS_VERSION),
+        (RELAY_FEATURE.to_string(), RELAY_VERSION),
+    ])
 }
 
 pub fn deserialize_features<'de, D>(deserializer: D) -> Result<Features, D::Error>
@@ -144,9 +147,9 @@ mod tests {
     }
 
     #[test]
-    fn protocol_wire_support_does_not_advertise_groups_before_peer_handles_them() {
+    fn protocol_advertises_groups_v1() {
         let remote = Features::from([(GROUPS_FEATURE.to_owned(), GROUPS_VERSION)]);
         let agreed = negotiate(Some(&haruspex_features()), Some(&remote));
-        assert_eq!(agreed.supports(GROUPS_FEATURE), None);
+        assert_eq!(agreed.supports(GROUPS_FEATURE), Some(GROUPS_VERSION));
     }
 }

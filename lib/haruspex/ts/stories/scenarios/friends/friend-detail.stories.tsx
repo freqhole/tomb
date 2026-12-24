@@ -57,7 +57,7 @@ function Detail(props: { args: ScenarioArgs; prefix: Prefix; friend: FriendName 
 
 const meta = {
   title: "Scenarios/Friends/Friend detail",
-  parameters: { haruspex: { flow: "F4", needs: ["peer.friendManagement", "peer.friendTags", "peer.presence"] } },
+  parameters: { haruspex: { flow: "F4" } },
   args: scenarioArgs,
   render: args => (
     <Stage ariaLabel="friend detail examples">

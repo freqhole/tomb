@@ -22,15 +22,15 @@ the target is one browser implementation, usable as a website or installed PWA, 
 | AVATAR-1 | open | [profile.ts](../ts/src/social/profile/profile.ts), [fields.rs](../rust/src/social/profile/fields.rs) | AVATAR-1 -> EX1b (demo 2): raise the current 524,288-byte bound and update derived limits |
 | CARD-1 | open | [profile-card.tsx](../ts/src/solid/ui/people/profile-card.tsx), [profile-card.stories.tsx](../ts/stories/components/people/profile-card.stories.tsx) | CARD-1 -> EX1b (demo 2): one person, lychgate, and group presentation |
 | CHAT-0 | open | [peer/api.ts](../ts/src/peer/api.ts), [hold.test.ts](../ts/src/peer/core/relay/hold.test.ts) | CHAT-0 -> EX1e (demo 5): direct-only unsealed two-person threads; relay must refuse chat |
-| PROF-1 | open | [peer/api.ts](../ts/src/peer/api.ts), [hello-haruspex/src/web.ts](hello-haruspex/src/web.ts) | PROF-1 -> EX1b (demo 2): profile editing and disclosure |
-| ACCESS-1 | open | [peer/api.ts](../ts/src/peer/api.ts), [hello-haruspex/src/ui.tsx](hello-haruspex/src/ui.tsx) | ACCESS-1 -> EX1c (demo 3): consent request, review, grant, and revoke |
+| PROF-1 | open | [peer/api.ts](../ts/src/peer/api.ts), [hello-pwa/src/peer.ts](hello-pwa/src/peer.ts) | PROF-1 -> EX1b (demo 2): profile editing and disclosure |
+| ACCESS-1 | open | [peer/api.ts](../ts/src/peer/api.ts), [hello-pwa/src/ui.tsx](hello-pwa/src/ui.tsx) | ACCESS-1 -> EX1c (demo 3): consent request, review, grant, and revoke |
 | SEC-1 | open | [peer/api.ts](../ts/src/peer/api.ts), [hello-tauri/src/ui.tsx](hello-tauri/src/ui.tsx) | SEC-1 -> EX1d (demo 4): identity and device security operations |
 | VER-1 | open | [version.test.ts](../ts/src/version/version.test.ts), [hello-pwa/src/web.ts](hello-pwa/src/web.ts) | VER-1 -> EX1d (demo 4): per-app policy and a pinned older client |
 | LYCH-1 | open | [hello-tauri/src-tauri/src/runtime.rs](hello-tauri/src-tauri/src/runtime.rs), [hello-cli/src/main.rs](hello-cli/src/main.rs) | LYCH-1 -> EX1c (demo 3): reusable account hosting |
 | A1c | open | [peer/core/mod.rs](../rust/src/peer/core/mod.rs), [devices/link/mod.rs](../rust/src/devices/link/mod.rs) | A1c -> EX1d (demo 4): resolve Rust peer senders to identities and route device link and sync |
 | EX1a | open | [hello-pwa/src/web.ts](hello-pwa/src/web.ts), [hello-tauri/src-tauri/src/runtime.rs](hello-tauri/src-tauri/src/runtime.rs), [hello-cli/src/main.rs](hello-cli/src/main.rs) | EX1a (demo 1): rebuild all three apps on Peer and live transport |
 | EX1b | open | [hello-pwa/src/ui.tsx](hello-pwa/src/ui.tsx), [hello-tauri/src/ui.tsx](hello-tauri/src/ui.tsx) | EX1b (demo 2): profile, presence, nearby discovery, and shared presentation |
-| EX1c | open | [hello-haruspex/src/ui.tsx](hello-haruspex/src/ui.tsx), [hello-haruspex/src/web.ts](hello-haruspex/src/web.ts) | EX1c (demo 3): consent, knocks, groups, and account hosting |
+| EX1c | open | [hello-pwa/src/ui.tsx](hello-pwa/src/ui.tsx), [hello-pwa/src/peer.ts](hello-pwa/src/peer.ts) | EX1c (demo 3): consent, knocks, groups, and account hosting |
 | EX1d | open | [hello-pwa/src/ui.tsx](hello-pwa/src/ui.tsx), [hello-tauri/src/ui.tsx](hello-tauri/src/ui.tsx), [hello-cli/src/main.rs](hello-cli/src/main.rs) | EX1d (demo 4): security, linked devices, versions; no chat |
 | EX1e | open | [hello-pwa/src/ui.tsx](hello-pwa/src/ui.tsx), [hello-tauri/src/ui.tsx](hello-tauri/src/ui.tsx) | EX1e (demo 5): direct chat and WebSocket route |
 | SEAL-1 | open | [peer/api.ts](../ts/src/peer/api.ts), [social/core/model.rs](../rust/src/social/core/model.rs) | SEAL-1 -> CHAT-1 (X6, after demo 4): shared sealed-envelope implementation and vectors |

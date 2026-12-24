@@ -7,7 +7,7 @@ const meta = {
   title: "Components/Policy/Version notice",
   component: VersionNotice,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F15", previewOnly: true, needs: ["peer.versionPolicy"] } },
+  parameters: { haruspex: { flow: "F15", previewOnly: true } },
   args: { notice: { kind: "deprecated" }, onAction: fn() },
   render: args => (
     <InboxAppCard
@@ -23,7 +23,6 @@ export const Older: Story = {};
 export const UpdateRequired: Story = { args: { notice: { kind: "update-required", min: "2.0.0" } } };
 export const UnsupportedExtension: Story = {
   args: { notice: { kind: "unsupported-extension", namespace: "records.playback" } },
-  parameters: { haruspex: { needs: ["peer.extensionSupport"] } },
 };
 export const Supported: Story = {
   args: { notice: { kind: "ok" } },

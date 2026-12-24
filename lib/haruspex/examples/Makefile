@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := help
 
 PWA_PORT ?= $(if $(PORT),$(PORT),5173)
+NECROPOLIS_PORT ?= $(if $(PORT),$(PORT),5173)
 NAME ?=
 INSTANCE_NAME = $(if $(NAME),$(NAME),default)
 CLI_COMMAND ?= help
@@ -9,27 +10,30 @@ CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_
 RUST_LOG ?= debug
 export RUST_LOG
 
-.PHONY: help install pwa haruspex check-data tauri cli tauri-bin clean-data
+.PHONY: help install pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-help check-necropolis-name
 
 help:
 	@printf '%s\n' \
 		'hello haruspex examples:' \
 		'  make install                 install the two frontend dependency sets' \
 		'  make pwa [PORT=5173]         start hello-pwa (use another port for a second identity)' \
-		'  make haruspex                legacy alias for hello-pwa' \
 		'  make tauri [NAME=default] [DATA=dir]  start hello-tauri' \
 		'  make cli [CLI_COMMAND=whoami]         run one hello-cli command' \
+		'  make necropolis NAME=sluggo           start a seeded in-memory web cast member' \
+		'  make necropolis-tauri NAME=nancy      start the seeded desktop cast member' \
+		'  make necropolis-cli NAME=rollo        start the seeded terminal cast member' \
+		'  make necropolis-help                  show necropolis run modes' \
 		'  make tauri-bin               build the Tauri release app' \
 		'  make clean-data [NAME=name]  remove new Tauri/CLI instance data'
 
 install:
 	npm --prefix hello-pwa install
 	npm --prefix hello-tauri install
+	npm --prefix necropolis/web install
+	npm --prefix necropolis/shell install
 
 pwa:
 	npm --prefix hello-pwa run dev -- --port $(PWA_PORT)
-
-haruspex: pwa
 
 check-data:
 	@case "$(INSTANCE_NAME)" in ''|*[!A-Za-z0-9_-]*) echo "use a safe NAME directory label" >&2; exit 2;; esac
@@ -44,6 +48,28 @@ tauri: check-data
 cli: check-data
 	@printf 'RUST_LOG=%s\n' "$(RUST_LOG)"
 	cd hello-cli && cargo run -- --instance "$(INSTANCE_NAME)" --data-dir "$(CLI_DATA)" $(CLI_COMMAND)
+
+check-necropolis-name:
+	@if [ -z "$(NAME)" ]; then echo "NAME is required (choose a cast member)" >&2; exit 2; fi
+	@case "$(NAME)" in [a-z]*) ;; *) echo "NAME must start with a lowercase letter" >&2; exit 2;; esac
+	@case "$(NAME)" in *[!a-z0-9-]*) echo "NAME may contain only lowercase letters, digits, and hyphens" >&2; exit 2;; esac
+
+necropolis: check-necropolis-name
+	VITE_NECROPOLIS_NAME="$(NAME)" npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock
+
+necropolis-tauri: check-necropolis-name
+	cd necropolis/shell && cargo tauri dev -- -- --name "$(NAME)"
+
+necropolis-cli: check-necropolis-name
+	cargo run --manifest-path necropolis/cli/Cargo.toml -- "$(NAME)"
+
+necropolis-help:
+	@printf '%s\n' \
+		'necropolis cast examples:' \
+		'  make necropolis NAME=sluggo [PORT=5173]   start the web app' \
+		'  make necropolis-tauri NAME=nancy          start the desktop app' \
+		'  make necropolis-cli NAME=rollo            start the terminal app' \
+		'  NAME is required and selects a seeded cast member; all state is in memory'
 
 tauri-bin:
 	cd hello-tauri && cargo tauri build --no-bundle

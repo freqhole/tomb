@@ -11,7 +11,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "a status line with a count above the outgoing requests that share that outcome." } },
-    haruspex: { flow: "F3", previewOnly: true, needs: ["peer.requestOutcomes"] },
+    haruspex: { flow: "F3", previewOnly: true },
   },
   args: {
     label: "request received, waiting for a response",

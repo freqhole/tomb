@@ -8,7 +8,7 @@ const meta = {
   args: { presence: "online" },
   parameters: {
     docs: { description: { component: "shows a presence label alongside its decorative dot, so color is not the only cue." } },
-    haruspex: { flow: "F4", matrix: [6, 9], needs: ["peer.presence"] },
+    haruspex: { flow: "F4", matrix: [6, 9] },
   },
 } satisfies Meta<typeof PresenceDot>;
 

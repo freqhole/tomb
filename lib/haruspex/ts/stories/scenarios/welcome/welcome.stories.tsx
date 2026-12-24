@@ -8,6 +8,7 @@ import { nancyAvatar } from "../../_data/cast";
 import { DeviceManagementScenario } from "../devices/device-management-scenario";
 import { closeSocialScenarioWorld, type SocialScenarioWorld } from "../friends/scenario-world";
 import { GroupScenario } from "../groups/group-scenario";
+import { storyTranslator } from "../../_support/pseudo";
 import { WelcomeConversations } from "./welcome-conversations";
 import { createWelcomeDemoWorld } from "./welcome-world";
 import "./welcome.css";
@@ -84,10 +85,16 @@ export const LocalProfile: Story = {
     await waitFor(() => expect(avatar?.naturalWidth).toBeGreaterThan(0));
     await context.userEvent.click(trigger);
     const panel = within(canvas.getByRole("region", { name: /nancy.*social panel/i }));
+    await expect(trigger.getAttribute("aria-label")?.replace(/[\u2066-\u2069]/gu, ""))
+      .toContain("requests and invitations (waiting: 1)");
     const social = within(panel.getByRole("tabpanel", { name: "friends" }));
     for (const name of ["sluggo", "fritzi", "rollo", "butch", "irma", "oona", "phil"]) {
       await expect(social.getByText(new RegExp(`^${name}\\b`, "i"))).toBeVisible();
     }
+    await context.userEvent.click(social.getByRole("radio", { name: storyTranslator(context.globals.locale)("friends-view-groups") }));
+    await expect(social.getByText(storyTranslator(context.globals.locale)("groups-owner", { name: "rollo" }))).toBeVisible();
+    await expect(social.getByRole("button", { name: storyTranslator(context.globals.locale)("groups-invitation-accept") })).toBeVisible();
+    await context.userEvent.click(social.getByRole("radio", { name: storyTranslator(context.globals.locale)("friends-view-friends") }));
     await context.userEvent.click(panel.getByRole("tab", { name: "profile" }));
     await expect(panel.getByRole("tabpanel", { name: "profile" }).querySelector(".hx-person__avatar img")).toHaveAttribute("src", nancyAvatar);
     await context.userEvent.click(panel.getByRole("tab", { name: "groups" }));
@@ -132,6 +139,7 @@ export const LocalProfile: Story = {
 
     const first = await createWelcomeDemoWorld();
     try {
+      expect((await first.peers.nancy.snapshot()).groups.invites.some(item => item.group.owner.name === "rollo")).toBe(true);
       expect((await first.peers.nancy.profile.update({ name: "changed sample" })).ok).toBe(true);
       const second = await createWelcomeDemoWorld();
       try {

@@ -1,5 +1,5 @@
 {
-  "name": "@freqhole/hello-haruspex",
+  "name": "@freqhole/necropolis-web",
   "private": true,
   "type": "module",
   "scripts": {
@@ -7,8 +7,8 @@
     "build": "vite build"
   },
   "dependencies": {
-    "@freqhole/haruspex": "file:../../../../lib/haruspex/ts",
-    "@freqhole/midden": "file:../../../../lib/midden/pkg",
+    "@freqhole/haruspex": "file:../../../ts",
+    "@freqhole/midden": "file:../../../../midden/pkg",
     "solid-js": "^1.9.20"
   },
   "devDependencies": {

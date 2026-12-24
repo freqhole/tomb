@@ -12,10 +12,11 @@
 //! - methods: `snapshot`, `addFriend {to, introduction?}`, `respondToRequest {requestId, action}`,
 //!   `manageFriend {personId, action, value?}`, `unblock {personId}`,
 //!   `setReachability {reachability}`, `setPresenceAudience {audience}`, `profileGet`,
-//!   `profileUpdate {patch}`
+//!   `profileUpdate {patch}`, `groupCreate`, `groupRename`, `groupInvite`,
+//!   `groupRemoveMember`, `groupDelete`, `groupRespondToInvite`, `groupLeave`
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
 //!   outboundRequests, online, connection, audience, reachability, findings, profile, avatars,
-//!   friendProfileExt, versionNotices }`, records in their wire format.
+//!   friendProfileExt, versionNotices, groups }`, records in their wire format.
 //!   the typescript projector builds the view-models, so they are written once.
 //!
 //! the whole tauri shell (tauri 2; the webview passes `invoke` and `listen` to createRemotePeer):
@@ -80,6 +81,7 @@ use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
+    protocol::GroupAnswer,
     social::{
         parse_presence_audience, FriendRequestStatus, PresenceAudience, Reachability, RequestId,
         SocialError,
@@ -89,7 +91,8 @@ use crate::{
 use super::{
     bootstrap::{Bootstrap, BootstrapError, BootstrapState},
     core::link_words,
-    DeviceChangeRefusal, DeviceLinkError, PeerCore, PeerDeviceLink, PeerError, ProfilePatch,
+    DeviceChangeRefusal, DeviceLinkError, GroupCreateOptions, GroupError, PeerCore, PeerDeviceLink,
+    PeerError, ProfilePatch,
 };
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
@@ -117,6 +120,27 @@ const METHODS: &[(&str, Method)] = &[
     ("profileGet", |core, _| Box::pin(profile_get(core))),
     ("profileUpdate", |core, params| {
         Box::pin(profile_update(core, params))
+    }),
+    ("groupCreate", |core, params| {
+        Box::pin(group_create(core, params))
+    }),
+    ("groupRename", |core, params| {
+        Box::pin(group_rename(core, params))
+    }),
+    ("groupInvite", |core, params| {
+        Box::pin(group_invite(core, params))
+    }),
+    ("groupRemoveMember", |core, params| {
+        Box::pin(group_remove_member(core, params))
+    }),
+    ("groupDelete", |core, params| {
+        Box::pin(group_delete(core, params))
+    }),
+    ("groupRespondToInvite", |core, params| {
+        Box::pin(group_respond_to_invite(core, params))
+    }),
+    ("groupLeave", |core, params| {
+        Box::pin(group_leave(core, params))
     }),
     ("openLinkOffer", |_, _| {
         Box::pin(async { Err(BridgeError::not_implemented("deviceLink")) })
@@ -459,6 +483,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "avatars": snapshot.avatars,
         "friendProfileExt": snapshot.friend_profile_ext,
         "versionNotices": snapshot.version_notices,
+        "groups": snapshot.groups,
         "audience": match snapshot.audience {
             PresenceAudience::Friends => "friends",
             PresenceAudience::Everyone => "everyone",
@@ -667,4 +692,93 @@ async fn set_audience(core: &PeerCore, value: Value) -> Result<Value, BridgeErro
         core.set_presence_audience(parse_presence_audience(&audience))
             .await,
     )
+}
+
+async fn group_create(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        name: String,
+        #[serde(default)]
+        options: GroupCreateOptions,
+    }
+    let Params { name, options } = params(value)?;
+    core.create_group(&name, options)
+        .await
+        .map(Value::String)
+        .map_err(group_error)
+}
+
+async fn group_rename(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        group_id: String,
+        name: String,
+    }
+    let Params { group_id, name } = params(value)?;
+    group_done(core.rename_group(&group_id, &name).await)
+}
+
+async fn group_invite(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        group_id: String,
+        friend: String,
+    }
+    let Params { group_id, friend } = params(value)?;
+    core.invite_to_group(&group_id, person(&friend)?)
+        .await
+        .map(Value::String)
+        .map_err(group_error)
+}
+
+async fn group_remove_member(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        group_id: String,
+        friend: String,
+    }
+    let Params { group_id, friend } = params(value)?;
+    group_done(core.remove_group_member(&group_id, person(&friend)?).await)
+}
+
+async fn group_delete(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        group_id: String,
+    }
+    let Params { group_id } = params(value)?;
+    group_done(core.delete_group(&group_id).await)
+}
+
+async fn group_respond_to_invite(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        invite_id: String,
+        answer: GroupAnswer,
+    }
+    let Params { invite_id, answer } = params(value)?;
+    group_done(core.respond_to_group_invite(&invite_id, answer).await)
+}
+
+async fn group_leave(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        group_id: String,
+    }
+    let Params { group_id } = params(value)?;
+    group_done(core.leave_group(&group_id).await)
+}
+
+fn group_done(result: Result<(), GroupError>) -> Result<Value, BridgeError> {
+    result.map(|()| Value::Null).map_err(group_error)
+}
+
+fn group_error(error: GroupError) -> BridgeError {
+    BridgeError::new(error.code.as_str(), error.detail)
 }

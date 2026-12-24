@@ -1,5 +1,6 @@
 mod devices;
 mod faults;
+mod groups;
 mod link;
 mod probe;
 mod sync;
@@ -314,6 +315,9 @@ impl ScenarioPeer for CoreScenarioPeer {
             return self.link_command(&mut core, command, args).await;
         }
         let core = core.as_ref().ok_or("peer is closed")?;
+        if groups::is_group_command(command) {
+            return self.group_command(core, command, args).await;
+        }
         let key = |field| {
             let text = args
                 .get(field)
@@ -482,6 +486,8 @@ impl ScenarioPeer for CoreScenarioPeer {
             }
             .to_owned(),
         );
+        view.groups =
+            groups::scenario_view(&snapshot.groups, &snapshot.social.local_peer, name_of)?;
         let mut dials = BTreeMap::new();
         for (peer, count) in self.network.dials_from(self.options.signer.key()) {
             dials.insert(name_of(&peer)?, count);

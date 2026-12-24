@@ -31,6 +31,7 @@ pub struct ScenarioView {
     pub requests: RequestView,
     pub audience: String,
     pub findings: Vec<String>,
+    pub groups: Value,
     /// omitted until the adapter supplies a reachability setting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reachability: Option<String>,
@@ -74,6 +75,7 @@ impl ScenarioView {
     pub fn new(audience: impl Into<String>) -> Self {
         Self {
             audience: audience.into(),
+            groups: serde_json::json!({ "owned": [], "memberOf": [], "invites": [] }),
             ..Self::default()
         }
     }

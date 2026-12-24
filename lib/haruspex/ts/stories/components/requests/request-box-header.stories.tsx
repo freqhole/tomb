@@ -9,7 +9,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "inbox and outbox tabs with show resolved and clear all controls." } },
-    haruspex: { flow: "F3", previewOnly: true, needs: ["peer.requestInbox"] },
+    haruspex: { flow: "F3", previewOnly: true },
   },
   args: {
     selected: "inbox",

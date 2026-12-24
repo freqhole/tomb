@@ -16,6 +16,14 @@ export async function createWelcomeDemoWorld() {
       await settleScenario(world.env);
     }
 
+    const rolloGroup = await world.peers.rollo.groups.create("friends of rollo", {
+      description: "a small welcome group",
+    });
+    if (!rolloGroup.ok) throw new Error(`could not create rollo's welcome group: ${rolloGroup.detail}`);
+    const rolloInvite = await world.peers.rollo.groups.invite(rolloGroup.value, cast.nancy.key);
+    if (!rolloInvite.ok) throw new Error(`could not invite nancy to rollo's group: ${rolloInvite.detail}`);
+    await settleScenario(world.env);
+
     for (const [name, members] of [
       ["record club", ["fritzi", "irma", "oona"]],
       ["neighbors", ["rollo", "phil"]],

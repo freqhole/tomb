@@ -10,8 +10,8 @@ use crate::{
     protocol::{
         encode_with_registry, kinds::avatar, BrowseCapability, Capabilities, CoreMessage,
         RegisteredMessage, RelayAckReason, RelayAckResult, RelayMessage, RelayWireItem,
-        MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION,
-        RELAY_ITEM_KINDS,
+        GROUPS_FEATURE, GROUPS_VERSION, MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES,
+        RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,
     },
     relay::{relay_item_id, RelayHoldFor, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal},
     social::{
@@ -877,8 +877,9 @@ pub(super) fn watch_delay() -> i64 {
 }
 
 pub(super) fn local_capabilities(ctx: &Context) -> Capabilities {
-    let mut capabilities =
-        Capabilities::new(BrowseCapability::Knock).with_feature(avatar::FEATURE, avatar::VERSION);
+    let mut capabilities = Capabilities::new(BrowseCapability::Knock)
+        .with_feature(avatar::FEATURE, avatar::VERSION)
+        .with_feature(GROUPS_FEATURE, GROUPS_VERSION);
     capabilities.agent = ctx.options.agent.clone();
     if relay_configured(ctx) {
         capabilities.with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)

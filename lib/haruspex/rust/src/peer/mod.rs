@@ -24,10 +24,11 @@ pub(crate) use core::proof::sign_for as sign_fixture_message_for;
 pub(crate) use core::proof::sign_outbound as sign_fixture_message;
 pub use core::{
     AvatarView, ChangeHook, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError,
-    DevicePlatform, LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions, LinkHostResult,
-    LinkOfferOptions, NewDeviceLink, PeerCore, PeerDeviceLink, PeerDeviceOptions, PeerError,
-    PeerFinding, PeerOptions, PeerProfile, PeerRelayOptions, PeerSigner, PeerSnapshot,
-    PeerSyncOptions, ProfilePatch, ProfileUpdateError, VersionNotice, PEER_CORE_APP,
+    DevicePlatform, GroupCreateOptions, GroupError, GroupErrorCode, LinkBundleImport, LinkHost,
+    LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions, NewDeviceLink, PeerCore,
+    PeerDeviceLink, PeerDeviceOptions, PeerError, PeerFinding, PeerGroupsSnapshot, PeerOptions,
+    PeerProfile, PeerRelayOptions, PeerSigner, PeerSnapshot, PeerSyncOptions, ProfilePatch,
+    ProfileUpdateError, VersionNotice, PEER_CORE_APP,
 };
 pub use ids::RandomIds;
 #[cfg(feature = "iroh")]

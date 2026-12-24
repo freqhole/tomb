@@ -1,7 +1,7 @@
 use crate::protocol::codec::{DeviceOpsMessage, DEVICE_OPS_KINDS};
 use crate::protocol::{
     decode_with_registry, encode_with_registry, kinds::avatar, CodecError, CoreMessage,
-    RegisteredKind, RegisteredMessage, RelayMessage, RELAY_ITEM_KINDS,
+    GroupMessage, RegisteredKind, RegisteredMessage, RelayMessage, GROUP_KINDS, RELAY_ITEM_KINDS,
 };
 use serde::Serialize;
 
@@ -18,6 +18,7 @@ pub(super) enum WireMessage {
     Relay(RelayMessage),
     Avatar(avatar::AvatarMessage),
     Devices(DeviceOpsMessage),
+    Group(GroupMessage),
     Other,
 }
 
@@ -28,6 +29,7 @@ impl WireMessage {
             Self::Relay(message) => Some(message.message_type()),
             Self::Avatar(message) => Some(message.message_type()),
             Self::Devices(message) => Some(message.message_type()),
+            Self::Group(message) => Some(message.message_type()),
             Self::Other => None,
         }
     }
@@ -54,6 +56,12 @@ pub(super) fn decode_wire(frame: &[u8]) -> Result<WireMessage, CodecError> {
     {
         return Ok(match decode_with_registry(value, DEVICE_OPS_KINDS)? {
             RegisteredMessage::Registered(message) => WireMessage::Devices(message),
+            _ => WireMessage::Other,
+        });
+    }
+    if GROUP_KINDS.iter().any(|entry| value["type"] == entry.ty) {
+        return Ok(match decode_with_registry(value, GROUP_KINDS)? {
+            RegisteredMessage::Registered(message) => WireMessage::Group(message),
             _ => WireMessage::Other,
         });
     }

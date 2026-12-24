@@ -1,0 +1,652 @@
+mod direct;
+mod store;
+
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{
+    friend::FriendStatus,
+    identity::PeerKey,
+    protocol::{GroupAnswer, GroupCard, GroupMessage, GroupNoticeKind},
+    social::{OpaqueSocialRecord, SocialStore, UnixMillis},
+};
+
+use super::{Context, PeerCore, PeerError};
+use store::{GroupRecords, Membership, MembershipStatus, OwnedGroup, PendingInvite};
+
+pub use store::PeerGroupsSnapshot;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum GroupErrorCode {
+    AlreadyInvited,
+    AlreadyMember,
+    Failed,
+    InvalidAnswer,
+    InvalidCard,
+    LimitReached,
+    NotAFriend,
+    NotActive,
+    NotFound,
+    Unreachable,
+    Unsupported,
+}
+
+impl GroupErrorCode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AlreadyInvited => "already_invited",
+            Self::AlreadyMember => "already_member",
+            Self::Failed => "failed",
+            Self::InvalidAnswer => "invalid_answer",
+            Self::InvalidCard => "invalid_card",
+            Self::LimitReached => "limit_reached",
+            Self::NotAFriend => "not_a_friend",
+            Self::NotActive => "not_active",
+            Self::NotFound => "not_found",
+            Self::Unreachable => "unreachable",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{detail}")]
+#[non_exhaustive]
+pub struct GroupError {
+    pub code: GroupErrorCode,
+    pub detail: String,
+}
+
+impl GroupError {
+    fn new(code: GroupErrorCode, detail: impl Into<String>) -> Self {
+        Self {
+            code,
+            detail: detail.into(),
+        }
+    }
+
+    fn not_found() -> Self {
+        Self::new(
+            GroupErrorCode::NotFound,
+            "no such group or pending invitation",
+        )
+    }
+
+    fn failed(detail: impl Into<String>) -> Self {
+        Self::new(GroupErrorCode::Failed, detail)
+    }
+
+    fn not_a_friend() -> Self {
+        Self::new(
+            GroupErrorCode::NotAFriend,
+            "group invitations may only be sent to an active friend",
+        )
+    }
+
+    fn unreachable() -> Self {
+        Self::new(GroupErrorCode::Unreachable, "friend not reachable directly")
+    }
+
+    fn unsupported() -> Self {
+        Self::new(
+            GroupErrorCode::Unsupported,
+            "friend does not negotiate groups v1",
+        )
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupCreateOptions {
+    pub description: Option<String>,
+    pub accent: Option<i64>,
+}
+
+impl PeerCore {
+    pub async fn create_group(
+        &self,
+        name: &str,
+        options: GroupCreateOptions,
+    ) -> Result<String, GroupError> {
+        let ctx = &self.inner;
+        let _guard = ctx.group_lock.lock().await;
+        active(ctx).await?;
+        let card = card(name, options)?;
+        let records = current(ctx).await.map_err(failed)?;
+        if records.owned.len() + records.member_of.len() >= store::MAX_GROUPS {
+            return Err(limit("group limit reached"));
+        }
+        let body = OwnedGroup {
+            group_id: ctx.options.ids.next("group"),
+            card,
+            members: Vec::new(),
+            pending: Vec::new(),
+        };
+        store::validate_owned(&body)?;
+        put_owned(ctx, &body, None, false).await?;
+        Ok(body.group_id)
+    }
+
+    pub async fn rename_group(&self, group_id: &str, name: &str) -> Result<(), GroupError> {
+        let ctx = &self.inner;
+        let _guard = ctx.group_lock.lock().await;
+        active(ctx).await?;
+        let records = current(ctx).await.map_err(failed)?;
+        let group = records
+            .owned
+            .iter()
+            .find(|entry| entry.body.group_id == group_id)
+            .ok_or_else(GroupError::not_found)?;
+        let next_card = card(
+            name,
+            GroupCreateOptions {
+                description: group.body.card.description.clone(),
+                accent: group.body.card.accent,
+            },
+        )?;
+        if next_card.name == group.body.card.name {
+            return Ok(());
+        }
+        let mut next = group.body.clone();
+        next.card = next_card.clone();
+        put_owned(ctx, &next, Some(&group.row), false).await?;
+        notify(
+            ctx,
+            group_id,
+            &next.members,
+            GroupNoticeKind::Updated { card: next_card },
+        )
+        .await
+    }
+
+    pub async fn invite_to_group(
+        &self,
+        group_id: &str,
+        friend: PeerKey,
+    ) -> Result<String, GroupError> {
+        let ctx = &self.inner;
+        let _guard = ctx.group_lock.lock().await;
+        active(ctx).await?;
+        let records = current(ctx).await.map_err(failed)?;
+        let group = records
+            .owned
+            .iter()
+            .find(|entry| entry.body.group_id == group_id)
+            .ok_or_else(GroupError::not_found)?;
+        let body = &group.body;
+        if body.members.contains(&friend) {
+            return Err(GroupError::new(
+                GroupErrorCode::AlreadyMember,
+                "friend is already a member",
+            ));
+        }
+        if body.pending.iter().any(|invite| invite.peer == friend) {
+            return Err(GroupError::new(
+                GroupErrorCode::AlreadyInvited,
+                "friend already has an invitation",
+            ));
+        }
+        if pending_count(&records) >= store::MAX_PENDING_INVITES {
+            return Err(limit("pending group invitation limit reached"));
+        }
+        if body.members.len() + body.pending.len() >= store::MAX_MEMBERS {
+            return Err(limit("group member limit reached"));
+        }
+        let id = ctx.options.ids.next("group-invite");
+        direct::send(
+            ctx,
+            &friend,
+            json!({
+                "type": "haruspex:group-invite",
+                "v": 1,
+                "group_id": group_id,
+                "invite_id": id,
+                "card": body.card,
+            }),
+        )
+        .await?;
+        let mut next = body.clone();
+        next.pending.insert(
+            0,
+            PendingInvite {
+                id: id.clone(),
+                peer: friend,
+            },
+        );
+        put_owned(ctx, &next, Some(&group.row), false).await?;
+        Ok(id)
+    }
+
+    pub async fn remove_group_member(
+        &self,
+        group_id: &str,
+        friend: PeerKey,
+    ) -> Result<(), GroupError> {
+        let ctx = &self.inner;
+        let _guard = ctx.group_lock.lock().await;
+        active(ctx).await?;
+        let records = current(ctx).await.map_err(failed)?;
+        let group = records
+            .owned
+            .iter()
+            .find(|entry| entry.body.group_id == group_id)
+            .ok_or_else(GroupError::not_found)?;
+        if !group.body.members.contains(&friend) {
+            return Err(GroupError::new(
+                GroupErrorCode::NotFound,
+                "friend is not a member",
+            ));
+        }
+        let mut next = group.body.clone();
+        next.members.retain(|member| member != &friend);
+        put_owned(ctx, &next, Some(&group.row), false).await?;
+        notify(ctx, group_id, &[friend], GroupNoticeKind::Removed {}).await
+    }
+
+    pub async fn delete_group(&self, group_id: &str) -> Result<(), GroupError> {
+        let ctx = &self.inner;
+        let _guard = ctx.group_lock.lock().await;
+        active(ctx).await?;
+        let records = current(ctx).await.map_err(failed)?;
+        let group = records
+            .owned
+            .iter()
+            .find(|entry| entry.body.group_id == group_id)
+            .ok_or_else(GroupError::not_found)?;
+        put_owned(ctx, &group.body, Some(&group.row), true).await?;
+        notify(
+            ctx,
+            group_id,
+            &group.body.members,
+            GroupNoticeKind::Deleted {},
+        )
+        .await
+    }
+
+    pub async fn respond_to_group_invite(
+        &self,
+        invite_id: &str,
+        answer: GroupAnswer,
+    ) -> Result<(), GroupError> {
+        let ctx = &self.inner;
+        let _guard = ctx.group_lock.lock().await;
+        active(ctx).await?;
+        let answer = match answer {
+            GroupAnswer::Accept => MembershipStatus::Member,
+            GroupAnswer::Decline => MembershipStatus::Pending,
+            GroupAnswer::Leave => {
+                return Err(GroupError::new(
+                    GroupErrorCode::InvalidAnswer,
+                    "expected accept or decline",
+                ))
+            }
+        };
+        let records = current(ctx).await.map_err(failed)?;
+        let mut found = records
+            .invites
+            .iter()
+            .filter(|entry| entry.body.invite_id == invite_id);
+        let entry = found.next().ok_or_else(GroupError::not_found)?;
+        if found.next().is_some() {
+            return Err(GroupError::failed("duplicate pending invitation id"));
+        }
+        if answer == MembershipStatus::Member
+            && records.owned.len() + records.member_of.len() >= store::MAX_GROUPS
+        {
+            return Err(limit("group limit reached"));
+        }
+        let answer_wire = if answer == MembershipStatus::Member {
+            "accept"
+        } else {
+            "decline"
+        };
+        direct::send(
+            ctx,
+            &entry.body.owner,
+            json!({
+                "type": "haruspex:group-reply",
+                "v": 1,
+                "group_id": entry.body.group_id,
+                "invite_id": invite_id,
+                "answer": answer_wire,
+            }),
+        )
+        .await?;
+        let mut next = entry.body.clone();
+        next.status = answer;
+        put_membership(
+            ctx,
+            &next,
+            Some(&entry.row),
+            answer == MembershipStatus::Pending,
+        )
+        .await
+    }
+
+    pub async fn leave_group(&self, group_id: &str) -> Result<(), GroupError> {
+        let ctx = &self.inner;
+        let _guard = ctx.group_lock.lock().await;
+        active(ctx).await?;
+        let records = current(ctx).await.map_err(failed)?;
+        let mut found = records
+            .member_of
+            .iter()
+            .filter(|entry| entry.body.group_id == group_id);
+        let entry = found.next().ok_or_else(GroupError::not_found)?;
+        if found.next().is_some() {
+            return Err(GroupError::failed("duplicate group membership"));
+        }
+        direct::send(
+            ctx,
+            &entry.body.owner,
+            json!({
+                "type": "haruspex:group-reply",
+                "v": 1,
+                "group_id": group_id,
+                "answer": "leave",
+            }),
+        )
+        .await?;
+        put_membership(ctx, &entry.body, Some(&entry.row), true).await
+    }
+}
+
+pub(super) async fn receive(
+    ctx: &Context,
+    from: &PeerKey,
+    device: &PeerKey,
+    message: &GroupMessage,
+) -> Result<bool, PeerError> {
+    let _guard = ctx.group_lock.lock().await;
+    let snapshot = ctx.read(ctx.scope([from])).await?;
+    let active_friend = snapshot.edges.iter().any(|edge| {
+        edge.deleted_at.is_none()
+            && edge.peer_key.as_ref() == Some(from)
+            && matches!(edge.status, FriendStatus::Accepted | FriendStatus::Allowed)
+    });
+    if !active_friend || direct::verified_body(device, ctx.key(), message).is_none() {
+        return Ok(false);
+    }
+    let mut tx = ctx.options.store.begin().await?;
+    let at = ctx.options.clock.now();
+    let records = store::read(tx.as_mut(), at).await?;
+    let changed = match message {
+        GroupMessage::Invite(frame) => {
+            if frame.expires_at.is_some_and(|expires| expires <= at)
+                || records.all_memberships.iter().any(|entry| {
+                    entry.body.owner == *from && entry.body.invite_id == frame.invite_id
+                })
+                || records
+                    .invites
+                    .iter()
+                    .chain(records.member_of.iter())
+                    .any(|entry| entry.body.owner == *from && entry.body.group_id == frame.group_id)
+            {
+                false
+            } else if pending_count(&records) >= store::MAX_PENDING_INVITES {
+                ctx.finding(
+                    "group_limit_reached",
+                    "pending group invitation limit reached",
+                );
+                false
+            } else {
+                let body = Membership {
+                    group_id: frame.group_id.clone(),
+                    invite_id: frame.invite_id.clone(),
+                    owner: from.clone(),
+                    card: frame.card.clone(),
+                    status: MembershipStatus::Pending,
+                    expires_at: frame.expires_at,
+                };
+                store::validate_membership(&body)
+                    .map_err(|_| PeerError::Invalid("invalid group membership record"))?;
+                let id = store::membership_id(from, &frame.invite_id);
+                store::put(
+                    tx.as_mut(),
+                    store::MEMBERSHIP_KIND,
+                    &id,
+                    &body,
+                    None,
+                    at,
+                    false,
+                )
+                .await?;
+                true
+            }
+        }
+        GroupMessage::Reply(frame) => {
+            let Some(group) = records
+                .owned
+                .iter()
+                .find(|entry| entry.body.group_id == frame.group_id)
+            else {
+                tx.rollback().await;
+                return Ok(false);
+            };
+            let mut next = group.body.clone();
+            match frame.answer {
+                GroupAnswer::Leave if next.members.contains(from) => {
+                    next.members.retain(|member| member != from);
+                }
+                GroupAnswer::Accept | GroupAnswer::Decline => {
+                    let Some(position) = next.pending.iter().position(|invite| {
+                        Some(invite.id.as_str()) == frame.invite_id.as_deref()
+                            && &invite.peer == from
+                    }) else {
+                        tx.rollback().await;
+                        return Ok(false);
+                    };
+                    next.pending.remove(position);
+                    if frame.answer == GroupAnswer::Accept {
+                        next.members.insert(0, from.clone());
+                    }
+                }
+                _ => {
+                    tx.rollback().await;
+                    return Ok(false);
+                }
+            }
+            store::validate_owned(&next)
+                .map_err(|_| PeerError::Invalid("invalid owned group record"))?;
+            store::put(
+                tx.as_mut(),
+                store::OWNED_KIND,
+                &next.group_id,
+                &next,
+                Some(&group.row),
+                at,
+                false,
+            )
+            .await?;
+            true
+        }
+        GroupMessage::Notice(frame) => {
+            let Some(entry) = records
+                .member_of
+                .iter()
+                .find(|entry| entry.body.owner == *from && entry.body.group_id == frame.group_id)
+            else {
+                tx.rollback().await;
+                return Ok(false);
+            };
+            let mut next = entry.body.clone();
+            let deleted = match &frame.notice {
+                GroupNoticeKind::Updated { card } => {
+                    next.card = card.clone();
+                    false
+                }
+                GroupNoticeKind::Removed {} | GroupNoticeKind::Deleted {} => true,
+            };
+            store::put(
+                tx.as_mut(),
+                store::MEMBERSHIP_KIND,
+                entry.row.id.as_str(),
+                &next,
+                Some(&entry.row),
+                at,
+                deleted,
+            )
+            .await?;
+            true
+        }
+    };
+    if changed {
+        tx.commit().await?;
+    } else {
+        tx.rollback().await;
+    }
+    Ok(changed)
+}
+
+pub(super) async fn snapshot(
+    store: &dyn SocialStore,
+    now: UnixMillis,
+) -> Result<PeerGroupsSnapshot, PeerError> {
+    let mut tx = store.begin().await?;
+    let records = store::read(tx.as_mut(), now).await;
+    tx.rollback().await;
+    Ok(records?.snapshot())
+}
+
+fn card(name: &str, options: GroupCreateOptions) -> Result<GroupCard, GroupError> {
+    let card = GroupCard::new(name.trim().to_owned(), options.description, options.accent);
+    if card.within_bounds() {
+        Ok(card)
+    } else {
+        Err(GroupError::new(
+            GroupErrorCode::InvalidCard,
+            "group card is outside its bounds",
+        ))
+    }
+}
+
+fn limit(detail: &str) -> GroupError {
+    GroupError::new(GroupErrorCode::LimitReached, detail)
+}
+
+fn pending_count(records: &GroupRecords) -> usize {
+    records.invites.len()
+        + records
+            .owned
+            .iter()
+            .map(|entry| entry.body.pending.len())
+            .sum::<usize>()
+}
+
+async fn current(ctx: &Context) -> Result<GroupRecords, PeerError> {
+    let mut tx = ctx.options.store.begin().await?;
+    let records = store::read(tx.as_mut(), ctx.options.clock.now()).await;
+    tx.rollback().await;
+    records
+}
+
+async fn active(ctx: &Context) -> Result<(), GroupError> {
+    ctx.ensure_hydrated().await.map_err(failed)?;
+    let signer = ctx.options.signer.key();
+    let own = ctx.device_set(ctx.key()).await.map_err(failed)?;
+    let is_active = own.as_ref().map_or_else(
+        || signer == ctx.key(),
+        |set| {
+            set.devices.iter().any(|entry| {
+                &entry.key == signer && entry.status == crate::devices::DeviceStatus::Active
+            })
+        },
+    );
+    if is_active {
+        Ok(())
+    } else {
+        Err(GroupError::new(
+            GroupErrorCode::NotActive,
+            "the sending device is not active",
+        ))
+    }
+}
+
+async fn put_owned(
+    ctx: &Context,
+    body: &OwnedGroup,
+    previous: Option<&OpaqueSocialRecord>,
+    deleted: bool,
+) -> Result<(), GroupError> {
+    store::validate_owned(body)?;
+    let mut tx = ctx.options.store.begin().await.map_err(failed)?;
+    if let Err(error) = store::put(
+        tx.as_mut(),
+        store::OWNED_KIND,
+        &body.group_id,
+        body,
+        previous,
+        ctx.options.clock.now(),
+        deleted,
+    )
+    .await
+    {
+        tx.rollback().await;
+        return Err(failed(error));
+    }
+    tx.commit().await.map_err(failed)?;
+    ctx.changed();
+    Ok(())
+}
+
+async fn put_membership(
+    ctx: &Context,
+    body: &Membership,
+    previous: Option<&OpaqueSocialRecord>,
+    deleted: bool,
+) -> Result<(), GroupError> {
+    store::validate_membership(body)?;
+    let id = store::membership_id(&body.owner, &body.invite_id);
+    let mut tx = ctx.options.store.begin().await.map_err(failed)?;
+    if let Err(error) = store::put(
+        tx.as_mut(),
+        store::MEMBERSHIP_KIND,
+        &id,
+        body,
+        previous,
+        ctx.options.clock.now(),
+        deleted,
+    )
+    .await
+    {
+        tx.rollback().await;
+        return Err(failed(error));
+    }
+    tx.commit().await.map_err(failed)?;
+    ctx.changed();
+    Ok(())
+}
+
+async fn notify(
+    ctx: &Context,
+    group_id: &str,
+    peers: &[PeerKey],
+    notice: GroupNoticeKind,
+) -> Result<(), GroupError> {
+    let mut missed = 0;
+    for peer in peers {
+        let frame = json!({
+            "type": "haruspex:group-notice",
+            "v": 1,
+            "group_id": group_id,
+            "notice": notice,
+        });
+        if direct::send(ctx, peer, frame).await.is_err() {
+            missed += 1;
+        }
+    }
+    if missed == 0 {
+        Ok(())
+    } else {
+        Err(GroupError::new(
+            GroupErrorCode::Unreachable,
+            format!("group changed locally; notice did not reach {missed} member(s)"),
+        ))
+    }
+}
+
+fn failed(error: impl std::fmt::Display) -> GroupError {
+    GroupError::failed(error.to_string())
+}

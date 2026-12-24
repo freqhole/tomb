@@ -166,3 +166,53 @@ pub(super) async fn send(
     }
     Ok(result)
 }
+
+pub(super) async fn groups(
+    network: &LoopbackNetwork,
+    from_device: &PeerKey,
+    identity: &PeerKey,
+    to: &PeerKey,
+    messages: &[Value],
+) -> Result<(), String> {
+    let stream = network
+        .probe_transport_for(from_device.clone())
+        .dial(to)
+        .await
+        .map_err(|error| format!("group probe dial failed: {error}"))?;
+    let hello = json!({
+        "type": "hello",
+        "v": 1,
+        "nodeId": identity.canonical_text().map_err(|error| error.to_string())?,
+        "capabilities": {
+            "browse": "knock",
+            "features": { "groups": 1 },
+        },
+    });
+    let result = async {
+        stream
+            .send(serde_json::to_vec(&hello).map_err(|error| error.to_string())?)
+            .await
+            .map_err(|error| error.to_string())?;
+        while let Some(frame) = stream
+            .next_frame()
+            .await
+            .map_err(|error| error.to_string())?
+        {
+            let reply: Value = serde_json::from_slice(&frame).map_err(|error| error.to_string())?;
+            if reply["type"] != "hello-ok" {
+                continue;
+            }
+            for message in messages {
+                stream
+                    .send(serde_json::to_vec(message).map_err(|error| error.to_string())?)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            break;
+        }
+        Ok(())
+    }
+    .await;
+    stream.close();
+    result
+}

@@ -21,7 +21,7 @@ const meta = {
   args: { model: onlineFirst, onAction: fn() },
   parameters: {
     docs: { description: { component: "renders friends in the supplied sections and order without computing presence or changing relationships; groupBy can section by one of the person's tags instead." } },
-    haruspex: { flow: "F4", matrix: [6, 9], needs: ["peer.friendDirectory", "peer.profileDisclosure", "peer.presence", "peer.lastSeen", "peer.friendManagement", "peer.friendTags"] },
+    haruspex: { flow: "F4", matrix: [6, 9] },
   },
 } satisfies Meta<typeof FriendList>;
 

@@ -1,37 +1,12 @@
 #![cfg(feature = "test-utils")]
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeSet, fs, path::Path};
 
 use haruspex::{
     protocol::{negotiate, Features},
     testing::peer::{build_peer_world, parse_scenario, Scenario, ScenarioStepper},
     version::{evaluate_peer, Verdict},
 };
-
-const GROUPS_NOT_IMPLEMENTED: &str = "unimplemented: GROUPS-1r";
-const SKIPPED: &[(&str, &str)] = &[
-    ("duplicate-invite-idempotent", GROUPS_NOT_IMPLEMENTED),
-    ("group-create-invite-accept", GROUPS_NOT_IMPLEMENTED),
-    ("group-device-authority", GROUPS_NOT_IMPLEMENTED),
-    ("group-notice-not-from-owner", GROUPS_NOT_IMPLEMENTED),
-    ("group-reply-not-authorized", GROUPS_NOT_IMPLEMENTED),
-    ("invite-declined", GROUPS_NOT_IMPLEMENTED),
-    ("invite-flood-bounded", GROUPS_NOT_IMPLEMENTED),
-    ("invite-from-blocked-friend-dropped", GROUPS_NOT_IMPLEMENTED),
-    ("invite-from-non-friend-dropped", GROUPS_NOT_IMPLEMENTED),
-    ("invite-to-non-friend-refused", GROUPS_NOT_IMPLEMENTED),
-    (
-        "invite-to-offline-friend-unreachable",
-        GROUPS_NOT_IMPLEMENTED,
-    ),
-    ("member-leaves", GROUPS_NOT_IMPLEMENTED),
-    ("owner-deletes-group", GROUPS_NOT_IMPLEMENTED),
-    ("owner-removes-member", GROUPS_NOT_IMPLEMENTED),
-];
 
 #[tokio::test]
 async fn shared_peer_scenarios() {
@@ -51,18 +26,12 @@ async fn shared_peer_scenarios() {
     .map(|entry| entry.path())
     .collect();
     paths.sort();
-    let mut skipped: BTreeMap<_, _> = SKIPPED.iter().copied().collect();
-    assert_eq!(skipped.len(), SKIPPED.len(), "duplicate skipped scenario");
     println!("scenario | status | first failure or skip reason");
     let mut discrepancies = Vec::new();
     let mut names = BTreeSet::new();
     for path in paths {
         let stem = path.file_stem().unwrap().to_str().unwrap();
         assert!(names.insert(stem.to_owned()), "duplicate scenario: {stem}");
-        if let Some(reason) = skipped.remove(stem) {
-            println!("{stem} | skipped | {reason}");
-            continue;
-        }
         let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let name = scenario.name.as_str();
@@ -99,7 +68,6 @@ async fn shared_peer_scenarios() {
             discrepancies.push(format!("{name}: {failure}"));
         }
     }
-    assert!(skipped.is_empty(), "missing skipped fixtures: {skipped:?}");
     assert!(discrepancies.is_empty(), "{}", discrepancies.join("\n"));
 }
 

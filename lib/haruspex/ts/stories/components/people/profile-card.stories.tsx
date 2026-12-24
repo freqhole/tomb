@@ -13,7 +13,7 @@ const meta = {
       <ProfileCard {...args} />
     </main>
   ),
-  parameters: { haruspex: { flow: "F2", needs: ["peer.profileDisclosure"] }, docs: { description: { story: "a preview of what a person shares." } } },
+  parameters: { haruspex: { flow: "F2" }, docs: { description: { story: "a preview of what a person shares." } } },
 } satisfies Meta<typeof ProfileCard>;
 export default meta;
 export const Default: StoryObj<typeof meta> = {};

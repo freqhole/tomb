@@ -3,6 +3,7 @@
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import type { Peer, PeerSnapshot } from "../../../peer/api.js";
 import { createRemotePeer } from "../../../peer/remote.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { SocialPanel } from "./social-panel.jsx";
@@ -209,6 +210,42 @@ it("reports an invalid friend id instead of silently ignoring it", async () => {
     input.value = "another id";
     input.dispatchEvent(new Event("input", { bubbles: true }));
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("includes pending group invitations in the trigger request count", async () => {
+  const self = {
+    id: `ed25519-v1:${"1234abcd".repeat(8)}`,
+    name: "nancy",
+    initials: "N",
+    tone: "pink" as const,
+    description: "",
+  };
+  const peer = {
+    snapshot: async () => ({
+      self,
+      connection: "online",
+      friends: { groups: [] },
+      requests: { pendingCount: 2 },
+      groups: { owned: [], memberOf: [], invites: [{ id: "one" }] },
+    } as unknown as PeerSnapshot),
+    subscribe: () => () => {},
+    groups: {},
+  } as unknown as Peer;
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} />, host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    expect(trigger.getAttribute("aria-label")?.replace(/[\u2066-\u2069]/gu, ""))
+      .toContain("requests and invitations (waiting: 3)");
+    expect(trigger.querySelector(".hx-panel-toolbar__badge")?.getAttribute("data-glyph")).toBe("3");
   } finally {
     dispose();
     host.remove();

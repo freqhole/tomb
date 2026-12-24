@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { createLoopbackChannel } from "../testing/peer/bridge-channel.js";
-import type { OwnProfile, PeerResult } from "./api.js";
 import {
   createRemotePeer, type BridgeReply, type BridgeRequest, type Channel, type RemotePeer,
 } from "./remote.js";
@@ -20,7 +19,7 @@ const KEYS = {
 };
 
 type Params = Record<string, never>;
-const invoke: Record<string, (peer: RemotePeer, params: Params) => Promise<PeerResult | OwnProfile>> = {
+const invoke: Record<string, (peer: RemotePeer, params: Params) => Promise<unknown>> = {
   addFriend: (peer, { to, introduction }) => peer.addFriend(to, introduction),
   respondToRequest: (peer, { requestId, action }) => peer.respondToRequest(requestId, action),
   manageFriend: (peer, { personId, action, value }) => peer.manageFriend(personId, action, value),
@@ -29,6 +28,13 @@ const invoke: Record<string, (peer: RemotePeer, params: Params) => Promise<PeerR
   setPresenceAudience: (peer, { audience }) => peer.setPresenceAudience(audience),
   profileGet: (peer) => peer.profile.get(),
   profileUpdate: (peer, { patch }) => peer.profile.update(patch),
+  groupCreate: (peer, { name, options }) => peer.groups.create(name, options),
+  groupRename: (peer, { groupId, name }) => peer.groups.rename(groupId, name),
+  groupInvite: (peer, { groupId, friend }) => peer.groups.invite(groupId, friend),
+  groupRemoveMember: (peer, { groupId, friend }) => peer.groups.removeMember(groupId, friend),
+  groupDelete: (peer, { groupId }) => peer.groups.delete(groupId),
+  groupRespondToInvite: (peer, { inviteId, answer }) => peer.groups.respondToInvite(inviteId, answer),
+  groupLeave: (peer, { groupId }) => peer.groups.leave(groupId),
 };
 
 describe("createRemotePeer over the shared bridge fixtures", () => {
@@ -47,7 +53,11 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
       }
       expected = call;
       const result = await run(peer, call.request.params as Params);
-      if (call.reply.ok) {
+      if (call.request.method.startsWith("group")) {
+        expect(result).toEqual(call.reply.ok
+          ? { ok: true, ...(call.reply.value === undefined ? {} : { value: call.reply.value }) }
+          : { ok: false, reason: call.reply.error.code, detail: call.reply.error.message });
+      } else if (call.reply.ok) {
         expect(result).toEqual(call.request.method === "profileGet" ? call.reply.value : { ok: true });
       } else {
         const { code, message, capability, profileError } = call.reply.error;
@@ -100,6 +110,29 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
     expect(snapshot.reachability).toBe("friends");
     expect(snapshot.connection).toBe("online");
     expect(snapshot.findings).toEqual([]);
+    expect(snapshot.groups).toEqual({ owned: [], memberOf: [], invites: [] });
+    expect(peer.capabilities().has("groups")).toBe(true);
+  });
+
+  it("projects groups from bridge records for the owner view", async () => {
+    const wire = fixture("snapshot.json") as Record<string, unknown>;
+    wire.groups = {
+      owned: [{
+        row: {
+          recordKind: "peer_group", id: "group-1", revision: 0, updatedAt: 1, deletedAt: null,
+          version: 1, value: {},
+        },
+        body: { groupId: "group-1", card: { name: "garden" }, members: [], pending: [] },
+      }],
+      memberOf: [],
+      invites: [],
+    };
+    const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+
+    expect((await peer.snapshot()).groups.owned).toMatchObject([{
+      id: "group-1", name: "garden", owner: { id: KEYS.nancy, name: "nancy" },
+      members: [], pendingInvites: [],
+    }]);
   });
 });
 

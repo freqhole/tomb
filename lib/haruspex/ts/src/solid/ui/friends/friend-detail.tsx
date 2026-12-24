@@ -26,33 +26,33 @@ export interface FriendDetailClasses {
 }
 
 export interface FriendDetailProps {
-  person: PersonView; // needs: peer.friendDirectory
-  presence: FriendPresence; // needs: peer.presence
+  person: PersonView;
+  presence: FriendPresence;
   alias?: string;
-  aliasEditing?: boolean; // needs: peer.friendManagement
-  aliasDraft?: string; // needs: peer.friendManagement
+  aliasEditing?: boolean;
+  aliasDraft?: string;
   shortId: string;
   fullId: string;
   copied?: boolean;
-  tags: readonly string[]; // needs: peer.friendTags
+  tags: readonly string[];
   /** existing tags this friend does not have yet; the host also enforces the tag limits. */
-  availableTags: readonly string[]; // needs: peer.friendTags
+  availableTags: readonly string[];
   addedLabel: string;
   addedAt: string;
-  removeStep: FriendDetailRemoveStep; // needs: peer.friendManagement
+  removeStep: FriendDetailRemoveStep;
   onBack: () => void;
-  onAliasEdit: () => void; // needs: peer.friendManagement
-  onAliasDraftChange: (value: string) => void; // needs: peer.friendManagement
-  onAliasSave: () => void; // needs: peer.friendManagement
-  onAliasCancel: () => void; // needs: peer.friendManagement
+  onAliasEdit: () => void;
+  onAliasDraftChange: (value: string) => void;
+  onAliasSave: () => void;
+  onAliasCancel: () => void;
   onCopyId: (fullId: string) => void;
-  onAddTag: (tag: string) => void; // needs: peer.friendTags
-  onRemoveTag: (tag: string) => void; // needs: peer.friendTags
+  onAddTag: (tag: string) => void;
+  onRemoveTag: (tag: string) => void;
   /** called with the trimmed, non-empty name typed into the "+ new" field. */
-  onCreateTag: (tag: string) => void; // needs: peer.friendTags
-  onRemove: () => void; // needs: peer.friendManagement
-  onRemoveConfirm: () => void; // needs: peer.friendManagement
-  onRemoveCancel: () => void; // needs: peer.friendManagement
+  onCreateTag: (tag: string) => void;
+  onRemove: () => void;
+  onRemoveConfirm: () => void;
+  onRemoveCancel: () => void;
   class?: string;
   classes?: FriendDetailClasses;
 }

@@ -107,6 +107,65 @@ type Story = StoryObj<typeof meta>;
 
 export const Live: Story = {};
 
+export const GroupLifecycle: Story = {
+  play: async context => {
+    const { t, pane } = steps(context);
+    const world = context.loaded.world as World;
+    const request = await world.peers.nancy.addFriend(cast.sluggo.key);
+    expect(request.ok).toBe(true);
+    await settleScenario(world.env);
+    const incoming = (await world.peers.sluggo.snapshot()).requests.incoming
+      .find(item => item.person.id === cast.nancy.key && item.status === "pending");
+    if (!incoming) throw new Error("sluggo did not receive the friend request");
+    expect((await world.peers.sluggo.respondToRequest(incoming.id, "accept")).ok).toBe(true);
+    await settleScenario(world.env);
+
+    const nancy = await pane("nancy");
+    await context.userEvent.click(nancy.getByRole("radio", { name: t("friends-view-groups") }));
+    await context.userEvent.type(nancy.getByRole("textbox", { name: t("groups-name") }), "radio club");
+    await context.userEvent.click(nancy.getByRole("button", { name: t("groups-create") }));
+    await waitFor(() => expect(nancy.getByRole("button", { name: t("groups-open-group", { name: "radio club" }) })).toBeVisible());
+    const firstGroup = (await world.peers.nancy.snapshot()).groups.owned.find(group => group.name === "radio club");
+    if (!firstGroup) throw new Error("nancy's group was not created");
+    await context.userEvent.click(nancy.getByRole("button", { name: t("groups-open-group", { name: firstGroup.name }) }));
+    await context.userEvent.click(nancy.getByRole("button", { name: t("groups-invite-someone") }));
+    await expect(within(nancy.getByRole("region", { name: t("groups-detail") })).getByText("sluggo")).toBeVisible();
+    await expect(nancy.queryByText("fritzi")).toBeNull();
+    expect(await world.peers.nancy.groups.invite(firstGroup.id, cast.fritzi.key))
+      .toMatchObject({ ok: false, reason: "not_a_friend" });
+    await context.userEvent.click(nancy.getByRole("button", { name: t("groups-send-invite") }));
+    await settleScenario(world.env);
+    const sluggo = await pane("sluggo");
+    await context.userEvent.click(sluggo.getByRole("radio", { name: t("friends-view-groups") }));
+    await context.userEvent.click(await sluggo.findByRole("button", { name: t("groups-invitation-accept") }));
+    await settleScenario(world.env);
+
+    const second = await world.peers.nancy.groups.create("listening room");
+    if (!second.ok) throw new Error(`could not create the second group: ${second.detail}`);
+    const secondInvite = await world.peers.nancy.groups.invite(second.value, cast.sluggo.key);
+    if (!secondInvite.ok) throw new Error(`could not invite sluggo to the second group: ${secondInvite.detail}`);
+    await settleScenario(world.env);
+    const secondReceived = (await world.peers.sluggo.snapshot()).groups.invites.find(item => item.group.id === second.value);
+    if (!secondReceived) throw new Error("sluggo did not receive the second group invitation");
+    expect((await world.peers.sluggo.groups.respondToInvite(secondReceived.id, "accept")).ok).toBe(true);
+    await settleScenario(world.env);
+
+    await waitFor(() => expect(within(nancy.getByRole("region", { name: t("groups-detail") })).getByText("sluggo")).toBeVisible());
+    await context.userEvent.click(nancy.getByRole("button", { name: t("groups-remove-member", { name: "sluggo" }) }));
+    await context.userEvent.click(nancy.getByRole("button", { name: t("devices-confirm-removal") }));
+    await settleScenario(world.env);
+    await waitFor(async () => expect((await world.peers.nancy.snapshot()).groups.owned
+      .find(group => group.id === firstGroup.id)?.members.some(member => member.person.id === cast.sluggo.key)).toBe(false));
+
+    await context.userEvent.click(sluggo.getByRole("button", { name: t("groups-open-group", { name: "listening room" }) }));
+    await context.userEvent.click(sluggo.getByRole("button", { name: t("groups-leave") }));
+    await context.userEvent.click(sluggo.getByRole("button", { name: t("groups-confirm-leave") }));
+    await settleScenario(world.env);
+    await waitFor(async () => expect((await world.peers.sluggo.snapshot()).groups.memberOf
+      .some(group => group.id === second.value)).toBe(false));
+  },
+};
+
 export const NoIncomingRequests: Story = {
   render: (_args, { loaded }) => <EmptyPanelStage world={loaded.world as World} name="nancy" />,
   play: async context => {
@@ -183,6 +242,11 @@ export const ConsistentWidth: Story = {
     await context.userEvent.type(panel.getByRole("textbox", { name: t("friends-add-their-id") }), cast.sluggo.key);
     await expect(popover.getBoundingClientRect().width).toBe(width);
     await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    await context.userEvent.click(panel.getByRole("button", { name: t("friends-detail-cancel") }));
+    await context.userEvent.click(panel.getByRole("radio", { name: t("friends-view-groups") }));
+    await expect(popover.getBoundingClientRect().width).toBe(width);
+    await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    await context.userEvent.click(panel.getByRole("radio", { name: t("friends-view-friends") }));
     root.style.setProperty("--hx-social-panel-width", "24rem");
     await expect(popover.getBoundingClientRect().width).toBe(384);
     for (const key of tabs) {

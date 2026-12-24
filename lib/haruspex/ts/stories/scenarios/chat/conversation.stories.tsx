@@ -8,7 +8,7 @@ const meta = {
   title: "Scenarios/Chat/Conversation",
   parameters: {
     docs: { description: { story: "nancy and sluggo in one conversation. send in either pane: the message shows as queued, then sent, then appears on the other side, and a read receipt comes back once that side is at the latest message. reactions show on both sides. the delivery is faked in the story." } },
-    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.sendMessage", "peer.presence", "peer.reactions", "peer.chatDelivery", "peer.readMarkers"] },
+    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.sendMessage", "peer.reactions", "peer.chatDelivery", "peer.readMarkers"] },
   },
   args: {
     "nancy.composer.onDraftChange": fn(),

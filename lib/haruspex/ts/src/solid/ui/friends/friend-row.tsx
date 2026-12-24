@@ -18,9 +18,9 @@ export interface FriendRowClasses {
 }
 
 export interface FriendRowProps extends Pick<FriendView, "onlineOn"> {
-  person: PersonView; // needs: peer.friendDirectory
-  presence: FriendPresence; // needs: peer.presence
-  alias?: string; // needs: peer.friendManagement
+  person: PersonView;
+  presence: FriendPresence;
+  alias?: string;
   marker?: "relayed" | "hub"; // needs: peer.relayMarker
   selected?: boolean;
   onSelect: (personId: string) => void;

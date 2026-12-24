@@ -36,7 +36,7 @@ export interface FirstRunProps {
   onAudienceChange?: (audience: PresenceAudience) => void;
   onAction: (action: FirstRunAction) => void;
   onOpenExisting?: () => void;
-  onLink?: () => void; // needs: peer.deviceLink
+  onLink?: () => void;
   backup?: JSX.Element; // needs: peer.sealedBackup
   class?: string;
   classes?: FirstRunClasses;

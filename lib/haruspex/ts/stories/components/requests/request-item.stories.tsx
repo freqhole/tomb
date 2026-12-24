@@ -12,7 +12,7 @@ const meta = {
     haruspex: {
       flow: "F3",
       previewOnly: true,
-      needs: ["peer.requestInbox", "peer.respondToRequest", "peer.requestExpiry", "peer.resendRequest", "peer.relayMarker"],
+      needs: ["peer.resendRequest", "peer.relayMarker"],
     },
   },
   args: {

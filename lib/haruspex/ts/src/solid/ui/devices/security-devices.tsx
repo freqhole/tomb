@@ -19,7 +19,7 @@ export interface AccountProtectionView {
 
 export interface ProtectAccountChecklistProps extends AccountProtectionView {
   context?: "settings" | "first-run";
-  onLinkDevice: () => void; // needs: peer.deviceLink
+  onLinkDevice: () => void;
   onAddSecurityKey: () => void; // needs: peer.securityKeys
 }
 
@@ -54,7 +54,7 @@ export function ProtectAccountChecklist(props: ProtectAccountChecklistProps) {
 export interface SecurityDevicesSectionProps {
   devices: readonly SecurityDeviceItem[];
   protection?: AccountProtectionView;
-  onLinkDevice: () => void; // needs: peer.deviceLink
+  onLinkDevice: () => void;
   onRename: (id: string, name: string) => void; // needs: peer.deviceRename
   onReplaceKey: (id: string) => void; // needs: peer.keyRotation
   onRemove: (id: string) => void; // needs: peer.emergencyRemoval

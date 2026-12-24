@@ -28,9 +28,9 @@ export interface FriendListClasses {
 export interface FriendListProps {
   model: FriendListViewModel;
   /** a tag name to section by (that tag first, everyone else under "other"), or "none" to keep the model's sections. */
-  groupBy?: string; // needs: peer.friendTags
+  groupBy?: string;
   ariaLabel?: string;
-  onAction?(action: FriendAction, personId: string): void; // needs: peer.friendManagement
+  onAction?(action: FriendAction, personId: string): void;
   class?: string;
   classes?: FriendListClasses;
 }

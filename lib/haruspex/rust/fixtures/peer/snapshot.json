@@ -109,6 +109,11 @@
     }
   ],
   "findings": [],
+  "groups": {
+    "owned": [],
+    "memberOf": [],
+    "invites": []
+  },
   "friendProfileExt": {
     "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d": { "game": 3 }
   },

@@ -2,7 +2,6 @@ import { createSignal, createUniqueId, For, Show } from "solid-js";
 import type { IdentityFrozenView } from "../../../panel/view-models/devices.js";
 import { useT } from "../i18n/context.jsx";
 
-// needs: peer.devices
 export function IdentityFrozen(props: {
   model: IdentityFrozenView;
   onRecover: () => void;

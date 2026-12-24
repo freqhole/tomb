@@ -51,7 +51,7 @@ function sheetProps(args: AddFriendScenarioArgs, pane: PaneName): AddFriendSheet
 const meta = {
   title: "Scenarios/Friends/Add a friend",
   parameters: {
-    haruspex: { flow: "F2", needs: ["peer.addFriend", "peer.profileDisclosure", "peer.retry"] },
+    haruspex: { flow: "F2" },
     docs: { description: { story: "three fixture-driven panes; no peers or requests are running." } },
   },
   args: {
@@ -148,5 +148,5 @@ export const Outcomes: Story = {
     sluggo: { ...fixtures.declined, person: people.fritzi },
     fritzi: { ...fixtures.expired, person: people.nancy },
   },
-  parameters: { haruspex: { flow: "F2", needs: ["peer.addFriend", "peer.requestExpiry"] } },
+  parameters: { haruspex: { flow: "F2" } },
 };

@@ -87,6 +87,66 @@ async fn configured_device_calls_use_the_device_directory() {
 }
 
 #[tokio::test]
+async fn bridge_group_commands_update_the_group_snapshot() {
+    let scenario =
+        parse_scenario(r#"{ "name": "bridge-groups", "cast": ["nancy"], "steps": [] }"#).unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let created = nancy
+        .bridge(json!({
+            "method": "groupCreate",
+            "params": { "name": "garden", "options": { "description": "seed swap", "accent": 123 } },
+        }))
+        .await
+        .unwrap();
+    assert_eq!(created["ok"], true);
+    assert!(created["value"].as_str().is_some());
+
+    let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    assert_eq!(
+        snapshot["value"]["groups"]["owned"][0]["body"]["card"]["name"],
+        "garden"
+    );
+    assert_eq!(
+        snapshot["value"]["groups"]["owned"][0]["body"]["card"]["description"],
+        "seed swap"
+    );
+    assert_eq!(
+        snapshot["value"]["groups"]["owned"][0]["row"]["recordKind"],
+        "peer_group"
+    );
+}
+
+#[tokio::test]
+async fn bridge_rejects_the_65th_owned_group() {
+    let scenario =
+        parse_scenario(r#"{ "name": "bridge-group-limit", "cast": ["nancy"], "steps": [] }"#)
+            .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    for index in 0..64 {
+        let reply = nancy
+            .bridge(json!({
+                "method": "groupCreate",
+                "params": { "name": format!("garden {index}") },
+            }))
+            .await
+            .unwrap();
+        assert_eq!(reply["ok"], true);
+    }
+
+    let overflow = nancy
+        .bridge(json!({
+            "method": "groupCreate",
+            "params": { "name": "overflow" },
+        }))
+        .await
+        .unwrap();
+    assert_eq!(overflow["ok"], false);
+    assert_eq!(overflow["error"]["code"], "limit_reached");
+}
+
+#[tokio::test]
 async fn malformed_requests_reply_with_an_error() {
     let scenario =
         parse_scenario(r#"{ "name": "bridge-errors", "cast": ["nancy"], "steps": [] }"#).unwrap();

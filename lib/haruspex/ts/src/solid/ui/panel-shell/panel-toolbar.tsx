@@ -19,7 +19,7 @@ export interface PanelToolbarClasses {
 export interface PanelToolbarProps {
   me: PersonView;
   presence: PanelConnection;
-  requestCount: number; // needs: peer.requestInbox
+  requestCount: number;
   open?: boolean;
   onToggle?: () => void;
   ariaControls?: string;

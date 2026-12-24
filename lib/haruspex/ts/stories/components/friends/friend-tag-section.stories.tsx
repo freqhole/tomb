@@ -14,7 +14,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "a collapsible section of friend rows that share a tag. open state is held by the host; the section only reports toggles." } },
-    haruspex: { flow: "F4", previewOnly: true, needs: ["peer.friendTags"] },
+    haruspex: { flow: "F4", previewOnly: true },
   },
   args: {
     heading: "neighbors",
