@@ -14,8 +14,9 @@ use crate::{
     friend::FriendStatus as EdgeStatus,
     identity::{PeerKey, Signature},
     peer::{
-        avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, PeerCore, PeerDeviceOptions, PeerError,
-        PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, Transport, PEER_CORE_APP,
+        avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, PeerCore, PeerDeviceOptions,
+        PeerError, PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, Transport,
+        PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
     relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
