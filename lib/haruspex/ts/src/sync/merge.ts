@@ -1,3 +1,5 @@
+import { SOCIAL_LIMIT_BOUNDS } from "../social/core/limits.js";
+import { MAX_TAG_CLOCKS } from "../social/friend/labels.js";
 import { MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parseHlc } from "./hlc.js";
 
 export const SYNC_KINDS = [
@@ -6,7 +8,7 @@ export const SYNC_KINDS = [
 export type SyncKind = typeof SYNC_KINDS[number];
 
 const FIELDS: Partial<Record<SyncKind, readonly string[]>> = {
-  own_profile: ["name", "bio", "accent", "avatar"],
+  own_profile: ["name", "bio", "accent", "avatar", "status"],
   peer_settings: ["audience", "relay_policy", "requests"],
 };
 
@@ -28,7 +30,9 @@ export interface SyncRecord {
 export type MergeResult =
   | { readonly action: "keep" }
   | { readonly action: "ignore"; readonly ahead?: number }
-  | { readonly action: "take" | "merge"; readonly record: SyncRecord };
+  | { readonly action: "take" | "merge"; readonly record: SyncRecord; readonly restamp?: true;
+    /** friend tags the merge dropped past the per-friend bound; the caller reports them. */
+    readonly dropped?: number };
 
 export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, now: number): MergeResult {
   const incoming = remote.record;
@@ -47,6 +51,7 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
       return { action: "ignore" };
     }
   }
+  if (remote.kind === "friend_edge" && !soundLabelClocks(incoming)) return { action: "ignore" };
   if (ahead > MAX_CLOCK_SKEW_MS) return { action: "ignore", ahead };
   if (!local) return { action: "take", record: remote };
   const held = local.record;
@@ -54,6 +59,13 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
   const newer = incoming.hlc > held.hlc;
   const winner = newer ? incoming : held;
   const rev = Math.max(held.rev, incoming.rev);
+  const merged = remote.kind === "friend_edge" && incoming.deleted_at === null && held.deleted_at === null
+    ? mergeLabels(held, incoming, newer) : undefined;
+  if (merged && !sameLabels(winner, merged.labels)) {
+    // the newer record's clock would hide what this side adds, so the caller stamps the merge as a new write.
+    return { action: "merge", record: { ...local, record: { ...winner, ...merged.labels, rev } },
+      ...(newer ? { restamp: true } : {}), ...(merged.dropped ? { dropped: merged.dropped } : {}) };
+  }
   if (!fields || incoming.deleted_at !== null || held.deleted_at !== null) {
     if (newer) return { action: "take", record: { ...remote, record: { ...incoming, rev } } };
     return rev === held.rev ? { action: "keep" } : { action: "merge", record: { ...local, record: { ...held, rev } } };
@@ -69,4 +81,83 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
   if (!newer && !Object.keys(changed).length && (rev === held.rev || incoming.hlc === held.hlc)) return { action: "keep" };
   return { action: "merge", record: { ...local, record: { ...held, ...changed, hlc: winner.hlc,
     origin: winner.origin, updated_at: winner.updated_at, rev, field_hlc } } };
+}
+
+// a friend's alias merges by its own clock and each tag by its own add or remove clock, so a tag added
+// on one device and another tag added or removed on a sibling both survive. `tag_hlc` holds a clock for
+// every tag held and for the newest removals; the rest of the edge still goes to the newer record.
+
+/** the record bound on tags per friend; a merge that would hold more keeps the first ones in order and reports the rest. */
+const MAX_TAGS = SOCIAL_LIMIT_BOUNDS.tagsPerFriend.max;
+
+type Body = SyncRecord["record"];
+interface Labels {
+  readonly alias: unknown;
+  readonly alias_hlc: string;
+  readonly tags: readonly string[];
+  readonly tag_hlc: Readonly<Record<string, string>>;
+}
+
+const tagsOf = ({ tags }: Body): readonly string[] => Array.isArray(tags) ? tags : [];
+const clocksOf = ({ tag_hlc }: Body) => typeof tag_hlc === "object" && tag_hlc !== null
+  ? tag_hlc as Readonly<Record<string, unknown>> : undefined;
+// a record without label clocks (an older release, or one never synced) states its whole list at its own clock.
+const tagClock = (record: Body, tag: string) => {
+  const clocks = clocksOf(record);
+  if (!clocks) return record.hlc;
+  const clock = clocks[tag];
+  return typeof clock === "string" ? clock : "";
+};
+const aliasClock = (record: Body) => typeof record.alias_hlc === "string" ? record.alias_hlc : record.hlc;
+
+function soundLabelClocks(record: Body): boolean {
+  return [record.alias_hlc, ...Object.values(clocksOf(record) ?? {})].every((text) => {
+    if (text === undefined || text === "") return true;
+    const clock = typeof text === "string" ? parseHlc(text) : undefined;
+    return clock !== undefined && clock[1] <= MAX_WIRE_COUNTER && (text as string) <= record.hlc;
+  });
+}
+
+function settle(order: readonly string[], present: ReadonlySet<string>, clocks: ReadonlyMap<string, string>) {
+  const tags = [...new Set(order)].filter((tag) => present.has(tag)).slice(0, MAX_TAGS);
+  const removed = [...clocks].filter(([tag]) => !tags.includes(tag))
+    .sort(([a, x], [b, y]) => x === y ? (a < b ? -1 : 1) : x > y ? -1 : 1)
+    .slice(0, MAX_TAG_CLOCKS - tags.length).map(([tag]) => tag);
+  return { tags, tag_hlc: Object.fromEntries([...tags, ...removed].sort().map((tag) => [tag, clocks.get(tag) ?? ""])) };
+}
+
+function mergeLabels(held: Body, incoming: Body, newer: boolean): { labels: Labels; dropped: number } {
+  const order = newer ? [...tagsOf(incoming), ...tagsOf(held)] : [...tagsOf(held), ...tagsOf(incoming)];
+  const names = new Set([...order, ...Object.keys(clocksOf(held) ?? {}), ...Object.keys(clocksOf(incoming) ?? {})]);
+  const clocks = new Map<string, string>();
+  const present = new Set<string>();
+  for (const tag of names) {
+    const mine = tagClock(held, tag), theirs = tagClock(incoming, tag);
+    const inHeld = tagsOf(held).includes(tag), inIncoming = tagsOf(incoming).includes(tag);
+    clocks.set(tag, mine > theirs ? mine : theirs);
+    // the same clock is the same write; only a merge past the tag bound tells them apart, and then removal wins.
+    if (mine > theirs ? inHeld : theirs > mine ? inIncoming : inHeld && inIncoming) present.add(tag);
+  }
+  const alias = aliasClock(incoming) > aliasClock(held) ? incoming : held;
+  const labels = { alias: alias.alias ?? null, alias_hlc: aliasClock(alias), ...settle(order, present, clocks) };
+  return { labels, dropped: new Set(order.filter((tag) => present.has(tag))).size - labels.tags.length };
+}
+
+function sameLabels(record: Body, labels: Labels): boolean {
+  const names = Object.keys(labels.tag_hlc);
+  return (record.alias ?? null) === labels.alias && aliasClock(record) === labels.alias_hlc &&
+    tagsOf(record).join("\n") === labels.tags.join("\n") &&
+    names.every((tag) => tagClock(record, tag) === labels.tag_hlc[tag]);
+}
+
+/** gives the alias and each tag that changed since `old` the clock of `next`, as a local edit does. */
+export function stampLabels(old: Body | undefined, next: SyncRecord): SyncRecord {
+  if (next.kind !== "friend_edge") return next;
+  const { record } = next;
+  const before = old ? tagsOf(old) : [], after = tagsOf(record);
+  const names = new Set([...before, ...after, ...Object.keys(old && clocksOf(old) || {})]);
+  const clocks = new Map([...names].map((tag) => [tag,
+    !old || before.includes(tag) !== after.includes(tag) ? record.hlc : tagClock(old, tag)]));
+  const alias_hlc = !old || (old.alias ?? null) !== (record.alias ?? null) ? record.hlc : aliasClock(old);
+  return { ...next, record: { ...record, alias_hlc, ...settle(after, new Set(after), clocks) } };
 }

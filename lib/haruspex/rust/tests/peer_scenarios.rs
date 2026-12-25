@@ -1,18 +1,24 @@
 #![cfg(feature = "test-utils")]
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 use haruspex::{
-    protocol::{Features, negotiate},
-    testing::peer::{Scenario, ScenarioStepper, build_peer_world, parse_scenario},
-    version::{Verdict, evaluate_peer},
+    protocol::{negotiate, Features},
+    testing::peer::{build_peer_world, parse_scenario, Scenario, ScenarioStepper},
+    version::{evaluate_peer, Verdict},
 };
+
+const SKIPPED: &[(&str, &str)] = &[];
 
 #[tokio::test]
 async fn shared_peer_scenarios() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
     let mut paths: Vec<_> = [
-        "", "avatar", "devices", "groups", "profile", "settings", "sync", "version",
+        "", "avatar", "devices", "groups", "limits", "profile", "settings", "sync", "version",
     ]
     .into_iter()
     .flat_map(|dir| fs::read_dir(fixtures.join(dir)).unwrap())
@@ -26,12 +32,18 @@ async fn shared_peer_scenarios() {
     .map(|entry| entry.path())
     .collect();
     paths.sort();
+    let mut skipped: BTreeMap<_, _> = SKIPPED.iter().copied().collect();
+    assert_eq!(skipped.len(), SKIPPED.len(), "duplicate skipped scenario");
     println!("scenario | status | first failure or skip reason");
     let mut discrepancies = Vec::new();
     let mut names = BTreeSet::new();
     for path in paths {
         let stem = path.file_stem().unwrap().to_str().unwrap();
         assert!(names.insert(stem.to_owned()), "duplicate scenario: {stem}");
+        if let Some(reason) = skipped.remove(stem) {
+            println!("{stem} | skipped | {reason}");
+            continue;
+        }
         let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let name = scenario.name.as_str();
@@ -68,6 +80,7 @@ async fn shared_peer_scenarios() {
             discrepancies.push(format!("{name}: {failure}"));
         }
     }
+    assert!(skipped.is_empty(), "missing skipped fixtures: {skipped:?}");
     assert!(discrepancies.is_empty(), "{}", discrepancies.join("\n"));
 }
 

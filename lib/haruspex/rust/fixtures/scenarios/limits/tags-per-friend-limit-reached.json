@@ -1,0 +1,19 @@
+{
+  "name": "tags-per-friend-limit-reached",
+  "cast": ["nancy", "sluggo"],
+  "peers": { "nancy": { "limits": { "tagsPerFriend": 2 } } },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "sluggo", "tag": "family" } },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "sluggo", "tag": "work" } },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "sluggo", "tag": "band", "refused": { "reason": "limit_reached", "limit": "tagsPerFriend", "max": 2, "current": 2 } } },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "sluggo", "tag": " work " } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "tags": { "$length": 2 } }] } },
+    { "peer": "nancy", "do": "removeTag", "args": { "peer": "sluggo", "tag": "work" } },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "sluggo", "tag": "band" } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "tags": ["family", "band"] }] } }
+  ]
+}

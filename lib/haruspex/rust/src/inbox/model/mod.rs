@@ -7,10 +7,16 @@ use serde::{Deserialize, Serialize};
 use crate::identity::PeerKey;
 use crate::record::Extra;
 
+mod app_display;
 mod body;
 mod ports;
 
+pub use app_display::{
+    validate_app_display, AppDisplay, AppDisplayError, APP_DESCRIPTION_MAX_CHARS,
+    APP_ICON_MAX_BYTES, APP_ICON_MIME_TYPES,
+};
 pub use body::{InboxItem, InboxItemBody, InboxItemDelivery, InboxOffer, OpenLink};
+pub(crate) use ports::check_app_entry;
 pub use ports::{
     dispatch_action, inbox_deterministic_id, receive_delivery, ActionHandler, InboxRegistry,
     InboxStore, OwnKeyStore,
@@ -118,6 +124,7 @@ pub enum InboxStoreError {
 #[non_exhaustive]
 pub enum RegistryError {
     InvalidEntry,
+    InvalidDisplay(AppDisplayError),
     StaleVersion,
     VersionConflict,
     HandlerConflict,

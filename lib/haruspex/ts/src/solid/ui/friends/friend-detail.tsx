@@ -4,8 +4,14 @@ import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
+import { Combobox } from "../patterns/combobox/index.jsx";
+import { BackButton, Icon } from "../primitives/index.js";
+import { AppRows, type AppRowView } from "../apps/app-row.jsx";
 
 export type FriendDetailRemoveStep = "idle" | "confirming" | "removing";
+
+/** an app the friend has connected; shared marks one you have connected too. */
+export type FriendAppView = AppRowView;
 
 export interface FriendDetailClasses {
   root?: string;
@@ -31,10 +37,17 @@ export interface FriendDetailProps {
   alias?: string;
   aliasEditing?: boolean;
   aliasDraft?: string;
+  initialFocus?: "profile" | "alias" | "tags" | "remove";
   shortId: string;
   fullId: string;
   copied?: boolean;
   tags: readonly string[];
+  /** apps the friend shares with you; the row is hidden when undefined. */
+  apps?: readonly FriendAppView[];
+  /** opens an app's detail from its row; rows are inert without it. */
+  onOpenApp?: (app: FriendAppView) => void;
+  /** the app last opened, marked when returning to the profile. */
+  selectedApp?: string;
   /** existing tags this friend does not have yet; the host also enforces the tag limits. */
   availableTags: readonly string[];
   addedLabel: string;
@@ -60,20 +73,24 @@ export interface FriendDetailProps {
 export function FriendDetail(props: FriendDetailProps) {
   const id = createUniqueId();
   const [tagDraft, setTagDraft] = createSignal<string>();
+  let addTagButton: HTMLButtonElement | undefined;
+  const closeTagPicker = (refocus = true) => {
+    setTagDraft(undefined);
+    if (refocus) queueMicrotask(() => addTagButton?.focus());
+  };
   const t = useT();
   const rowClass = () => joinClasses("hx-friend-detail__row", props.classes?.row);
   const labelClass = () => joinClasses("hx-friend-detail__label", props.classes?.label);
   const buttonClass = (...extra: Array<string | undefined>) => joinClasses("hx-friend-detail__button", props.classes?.button, ...extra);
   const chipClass = () => joinClasses("hx-friend-detail__chip", props.classes?.chip);
+  const focusEntry = (entry: FriendDetailProps["initialFocus"], element: HTMLElement) => {
+    if (props.initialFocus === entry) queueMicrotask(() => element.focus());
+  };
 
   return (
-    <section class={joinClasses("hx-friend-detail", props.classes?.root, props.class)} aria-labelledby={`${id}-name`}>
-      <button type="button" class={joinClasses("hx-friend-detail__back", props.classes?.back)} onClick={() => props.onBack()}>
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="m15 6-6 6 6 6" />
-        </svg>
-        {t("friends-detail-back")}
-      </button>
+    <section class={joinClasses("hx-friend-detail", props.classes?.root, props.class)} data-back-layout aria-labelledby={`${id}-name`}>
+      <BackButton class={joinClasses("hx-friend-detail__back", props.classes?.back)}
+        ref={button => focusEntry("profile", button)} label={t("friends-detail-back")} onClick={() => props.onBack()} />
 
       <HxPresentationCard
         card={props.person}
@@ -90,22 +107,25 @@ export function FriendDetail(props: FriendDetailProps) {
       />
 
       <dl class="hx-friend-detail__rows">
-        <div class={rowClass()}>
-          <dt class={labelClass()}>
-            <Show when={props.aliasEditing} fallback={t("friends-detail-alias")}>
-              <label for={`${id}-alias`}>{t("friends-detail-alias")}</label>
-            </Show>
-          </dt>
+        <div class={joinClasses(rowClass(), props.aliasEditing ? undefined : "hx-friend-detail__row--inline")}>
+          <Show when={props.aliasEditing || props.alias}>
+            <dt class={labelClass()}>
+              <Show when={props.aliasEditing} fallback={t("friends-detail-alias")}>
+                <label for={`${id}-alias`}>{t("friends-detail-alias")}</label>
+              </Show>
+            </dt>
+          </Show>
           <dd class="hx-friend-detail__value">
             <Show
               when={props.aliasEditing}
               fallback={
-                <>
-                  <Show when={props.alias} fallback={<span class="hx-friend-detail__muted">{t("friends-detail-no-alias")}</span>}>
-                    <span>{props.alias}</span>
-                  </Show>
+                <Show when={props.alias} fallback={
+                  <button type="button" class={buttonClass("hx-friend-detail__chip--add")} aria-label={t("friends-detail-add-alias")}
+                    onClick={() => props.onAliasEdit()}><Icon name="plus" />{t("friends-detail-alias")}</button>
+                }>
+                  <span>{props.alias}</span>
                   <button type="button" class={buttonClass()} onClick={() => props.onAliasEdit()}>{t("friends-detail-edit-alias")}</button>
-                </>
+                </Show>
               }
             >
               <form
@@ -119,6 +139,7 @@ export function FriendDetail(props: FriendDetailProps) {
                   id={`${id}-alias`}
                   class={joinClasses("hx-friend-detail__input", props.classes?.input)}
                   value={props.aliasDraft ?? ""}
+                  ref={input => focusEntry("alias", input)}
                   onInput={event => props.onAliasDraftChange(event.currentTarget.value)}
                 />
                 <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("friends-detail-save")}</button>
@@ -139,7 +160,8 @@ export function FriendDetail(props: FriendDetailProps) {
 
         <div class={rowClass()}>
           <dt class={labelClass()}>{t("friends-detail-tags")}</dt>
-          <dd class="hx-friend-detail__value hx-friend-detail__chips">
+          <dd class="hx-friend-detail__value hx-friend-detail__chips" tabIndex={props.initialFocus === "tags" ? -1 : undefined}
+            ref={tags => focusEntry("tags", tags)}>
             <For each={props.tags} fallback={<span class="hx-friend-detail__muted">{t("friends-detail-no-tags")}</span>}>{tag => (
               <span class={chipClass()}>
                 {tag}
@@ -148,52 +170,33 @@ export function FriendDetail(props: FriendDetailProps) {
                 </button>
               </span>
             )}</For>
-            <Show when={props.availableTags.length}>
-              <select
-                class={joinClasses(chipClass(), "hx-friend-detail__chip--add")}
-                aria-label={t("friends-detail-add-tag")}
-                onChange={event => {
-                  const tag = event.currentTarget.value;
-                  event.currentTarget.value = "";
-                  if (tag) props.onAddTag(tag);
-                }}
-              >
-                <option value="">{t("friends-detail-add-tag")}</option>
-                <For each={props.availableTags}>{tag => <option value={tag}>{tag}</option>}</For>
-              </select>
-            </Show>
             <Show
               when={tagDraft() !== undefined}
               fallback={
-                <button type="button" class={joinClasses(chipClass(), "hx-friend-detail__chip--new")} onClick={() => setTagDraft("")}>
-                  <span aria-hidden="true">+ </span>{t("friends-detail-new-tag")}
-                </button>
+                <button type="button" class={buttonClass("hx-friend-detail__chip--add")} aria-label={t("friends-detail-add-tag")}
+                  ref={element => { addTagButton = element; }} onClick={() => setTagDraft("")}><Icon name="plus" />{t("friends-detail-tag")}</button>
               }
             >
-              <form
-                class="hx-friend-detail__alias-form"
-                onSubmit={event => {
-                  event.preventDefault();
-                  const tag = tagDraft()?.trim();
-                  if (tag) props.onCreateTag(tag);
-                  setTagDraft(undefined);
-                }}
-              >
-                <input
-                  class={joinClasses("hx-friend-detail__input", props.classes?.input)}
-                  aria-label={t("friends-detail-new-tag")}
-                  maxLength={32}
-                  value={tagDraft() ?? ""}
-                  onInput={event => setTagDraft(event.currentTarget.value)}
-                  onKeyDown={event => { if (event.key === "Escape") setTagDraft(undefined); }}
-                  ref={input => queueMicrotask(() => input.focus())}
-                />
-                <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("friends-detail-save")}</button>
-                <button type="button" class={buttonClass()} onClick={() => setTagDraft(undefined)}>{t("friends-detail-cancel")}</button>
-              </form>
+              <div class="hx-friend-detail__tag-picker">
+                <Combobox label={t("friends-detail-add-tag")} options={props.availableTags} autofocus maxLength={32}
+                  createLabel={tag => t("friends-detail-create-tag", { tag })}
+                  onSelect={tag => { closeTagPicker(); props.onAddTag(tag); }}
+                  onCreate={tag => { closeTagPicker(); props.onCreateTag(tag); }}
+                  onCancel={reason => closeTagPicker(reason === "escape")} />
+              </div>
             </Show>
           </dd>
         </div>
+        <Show when={props.apps}>{apps => (
+          <div class={rowClass()}>
+            <dt class={labelClass()}>{t("friends-detail-apps")}</dt>
+            <dd class="hx-friend-detail__apps">
+              <Show when={apps().length} fallback={<span class="hx-friend-detail__muted">{t("friends-detail-no-apps")}</span>}>
+                <AppRows apps={apps()} label={t("friends-detail-apps")} onOpen={props.onOpenApp} selected={props.selectedApp} />
+              </Show>
+            </dd>
+          </div>
+        )}</Show>
       </dl>
 
       <p class={joinClasses("hx-friend-detail__added", props.classes?.added)}><time dateTime={props.addedAt}>{props.addedLabel}</time></p>
@@ -207,7 +210,8 @@ export function FriendDetail(props: FriendDetailProps) {
             <div role="group" aria-label={t("friends-detail-remove-confirm-title")} class={joinClasses("hx-friend-detail__confirm", props.classes?.confirm)}>
               <p>{t("friends-detail-remove-confirm-detail")}</p>
               <div class="hx-friend-detail__confirm-actions">
-                <button type="button" class={buttonClass("hx-friend-detail__button--danger")} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveConfirm()}>
+                <button type="button" class={buttonClass("hx-friend-detail__button--danger")} disabled={props.removeStep === "removing"}
+                  ref={button => focusEntry("remove", button)} onClick={() => props.onRemoveConfirm()}>
                   {t(props.removeStep === "removing" ? "friends-detail-removing" : "friends-detail-remove-confirm")}
                 </button>
                 <button type="button" class={buttonClass()} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveCancel()}>{t("friends-detail-cancel")}</button>

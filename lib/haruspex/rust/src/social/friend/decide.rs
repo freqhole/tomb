@@ -8,11 +8,10 @@ use crate::identity::PeerKey;
 use super::super::core::decide_shared::{claimless, invalid, next_rev};
 use super::super::{
     Decision, DeltaOperation, SocialError, SocialRecord, SocialSnapshot, UnixMillis,
+    MAX_TAGS_PER_FRIEND,
 };
 use super::edge::live_edge;
-use super::labels::{
-    normalize_alias, normalize_contact_card, normalize_tag, ContactCardInput, MAX_TAGS,
-};
+use super::labels::{normalize_alias, normalize_contact_card, normalize_tag, ContactCardInput};
 
 /// a heartbeat is recorded as last seen at most this often per friend, to avoid write storms.
 pub const LAST_SEEN_MIN_GAP_MS: i64 = 60_000;
@@ -82,10 +81,10 @@ pub(in crate::social) fn decide_friend_label(
             })?;
             match live_edge(snapshot, peer) {
                 Some(edge) if !edge.tags.contains(&tag) => {
-                    if edge.tags.len() >= MAX_TAGS {
+                    if edge.tags.len() >= MAX_TAGS_PER_FRIEND {
                         return Err(invalid(
                             "tags",
-                            format!("a friend has at most {MAX_TAGS} tags"),
+                            format!("a friend has at most {MAX_TAGS_PER_FRIEND} tags"),
                         ));
                     }
                     updated(edge.clone(), |edge| edge.tags.push(tag), now)

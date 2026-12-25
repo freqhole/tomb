@@ -89,6 +89,7 @@ pub(super) async fn profile(
         Some(reply) if reply["type"] == "profile-response" => Ok(json!({
             "name": reply["username"], "bio": reply["bio"], "avatar": reply["avatarDataUrl"],
             "accent": reply["accentColor"], "ext": ext_versions(&reply["ext"]),
+            "status": reply["status"],
         })),
         Some(_) => Err("expected a profile response".to_owned()),
     }

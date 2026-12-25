@@ -2,15 +2,18 @@
 
 import type { PeerKey } from "../../identity/index.js";
 import { liveEdge } from "../../social/friend/edge.js";
+import { normalizeTag } from "../../social/friend/labels.js";
 import { recordIdLookupKey } from "../../social/core/decision.js";
 import type { Decision, Result, SocialError, SocialScope } from "../../social/core/contracts.js";
+import { checkLimit, type LimitReached } from "../../social/core/limits.js";
 import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
 import { parseReachability, type Reachability } from "../../social/profile/reachability.js";
 import { RequestIdSchema, type UnixMillis } from "../../social/core/primitives.js";
 import { friendOutcomeBody } from "../../social/request/wire.js";
 import type { CoreContext } from "./context.js";
-import type { DeviceChangeResult } from "./devices/directory.js";
+import { isFriend, type DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
+import { countLimits } from "./limits/count.js";
 import { updateProfile } from "./profile/index.js";
 import type { ProfilePatch } from "./profile/rules.js";
 import { updateSettings, writeSettings, type SettingsResult } from "./settings/index.js";
@@ -20,7 +23,7 @@ export type CommandResult = DeviceChangeResult | {
   readonly ok: false;
   readonly reason: "refused" | "failed";
   readonly detail: string;
-} | Extract<Awaited<ReturnType<typeof updateProfile>>, { ok: false }> | SettingsResult;
+} | LimitReached | Extract<Awaited<ReturnType<typeof updateProfile>>, { ok: false }> | SettingsResult;
 
 export type CoreCommand =
   | { kind: "addFriend"; peer: PeerKey; introduction?: string }
@@ -40,7 +43,16 @@ function commandError(ctx: CoreContext, error: SocialError): CommandResult {
   return { ok: false, reason: error.code === "store" ? "failed" : "refused", detail: ctx.describe(error) };
 }
 
+/** a new friend past the friends limit is refused; a peer that already has a live edge is left to the engine. */
+async function friendLimit(ctx: CoreContext, peer: PeerKey): Promise<LimitReached | undefined> {
+  const snapshot = await ctx.read([peer]);
+  if (isFriend(liveEdge(snapshot, peer)?.status)) return undefined;
+  return checkLimit(ctx.limits, "friends", countLimits(snapshot).friends);
+}
+
 async function addFriend(ctx: CoreContext, to: PeerKey, introduction?: string): Promise<CommandResult> {
+  const limited = await friendLimit(ctx, to);
+  if (limited) return limited;
   const requestId = ctx.ids.next("request");
   const eventKey = ctx.ids.next("event");
   let sendFailure: string | undefined;
@@ -76,6 +88,8 @@ async function resolveRequest(
   if (pending === undefined) return refused("no such pending request");
   const peer = pending.from.key;
   if (action === "block") return blockPeer(ctx, peer);
+  const limited = action === "accept" ? await friendLimit(ctx, peer) : undefined;
+  if (limited) return limited;
   const outcome = action === "accept" ? "accepted" : "rejected";
   const resolved = await ctx.service.resolveFriendRequest(
     {
@@ -118,10 +132,19 @@ async function editFriend(
   ctx: CoreContext,
   peer: PeerKey,
   change: (scope: SocialScope, now: UnixMillis) => Promise<Result<Decision, SocialError>>,
+  tag?: string,
 ): Promise<CommandResult> {
   const scope = scopeFor(ctx.key, [peer]);
   const snapshot = await ctx.read([peer]);
-  if (liveEdge(snapshot, peer) === undefined) return refused("no such friend");
+  const edge = liveEdge(snapshot, peer);
+  if (edge === undefined) return refused("no such friend");
+  const normalized = tag === undefined ? undefined : normalizeTag(tag);
+  if (normalized?.ok && !edge.tags.includes(normalized.value)) {
+    const limited = checkLimit(ctx.limits, "tagsPerFriend", edge.tags.length) ?? (
+      snapshot.edges.some((other) => other.deleted_at == null && other.tags.includes(normalized.value))
+        ? undefined : checkLimit(ctx.limits, "tags", countLimits(snapshot).tags));
+    if (limited) return limited;
+  }
   const changed = await change(scope, ctx.clock.now());
   return changed.ok ? { ok: true } : commandError(ctx, changed.error);
 }
@@ -171,7 +194,7 @@ export async function runCommand(
     case "setAlias":
       return editFriend(ctx, command.peer, (scope, now) => ctx.friends.setAlias(command.peer, command.alias, scope, now));
     case "addTag":
-      return editFriend(ctx, command.peer, (scope, now) => ctx.friends.addTag(command.peer, command.tag, scope, now));
+      return editFriend(ctx, command.peer, (scope, now) => ctx.friends.addTag(command.peer, command.tag, scope, now), command.tag);
     case "removeTag":
       return editFriend(ctx, command.peer, (scope, now) => ctx.friends.removeTag(command.peer, command.tag, scope, now));
     case "setPresenceAudience":

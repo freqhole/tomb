@@ -390,6 +390,7 @@ mod tests {
                 profile_updated_at: None,
                 is_hub: None,
                 ext: None,
+                status: None,
             }),
             FriendzMessage::Core(CoreMessage::FriendRequest {
                 v: 1,
@@ -439,6 +440,7 @@ mod tests {
             profile_updated_at: None,
             is_hub: None,
             ext: None,
+            status: None,
         });
 
         let result = encode_message(&msg);

@@ -28,6 +28,8 @@ pub use self::core::decision::{
     FriendRequestOutcomeEvent, IncomingFriendRequest, Introduction, RateWindow, RequestSource,
     SocialRecordKind,
 };
+pub use self::core::limits::{LimitReached, SocialLimitCounts, SocialLimitName, SocialLimits};
+pub(crate) use self::core::limits::{MAX_GROUP_MEMBERS, MAX_PENDING_INVITES, MAX_TAGS_PER_FRIEND};
 pub use self::core::model::{
     Avatar, OutboundRequestBody, PartyRef, PendingRequestBody, ProfileCard, RelayedOutcomeBody,
     RelayedRequestBody,
@@ -48,8 +50,8 @@ pub use friend::blocked::{
     MAX_BLOCKED_LIMIT,
 };
 pub use friend::decide::{ContactCardEvent, LAST_SEEN_MIN_GAP_MS};
-pub(crate) use friend::labels::valid_tag_list;
 pub use friend::labels::ContactCardInput;
+pub(crate) use friend::labels::{normalize_tag, valid_tag_list};
 pub use policy::{
     effective_policy, AbuseLimits, AcceptConditionKind, AcceptSettings, BlockedHandling,
     BlockedMode, DigestSource, EffectiveSocialPolicy, GroupIdBounds, IndirectRequestMode,
@@ -63,11 +65,12 @@ pub use profile::contact_profile::ContactProfile;
 pub(crate) use profile::fields::is_avatar_reference;
 pub use profile::fields::{
     default_profile_policy, evaluate_profile_disclosure, validate_avatar, validate_bio,
-    validate_display_name, validate_handle, ProfileAudience, ProfileAudienceFacts,
+    validate_display_name, validate_handle, validate_status, ProfileAudience, ProfileAudienceFacts,
     ProfileDisclosure, ProfileDisclosureError, ProfileDisclosureRule, ProfileField, ProfilePolicy,
-    ProfileRules, ProfileRulesError, PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS,
-    PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS, PROFILE_HANDLE_MAX_CHARS,
-    PROFILE_HANDLE_MIN_CHARS, PROFILE_PRESENTATION_NAMESPACE,
+    ProfileRules, ProfileRulesError, ProfileStatus, PROFILE_AVATAR_MAX_BYTES,
+    PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS,
+    PROFILE_HANDLE_MAX_CHARS, PROFILE_HANDLE_MIN_CHARS, PROFILE_PRESENTATION_NAMESPACE,
+    PROFILE_STATUS_EMOJI_MAX_CODE_POINTS, PROFILE_STATUS_MAX_CHARS,
 };
 pub use profile::presence::{
     accept_presence, may_receive_presence, parse_presence_audience, PresenceAudience,

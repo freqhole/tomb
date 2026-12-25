@@ -43,6 +43,18 @@ export function outboundIntroduction(request: { readonly extra: Record<string, u
   return typeof message === "string" ? message : undefined;
 }
 
+export const APP_CLAIM_MAX = 8;
+export const APP_CLAIM_ID_MAX_CHARS = 64;
+
+/**
+ * the app ids a friend request claims: the locally registered apps with a short id, sorted and
+ * capped. the one place that decides what is claimed, so a later settings switch can gate it.
+ */
+export function claimedApps(registry: readonly { readonly app: string }[]): string[] {
+  const ids = registry.map(({ app }) => app).filter((app) => app && [...app].length <= APP_CLAIM_ID_MAX_CHARS);
+  return [...new Set(ids)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, APP_CLAIM_MAX);
+}
+
 export function friendRequestBody(input: FriendRequestBodyInput): WireBody {
   const body: WireBody = {
     type: "friend-request",

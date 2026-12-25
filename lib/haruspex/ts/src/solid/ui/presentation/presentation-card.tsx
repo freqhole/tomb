@@ -26,6 +26,7 @@ export function HxPresentationCard(props: {
   card: Partial<PresentationCard & Pick<PersonView, "initials" | "tone" | "description"> & Pick<ContactProfile, "avatar">>;
   kindLabel?: string;
   heading?: boolean;
+  avatarOnly?: boolean;
   nameId?: string;
   nameSuffix?: JSX.Element;
   /** draws the presence dot on the avatar, with its text alternative. */
@@ -58,7 +59,7 @@ export function HxPresentationCard(props: {
           </span>
         </AvatarWithStatus>
       </Show>
-      <Dynamic component={props.heading ? "div" : "span"} class={joinClasses("hx-person__copy", props.classes?.copy)}>
+      <Show when={!props.avatarOnly}><Dynamic component={props.heading ? "div" : "span"} class={joinClasses("hx-person__copy", props.classes?.copy)}>
         <Show when={props.kindLabel}><span class={joinClasses("hx-eyebrow", props.classes?.kindLabel)}>{props.kindLabel}</span></Show>
         <Show when={name()}>
           <Dynamic component={props.heading ? "h2" : "span"} id={props.nameId} class="hx-person__title">
@@ -68,7 +69,7 @@ export function HxPresentationCard(props: {
         </Show>
         <Show when={bio()}><span class={joinClasses("hx-person__bio", props.classes?.bio ?? props.classes?.description)}>{bio()}</span></Show>
         {props.children}
-      </Dynamic>
+      </Dynamic></Show>
     </Dynamic>
   );
 }

@@ -3,10 +3,14 @@ import {
   ChatComposer,
   ChatConversationList,
   ChatConversationView,
+  HxPresentationCard,
+  Row,
+  Screen,
+  SearchField,
   type ChatConversation,
   type ChatMessage,
 } from "@freqhole/haruspex/solid/ui";
-import { createMemo, createSignal, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { panelFriends, people, type CastName } from "../../_data/cast";
 import { at, byDay, longThread, own, reactionKeys, theirs } from "../../components/chat/fixtures";
 import { castAvatar, ReactionThread } from "../../components/chat/reaction-thread";
@@ -81,7 +85,11 @@ export const longSample: ConversationSample = {
  * nancy's conversations screen: the list of people and groups, and one open conversation in its place. sending
  * gets a reply and a reaction in turns, half a second later; all of it is faked in the story.
  */
-export function ConversationsScenario(props: { samples: readonly ConversationSample[]; open?: string; chunk?: number }) {
+export function ConversationsScenario(props: { samples: readonly ConversationSample[]; open?: string; chunk?: number; onUnreadChange?: (count: number) => void; onNew?: () => void;
+  // a host request to open a conversation, e.g. from a friend row's "start conversation".
+  request?: { id: string };
+  // cast name to the identity id a host knows them by, so people link to their profiles.
+  personIds?: Record<string, string> }) {
   const samples = props.samples;
   const [openId, setOpenId] = createSignal(props.open);
   const [messages, setMessages] = createSignal(Object.fromEntries(samples.map(sample => [sample.conversation.id, [...sample.messages]])));
@@ -96,11 +104,16 @@ export function ConversationsScenario(props: { samples: readonly ConversationSam
     setMessages(current => ({ ...current, [id]: change(current[id] ?? []) }));
   const conversations = createMemo(() => samples.map((sample): ChatConversation => {
     const last = messages()[sample.conversation.id]?.at(-1);
+    const ids = props.personIds ?? {};
+    const castName = (id: string) => Object.entries(people).find(([, entry]) => entry.id === id)?.[0];
     return {
       ...sample.conversation, lastMessage: last?.text, lastActivityAt: last?.sentAt,
+      personId: sample.conversation.kind === "direct" ? ids[sample.conversation.id] : undefined,
+      members: sample.conversation.members?.map(member => ({ ...member, id: ids[castName(member.id) ?? ""] ?? member.id })),
       unread: read().has(sample.conversation.id) ? undefined : sample.conversation.unread,
     };
   }));
+  createEffect(() => props.onUnreadChange?.(conversations().reduce((sum, row) => sum + (row.unread ?? 0), 0)));
   const open = (id: string) => { setOpenId(id); setDraft(""); setRead(ids => new Set([...ids, id])); };
 
   const send = (sample: ConversationSample, text: string) => {
@@ -133,10 +146,33 @@ export function ConversationsScenario(props: { samples: readonly ConversationSam
     return { ...entry, reactions: count > 0 ? [...rest, { key, count, mine: add, senders: existing?.senders }] : rest };
   }));
 
+  createEffect(on(() => props.request, request => {
+    if (request && samples.some(sample => sample.conversation.id === request.id)) open(request.id);
+  }, { defer: true }));
   const current = () => samples.find(sample => sample.conversation.id === openId());
+  // the `+` picks someone to message; in the story every person already has a thread, so picking opens it.
+  const [picking, setPicking] = createSignal(false);
+  const [query, setQuery] = createSignal("");
+  const pickable = () => samples.filter(sample => sample.conversation.kind === "direct" &&
+    sample.conversation.name.toLocaleLowerCase().includes(query().trim().toLocaleLowerCase()));
+  const list = () => (
+    <Show when={picking()} fallback={<ChatConversationList conversations={conversations()} onOpen={open} chunk={props.chunk}
+      onNew={() => { props.onNew?.(); setQuery(""); setPicking(true); }} />}>
+      <Screen title="new chat" onBack={() => setPicking(false)} backLabel="back to chats">
+        <SearchField label="search people" value={query()} onValueChange={setQuery} />
+        <div role="list" aria-label="people">
+          <For each={pickable()} fallback={<p>no people match</p>}>{sample => (
+            <div role="listitem">
+              <Row leading={<HxPresentationCard card={sample.conversation} avatarOnly />} title={sample.conversation.name} actions={{ primary: () => { setPicking(false); open(sample.conversation.id); } }} />
+            </div>
+          )}</For>
+        </div>
+      </Screen>
+    </Show>
+  );
   return (
     <>
-      <Show when={current()} keyed fallback={<ChatConversationList conversations={conversations()} onOpen={open} chunk={props.chunk} />}>
+      <Show when={current()} keyed fallback={list()}>
         {sample => {
           const id = sample.conversation.id;
           const all = () => messages()[id] ?? [];

@@ -6,11 +6,10 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::super::profile::fields::{validate_bio, validate_display_name};
-use super::super::{ContactProfile, PendingRequest, MAX_UNIX_MILLIS};
+use super::super::{ContactProfile, PendingRequest, MAX_TAGS_PER_FRIEND, MAX_UNIX_MILLIS};
 
 pub const ALIAS_MAX_CHARS: usize = 64;
 pub const TAG_MAX_CHARS: usize = 32;
-pub const MAX_TAGS: usize = 16;
 
 /// a label or card that does not meet its bounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +41,7 @@ pub(crate) fn normalize_tag(value: &str) -> Result<String, InvalidLabel> {
 
 /// a stored list: at most 16 tags, each already normalized, no exact duplicates.
 pub(crate) fn valid_tag_list(tags: &[String]) -> bool {
-    if tags.len() > MAX_TAGS {
+    if tags.len() > MAX_TAGS_PER_FRIEND {
         return false;
     }
     let mut seen = HashSet::new();

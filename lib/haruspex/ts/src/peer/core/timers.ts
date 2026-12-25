@@ -9,6 +9,7 @@ import { friendRequestBody, outboundIntroduction, type WireBody } from "../../so
 import type { Cancel } from "../ports.js";
 import type { CoreContext, Timers } from "./context.js";
 import { scopeFor } from "./ids.js";
+import { updateProfile } from "./profile/index.js";
 
 // policy-free constants for now: the first resend waits 30s, then doubles up to one hour.
 const FIRST_RETRY_MS = 30_000;
@@ -28,6 +29,7 @@ export function createTimers(ctx: CoreContext): Timers {
   const retries = new Map<string, Retry>();
   const lastFlush = new Map<PeerKey, number>();
   let expiry: { at: number; cancel: Cancel } | undefined;
+  let statusClear: { at: number; cancel: Cancel } | undefined;
   let closed = false;
 
   function arm(id: string, retry: Retry): void {
@@ -144,12 +146,32 @@ export function createTimers(ctx: CoreContext): Timers {
     }
   }
 
+  // the clear is a profile edit like any other, so friends and siblings hear of it the same way.
+  function status(): void {
+    const at = ctx.status?.clearAt;
+    if (closed || statusClear?.at === at) return;
+    statusClear?.cancel();
+    statusClear = undefined;
+    if (at === undefined) return;
+    const clear = () => {
+      if (!closed && ctx.status?.clearAt === at) ctx.track(updateProfile(ctx, { status: null }));
+    };
+    if (at <= ctx.clock.now()) {
+      statusClear = { at, cancel: () => undefined };
+      clear();
+    } else {
+      statusClear = { at, cancel: ctx.clock.schedule(UnixMillisSchema.parse(at), clear) };
+    }
+  }
+
   return {
     reconcile,
     flush,
+    status,
     close() {
       closed = true;
       expiry?.cancel();
+      statusClear?.cancel();
       for (const retry of retries.values()) retry.cancel();
       retries.clear();
     },

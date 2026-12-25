@@ -1,9 +1,10 @@
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, Show, type JSX } from "solid-js";
 import type { FriendRequestListViewModel, FriendRequestView } from "../../../panel/view-models/friend-requests.js";
 import { joinClasses } from "../join-classes.js";
 import { memorySource } from "../list/source.js";
 import { VirtualList } from "../list/virtual-list.jsx";
 import { FilterChips } from "../list-tools/filter-chips.jsx";
+import { SearchField } from "../patterns/search-field/index.jsx";
 import { StatusBadge, type StatusBadgeClasses } from "../people/status-badge.jsx";
 import { EmptyState, type EmptyStateClasses } from "../shared/empty-state.jsx";
 import { RequestCard, type RequestCardClasses, type RequestCardProps } from "./request-card.jsx";
@@ -17,46 +18,109 @@ export interface RequestListClasses {
   empty?: EmptyStateClasses;
 }
 
+/** a host-owned inbox entry mixed into the request list, such as a group invitation or a share. */
+export interface RequestListEntry {
+  id: string;
+  /** unix ms; the list is newest first. */
+  at?: number;
+  /** what the inbox search matches. */
+  text?: string;
+  /** the app this entry came from; apps with entries get their own filter pills. */
+  app?: string;
+  render: () => JSX.Element;
+}
+
+/** one filter pill and the entries it narrows to. */
+export interface RequestListExtra {
+  kind: string;
+  label: string;
+  entries: readonly RequestListEntry[];
+}
+
 export interface RequestListProps {
   model: FriendRequestListViewModel;
   ariaLabel?: string;
   actions?: RequestCardProps["actions"];
   onAction?: RequestCardProps["onAction"];
+  /** more inbox entries; each kind adds a filter pill. */
+  extras?: readonly RequestListExtra[];
   class?: string;
   classes?: RequestListClasses;
 }
 
-type Direction = FriendRequestView["direction"];
-type Filter = Direction | "expired";
-type Row =
-  | { kind: "heading"; direction: Direction }
-  | { kind: "empty"; direction: Direction }
-  | { kind: "request"; request: FriendRequestView };
+const RESOLVED = "resolved";
+const resolvedStatuses: ReadonlySet<string> = new Set(["accepted", "declined", "blocked", "ignored", "expired"]);
 
-const handledStatuses: ReadonlySet<string> = new Set(["accepted", "declined", "blocked", "ignored"]);
-const handled = (request: FriendRequestView) => handledStatuses.has(request.status);
+interface Item {
+  key: string;
+  kind: string;
+  at: number;
+  resolved: boolean;
+  text: string;
+  app?: string;
+  render: () => JSX.Element;
+}
 
-/** incoming then outgoing requests; handled ones wait behind a toggle and chips narrow the list. */
+const requestTime = (request: FriendRequestView) =>
+  (request.direction === "incoming" ? request.receivedAt : request.sentAt) ?? Number.NEGATIVE_INFINITY;
+
+/** one newest-first inbox; pills narrow it by kind and resolved entries wait behind their own pill. */
 export function RequestList(props: RequestListProps) {
   const t = useT();
-  const [filter, setFilter] = createSignal<Filter[]>([]);
-  const [showHandled, setShowHandled] = createSignal(false);
-  const all = () => [...props.model.incoming, ...props.model.outgoing];
-  const handledCount = createMemo(() => all().filter(handled).length);
-  const visible = (requests: readonly FriendRequestView[]) => requests.filter(request => showHandled() || !handled(request));
+  const [filter, setFilter] = createSignal<string[]>([]);
+  const [query, setQuery] = createSignal("");
+  const [appFilter, setAppFilter] = createSignal<string[]>([]);
 
-  const rows = createMemo<Row[]>(() => {
-    const chosen = filter()[0];
-    if (chosen === "expired") {
-      return props.model.outgoing.filter(request => request.status === "expired").map(request => ({ kind: "request", request }));
-    }
-    return (["incoming", "outgoing"] as const).filter(direction => !chosen || chosen === direction).flatMap(direction => {
-      const requests = visible(props.model[direction]);
-      return [
-        { kind: "heading" as const, direction },
-        ...requests.length ? requests.map(request => ({ kind: "request" as const, request })) : [{ kind: "empty" as const, direction }],
-      ];
-    });
+  const items = createMemo<Item[]>(() => {
+    const card = (request: FriendRequestView) => () => request.direction === "incoming"
+      ? <RequestCard request={request} actions={props.actions} onAction={props.onAction} classes={props.classes?.card} />
+      : <RequestCard request={request} classes={props.classes?.card} />;
+    const requests = [...props.model.incoming, ...props.model.outgoing].map(request => ({
+      key: `${request.direction}:${request.id}`,
+      kind: request.direction,
+      at: requestTime(request),
+      resolved: resolvedStatuses.has(request.status),
+      text: [request.person.name, request.introduction].filter(Boolean).join(" "),
+      render: card(request),
+    }));
+    const extras = (props.extras ?? []).flatMap(extra => extra.entries.map(entry => ({
+      key: `${extra.kind}:${entry.id}`,
+      kind: extra.kind,
+      at: entry.at ?? Number.NEGATIVE_INFINITY,
+      resolved: false,
+      text: entry.text ?? "",
+      app: entry.app,
+      render: entry.render,
+    })));
+    return [...requests, ...extras].map((item, order) => ({ item, order }))
+      .sort((a, b) => b.item.at - a.item.at || a.order - b.order)
+      .map(({ item }) => item);
+  });
+  const showResolved = () => filter().includes(RESOLVED);
+  const kinds = () => filter().filter(value => value !== RESOLVED);
+  const open = () => items().filter(item => showResolved() || !item.resolved);
+  const rows = createMemo(() => {
+    const needle = query().trim().toLocaleLowerCase();
+    const picked = appFilter().filter(app => apps().some(option => option.value === app));
+    return open().filter(item => (!kinds().length || kinds().includes(item.kind))
+      && (!picked.length || (item.app !== undefined && picked.includes(item.app)))
+      && (!needle || item.text.toLocaleLowerCase().includes(needle)));
+  });
+  const resolvedCount = () => items().filter(item => item.resolved).length;
+  const count = (kind: string) => open().filter(item => item.kind === kind).length;
+  const pills = () => [
+    { value: "incoming", label: t("requests-list-incoming") },
+    { value: "outgoing", label: t("requests-list-outgoing") },
+    ...(props.extras ?? []).map(extra => ({ value: extra.kind, label: extra.label })),
+  ].filter(pill => items().some(item => item.kind === pill.value))
+    .map(pill => ({ ...pill, count: count(pill.value) }))
+    .concat(resolvedCount() ? [{ value: RESOLVED, label: t("requests-list-resolved"), count: resolvedCount() }] : []);
+  // only apps that actually have open entries get a pill.
+  const apps = createMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of open()) if (item.app) counts.set(item.app, (counts.get(item.app) ?? 0) + 1);
+    return Array.from(counts, ([value, count]) => ({ value, label: value, count }))
+      .sort((a, b) => a.label.localeCompare(b.label));
   });
   const source = memorySource(rows, { chunk: 30 });
 
@@ -68,38 +132,20 @@ export function RequestList(props: RequestListProps) {
           <StatusBadge text={t("requests-list-pending", { count: props.model.pendingCount })} classes={props.classes?.badge} />
         </Show>
       </h3>
-      <Show when={all().length > 0} fallback={<EmptyState title={t("requests-list-empty")} detail={t("requests-list-empty-detail")} classes={props.classes?.empty} />}>
-        <div class="hx-request-list__tools">
-          <FilterChips label={t("requests-list-filter")} selected={filter()} onChange={setFilter} options={[
-            { value: "incoming", label: t("requests-list-incoming"), count: visible(props.model.incoming).length },
-            { value: "outgoing", label: t("requests-list-outgoing"), count: visible(props.model.outgoing).length },
-            { value: "expired", label: t("requests-status-expired"), count: props.model.outgoing.filter(request => request.status === "expired").length },
-          ]} />
-          <Show when={handledCount() > 0}>
-            <button type="button" class="hx-request-list__handled" onClick={() => setShowHandled(value => !value)}>
-              {showHandled() ? t("requests-list-hide-handled") : t("requests-list-show-handled", { count: handledCount() })}
-            </button>
-          </Show>
-        </div>
+      <Show when={items().length > 0} fallback={<EmptyState title={t("requests-list-empty")} detail={t("requests-list-empty-detail")} classes={props.classes?.empty} />}>
+        <SearchField value={query()} onValueChange={setQuery} label={t("requests-list-search")} hideClearWhenEmpty />
+        <FilterChips multiple label={t("requests-list-filter")} selected={filter()} onChange={setFilter} options={pills()} />
+        <Show when={apps().length > 0}>
+          <FilterChips multiple label={t("requests-list-filter-app")} selected={appFilter()} onChange={setAppFilter} options={apps()} />
+        </Show>
         <VirtualList
           source={source}
-          key={row => row.kind === "request" ? `${row.request.direction}:${row.request.id}` : `${row.kind}:${row.direction}`}
+          key={item => item.key}
           label={props.ariaLabel ?? t("requests-list-title")}
           estimateSize={120}
           empty={<EmptyState title={t("requests-list-empty-filtered")} classes={props.classes?.empty} />}
         >
-          {row => {
-            const current = row();
-            if (current.kind === "heading") {
-              return <h4 class="hx-request-list__section-heading">{t(current.direction === "incoming" ? "requests-list-incoming" : "requests-list-outgoing")}</h4>;
-            }
-            if (current.kind === "empty") {
-              return <EmptyState title={t(current.direction === "incoming" ? "requests-list-empty-incoming" : "requests-list-empty-outgoing")} classes={props.classes?.empty} />;
-            }
-            return current.request.direction === "incoming"
-              ? <RequestCard request={current.request} actions={props.actions} onAction={props.onAction} classes={props.classes?.card} />
-              : <RequestCard request={current.request} classes={props.classes?.card} />;
-          }}
+          {item => item().render()}
         </VirtualList>
       </Show>
     </section>

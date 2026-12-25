@@ -5,8 +5,11 @@ import { useT } from "../i18n/context.jsx";
 import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
 import { avatarPicture } from "../people/avatar-picture.js";
 import { AvatarWithStatus } from "../presentation/index.js";
+import { BadgeCount } from "../primitives/badge-count/index.jsx";
 
 export type PanelConnection = "online" | "connecting" | "offline";
+
+const badgeMax = 99;
 
 export interface PanelToolbarClasses {
   root?: string;
@@ -21,6 +24,8 @@ export interface PanelToolbarProps {
   me: PersonView;
   presence: PanelConnection;
   requestCount: number;
+  /** when supplied, replaces the legacy requests-only badge. */
+  notificationCount?: number;
   open?: boolean;
   onToggle?: () => void;
   ariaControls?: string;
@@ -41,12 +46,29 @@ export function PanelToolbar(props: PanelToolbarProps) {
     : props.presence === "offline"
       ? t("panel-status-offline")
       : t("panel-status-online");
+  const notificationLabel = () => t("panel-alert-count", { count: props.notificationCount ?? 0 });
   const triggerLabel = () => {
     const status = t("panel-toolbar-toggle-status", { name: props.me.name, status: statusName() });
+    if (props.notificationCount !== undefined) {
+      if (props.notificationCount <= 0) return status;
+      const capped = props.notificationCount > badgeMax
+        ? `${t("primitives-count-capped", { max: badgeMax })}; ` : "";
+      return `${status}; ${capped}${notificationLabel()}`;
+    }
     return props.requestCount > 0
       ? `${status}; ${t("panel-toolbar-requests-count", { count: String(props.requestCount) })}`
       : status;
   };
+  const avatar = () => (
+    <AvatarWithStatus presence={props.presence} announce={false} classes={{ dot: joinClasses("hx-panel-toolbar__presence", props.classes?.presence) }}>
+      <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)}
+        aria-hidden="true" data-glyph={visiblePicture() ? undefined : props.me.initials}
+        data-accent={avatarAccent(props.me.accent) ? "" : undefined}
+        style={avatarAccentStyle(avatarAccent(props.me.accent))}>
+        <Show keyed when={visiblePicture()}>{src => <img src={src} alt="" onError={() => setFailedPicture(src)} />}</Show>
+      </span>
+    </AvatarWithStatus>
+  );
 
   return (
     <div class={joinClasses("hx-panel-toolbar", props.classes?.root, props.class)}>
@@ -62,15 +84,10 @@ export function PanelToolbar(props: PanelToolbarProps) {
         aria-controls={props.ariaControls}
         onClick={() => props.onToggle?.()}
       >
-        <AvatarWithStatus presence={props.presence} announce={false} classes={{ dot: joinClasses("hx-panel-toolbar__presence", props.classes?.presence) }}>
-          <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)}
-            aria-hidden="true" data-glyph={visiblePicture() ? undefined : props.me.initials}
-            data-accent={avatarAccent(props.me.accent) ? "" : undefined}
-            style={avatarAccentStyle(avatarAccent(props.me.accent))}>
-            <Show keyed when={visiblePicture()}>{src => <img src={src} alt="" onError={() => setFailedPicture(src)} />}</Show>
-          </span>
-        </AvatarWithStatus>
-        <Show when={props.requestCount > 0}>
+        <Show when={props.notificationCount !== undefined} fallback={avatar()}>
+          <BadgeCount count={props.notificationCount ?? 0} max={badgeMax} label={notificationLabel()} offset="slight">{avatar()}</BadgeCount>
+        </Show>
+        <Show when={props.notificationCount === undefined && props.requestCount > 0}>
           <span class={joinClasses("hx-panel-toolbar__badge", props.classes?.badge)} aria-hidden="true" data-glyph={badge()} />
         </Show>
       </button>

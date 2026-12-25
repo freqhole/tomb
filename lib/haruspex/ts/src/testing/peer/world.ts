@@ -84,6 +84,7 @@ export function buildAddressWorld<Name extends CastAddress>(
       directory: castDirectory,
       reachability: setup?.reachability === "default" ? undefined : setup?.reachability ?? "open",
       ...(setup?.locks === undefined ? {} : { settings: { locks: setup.locks } }),
+      limits: setup?.limits,
       agent: setup?.agent,
       ...deviceOptions?.(name),
       relay: {

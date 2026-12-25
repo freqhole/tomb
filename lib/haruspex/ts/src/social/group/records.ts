@@ -4,22 +4,21 @@ import { peerKeyText } from "../../devices/wire.js";
 import { GroupCardSchema, GroupInviteSchema } from "../../protocol/codegen/schema.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../core/contracts.js";
+import { SOCIAL_LIMIT_BOUNDS } from "../core/limits.js";
 import { RecordIdSchema, type UnixMillis } from "../core/primitives.js";
 import { SocialStoreError } from "../core/store-error.js";
 import type { JsonValue } from "../policy/types.js";
 
-export const MAX_GROUPS = 64;
-export const MAX_MEMBERS = 256;
-export const MAX_PENDING_INVITES = 32;
-
+// the record bounds are the policy ceilings; the effective limits are checked by the peer.
+const { groupMembers: { max: maxMembers }, pendingInvites: { max: maxPending } } = SOCIAL_LIMIT_BOUNDS;
 const { group_id, invite_id, expires_at } = GroupInviteSchema.shape;
 const ownedBody = z.strictObject({
   groupId: group_id,
   card: GroupCardSchema,
-  members: z.array(peerKeyText).max(MAX_MEMBERS),
-  pending: z.array(z.strictObject({ id: invite_id, peer: peerKeyText })).max(MAX_PENDING_INVITES),
+  members: z.array(peerKeyText).max(maxMembers),
+  pending: z.array(z.strictObject({ id: invite_id, peer: peerKeyText })).max(maxPending),
 }).refine(({ members, pending }) =>
-  members.length + pending.length <= MAX_MEMBERS &&
+  members.length + pending.length <= maxMembers &&
   new Set([...members, ...pending.map(({ peer }) => peer)]).size === members.length + pending.length &&
   new Set(pending.map(({ id }) => id)).size === pending.length, "invalid group roster");
 const membershipBody = z.strictObject({

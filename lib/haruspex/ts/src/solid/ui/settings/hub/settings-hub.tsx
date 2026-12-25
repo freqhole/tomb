@@ -1,5 +1,7 @@
-import { createEffect, createUniqueId, For, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Show } from "solid-js";
 import { useT } from "../../i18n/context.jsx";
+import { SearchField } from "../../patterns/search-field/index.jsx";
+import { BackButton, PrimitiveEmptyState } from "../../primitives/index.js";
 import type { SecurityDevicesSectionProps } from "../../devices/security-devices.jsx";
 import { SecurityDevicesSection } from "../../devices/security-devices.jsx";
 import type { DangerZoneProps } from "../danger-zone.jsx";
@@ -10,7 +12,19 @@ export type SettingsHubScreen = "reachability" | "presence" | "requests" | "conn
 export type SettingsReachability = "everyone" | "friends" | "nobody";
 export type SettingsRequests = "allowed" | "not_allowed";
 
+/** a host-owned row that opens the host's own screen. */
+export interface SettingsHubLinkRow {
+  id: string;
+  label: string;
+  value?: string;
+  onOpen: () => void;
+}
+
 interface SettingsHubData {
+  /** rows above the settings groups, such as the profile. */
+  leadRows?: readonly SettingsHubLinkRow[];
+  /** rows that join the account group, such as devices and apps. */
+  accountRows?: readonly SettingsHubLinkRow[];
   reachability: {
     value: SettingsReachability;
     onChange: (value: SettingsReachability) => void;
@@ -94,6 +108,16 @@ function ChoiceList<T extends string>(props: {
   );
 }
 
+interface HubRow {
+  id: string;
+  label: string;
+  value?: string;
+  scope?: string;
+  lockedReason?: string;
+  disabledReason?: string;
+  onOpen?: () => void;
+}
+
 export function SettingsHub(props: SettingsHubProps) {
   const t = useT();
   const id = createUniqueId();
@@ -125,14 +149,7 @@ export function SettingsHub(props: SettingsHubProps) {
     if (active === "erase") return t("settings-hub-erase");
     return t("settings-title");
   };
-  const rows = (): {
-    id: SettingsHubScreen;
-    label: string;
-    value: string;
-    scope?: string;
-    lockedReason?: string;
-    disabledReason?: string;
-  }[] => [
+  const rows = (): HubRow[] => [
     {
       id: "reachability",
       label: t("settings-hub-reachability"),
@@ -191,6 +208,24 @@ export function SettingsHub(props: SettingsHubProps) {
     props.onScreenChange(null);
     queueMicrotask(() => root?.querySelector<HTMLButtonElement>(`[data-settings-row="${previous}"]`)?.focus());
   };
+  const [query, setQuery] = createSignal("");
+  const matches = (row: HubRow) => {
+    const needle = query().trim().toLocaleLowerCase();
+    return !needle || [row.label, row.value].some(text => text?.toLocaleLowerCase().includes(needle));
+  };
+  // the home groups, narrowed by the search; a group with no matching rows is left out.
+  const groups = () => {
+    const all = rows();
+    return ([
+      { id: "lead", class: "hx-settings-hub__lead-group", rows: [...props.leadRows ?? []] },
+      { id: "privacy", title: t("settings-section-privacy"), rows: all.slice(0, 3) },
+      { id: "device", title: t("settings-hub-device-group"), rows: all.slice(3, 4) },
+      { id: "account", title: t("settings-hub-account"), rows: [...all.slice(4, 6), ...props.accountRows ?? []] },
+      { id: "danger", class: "hx-settings-hub__danger-group", rows: all.slice(6, 7) },
+    ] satisfies { id: string; class?: string; title?: string; rows: HubRow[] }[])
+      .map(group => ({ ...group, rows: group.rows.filter(matches) }))
+      .filter(group => group.rows.length > 0);
+  };
   const moveRowFocus = (event: KeyboardEvent & { currentTarget: HTMLButtonElement }) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
@@ -227,7 +262,7 @@ export function SettingsHub(props: SettingsHubProps) {
       <Show when={!screen()} fallback={
         <section class="hx-settings-hub__screen">
           <div class="hx-settings-hub__screen-heading">
-            <button type="button" class="hx-settings-hub__back" onClick={back}>{t("settings-hub-back")}</button>
+            <BackButton class="hx-settings-hub__back" label={t("settings-hub-back")} onClick={back} />
             <Show when={screen() !== "security" || !props.security}>
               <h2>{screenTitle()}</h2>
             </Show>
@@ -314,30 +349,19 @@ export function SettingsHub(props: SettingsHubProps) {
       }>
         <Show when={firstRun()} fallback={
           <section class="hx-settings-hub__home" aria-labelledby={`${id}-title`}>
+            <SearchField value={query()} onValueChange={setQuery} label={t("settings-hub-search")} />
             <h2 id={`${id}-title`}>{t("settings-title")}</h2>
             <Show when={props.reachability.value === "nobody"}>
               <p role="note" class="hx-settings-hub__quiet-banner">{t("settings-hub-nobody-banner")}</p>
             </Show>
             <nav aria-label={t("settings-hub-navigation")}>
               <div class="hx-settings-hub__rows">
-                <section aria-labelledby={`${id}-group-privacy`}>
-                  <h3 id={`${id}-group-privacy`}>{t("settings-section-privacy")}</h3>
-                  <ul><For each={rows().slice(0, 3)}>{row => <li>{renderRow(row)}</li>}</For></ul>
-                </section>
-                <section aria-labelledby={`${id}-group-device`}>
-                  <h3 id={`${id}-group-device`}>{t("settings-hub-device-group")}</h3>
-                  <ul><li>{renderRow(rows()[3])}</li></ul>
-                </section>
-                <section aria-labelledby={`${id}-group-account`}>
-                  <h3 id={`${id}-group-account`}>{t("settings-hub-account")}</h3>
-                  <ul>
-                    <li>{renderRow(rows()[4])}</li>
-                    <li>{renderRow(rows()[5])}</li>
-                  </ul>
-                </section>
-                <section class="hx-settings-hub__danger-group">
-                  <ul><li>{renderRow(rows()[6])}</li></ul>
-                </section>
+                <For each={groups()} fallback={<PrimitiveEmptyState level={3} heading={t("settings-hub-no-match")} />}>{group =>
+                  <section class={group.class} aria-labelledby={group.title ? `${id}-group-${group.id}` : undefined}>
+                    <Show when={group.title}><h3 id={`${id}-group-${group.id}`}>{group.title}</h3></Show>
+                    <ul><For each={group.rows}>{row => <li>{renderRow(row)}</li>}</For></ul>
+                  </section>
+                }</For>
               </div>
             </nav>
           </section>
@@ -355,7 +379,7 @@ export function SettingsHub(props: SettingsHubProps) {
             </Show>
             <Show when={props.mode === "first-run" && props.firstRunQuestion === "requests"}>
               <div class="hx-settings-hub__screen-heading">
-                <button type="button" class="hx-settings-hub__back" onClick={props.mode === "first-run" ? props.onBack : undefined}>{t("first-run-action-back")}</button>
+                <BackButton class="hx-settings-hub__back" label={t("first-run-action-back")} onClick={props.mode === "first-run" ? props.onBack : undefined} />
                 <h2 id="settings-hub-first-run-title">{t("settings-hub-requests")}</h2>
               </div>
               <Show when={props.requests} fallback={<p>{t("settings-hub-not-configured")}</p>}>
@@ -382,7 +406,7 @@ export function SettingsHub(props: SettingsHubProps) {
     </div>
   );
 
-  function renderRow(row: ReturnType<typeof rows>[number]) {
+  function renderRow(row: HubRow) {
     return (
       <button
         type="button"
@@ -391,13 +415,14 @@ export function SettingsHub(props: SettingsHubProps) {
         data-tour={`settings-${row.id}`}
         disabled={row.disabledReason !== undefined}
         onClick={() => {
-          if (props.mode !== "first-run") props.onScreenChange(row.id);
+          if (row.onOpen) row.onOpen();
+          else if (props.mode !== "first-run") props.onScreenChange(row.id as SettingsHubScreen);
         }}
         onKeyDown={moveRowFocus}
       >
         <span class="hx-settings-hub__row-copy">
           <span class="hx-settings-hub__row-label">{row.label}</span>
-          <span class="hx-settings-hub__row-value">{row.value}</span>
+          <Show when={row.value}><span class="hx-settings-hub__row-value">{row.value}</span></Show>
           <Show when={row.scope}><span class="hx-settings-hub__scope">{row.scope}</span></Show>
           <Show when={row.disabledReason || row.lockedReason}>
             <span class="hx-settings-hub__reason">

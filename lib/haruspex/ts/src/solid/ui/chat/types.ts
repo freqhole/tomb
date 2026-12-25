@@ -6,6 +6,8 @@ import type { AvatarPresence } from "../presentation/avatar-with-status.jsx";
 export interface ChatConversation extends PresentationCard {
   id: string;
   kind: "direct" | "group";
+  // the other person's id in a direct conversation, when it differs from the conversation id; links to their profile.
+  personId?: string;
   // the other person's presence in a direct conversation.
   presence?: AvatarPresence;
   // a group's members, counted in its header and shown on its card.

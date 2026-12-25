@@ -1,15 +1,15 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
     record::RecordLimits,
     social::{
-        DeltaOperation, OpaqueSocialRecord, PresenceAudience, Reachability, RecordId, RequestMode,
-        SocialDelta, SocialRecord, SocialSnapshot, SocialStore, SocialTransaction, UnixMillis,
-        parse_presence_audience,
+        parse_presence_audience, DeltaOperation, OpaqueSocialRecord, PresenceAudience,
+        Reachability, RecordId, RequestMode, SocialDelta, SocialRecord, SocialSnapshot,
+        SocialStore, SocialTransaction, UnixMillis,
     },
 };
 

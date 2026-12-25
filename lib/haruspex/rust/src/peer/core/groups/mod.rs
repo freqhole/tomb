@@ -13,10 +13,13 @@ use crate::{
     friend::FriendStatus,
     identity::PeerKey,
     protocol::{GroupAnswer, GroupCard, GroupMessage, GroupNoticeKind},
-    social::{OpaqueSocialRecord, SocialStore, UnixMillis},
+    social::{LimitReached, OpaqueSocialRecord, SocialLimitName, SocialStore, UnixMillis},
 };
 
-use super::{Context, PeerCore, PeerError};
+use super::{
+    profile::{avatar_reference, is_avatar_data, AvatarExchange},
+    Context, PeerCore, PeerError,
+};
 use store::{GroupRecords, Membership, MembershipStatus, OwnedGroup, PendingInvite};
 
 pub use store::PeerGroupsSnapshot;
@@ -62,6 +65,8 @@ impl GroupErrorCode {
 pub struct GroupError {
     pub code: GroupErrorCode,
     pub detail: String,
+    /// which limit refused the command, when `code` is `LimitReached`.
+    pub limit: Option<LimitReached>,
 }
 
 impl GroupError {
@@ -69,6 +74,7 @@ impl GroupError {
         Self {
             code,
             detail: detail.into(),
+            limit: None,
         }
     }
 
@@ -107,6 +113,8 @@ impl GroupError {
 pub struct GroupCreateOptions {
     pub description: Option<String>,
     pub accent: Option<i64>,
+    /// the group picture as a data url; members fetch it from the owner.
+    pub avatar: Option<String>,
 }
 
 impl PeerCore {
@@ -118,19 +126,22 @@ impl PeerCore {
         let ctx = &self.inner;
         let _guard = ctx.group_lock.lock().await;
         active(ctx).await?;
-        let card = card(name, options)?;
+        let picture = options.avatar.clone();
+        let card = checked(GroupCard {
+            created_at: Some(ctx.options.clock.now()),
+            ..GroupCard::new(name.trim().to_owned(), options.description, options.accent)
+        })?;
+        picture.as_deref().map_or(Ok(()), checked_picture)?;
         let records = current(ctx).await.map_err(failed)?;
-        if records.owned.len() + records.member_of.len() >= store::MAX_GROUPS {
-            return Err(limit("group limit reached"));
-        }
-        let body = OwnedGroup {
+        group_limit(ctx, &records)?;
+        let mut body = OwnedGroup {
             group_id: ctx.options.ids.next("group"),
             card,
             members: Vec::new(),
             pending: Vec::new(),
         };
         store::validate_owned(&body)?;
-        put_owned(ctx, &body, None, false).await?;
+        put_with_picture(ctx, &mut body, picture.as_deref(), None).await?;
         Ok(body.group_id)
     }
 
@@ -144,13 +155,10 @@ impl PeerCore {
             .iter()
             .find(|entry| entry.body.group_id == group_id)
             .ok_or_else(GroupError::not_found)?;
-        let next_card = card(
-            name,
-            GroupCreateOptions {
-                description: group.body.card.description.clone(),
-                accent: group.body.card.accent,
-            },
-        )?;
+        let next_card = checked(GroupCard {
+            name: name.trim().to_owned(),
+            ..group.body.card.clone()
+        })?;
         if next_card.name == group.body.card.name {
             return Ok(());
         }
@@ -162,6 +170,39 @@ impl PeerCore {
             group_id,
             &next.members,
             GroupNoticeKind::Updated { card: next_card },
+        )
+        .await
+    }
+
+    /// sets or clears (`None`) an owned group's picture and tells its members.
+    pub async fn set_group_avatar(
+        &self,
+        group_id: &str,
+        picture: Option<&str>,
+    ) -> Result<(), GroupError> {
+        let ctx = &self.inner;
+        let _guard = ctx.group_lock.lock().await;
+        active(ctx).await?;
+        let records = current(ctx).await.map_err(failed)?;
+        let group = records
+            .owned
+            .iter()
+            .find(|entry| entry.body.group_id == group_id)
+            .ok_or_else(GroupError::not_found)?;
+        picture.map_or(Ok(()), checked_picture)?;
+        if picture.map(crate::peer::avatar::hash) == group.body.card.avatar {
+            return Ok(());
+        }
+        let mut next = group.body.clone();
+        next.card.avatar = None;
+        put_with_picture(ctx, &mut next, picture, Some(&group.row)).await?;
+        notify(
+            ctx,
+            group_id,
+            &next.members,
+            GroupNoticeKind::Updated {
+                card: next.card.clone(),
+            },
         )
         .await
     }
@@ -193,12 +234,15 @@ impl PeerCore {
                 "friend already has an invitation",
             ));
         }
-        if pending_count(&records) >= store::MAX_PENDING_INVITES {
-            return Err(limit("pending group invitation limit reached"));
-        }
-        if body.members.len() + body.pending.len() >= store::MAX_MEMBERS {
-            return Err(limit("group member limit reached"));
-        }
+        let limits = &ctx.options.limits;
+        limits
+            .check(SocialLimitName::PendingInvites, pending_count(&records))
+            .and_then(|()| {
+                limits.check(
+                    SocialLimitName::GroupMembers,
+                    body.members.len() + body.pending.len(),
+                )
+            })?;
         let id = ctx.options.ids.next("group-invite");
         direct::send(
             ctx,
@@ -297,10 +341,8 @@ impl PeerCore {
         if found.next().is_some() {
             return Err(GroupError::failed("duplicate pending invitation id"));
         }
-        if answer == MembershipStatus::Member
-            && records.owned.len() + records.member_of.len() >= store::MAX_GROUPS
-        {
-            return Err(limit("group limit reached"));
+        if answer == MembershipStatus::Member {
+            group_limit(ctx, &records)?;
         }
         let answer_wire = if answer == MembershipStatus::Member {
             "accept"
@@ -377,6 +419,7 @@ pub(super) async fn receive(
     let mut tx = ctx.options.store.begin().await?;
     let at = ctx.options.clock.now();
     let records = store::read(tx.as_mut(), at).await?;
+    let mut after = None;
     let changed = match message {
         GroupMessage::Invite(frame) => {
             if frame.expires_at.is_some_and(|expires| expires <= at)
@@ -390,11 +433,13 @@ pub(super) async fn receive(
                     .any(|entry| entry.body.owner == *from && entry.body.group_id == frame.group_id)
             {
                 false
-            } else if pending_count(&records) >= store::MAX_PENDING_INVITES {
-                ctx.finding(
-                    "group_limit_reached",
-                    "pending group invitation limit reached",
-                );
+            } else if let Err(limited) = ctx
+                .options
+                .limits
+                .check(SocialLimitName::PendingInvites, pending_count(&records))
+            {
+                // an invitation is not a command: past the limit it is dropped and counted.
+                ctx.finding("group_limit_reached", limited);
                 false
             } else {
                 let body = Membership {
@@ -465,6 +510,10 @@ pub(super) async fn receive(
                 false,
             )
             .await?;
+            // the owner announces itself to a new member so it can fetch the group picture.
+            if frame.answer == GroupAnswer::Accept && next.card.avatar.is_some() {
+                after = Some(After::Offer);
+            }
             true
         }
         GroupMessage::Notice(frame) => {
@@ -479,7 +528,19 @@ pub(super) async fn receive(
             let mut next = entry.body.clone();
             let deleted = match &frame.notice {
                 GroupNoticeKind::Updated { card } => {
-                    next.card = card.clone();
+                    // created_at is set once: an update that changes it is dropped.
+                    let created_at = entry.body.card.created_at;
+                    if card.created_at.is_some() && card.created_at != created_at {
+                        tx.rollback().await;
+                        return Ok(false);
+                    }
+                    next.card = GroupCard {
+                        created_at: created_at.or(card.created_at),
+                        ..card.clone()
+                    };
+                    if next.card.avatar.is_some() {
+                        after = Some(After::Fetch);
+                    }
                     false
                 }
                 GroupNoticeKind::Removed {} | GroupNoticeKind::Deleted {} => true,
@@ -499,10 +560,23 @@ pub(super) async fn receive(
     };
     if changed {
         tx.commit().await?;
+        match after {
+            Some(After::Offer) => ctx.start_avatar_exchange(from, AvatarExchange::Publish),
+            Some(After::Fetch) => ctx.start_group_pictures(from),
+            None => {}
+        }
     } else {
         tx.rollback().await;
     }
     Ok(changed)
+}
+
+/// what to start once a received change is committed.
+enum After {
+    /// the owner greets a new member, whose hello handling then fetches the picture.
+    Offer,
+    /// a member fetches an updated group picture from the owner.
+    Fetch,
 }
 
 pub(super) async fn snapshot(
@@ -515,8 +589,7 @@ pub(super) async fn snapshot(
     Ok(records?.snapshot())
 }
 
-fn card(name: &str, options: GroupCreateOptions) -> Result<GroupCard, GroupError> {
-    let card = GroupCard::new(name.trim().to_owned(), options.description, options.accent);
+fn checked(card: GroupCard) -> Result<GroupCard, GroupError> {
     if card.within_bounds() {
         Ok(card)
     } else {
@@ -527,8 +600,84 @@ fn card(name: &str, options: GroupCreateOptions) -> Result<GroupCard, GroupError
     }
 }
 
-fn limit(detail: &str) -> GroupError {
-    GroupError::new(GroupErrorCode::LimitReached, detail)
+fn checked_picture(picture: &str) -> Result<(), GroupError> {
+    if is_avatar_data(picture) {
+        Ok(())
+    } else {
+        Err(GroupError::new(
+            GroupErrorCode::InvalidCard,
+            "the group picture is not a valid image",
+        ))
+    }
+}
+
+/// stores the picture (if any) before the record naming it, under the state lock so no sweep runs between.
+async fn put_with_picture(
+    ctx: &Context,
+    body: &mut OwnedGroup,
+    picture: Option<&str>,
+    previous: Option<&OpaqueSocialRecord>,
+) -> Result<(), GroupError> {
+    let state = ctx.state.lock().await;
+    if let Some(picture) = picture {
+        body.card.avatar = Some(ctx.put_avatar(picture).await.map_err(failed)?);
+    }
+    put_owned(ctx, body, previous, false).await?;
+    ctx.sweep_avatars(&state).await.map_err(failed)
+}
+
+/// the picture hashes of owned and joined groups, or only of the groups `owner` owns.
+pub(super) async fn pictures(
+    ctx: &Context,
+    owner: Option<&PeerKey>,
+) -> Result<Vec<String>, PeerError> {
+    let records = current(ctx).await?;
+    let joined = records
+        .member_of
+        .iter()
+        .filter(|entry| owner.is_none_or(|owner| &entry.body.owner == owner))
+        .map(|entry| &entry.body.card);
+    let owned = records
+        .owned
+        .iter()
+        .filter(|_| owner.is_none())
+        .map(|entry| &entry.body.card);
+    let mut out: Vec<String> = owned
+        .chain(joined)
+        .filter_map(|card| avatar_reference(card.avatar.as_deref()))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
+/// whether `peer` is a current member of an owned group whose picture is `hash`.
+pub(super) async fn serves_picture(
+    ctx: &Context,
+    peer: &PeerKey,
+    hash: &str,
+) -> Result<bool, PeerError> {
+    Ok(current(ctx).await?.owned.iter().any(|entry| {
+        avatar_reference(entry.body.card.avatar.as_deref()).as_deref() == Some(hash)
+            && entry.body.members.contains(peer)
+    }))
+}
+
+impl From<LimitReached> for GroupError {
+    fn from(limited: LimitReached) -> Self {
+        Self {
+            code: GroupErrorCode::LimitReached,
+            detail: limited.to_string(),
+            limit: Some(limited),
+        }
+    }
+}
+
+fn group_limit(ctx: &Context, records: &GroupRecords) -> Result<(), LimitReached> {
+    ctx.options.limits.check(
+        SocialLimitName::Groups,
+        records.owned.len() + records.member_of.len(),
+    )
 }
 
 fn pending_count(records: &GroupRecords) -> usize {

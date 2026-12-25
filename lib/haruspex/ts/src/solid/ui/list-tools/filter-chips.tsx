@@ -1,4 +1,4 @@
-import { For, Show } from "solid-js";
+import { Index, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
 
 export interface FilterChipOption<V extends string> {
@@ -29,14 +29,15 @@ export function FilterChips<V extends string>(props: FilterChipsProps<V>) {
   return (
     <Show when={props.options.length > 0}>
       <div role="group" aria-label={props.label} class={joinClasses("hx-filter-chips", props.class)}>
-        <For each={props.options}>{option => (
-          <button type="button" class="hx-filter-chips__chip" aria-pressed={pressed(option.value)} onClick={() => toggle(option.value)}>
-            {option.label}
-            <Show when={option.count !== undefined}>
-              <span class="hx-filter-chips__count">{option.count}</span>
+        {/* index keeps each button when hosts rebuild options with new counts, so focus stays put */}
+        <Index each={props.options}>{option => (
+          <button type="button" class="hx-filter-chips__chip" aria-pressed={pressed(option().value)} onClick={() => toggle(option().value)}>
+            {option().label}
+            <Show when={option().count !== undefined}>
+              <span class="hx-filter-chips__count">{option().count}</span>
             </Show>
           </button>
-        )}</For>
+        )}</Index>
       </div>
     </Show>
   );

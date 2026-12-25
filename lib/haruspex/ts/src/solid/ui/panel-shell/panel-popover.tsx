@@ -1,13 +1,10 @@
-import { createUniqueId, For, Show, type JSX } from "solid-js";
+import { children, Show, type JSX } from "solid-js";
 import { joinClasses } from "../join-classes.js";
+import { TabBar, type TabBarOption } from "../patterns/tab-bar/index.jsx";
 
 export type PanelTab = "friends" | "requests" | "profile" | "settings";
 
-export interface PanelPopoverTabOption<Tab extends string = PanelTab> {
-  id: Tab;
-  label: string;
-  count?: number;
-}
+export type PanelPopoverTabOption<Tab extends string = PanelTab> = TabBarOption<Tab>;
 
 export interface PanelPopoverClasses {
   root?: string;
@@ -31,39 +28,17 @@ export interface PanelPopoverProps<Tab extends string = PanelTab> {
 }
 
 export function PanelPopover<Tab extends string = PanelTab>(props: PanelPopoverProps<Tab>) {
-  const id = createUniqueId();
-
+  const body = children(() => props.children);
   return (
     <section class={joinClasses("hx-panel-popover", props.classes?.root, props.class)} aria-label={props.ariaLabel}>
-      <div role="tablist" class={joinClasses("hx-panel-popover__tabs", props.classes?.tabs)}>
-        <For each={props.tabs}>{tab => (
-          <button
-            type="button"
-            role="tab"
-            data-tour={`tab-${tab.id}`}
-            id={`${id}-tab-${tab.id}`}
-            class={joinClasses("hx-panel-popover__tab", props.classes?.tab)}
-            aria-selected={props.selected === tab.id ? "true" : "false"}
-            aria-controls={`${id}-body`}
-            onClick={() => props.onSelect(tab.id)}
-          >
-            {tab.label}
-            <Show when={tab.count !== undefined}>
-              <span class={joinClasses("hx-panel-popover__count", props.classes?.count)}>{tab.count}</span>
-            </Show>
-          </button>
-        )}</For>
-      </div>
-      <div
-        role="tabpanel"
-        id={`${id}-body`}
-        aria-labelledby={`${id}-tab-${props.selected}`}
-        class={joinClasses("hx-panel-popover__body", props.classes?.body)}
-        style={{ "max-block-size": props.bodyMaxHeight ?? "28rem" }}
-        tabIndex={0}
-      >
-        {props.children}
-      </div>
+      <TabBar label={props.ariaLabel} tabs={props.tabs} selected={props.selected} onSelect={props.onSelect}
+        activationMode="manual"
+        classes={{ list: props.classes?.tabs, tab: props.classes?.tab, count: props.classes?.count }}>{tab =>
+        <Show when={tab === props.selected}>
+          <div class={joinClasses("hx-panel-popover__body", props.classes?.body)}
+            style={{ "max-block-size": props.bodyMaxHeight ?? "28rem" }}>{body()}</div>
+        </Show>
+      }</TabBar>
       <Show when={props.primaryAction}>
         <div class={joinClasses("hx-panel-popover__action", props.classes?.action)}>{props.primaryAction}</div>
       </Show>

@@ -11,7 +11,7 @@ export function HelloApp(props: { peer: Peer }) {
         <p>{t("friends-list-title")}</p>
         <h1>{snapshot()?.self.name}</h1>
       </header>
-      <SocialPanel peer={props.peer} />
+      <SocialPanel peer={props.peer} chat="off" />
     </main>
   );
 }

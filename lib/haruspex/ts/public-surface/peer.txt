@@ -8,6 +8,7 @@ DevicePlatform
 DeviceSnapshot
 GroupResult
 IMPLEMENTED_CAPABILITIES
+LimitReached
 LinkApprovalGate
 LinkHost
 LinkHostError
@@ -31,10 +32,13 @@ PeerResult
 PeerSnapshot
 PresenceAudience
 ProfilePatch
+ProfileStatus
 ProfileUpdateError
 Reachability
 RemoteBootstrap
 RemotePeer
+SocialLimitCounts
+SocialLimits
 WebBootstrapOptions
 WebBootstrapPorts
 WebBootstrapStores

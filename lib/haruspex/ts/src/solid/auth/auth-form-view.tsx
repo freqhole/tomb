@@ -174,7 +174,7 @@ export function AuthFormView(props: AuthFormViewProps) {
           class="hx-auth-view__mode"
           style={{
             "text-align": "center",
-            "border-top": "1px solid var(--hx-border, ButtonBorder)",
+            "border-top": "var(--hx-border-thin) solid var(--hx-border, ButtonBorder)",
             "padding-top": "var(--hx-space-4, 1rem)",
           }}
         >
@@ -207,7 +207,7 @@ export function AuthFormView(props: AuthFormViewProps) {
           class="hx-auth-view__passkey-info"
           style={{
             background: "var(--hx-surface-raised, color-mix(in srgb, currentColor 5%, transparent))",
-            "border-radius": "var(--hx-radius-sm, 0.375rem)",
+            "border-radius": "var(--hx-radius-sm)",
             padding: "var(--hx-space-4, 1rem)",
           }}
         >

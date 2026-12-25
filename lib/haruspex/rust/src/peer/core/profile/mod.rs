@@ -3,33 +3,54 @@
 mod avatar;
 mod rules;
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     friend::{FriendEdge, FriendStatus},
     identity::PeerKey,
     peer::Stream,
-    protocol::CoreMessage,
+    protocol::{messages::ProfileStatusWire, CoreMessage},
     record::{Ext, RecordLimits},
     social::{
-        evaluate_profile_disclosure, is_avatar_reference, ContactCardEvent, ContactProfile,
-        ProfileAudience, ProfileAudienceFacts, ProfileField, RecordId, SocialSnapshot,
-        SocialTransaction, PROFILE_PRESENTATION_NAMESPACE,
+        evaluate_profile_disclosure, is_avatar_reference, validate_status, ContactCardEvent,
+        ContactProfile, ProfileAudience, ProfileAudienceFacts, ProfileField, ProfileStatus,
+        RecordId, SocialSnapshot, SocialTransaction, PROFILE_PRESENTATION_NAMESPACE,
     },
 };
 
 use super::{frame, settings, Context, PeerCore, PeerError};
 
 pub use avatar::AvatarView;
-pub(super) use avatar::{agrees as agrees_on_avatar, AvatarExchange};
+pub(super) use avatar::{
+    agrees as agrees_on_avatar, is_avatar_data, reference as avatar_reference, AvatarExchange,
+};
 pub use rules::{PeerProfile, ProfilePatch, ProfileUpdateError};
 
 pub(super) const OWN_PROFILE_KIND: &str = "own_profile";
 const OWN_EXT: &str = "peer_core_own_ext";
 const FRIEND_EXT: &str = "peer_core_friend_ext";
+const FRIEND_STATUS: &str = "peer_core_friend_status";
 type ExtVersions = BTreeMap<String, u64>;
+
+/// the stored own profile: the card, with the status beside it so a contact card never carries one.
+#[derive(Serialize, Deserialize)]
+pub(super) struct OwnRecord {
+    #[serde(flatten)]
+    pub(super) card: ContactProfile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<ProfileStatus>,
+}
+
+/// a status whose `clearAt` has passed is already gone, even before its clear is written.
+fn current(status: Option<ProfileStatus>, now: i64) -> Option<ProfileStatus> {
+    status.filter(|status| status.clear_at.is_none_or(|at| at > now))
+}
 
 fn friends(snapshot: &SocialSnapshot) -> impl Iterator<Item = &FriendEdge> {
     snapshot.edges.iter().filter(|edge| {
@@ -46,10 +67,20 @@ impl PeerCore {
     }
 
     pub async fn profile_update(&self, patch: ProfilePatch) -> Result<(), PeerError> {
-        let ctx = &self.inner;
+        self.inner.update_profile(patch).await
+    }
+}
+
+impl Context {
+    /// a status clear from the clock is an edit like any other, so friends and siblings hear of it.
+    pub(super) async fn update_profile(
+        self: &Arc<Self>,
+        patch: ProfilePatch,
+    ) -> Result<(), PeerError> {
+        let ctx = self;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
-        let state = ctx.state.lock().await;
+        let mut state = ctx.state.lock().await;
         let snapshot = ctx.read(ctx.scope(state.known.iter())).await?;
         let mut profile = ctx.own_profile().await?;
         let rules = snapshot
@@ -58,7 +89,7 @@ impl PeerCore {
             .intersect(&snapshot.policy.app_bounds.profile_rules);
         let changed_ext = patch.ext.is_some();
         let old_avatar = profile.card.avatar.clone();
-        if let Some(picture) = patch.apply(&mut profile, rules)? {
+        if let Some(picture) = patch.apply(&mut profile, rules, ctx.options.clock.now().get())? {
             // an interrupted profile write can leave an orphan, never a reference to a missing picture.
             profile.card.avatar = Some(ctx.put_avatar(&picture).await?);
         }
@@ -68,7 +99,10 @@ impl PeerCore {
             tx.as_mut(),
             OWN_PROFILE_KIND,
             OWN_PROFILE_KIND,
-            &profile.card,
+            &OwnRecord {
+                card: profile.card.clone(),
+                status: profile.status.clone(),
+            },
         )
         .await?;
         if changed_ext {
@@ -76,6 +110,7 @@ impl PeerCore {
                 .await?;
         }
         tx.commit().await?;
+        ctx.arm_status(&mut state, profile.status.as_ref());
         ctx.capture_local_change(&state).await;
         ctx.sweep_avatars(&state).await?;
         let peers: Vec<_> = friends(&snapshot)
@@ -119,37 +154,46 @@ async fn load_record<T: DeserializeOwned>(
 }
 
 impl Context {
-    pub(super) async fn read_contact(
+    pub(super) async fn read_own(
         &self,
         tx: &mut dyn SocialTransaction,
-    ) -> Result<ContactProfile, PeerError> {
+    ) -> Result<OwnRecord, PeerError> {
         let identity = &self.options.identity;
         Ok(load_record(tx, OWN_PROFILE_KIND)
             .await?
-            .unwrap_or_else(|| ContactProfile {
-                name: identity.name.clone(),
-                bio: identity.bio.clone(),
-                avatar: identity
-                    .avatar
-                    .clone()
-                    .filter(|hash| is_avatar_reference(hash)),
-                accent: identity.accent,
+            .unwrap_or_else(|| OwnRecord {
+                card: ContactProfile {
+                    name: identity.name.clone(),
+                    bio: identity.bio.clone(),
+                    avatar: identity
+                        .avatar
+                        .clone()
+                        .filter(|hash| is_avatar_reference(hash)),
+                    accent: identity.accent,
+                },
+                status: None,
             }))
     }
 
-    async fn own_contact(&self) -> Result<ContactProfile, PeerError> {
+    pub(super) async fn own_record(&self) -> Result<OwnRecord, PeerError> {
         let mut tx = self.options.store.begin().await?;
-        let result = self.read_contact(tx.as_mut()).await;
+        let result = self.read_own(tx.as_mut()).await;
         tx.rollback().await;
         result
+    }
+
+    async fn own_contact(&self) -> Result<ContactProfile, PeerError> {
+        Ok(self.own_record().await?.card)
     }
 
     pub(super) async fn own_profile(&self) -> Result<PeerProfile, PeerError> {
         let mut tx = self.options.store.begin().await?;
         let profile = async {
+            let own = self.read_own(tx.as_mut()).await?;
             Ok(PeerProfile {
-                card: self.read_contact(tx.as_mut()).await?,
+                card: own.card,
                 ext: load_record(tx.as_mut(), OWN_EXT).await?.unwrap_or_default(),
+                status: current(own.status, self.options.clock.now().get()),
             })
         }
         .await;
@@ -174,14 +218,16 @@ impl Context {
         .await
     }
 
-    pub(super) async fn friend_ext_versions(
+    /// what each current friend has shown us of one kind, as stored.
+    async fn friend_rows(
         &self,
+        kind: &str,
         snapshot: &SocialSnapshot,
-    ) -> Result<HashMap<PeerKey, ExtVersions>, PeerError> {
+    ) -> Result<Vec<(PeerKey, Value)>, PeerError> {
         let mut tx = self.options.store.begin().await?;
-        let rows = tx.list_opaque(FRIEND_EXT, RecordLimits::DEFAULT).await;
+        let rows = tx.list_opaque(kind, RecordLimits::DEFAULT).await;
         tx.rollback().await;
-        let mut ext = HashMap::new();
+        let mut found = Vec::new();
         for record in rows?
             .into_iter()
             .filter(|record| record.deleted_at.is_none())
@@ -189,20 +235,46 @@ impl Context {
             let peer = PeerKey::parse(record.id.as_str())
                 .map_err(|_| PeerError::Invalid("invalid friend profile key"))?;
             if friends(snapshot).any(|edge| edge.peer_key.as_ref() == Some(&peer)) {
-                let ext_values: BTreeMap<String, serde_json::Value> =
-                    serde_json::from_value(record.value)?;
-                ext.insert(
-                    peer,
-                    ext_values
-                        .into_iter()
-                        .filter_map(|(namespace, value)| {
-                            rules::ext_version(&value).map(|v| (namespace, v))
-                        })
-                        .collect(),
-                );
+                found.push((peer, record.value));
             }
         }
+        Ok(found)
+    }
+
+    pub(super) async fn friend_ext_versions(
+        &self,
+        snapshot: &SocialSnapshot,
+    ) -> Result<HashMap<PeerKey, ExtVersions>, PeerError> {
+        let mut ext = HashMap::new();
+        for (peer, value) in self.friend_rows(FRIEND_EXT, snapshot).await? {
+            let ext_values: BTreeMap<String, Value> = serde_json::from_value(value)?;
+            ext.insert(
+                peer,
+                ext_values
+                    .into_iter()
+                    .filter_map(|(namespace, value)| {
+                        rules::ext_version(&value).map(|v| (namespace, v))
+                    })
+                    .collect(),
+            );
+        }
         Ok(ext)
+    }
+
+    /// each current friend's status while it has not passed its `clearAt`.
+    pub(super) async fn friend_statuses(
+        &self,
+        snapshot: &SocialSnapshot,
+    ) -> Result<HashMap<PeerKey, ProfileStatus>, PeerError> {
+        let now = self.options.clock.now().get();
+        Ok(self
+            .friend_rows(FRIEND_STATUS, snapshot)
+            .await?
+            .into_iter()
+            .filter_map(|(peer, value)| {
+                Some((peer, current(validate_status(&value, None).ok(), now)?))
+            })
+            .collect())
     }
 
     fn disclosed_fields(
@@ -290,6 +362,16 @@ impl Context {
             profile_updated_at: None,
             is_hub: None,
             ext: has_ext.then_some(ext),
+            // the status goes out with the bio, to whoever may see the bio.
+            status: profile
+                .status
+                .clone()
+                .filter(|_| fields.contains(&Bio))
+                .map(|status| ProfileStatusWire {
+                    text: status.text,
+                    emoji: status.emoji,
+                    clear_at: status.clear_at,
+                }),
         })
     }
 
@@ -309,11 +391,14 @@ impl Context {
         Ok(())
     }
 
+    /// keeps what a friend showed us: the card, the app namespaces and the status. a reply
+    /// without a status, or with one that breaks the profile rules, clears the status kept.
     pub(super) async fn receive_profile(
         &self,
         peer: &PeerKey,
         mut card: ContactProfile,
         ext: Option<Ext>,
+        status: Option<ProfileStatusWire>,
     ) -> Result<(), PeerError> {
         let state = self.state.lock().await;
         let scope = self.scope([peer]);
@@ -345,6 +430,12 @@ impl Context {
             .map_err(|_| PeerError::Invalid("invalid friend key"))?;
         let mut tx = self.options.store.begin().await?;
         self.write_profile_record(tx.as_mut(), FRIEND_EXT, &id, &ext.unwrap_or_default())
+            .await?;
+        let status = status
+            .map(serde_json::to_value)
+            .transpose()?
+            .and_then(|value| validate_status(&value, None).ok());
+        self.write_profile_record(tx.as_mut(), FRIEND_STATUS, &id, &status)
             .await?;
         tx.commit().await?;
         self.sweep_avatars(&state).await?;

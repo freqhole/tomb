@@ -19,7 +19,7 @@ fn schema(generator: ZodGenerator, owner: &str) -> String {
     if owner == "protocol" {
         output.replacen(
             "import * as z from 'zod';",
-            "import * as z from 'zod';\nimport { ProfileExtSchema, CapabilitiesSchema, WireKnockScopeSchema, GossipDigestPendingKnockSchema } from '../shared.js';\nimport { FriendAuthorityWireSchema, FriendSignatureWireSchema, SignatureWireSchema } from '../../devices/wire.js';",
+            "import * as z from 'zod';\nimport { ProfileExtSchema, ProfileStatusSchema, CapabilitiesSchema, WireKnockScopeSchema, GossipDigestPendingKnockSchema } from '../shared.js';\nimport { FriendAuthorityWireSchema, FriendSignatureWireSchema, SignatureWireSchema } from '../../devices/wire.js';",
             1,
         )
     } else {

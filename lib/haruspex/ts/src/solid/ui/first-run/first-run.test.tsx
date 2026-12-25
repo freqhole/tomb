@@ -70,7 +70,8 @@ describe("FirstRun", () => {
     radios[2].click();
     expect(onAudienceChange).toHaveBeenCalledExactlyOnceWith("nobody");
     expect(radios[0].getAttribute("aria-checked")).toBe("true");
-    const button = (label: string) => Array.from(host.querySelectorAll("button")).find(b => b.textContent === label)!;
+    const button = (label: string) => Array.from(host.querySelectorAll("button"))
+      .find(b => (b.getAttribute("aria-label") ?? b.textContent) === label)!;
     button("continue").click();
     button("go back").click();
     expect(onAction.mock.calls).toEqual([["confirm-presence"], ["back"]]);

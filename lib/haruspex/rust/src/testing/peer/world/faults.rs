@@ -140,6 +140,26 @@ impl Faults {
     }
 }
 
+fn resign_group(message: &mut Value, name: CastName, recipient: &PeerKey) -> io::Result<()> {
+    let body = message
+        .as_object_mut()
+        .ok_or_else(|| io::Error::other("expected an object frame"))?;
+    body.remove("signature");
+    let signer = super::super::cast_signer(name);
+    let text = crate::record::canonical_json(&serde_json::json!([
+        "haruspex:groups",
+        signer.key(),
+        recipient,
+        body,
+    ]))
+    .map_err(io::Error::other)?;
+    body.insert(
+        "signature".to_owned(),
+        serde_json::to_value(signer.sign(text.as_bytes()))?,
+    );
+    Ok(())
+}
+
 #[async_trait]
 impl Stream for AlterFrame {
     async fn send(&self, frame: Vec<u8>) -> io::Result<()> {
@@ -148,22 +168,40 @@ impl Stream for AlterFrame {
             totals.count(&message);
         }
         if let Some((name, clock)) = &self.faults.previous {
-            let fields = match message["type"].as_str() {
-                Some("friend-request") => Some(["sentAt", "expiresAt"]),
-                Some("friend-accept" | "friend-reject") => Some(["resolvedAt", "requestDeadline"]),
+            let fields: Option<&[&str]> = match message["type"].as_str() {
+                Some("friend-request") => Some(&["sentAt", "expiresAt"]),
+                Some("friend-accept" | "friend-reject") => Some(&["resolvedAt", "requestDeadline"]),
+                Some("profile-response") => Some(&["status"]),
                 _ => None,
             };
             if let Some(fields) = fields {
                 let body = message
                     .as_object_mut()
-                    .ok_or_else(|| io::Error::other("expected a friend frame"))?;
+                    .ok_or_else(|| io::Error::other("expected an object frame"))?;
                 for field in fields {
-                    body.remove(field);
+                    body.remove(*field);
                 }
                 let mut core: CoreMessage = serde_json::from_value(message)?;
                 sign_fixture_message(&CastSigner(*name), &self.peer, &mut core, clock.now())
                     .map_err(io::Error::other)?;
                 message = serde_json::to_value(core)?;
+            }
+            let card = match message["type"].as_str() {
+                Some("haruspex:group-invite") => message.get_mut("card"),
+                Some("haruspex:group-notice") if message["notice"]["kind"] == "updated" => {
+                    message["notice"].get_mut("card")
+                }
+                _ => None,
+            }
+            .and_then(Value::as_object_mut);
+            // an older owner's card has no picture and no creation time.
+            if let Some(card) = card {
+                let fields = card.len();
+                card.remove("avatar");
+                card.remove("created_at");
+                if card.len() != fields {
+                    resign_group(&mut message, *name, &self.peer)?;
+                }
             }
         }
         if self.faults.wrong_avatar

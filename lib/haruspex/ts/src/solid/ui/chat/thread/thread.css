@@ -1,8 +1,5 @@
 .hx-chat-thread {
   --hx-thread-list-height: var(--hx-chat-thread-height, 32rem);
-  border: 1px solid var(--hx-border);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-surface);
   overflow: hidden;
 }
 .hx-chat-thread .hx-thread-list__body { padding-block-end: var(--hx-space-4); }

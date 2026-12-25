@@ -8,32 +8,32 @@ mod sync;
 use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 use crate::{
     friend::FriendStatus as EdgeStatus,
     identity::{PeerKey, Signature},
     peer::{
-        Clock, IdSource, LinkHost, PEER_CORE_APP, PeerCore, PeerDeviceOptions, PeerError,
-        PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, SettingLocks, SettingsPatch,
-        Transport, avatar::MemoryAvatarStore,
+        avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, PeerCore, PeerDeviceOptions,
+        PeerError, PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, SettingLocks,
+        SettingsPatch, Transport, PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
     relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
     social::{
-        AppGrantBody, DeltaOperation, FriendRequestStatus, MemorySocialStore, PresenceAudience,
-        ProfileAudience, ProfileDisclosureRule, ProfileField, ProfilePolicy, Reachability,
-        RequestId, Scope, ScopedVerb, SenderProfile, SocialDelta, SocialRecord, SocialStore, Verb,
-        parse_presence_audience,
+        parse_presence_audience, AppGrantBody, DeltaOperation, FriendRequestStatus, LimitReached,
+        MemorySocialStore, PresenceAudience, ProfileAudience, ProfileDisclosureRule, ProfileField,
+        ProfilePolicy, Reachability, RequestId, Scope, ScopedVerb, SenderProfile, SocialDelta,
+        SocialLimits, SocialRecord, SocialStore, Verb,
     },
     version::{AgentInfo, VersionPolicy},
 };
 
 use super::{
-    CastName, Fields, FriendPresence, FriendStatus, FriendView, IncomingRequest, LoopbackNetwork,
-    ManualClock, OutgoingRequest, ProbeView, Scenario, ScenarioEnv, ScenarioPeer,
-    ScenarioReachability, ScenarioView, SeqIds, cast_by_key, cast_key, cast_member, cast_signer,
+    cast_by_key, cast_key, cast_member, cast_signer, CastName, Fields, FriendPresence,
+    FriendStatus, FriendView, IncomingRequest, LoopbackNetwork, ManualClock, OutgoingRequest,
+    ProbeView, Scenario, ScenarioEnv, ScenarioPeer, ScenarioReachability, ScenarioView, SeqIds,
 };
 
 pub struct CoreScenarioPeer {
@@ -43,6 +43,8 @@ pub struct CoreScenarioPeer {
     network: LoopbackNetwork,
     probe: Mutex<Option<ProbeView>>,
     avatar_reply: Mutex<Option<Value>>,
+    /// the last group picture this peer's probe asked for: "picture", "none" or "silent".
+    group_avatar_reply: Mutex<Option<Value>>,
     profile_reply: Mutex<Option<Value>>,
     device_world: Arc<devices::DeviceWorld>,
     link_world: Arc<BTreeMap<CastName, Mutex<Option<LinkHost>>>>,
@@ -63,6 +65,7 @@ struct CoreOptions {
     version_policy: Option<VersionPolicy>,
     devices: Option<PeerDeviceOptions>,
     setting_locks: SettingLocks,
+    limits: SocialLimits,
     sync_fixture: bool,
 }
 
@@ -84,6 +87,7 @@ impl CoreOptions {
     fn configure(&self, options: &mut PeerOptions) {
         options.reachability = self.reachability;
         options.setting_locks = self.setting_locks.clone();
+        options.limits = self.limits;
         options.relay = Some(self.relay.clone());
         options.avatar_store = self.avatars.clone();
         options.agent = self.agent.clone();
@@ -244,6 +248,7 @@ pub async fn build_peer_world(
             version_policy: scenario.policy.clone(),
             devices,
             setting_locks: setup.map_or_else(SettingLocks::default, |setup| setup.locks.clone()),
+            limits: setup.and_then(|setup| setup.limits).unwrap_or_default(),
             sync_fixture: sync_totals.is_some(),
         };
         if setup.is_some_and(|setup| setup.linked == Some(false)) && options.devices.is_some() {
@@ -270,6 +275,7 @@ pub async fn build_peer_world(
             network: network.clone(),
             probe: Mutex::new(None),
             avatar_reply: Mutex::new(None),
+            group_avatar_reply: Mutex::new(None),
             profile_reply: Mutex::new(None),
             device_world: device_world.clone(),
             link_world: link_world.clone(),
@@ -288,6 +294,44 @@ pub async fn build_peer_world(
 
 fn display(error: impl ToString) -> String {
     error.to_string()
+}
+
+/// a command's result against the step's `refused` object: every field it names must match.
+fn refusal(result: Result<(), PeerError>, args: &Fields) -> Result<(), String> {
+    let Some(refused) = args.get("refused") else {
+        return result.map_err(display);
+    };
+    let actual = match &result {
+        Ok(()) => json!({ "ok": true }),
+        Err(PeerError::LimitReached(limited)) => limit_refusal(limited),
+        Err(error) => json!({ "ok": false, "detail": error.to_string() }),
+    };
+    match_refusal(refused, &actual)
+}
+
+fn limit_refusal(limited: &LimitReached) -> Value {
+    json!({
+        "ok": false,
+        "reason": "limit_reached",
+        "limit": limited.limit,
+        "max": limited.max,
+        "current": limited.current,
+        "detail": limited.to_string(),
+    })
+}
+
+fn match_refusal(refused: &Value, actual: &Value) -> Result<(), String> {
+    let matched = actual["ok"] == false
+        && refused.as_object().is_some_and(|fields| {
+            fields
+                .iter()
+                .all(|(field, value)| actual.get(field) == Some(value))
+        });
+    if matched {
+        Ok(())
+    } else {
+        Err(format!("expected refusal {refused}, got {actual}"))
+    }
 }
 
 fn name_of(peer: &PeerKey) -> Result<String, String> {
@@ -392,8 +436,8 @@ impl ScenarioPeer for CoreScenarioPeer {
                 *self.probe.lock().await = Some(result);
                 Ok(())
             }
-            "addFriend" => core
-                .add_friend(
+            "addFriend" => refusal(
+                core.add_friend(
                     key(if args.contains_key("to") {
                         "to"
                     } else {
@@ -403,8 +447,9 @@ impl ScenarioPeer for CoreScenarioPeer {
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                 )
-                .await
-                .map_err(display),
+                .await,
+                args,
+            ),
             "acceptRequest" | "declineRequest" => {
                 let from = key("from")?;
                 let snapshot = core.snapshot().await.map_err(display)?.social;
@@ -419,14 +464,14 @@ impl ScenarioPeer for CoreScenarioPeer {
                     .ok_or("no pending request from that peer")?;
                 let id = RequestId::new(&pending.envelope.id).map_err(display)?;
                 if command == "acceptRequest" {
-                    core.accept_request(&from, &id).await.map_err(display)
+                    refusal(core.accept_request(&from, &id).await, args)
                 } else {
                     core.decline_request(&from, &id).await.map_err(display)
                 }
             }
             "block" => core.block(&key("peer")?).await.map_err(display),
             "unblock" => core.unblock(&key("peer")?).await.map_err(display),
-            "remove" => core.remove_friend(&key("peer")?).await.map_err(display),
+            "remove" | "removeFriend" => core.remove_friend(&key("peer")?).await.map_err(display),
             "setAlias" => {
                 let peer = key("peer")?;
                 let alias = match args.get("alias") {
@@ -443,7 +488,7 @@ impl ScenarioPeer for CoreScenarioPeer {
                     .and_then(Value::as_str)
                     .ok_or("expected text")?;
                 if command == "addTag" {
-                    core.add_tag(&peer, tag).await.map_err(display)
+                    refusal(core.add_tag(&peer, tag).await, args)
                 } else {
                     core.remove_tag(&peer, tag).await.map_err(display)
                 }
@@ -506,8 +551,16 @@ impl ScenarioPeer for CoreScenarioPeer {
             .to_owned(),
         );
         view.settings = Some(serde_json::to_value(&snapshot.settings).map_err(display)?);
-        view.groups =
-            groups::scenario_view(&snapshot.groups, &snapshot.social.local_peer, name_of)?;
+        view.limits = Some(serde_json::to_value(snapshot.limits).map_err(display)?);
+        view.groups = groups::scenario_view(
+            &snapshot.groups,
+            &snapshot.group_avatars,
+            &snapshot.social.local_peer,
+            name_of,
+        )?;
+        if let Some(reply) = self.group_avatar_reply.lock().await.clone() {
+            view.groups["avatarReply"] = reply;
+        }
         let mut dials = BTreeMap::new();
         for (peer, count) in self.network.dials_from(self.options.signer.key()) {
             dials.insert(name_of(&peer)?, count);
@@ -585,6 +638,7 @@ impl ScenarioPeer for CoreScenarioPeer {
             friend.alias = Some(edge.alias.clone());
             friend.tags = Some(edge.tags.clone());
             if !matches!(status, FriendStatus::Blocked) {
+                friend.shared_groups = Some(groups::shared_groups(&snapshot.groups, &key));
                 let ext = snapshot
                     .friend_profile_ext
                     .get(&key)
@@ -600,6 +654,7 @@ impl ScenarioPeer for CoreScenarioPeer {
                         "bio": edge.card.as_ref().and_then(|card| card.bio.as_ref()),
                         "accent": edge.card.as_ref().and_then(|card| card.accent),
                         "ext": ext,
+                        "status": snapshot.friend_status.get(&key),
                     }),
                 );
                 let avatar = snapshot.avatars.get(&key);

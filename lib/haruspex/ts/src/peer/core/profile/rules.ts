@@ -14,6 +14,7 @@ import {
   type ProfilePolicy,
   type ProfileRules,
   type ProfileRulesError,
+  type ProfileStatus,
 } from "../../../social/profile/profile.js";
 import type { WireBody } from "../../../social/request/wire.js";
 
@@ -27,6 +28,8 @@ export interface OwnProfile {
   readonly avatar: string | null;
   readonly accent: number | null;
   readonly ext: Readonly<Record<string, ProfileExtValue>>;
+  /** the short status line; friends see it with the bio. it is gone once `clearAt` has passed. */
+  readonly status: ProfileStatus | null;
 }
 
 /**
@@ -39,6 +42,8 @@ export interface ProfilePatch {
   readonly avatar?: string | null;
   readonly accent?: number | null;
   readonly ext?: Readonly<Record<string, ProfileExtValue | null>>;
+  /** sets the status (`clearAt` must lie in the future) or, with null, clears it. */
+  readonly status?: ProfileStatus | null;
 }
 
 export type ProfileUpdateError = ProfileRulesError | "accent_invalid" | "ext_invalid" | "ext_too_large";
@@ -47,16 +52,19 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value) &&
   [Object.prototype, null].includes(Object.getPrototypeOf(value));
 
-/** validates a patch against the profile rules and the extension size limit, before anything is written. */
-export function checkPatch(patch: ProfilePatch, ext: OwnProfile["ext"], rules: ProfileRules):
+/**
+ * validates a patch against the profile rules and the extension size limit, before anything is
+ * written. a status goes into `fields` with the other synced profile fields.
+ */
+export function checkPatch(patch: ProfilePatch, ext: OwnProfile["ext"], rules: ProfileRules, now = 0):
   | {
     readonly ok: true;
-    readonly fields: Record<string, string | number | null>;
+    readonly fields: Record<string, string | number | ProfileStatus | null>;
     readonly picture?: string;
     readonly ext?: Record<string, ProfileExtValue>;
   }
   | { readonly ok: false; readonly error: ProfileUpdateError } {
-  const fields: Record<string, string | number | null> = {};
+  const fields: Record<string, string | number | ProfileStatus | null> = {};
   if (patch.name !== undefined) {
     const valid = rules.validateDisplayName(patch.name);
     if (!valid.ok) return valid;
@@ -66,6 +74,11 @@ export function checkPatch(patch: ProfilePatch, ext: OwnProfile["ext"], rules: P
     const valid = patch.bio === null ? { ok: true as const, value: null } : rules.validateBio(patch.bio);
     if (!valid.ok) return valid;
     fields.bio = valid.value;
+  }
+  if (patch.status !== undefined) {
+    const valid = patch.status === null ? { ok: true as const, value: null } : rules.validateStatus(patch.status, now);
+    if (!valid.ok) return valid;
+    fields.status = valid.value;
   }
   if (patch.accent !== undefined) {
     if (patch.accent !== null && !Number.isSafeInteger(patch.accent)) return { ok: false, error: "accent_invalid" };
@@ -131,6 +144,7 @@ export function profileResponse(profile: OwnProfile, fields: readonly ProfileFie
     avatarDataUrl: has("avatar") ? profile.avatar ?? "" : "",
     ...(has("accent") && profile.accent !== null ? { accentColor: profile.accent } : {}),
     ...(ext.length ? { ext: Object.fromEntries(ext) } : {}),
+    ...(has("bio") && profile.status !== null ? { status: profile.status } : {}),
   };
 }
 

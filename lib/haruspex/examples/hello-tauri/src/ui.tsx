@@ -32,7 +32,7 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
         <p>your social space, running locally and connecting directly.</p>
         {error() && <p role="alert">{error()}</p>}
       </header>
-      <SocialPanel peer={props.peer} />
+      <SocialPanel peer={props.peer} chat="off" />
     </main>
   );
 }

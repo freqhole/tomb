@@ -7,7 +7,7 @@ use crate::{
     protocol::kinds::profile::valid_profile_ext,
     record::{Ext, RecordLimits},
     social::{
-        ContactProfile, ProfileRules, ProfileRulesError, MAX_UNIX_MILLIS,
+        ContactProfile, ProfileRules, ProfileRulesError, ProfileStatus, MAX_UNIX_MILLIS,
         PROFILE_PRESENTATION_NAMESPACE,
     },
 };
@@ -18,6 +18,8 @@ pub struct PeerProfile {
     #[serde(flatten)]
     pub card: ContactProfile,
     pub ext: BTreeMap<String, Value>,
+    /// the own status while its `clearAt` has not passed.
+    pub status: Option<ProfileStatus>,
 }
 
 /// absent fields stay as they are; explicit null clears a field or an ext namespace.
@@ -35,6 +37,9 @@ pub struct ProfilePatch {
     pub accent: Option<Option<f64>>,
     #[serde(deserialize_with = "present")]
     pub ext: Option<BTreeMap<String, Option<Value>>>,
+    /// checked by the profile rules, not by its shape, so a malformed status gets a status code.
+    #[serde(deserialize_with = "present")]
+    pub status: Option<Option<Value>>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -69,6 +74,11 @@ impl ProfileUpdateError {
             Self::Rules(AvatarTooLarge) => "avatar_too_large",
             Self::Rules(AvatarInvalid) => "avatar_invalid",
             Self::Rules(HandleInvalid) => "handle_invalid",
+            Self::Rules(StatusTooLong) => "status_too_long",
+            Self::Rules(StatusForbiddenCharacter) => "status_forbidden_character",
+            Self::Rules(StatusEmojiInvalid) => "status_emoji_invalid",
+            Self::Rules(StatusClearAtInvalid) => "status_clear_at_invalid",
+            Self::Rules(StatusInvalid) => "status_invalid",
             Self::AccentInvalid => "accent_invalid",
             Self::ExtInvalid => "ext_invalid",
             Self::ExtTooLarge => "ext_too_large",
@@ -90,6 +100,7 @@ impl ProfilePatch {
         self,
         profile: &mut PeerProfile,
         rules: ProfileRules,
+        now: i64,
     ) -> Result<Option<String>, ProfileUpdateError> {
         if let Some(name) = self.name {
             profile.card.name = rules.validate_display_name(&name)?;
@@ -98,6 +109,11 @@ impl ProfilePatch {
             profile.card.bio = bio
                 .as_deref()
                 .map(|value| rules.validate_bio(value))
+                .transpose()?;
+        }
+        if let Some(status) = self.status {
+            profile.status = status
+                .map(|value| rules.validate_status(&value, Some(now)))
                 .transpose()?;
         }
         if let Some(accent) = self.accent {

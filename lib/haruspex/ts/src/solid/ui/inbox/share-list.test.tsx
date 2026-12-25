@@ -22,7 +22,7 @@ function mount(onAction = vi.fn()) {
     </UiI18nProvider>
   ), host);
   cleanup = () => { dispose(); host.remove(); };
-  const titles = () => Array.from(host.querySelectorAll('[role="listitem"] .hx-person__name')).map(node => node.textContent);
+  const titles = () => Array.from(host.querySelectorAll('[role="listitem"] .hx-share-row__title')).map(node => node.textContent);
   const chip = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-filter-chips__chip")).find(node => node.textContent?.startsWith(label))!;
   return { host, onAction, titles, chip };
 }
@@ -30,7 +30,7 @@ function mount(onAction = vi.fn()) {
 it("filters by search, app and unread, and opens only known safe shares", () => {
   const ui = mount();
   expect(ui.titles()).toEqual(["a mix from sluggo", "a poster", "an unknown item"]);
-  expect(ui.host.querySelectorAll("[data-open]")).toHaveLength(2);
+  expect(ui.host.querySelectorAll("[data-openable]")).toHaveLength(2);
   ui.chip("inbox-share-unread").click();
   expect(ui.titles()).toEqual(["a mix from sluggo"]);
   ui.chip("canvas").click();
@@ -42,14 +42,17 @@ it("filters by search, app and unread, and opens only known safe shares", () => 
   expect(ui.titles()).toEqual(["an unknown item"]);
   search.value = "radio";
   search.dispatchEvent(new Event("input", { bubbles: true }));
-  ui.host.querySelector<HTMLButtonElement>("[data-open]")!.click();
+  ui.host.querySelector<HTMLButtonElement>("[data-openable] [data-row-trigger]")!.click();
   expect(ui.onAction).toHaveBeenCalledExactlyOnceWith("mix", "open", 2);
 });
 
 it("hides a dismissed share at once, undoes it, and sends dismiss when the toast closes", () => {
   vi.useFakeTimers();
   const ui = mount();
-  const dismiss = (title: string) => ui.host.querySelector<HTMLButtonElement>(`[aria-label="inbox-share-dismiss-item:${title}"]`)!.click();
+  const dismiss = (title: string) => {
+    const item = Array.from(ui.host.querySelectorAll<HTMLElement>('[role="listitem"]')).find(node => node.querySelector(".hx-share-row__title")?.textContent === title)!;
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+  };
   dismiss("a poster");
   expect(ui.titles()).toEqual(["a mix from sluggo", "an unknown item"]);
   expect(ui.host.querySelector('[role="status"]')?.textContent).toContain("inbox-share-dismissed:a poster");

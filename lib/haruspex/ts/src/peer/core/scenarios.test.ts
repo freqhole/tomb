@@ -13,7 +13,7 @@ const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
 
 describe("shared scenarios through the peer facade", () => {
-  it.each([...files("."), ...files("groups").filter((name) => name !== groupDevices), retry])("%s", async (file) => {
+  it.each([...files("."), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), retry])("%s", async (file) => {
     const scenario = parseScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
     const world = buildWorld(scenario.cast, previousPeers(scenario), scenario.peers);
     try {

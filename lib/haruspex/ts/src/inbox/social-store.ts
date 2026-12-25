@@ -19,6 +19,7 @@ import {
   type Result,
 } from "./model.js";
 import { inboxItemFromWire, inboxItemToWire, type InboxRecordOptions } from "./record.js";
+import { validateAppDisplay } from "./app-display.js";
 import { compareInboxIds, transitionInboxState } from "./state.js";
 
 const ITEM = "inbox_item";
@@ -314,6 +315,8 @@ export function createSocialInboxStore(store: SocialStore, options: SocialInboxS
     async registerApp(entry) {
       const parsed = appSchema.safeParse(entry);
       if (!parsed.success) return { ok: false, error: { kind: "invalid-entry" } };
+      const display = validateAppDisplay(parsed.data);
+      if (!display.ok) return { ok: false, error: { kind: "invalid-display", error: display.error } };
       const saved = parsed.data;
       return registryOperation(async tx => {
         const id = appKey(saved.app);

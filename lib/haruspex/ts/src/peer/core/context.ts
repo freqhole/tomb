@@ -25,7 +25,7 @@ import { SocialService } from "../../social/service/service.js";
 import type { EffectExecutor } from "../../social/service/support.js";
 import { DEFAULT_PRESENCE_AUDIENCE, type PresenceAudience } from "../../social/profile/presence.js";
 import type { Reachability } from "../../social/profile/reachability.js";
-import type { ProfilePolicy } from "../../social/profile/profile.js";
+import type { ProfilePolicy, ProfileStatus } from "../../social/profile/profile.js";
 import type { WireBody } from "../../social/request/wire.js";
 import type { SenderProfile } from "../../social/request/wire.js";
 import { verifyFriendOrigin, type SocialOriginBinding, type VerifiedSocialOrigin } from "../../social/request/origin.js";
@@ -47,6 +47,7 @@ import { profileFields, settingsFields } from "../../sync/records.js";
 import type { SyncRecord } from "../../sync/merge.js";
 import type { AvatarExchange } from "./avatar/port.js";
 import { createVersionGate, type VersionOptions } from "./version/gate.js";
+import { resolveLimits, type SocialLimits } from "../../social/core/limits.js";
 import {
   lockedValue, projectPolicy, type RequestsAnswer, type SettingLocks, type SettingValues,
 } from "./settings/rules.js";
@@ -93,6 +94,11 @@ export interface CoreContextOptions extends VersionOptions {
    */
   readonly settings?: { readonly locks?: SettingLocks; readonly requests?: RequestsAnswer };
   /**
+   * the app's limits over the defaults; each value is kept within its policy floor and ceiling
+   * (see `social/core/limits.ts`). the effective limits are in `snapshot.limits`.
+   */
+  readonly limits?: Partial<SocialLimits>;
+  /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
    * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).
    */
@@ -133,6 +139,8 @@ export interface Timers {
   reconcile(): Promise<void>;
   /** resends live outbound requests to a peer that just proved reachable. */
   flush(peer: PeerKey): Promise<void>;
+  /** arms the clear of the own status at its `clearAt`, or clears it now when that has passed. */
+  status(): void;
   close(): void;
 }
 
@@ -175,6 +183,8 @@ export class CoreContext {
   readonly friends: FriendEdgeService;
   readonly intro: Introduction;
   readonly profile: SenderProfile;
+  /** the own status as synced; it never goes into the introduction a stranger sees. */
+  status: ProfileStatus | null = null;
   readonly syncStore: ReturnType<typeof createSyncStore>;
   readonly sync?: ReturnType<typeof createSyncHandler>;
   avatars!: AvatarExchange;
@@ -193,6 +203,7 @@ export class CoreContext {
   reachability: Reachability = "nobody";
   requests?: RequestsAnswer;
   relayPolicy: RelayPolicy;
+  readonly limits: SocialLimits;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
   private readonly originProofs = new WeakMap<object, VerifiedSocialOrigin>();
@@ -215,6 +226,7 @@ export class CoreContext {
     this.audience = options.presence?.audience ?? DEFAULT_PRESENCE_AUDIENCE;
     this.chosen = { presence: this.audience };
     this.relayPolicy = options.relay?.policy ?? DEFAULT_RELAY_POLICY;
+    this.limits = resolveLimits(options.limits);
     this.store = serializeStore(options.store, options.onChange, sync ? () => {
       const { scope, prepare } = this.syncStore;
       return { scope, prepare, pushed: (records) => { this.track(this.sync!.push(records)); } };
@@ -238,6 +250,8 @@ export class CoreContext {
         ignored: (peer, count) => this.emergent("sync_records_ignored", `${count} sync records were ignored`, peer),
         rejected: (peer, count) => this.emergent("device_ops_rejected", `${count} device operations were rejected`, peer),
         overQuota: (peer, count) => this.emergent("device_ops_over_quota", `${count} device operations were over quota`, peer),
+        truncated: (peer, count) =>
+          this.emergent("tags_merge_truncated", `${count} friend tags were dropped past the per-friend limit`, peer),
         applied: async (records) => {
           await this.applySyncView(records);
           if (records.some(({ kind }) => kind === "own_profile" || kind === "friend_edge")) {
@@ -312,11 +326,13 @@ export class CoreContext {
   async applySyncView(records: readonly SyncRecord[]): Promise<void> {
     for (const { kind, record } of records) {
       if (kind === "own_profile") {
-        const profile = profileFields.parse(Object.fromEntries(
+        const { status, ...profile } = profileFields.parse(Object.fromEntries(
           Object.entries(record).filter(([key]) => Object.hasOwn(profileFields.shape, key)),
         ));
         Object.assign(this.profile, profile);
         Object.assign(this.intro, profile);
+        if (status !== undefined) this.status = status;
+        this.timers.status();
       } else if (kind === "peer_settings") {
         const { relay_policy, audience, requests } = settingsFields.parse(Object.fromEntries(
           Object.entries(record).filter(([key]) => Object.hasOwn(settingsFields.shape, key)),

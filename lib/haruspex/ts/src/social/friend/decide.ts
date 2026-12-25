@@ -7,8 +7,8 @@ import type { FriendEdgeRecord } from "../../record/friend-edge.js";
 import type { Decision, Result, SocialError, SocialSnapshot } from "../core/contracts.js";
 import { claimlessDecision, invalidRecord, nextRevision } from "../core/decide-shared.js";
 import { liveEdge } from "./edge.js";
+import { SOCIAL_LIMIT_BOUNDS } from "../core/limits.js";
 import {
-  MAX_TAGS,
   normalizeAlias,
   normalizeContactCard,
   normalizeTag,
@@ -75,7 +75,8 @@ export function decideFriendLabel(
     if (!tag.ok) return invalidRecord("tag", "a tag is 1 to 32 characters without control characters");
     const edge = liveEdge(snapshot, command.peer);
     if (edge === undefined || edge.tags.includes(tag.value)) return noChange;
-    if (edge.tags.length >= MAX_TAGS) return invalidRecord("tags", `a friend has at most ${MAX_TAGS} tags`);
+    const { max } = SOCIAL_LIMIT_BOUNDS.tagsPerFriend;
+    if (edge.tags.length >= max) return invalidRecord("tags", `a friend has at most ${max} tags`);
     return updated(edge, { tags: [...edge.tags, tag.value] }, now);
   }
   const edge = liveEdge(snapshot, command.peer);

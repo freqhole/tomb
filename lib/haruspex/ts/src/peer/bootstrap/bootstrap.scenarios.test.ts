@@ -14,6 +14,7 @@ const createInput = z.strictObject({
   settings: z.strictObject({
     reachability: z.enum(REACHABILITY).optional(),
     presenceAudience: z.enum(["everyone", "friends", "nobody"]).optional(),
+    requests: z.enum(["allowed", "not_allowed"]).optional(),
   }).optional(),
 });
 const result = z.enum(["ok", "failed", "busy", "identity_exists", "invalid_profile", "link_unavailable"]);
@@ -89,7 +90,8 @@ for (const file of readdirSync(dir).filter((file) => file.endsWith(".json")).sor
             temporaryDevice: temporaryDevice !== undefined,
             sameIdentity: peer !== undefined && peer.key === material?.identity,
             name: profile?.name, bio: profile?.bio, reachability: snapshot?.reachability,
-            presenceAudience: snapshot?.presence.audience, ops: material?.ops.map(op => op.statement.kind),
+            presenceAudience: snapshot?.presence.audience, requests: snapshot?.settings.requests,
+            ops: material?.ops.map(op => op.statement.kind),
           }).toMatchObject(step.expect);
           continue;
         }

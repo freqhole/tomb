@@ -52,6 +52,6 @@ export default definePreview({
     controls: { expanded: true },
     a11y: { test: "error", options: { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } },
     layout: "fullscreen",
-    options: { storySort: { order: ["Welcome", "Tour", "what is verified", "Scenarios", "Components", "Gaps"] } },
+    options: { storySort: { order: ["Welcome", "Tour", "what is verified", "Scenarios", "Components", ["primitives", ["Tokens"], "patternz"], "Gaps"] } },
   },
 });

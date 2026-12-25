@@ -3,13 +3,13 @@ use std::{
     fmt,
 };
 
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
     peer::SettingLocks,
-    social::{MAX_UNIX_MILLIS, UnixMillis},
-    version::{AgentInfo, Semver, VersionPolicy, parse_policy},
+    social::{SocialLimitName, SocialLimits, UnixMillis, MAX_UNIX_MILLIS},
+    version::{parse_policy, AgentInfo, Semver, VersionPolicy},
 };
 
 use super::CastName;
@@ -243,6 +243,9 @@ pub struct PeerSetup {
     pub accepts_vouched_by: Option<CastName>,
     #[serde(default, deserialize_with = "present")]
     pub notice: Option<Fields>,
+    /// the app's limits (`PeerOptions::limits`), before they are clamped to the policy bounds.
+    #[serde(default, deserialize_with = "limits")]
+    pub limits: Option<SocialLimits>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -356,6 +359,18 @@ fn agent<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<AgentInfo>
     AgentInfo::new(name, version)
         .map(Some)
         .map_err(de::Error::custom)
+}
+
+fn limits<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<SocialLimits>, D::Error> {
+    BTreeMap::<String, f64>::deserialize(deserializer)?
+        .into_iter()
+        .map(|(name, value)| {
+            SocialLimitName::parse(&name)
+                .map(|limit| (limit, value))
+                .ok_or_else(|| de::Error::custom(format!("unknown limit {name}")))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(|overrides| Some(SocialLimits::resolve(overrides)))
 }
 
 fn features<'de, D: Deserializer<'de>>(

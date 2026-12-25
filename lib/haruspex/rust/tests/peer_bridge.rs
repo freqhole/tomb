@@ -4,9 +4,9 @@ use std::{fs, path::Path};
 
 use haruspex::{
     peer::PeerBridge,
-    testing::peer::{CastName, ScenarioStepper, build_peer_world, cast_key, parse_scenario},
+    testing::peer::{build_peer_world, cast_key, parse_scenario, CastName, ScenarioStepper},
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 fn fixture(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -202,8 +202,55 @@ async fn bridge_rejects_the_65th_owned_group() {
         }))
         .await
         .unwrap();
-    assert_eq!(overflow["ok"], false);
-    assert_eq!(overflow["error"]["code"], "limit_reached");
+    assert_eq!(
+        overflow,
+        json!({ "ok": false, "error": {
+            "code": "limit_reached", "message": "groups limit reached (64 of 64)",
+            "limit": "groups", "max": 64, "current": 64,
+        } })
+    );
+}
+
+#[tokio::test]
+async fn bridge_refuses_a_friend_past_the_limit_and_reports_the_limits() {
+    let scenario = parse_scenario(
+        r#"{ "name": "bridge-friend-limit", "cast": ["nancy", "sluggo", "fritzi"],
+            "peers": { "nancy": { "limits": { "friends": 1 } } },
+            "steps": [
+              { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+              { "settle": true },
+              { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+              { "settle": true }
+            ] }"#,
+    )
+    .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let mut stepper = ScenarioStepper::new(&scenario, &world);
+    while let Some(step) = stepper.next().await.unwrap() {
+        assert!(
+            step.ok,
+            "setup step {} failed: {:?}",
+            step.index, step.message
+        );
+    }
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let reply = nancy
+        .bridge(json!({
+            "method": "addFriend",
+            "params": { "to": cast_key(CastName::Fritzi).canonical_text().unwrap() },
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        reply,
+        json!({ "ok": false, "error": {
+            "code": "limit_reached", "message": "friends limit reached (1 of 1)",
+            "limit": "friends", "max": 1, "current": 1,
+        } })
+    );
+    let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    assert_eq!(snapshot["value"]["limits"]["friends"], 1);
+    assert_eq!(snapshot["value"]["limits"]["groups"], 64);
 }
 
 #[tokio::test]

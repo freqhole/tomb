@@ -138,10 +138,13 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
               break;
             }
             case "setAlias":
+            case "addTag":
+            case "removeTag":
             case "remove": {
               const peer = cast[castName(args.peer)].key;
               const result = command === "remove" ? await core.run({ kind: "remove", peer })
-                : await core.run({ kind: "setAlias", peer, alias: String(args.alias) });
+                : command === "setAlias" ? await core.run({ kind: "setAlias", peer, alias: args.alias === null ? null : String(args.alias) })
+                : await core.run({ kind: command, peer, tag: String(args.tag) });
               if (!result.ok) throw new Error(result.detail);
               break;
             }

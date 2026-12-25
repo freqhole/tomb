@@ -2,7 +2,7 @@
 
 import type { PeerKey } from "../../identity/index.js";
 import type { DeviceSnapshot, deviceViews } from "../../panel/view-models/devices.js";
-import type { PeerSettings } from "../../peer/api.js";
+import type { PeerSettings, PeerSnapshot } from "../../peer/api.js";
 import type { Clock } from "../../peer/ports.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
 import type { Transport, TransportStatus } from "../../transport/ports.js";
@@ -32,7 +32,7 @@ export interface LoopbackNetwork {
 }
 
 export type CastName =
-  | "nancy" | "sluggo" | "fritzi" | "rollo" | "butch" | "irma" | "oona" | "phil";
+  | "nancy" | "sluggo" | "fritzi" | "rollo" | "butch" | "irma" | "oona" | "phil" | "agnes";
 
 export type CastAddress = CastName | `${CastName}.${string}`;
 
@@ -79,6 +79,8 @@ export interface ScenarioView {
     readonly presence?: "online" | "offline" | "nearby" | "unknown";
     /** when a heartbeat from the friend was last recorded, in milliseconds, or null. */
     readonly lastSeen?: number | null;
+    /** names of the groups this peer and the friend are both in, sorted. */
+    readonly sharedGroups?: readonly string[];
   }[];
   readonly requests: {
     readonly incoming: readonly { readonly from: string; readonly status: string; readonly expiresAt: number | null }[];
@@ -89,6 +91,8 @@ export interface ScenarioView {
   readonly reachability?: string;
   /** the privacy answers in effect, with the app's locks. */
   readonly settings?: PeerSettings;
+  /** the limits in effect and how much of each is used. */
+  readonly limits?: PeerSnapshot["limits"];
   readonly probe?: { readonly replies: number; readonly closed: number; readonly pullAdvertised: boolean };
   /** the last profile reply this peer's probe got: the shown fields, or "silent". */
   readonly profileReply?: unknown;

@@ -77,7 +77,8 @@
       "bio": "draws comics",
       "avatar": "blake3:2f60342901e9ca56597620ced103778fef4d04679987e3076512ed5c5f6afe67",
       "accent": 42,
-      "ext": { "game": { "v": 2, "level": 4 } }
+      "ext": { "game": { "v": 2, "level": 4 } },
+      "status": null
     } }
   },
   {

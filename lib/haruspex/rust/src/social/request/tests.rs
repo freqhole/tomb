@@ -685,3 +685,18 @@ fn friend_message_bodies_decode_through_the_protocol_codec() {
         assert_eq!(serde_json::to_value(&message).unwrap(), body);
     }
 }
+
+#[test]
+fn claims_at_most_eight_short_registered_ids_in_a_fixed_order() {
+    use super::wire::claimed_apps;
+    let long = "x".repeat(65);
+    let mut registry = vec![
+        "k", "j", "i", "h", "g", "f", "e", "d", "c", "b", "a", "a", &long, "",
+    ];
+    let expected = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    assert_eq!(claimed_apps(registry.iter().copied()), expected);
+    registry.reverse();
+    assert_eq!(claimed_apps(registry.iter().copied()), expected);
+    let max = "é".repeat(64);
+    assert_eq!(claimed_apps([max.as_str()]), [max]);
+}

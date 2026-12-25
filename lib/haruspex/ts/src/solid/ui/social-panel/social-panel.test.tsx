@@ -1,12 +1,22 @@
 // @vitest-environment jsdom
 
 import { render } from "solid-js/web";
-import { expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";
 import { createRemotePeer } from "../../../peer/remote.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { SocialPanel } from "./social-panel.jsx";
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: () => {} });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
 
 const snapshot = {
   key: `ed25519-v1:${"1234abcd".repeat(8)}`,
@@ -69,6 +79,10 @@ it("hides unavailable profile text by default and shows it with the story flag",
     return { host, dispose };
   };
   const hidden = mount(false);
+  const openProfile = (host: HTMLElement) => {
+    host.querySelector<HTMLButtonElement>('[data-tour="tab-settings"]')?.click();
+    host.querySelector<HTMLButtonElement>('[data-tour="settings-profile"]')?.click();
+  };
   try {
     const trigger = await vi.waitFor(() => {
       const button = hidden.host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
@@ -85,8 +99,8 @@ it("hides unavailable profile text by default and shows it with the story flag",
       const profileTab = hidden.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="false"]');
       expect(profileTab).not.toBeNull();
     });
-    const tabs = Array.from(hidden.host.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    tabs.find(tab => tab.textContent?.includes("profile-view-title"))?.click();
+    openProfile(hidden.host);
+    expect(hidden.host.querySelector(".hx-profile-tab")).not.toBeNull();
     await vi.waitFor(() => expect(hidden.host.textContent).not.toContain("peer.setProfile"));
   } finally {
     hidden.dispose();
@@ -101,8 +115,7 @@ it("hides unavailable profile text by default and shows it with the story flag",
     });
     trigger!.click();
     await vi.waitFor(() => expect(visible.host.querySelector('[role="tab"]')).not.toBeNull());
-    const tabs = Array.from(visible.host.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    tabs.find(tab => tab.textContent?.includes("profile-view-title"))?.click();
+    openProfile(visible.host);
     await vi.waitFor(() => expect(visible.host.textContent).toContain("peer.setProfile"));
   } finally {
     visible.dispose();
@@ -161,6 +174,32 @@ it.each(["online", "connecting", "offline"] as const)("announces the %s connecti
   }
 });
 
+it("stays open when picking from a flyout whose listbox a field inside the panel controls", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const overlay = document.body.appendChild(document.createElement("div"));
+  overlay.dataset.hxPattern = "menu";
+  overlay.innerHTML = '<ul id="picker-listbox" role="listbox"><li role="option">porch</li></ul>';
+  const dispose = render(() => <SocialPanel peer={peer} />, host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    const field = host.querySelector(".hx-social-panel")!.appendChild(document.createElement("input"));
+    field.setAttribute("aria-controls", "picker-listbox");
+    overlay.querySelector("li")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    dispose();
+    host.remove();
+    overlay.remove();
+  }
+});
+
 it("can keep the default flyout open on outside clicks while retaining Escape", async () => {
   const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
   const host = document.body.appendChild(document.createElement("div"));
@@ -176,7 +215,7 @@ it("can keep the default flyout open on outside clicks while retaining Escape", 
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
   } finally {
     dispose();
     host.remove();
@@ -196,12 +235,7 @@ it("reports an invalid friend id instead of silently ignoring it", async () => {
       return button!;
     });
     trigger.click();
-    const add = await vi.waitFor(() => {
-      const button = Array.from(host.querySelectorAll("button")).find(item => item.textContent === "friends-add-title");
-      expect(button).toBeDefined();
-      return button!;
-    });
-    add.click();
+    host.querySelector<HTMLButtonElement>('button[data-tour="add-friend"]')!.click();
     const input = host.querySelector<HTMLInputElement>(".hx-sheet input")!;
     input.value = "not a peer id";
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -216,7 +250,7 @@ it("reports an invalid friend id instead of silently ignoring it", async () => {
   }
 });
 
-it("includes pending group invitations in the trigger request count", async () => {
+it("combines the tab badges, caps the trigger, and reacts to a config change", async () => {
   const self = {
     id: `ed25519-v1:${"1234abcd".repeat(8)}`,
     name: "nancy",
@@ -229,23 +263,43 @@ it("includes pending group invitations in the trigger request count", async () =
       self,
       connection: "online",
       friends: { groups: [] },
-      requests: { pendingCount: 2 },
-      groups: { owned: [], memberOf: [], invites: [{ id: "one" }] },
+      requests: { pendingCount: 2, incoming: [], outgoing: [] },
+      groups: { owned: [], memberOf: [], invites: [{ id: "one", group: { name: "sample group", owner: self } }] },
     } as unknown as PeerSnapshot),
     subscribe: () => () => {},
     groups: {},
   } as unknown as Peer;
   const host = document.body.appendChild(document.createElement("div"));
-  const dispose = render(() => <SocialPanel peer={peer} />, host);
+  const [chat, setChat] = createSignal<"tab" | "off" | undefined>();
+  const noop = () => {};
+  const dispose = render(() => <SocialPanel peer={peer} open chat={chat()} unreadMessages={100}
+    shares={{ shares: [{ id: "sample", title: "sample", kind: "share", unread: true, safe: true }] }}
+    security={{ devices: [], protection: { hasSecondDevice: true, hasSecurityKey: false },
+      onLinkDevice: noop, onRename: noop, onReplaceKey: noop, onRemove: noop, onLostOrStolen: noop, onAddSecurityKey: noop }} />, host);
   try {
     const trigger = await vi.waitFor(() => {
       const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
       expect(button).not.toBeNull();
       return button!;
     });
-    expect(trigger.getAttribute("aria-label")?.replace(/[\u2066-\u2069]/gu, ""))
-      .toContain("requests and invitations (waiting: 3)");
-    expect(trigger.querySelector(".hx-panel-toolbar__badge")?.getAttribute("data-glyph")).toBe("3");
+    const count = (root: Element | null) => root?.querySelector("[data-count] [aria-hidden]")?.textContent?.replace(/[\u2066-\u2069]/gu, "");
+    const tab = (id: string) => host.querySelector<HTMLButtonElement>(`[data-tour="tab-${id}"]`);
+    const tabs = () => Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]'), node => node.dataset.tour);
+    expect(tabs()).toEqual(["tab-friends", "tab-inbox", "tab-settings"]);
+    expect(count(tab("inbox"))).toBe("4");
+    expect(count(tab("settings"))).toBe("1");
+    expect(count(tab("friends"))).toBe("99+");
+    expect(count(trigger)).toBe("99+");
+
+    setChat("tab");
+    expect(count(tab("conversations"))).toBe("99+");
+    tab("conversations")?.click();
+    expect(tab("conversations")?.getAttribute("aria-selected")).toBe("true");
+    setChat("off");
+    expect(tab("conversations")).toBeNull();
+    expect(tab("friends")?.getAttribute("aria-selected")).toBe("true");
+    expect(count(tab("friends"))).toBeUndefined();
+    expect(count(trigger)).toBe("5");
   } finally {
     dispose();
     host.remove();

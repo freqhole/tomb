@@ -71,11 +71,12 @@ export const ManyGroups: Story = {
   play: async ({ canvasElement, globals, userEvent }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    const rows = () => canvas.getAllByRole("listitem").map(row => row.querySelector(".hx-person__name")?.textContent);
-    await expect(rows()).toEqual(["tape swap", "record club", "night shift radio"]);
+    const rows = () => canvas.getAllByRole("listitem").map(row => row.querySelector("[data-row-trigger]")?.getAttribute("aria-label"));
+    const labels = (...names: string[]) => names.map(name => t("groups-open-group", { name }));
+    await expect(rows()).toEqual(labels("tape swap", "record club", "night shift radio"));
     await expect(canvas.queryByRole("button", { name: t("groups-open") })).not.toBeInTheDocument();
     await userEvent.type(canvas.getByRole("searchbox"), "night");
-    await expect(rows()).toEqual(["night shift radio"]);
+    await expect(rows()).toEqual(labels("night shift radio"));
     await userEvent.clear(canvas.getByRole("searchbox"));
     await userEvent.click(canvas.getByRole("button", { name: t("groups-open-group", { name: "record club" }) }));
     await userEvent.click(canvas.getByRole("button", { name: t("groups-back") }));

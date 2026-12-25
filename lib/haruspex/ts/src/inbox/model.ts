@@ -5,6 +5,7 @@ import type { Enveloped, Ext, Extra } from "../record/index.js";
 import { canonicalJson } from "../record/index.js";
 import type { FreqholeRole } from "../permissions/role-table.js";
 import type { RecordId, UnixMillis } from "../social/core/primitives.js";
+import { validateAppDisplay, type AppDisplayError } from "./app-display.js";
 
 export type InboxState = "new" | "seen" | "accepted" | "declined" | "dismissed";
 export type InboxAction = "accept" | "decline" | "dismiss" | "open";
@@ -86,6 +87,7 @@ export type Result<T, E> =
 
 export type RegistryError =
   | { kind: "invalid-entry" }
+  | { kind: "invalid-display"; error: AppDisplayError }
   | { kind: "stale-version" }
   | { kind: "version-conflict" }
   | { kind: "handler-conflict" }
@@ -123,6 +125,8 @@ export class InboxRegistry {
     if (!entry.app || !entry.name || !Number.isSafeInteger(entry.version) || entry.version < 1) {
       return { ok: false, error: { kind: "invalid-entry" } };
     }
+    const display = validateAppDisplay(entry);
+    if (!display.ok) return { ok: false, error: { kind: "invalid-display", error: display.error } };
     const existing = this.apps.get(entry.app);
     if (!existing) {
       this.apps.set(entry.app, structuredClone(entry));

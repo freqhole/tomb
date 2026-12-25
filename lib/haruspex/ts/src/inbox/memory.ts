@@ -2,6 +2,7 @@ import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import type { PeerKey } from "../identity/index.js";
 import { inboxItemToWire, type InboxRecordOptions } from "./record.js";
 import { compareInboxIds, transitionInboxState } from "./state.js";
+import { validateAppDisplay } from "./app-display.js";
 import {
   inboxDeterministicId,
   immutablePayload,
@@ -106,6 +107,8 @@ export function createMemoryInboxStore(options: InboxRecordOptions = {}): InboxS
       if (!entry.app || !entry.name || !Number.isSafeInteger(entry.version) || entry.version < 1) {
         return { ok: false, error: { kind: "invalid-entry" } };
       }
+      const display = validateAppDisplay(entry);
+      if (!display.ok) return { ok: false, error: { kind: "invalid-display", error: display.error } };
       const existing = apps.get(entry.app);
       if (!existing) {
         apps.set(entry.app, structuredClone(entry));
@@ -237,6 +240,16 @@ export async function runInboxStoreSuite(store: InboxStore): Promise<void> {
   if (!registered.ok || registered.value?.name !== "changed" || registered.value.version !== 2 ||
       !apps.ok || !apps.value.some(value => value.app === "suite" && value.version === 2)) {
     throw new Error("inbox conformance: app update not stored");
+  }
+  const svg = await store.registerApp({ ...entry, icon: "data:image/svg+xml;base64,PHN2Zy8+", version: 3 });
+  if (svg.ok || svg.error.kind !== "invalid-display" || svg.error.error.kind !== "icon-mime-not-allowed") {
+    throw new Error("inbox conformance: app icon not validated");
+  }
+  const icon = "data:image/png;base64,iVBORw0KGgo=";
+  const withIcon = await store.registerApp({ ...entry, icon, version: 3 });
+  const iconRead = await store.getApp("suite");
+  if (!withIcon.ok || !iconRead.ok || iconRead.value?.icon !== icon) {
+    throw new Error("inbox conformance: app icon not stored");
   }
   await store.setAppMuted("suite", true);
   const muted = await store.isAppMuted("suite");

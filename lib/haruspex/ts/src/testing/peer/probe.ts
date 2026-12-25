@@ -1,4 +1,5 @@
 import { encodeLink, linkHello } from "../../devices/link/wire.js";
+import { AVATAR_FEATURES } from "../../avatar/messages.js";
 import type { PeerKey } from "../../identity/index.js";
 import { GROUP_FEATURES, type GroupMessage } from "../../peer/core/groups/wire.js";
 import { decodeWire, encodeWire, RELAY_PULL_FEATURE, type WireMessage } from "../../peer/core/relay/session.js";
@@ -9,6 +10,7 @@ import type { Transport } from "../../transport/ports.js";
 export function createProbe(transport: Transport) {
   let last: { replies: number; closed: number; pullAdvertised: boolean } | undefined;
   let profileReply: unknown;
+  let avatarReply: "picture" | "none" | "silent" | undefined;
   return {
     read: () => last,
     async groups(to: PeerKey, identity: PeerKey, messages: readonly GroupMessage[]) {
@@ -79,7 +81,7 @@ export function createProbe(transport: Transport) {
         const reply = response.done ? undefined : decodeWire(response.value) as ProfileResponseMessage | undefined;
         profileReply = reply === undefined ? "silent" : {
           name: reply.username, bio: reply.bio, avatar: reply.avatarDataUrl, accent: reply.accentColor ?? null,
-          ext: extVersions(reply.ext as Record<string, { v: number }> | undefined),
+          ext: extVersions(reply.ext as Record<string, { v: number }> | undefined), status: reply.status ?? null,
         };
       } finally {
         dial.stream.close();
@@ -87,6 +89,29 @@ export function createProbe(transport: Transport) {
       return { ok: true as const };
     },
     readProfile: () => profileReply,
+    /** asks `to` for the picture `hash` as `identity`: "picture" when served, "none" when refused, or "silent". */
+    async avatar(to: PeerKey, identity: PeerKey, hash: string) {
+      const dial = await transport.dial(to);
+      if (!dial.ok) return { ok: false as const, error: "could not dial avatar probe" };
+      try {
+        const { stream } = dial;
+        const frames = stream.frames()[Symbol.asyncIterator]();
+        await stream.send(encodeWire({ type: "hello", v: 1, nodeId: identity,
+          capabilities: { browse: "knock", features: AVATAR_FEATURES } }));
+        const first = await frames.next();
+        if (first.done || decodeWire(first.value)?.type !== "hello-ok") avatarReply = "silent";
+        else {
+          await stream.send(encodeWire({ type: "haruspex:avatar-request", v: 1, hash }));
+          const response = await frames.next();
+          const reply = response.done ? undefined : decodeWire(response.value);
+          avatarReply = reply?.type !== "haruspex:avatar" ? "silent" : reply.data === null ? "none" : "picture";
+        }
+      } finally {
+        dial.stream.close();
+      }
+      return { ok: true as const };
+    },
+    readAvatar: () => avatarReply,
   };
 }
 

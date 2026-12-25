@@ -2,6 +2,7 @@
 
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FriendsTab } from "../social-panel/friends-tab.jsx";
 import { AddFriendSheet, type AddFriendSheetProps } from "./add-friend-sheet.jsx";
 
 const mocks = vi.hoisted(() => ({
@@ -64,6 +65,22 @@ it("populates a valid scanned peer id without sending a request", async () => {
   expect(host.querySelector("video")).toBeNull();
   expect(mocks.instances[0].stop).toHaveBeenCalled();
   expect(mocks.instances[0].destroy).toHaveBeenCalled();
+});
+
+it("moves the panel scanner to the add menu and opens the prefilled friend form", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  const addFriend = vi.fn(async () => true);
+  dispose = render(() => <FriendsTab model={{ groups: [] }} busy={false} addFriend={addFriend}
+    selectedGroupId={() => undefined} onSelectedGroupChange={() => {}} />, host);
+  expect(host.querySelector("video")).toBeNull();
+  // an empty list has no search row; its empty state offers scanning directly.
+  expect(host.querySelector('[data-tour="friend-actions"]')).toBeNull();
+  Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-empty-state__action button")).at(-1)!.click();
+  await vi.waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
+  mocks.instances[0].decode({ data: key });
+  expect(host.querySelector<HTMLInputElement>('[data-tour="friend-id"]')?.value).toBe(key);
+  expect(host.querySelector("video")).toBeNull();
+  expect(addFriend).not.toHaveBeenCalled();
 });
 
 it("rejects invalid codes and permits retrying", async () => {

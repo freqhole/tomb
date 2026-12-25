@@ -33,6 +33,7 @@ export const cast: Readonly<Record<CastName, CastMember>> = {
   irma: member("irma", "irma", "brings good stories and remembers the little things."),
   oona: member("oona", "oona goosepimple", "finds a little wonder in every ordinary day."),
   phil: member("phil", "phil fumble", "never lets a small mishap spoil a good laugh."),
+  agnes: member("agnes", "agnes", "keeps odd hours and always answers by morning."),
 };
 
 const byKey = new Map(Object.values(cast).map((member) => [member.key, member]));

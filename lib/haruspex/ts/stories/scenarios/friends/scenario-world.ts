@@ -1,4 +1,5 @@
-import { buildScenarioWorld, cast, expectScenarioPasses, parseScenario, runScenario } from "@freqhole/haruspex/testing";
+import type { PeerOptions } from "@freqhole/haruspex/peer";
+import { buildAddressWorld, buildScenarioWorld, cast, expectScenarioPasses, parseScenario, previousPeers, runScenario } from "@freqhole/haruspex/testing";
 import friendRequest from "../../../../rust/fixtures/scenarios/friend-request.json?raw";
 import { setNancyAvatar } from "../../_data/cast";
 
@@ -12,8 +13,16 @@ export async function closeSocialScenarioWorld(world: SocialScenarioWorld) {
   await Promise.all(Object.values(world.peers).map(peer => peer.close()));
 }
 
-export async function createSocialScenarioWorld(seed: SocialScenarioSeed, extraCast: readonly (keyof typeof cast)[] = []) {
-  const world = buildScenarioWorld({ ...scenario, cast: [...new Set([...scenario.cast, ...extraCast])] });
+/** `profileDisclosure` is the app policy every peer runs with, e.g. to show app namespaces to friends. */
+export async function createSocialScenarioWorld(
+  seed: SocialScenarioSeed,
+  extraCast: readonly (keyof typeof cast)[] = [],
+  options?: Pick<PeerOptions, "profileDisclosure">,
+) {
+  const declared = { ...scenario, cast: [...new Set([...scenario.cast, ...extraCast])] };
+  const world: SocialScenarioWorld = options
+    ? buildAddressWorld(declared.cast, previousPeers(declared), declared.peers, () => options)
+    : buildScenarioWorld(declared);
   try {
     await setNancyAvatar(world.peers.nancy);
     if (seed !== "empty") expectScenarioPasses(await runScenario(scenario, world.env));

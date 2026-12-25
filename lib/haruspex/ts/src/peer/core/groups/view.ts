@@ -7,9 +7,13 @@ export function projectGroups(
   state: Awaited<ReturnType<GroupPort["read"]>> | undefined,
   self: PeerKey,
   person: (key: PeerKey) => PersonView,
+  pictures: ReadonlyMap<string, { avatar?: string; avatarPending?: true }> = new Map(),
 ): PeerGroupsSnapshot {
-  const view = (id: string, card: GroupCard, owner: PeerKey, role: "admin" | "member") => ({
+  const view = (id: string, { avatar, created_at: createdAt, ...card }: GroupCard, owner: PeerKey,
+    role: "admin" | "member") => ({
     ...card, ...(card.description === undefined ? {} : { bio: card.description }), id, owner: person(owner), role,
+    ...(avatar === undefined ? {} : pictures.get(avatar.toLowerCase())),
+    ...(createdAt === undefined ? {} : { createdAt }),
   });
   const member = ({ groupId, card, owner }: { groupId: string; card: GroupCard; owner: PeerKey }) =>
     view(groupId, card, owner, "member");

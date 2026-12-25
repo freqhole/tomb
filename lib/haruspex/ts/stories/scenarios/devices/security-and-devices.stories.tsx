@@ -443,7 +443,7 @@ export const ProtectAccount: Story = {
     await expect(within(firstRunChecklist).getByText(t("devices-protect-device-done"))).toBeVisible();
 
     await userEvent.click(canvas.getByRole("button", { name: /moss/ }));
-    await userEvent.click(canvas.getByRole("tab", { name: t("settings-title") }));
+    await userEvent.click(canvas.getByRole("tab", { name: new RegExp(`^${t("settings-title")}\\b`) }));
     await userEvent.click(canvas.getByRole("button", { name: new RegExp(`^${t("settings-hub-security")}`) }));
     const security = await canvas.findByRole("region", { name: t("settings-section-security") });
     const settingsChecklist = within(security).getByRole("region", { name: t("devices-protect-title") });

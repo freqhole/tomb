@@ -283,9 +283,7 @@ impl InboxStore for SocialInboxStore {
     }
 
     async fn register_app(&self, entry: &AppEntry) -> Result<(), RegistryError> {
-        if entry.app.is_empty() || entry.name.is_empty() || entry.version == 0 {
-            return Err(RegistryError::InvalidEntry);
-        }
+        crate::inbox::model::check_app_entry(entry)?;
         let entry = entry.clone();
         let id = app_id(&entry.app);
         let limits = self.opaque_limits;

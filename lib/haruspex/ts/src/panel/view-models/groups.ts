@@ -18,6 +18,11 @@ export interface AccessApprovalView {
 export interface GroupView extends PresentationCard {
   id: string; // needs: peer.groupAccess
   role: "admin" | "member"; // needs: peer.groupAccess
+  /** the group picture (a data url) once fetched from the owner; `avatarPending` while it is not yet. */
+  avatar?: string;
+  avatarPending?: boolean;
+  /** when the owner created the group, in unix milliseconds; absent for groups from an older owner. */
+  createdAt?: number;
 }
 
 export interface GroupDetailView extends GroupView {

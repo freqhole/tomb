@@ -4,6 +4,8 @@
 mod records;
 mod session;
 mod storage;
+#[cfg(test)]
+mod tests;
 
 use std::{
     collections::HashSet,
@@ -14,15 +16,15 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    devices::{DeviceOp, derive_device_set},
+    devices::{derive_device_set, DeviceOp},
     identity::PeerKey,
     peer::Stream,
     protocol::Capabilities,
-    social::{MAX_UNIX_MILLIS, PresenceAudience, UnixMillis},
+    social::{PresenceAudience, UnixMillis, MAX_UNIX_MILLIS},
     sync::{merge::SyncRecord, messages::SkewItem, notices::SyncNotice},
 };
 
-use super::super::{Cancel, Context, PeerCore, PeerError, State, timers::Timer};
+use super::super::{timers::Timer, Cancel, Context, PeerCore, PeerError, State};
 
 const ACTIVITY_INTERVAL_MS: i64 = 10 * 60_000;
 

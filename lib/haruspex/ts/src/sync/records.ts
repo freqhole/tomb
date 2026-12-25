@@ -2,7 +2,7 @@ import { z } from "zod";
 import { canonicalJson, CanonicalJsonError } from "../record/canonical.js";
 import { DEFAULT_RECORD_LIMITS, measureJson } from "../record/extra.js";
 import { socialRecordSchema, type SocialRecord } from "../social/core/contracts.js";
-import { validateBio, validateDisplayName } from "../social/profile/profile.js";
+import { validateBio, validateDisplayName, validateStatus, type ProfileStatus } from "../social/profile/profile.js";
 import { normalizeAlias } from "../social/friend/labels.js";
 import { isAgentName } from "../version/agent.js";
 import { parseSemver } from "../version/semver.js";
@@ -26,6 +26,11 @@ export const profileFields = z.strictObject({
   bio: z.string().refine((value) => validateBio(value).ok).nullable(),
   accent: z.int().nullable(),
   avatar: z.string().regex(/^blake3:[a-f0-9]{64}$/i).nullable(),
+  // added after the first release: an older reader keeps it as sent and does not read it.
+  status: z.custom<ProfileStatus>((value) => {
+    const valid = validateStatus(value);
+    return valid.ok && valid.value.text === (value as ProfileStatus).text;
+  }).nullable(),
 }).partial();
 // reachability is per device and no longer synced: a record from an older release that still carries
 // it keeps the field as sent, and it is never read.
@@ -66,8 +71,9 @@ export function projectSocialRecord(row: SocialSyncRecord): SyncRecord {
   const { id, rev, v, updated_at, deleted_at, hlc, origin } = row.record;
   const base = { id, rev, v, updated_at, deleted_at: deleted_at ?? null, hlc: hlc ?? "", origin: origin ?? null };
   if (row.kind === "friend_edge") {
-    const { peer_key, peer_key_status, status, direction, alias, tags, created_at } = row.record;
-    return { kind: row.kind, record: { ...base, peer_key, peer_key_status, status, direction, alias, tags, created_at } };
+    const { peer_key, peer_key_status, status, direction, alias, tags, created_at, alias_hlc, tag_hlc } = row.record;
+    return { kind: row.kind, record: { ...base, peer_key, peer_key_status, status, direction, alias, tags, created_at,
+      ...(alias_hlc === undefined ? {} : { alias_hlc }), ...(tag_hlc === undefined ? {} : { tag_hlc }) } };
   }
   if (row.kind === "pending_request") {
     const { from: { key }, request_id, received_at, status, relayed_by, expires_at, message, via, vouched_by } = row.record;
@@ -88,9 +94,13 @@ export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): S
     case "device_activity": return;
     case "friend_edge": {
       const edge = local?.kind === "friend_edge" ? local.record : undefined;
+      // the label clocks come from the synced record alone: an older record without them states its whole list.
+      const { alias_hlc: _alias, tag_hlc: _tags, ...rest } = body;
       body = {
-        ...body, last_seen_at: edge?.last_seen_at ?? null, card: edge?.card ?? null,
+        ...rest, last_seen_at: edge?.last_seen_at ?? null, card: edge?.card ?? null,
         iroh_node_id: edge?.iroh_node_id ?? null, ext: edge?.ext ?? {},
+        ...(record.alias_hlc === undefined ? {} : { alias_hlc: record.alias_hlc }),
+        ...(record.tag_hlc === undefined ? {} : { tag_hlc: record.tag_hlc }),
       };
       break;
     }

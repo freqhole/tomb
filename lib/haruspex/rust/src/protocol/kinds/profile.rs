@@ -12,6 +12,29 @@ pub(crate) const PROFILE_RESPONSE: KindEntry =
 pub(crate) const IDENTITY_UPDATE: KindEntry =
     KindEntry::new("identity-update", false, 1, decode_core, encode_core);
 
+/// a status on a profile-response: a short line, an optional emoji and when its owner clears it.
+/// the owner's profile rules validate it; this type only carries its shape.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProfileStatusWire {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_at: Option<i64>,
+}
+
+/// an optional additive field: a status this release cannot read is dropped, not the message.
+pub(crate) fn deserialize_profile_status<'de, D>(
+    deserializer: D,
+) -> Result<Option<ProfileStatusWire>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let value = Option::<Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
 pub(crate) fn deserialize_profile_ext<'de, D>(deserializer: D) -> Result<Option<Ext>, D::Error>
 where
     D: Deserializer<'de>,

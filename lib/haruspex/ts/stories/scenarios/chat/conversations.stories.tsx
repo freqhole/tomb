@@ -1,19 +1,35 @@
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { storyTranslator } from "../../_support/pseudo";
-import { ConversationsScenario, friendSamples, groupSample, longSample } from "./conversations-scenario";
+import {
+  ConversationsScenario,
+  friendSamples,
+  groupSample,
+  longSample,
+} from "./conversations-scenario";
 
 type Args = Parameters<typeof ConversationsScenario>[0];
 
 const meta = {
   title: "Scenarios/Chat/Conversations",
   parameters: {
-    docs: { description: { story: "nancy's conversations: people and groups, most recent first, with the latest message and the unread count. a row opens the conversation in its place; the back control returns to the list. replies and reactions are faked in the story." } },
+    docs: {
+      description: {
+        story:
+          "nancy's conversations: people and groups, most recent first, with the latest message and the unread count. a row opens the conversation in its place; the back control returns to the list. replies and reactions are faked in the story.",
+      },
+    },
     haruspex: { flow: "F6", previewOnly: true, needs: ["peer.sendMessage", "peer.reactions"] },
   },
-  decorators: [Story => <div style={{ "max-inline-size": "28rem", "--hx-chat-thread-height": "min(24rem, 55dvh)" }}><Story /></div>],
-  args: { samples: [...friendSamples, groupSample] },
-  render: args => <ConversationsScenario {...args} />,
+  decorators: [
+    (Story) => (
+      <div style={{ "max-inline-size": "28rem", "--hx-chat-thread-height": "min(24rem, 55dvh)" }}>
+        <Story />
+      </div>
+    ),
+  ],
+  args: { samples: [...friendSamples, groupSample], onNew: fn() },
+  render: (args) => <ConversationsScenario {...args} />,
 } satisfies Meta<Args>;
 
 export default meta;
@@ -24,36 +40,57 @@ export const List: Story = {
   play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    const rows = canvas.getAllByRole("button").filter(row => row.classList.contains("hx-chat-conversation"));
+    const rows = canvas.getAllByRole("listitem");
     await expect(rows[0]).toHaveTextContent("record club");
-    await userEvent.click(canvas.getByRole("button", { name: /sluggo/ }));
+    await expect(
+      within(rows[0]!).getByRole("button", {
+        name: `record club ${t("chat-conversations-unread", { count: 3 })}`,
+      }),
+    ).toBeVisible();
+    await expect(within(rows[0]!).getByText("3", { exact: true })).toBeVisible();
+    await expect(
+      within(rows[1]!).getByRole("button", {
+        name: `sluggo ${t("chat-conversations-unread", { count: 2 })}`,
+      }),
+    ).toBeVisible();
+    rows[0]!.focus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
     const thread = within(canvas.getByRole("region", { name: "sluggo" }));
     await expect(thread.getByRole("heading", { name: /sluggo/ })).toBeVisible();
     await userEvent.type(thread.getByRole("textbox", { name: "message" }), "see you at six{Enter}");
     await expect(await thread.findByText("sounds good, see you there")).toBeVisible();
     await userEvent.click(thread.getByRole("button", { name: t("chat-conversations-back") }));
-    await expect(canvas.getByRole("button", { name: /sluggo/ })).toHaveTextContent("sounds good, see you there");
-    await expect(canvas.getByRole("button", { name: /sluggo/ })).not.toHaveTextContent(/unread/);
+    const row = canvas.getAllByRole("button", { name: "sluggo" }).find(button => button.hasAttribute("data-row-trigger"));
+    await expect(row).toHaveAccessibleDescription("sounds good, see you there");
+    await userEvent.click(canvas.getByRole("button", { name: t("chat-conversations-new") }));
+    const picker = within(canvas.getByRole("list", { name: "people" }));
+    await userEvent.type(canvas.getByRole("searchbox", { name: "search people" }), "fri");
+    await expect(picker.queryByRole("button", { name: "sluggo" })).not.toBeInTheDocument();
+    await userEvent.click(picker.getByRole("button", { name: "fritzi" }));
+    await expect(canvas.getByRole("region", { name: "fritzi" })).toBeVisible();
   },
 };
 
 export const OneToOne: Story = {
   name: "one-to-one",
   args: { open: "sluggo" },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    const view = canvas.getByRole("region", { name: "sluggo" });
-    await expect(view.querySelectorAll(".hx-chat-view__bar button")).toHaveLength(1);
-    await expect(within(view).getByRole("textbox", { name: "message" })).toBeVisible();
+    const view = within(canvas.getByRole("region", { name: "sluggo" }));
+    await expect(view.getByRole("heading", { name: "sluggo" })).toBeVisible();
+    await expect(view.getByRole("button", { name: t("chat-conversations-back") })).toBeVisible();
+    await expect(view.getByRole("textbox", { name: "message" })).toBeVisible();
   },
 };
 
 export const Group: Story = {
   name: "group",
   args: { open: "record-club" },
-  play: async ({ canvasElement }) => {
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
     const view = within(within(canvasElement).getByRole("region", { name: "record club" }));
-    const header = view.getByRole("button", { name: /record club/ });
+    const header = view.getByRole("button", { name: t("group-member-count", { count: 5 }) });
     await userEvent.click(header);
     await expect(header).toHaveAttribute("aria-expanded", "true");
     await expect(view.getByText("trading records every thursday")).toBeVisible();
@@ -74,17 +111,32 @@ export const Empty: Story = {
   name: "empty",
   args: { samples: [] },
   play: async ({ canvasElement, globals }) => {
-    await expect(within(canvasElement).getByText(storyTranslator(globals.locale)("chat-conversations-empty"))).toBeVisible();
+    await expect(
+      within(canvasElement).getByText(storyTranslator(globals.locale)("chat-conversations-empty")),
+    ).toBeVisible();
   },
 };
 
 export const LongThread: Story = {
   name: "long thread",
   args: { samples: [longSample], open: "sluggo" },
-  parameters: { docs: { description: { story: "400 messages with sluggo; the thread shows the latest 50 and loads older ones a page at a time as it scrolls up." } } },
-  play: async ({ canvasElement }) => {
+  parameters: {
+    docs: {
+      description: {
+        story:
+          "400 messages with sluggo; the thread shows the latest 50 and loads older ones a page at a time as it scrolls up.",
+      },
+    },
+  },
+  play: async ({ canvasElement, globals }) => {
     const canvas = within(canvasElement);
+    const history = canvas.getByRole("region", {
+      name: storyTranslator(globals.locale)("chat-history"),
+    });
     await expect(await canvas.findByText(/\(400\)$/)).toBeVisible();
-    await waitFor(() => expect(canvasElement.querySelectorAll("[data-message-id]").length).toBeLessThanOrEqual(50));
+    const before = history.scrollHeight;
+    history.scrollTop = 0;
+    await waitFor(() => expect(history.scrollHeight).toBeGreaterThan(before));
+    await expect(history.querySelectorAll("[data-message-id]").length).toBeLessThanOrEqual(50);
   },
 };

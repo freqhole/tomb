@@ -78,7 +78,9 @@ fn shared_merge_vectors() {
             MergeResult::Keep => ("keep", None, None),
             MergeResult::Ignore { ahead } => ("ignore", None, ahead),
             MergeResult::Take(record) => ("take", Some(record), None),
-            MergeResult::Merge(record) => ("merge", Some(record), None),
+            MergeResult::Merge(record) | MergeResult::Labels { record, .. } => {
+                ("merge", Some(record), None)
+            }
         };
         assert_eq!(action, row.action, "{}", row.name);
         assert_eq!(ahead, row.ahead, "{}", row.name);
@@ -151,4 +153,104 @@ fn records_enforce_count_and_utf8_frame_size() {
     assert!(decode(message(vec![Value::String(exact.clone())])).is_ok());
     exact.push('x');
     assert!(decode(message(vec![Value::String(exact)])).is_err());
+}
+
+const ORIGIN: &str = "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c";
+
+fn edge(wall: u64, tags: &[String], alias: Option<&str>) -> SyncRecord {
+    serde_json::from_value(serde_json::json!({
+        "kind": "friend_edge",
+        "record": {
+            "id": "edge-0", "v": 1, "rev": 1, "updated_at": wall, "deleted_at": null,
+            "hlc": format!("{wall:016}:0000000000000000:{ORIGIN}"), "origin": ORIGIN,
+            "peer_key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "peer_key_status": "resolved", "status": "accepted", "direction": "outbound",
+            "alias": alias, "tags": tags, "created_at": 1700000000000u64,
+        },
+    }))
+    .unwrap()
+}
+
+fn edited(base: &SyncRecord, mut next: SyncRecord) -> SyncRecord {
+    super::labels::stamp(Some(&base.record), &mut next.record);
+    next
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|tag| (*tag).to_owned()).collect()
+}
+
+fn labels(result: &MergeResult) -> (Value, Value) {
+    let (MergeResult::Take(record)
+    | MergeResult::Merge(record)
+    | MergeResult::Labels { record, .. }) = result
+    else {
+        panic!("expected a record, got {result:?}");
+    };
+    (
+        record.record.fields["tags"].clone(),
+        record.record.fields["alias"].clone(),
+    )
+}
+
+#[test]
+fn friend_labels_merge_per_tag_and_alias() {
+    let base = edge(1700000000000, &names(&["old band"]), None);
+    let mine = edited(
+        &base,
+        edge(1700000001000, &names(&["old band", "work"]), Some("fritz")),
+    );
+    let theirs = edited(&base, edge(1700000002000, &names(&["school"]), None));
+    let expected = (
+        serde_json::json!(["school", "work"]),
+        serde_json::json!("fritz"),
+    );
+    let result = merge_record(Some(&mine), &theirs, 1700000003000);
+    assert!(matches!(
+        result,
+        MergeResult::Labels {
+            restamp: true,
+            dropped: 0,
+            ..
+        }
+    ));
+    assert_eq!(labels(&result), expected);
+    let result = merge_record(Some(&theirs), &mine, 1700000003000);
+    assert!(matches!(result, MergeResult::Labels { restamp: false, .. }));
+    assert_eq!(labels(&result), expected);
+}
+
+#[test]
+fn friend_labels_without_clocks_read_as_the_whole_list() {
+    let mine = edited(
+        &edge(1700000000000, &[], None),
+        edge(1700000001000, &names(&["work"]), None),
+    );
+    let result = merge_record(
+        Some(&mine),
+        &edge(1700000002000, &names(&["school"]), None),
+        1700000003000,
+    );
+    assert!(matches!(result, MergeResult::Take(_)));
+    assert_eq!(labels(&result).0, serde_json::json!(["school"]));
+}
+
+#[test]
+fn friend_labels_past_the_bound_keep_the_newer_side_first_and_count_the_rest() {
+    let named = |prefix: &str| (0..10).map(|n| format!("{prefix} {n}")).collect::<Vec<_>>();
+    let base = edge(1700000000000, &[], None);
+    let mine = edited(&base, edge(1700000001000, &named("mine"), None));
+    let theirs = edited(&base, edge(1700000002000, &named("theirs"), None));
+    let result = merge_record(Some(&mine), &theirs, 1700000003000);
+    assert!(matches!(
+        result,
+        MergeResult::Labels {
+            restamp: true,
+            dropped: 4,
+            ..
+        }
+    ));
+    let mut kept = named("theirs");
+    kept.extend(named("mine").into_iter().take(6));
+    assert_eq!(labels(&result).0, serde_json::json!(kept));
 }

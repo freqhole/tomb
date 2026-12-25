@@ -19,7 +19,7 @@ import {
   type SocialScenarioWorld,
 } from "../friends/scenario-world";
 import { FriendRequestCast } from "../friends/friend-request-cast";
-import { createPanelScenarioControls } from "../panel/scenario-controls";
+import { createPanelScenarioControls, type Tab } from "../panel/scenario-controls";
 import { ConversationScenario } from "../chat/conversation-scenario";
 import { GroupConversationScenario } from "../chat/group-conversation-scenario";
 import { CrossAppInboxScenario } from "../inbox/cross-app-scenario";
@@ -27,7 +27,6 @@ import "./tour.css";
 
 type TourWorld = SocialScenarioWorld;
 type TourSnapshot = Awaited<ReturnType<TourWorld["peers"]["nancy"]["snapshot"]>>;
-type Tab = "friends" | "requests" | "profile" | "settings";
 
 const slides: readonly {
   id: string;
@@ -108,7 +107,7 @@ const slides: readonly {
     detail:
       "your profile contains your display name, bio, avatar, and accent color. your peer ID identifies your identity across linked devices. copy and share it, or show its QR code, so someone can send you a friend request. groups can also bring people together without automatically adding them as friends.",
     seed: "friends",
-    tab: "profile",
+    tab: "settings",
   },
   {
     id: "settings",
@@ -181,7 +180,7 @@ function GuidedTour() {
       driving = false;
     }
   };
-  const { control, openTab } = createPanelScenarioControls(() => panel, click);
+  const { control, openAddFriend, openTab } = createPanelScenarioControls(() => panel, click);
   const report = (cause: unknown) => {
     if (disposed || (cause instanceof DOMException && cause.name === "AbortError")) return;
     console.error("tour action failed", cause);
@@ -213,10 +212,12 @@ function GuidedTour() {
       timer = undefined;
       void (async () => {
         await openTab(slide.tab, controller.signal);
+        if (slide.id === "profile" && !panel?.querySelector(".hx-profile-tab"))
+          click(await control("settings-profile", controller.signal));
         if (slide.adding) {
           await delay(500, controller.signal);
           if (!panel?.querySelector('[data-tour="friend-id"]'))
-            click(await control("add-friend", controller.signal));
+            await openAddFriend(controller.signal);
         }
         if (!controller.signal.aborted) setStatus("the sample panel is ready.");
       })().catch(report);
@@ -720,12 +721,8 @@ export const Guided: Story = {
     await expect(guide.getByRole("status")).toHaveTextContent("a sample inbox action was selected");
     await context.userEvent.click(guide.getByRole("button", { name: "next" }));
     await expect(await guide.findByRole("heading", { name: "your profile" })).toBeVisible();
-    await waitFor(() =>
-      expect(canvas.getByRole("tab", { name: /profile/i })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      ),
-    );
+    await expect(await canvas.findByRole("region", { name: "profile" })).toBeVisible();
+    await expect(canvas.getByRole("tab", { name: "settings" })).toHaveAttribute("aria-selected", "true");
     await context.userEvent.click(canvas.getByRole("button", { name: "show QR code" }));
     const qr = (await canvas.findByRole("img", { name: "peer id QR code" })) as HTMLImageElement;
     await waitFor(() => expect(qr.naturalWidth).toBeGreaterThan(0));

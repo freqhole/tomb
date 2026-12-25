@@ -8,9 +8,11 @@ import type { PeerKey } from "../../identity/index.js";
 import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
 import { versionNotice } from "../../panel/view-models/version-notice.js";
 import { signed } from "../../peer/core/proof.js";
+import { isGroupMessage, signGroup, type GroupMessage } from "../../peer/core/groups/wire.js";
 import { decodeWire, encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
 import { negotiate } from "../../protocol/features.js";
 import type { CoreMessage } from "../../protocol/messages.js";
+import { DEFAULT_SOCIAL_LIMITS } from "../../social/core/limits.js";
 import { REACHABILITY } from "../../social/profile/reachability.js";
 import { DEVICE_PLATFORMS, settingsFields } from "../../sync/records.js";
 import type { Stream, Transport } from "../../transport/ports.js";
@@ -45,6 +47,9 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
       requests: lock(settingsFields.shape.requests.unwrap()),
       reachability: lock(z.enum(REACHABILITY)),
     }).partial().optional(),
+    /** the app's limits (`PeerOptions.limits`), before they are clamped to the policy bounds. */
+    limits: z.strictObject(Object.fromEntries(Object.keys(DEFAULT_SOCIAL_LIMITS).map((name) => [name, z.number()])))
+      .partial().optional(),
     /** whether it holds items for its friends (the default) or for nobody. */
     holds: z.enum(["friends", "nobody"]).optional(),
     /** as a relay, it changes the statements it passes on, or extends the expiry it stores. */
@@ -89,15 +94,31 @@ const NEW_FIELDS: Readonly<Record<string, readonly string[]>> = {
   "friend-request": ["sentAt", "expiresAt"],
   "friend-accept": ["resolvedAt", "requestDeadline"],
   "friend-reject": ["resolvedAt", "requestDeadline"],
+  "profile-response": ["status"],
 };
 
 const DAY_MS = 86_400_000;
+
+/** the group card fields added after the first groups release (GROUPS-2). */
+const NEW_CARD_FIELDS = ["avatar", "created_at"] as const;
+
+function previousGroup(name: CastName, message: GroupMessage, to: PeerKey): GroupMessage | Promise<GroupMessage> {
+  const card = message.type === "haruspex:group-invite" ? message.card
+    : message.type === "haruspex:group-notice" && message.notice.kind === "updated" ? message.notice.card : undefined;
+  if (card === undefined || NEW_CARD_FIELDS.every((field) => card[field] === undefined)) return message;
+  const { signature: _signature, ...body } = message;
+  const older = { ...card };
+  for (const field of NEW_CARD_FIELDS) delete older[field];
+  return signGroup(castSigner(name), to, body.type === "haruspex:group-invite" ? { ...body, card: older }
+    : body.type === "haruspex:group-notice" ? { ...body, notice: { kind: "updated", card: older } } : body);
+}
 
 type Rewrite = (message: WireMessage, to: PeerKey) => WireMessage | Promise<WireMessage>;
 
 /** what an older release would have sent: the same message without the fields added since, signed as sent. */
 function asPreviousRelease(name: CastName): Rewrite {
   return (message, to) => {
+    if (isGroupMessage(message)) return previousGroup(name, message, to);
     const fields = NEW_FIELDS[message.type];
     if (fields === undefined) return message;
     const stripped: Record<string, unknown> = { ...message };

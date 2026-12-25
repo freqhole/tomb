@@ -143,6 +143,21 @@ export const Home: Story = {
   render: () => <SettingsDemo />,
 };
 
+export const Search: Story = {
+  render: () => <SettingsDemo />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const search = canvas.getByRole("searchbox", { name: "search settings" });
+    await userEvent.type(search, "online");
+    await expect(canvas.getByRole("button", { name: /who can see me online/ })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: /security/ })).toBeNull();
+    await userEvent.type(search, "zzz");
+    await expect(canvas.getByText("no settings match")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "clear search" }));
+    await expect(canvas.getByRole("button", { name: /security/ })).toBeVisible();
+  },
+};
+
 export const NobodyOnThisDevice: Story = {
   render: () => <SettingsDemo initialReachability="nobody" />,
   play: async ({ canvasElement }) => {
@@ -222,6 +237,8 @@ export const KeyboardOnlyPath: Story = {
   render: () => <SettingsDemo />,
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
+    // the search field comes first, then the rows.
+    await userEvent.tab();
     await userEvent.tab();
     await userEvent.keyboard("{ArrowDown}{Enter}");
     await expect(canvas.getByRole("heading", { name: "who can see me online" })).toBeVisible();

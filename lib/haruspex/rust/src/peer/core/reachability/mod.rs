@@ -6,7 +6,7 @@ use serde::de::{Deserialize, Deserializer, IgnoredAny, MapAccess, Visitor};
 
 use crate::{
     identity::PeerKey,
-    social::{Admission, FriendRequestStatus, MessageClass, Reachability, decide_reachability},
+    social::{decide_reachability, Admission, FriendRequestStatus, MessageClass, Reachability},
 };
 
 use super::{Context, PeerError, PeerFinding};

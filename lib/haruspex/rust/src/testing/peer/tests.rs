@@ -294,7 +294,7 @@ async fn stepper_reports_both_sides_and_rewinds_only_the_cursor() {
     assert!(stepper.next().await.unwrap().unwrap().ok);
     let failed = stepper.next().await.unwrap().unwrap();
     assert!(!failed.ok);
-    let actual = r#"{"friends":[{"peer":"sluggo","status":"accepted","alias":null}],"requests":{"incoming":[],"outgoing":[]},"audience":"friends","findings":["restarted"]}"#;
+    let actual = r#"{"friends":[{"peer":"sluggo","status":"accepted","alias":null}],"requests":{"incoming":[],"outgoing":[]},"audience":"friends","findings":["restarted"],"groups":{"invites":[],"memberOf":[],"owned":[]}}"#;
     let expected = r#"{"friends":[{"lastSeen":null}]}"#;
     assert_eq!(failed.expected.as_deref(), Some(expected));
     assert_eq!(failed.actual.as_deref(), Some(actual));

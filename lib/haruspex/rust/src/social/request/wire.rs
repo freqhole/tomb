@@ -9,6 +9,27 @@ use super::super::{Introduction, SocialError};
 
 pub const REQUEST_INTRODUCTION_KEY: &str = "haruspex.request_introduction";
 
+// the request wire does not carry the claim yet (waiting on the owner), so only tests call these.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const APP_CLAIM_MAX: usize = 8;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const APP_CLAIM_ID_MAX_CHARS: usize = 64;
+
+/// the app ids a friend request claims: the registered app ids (from the inbox registry) that are
+/// short, deduped, sorted by byte order and capped. the one place that decides what is claimed, so
+/// a later settings switch can gate it.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn claimed_apps<'a>(registered: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let ids: std::collections::BTreeSet<&str> = registered
+        .into_iter()
+        .filter(|app| !app.is_empty() && app.chars().count() <= APP_CLAIM_ID_MAX_CHARS)
+        .collect();
+    ids.into_iter()
+        .take(APP_CLAIM_MAX)
+        .map(str::to_owned)
+        .collect()
+}
+
 /// the profile fields a direct message may carry; a missing profile sends an empty name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SenderProfile {

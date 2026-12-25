@@ -4,11 +4,14 @@ import type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.
 import type { FriendView } from "../panel/view-models/friend-list.js";
 import type { IncomingFriendRequestView, OutgoingFriendRequestView } from "../panel/view-models/friend-requests.js";
 import type { SocialSnapshot } from "../social/core/contracts.js";
+import { DEFAULT_SOCIAL_LIMITS, type SocialLimits } from "../social/core/limits.js";
+import type { ProfileStatus } from "../social/profile/profile.js";
 import { outboundIntroduction } from "../social/request/wire.js";
 import { retainNotices } from "../sync/notices.js";
 import type { PeerSnapshot } from "./api.js";
 import type { CoreSnapshot } from "./core/core.js";
 import { projectGroups } from "./core/groups/view.js";
+import { countLimits } from "./core/limits/count.js";
 import { extVersions } from "./core/profile/rules.js";
 
 export interface PeerDirectory {
@@ -16,11 +19,15 @@ export interface PeerDirectory {
 }
 
 /** what the projector reads; the remote peer builds it from the bridge snapshot. */
-export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "groups"> & {
+export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "groups" | "groupAvatars" | "limits" | "profiles"> & {
+  readonly profiles: Omit<CoreSnapshot["profiles"], "statuses"> & Partial<Pick<CoreSnapshot["profiles"], "statuses">>;
   readonly identity: Pick<CoreSnapshot["identity"], "key">;
   readonly snapshot: Pick<SocialSnapshot, "edges" | "pendingRequests" | "outboundRequests">;
   readonly groups?: CoreSnapshot["groups"];
+  readonly groupAvatars?: CoreSnapshot["groupAvatars"];
   readonly connection?: "online" | "connecting" | "offline";
+  /** the effective limits; the defaults when the source does not report them. */
+  readonly limits?: SocialLimits;
 };
 
 const TONES: readonly PersonView["tone"][] = [
@@ -42,10 +49,11 @@ function personView(key: PeerKey, name: string | undefined, description = ""): P
 
 /** the card fields a person shows beside the name, leaving out the ones that are empty. */
 const cardDetails = ({ bio, accent }: { bio?: string | null; accent?: number | null } = {},
-  ext: Readonly<Record<string, number>> = {}): Partial<PersonView> => ({
+  ext: Readonly<Record<string, number>> = {}, status?: ProfileStatus | null): Partial<PersonView> => ({
   ...(bio ? { bio } : {}),
   ...(accent != null ? { accent } : {}),
   ...(Object.keys(ext).length ? { ext } : {}),
+  ...(status ? { status } : {}),
 });
 
 function friendPresence(online: boolean, lastSeenAt: number | null): FriendView["presence"] {
@@ -101,7 +109,7 @@ function projectDevices({ currentKey, history, now, activity }: CoreSnapshot["de
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, groups, audience, reachability, settings, findings, devices, versionNotices, connection }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, audience, reachability, settings, limits, findings, devices, versionNotices, connection }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -125,7 +133,8 @@ export function projectSnapshot(
       friends.push({
         person: {
           ...(edge.card ? personView(key, edge.card.name, edge.card.bio ?? "") : person(key)),
-          ...cardDetails(edge.card ?? undefined, profiles.friends.get(key)), ...avatars.get(key),
+          ...cardDetails(edge.card ?? undefined, profiles.friends.get(key), profiles.statuses?.get(key)),
+          ...avatars.get(key),
         },
         presence: friendPresence(online.has(key), edge.last_seen_at),
         ...(edge.last_seen_at === null ? {} : { lastSeenAt: edge.last_seen_at }),
@@ -187,7 +196,7 @@ export function projectSnapshot(
   const friendCards = new Map(friends.map(({ person }) => [person.id, person]));
   return {
     connection: connection ?? "online",
-    self: { ...personView(identity.key, profiles.own.name), ...cardDetails(profiles.own, extVersions(profiles.own.ext)),
+    self: { ...personView(identity.key, profiles.own.name), ...cardDetails(profiles.own, extVersions(profiles.own.ext), profiles.own.status),
       ...avatars.get(identity.key) },
     // sectioning by a chosen tag is a view choice; the peer hands over one list.
     friends: { groups: [{
@@ -196,11 +205,12 @@ export function projectSnapshot(
       friends: friends.sort((a, b) => a.person.name.localeCompare(b.person.name)),
     }] },
     requests: { incoming, outgoing, pendingCount: incoming.filter((request) => request.status === "pending").length },
-    groups: projectGroups(groups, identity.key, (key) => friendCards.get(key) ?? person(key)),
+    groups: projectGroups(groups, identity.key, (key) => friendCards.get(key) ?? person(key), groupAvatars),
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),
     presence: { audience },
     reachability,
     settings,
+    limits: { effective: limits ?? DEFAULT_SOCIAL_LIMITS, current: countLimits(snapshot, groups) },
     devices: projectDevices(devices),
     attempts: Object.fromEntries([...attempts].map(([id, attempt]) => [id, attempt.view])),
     findings: unmapped,

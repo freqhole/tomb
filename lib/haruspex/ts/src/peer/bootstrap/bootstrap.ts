@@ -5,7 +5,7 @@ import type { DeviceOp, IdentityRef } from "../../devices/ops.js";
 import { createGenesis } from "../../devices/statement.js";
 import type { Signer } from "../../identity/signing.js";
 import { ProfileRules, type ProfileRulesError } from "../../social/profile/profile.js";
-import type { Peer, PresenceAudience, Reachability } from "../api.js";
+import type { Peer, PresenceAudience, Reachability, RequestsAnswer, SettingsPatch } from "../api.js";
 import { createLinkHost, type LinkHost, type LinkHostOptions } from "../link-host.js";
 import { createPeerFromLink, type PeerFromLinkOptions } from "../assemble.js";
 import type { Cancel, Clock, IdSource } from "../ports.js";
@@ -14,7 +14,27 @@ export interface CreateIdentityInput {
   readonly name: string;
   readonly bio?: string;
   readonly avatar?: string;
-  readonly settings?: { readonly reachability?: Reachability; readonly presenceAudience?: PresenceAudience };
+  /** the first-run answers, written through `peer.settings` once the identity exists; a setting the app locked keeps its lock. */
+  readonly settings?: {
+    readonly reachability?: Reachability;
+    readonly presenceAudience?: PresenceAudience;
+    readonly requests?: RequestsAnswer;
+  };
+}
+
+/** writes the first-run answers the app has not locked; a refused answer fails the creation. */
+async function writeAnswers(peer: Peer, settings: NonNullable<CreateIdentityInput["settings"]>) {
+  const { locks } = await peer.settings.get();
+  const answers: SettingsPatch = {
+    presence: settings.presenceAudience, requests: settings.requests, reachability: settings.reachability,
+  };
+  const patch = Object.fromEntries(Object.entries(answers)
+    .filter(([name, value]) => value !== undefined && locks[name as keyof SettingsPatch] === undefined));
+  const written = await peer.settings.update(patch);
+  if (!written.ok) {
+    await peer.close();
+    throw new Error(`could not write the first-run settings: ${written.reason}`);
+  }
 }
 
 /** persisted together in one create-if-absent operation; the app chooses the key representation. */
@@ -182,7 +202,9 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
           return result.ok ? { ok: true as const, material } : result;
         });
         if (!saved.ok) return refuse(saved);
-        publish({ phase: "ready", peer: await ports.start(saved.material) });
+        const peer = await ports.start(saved.material);
+        if (profile.settings) await writeAnswers(peer, profile.settings);
+        publish({ phase: "ready", peer });
         return ok;
       });
     },

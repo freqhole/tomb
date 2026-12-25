@@ -3,7 +3,7 @@ import { ed25519Signer } from "../../identity/ed25519.js";
 import { openExistingDatabase } from "../../identity/idbStore.js";
 import { createIndexedDbSocialStore } from "../../social/store/idb.js";
 import { peerCoreSnapshot as createPeerSocialSnapshot } from "../core/ids.js";
-import { assemblePeer } from "../assemble.js";
+import { assemblePeer, type PeerOptions } from "../assemble.js";
 import { randomIds, systemClock } from "../clock.js";
 import { peerKeyFromNodeId } from "../../transport/node-key.js";
 import { createMiddenTransport } from "../../transport/midden-transport.js";
@@ -57,6 +57,8 @@ export interface WebBootstrapOptions {
     readonly reachability?: Reachability;
     readonly presence?: PresenceAudience | { readonly audience?: PresenceAudience };
   };
+  /** the app's social limits over the defaults, for the opened, linked or seeded peer. */
+  readonly limits?: PeerOptions["limits"];
   readonly middenFactory?: MiddenNodeFactory;
   /** optional alias for middenFactory. */
   readonly midden?: MiddenNodeFactory;
@@ -126,7 +128,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
     throw new SeedBootstrapError("seed_ports_override", "a seed cannot use bootstrap port overrides");
   }
   const seeded = options.seed === undefined ? undefined : seedBootstrap(castWorld, options.seed, {
-    storage: options.storage ?? "memory", clock, ids,
+    storage: options.storage ?? "memory", clock, ids, limits: options.limits,
     transport: async material => (await startNode(material)).transport,
   });
   if (!factory) throw new Error("a midden factory is required");
@@ -216,6 +218,10 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
         return created;
       })())
       : createIndexedDbAvatarStore(stores.avatar ?? `${appName}-avatars-v1-${material.identity}`);
+    // the first-run answers are the defaults under any stored choice, so an identity created before
+    // they were written reopens with them; app locks still win.
+    const answers = material.kind === "created" ? material.profile.settings : undefined;
+    const audience = answers?.presenceAudience ?? presenceAudience;
     return assemblePeer({
       identity: { key: material.identity, card },
       store,
@@ -225,8 +231,10 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
       ids,
       devices: { identity: material.identity, ops },
       avatarStore,
-      reachability,
-      presence: presenceAudience ? { audience: presenceAudience } : undefined,
+      reachability: answers?.reachability ?? reachability,
+      presence: audience ? { audience } : undefined,
+      settings: answers?.requests ? { requests: answers.requests } : undefined,
+      limits: options.limits,
     }).peer;
   }
 
@@ -267,6 +275,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
         return {
           store: social,
           card: { displayName: imported.profile?.name ?? "", bio: imported.profile?.bio ?? "" },
+          limits: options.limits,
         };
       },
     },

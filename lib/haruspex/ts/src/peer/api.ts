@@ -10,6 +10,7 @@ import type { DeviceSnapshot } from "../panel/view-models/devices.js";
 import type { FriendAction, FriendListViewModel } from "../panel/view-models/friend-list.js";
 import type { FriendRequestAction, FriendRequestListViewModel } from "../panel/view-models/friend-requests.js";
 import type { VersionNoticeViewModel } from "../panel/view-models/version-notice.js";
+import type { LimitReached, SocialLimitCounts, SocialLimits } from "../social/core/limits.js";
 import type { PresenceAudience } from "../social/profile/presence.js";
 import type { Reachability } from "../social/profile/reachability.js";
 import type { LinkOfferOptions, OpenLinkOffer } from "./core/devices/link.js";
@@ -22,6 +23,7 @@ import type { Cancel } from "./ports.js";
 import type { TraceFeed } from "./trace.js";
 
 export type { OwnProfile, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability };
+export type { LimitReached, SocialLimitCounts, SocialLimits };
 export type {
   PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
 };
@@ -98,7 +100,9 @@ export type PeerFailure =
   /** a profile change broke a profile rule; nothing was written. */
   | { readonly ok: false; readonly reason: "invalid_profile"; readonly error: ProfileUpdateError; readonly detail: string }
   /** the app has fixed this setting; `detail` carries the app's reason. nothing was written. */
-  | { readonly ok: false; readonly reason: "locked"; readonly setting: SettingName; readonly detail: string };
+  | { readonly ok: false; readonly reason: "locked"; readonly setting: SettingName; readonly detail: string }
+  /** the command would grow a collection past its limit (`snapshot.limits`); nothing was written or sent. */
+  | LimitReached;
 
 export type PeerResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
@@ -124,8 +128,10 @@ export interface PeerProfile {
   /** the own profile as stored, with every app namespace. */
   get(): Promise<OwnProfile>;
   /**
-   * validates the change with the profile rules, stores it (name, bio, avatar and accent sync to
-   * this identity's other devices) and sends the disclosed card to friends that are reachable now.
+   * validates the change with the profile rules, stores it (name, bio, avatar, accent and status
+   * sync to this identity's other devices) and sends the disclosed card to friends that are
+   * reachable now. `status` sets the status line or, with null, clears it; the peer's clock clears
+   * it by itself once its `clearAt` passes, also when that happened while the peer was closed.
    */
   update(patch: ProfilePatch): Promise<PeerResult>;
 }
@@ -156,6 +162,11 @@ export interface PeerSnapshot {
   readonly reachability: Reachability;
   /** the privacy settings in effect and the app's locks. */
   readonly settings: PeerSettings;
+  /**
+   * the limits in effect (the defaults with the app's `limits`, clamped to the policy bounds) and
+   * how much of each is used; a command past one answers `limit_reached`.
+   */
+  readonly limits: { readonly effective: SocialLimits; readonly current: SocialLimitCounts };
   readonly devices: DeviceSnapshot;
   /** the state of this peer's add-friend attempt to each person it has asked, by person id. */
   readonly attempts: Readonly<Record<string, AddFriendViewModel>>;

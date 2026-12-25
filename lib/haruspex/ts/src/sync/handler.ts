@@ -37,6 +37,7 @@ export function createSyncHandler(
     ignored(peer: PeerKey, count: number): void;
     rejected(peer: PeerKey, count: number): void;
     overQuota(peer: PeerKey, count: number): void;
+    truncated(peer: PeerKey, count: number): void;
     applied(records: readonly SyncRecord[]): Promise<void>;
     connected?(peer: PeerKey, receivedAvatar: unknown): void;
   },
@@ -78,6 +79,7 @@ export function createSyncHandler(
         const result = await store.apply(batch, peer, kinds);
         if (result.ignored) events.ignored(peer, result.ignored);
         for (const item of result.notOwn) events.finding({ ...item, code: "sync_record_not_own", peer });
+        if (result.truncated) events.truncated(peer, result.truncated);
         if (result.accepted.length) {
           const own = result.accepted.find(({ kind }) => kind === "own_profile");
           if (own) receivedAvatar = own.record.avatar;

@@ -10,6 +10,22 @@ pub const PROFILE_AVATAR_MAX_BYTES: usize = 1_474_560;
 pub const PROFILE_HANDLE_MIN_CHARS: usize = 2;
 pub const PROFILE_HANDLE_MAX_CHARS: usize = 32;
 pub const PROFILE_PRESENTATION_NAMESPACE: &str = "presentation";
+pub const PROFILE_STATUS_MAX_CHARS: usize = 80;
+/// the most code points one status emoji grapheme may carry (a long zwj family sequence fits).
+pub const PROFILE_STATUS_EMOJI_MAX_CODE_POINTS: usize = 16;
+
+/// a short line shown next to a name; `clear_at` (unix milliseconds) is when the owner's clock
+/// removes it. `validate_status` is the only way to build one from untrusted input.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ProfileStatus {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emoji: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clear_at: Option<i64>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -32,6 +48,16 @@ pub enum ProfileRulesError {
     AvatarInvalid,
     #[error("handle is invalid")]
     HandleInvalid,
+    #[error("status is too long")]
+    StatusTooLong,
+    #[error("status contains a control or bidi override character")]
+    StatusForbiddenCharacter,
+    #[error("status emoji must be one emoji")]
+    StatusEmojiInvalid,
+    #[error("status clear time must be a future unix millisecond integer")]
+    StatusClearAtInvalid,
+    #[error("status must be an object with text, emoji and clearAt only")]
+    StatusInvalid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -150,6 +176,15 @@ impl ProfileRules {
     pub fn validate_handle(&self, value: &str) -> Result<String, ProfileRulesError> {
         validate_handle(value)
     }
+
+    /// checks a status; with `now`, a `clearAt` must also lie in the future.
+    pub fn validate_status(
+        &self,
+        value: &serde_json::Value,
+        now: Option<i64>,
+    ) -> Result<ProfileStatus, ProfileRulesError> {
+        validate_status(value, now)
+    }
 }
 
 fn forbidden_text_character(ch: char) -> bool {
@@ -194,6 +229,128 @@ pub fn validate_bio(value: &str) -> Result<String, ProfileRulesError> {
         return Err(ProfileRulesError::BioTooManyLines);
     }
     Ok(normalized.to_owned())
+}
+
+/// a status is `{ text, emoji?, clearAt? }` and nothing else. text follows the display name
+/// character rules, is trimmed and holds at most 80 code points; it may be empty only when an
+/// emoji is set. the emoji is one grapheme by a dependency-free rule shared with ts:
+/// `base (extender | zwj base)*`, where a regional indicator base takes exactly one more regional
+/// indicator. `clearAt` is a positive safe integer, and later than `now` when `now` is given.
+pub fn validate_status(
+    value: &serde_json::Value,
+    now: Option<i64>,
+) -> Result<ProfileStatus, ProfileRulesError> {
+    use serde_json::Value;
+    let Value::Object(map) = value else {
+        return Err(ProfileRulesError::StatusInvalid);
+    };
+    if map
+        .keys()
+        .any(|key| !matches!(key.as_str(), "text" | "emoji" | "clearAt"))
+    {
+        return Err(ProfileRulesError::StatusInvalid);
+    }
+    let Some(Value::String(text)) = map.get("text") else {
+        return Err(ProfileRulesError::StatusInvalid);
+    };
+    if text.chars().any(forbidden_text_character) {
+        return Err(ProfileRulesError::StatusForbiddenCharacter);
+    }
+    let normalized = text.trim();
+    if normalized.chars().count() > PROFILE_STATUS_MAX_CHARS {
+        return Err(ProfileRulesError::StatusTooLong);
+    }
+    let emoji = match map.get("emoji") {
+        None => None,
+        Some(Value::String(emoji)) if one_emoji_grapheme(emoji) => Some(emoji.clone()),
+        Some(_) => return Err(ProfileRulesError::StatusEmojiInvalid),
+    };
+    if normalized.is_empty() && emoji.is_none() {
+        return Err(ProfileRulesError::StatusInvalid);
+    }
+    let clear_at = match map.get("clearAt") {
+        None => None,
+        Some(Value::Number(number)) => {
+            let at = number.as_i64().or_else(|| {
+                number
+                    .as_f64()
+                    .filter(|at| at.fract() == 0.0 && at.abs() <= MAX_SAFE_INTEGER as f64)
+                    .map(|at| at as i64)
+            });
+            match at {
+                Some(at) if at > 0 && at <= MAX_SAFE_INTEGER && now.is_none_or(|now| at > now) => {
+                    Some(at)
+                }
+                _ => return Err(ProfileRulesError::StatusClearAtInvalid),
+            }
+        }
+        Some(_) => return Err(ProfileRulesError::StatusClearAtInvalid),
+    };
+    Ok(ProfileStatus {
+        text: normalized.to_owned(),
+        emoji,
+        clear_at,
+    })
+}
+
+const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
+const ZWJ: char = '\u{200d}';
+
+fn regional_indicator(ch: char) -> bool {
+    ('\u{1f1e6}'..='\u{1f1ff}').contains(&ch)
+}
+
+fn emoji_extender(ch: char) -> bool {
+    matches!(ch,
+        '\u{fe00}'..='\u{fe0f}'
+        | '\u{1f3fb}'..='\u{1f3ff}'
+        | '\u{20e3}'
+        | '\u{e0020}'..='\u{e007f}'
+        | '\u{0300}'..='\u{036f}')
+}
+
+fn emoji_base(ch: char) -> bool {
+    ch != ZWJ && !emoji_extender(ch) && !forbidden_text_character(ch) && !ch.is_whitespace()
+}
+
+fn one_emoji_grapheme(value: &str) -> bool {
+    let chars: Vec<char> = value.chars().collect();
+    if chars.is_empty() || chars.len() > PROFILE_STATUS_EMOJI_MAX_CODE_POINTS {
+        return false;
+    }
+    let mut index = 0;
+    let base = |index: &mut usize| {
+        let Some(&ch) = chars.get(*index).filter(|ch| emoji_base(**ch)) else {
+            return false;
+        };
+        *index += 1;
+        if regional_indicator(ch) {
+            if !chars
+                .get(*index)
+                .is_some_and(|next| regional_indicator(*next))
+            {
+                return false;
+            }
+            *index += 1;
+        }
+        true
+    };
+    if !base(&mut index) {
+        return false;
+    }
+    while let Some(&ch) = chars.get(index) {
+        if emoji_extender(ch) {
+            index += 1;
+        } else if ch == ZWJ {
+            index += 1;
+            if !base(&mut index) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn validate_avatar(value: &str) -> Result<(), ProfileRulesError> {

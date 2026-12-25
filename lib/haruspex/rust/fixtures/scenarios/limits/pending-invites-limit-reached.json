@@ -1,0 +1,20 @@
+{
+  "name": "pending-invites-limit-reached",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "peers": { "nancy": { "limits": { "pendingInvites": 1 } } },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "fritzi", "refused": { "reason": "limit_reached", "limit": "pendingInvites", "max": 1, "current": 1 } } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "garden club", "pendingInvites": [{ "peer": "sluggo" }] }] } } },
+    { "peer": "nancy", "expect": { "limits": { "effective": { "pendingInvites": 1 }, "current": { "pendingInvites": 1 } } } },
+    { "peer": "fritzi", "expect": { "groups": { "invites": { "$length": 0 } } } }
+  ]
+}

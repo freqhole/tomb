@@ -25,9 +25,10 @@ import { seedSocial } from "./social.js";
 const name = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const pair = { from: name, to: name };
 const worldSchema = z.strictObject({
-  version: z.literal(2),
+  version: z.literal(3),
   people: z.record(name, z.strictObject({
     name: z.string(), bio: z.string(), accent: z.int(), seed: name,
+    status: z.strictObject({ text: z.string(), emoji: z.string().optional() }).optional(),
   })),
   friends: z.array(z.strictObject({ ...pair, tags: z.array(z.string()) })),
   requests: z.array(z.strictObject(pair)),
@@ -91,7 +92,7 @@ async function seedGroups(
       const id = groupId(group.name);
       const at = UnixMillisSchema.parse(group.createdAt);
       const card = GroupCardSchema.parse({
-        name: group.name, description: group.description, accent: group.accent,
+        name: group.name, description: group.description, accent: group.accent, created_at: at,
       });
       const owner = people.get(group.owner)!;
       if (group.owner === localName) {
@@ -138,7 +139,8 @@ export class SeedBootstrapError extends Error {
 const castSecret = (label: string) => sha256(`haruspex-cast:${label}`);
 
 /** prepares an isolated memory bootstrap. the host supplies transport, not storage. */
-export function seedBootstrap(input: unknown, name: string, runtime: Pick<BootstrapPorts<P2PIdentity>, "clock" | "ids"> & {
+export function seedBootstrap(input: unknown, name: string, runtime: Pick<BootstrapPorts<P2PIdentity>, "clock" | "ids"> &
+  Pick<PeerOptions, "limits"> & {
   readonly storage: "memory" | "indexeddb";
   transport(key: P2PIdentity): Transport | Promise<Transport>;
 }): BootstrapPorts<P2PIdentity> {
@@ -154,10 +156,14 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
     const person = world.people[key];
     const display = rules.validateDisplayName(person.name);
     const bio = rules.validateBio(person.bio);
-    if (!display.ok || !display.value || !bio.ok) throw new Error(`invalid seed profile: ${key}`);
+    const status = person.status === undefined ? undefined : rules.validateStatus(person.status);
+    if (!display.ok || !display.value || !bio.ok || (status !== undefined && !status.ok)) {
+      throw new Error(`invalid seed profile: ${key}`);
+    }
     if (!Object.hasOwn(world.settings, key)) throw new Error(`missing seed settings: ${key}`);
     return [key, {
       profile: { name: display.value, bio: bio.value, accent: person.accent },
+      status: status?.ok ? status.value : undefined,
       seed: person.seed, signer: ed25519Signer(castSecret(person.seed)),
     }];
   }));
@@ -175,7 +181,7 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
   }
 
   const { clock, ids } = runtime;
-  const { signer, seed, profile: { name: displayName, bio, accent } } = people.get(name)!;
+  const { signer, seed, status, profile: { name: displayName, bio, accent } } = people.get(name)!;
   const node_id = nodeIdFromPeerKey(signer.key);
   if (node_id === undefined) throw new Error("demo key cannot be used by the transport");
   const settings = world.settings[name];
@@ -230,14 +236,14 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
       const options: PeerOptions = {
         identity: { key: material.identity, card: { displayName, bio } },
         store: social, devices: { identity: material.identity, ops },
-        transport, signer, clock, ids,
+        transport, signer, clock, ids, limits: runtime.limits,
         directory: { nameOf: key => peers.get(key) },
       };
       const staging = new CoreContext(options, createTrace(clock));
       for (const key of peers.keys()) await staging.remember(key);
       await saveSettings(staging, { reachability: settings.reachability, audience: settings.presenceAudience });
       const { peer } = assemblePeer(options);
-      const updated = await peer.profile.update({ accent });
+      const updated = await peer.profile.update(status === undefined ? { accent } : { accent, status });
       if (!updated.ok) {
         await peer.close();
         throw new Error(`could not seed profile: ${updated.reason}`);

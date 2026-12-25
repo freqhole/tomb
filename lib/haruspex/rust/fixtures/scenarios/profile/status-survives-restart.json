@@ -1,0 +1,26 @@
+{
+  "name": "status-survives-restart",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "on holiday", "emoji": "\u2600\ufe0f", "clearAt": 1700003600000 } } } },
+    { "settle": true },
+    { "restart": "nancy" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "profile": { "status": { "text": "on holiday", "emoji": "\u2600\ufe0f", "clearAt": 1700003600000 } } } },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "status": { "text": "on holiday", "clearAt": 1700003600000 } } } },
+    { "restart": "sluggo" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "status": { "text": "on holiday" } } } } },
+    { "advance": "1h" },
+    { "peer": "nancy", "expect": { "profile": { "status": null } } },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "status": null } } } },
+    { "restart": "nancy" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "profile": { "status": null } } }
+  ]
+}

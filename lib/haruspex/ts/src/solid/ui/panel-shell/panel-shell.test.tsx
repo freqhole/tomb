@@ -103,26 +103,33 @@ describe("panel shell", () => {
 
   it("reports tab clicks and pins the primary action after the body", () => {
     const onSelect = vi.fn();
+    const [selected, setSelected] = createSignal("friends");
     const host = document.createElement("div");
     document.body.appendChild(host);
     const dispose = render(() => (
       <PanelPopover
         ariaLabel="panel"
         tabs={[{ id: "friends", label: "friends", count: 3 }, { id: "requests", label: "requests" }]}
-        selected="friends"
-        onSelect={onSelect}
+        selected={selected()}
+        onSelect={tab => { onSelect(tab); setSelected(tab); }}
         primaryAction={<button type="button">add friend</button>}
       >
-        <p>body</p>
+        <p>body <input aria-label="draft" /></p>
       </PanelPopover>
     ), host);
     try {
       const tabs = host.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+      const draft = host.querySelector("input")!;
+      draft.value = "keep me";
       expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
       tabs[1]?.click();
       expect(onSelect).toHaveBeenCalledWith("requests");
       const body = host.querySelector('[role="tabpanel"]');
-      expect(body?.nextElementSibling?.textContent).toBe("add friend");
+      const action = host.querySelector(".hx-panel-popover__action");
+      expect(body?.textContent?.trim()).toBe("body");
+      expect(body?.querySelector("input")?.value).toBe("keep me");
+      expect(action?.textContent).toBe("add friend");
+      expect(body!.compareDocumentPosition(action!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     } finally {
       dispose();
       host.remove();

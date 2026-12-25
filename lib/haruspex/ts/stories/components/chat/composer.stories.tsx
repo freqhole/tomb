@@ -77,6 +77,6 @@ export const WithAppPanel: Story = {
 export const NarrowWidth: Story = {
   name: "narrow width",
   args: { draft: "for saturday, the long list", attachments, onRemoveAttachment: fn(), panel: appPanel },
-  decorators: [Story => <div style={{ "inline-size": "320px", "max-inline-size": "100%" }}><Story /></div>],
+  decorators: [Story => <div style={{ "inline-size": "var(--hx-compact-preview-width)", "max-inline-size": "100%" }}><Story /></div>],
   parameters: about("attachments and the panel in a 320px column."),
 };

@@ -125,6 +125,7 @@ async fn handle_profile_request(service: &FriendzService) -> FriendzResponse {
             profile_updated_at: p.profile_updated_at.clone(),
             is_hub: p.is_hub,
             ext: None,
+            status: None,
         })),
         None => FriendzResponse::None,
     }

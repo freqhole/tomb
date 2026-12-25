@@ -3,7 +3,6 @@
 import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
-import { CollapsibleSection } from "./collapsible-section.jsx";
 import { FilterChips } from "./filter-chips.jsx";
 import { ListSearch } from "./list-search.jsx";
 
@@ -20,7 +19,7 @@ it("filters by typed text and clears from the button or escape, keeping focus in
   const { host, dispose } = mount(() => <ListSearch value={value()} onInput={onInput} label="search friends" />);
   try {
     const input = host.querySelector("input")!;
-    expect(input.getAttribute("aria-label")).toBe("search friends");
+    expect(input.labels?.[0]?.textContent).toBe("search friends");
     expect(host.querySelector("button")).toBeNull();
     input.value = "slu";
     input.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -71,22 +70,4 @@ it("renders nothing without options", () => {
   const { host, dispose } = mount(() => <FilterChips label="filter" options={[]} selected={[]} onChange={vi.fn()} />);
   expect(host.innerHTML).toBe("");
   dispose();
-});
-
-it("shows a heading with its count and reports toggles while the parent keeps the state", () => {
-  const [open, setOpen] = createSignal(false);
-  const { host, dispose } = mount(() => (
-    <CollapsibleSection heading="offline" count={3} open={open()} onToggle={setOpen}><p>row</p></CollapsibleSection>
-  ));
-  try {
-    const toggle = host.querySelector("button")!;
-    expect(toggle.textContent).toBe("offline(3)");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(host.querySelector("p")).toBeNull();
-    toggle.click();
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(host.querySelector("p")?.textContent).toBe("row");
-  } finally {
-    dispose();
-  }
 });

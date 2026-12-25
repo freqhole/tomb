@@ -7,7 +7,10 @@ use crate::identity::PeerKey;
 use crate::protocol::{KindEntry, RegisteredKind};
 
 pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
-pub const DEVICE_SYNC_VERSION: u32 = 2;
+/// 3 adds per-label clocks on friend edges (`alias_hlc`, `tag_hlc`) and the answer side sending back
+/// what its merge changed; a session below 3 sends the old shape.
+pub const DEVICE_SYNC_VERSION: u32 = 3;
+pub(crate) const LABEL_CLOCKS_VERSION: u32 = 3;
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_ITEMS: usize = 500;
 pub(crate) const MAX_RECORDS: usize = 200;

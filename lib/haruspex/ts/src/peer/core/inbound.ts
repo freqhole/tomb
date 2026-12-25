@@ -28,10 +28,10 @@ import type { CoreContext } from "./context.js";
 import { isFriend } from "./devices/directory.js";
 import { agreesOnGroups } from "./groups/wire.js";
 import { decisionIds, scopeFor } from "./ids.js";
-import { capPending } from "./pending-cap.js";
+import { capPending } from "./limits/pending.js";
 import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
-import { profileReply, receiveProfileExt } from "./profile/index.js";
+import { profileReply, receiveProfileExt, receiveProfileStatus } from "./profile/index.js";
 import { admitFrame, reachabilityFor } from "./reachability/inbound.js";
 import { frameClass, messageClass } from "./reachability/frame.js";
 import { hold } from "./relay/hold.js";
@@ -166,6 +166,7 @@ async function onProfileResponse(ctx: CoreContext, from: PeerKey, message: Profi
   if (!stored.ok) ctx.emergent("profile_response_failed", ctx.describe(stored.error), from);
   else {
     await receiveProfileExt(ctx, from, message.ext);
+    await receiveProfileStatus(ctx, from, message.status);
     if (avatar !== undefined) await ctx.avatars.cleanup();
   }
 }

@@ -1,5 +1,6 @@
 /** private, registry-based social inbox contracts and memory adapter. */
 export * from "./model.js";
+export * from "./app-display.js";
 export { dispatchInboxAuthorized, listInboxAuthorized } from "./access.js";
 export type { InboxReadError, InboxWriteError } from "./access.js";
 export { inboxItemBodySpec, inboxItemFromWire, inboxItemToWire } from "./record.js";

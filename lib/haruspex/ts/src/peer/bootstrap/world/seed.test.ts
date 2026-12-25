@@ -117,7 +117,10 @@ it("opens every cast member with the frozen key, profile, settings and active ge
   const vectors = Object.fromEntries(await Promise.all(Object.entries(castWorld.people).map(async ([name, person]) => {
     const peer = await open(name);
     const snapshot = await peer.snapshot();
-    expect(await peer.profile.get()).toMatchObject({ name: person.name, bio: person.bio, accent: person.accent });
+    expect(await peer.profile.get()).toMatchObject({
+      name: person.name, bio: person.bio, accent: person.accent,
+      status: "status" in person ? person.status : null,
+    });
     const settings = castWorld.settings[name as keyof typeof castWorld.settings];
     expect(snapshot).toMatchObject({
       reachability: settings.reachability,
@@ -155,8 +158,12 @@ it("two independently seeded friends see each other online without sending frien
   const nancy = await open("nancy");
   const sluggo = await open("sluggo");
   await network.settle();
+  // sluggo pushes his seeded status while nancy is up; nancy's went out before sluggo started and
+  // nothing asks for a profile on reconnect, so sluggo does not see hers.
   expect((await nancy.snapshot()).friends.groups[0].friends).toContainEqual(
-    expect.objectContaining({ person: expect.objectContaining({ id: sluggo.key }), presence: "online" }),
+    expect.objectContaining({
+      person: expect.objectContaining({ id: sluggo.key, status: castWorld.people.sluggo.status }), presence: "online",
+    }),
   );
   expect((await sluggo.snapshot()).friends.groups[0].friends).toContainEqual(
     expect.objectContaining({ person: expect.objectContaining({ id: nancy.key }), presence: "online" }),

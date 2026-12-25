@@ -8,13 +8,14 @@ import {
 import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 
 export type {
-  OwnProfile, Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerLinkOffer, PeerProfile, PeerResult, PeerSnapshot,
-  PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability,
+  LimitReached, OwnProfile, Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerLinkOffer, PeerProfile, PeerResult,
+  PeerSnapshot, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability, SocialLimitCounts, SocialLimits,
 } from "./api.js";
 export type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "./groups.js";
 export type { LinkApprovalGate } from "../devices/link/existing.js";
 export type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 export type { DevicePlatform } from "../sync/records.js";
+export type { ProfileStatus } from "../social/profile/profile.js";
 export type { LinkOfferOptions } from "./core/devices/link.js";
 export type { PeerOptions };
 export type { PeerFromLinkOptions };

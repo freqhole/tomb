@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { expect, it, vi } from "vitest";
 import type { FriendListViewModel } from "../../../panel/view-models/friend-list.js";
 import type { GroupResult, PeerGroupsSnapshot } from "../../../peer/groups.js";
+import { GroupInvitations } from "../groups/group-invitations.jsx";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { GroupsTab } from "./groups-tab.jsx";
 
@@ -55,21 +56,34 @@ function mount(data: PeerGroupsSnapshot, groups = actions(), friends = friendLis
   return { host, dispose, groups };
 }
 
+async function chooseMemberRemove(host: HTMLElement, name: string) {
+  Array.from(host.querySelectorAll<HTMLElement>(".hx-group-panel__member"))
+    .find(row => row.textContent?.includes(name))?.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
+  const item = await vi.waitFor(() => {
+    const found = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find(entry => entry.textContent?.includes("groups-remove-member"));
+    expect(found).toBeDefined();
+    return found!;
+  });
+  item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(host.querySelector(".hx-group-panel__member .hx-button--danger")).not.toBeNull());
+  host.querySelector<HTMLButtonElement>(".hx-group-panel__member .hx-button--danger")?.click();
+}
+
 it("shows owner controls and limits the invite picker to friends who are not members", async () => {
   const ui = mount(snapshot([ownedGroup]));
   try {
-    ui.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
+    ui.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
     expect(ui.host.textContent).toContain("sluggo");
     ui.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
     expect(ui.host.querySelector('[data-tour="group-invite-picker"]')?.textContent).toContain("groups-invite-picker");
     expect(ui.host.textContent).toContain("fritzi");
     expect(ui.host.textContent).not.toContain("butch");
-    Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-group-panel__row"))
+    Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-group-panel__invite .hx-group-panel__member"))
       .find(row => row.textContent?.includes("fritzi"))
-      ?.querySelector<HTMLButtonElement>("button")?.click();
+      ?.querySelector<HTMLButtonElement>(".hx-group-panel__invite-button")?.click();
     await vi.waitFor(() => expect(ui.groups.invite).toHaveBeenCalledWith("group-one", fritzi.id));
-    ui.host.querySelector<HTMLButtonElement>('[aria-label="groups-remove-member"]')?.click();
-    ui.host.querySelector<HTMLButtonElement>(".hx-flow-notice .hx-button--danger")?.click();
+    await chooseMemberRemove(ui.host, "sluggo");
     await vi.waitFor(() => expect(ui.groups.removeMember).toHaveBeenCalledOnce());
     expect(ui.groups.removeMember).toHaveBeenCalledWith("group-one", sluggo.id);
   } finally {
@@ -83,7 +97,7 @@ it("lists owned and joined groups newest first, searchable, with no open button"
   const newer = { ...groupCard, id: "newer", name: "new club", role: "member" as const, createdAt: "2025-06-01T00:00:00Z" };
   const ui = mount(snapshot([{ ...ownedGroup, ...older }], [newer]));
   try {
-    const names = () => Array.from(ui.host.querySelectorAll('[role="listitem"] .hx-person__name')).map(node => node.textContent);
+    const names = () => Array.from(ui.host.querySelectorAll('[role="listitem"] .hx-people-row__name')).map(node => node.textContent);
     expect(names()).toEqual(["new club", "old club"]);
     expect(ui.host.textContent).toContain("groups-created-on");
     expect(Array.from(ui.host.querySelectorAll("button")).some(button => button.textContent === "groups-open")).toBe(false);
@@ -101,7 +115,7 @@ it("keeps member details private and lets a member leave", async () => {
   const memberGroup = { ...groupCard, role: "member" as const };
   const ui = mount(snapshot([], [memberGroup]));
   try {
-    ui.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
+    ui.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
     expect(ui.host.textContent).toContain("groups-owner");
     expect(ui.host.textContent).not.toContain("groups-members");
     ui.host.querySelector<HTMLButtonElement>(".hx-button--danger")?.click();
@@ -117,18 +131,19 @@ it("keeps member details private and lets a member leave", async () => {
 it("creates, renames, and deletes groups through their confirmation controls", async () => {
   const ui = mount(snapshot([ownedGroup]));
   try {
-    const toggle = ui.host.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    toggle.click();
+    ui.host.querySelector<HTMLButtonElement>('button[aria-label="groups-new"]')!.click();
+    const submit = ui.host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(submit.disabled).toBe(true);
     const createName = ui.host.querySelector<HTMLInputElement>("input[required]")!;
     createName.value = " new group ";
     createName.dispatchEvent(new Event("input", { bubbles: true }));
     expect(createName.value).toBe(" new group ");
+    expect(submit.disabled).toBe(false);
     ui.host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(ui.groups.create).toHaveBeenCalledWith("new group", { description: "" }));
     await vi.waitFor(() => expect(ui.host.querySelector("input[required]")).toBeNull());
 
-    ui.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
+    ui.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
     Array.from(ui.host.querySelectorAll<HTMLButtonElement>("button"))
       .find(button => button.textContent === "groups-rename")?.click();
     const renameName = ui.host.querySelector<HTMLInputElement>("form input")!;
@@ -148,7 +163,7 @@ it("creates, renames, and deletes groups through their confirmation controls", a
   }
 });
 
-it("reports invalid stored peer ids when inviting or removing", () => {
+it("reports invalid stored peer ids when inviting or removing", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const badPerson = { ...fritzi, id: "invalid" };
   const friends = {
@@ -162,17 +177,15 @@ it("reports invalid stored peer ids when inviting or removing", () => {
   const inviteUi = mount(snapshot([ownedGroup]), actions(), friends);
   const removeUi = mount(snapshot([badGroup]));
   try {
-    inviteUi.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
+    inviteUi.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
     inviteUi.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
-    Array.from(inviteUi.host.querySelectorAll<HTMLElement>(".hx-group-panel__row"))
-      .find(row => row.textContent?.includes("fritzi"))?.querySelector<HTMLButtonElement>("button")?.click();
+    Array.from(inviteUi.host.querySelectorAll<HTMLElement>(".hx-group-panel__invite .hx-group-panel__member"))
+      .find(row => row.textContent?.includes("fritzi"))?.querySelector<HTMLButtonElement>(".hx-group-panel__invite-button")?.click();
     expect(inviteUi.host.querySelector('[role="alert"]')?.textContent).toBe("groups-error-failed");
     expect(inviteUi.groups.invite).not.toHaveBeenCalled();
 
-    removeUi.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
-    Array.from(removeUi.host.querySelectorAll<HTMLElement>(".hx-group-panel__row"))
-      .find(row => row.textContent?.includes("fritzi"))?.querySelector<HTMLButtonElement>("button")?.click();
-    removeUi.host.querySelector<HTMLButtonElement>(".hx-flow-notice .hx-button--danger")?.click();
+    removeUi.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
+    await chooseMemberRemove(removeUi.host, "fritzi");
     expect(removeUi.host.querySelector('[role="alert"]')?.textContent).toBe("groups-error-failed");
     expect(removeUi.groups.removeMember).not.toHaveBeenCalled();
   } finally {
@@ -184,30 +197,38 @@ it("reports invalid stored peer ids when inviting or removing", () => {
   }
 });
 
-it("accepts incoming invitations and retries an unreachable friend invite", async () => {
-  const incoming = mount(snapshot([], [], [invite, secondInvite]));
+it("accepts or declines invitations from the inbox card", async () => {
+  const groups = actions();
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <UiI18nProvider translate={(key, ..._args) => key}>
+    <GroupInvitations invitations={snapshot([], [], [invite, secondInvite]).invites} groups={groups} />
+  </UiI18nProvider>, host);
   try {
-    incoming.host.querySelector<HTMLButtonElement>(".hx-button--primary")?.click();
-    await vi.waitFor(() => expect(incoming.groups.respondToInvite).toHaveBeenCalledWith("invite-one", "accept"));
-    incoming.host.querySelectorAll<HTMLElement>(".hx-flow-notice")[1]
-      ?.querySelector<HTMLButtonElement>(".hx-button--secondary")?.click();
-    await vi.waitFor(() => expect(incoming.groups.respondToInvite).toHaveBeenCalledWith("invite-two", "decline"));
+    const accept = host.querySelector<HTMLButtonElement>('[data-tour="group-invitation-accept"]')!;
+    const decline = host.querySelectorAll<HTMLButtonElement>('[data-variant="secondary"]')[1];
+    accept.click();
+    await vi.waitFor(() => expect(decline.disabled).toBe(false));
+    expect(groups.respondToInvite).toHaveBeenCalledWith("invite-one", "accept");
+    decline.click();
+    await vi.waitFor(() => expect(groups.respondToInvite).toHaveBeenCalledWith("invite-two", "decline"));
   } finally {
-    incoming.dispose();
-    incoming.host.remove();
+    dispose();
+    host.remove();
   }
+});
 
+it("retries an unreachable friend invite", async () => {
   const api = actions();
   api.invite
     .mockResolvedValueOnce({ ok: false, reason: "unreachable", detail: "offline" })
     .mockResolvedValueOnce({ ok: true, value: "invite-new" });
   const ui = mount(snapshot([ownedGroup]), api);
   try {
-    ui.host.querySelector<HTMLButtonElement>(".hx-open-row")?.click();
+    ui.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
     ui.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
-    Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-group-panel__row"))
+    Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-group-panel__invite .hx-group-panel__member"))
       .find(row => row.textContent?.includes("fritzi"))
-      ?.querySelector<HTMLButtonElement>("button")?.click();
+      ?.querySelector<HTMLButtonElement>(".hx-group-panel__invite-button")?.click();
     await vi.waitFor(() => expect(ui.host.textContent).toContain("groups-invite-unreachable"));
     Array.from(ui.host.querySelectorAll<HTMLButtonElement>("button"))
       .find(button => button.textContent === "groups-invite-retry")?.click();

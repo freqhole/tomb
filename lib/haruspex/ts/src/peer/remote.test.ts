@@ -58,7 +58,9 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
           ? { ok: true, ...(call.reply.value === undefined ? {} : { value: call.reply.value }) }
           : { ok: false, reason: call.reply.error.code, detail: call.reply.error.message });
       } else if (call.reply.ok) {
-        expect(result).toEqual(call.request.method === "profileGet" ? call.reply.value : { ok: true });
+        // a bridge from before the status sends none, which reads as no status.
+        expect(result).toEqual(call.request.method === "profileGet"
+          ? { status: null, ...call.reply.value as object } : { ok: true });
       } else {
         const { code, message, capability, profileError } = call.reply.error;
         expect(result).toEqual(code === "not_implemented"
@@ -138,8 +140,10 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
 
 describe("createRemotePeer", () => {
   it("keeps an older bridge read-only without accepting a malformed profile", async () => {
-    const { profile: own, avatars: _avatars, friendProfileExt: _friendExt, versionNotices: _notices, ...base } =
-      fixture("snapshot.json") as Record<string, unknown>;
+    const {
+      profile: own, avatars: _avatars, friendProfileExt: _friendExt, friendStatus: _friendStatus,
+      versionNotices: _notices, ...base
+    } = fixture("snapshot.json") as Record<string, unknown>;
     let snapshot: unknown = base;
     const call = vi.fn(() => ({ ok: true as const, value: snapshot }));
     const peer = createRemotePeer(createLoopbackChannel(call));
@@ -232,6 +236,26 @@ describe("createRemotePeer", () => {
     expect(await peer.settings.update({ requests: "allowed" })).toEqual({
       ok: false, reason: "locked", setting: "requests",
       detail: "requests is set by the app: a school account",
+    });
+  });
+
+  it("maps typed limit_reached replies and the bridge limits, clamped, into the snapshot", async () => {
+    const snapshot = { ...(fixture("snapshot.json") as Record<string, unknown>), limits: { friends: 2, groups: 0 } };
+    const limited = { code: "limit_reached", message: "friends limit reached (2 of 2)", limit: "friends", max: 2, current: 2 };
+    const peer = createRemotePeer(createLoopbackChannel(({ method }) => {
+      if (method === "snapshot") return { ok: true, value: snapshot };
+      if (method === "groupCreate") return { ok: false, error: { ...limited, limit: "groups", max: 1, current: 1 } };
+      if (method === "unblock") return { ok: false, error: { code: "limit_reached", message: "no fields" } };
+      return { ok: false, error: limited };
+    }));
+
+    expect(await peer.respondToRequest("request-1", "accept")).toEqual({
+      ok: false, reason: "limit_reached", limit: "friends", max: 2, current: 2, detail: limited.message,
+    });
+    expect(await peer.groups.create("garden")).toMatchObject({ ok: false, reason: "limit_reached", limit: "groups", max: 1 });
+    expect(await peer.unblock(KEYS.irma)).toEqual({ ok: false, reason: "failed", detail: "no fields" });
+    expect((await peer.snapshot()).limits).toMatchObject({
+      effective: { friends: 2, groups: 1, notificationDisplay: 99 }, current: { friends: 2, pendingRequests: 1 },
     });
   });
 

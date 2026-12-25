@@ -1,4 +1,4 @@
-type Tab = "friends" | "requests" | "profile" | "settings";
+export type Tab = "friends" | "inbox" | "settings";
 
 function findControl(root: HTMLElement, selector: string, signal: AbortSignal): Promise<HTMLElement> {
   return new Promise((resolve, reject) => {
@@ -29,6 +29,16 @@ export function createPanelScenarioControls(panel: () => HTMLElement | undefined
     return findControl(root, selector, signal);
   };
   const control = (name: string, signal: AbortSignal) => find(`[data-tour="${name}"]`, signal);
+  const openAddFriend = async (signal: AbortSignal) => {
+    // an empty friends list offers "add friend" directly; otherwise it sits in the add menu.
+    const trigger = await find('[data-tour="friend-actions"], [data-tour="add-friend"]', signal);
+    if (trigger.dataset.tour === "add-friend") { click(trigger); return; }
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const id = trigger.getAttribute("aria-controls");
+    if (!id) throw new Error("friend actions menu did not open");
+    const item = await findControl(trigger.ownerDocument.body, `#${CSS.escape(id)} [data-tour="add-friend"]`, signal);
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  };
   const openTab = async (tab: Tab | undefined, signal: AbortSignal) => {
     const trigger = await control("panel-trigger", signal);
     if (trigger.getAttribute("aria-expanded") !== "true") click(trigger);
@@ -37,5 +47,5 @@ export function createPanelScenarioControls(panel: () => HTMLElement | undefined
       if (button.getAttribute("aria-selected") !== "true") click(button);
     }
   };
-  return { control, find, openTab };
+  return { control, find, openAddFriend, openTab };
 }

@@ -112,27 +112,21 @@ impl World {
         let signer = Arc::new(Ed25519Signer::from_seed(&material.key));
         let transport =
             transport.unwrap_or_else(|| Arc::new(self.network.transport_for(signer.key().clone())));
-        let (profile, settings) = match &material.origin {
-            BootstrapOrigin::Created { profile } => (
-                SenderProfile {
-                    name: profile.name.clone(),
-                    bio: profile.bio.clone(),
-                    avatar: profile.avatar.clone(),
-                    accent: None,
-                },
-                profile.settings.as_ref(),
-            ),
+        let profile = match &material.origin {
+            BootstrapOrigin::Created { profile } => SenderProfile {
+                name: profile.name.clone(),
+                bio: profile.bio.clone(),
+                avatar: profile.avatar.clone(),
+                accent: None,
+            },
             BootstrapOrigin::Linked { bundle } => {
                 let card: ContactProfile = serde_json::from_value(json!(bundle.profile)).unwrap();
-                (
-                    SenderProfile {
-                        name: card.name,
-                        bio: card.bio,
-                        avatar: card.avatar,
-                        accent: card.accent,
-                    },
-                    None,
-                )
+                SenderProfile {
+                    name: card.name,
+                    bio: card.bio,
+                    avatar: card.avatar,
+                    accent: card.accent,
+                }
             }
             _ => panic!("unknown bootstrap material"),
         };
@@ -144,10 +138,6 @@ impl World {
             self.clock.clone(),
             Arc::new(SeqIds::new("bootstrap")),
         );
-        if let Some(settings) = settings {
-            options.reachability = settings.reachability.unwrap_or_default();
-            options.initial_audience = settings.presence_audience.unwrap_or_default();
-        }
         let ops = Arc::new(MemoryDeviceOpStore::default());
         ops.add(&material.identity, &material.ops, &DeviceLimits::default())
             .await
@@ -314,6 +304,7 @@ async fn run(fixture: Fixture) {
                         actual["bio"] = json!(snapshot.profile.card.bio);
                         actual["reachability"] = json!(snapshot.reachability);
                         actual["presenceAudience"] = json!(snapshot.audience);
+                        actual["requests"] = json!(snapshot.settings.requests);
                         actual["sameIdentity"] =
                             json!(material.as_ref().is_some_and(
                                 |material| material.identity == snapshot.social.local_peer
@@ -436,15 +427,48 @@ async fn shared_bootstrap_scenarios() {
         .map(|entry| entry.unwrap().path())
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 9);
+    assert_eq!(paths.len(), 10);
     for path in paths {
+        let stem = path.file_stem().unwrap().to_str().unwrap();
         let fixture: Fixture = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(path.file_stem().unwrap().to_str().unwrap(), fixture.name);
+        assert_eq!(stem, fixture.name);
         println!("{}", fixture.name);
         tokio::time::timeout(Duration::from_secs(5), run(fixture))
             .await
             .unwrap_or_else(|_| panic!("{} did not complete", path.display()));
     }
+}
+
+#[tokio::test]
+async fn legacy_identity_reopens_with_its_first_run_answers() {
+    let world = World::new(Setup::default(), false);
+    let input = serde_json::from_value(json!({
+        "name": "nancy",
+        "settings": { "presenceAudience": "nobody", "reachability": "nobody", "requests": "not_allowed" },
+    }))
+    .unwrap();
+    let material = BootstrapMaterial::created(cast_seed("nancy"), input).unwrap();
+    // an identity created before the answers were stored: only the material carries them.
+    world
+        .store
+        .records
+        .create_if_absent(&material)
+        .await
+        .unwrap();
+    let bootstrap = world.bootstrap(cast_seed("nancy.phone"));
+    bootstrap.open().await.unwrap();
+    let BootstrapState::Ready { peer } = bootstrap.state() else {
+        panic!("expected a ready peer");
+    };
+    let snapshot = peer.snapshot().await.unwrap();
+    assert_eq!(
+        json!([
+            snapshot.audience,
+            snapshot.reachability,
+            snapshot.settings.requests
+        ]),
+        json!(["nobody", "nobody", "not_allowed"])
+    );
 }
 
 #[tokio::test]
@@ -568,6 +592,12 @@ mod storage {
                     snapshot.profile.card.accent,
                     world["people"][&name]["accent"].as_i64()
                 );
+                let status = &world["people"][&name]["status"];
+                assert_eq!(
+                    serde_json::to_value(&snapshot.profile.status).unwrap(),
+                    status.clone(),
+                    "{name}"
+                );
                 assert_eq!(
                     serde_json::to_value(snapshot.reachability).unwrap(),
                     world["settings"][&name]["reachability"]
@@ -683,6 +713,28 @@ mod storage {
                     if available == "fritzi, nancy, rollo, sluggo"
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn remote_first_run_answers_and_host_limits_reach_the_peer() {
+        use haruspex::social::{SocialLimitName, SocialLimits};
+        let mut options = BootstrapOptions::new("unused-memory-data");
+        options.memory = true;
+        options.limits = SocialLimits::resolve([(SocialLimitName::Groups, 8.0)]);
+        let bridge = PeerBridge::from_bootstrap(open_bootstrap(options).await.unwrap());
+        // the params ts/src/peer/bootstrap/remote.ts sends for the first-run answers.
+        let settings = json!({ "presenceAudience": "everyone", "requests": "not_allowed", "reachability": "open" });
+        let created = bridge
+            .handle(json!({ "method": "bootstrap_create_identity", "params": { "name": "nancy", "settings": settings } }))
+            .await;
+        assert_eq!(created, json!({ "ok": true, "value": null }));
+        let snapshot = bridge
+            .handle(json!({ "method": "snapshot", "params": {} }))
+            .await;
+        assert_eq!(snapshot["value"]["settings"]["requests"], "not_allowed");
+        assert_eq!(snapshot["value"]["settings"]["presence"], "everyone");
+        assert_eq!(snapshot["value"]["settings"]["reachability"], "open");
+        assert_eq!(snapshot["value"]["limits"]["groups"], 8);
     }
 
     #[tokio::test]

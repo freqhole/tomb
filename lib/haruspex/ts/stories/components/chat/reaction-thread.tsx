@@ -16,7 +16,7 @@ export const castAvatar = (message: ChatMessage) => {
   const person = Object.values(people).find(candidate => candidate.id === message.authorId);
   return person && <span class={`hx-avatar hx-avatar--${person.tone}`} aria-hidden="true">
     {person.picture
-      ? <img src={person.picture} alt="" style={{ width: "100%", height: "100%", "object-fit": "cover", "border-radius": "50%" }} />
+      ? <img src={person.picture} alt="" style={{ width: "100%", height: "100%", "object-fit": "cover", "border-radius": "var(--hx-radius-full)" }} />
       : person.initials}
   </span>;
 };

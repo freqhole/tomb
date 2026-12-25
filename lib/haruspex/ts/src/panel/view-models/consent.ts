@@ -1,3 +1,5 @@
+import { APP_DESCRIPTION_MAX_CHARS, type AppDisplay } from "../../inbox/app-display.js";
+
 export interface ConsentRequestView {
   id: string; // needs: peer.appConsent
   app: string; // needs: peer.appConsent
@@ -8,12 +10,12 @@ export interface ConsentRequestView {
   status: "pending" | "granted" | "read-only" | "declined" | "expired"; // needs: peer.appConsent
 }
 
-export type ConnectedAppView = Pick<ConsentRequestView, "id" | "app" | "read" | "write" | "expires"> & {
-  /** a small `data:image/...` url; anything longer than `APP_ICON_MAX_CHARS` falls back to the app's letter. */
-  icon?: string; // follow-up: app registrations do not carry a bounded icon on the wire yet
-  /** one line; cut at `APP_DESCRIPTION_MAX_CHARS`. */
-  description?: string; // follow-up: app registrations do not carry a description on the wire yet
-};
+/**
+ * `icon` is a registered app's `data:image/...` url (checked by `validateAppDisplay`); one longer than
+ * `APP_ICON_MAX_CHARS` falls back to the app's letter. `description` is one line of at most `APP_DESCRIPTION_MAX_CHARS`.
+ */
+export type ConnectedAppView = Pick<ConsentRequestView, "id" | "app" | "read" | "write" | "expires"> & AppDisplay;
 
+export { APP_DESCRIPTION_MAX_CHARS };
+/** a display cap on the icon url; below the longest valid icon (see `APP_ICON_MAX_BYTES`), so the UI lane decides when to raise it. */
 export const APP_ICON_MAX_CHARS = 64 * 1024;
-export const APP_DESCRIPTION_MAX_CHARS = 140;

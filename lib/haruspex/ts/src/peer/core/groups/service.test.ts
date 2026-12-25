@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ed25519Signer } from "../../../identity/ed25519.js";
-import { ownedGroups, MAX_GROUPS, MAX_MEMBERS, MAX_PENDING_INVITES } from "../../../social/group/records.js";
+import { DEFAULT_SOCIAL_LIMITS } from "../../../social/core/limits.js";
+import { ownedGroups } from "../../../social/group/records.js";
 import { castSigner, createSeqIds } from "../../../testing/peer/cast.js";
 import { setupFakeIndexedDB } from "../../../testing/idb-harness.js";
 import { settleScenario } from "../../../testing/peer/scenario.js";
@@ -121,6 +122,7 @@ it("updates subscribers when invitations and membership change", async () => {
 });
 
 it("enforces the group and outgoing pending limits and lists newest items first", async () => {
+  const { groups: MAX_GROUPS, pendingInvites: MAX_PENDING_INVITES } = DEFAULT_SOCIAL_LIMITS;
   const current = world();
   const { peers: { nancy, sluggo }, clock, env } = current;
   await befriend(current);
@@ -132,11 +134,13 @@ it("enforces the group and outgoing pending limits and lists newest items first"
     const group = id(await nancy.groups.create(`garden ${index}`));
     if (index <= MAX_PENDING_INVITES) {
       const result = await nancy.groups.invite(group, sluggo.key);
-      if (index === MAX_PENDING_INVITES) expect(result).toMatchObject({ ok: false, reason: "limit_reached" });
-      else expect(result.ok).toBe(true);
+      if (index === MAX_PENDING_INVITES) {
+        expect(result).toMatchObject({ ok: false, reason: "limit_reached", limit: "pendingInvites", max: 32, current: 32 });
+      } else expect(result.ok).toBe(true);
     }
   }
-  expect(await nancy.groups.create("one too many")).toMatchObject({ ok: false, reason: "limit_reached" });
+  expect(await nancy.groups.create("one too many"))
+    .toMatchObject({ ok: false, reason: "limit_reached", limit: "groups", max: 64, current: 64 });
   expect((await nancy.snapshot()).groups.owned.map(({ name }) => name))
     .toEqual(Array.from({ length: MAX_GROUPS }, (_, index) => `garden ${MAX_GROUPS - 1 - index}`));
   expect((await sluggo.snapshot()).groups.invites.map(({ group }) => group.name))
@@ -147,12 +151,13 @@ it("does not invite an extra member once the owner's roster is full", async () =
   const current = world();
   const { peers: { nancy, sluggo }, stores, clock } = current;
   await befriend(current);
-  const members = Array.from({ length: MAX_MEMBERS }, (_, index) =>
+  const members = Array.from({ length: DEFAULT_SOCIAL_LIMITS.groupMembers }, (_, index) =>
     ed25519Signer(new Uint8Array(32).fill(index)).key);
   const tx = await stores.nancy.begin();
   await ownedGroups.put(tx, { groupId: "full", card: { name: "garden" }, members, pending: [] }, clock.now());
   await tx.commit();
-  expect(await nancy.groups.invite("full", sluggo.key)).toMatchObject({ ok: false, reason: "limit_reached" });
+  expect(await nancy.groups.invite("full", sluggo.key))
+    .toMatchObject({ ok: false, reason: "limit_reached", limit: "groupMembers", max: 256, current: 256 });
   expect((await nancy.snapshot()).groups.owned[0].members).toHaveLength(256);
 });
 

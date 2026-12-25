@@ -9,7 +9,9 @@ import { parsePeerKey, type PeerKey } from "../identity/index.js";
 import { ProfileExtSchema } from "../protocol/shared.js";
 import { friendEdgeSchema } from "../record/friend-edge.js";
 import { outboundRequestFromWire, pendingRequestFromWire } from "../social/core/model/codec.js";
+import { DEFAULT_SOCIAL_LIMITS, resolveLimits, type LimitReached, type SocialLimitName } from "../social/core/limits.js";
 import { ContactProfileSchema } from "../social/profile/contact-profile.js";
+import { validateStatus, type ProfileStatus } from "../social/profile/profile.js";
 import { parsePresenceAudience } from "../social/profile/presence.js";
 import { parseReachability } from "../social/profile/reachability.js";
 import { parseSemver } from "../version/semver.js";
@@ -36,6 +38,10 @@ export type BridgeReply =
     readonly profileError?: string;
     readonly field?: string;
     readonly setting?: string;
+    /** with code `limit_reached`: which limit, its maximum and the count it was checked against. */
+    readonly limit?: string;
+    readonly max?: number;
+    readonly current?: number;
   } };
 
 export interface BridgeEvent {
@@ -53,9 +59,12 @@ export type RemotePeer = Pick<Peer,
   "setReachability" | "setPresenceAudience" | "profile" | "settings" | "devices" | "groups" | "capabilities">;
 
 const version = z.number().int().positive();
+const wireStatus = z.custom<ProfileStatus>((value) => validateStatus(value).ok);
 const wireProfile = ContactProfileSchema.extend({
   avatar: z.string().refine(isAvatarHash).nullable(),
   ext: ProfileExtSchema.pipe(z.record(z.string(), z.object({ v: version }).catchall(z.json()))),
+  // a bridge from before the status sends none.
+  status: wireStatus.nullable().default(null),
 });
 const profileError = z.enum({
   display_name_too_long: "display_name_too_long",
@@ -69,6 +78,11 @@ const profileError = z.enum({
   accent_invalid: "accent_invalid",
   ext_invalid: "ext_invalid",
   ext_too_large: "ext_too_large",
+  status_too_long: "status_too_long",
+  status_forbidden_character: "status_forbidden_character",
+  status_emoji_invalid: "status_emoji_invalid",
+  status_clear_at_invalid: "status_clear_at_invalid",
+  status_invalid: "status_invalid",
 } satisfies { [Code in ProfileUpdateError]: Code });
 
 const wireAvatar = z.union([
@@ -106,6 +120,7 @@ const baseSnapshot = z.object({
   audience: z.unknown(),
   reachability: z.unknown(),
   settings: wireSettings.optional(),
+  limits: z.record(z.string(), z.number()).optional(),
   findings: z.array(z.object({ code: z.string(), detail: z.string() })),
   groups: z.object({
     owned: z.array(z.object({
@@ -140,11 +155,15 @@ const baseSnapshot = z.object({
       }),
     })),
   }).optional(),
+  /** group pictures by hash; absent from bridges that do not serve them yet. */
+  groupAvatars: z.record(z.string(), z.union([
+    z.object({ avatar: z.string() }).strict(), z.object({ avatarPending: z.literal(true) }).strict(),
+  ])).optional(),
 });
 
 const deviceError = z.enum(["refused", "busy", "bad_offer", "expired", "not_active", "would_leave_no_devices"]);
 const groupError = z.enum([
-  "already_invited", "already_member", "failed", "invalid_answer", "invalid_card", "limit_reached",
+  "already_invited", "already_member", "failed", "invalid_answer", "invalid_card",
   "not_a_friend", "not_active", "not_found", "unreachable", "unsupported",
 ]);
 const wireSnapshot = z.union([
@@ -152,6 +171,7 @@ const wireSnapshot = z.union([
     profile: wireProfile,
     avatars: z.record(z.string(), wireAvatar),
     friendProfileExt: z.record(z.string(), z.record(z.string(), version)),
+    friendStatus: z.record(z.string(), wireStatus).optional(),
     versionNotices: z.record(z.string(), z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("deprecated") }),
       z.object({ kind: z.literal("update-required"), min: z.string().refine((value) => parseSemver(value).ok) }),
@@ -161,6 +181,7 @@ const wireSnapshot = z.union([
     profile: z.never().optional(),
     avatars: z.never().optional(),
     friendProfileExt: z.never().optional(),
+    friendStatus: z.never().optional(),
     versionNotices: z.never().optional(),
   }),
 ]);
@@ -171,8 +192,22 @@ function peerKey(text: string): PeerKey {
   return parsed.peer_key;
 }
 
+const wireLimitReached = z.object({
+  limit: z.enum(Object.keys(DEFAULT_SOCIAL_LIMITS) as [SocialLimitName, ...SocialLimitName[]]),
+  max: z.number().int().nonnegative(),
+  current: z.number().int().nonnegative(),
+});
+
+/** a `limit_reached` reply as the typed failure, or undefined for any other reply or a malformed one. */
+function limitReached({ code, message, ...fields }: Extract<BridgeReply, { ok: false }>["error"]): LimitReached | undefined {
+  const parsed = code === "limit_reached" ? wireLimitReached.safeParse(fields) : undefined;
+  return parsed?.success ? { ok: false, reason: "limit_reached", ...parsed.data, detail: message } : undefined;
+}
+
 function failure(reply: Extract<BridgeReply, { ok: false }>): PeerFailure {
   const { code, message, capability } = reply.error;
+  const limited = limitReached(reply.error);
+  if (limited) return limited;
   if (code === "not_implemented" && capability !== undefined) {
     return { ok: false, reason: "not_implemented", capability: capability as PeerCapability };
   }
@@ -268,6 +303,8 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       if (reply.ok) {
         return (hasValue ? { ok: true, value: reply.value as T } : { ok: true }) as GroupResult<T>;
       }
+      const limited = limitReached(reply.error);
+      if (limited) return limited;
       const reason = groupError.safeParse(reply.error.code);
       return reason.success
         ? { ok: false, reason: reason.data, detail: reply.error.message }
@@ -289,10 +326,12 @@ export function createRemotePeer(channel: Channel): RemotePeer {
           outboundRequests: wire.outboundRequests.map((record) => outboundRequestFromWire(record)),
         },
         groups: (wire.groups ?? { owned: [], memberOf: [], invites: [] }) as CoreSnapshot["groups"],
+        groupAvatars: new Map(Object.entries(wire.groupAvatars ?? {})),
         avatars: new Map(Object.entries(wire.avatars ?? {}).map(([key, avatar]) => [peerKey(key), avatar])),
         profiles: {
-          own: wire.profile ?? { name: wire.name, bio: null, avatar: null, accent: null, ext: {} },
+          own: wire.profile ?? { name: wire.name, bio: null, avatar: null, accent: null, ext: {}, status: null },
           friends: new Map(Object.entries(wire.friendProfileExt ?? {}).map(([key, ext]) => [peerKey(key), ext])),
+          statuses: new Map(Object.entries(wire.friendStatus ?? {}).map(([key, status]) => [peerKey(key), status])),
         },
         identity: { key },
         connection: wire.connection ?? "online",
@@ -305,6 +344,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
           reachability: parseReachability(wire.reachability),
           locks: {},
         },
+        limits: resolveLimits(wire.limits),
         findings: wire.findings,
         versionNotices: wire.versionNotices ?? {},
         devices: { currentKey: wire.deviceKey === undefined ? key : peerKey(wire.deviceKey), now: 0 },
@@ -326,6 +366,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         name, ...(options === undefined ? {} : { options }),
       }, true),
       rename: (groupId, name) => groupCommand("groupRename", { groupId, name }),
+      setAvatar: (groupId, picture) => groupCommand("groupSetAvatar", { groupId, picture }),
       invite: (groupId, friend) => groupCommand("groupInvite", { groupId, friend }, true),
       removeMember: (groupId, friend) => groupCommand("groupRemoveMember", { groupId, friend }),
       delete: (groupId) => groupCommand("groupDelete", { groupId }),

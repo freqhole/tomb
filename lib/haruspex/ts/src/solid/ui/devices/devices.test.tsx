@@ -15,7 +15,8 @@ let dispose: () => void;
 beforeEach(() => { host = document.body.appendChild(document.createElement("div")); });
 afterEach(() => { dispose(); host.remove(); });
 
-const button = (label: string) => Array.from(host.querySelectorAll("button")).find(element => element.textContent?.trim() === label);
+const button = (label: string) => Array.from(host.querySelectorAll("button"))
+  .find(element => element.textContent?.trim() === label || element.getAttribute("aria-label") === label);
 
 it("shows link words only while comparing and accepts only one answer", () => {
   const [phase, setPhase] = createSignal<"awaiting_request" | "comparing_code">("awaiting_request");
@@ -42,8 +43,8 @@ it("renders a text-only challenge without qr or expiry", () => {
   expect(host.textContent).not.toContain("expires");
 });
 
-const open = (name: string) => Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-open-row"))
-  .find(row => row.querySelector(".hx-open-row__label")?.textContent === `open \u2068${name}\u2069`)!.click();
+const open = (name: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("[data-row-trigger]"))
+  .find(row => row.getAttribute("aria-label") === `open \u2068${name}\u2069`)!.click();
 
 it("opens a device screen from its row; removal lives there, only for another device, after confirmation", () => {
   const [model, setModel] = createSignal<DeviceListView>({
@@ -68,7 +69,7 @@ it("opens a device screen from its row; removal lives there, only for another de
   expect(onRemove).toHaveBeenLastCalledWith("confirm", "phone");
   setModel(value => ({ ...value, removingId: undefined, devices: value.devices.filter(device => device.id !== "phone") }));
   expect(button("back to devices")).toBeUndefined();
-  expect(host.querySelector(".hx-open-row__label")?.textContent).toBe("open \u2068laptop\u2069");
+  expect(host.querySelector("[data-row-trigger]")?.getAttribute("aria-label")).toBe("open \u2068laptop\u2069");
 });
 
 it("explains conflicts without disabling removal", () => {
@@ -76,7 +77,7 @@ it("explains conflicts without disabling removal", () => {
   dispose = render(() => <DeviceList model={{
     currentId: "laptop", devices: [{ id: "phone", name: "phone", lastSeen: null, conflict: true }],
   }} onLink={vi.fn()} onRemove={onRemove} />, host);
-  expect(host.querySelector(".hx-open-row__chip")?.textContent).toBe("device conflict");
+  expect(host.querySelector('[data-hxp="badge"]')?.textContent).toBe("device conflict");
   open("phone");
   expect(host.querySelector('[role="note"]')?.textContent).toBe("device conflict");
   expect(host.textContent).toContain("this device and another disagree about who may remove whom. it shares nothing until a device you trust resolves it.");

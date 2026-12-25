@@ -10,11 +10,12 @@ use crate::{
         RegisteredMessage,
     },
     sync::{
+        labels,
         merge::SyncRecord,
         messages::{
             SummaryItem, SyncItem, SyncMessage, SyncMessageBody, DEVICE_SYNC_FEATURE,
-            DEVICE_SYNC_VERSION, MAX_BYTES, MAX_ITEMS, MAX_RECORDS, SYNC_MESSAGE_KINDS,
-            SYNC_MESSAGE_KINDS_V2,
+            DEVICE_SYNC_VERSION, LABEL_CLOCKS_VERSION, MAX_BYTES, MAX_ITEMS, MAX_RECORDS,
+            SYNC_MESSAGE_KINDS, SYNC_MESSAGE_KINDS_V2,
         },
         summary::diff_summary,
     },
@@ -235,8 +236,18 @@ impl<'a> Session<'a> {
     ) -> Result<(), PeerError> {
         let records = records
             .into_iter()
-            .map(records::wire)
-            .collect::<Result<Vec<_>, _>>()?;
+            .map(|row| {
+                let mut value = records::wire(row)?;
+                if self.version < LABEL_CLOCKS_VERSION && row.kind == "friend_edge" {
+                    if let Some(body) = value["record"].as_object_mut() {
+                        for field in labels::CLOCK_FIELDS {
+                            body.remove(field);
+                        }
+                    }
+                }
+                Ok(value)
+            })
+            .collect::<Result<Vec<_>, PeerError>>()?;
         let pages = pages(records, MAX_RECORDS)?;
         let total = pages.len();
         for (index, records) in pages.into_iter().enumerate() {
@@ -321,6 +332,7 @@ impl<'a> Session<'a> {
         self.send_summary(local.items).await?;
         self.read_records(self.message().await?).await?;
         let mut available: HashSet<_> = send.into_iter().collect();
+        let offered = available.clone();
         let mut wanted = Vec::new();
         loop {
             let SyncMessageBody::Want { items } = self.message().await? else {
@@ -331,7 +343,22 @@ impl<'a> Session<'a> {
             }
             wanted.extend(items.into_iter().filter(|item| available.remove(item)));
         }
-        self.send_records(wanted.iter().filter_map(|item| local.rows.get(item)))
-            .await
+        let mut rows: Vec<_> = wanted
+            .iter()
+            .filter_map(|item| local.rows.get(item).cloned())
+            .collect();
+        if self.version >= LABEL_CLOCKS_VERSION {
+            // a merge of the dialer's records may have restamped rows it already holds older copies
+            // of; those go back too, so both sides end on the merged labels.
+            let fresh = self.snapshot().await?;
+            let (changed, _) = diff_summary(&fresh.items, &remote);
+            rows.extend(
+                changed
+                    .iter()
+                    .filter(|item| !offered.contains(*item))
+                    .filter_map(|item| fresh.rows.get(item).cloned()),
+            );
+        }
+        self.send_records(&rows).await
     }
 }

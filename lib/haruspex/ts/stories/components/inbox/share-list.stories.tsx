@@ -26,7 +26,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const titles = (canvas: { getAllByRole(role: string): HTMLElement[] }) =>
-  canvas.getAllByRole("listitem").map(item => item.querySelector(".hx-person__name")?.textContent);
+  canvas.getAllByRole("listitem").map(item => item.querySelector(".hx-share-row__title")?.textContent);
 
 export const SearchFilterDismiss: Story = {
   play: async ({ canvasElement, args, globals }) => {
@@ -40,13 +40,18 @@ export const SearchFilterDismiss: Story = {
     await userEvent.click(canvas.getByRole("button", { name: /^canvas/ }));
     await userEvent.type(canvas.getByRole("searchbox"), "notes");
     await waitFor(() => expect(titles(canvas)).toEqual(["listening notes"]));
-    await userEvent.click(canvas.getByRole("button", { name: /^open .*listening notes/ }));
+    const row = canvas.getByRole("button", { name: /^open .*listening notes/ });
+    await userEvent.click(row);
     await expect(args.onAction).toHaveBeenCalledWith("notes", "open", 3);
-    await userEvent.click(canvas.getByRole("button", { name: /^dismiss .*listening notes/ }));
+    const dismiss = async () => {
+      await userEvent.pointer({ keys: "[MouseRight]", target: canvas.getByRole("button", { name: /^open .*listening notes/ }) });
+      await userEvent.click(await within(document.body).findByRole("menuitem", { name: t("inbox-action-dismiss") }));
+    };
+    await dismiss();
     await expect(canvas.getByRole("status")).toHaveTextContent(/listening notes.*dismissed/);
     await userEvent.click(canvas.getByRole("button", { name: t("inbox-share-undo") }));
     await waitFor(() => expect(titles(canvas)).toEqual(["listening notes"]));
-    await userEvent.click(canvas.getByRole("button", { name: /^dismiss .*listening notes/ }));
+    await dismiss();
     await waitFor(() => expect(args.onAction).toHaveBeenCalledWith("notes", "dismiss", 3));
     await expect(canvas.getByText(t("inbox-share-no-match"))).toBeVisible();
   },

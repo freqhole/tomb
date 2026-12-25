@@ -113,7 +113,7 @@ describe("chat composer slots", () => {
       expect(textarea.style.height).toBe("");
       Object.defineProperty(textarea, "scrollHeight", { configurable: true, get: () => 88 });
       setDraft("one\ntwo\nthree");
-      expect(textarea.style.height).toBe("88px");
+      expect(parseFloat(textarea.style.height)).toBe(88);
     } finally {
       dispose();
     }

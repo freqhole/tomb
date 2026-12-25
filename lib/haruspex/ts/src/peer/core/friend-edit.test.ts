@@ -41,7 +41,8 @@ describe("alias and tags", () => {
     expect(await nancy.manageFriend(sluggo.key, "alias", "x".repeat(65))).toMatchObject({ ok: false, reason: "refused" });
     expect(await nancy.manageFriend(sluggo.key, "tag", "   ")).toMatchObject({ ok: false, reason: "refused" });
     for (let index = 0; index < 15; index++) expect(await nancy.manageFriend(sluggo.key, "tag", `t${index}`)).toEqual({ ok: true });
-    expect(await nancy.manageFriend(sluggo.key, "tag", "one-too-many")).toMatchObject({ ok: false, reason: "refused" });
+    expect(await nancy.manageFriend(sluggo.key, "tag", "one-too-many"))
+      .toMatchObject({ ok: false, reason: "limit_reached", limit: "tagsPerFriend", max: 16, current: 16 });
     expect((await friend(world, "nancy", "sluggo"))?.tags).toHaveLength(16);
     expect(await nancy.manageFriend(sluggo.key, "alias")).toEqual({ ok: true });
     expect((await friend(world, "nancy", "sluggo"))?.alias).toBeUndefined();

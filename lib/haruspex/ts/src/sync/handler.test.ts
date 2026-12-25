@@ -45,7 +45,7 @@ it("derives at most twice and reports operations dropped on either pass", async 
   network.transportFor(cast.sluggo.key).onStream(() => {});
   const store = createSyncStore(createMemorySocialStore(peerCoreSnapshot(signer.key)), clock, signer.key, signer.key);
   const handler = createSyncHandler({ identity: signer.key, ops, derive }, { siblings: [cast.sluggo.key] }, transport, clock, store, {
-    finding: vi.fn(), refused: vi.fn(), ignored: vi.fn(), rejected, overQuota: vi.fn(), applied: async () => {},
+    finding: vi.fn(), refused: vi.fn(), ignored: vi.fn(), rejected, overQuota: vi.fn(), truncated: vi.fn(), applied: async () => {},
   });
 
   try {
@@ -71,7 +71,7 @@ it("reuses its default verifier across sync checks", async () => {
   network.transportFor(cast.sluggo.key).onStream(() => {});
   const store = createSyncStore(createMemorySocialStore(peerCoreSnapshot(signer.key)), clock, signer.key, signer.key);
   const handler = createSyncHandler({ identity: signer.key, ops }, { siblings: [cast.sluggo.key] }, transport, clock, store, {
-    finding: vi.fn(), refused: vi.fn(), ignored: vi.fn(), rejected: vi.fn(), overQuota: vi.fn(), applied: async () => {},
+    finding: vi.fn(), refused: vi.fn(), ignored: vi.fn(), rejected: vi.fn(), overQuota: vi.fn(), truncated: vi.fn(), applied: async () => {},
   });
   received.ops = [];
   try {

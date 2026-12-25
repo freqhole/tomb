@@ -1,3 +1,4 @@
-.hx-empty-state { padding: var(--hx-space-4); border: 1px dashed var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface); }
+.hx-empty-state { padding: var(--hx-inset-lg); border: var(--hx-border-thin) dashed var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface); }
 .hx-empty-state__title { margin: 0; color: var(--hx-text); font-weight: 700; }
 .hx-empty-state__detail { margin: var(--hx-space-1) 0 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-empty-state__action { margin-block-start: var(--hx-space-3); }

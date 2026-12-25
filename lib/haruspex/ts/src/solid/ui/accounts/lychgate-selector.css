@@ -1,9 +1,6 @@
 .hx-lychgate-selector {
   box-sizing: border-box;
   width: min(100%, 30rem);
-  border: 1px solid var(--hx-border);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-surface);
   color: var(--hx-text);
   font: var(--hx-type-body)/1.5 var(--hx-font);
 }
@@ -16,7 +13,7 @@
 .hx-lychgate-selector input {
   width: 100%;
   padding: var(--hx-space-3);
-  border: 1px solid var(--hx-border);
+  border: var(--hx-border-thin) solid var(--hx-border);
   border-radius: var(--hx-radius-sm);
   background: var(--hx-surface-raised);
   color: var(--hx-text);
@@ -27,7 +24,7 @@
 .hx-lychgate-selector input:disabled { opacity: 0.6; }
 .hx-lychgate-selector form button {
   padding: var(--hx-space-3) var(--hx-space-4);
-  border: 1px solid var(--hx-accent);
+  border: var(--hx-border-thin) solid var(--hx-accent);
   border-radius: var(--hx-radius-sm);
   background: var(--hx-accent);
   color: var(--hx-accent-contrast);
@@ -38,7 +35,7 @@
 }
 .hx-lychgate-selector p[role="alert"] {
   padding: var(--hx-space-3);
-  border: 1px solid var(--hx-danger);
+  border: var(--hx-border-thin) solid var(--hx-danger);
   border-radius: var(--hx-radius-sm);
   background: var(--hx-surface-raised);
   color: var(--hx-danger);
@@ -48,7 +45,7 @@
 .hx-lychgate-selector li button {
   width: 100%;
   padding: var(--hx-space-3) var(--hx-space-4);
-  border: 1px solid var(--hx-border);
+  border: var(--hx-border-thin) solid var(--hx-border);
   border-radius: var(--hx-radius-sm);
   background: var(--hx-surface-raised);
   color: var(--hx-text-muted);
@@ -59,4 +56,4 @@
 }
 .hx-lychgate-selector li button[aria-pressed="true"] { border-color: var(--hx-accent); color: var(--hx-text); }
 .hx-lychgate-selector button:disabled { opacity: 0.6; cursor: not-allowed; }
-.hx-lychgate-selector button:focus-visible, .hx-lychgate-selector input:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }
+.hx-lychgate-selector button:focus-visible, .hx-lychgate-selector input:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }

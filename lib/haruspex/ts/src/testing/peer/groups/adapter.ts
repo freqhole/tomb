@@ -1,15 +1,20 @@
 import type { PeerKey } from "../../../identity/index.js";
 import type { Signer } from "../../../identity/signing.js";
+import { avatarHash } from "../../../avatar/value.js";
 import type { Peer } from "../../../peer/api.js";
 import { signGroup, type GroupBody } from "../../../peer/core/groups/wire.js";
 import type { GroupResult, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import type { createProbe } from "../probe.js";
+import { isRefusal, matchRefusal } from "../refusal.js";
 
 const commands = [
-  "createGroup", "renameGroup", "inviteToGroup", "removeGroupMember", "deleteGroup",
-  "answerGroupInvite", "leaveGroup", "probeGroup",
+  "createGroup", "renameGroup", "setGroupAvatar", "inviteToGroup", "removeGroupMember", "deleteGroup",
+  "answerGroupInvite", "leaveGroup", "probeGroup", "probeGroupAvatar",
 ] as const;
 type GroupScenarioCommand = typeof commands[number];
+
+/** the one picture scenarios give a group; `probeGroupAvatar` asks for its hash. */
+const groupPicture = "data:image/png;base64,AA==";
 
 export function isGroupCommand(command: string): command is GroupScenarioCommand {
   return commands.some((name) => name === command);
@@ -28,7 +33,8 @@ export async function runGroupScenario(
   const member = groups.memberOf.find((group) => group.name === name);
   const invite = groups.invites.find(({ group }) => group.name === name);
   const to = keyOf(args.to ?? args.peer);
-  const check = (result: GroupResult<string> | GroupResult) => args.reason === undefined
+  const check = (result: GroupResult<string> | GroupResult) => isRefusal(args.refused) ? matchRefusal(result, args.refused)
+    : args.reason === undefined
     ? result.ok ? ok : error(`${result.reason}: ${result.detail}`)
     : !result.ok && result.reason === args.reason ? ok : error(`expected ${args.reason}, got ${JSON.stringify(result)}`);
 
@@ -38,12 +44,19 @@ export async function runGroupScenario(
       const options = {
         description: typeof args.description === "string" ? args.description : undefined,
         accent: typeof args.accent === "number" ? args.accent : undefined,
+        avatar: args.avatar === true ? groupPicture : undefined,
       };
       return check(await peer.groups.create(name, options));
     }
     case "renameGroup":
       return owned && typeof args.newName === "string" ? check(await peer.groups.rename(owned.id, args.newName))
         : error("expected an owned group and a new name");
+    case "setGroupAvatar":
+      return owned && peer.groups.setAvatar
+        ? check(await peer.groups.setAvatar(owned.id, args.clear === true ? null : groupPicture))
+        : error("expected an owned group");
+    case "probeGroupAvatar":
+      return probe && to ? probe.avatar(to, peer.key, avatarHash(groupPicture)) : error("expected a known target");
     case "inviteToGroup":
       return owned && to ? check(await peer.groups.invite(owned.id, to)) : error("expected an owned group and a peer");
     case "removeGroupMember":
@@ -75,6 +88,10 @@ export async function runGroupScenario(
             ...(message === "leave" ? {} : { invite_id: "wrong-invite-id" }) };
         } else if (message === "deleted" && member) {
           body = { type: "haruspex:group-notice", v: 1, group_id: member.id, notice: { kind: "deleted" } };
+        } else if (message === "updated" && owned && typeof args.createdAt === "number") {
+          // an owner notice that tries to move the creation time; members must not take it.
+          body = { type: "haruspex:group-notice", v: 1, group_id: owned.id, notice: { kind: "updated",
+            card: { name: typeof args.newName === "string" ? args.newName : owned.name, created_at: args.createdAt } } };
         } else return error("unknown group probe or no matching group");
         const packet = await signGroup(signer, keyOf(args.signedFor) ?? to, body);
         for (let copy = 0; copy < copies; copy++) packets.push(packet);
@@ -84,9 +101,11 @@ export async function runGroupScenario(
   }
 }
 
-export function groupScenarioView(groups: PeerGroupsSnapshot, nameOf: (key: string) => string) {
-  const card = ({ name, description, accent, owner }: PeerGroupsSnapshot["memberOf"][number]) =>
-    ({ name, description, accent, owner: nameOf(owner.id) });
+export function groupScenarioView(groups: PeerGroupsSnapshot, nameOf: (key: string) => string,
+  avatarReply?: "picture" | "none" | "silent") {
+  const card = ({ name, description, accent, owner, avatar, avatarPending, createdAt }: PeerGroupsSnapshot["memberOf"][number]) =>
+    ({ name, description, accent, owner: nameOf(owner.id), createdAt: createdAt ?? null,
+      avatar: avatar !== undefined ? "set" as const : avatarPending ? "pending" as const : null });
   const roster = ({ person }: { person: { id: string } }) => ({ peer: nameOf(person.id) });
   return {
     owned: groups.owned.map((group) => ({
@@ -94,5 +113,7 @@ export function groupScenarioView(groups: PeerGroupsSnapshot, nameOf: (key: stri
     })),
     memberOf: groups.memberOf.map(card),
     invites: groups.invites.map(({ group }) => card(group)),
+    /** the last group picture this peer's probe asked for: served, refused, or silent. */
+    ...(avatarReply === undefined ? {} : { avatarReply }),
   };
 }

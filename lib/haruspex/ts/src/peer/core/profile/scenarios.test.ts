@@ -31,7 +31,8 @@ describe("shared profile scenarios", () => {
             cards: Object.fromEntries(snap.friends.groups.flatMap(({ friends }) => friends.map(({ person }) => {
               const key = parsePeerKey(person.id);
               return [key.ok ? castByKey(key.peer_key)?.name ?? person.id : person.id,
-                { name: person.name, bio: person.bio ?? null, accent: person.accent ?? null, ext: extVersions(person.ext) }];
+                { name: person.name, bio: person.bio ?? null, accent: person.accent ?? null, ext: extVersions(person.ext),
+                  status: person.status ?? null }];
             }))),
           };
         },

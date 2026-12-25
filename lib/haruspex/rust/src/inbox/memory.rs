@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use super::model::{
-    AppEntry, InboxItem, InboxQuery, InboxState, InboxStore, InboxStoreError, InsertResult,
-    RegistryError, NO_EXPIRY_AT,
+    check_app_entry, AppEntry, InboxItem, InboxQuery, InboxState, InboxStore, InboxStoreError,
+    InsertResult, RegistryError, NO_EXPIRY_AT,
 };
 use super::state::{immutable_payload, transition, validate_time};
 
@@ -168,9 +168,7 @@ impl InboxStore for MemoryInboxStore {
     }
 
     async fn register_app(&self, entry: &AppEntry) -> Result<(), RegistryError> {
-        if entry.app.is_empty() || entry.name.is_empty() || entry.version == 0 {
-            return Err(RegistryError::InvalidEntry);
-        }
+        check_app_entry(entry)?;
         let mut apps = self
             .apps
             .lock()

@@ -11,8 +11,9 @@ use crate::record::canonical_json;
 use crate::record::Envelope;
 
 use super::{
-    ActionResult, AppEntry, InboxAction, InboxActionFailure, InboxError, InboxItem, InboxItemBody,
-    InboxItemDelivery, InboxQuery, InboxState, InboxStoreError, InsertResult, RegistryError,
+    validate_app_display, ActionResult, AppDisplay, AppEntry, InboxAction, InboxActionFailure,
+    InboxError, InboxItem, InboxItemBody, InboxItemDelivery, InboxQuery, InboxState,
+    InboxStoreError, InsertResult, RegistryError,
 };
 
 #[async_trait]
@@ -67,9 +68,7 @@ impl InboxRegistry {
     }
 
     pub fn register_app(&mut self, entry: AppEntry) -> Result<(), RegistryError> {
-        if entry.app.is_empty() || entry.name.is_empty() || entry.version == 0 {
-            return Err(RegistryError::InvalidEntry);
-        }
+        check_app_entry(&entry)?;
         match self.apps.get(&entry.app) {
             None => {
                 self.apps.insert(entry.app.clone(), entry);
@@ -93,6 +92,16 @@ impl InboxRegistry {
     pub fn handler(&self, kind: &str) -> Option<Arc<dyn ActionHandler>> {
         self.handlers.get(kind).cloned()
     }
+}
+
+/// what every `register_app` checks before it looks at the stored entry.
+pub(crate) fn check_app_entry(entry: &AppEntry) -> Result<(), RegistryError> {
+    if entry.app.is_empty() || entry.name.is_empty() || entry.version == 0 {
+        return Err(RegistryError::InvalidEntry);
+    }
+    validate_app_display(&AppDisplay::new(None, entry.icon.clone()))
+        .map(drop)
+        .map_err(RegistryError::InvalidDisplay)
 }
 
 pub fn inbox_deterministic_id(

@@ -1,7 +1,7 @@
 use super::{
-    inbox_deterministic_id, AppEntry, InboxAction, InboxItem, InboxItemBody, InboxItemDelivery,
-    InboxQuery, InboxState, InboxStore, InboxStoreError, InboxSummary, InsertResult, RegistryError,
-    NO_EXPIRY_AT,
+    inbox_deterministic_id, AppDisplayError, AppEntry, InboxAction, InboxItem, InboxItemBody,
+    InboxItemDelivery, InboxQuery, InboxState, InboxStore, InboxStoreError, InboxSummary,
+    InsertResult, RegistryError, NO_EXPIRY_AT,
 };
 use crate::identity::PeerKey;
 use crate::record::{Envelope, Ext, Extra};
@@ -255,6 +255,32 @@ pub async fn run_inbox_store_suite(store: &dyn InboxStore) -> Result<(), InboxTe
     {
         return Err(InboxTestError::Assertion(
             "registry update was not stored".to_owned(),
+        ));
+    }
+    entry.version = 3;
+    entry.icon = Some("data:image/svg+xml;base64,PHN2Zy8+".into());
+    if store.register_app(&entry).await
+        != Err(RegistryError::InvalidDisplay(
+            AppDisplayError::IconMimeNotAllowed,
+        ))
+    {
+        return Err(InboxTestError::Assertion(
+            "app icon was not validated".to_owned(),
+        ));
+    }
+    entry.icon = Some("data:image/png;base64,iVBORw0KGgo=".into());
+    store
+        .register_app(&entry)
+        .await
+        .map_err(|error| InboxTestError::Assertion(format!("{error:?}")))?;
+    if store
+        .get_app("suite")
+        .await
+        .map_err(|error| InboxTestError::Assertion(format!("{error:?}")))?
+        != Some(entry.clone())
+    {
+        return Err(InboxTestError::Assertion(
+            "app icon was not stored".to_owned(),
         ));
     }
     store

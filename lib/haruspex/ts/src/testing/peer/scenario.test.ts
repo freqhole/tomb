@@ -31,7 +31,7 @@ function fakeEnv(friends: ScenarioView["friends"] = []) {
   const env: ScenarioEnv = {
     peers: {
       nancy: peer("nancy"), sluggo: peer("sluggo"), fritzi: peer("fritzi"), rollo: peer("rollo"),
-      butch: peer("butch"), irma: peer("irma"), oona: peer("oona"), phil: peer("phil"),
+      butch: peer("butch"), irma: peer("irma"), oona: peer("oona"), phil: peer("phil"), agnes: peer("agnes"),
     },
     clock: {
       now: () => UnixMillisSchema.parse(0),

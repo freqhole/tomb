@@ -1,0 +1,346 @@
+import type { Peer, PeerSnapshot } from "@freqhole/haruspex/peer";
+import {
+  SocialPanel,
+  UiI18nProvider,
+  type ChatMessage,
+  type InlineChatData,
+} from "@freqhole/haruspex/solid/ui";
+import { buildWorld } from "@freqhole/haruspex/testing";
+import { createSignal } from "solid-js";
+import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { expect, waitFor, within } from "storybook/test";
+import { people } from "../../_data/cast";
+import { storyTranslator } from "../../_support/pseudo";
+import { at, byDay, longThread, own, theirs } from "../../components/chat/fixtures";
+
+const now = at(14, 12, 0);
+const club = {
+  id: "record-club",
+  name: "record club",
+  owner: people.irma,
+  role: "member" as const,
+};
+const neighbors = { ...club, id: "neighbors", name: "neighbors", owner: people.rollo };
+const directText = "the record swap starts at six";
+const groupText = "bring a tape for the swap";
+const long = longThread();
+
+async function fakePeer(): Promise<Peer> {
+  const base = buildWorld(["nancy"]).peers.nancy;
+  try {
+    const snapshot: PeerSnapshot = {
+      ...(await base.snapshot()),
+      friends: {
+        groups: [
+          {
+            id: "people",
+            heading: "",
+            friends: [
+              { person: { ...people.sluggo, bio: "collects records" }, presence: "online" },
+              { person: people.irma, presence: "nearby" },
+              { person: people.rollo, presence: "online" },
+              { person: people.butch, presence: "offline" },
+            ],
+          },
+        ],
+      },
+      groups: { owned: [], memberOf: [neighbors, club], invites: [] },
+    };
+    return {
+      snapshot: async () => snapshot,
+      subscribe: () => () => {},
+      groups: base.groups,
+      manageFriend: async () => ({ ok: true }),
+    } satisfies Pick<Peer, "snapshot" | "subscribe" | "groups" | "manageFriend"> as unknown as Peer;
+  } finally {
+    await base.close();
+  }
+}
+
+type Args = { chat?: "off" | "tab"; groups?: "tab"; long?: boolean };
+
+function Example(props: Args & { peer: Peer }) {
+  const [draft, setDraft] = createSignal("");
+  const [direct, setDirect] = createSignal<readonly ChatMessage[]>(
+    props.long ? long : [theirs("direct-first", people.sluggo, at(14, 11, 58), directText)],
+  );
+  const [unread, setUnread] = createSignal(4);
+  const thread = (id: string, messages: readonly ChatMessage[]) => ({
+    conversationId: id,
+    groups: byDay(messages),
+    hasOlder: false,
+    loadingOlder: false,
+    onLoadOlder: () => {},
+  });
+  const chat: InlineChatData = {
+    direct: {
+      [people.sluggo.id]: {
+        get lastMessage() {
+          return direct().at(-1)?.text;
+        },
+        get lastActivityAt() {
+          return direct().at(-1)?.sentAt;
+        },
+        get unread() {
+          return unread();
+        },
+        get thread() {
+          return { ...thread("sluggo", direct()), onReadUpTo: () => setUnread(0) };
+        },
+        composer: {
+          state: "ready",
+          get draft() {
+            return draft();
+          },
+          onDraftChange: setDraft,
+          onSend: (text) => {
+            setDirect((messages) => [...messages, own("sent", now, text.trim())]);
+            setDraft("");
+          },
+        },
+      },
+      [people.irma.id]: { lastMessage: "i saved the cover", lastActivityAt: at(14, 11, 55) },
+      [people.butch.id]: {
+        lastMessage: "see you around",
+        lastActivityAt: at(14, 11, 59),
+        blocked: true,
+        thread: thread("butch", [
+          theirs("blocked-first", people.butch, at(14, 11, 59), "see you around"),
+        ]),
+        composer: { state: "ready", draft: "" },
+      },
+    },
+    group: {
+      [club.id]: {
+        lastMessage: groupText,
+        lastActivityAt: at(14, 11, 57),
+        unread: 2,
+        thread: thread(club.id, [theirs("group-first", people.irma, at(14, 11, 57), groupText)]),
+      },
+      [neighbors.id]: { lastMessage: "anyone home?", lastActivityAt: at(14, 11, 48) },
+    },
+  };
+  return (
+    <SocialPanel peer={props.peer} open chat={props.chat} groups={props.groups} inlineChat={chat} />
+  );
+}
+
+const meta = {
+  title: "Scenarios/Chat/Inline",
+  parameters: { haruspex: { previewOnly: true } },
+  loaders: [async () => ({ peer: await fakePeer() })],
+  render: (args, context) => (
+    <UiI18nProvider
+      translate={storyTranslator(context.globals.locale)}
+      locale="en-US"
+      now={() => now}
+    >
+      <Example {...args} peer={context.loaded.peer as Peer} />
+    </UiI18nProvider>
+  ),
+} satisfies Meta<Args>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+async function peopleList(context: Parameters<NonNullable<Story["play"]>>[0]) {
+  const t = storyTranslator(context.globals.locale);
+  const canvas = within(context.canvasElement);
+  const panel = within(
+    await canvas.findByRole("region", { name: t("panel-region", { name: "nancy" }) }),
+  );
+  const friends = within(
+    panel.getByRole("tabpanel", { name: new RegExp(`^${t("friends-list-title")}`) }),
+  );
+  const row = (name: string) =>
+    friends
+      .getAllByRole("button", { name: new RegExp(`^${name}`) })
+      .find((button) => button.hasAttribute("data-row-trigger"))!;
+  const offline = () =>
+    friends
+      .getAllByRole("button", { name: new RegExp(`^${t("friends-list-offline")}`) })
+      .find((button) => button.hasAttribute("aria-expanded"))!;
+  return { t, panel, friends, row, offline };
+}
+
+export const Direct: Story = {
+  play: async (context) => {
+    const { t, panel, friends, row, offline } = await peopleList(context);
+    await expect(panel.queryByText(t("chat-conversations"))).not.toBeInTheDocument();
+    await expect(friends.queryByText("collects records")).not.toBeInTheDocument();
+    const preview = friends.getByText(directText);
+    const sluggoRow = row("sluggo");
+    await expect(sluggoRow).toHaveAccessibleDescription(directText);
+    await expect(preview.closest("[role=listitem]")?.querySelector("time")).toHaveTextContent(
+      "2 minutes ago",
+    );
+    await expect(
+      friends.getByText(t("chat-conversations-unread", { count: 4 })),
+    ).toBeInTheDocument();
+    await expect(panel.getByRole("tab", { name: /^friends/ })).toHaveTextContent("6");
+    await expect(
+      Array.from(
+        context.canvasElement.querySelectorAll(".hx-people-row--friend [data-row-trigger]"),
+      ),
+    ).toEqual([sluggoRow, row("irma"), row("rollo")]);
+    await context.userEvent.click(offline());
+    await expect(
+      Array.from(
+        context.canvasElement.querySelectorAll(".hx-people-row--friend [data-row-trigger]"),
+      ),
+    ).toEqual([row("sluggo"), row("irma"), row("rollo"), row("butch")]);
+    await context.userEvent.type(
+      friends.getByRole("searchbox", { name: t("friends-list-search") }),
+      directText,
+    );
+    await expect(friends.queryByText(directText)).not.toBeInTheDocument();
+    await context.userEvent.click(friends.getByRole("button", { name: t("list-search-clear") }));
+    await context.userEvent.click(row("sluggo"));
+    const thread = within(friends.getByRole("region", { name: /sluggo/ }));
+    const back = thread.getByRole("button", { name: t("chat-inline-back") });
+    await expect(back).toHaveFocus();
+    await expect(await thread.findByText(directText)).toBeVisible();
+    await expect(thread.getByRole("region", { name: t("chat-history") })).toBeVisible();
+    await context.userEvent.type(
+      thread.getByRole("textbox", { name: t("chat-message") }),
+      "see you there{Enter}",
+    );
+    await expect(await thread.findByText("see you there")).toBeVisible();
+    await context.userEvent.click(back);
+    await expect(row("sluggo")).toBeVisible();
+    await expect(friends.getByText("see you there")).toBeVisible();
+    await expect(
+      friends.queryByText(t("chat-conversations-unread", { count: 4 })),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const Profile: Story = {
+  play: async (context) => {
+    const { t, friends, row } = await peopleList(context);
+    await context.userEvent.click(row("sluggo"));
+    const thread = within(friends.getByRole("region", { name: /sluggo/ }));
+    const person = thread.getByRole("button", { name: "sluggo" });
+    await expect(person.querySelector('[data-presence="online"]')).toBeInTheDocument();
+    await context.userEvent.hover(person);
+    const body = within(context.canvasElement.ownerDocument.body);
+    await expect(await body.findByText("collects records")).toBeVisible();
+    await context.userEvent.unhover(person);
+    await waitFor(() => expect(person).toHaveAttribute("aria-expanded", "false"));
+    await context.userEvent.pointer([{ target: person, keys: "[TouchA>]" }, { keys: "[/TouchA]" }]);
+    await expect(person).toHaveAttribute("aria-expanded", "true");
+    const action = t("friends-open-details-for", { name: "sluggo" });
+    await context.userEvent.click(await body.findByRole("button", { name: action }));
+    await expect(
+      friends.getByRole("button", { name: t("friends-detail-add-alias") }),
+    ).toBeVisible();
+  },
+};
+
+export const Group: Story = {
+  play: async (context) => {
+    const { t, friends, row } = await peopleList(context);
+    await expect(
+      Array.from(
+        context.canvasElement.querySelectorAll(".hx-people-row--group [data-row-trigger]"),
+      ),
+    ).toEqual([row("record club"), row("neighbors")]);
+    await expect(row("record club")).toHaveAccessibleDescription(groupText);
+    await context.userEvent.click(row("record club"));
+    const thread = within(friends.getByRole("region", { name: "record club" }));
+    await expect(thread.getByRole("heading", { name: "record club" })).toBeVisible();
+    await expect(await thread.findByText(groupText)).toBeVisible();
+    await context.userEvent.click(thread.getByRole("button", { name: t("groups-detail") }));
+    await expect(friends.getByRole("region", { name: t("groups-detail") })).toBeVisible();
+  },
+};
+
+export const SeparateGroups: Story = {
+  args: { groups: "tab" },
+  play: async (context) => {
+    const { t, panel, friends } = await peopleList(context);
+    await expect(friends.queryByText(groupText)).not.toBeInTheDocument();
+    const label = t("friends-view-groups");
+    await context.userEvent.click(panel.getByRole("tab", { name: label }));
+    const groups = within(panel.getByRole("tabpanel", { name: label }));
+    await expect(groups.getByRole("button", { name: "record club" })).toHaveAccessibleDescription(
+      groupText,
+    );
+    await context.userEvent.click(groups.getByRole("button", { name: "record club" }));
+    const history = within(groups.getByRole("region", { name: t("chat-history") }));
+    await expect(await history.findByText(groupText)).toBeVisible();
+  },
+};
+
+export const Blocked: Story = {
+  play: async (context) => {
+    const { t, friends, row, offline } = await peopleList(context);
+    await context.userEvent.click(offline());
+    await context.userEvent.click(row("butch"));
+    await expect(friends.getByText(t("chat-inline-blocked"))).toBeVisible();
+    await expect(
+      friends.queryByRole("textbox", { name: t("chat-message") }),
+    ).not.toBeInTheDocument();
+    const history = within(friends.getByRole("region", { name: t("chat-history") }));
+    await expect(await history.findByText("see you around")).toBeVisible();
+  },
+};
+
+export const Empty: Story = {
+  play: async (context) => {
+    const { t, friends, row } = await peopleList(context);
+    await context.userEvent.click(row("rollo"));
+    await expect(friends.getByText(t("chat-no-messages"))).toBeVisible();
+    await context.userEvent.click(friends.getByRole("button", { name: t("chat-inline-back") }));
+    await expect(row("rollo")).toHaveFocus();
+  },
+};
+
+export const LongThread: Story = {
+  args: { long: true },
+  play: async (context) => {
+    const { t, friends, row } = await peopleList(context);
+    const first = () =>
+      context.canvasElement.querySelector(".hx-people-row--friend [data-row-trigger]");
+    await expect(first()).toBe(row("irma"));
+    await context.userEvent.click(row("sluggo"));
+    const history = friends.getByRole("region", { name: t("chat-history") });
+    await expect(await within(history).findByText(long.at(-1)!.text)).toBeVisible();
+    await expect(history.querySelectorAll(".hx-chat-thread__entry").length).toBeLessThan(100);
+    await context.userEvent.type(
+      friends.getByRole("textbox", { name: t("chat-message") }),
+      "i found the tape{Enter}",
+    );
+    await context.userEvent.click(friends.getByRole("button", { name: t("chat-inline-back") }));
+    await expect(first()).toBe(row("sluggo"));
+  },
+};
+
+export const ChatOff: Story = {
+  args: { chat: "off" },
+  play: async (context) => {
+    const { t, panel, friends, row } = await peopleList(context);
+    await expect(
+      panel.queryByRole("tab", { name: t("chat-conversations") }),
+    ).not.toBeInTheDocument();
+    await expect(friends.queryByText(directText)).not.toBeInTheDocument();
+    await expect(friends.getByText("collects records")).toBeVisible();
+    await context.userEvent.click(row("sluggo"));
+    await expect(
+      friends.getByRole("button", { name: t("friends-detail-add-alias") }),
+    ).toBeVisible();
+  },
+};
+
+export const ChatTab: Story = {
+  args: { chat: "tab" },
+  play: async (context) => {
+    const { t, panel, friends, row } = await peopleList(context);
+    await expect(panel.getByRole("tab", { name: t("chat-conversations") })).toBeVisible();
+    await expect(friends.queryByText(directText)).not.toBeInTheDocument();
+    await context.userEvent.click(row("sluggo"));
+    await expect(
+      friends.getByRole("button", { name: t("friends-detail-add-alias") }),
+    ).toBeVisible();
+  },
+};

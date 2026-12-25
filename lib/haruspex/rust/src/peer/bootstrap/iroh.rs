@@ -29,8 +29,8 @@ use crate::{
         EffectStatus, FriendOutcome, FriendRequestOutcomeEvent, IncomingFriendRequest,
         Introduction, MemorySocialStore, OpaqueSocialRecord, PresenceAudience, Reachability,
         RelayDelivery, RelayEvent, RelayOriginBinding, RequestId, RequestSource, Scope, ScopedVerb,
-        SenderProfile, SocialDelta, SocialRecord, SocialRecordKind, SocialRuntime, SocialScope,
-        SocialServiceImpl, SocialStore, UnixMillis, Verb,
+        SenderProfile, SocialDelta, SocialLimits, SocialRecord, SocialRecordKind, SocialRuntime,
+        SocialScope, SocialServiceImpl, SocialStore, UnixMillis, Verb,
     },
 };
 
@@ -64,6 +64,8 @@ pub struct BootstrapOptions {
     /// node addresses, but iroh transport content is end-to-end encrypted.
     pub relays: Option<Vec<RelayUrl>>,
     pub discovery: Option<Arc<dyn Fn(EndpointBuilder) -> EndpointBuilder + Send + Sync>>,
+    /// the app's social limits over the defaults, for the opened, linked or seeded peer.
+    pub limits: SocialLimits,
 }
 
 impl BootstrapOptions {
@@ -79,6 +81,7 @@ impl BootstrapOptions {
             configure: None,
             relays: None,
             discovery: None,
+            limits: SocialLimits::default(),
         }
     }
 }
@@ -140,6 +143,7 @@ pub async fn open_bootstrap(mut options: BootstrapOptions) -> Result<Bootstrap, 
         profile.settings = Some(BootstrapSettings {
             reachability: Some(selected_settings.reachability),
             presence_audience: Some(selected_settings.presence_audience),
+            requests: None,
         });
         bootstrap.create_identity(profile).await?;
     } else {
@@ -310,7 +314,24 @@ impl BootstrapRuntime for Runtime {
             .presence_audience
             .unwrap_or(PresenceAudience::Friends);
         options.on_change = self.options.on_change.clone();
+        options.limits = self.options.limits;
         let peer = PeerCore::open(options).map_err(BootstrapError::failed)?;
+        if let Some(status) = self
+            .seed
+            .as_ref()
+            .and_then(|seed| seed.world.people[&seed.name].status.clone())
+        {
+            let patch = crate::peer::ProfilePatch {
+                status: Some(Some(status)),
+                ..Default::default()
+            };
+            if let Err(error) = peer.profile_update(patch).await {
+                let _ = peer.shutdown().await;
+                return Err(BootstrapError::failed(format!(
+                    "could not seed profile: {error}"
+                )));
+            }
+        }
         if let Some((hash, data)) = avatar {
             let card = peer
                 .profile_get()
@@ -355,6 +376,8 @@ struct CastPerson {
     bio: String,
     accent: i64,
     seed: String,
+    #[serde(default)]
+    status: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -402,7 +425,7 @@ impl CastSeed {
         let world: CastWorld =
             serde_json::from_str(include_str!("../../../fixtures/world/cast.json"))
                 .map_err(BootstrapError::failed)?;
-        if world.version != 2 {
+        if world.version != 3 {
             return Err(BootstrapError::failed("unsupported cast world version"));
         }
         let names: Vec<_> = world.people.keys().cloned().collect();
@@ -970,11 +993,16 @@ async fn seed_social(
             };
             Ok(SeedGroupRecord {
                 group_id: group_id.clone(),
-                card: GroupCard::new(
-                    group.name.clone(),
-                    Some(group.description.clone()),
-                    Some(group.accent),
-                ),
+                card: GroupCard {
+                    created_at: Some(
+                        UnixMillis::new(group.created_at).map_err(BootstrapError::failed)?,
+                    ),
+                    ..GroupCard::new(
+                        group.name.clone(),
+                        Some(group.description.clone()),
+                        Some(group.accent),
+                    )
+                },
                 owner: cast_peer(&seed.world.people[&group.owner]),
                 members: group
                     .members
@@ -1012,7 +1040,8 @@ fn profile(
                 avatar: profile.avatar.clone(),
                 accent: None,
             },
-            profile.settings.clone().unwrap_or_default(),
+            // the first-run answers are stored by `create_identity` through `settings_update`.
+            BootstrapSettings::default(),
         )),
         BootstrapOrigin::Linked { bundle } => {
             let card = bundle
@@ -1052,6 +1081,7 @@ fn profile(
                 BootstrapSettings {
                     reachability,
                     presence_audience,
+                    requests: None,
                 },
             ))
         }

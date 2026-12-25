@@ -7,16 +7,18 @@
 //! - request `{ "method": string, "params": object }`
 //! - reply `{ "ok": true, "value": ... }` or `{ "ok": false, "error": { "code", "message" } }`,
 //!   where `code` is `not_implemented` (with `capability`), `invalid_profile` (with
-//!   `profileError`), `refused`, `failed`, `bad_request` or `unknown_method`
+//!   `profileError`), `limit_reached` (with `limit`, `max` and `current`), `refused`, `failed`,
+//!   `bad_request` or `unknown_method`
 //! - event `{ "type": "changed" }`; the caller then asks for `snapshot` again
 //! - methods: `snapshot`, `addFriend {to, introduction?}`, `respondToRequest {requestId, action}`,
 //!   `manageFriend {personId, action, value?}`, `unblock {personId}`,
 //!   `setReachability {reachability}`, `setPresenceAudience {audience}`, `profileGet`,
-//!   `settings_get`, `settings_update {patch}`, `profileUpdate {patch}`, `groupCreate`, `groupRename`, `groupInvite`,
+//!   `settings_get`, `settings_update {patch}`, `profileUpdate {patch}`, `groupCreate`, `groupRename`, `groupSetAvatar`, `groupInvite`,
 //!   `groupRemoveMember`, `groupDelete`, `groupRespondToInvite`, `groupLeave`
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
 //!   outboundRequests, online, connection, audience, reachability, settings, findings, profile, avatars,
-//!   friendProfileExt, versionNotices, groups }`, records in their wire format.
+//!   friendProfileExt, versionNotices, groups, limits }`, records in their wire format; `limits` is
+//!   the effective limit per camelCase name, and the projector counts `current` from the records.
 //!   the typescript projector builds the view-models, so they are written once.
 //!
 //! the whole tauri shell (tauri 2; the webview passes `invoke` and `listen` to createRemotePeer):
@@ -76,23 +78,23 @@
 
 use std::{future::Future, pin::Pin};
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
     protocol::GroupAnswer,
     social::{
-        FriendRequestStatus, PresenceAudience, Reachability, RequestId, SocialError,
-        parse_presence_audience,
+        parse_presence_audience, FriendRequestStatus, LimitReached, PresenceAudience, Reachability,
+        RequestId, SocialError, SocialLimitName,
     },
 };
 
 use super::{
-    DeviceChangeRefusal, DeviceLinkError, GroupCreateOptions, GroupError, PeerCore, PeerDeviceLink,
-    PeerError, ProfilePatch, SettingName, SettingsPatch,
     bootstrap::{Bootstrap, BootstrapError, BootstrapState},
     core::link_words,
+    DeviceChangeRefusal, DeviceLinkError, GroupCreateOptions, GroupError, PeerCore, PeerDeviceLink,
+    PeerError, ProfilePatch, SettingName, SettingsPatch,
 };
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
@@ -130,6 +132,9 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("groupRename", |core, params| {
         Box::pin(group_rename(core, params))
+    }),
+    ("groupSetAvatar", |core, params| {
+        Box::pin(group_set_avatar(core, params))
     }),
     ("groupInvite", |core, params| {
         Box::pin(group_invite(core, params))
@@ -187,6 +192,13 @@ pub struct BridgeError {
     pub field: Option<super::bootstrap::ProfileField>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub setting: Option<SettingName>,
+    /// with code `limit_reached`: which limit, its maximum and the count it was checked against.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<SocialLimitName>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current: Option<usize>,
 }
 
 impl BridgeError {
@@ -198,6 +210,18 @@ impl BridgeError {
             profile_error: None,
             field: None,
             setting: None,
+            limit: None,
+            max: None,
+            current: None,
+        }
+    }
+
+    fn limit_reached(limited: LimitReached) -> Self {
+        Self {
+            limit: Some(limited.limit),
+            max: Some(limited.max),
+            current: Some(limited.current),
+            ..Self::new("limit_reached", limited)
         }
     }
 
@@ -228,6 +252,7 @@ impl From<PeerError> for BridgeError {
                     ..Self::new("locked", error)
                 };
             }
+            PeerError::LimitReached(limited) => return Self::limit_reached(*limited),
             PeerError::Refused(_) | PeerError::Invalid(_) => "refused",
             PeerError::Social(SocialError::Store(_)) => "failed",
             PeerError::Social(_) => "refused",
@@ -494,7 +519,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
     let social = &snapshot.social;
     let mut online: Vec<_> = snapshot.online.iter().collect();
     online.sort_by_key(|key| key.canonical_text().ok());
-    Ok(json!({
+    let mut value = json!({
         "key": social.local_peer,
         "deviceKey": snapshot.device_key,
         "name": snapshot.name,
@@ -506,8 +531,10 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "profile": snapshot.profile,
         "avatars": snapshot.avatars,
         "friendProfileExt": snapshot.friend_profile_ext,
+        "friendStatus": snapshot.friend_status,
         "versionNotices": snapshot.version_notices,
         "groups": snapshot.groups,
+        "limits": snapshot.limits.effective,
         "settings": snapshot.settings,
         "audience": match snapshot.audience {
             PresenceAudience::Friends => "friends",
@@ -522,7 +549,12 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "findings": snapshot.findings.iter()
             .map(|finding| json!({ "code": finding.code, "detail": finding.detail }))
             .collect::<Vec<_>>(),
-    }))
+    });
+    // group pictures by hash; absent while this peer holds no group with a picture.
+    if !snapshot.group_avatars.is_empty() {
+        value["groupAvatars"] = json!(snapshot.group_avatars);
+    }
+    Ok(value)
 }
 
 async fn change_device(core: &PeerCore, value: Value, restore: bool) -> Result<Value, BridgeError> {
@@ -761,6 +793,17 @@ async fn group_rename(core: &PeerCore, value: Value) -> Result<Value, BridgeErro
     group_done(core.rename_group(&group_id, &name).await)
 }
 
+async fn group_set_avatar(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        group_id: String,
+        picture: Option<String>,
+    }
+    let Params { group_id, picture } = params(value)?;
+    group_done(core.set_group_avatar(&group_id, picture.as_deref()).await)
+}
+
 async fn group_invite(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -822,5 +865,8 @@ fn group_done(result: Result<(), GroupError>) -> Result<Value, BridgeError> {
 }
 
 fn group_error(error: GroupError) -> BridgeError {
-    BridgeError::new(error.code.as_str(), error.detail)
+    match error.limit {
+        Some(limited) => BridgeError::limit_reached(limited),
+        None => BridgeError::new(error.code.as_str(), error.detail),
+    }
 }

@@ -1,13 +1,15 @@
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
+    peer::core::profile::OwnRecord,
     record::{Envelope, RecordLimits},
-    social::{ContactProfile, MAX_UNIX_MILLIS, ProfileRules, SocialRecord},
+    social::{validate_status, ProfileRules, SocialRecord, MAX_UNIX_MILLIS},
     sync::{
         hlc::parse_hlc,
+        labels,
         merge::{SyncBody, SyncRecord},
         messages::{SyncItem, SyncKind},
     },
@@ -38,7 +40,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
             "vouched_by",
         ],
         "outbound_request" => &["to", "sent_at", "expires_at", "status"],
-        "own_profile" => &["name", "bio", "accent", "avatar"],
+        "own_profile" => &["name", "bio", "accent", "avatar", "status"],
         "peer_settings" => &["audience", "relay_policy", "requests"],
         "device_activity" => &["lastActiveAt", "app", "platform"],
         _ => &[],
@@ -128,6 +130,9 @@ pub(super) fn materialize(
     let previous = &previous["record"];
     match row.kind.as_str() {
         "friend_edge" => {
+            for field in labels::CLOCK_FIELDS {
+                body.remove(field);
+            }
             for field in ["last_seen_at", "card", "iroh_node_id", "ext"] {
                 if let Some(value) = previous.get(field) {
                     body.insert(field.to_owned(), value.clone());
@@ -181,20 +186,21 @@ fn profile_fields(row: &SyncRecord) -> bool {
             || value
                 .as_str()
                 .is_some_and(crate::social::is_avatar_reference)
+    }) && fields.get("status").is_none_or(|value| {
+        value.is_null()
+            || validate_status(value, None)
+                .is_ok_and(|status| value["text"].as_str() == Some(status.text.as_str()))
     })
 }
 
-pub(super) fn profile(
-    row: &SyncRecord,
-    mut old: ContactProfile,
-) -> Result<ContactProfile, PeerError> {
+/// the sibling's profile fields over the stored own profile.
+pub(super) fn profile(row: &SyncRecord, old: OwnRecord) -> Result<OwnRecord, PeerError> {
     let mut value = serde_json::to_value(&old)?;
     value
         .as_object_mut()
         .expect("profile is an object")
         .extend(row.record.fields.clone());
-    old = serde_json::from_value(value)?;
-    Ok(old)
+    Ok(serde_json::from_value(value)?)
 }
 
 pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
@@ -217,10 +223,10 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
             .as_deref()
             .is_some_and(|key| PeerKey::parse(key).is_err())
         || row.kind != "peer_settings"
-            && body
-                .fields
-                .keys()
-                .any(|key| !fields(&row.kind).contains(&key.as_str()))
+            && body.fields.keys().any(|key| {
+                !fields(&row.kind).contains(&key.as_str())
+                    && !(row.kind == "friend_edge" && labels::CLOCK_FIELDS.contains(&key.as_str()))
+            })
         || body.field_hlc.values().any(|stamp| {
             parse_hlc(stamp).is_none_or(|(_, _, origin)| PeerKey::parse(&origin).is_err())
         })
@@ -274,7 +280,9 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                         .is_some_and(|party| party.len() == 1 && party.contains_key("key"))
                 })
             }) && materialize(&row, None).ok().is_some_and(|row| match row {
-                SocialRecord::FriendEdge(edge) => edge.peer_key.is_some(),
+                SocialRecord::FriendEdge(edge) => {
+                    edge.peer_key.is_some() && labels::valid_shape(body)
+                }
                 _ => true,
             })
         }

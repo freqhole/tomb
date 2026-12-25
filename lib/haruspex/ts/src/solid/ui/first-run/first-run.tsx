@@ -3,6 +3,7 @@ import type { PresenceAudience } from "../../../social/profile/presence.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
 import { PersonRow, type PersonRowProps } from "../people/person-row.jsx";
+import { BackButton } from "../primitives/index.js";
 import { FirstRunPresence } from "./first-run-presence.jsx";
 
 type IdentityPreview = { person: PersonRowProps["person"]; fingerprint?: string };
@@ -121,7 +122,7 @@ export function FirstRun(props: FirstRunProps) {
             </Show>
             <div class={actionGroup()}>
               <button class={actionClass()} data-primary type="submit" disabled={!validName()}>{t("first-run-action-confirm-name")}</button>
-              <button class={actionClass()} type="button" onClick={() => props.onAction("back")}>{t("first-run-action-back")}</button>
+              <BackButton class={props.classes?.action} label={t("first-run-action-back")} onClick={() => props.onAction("back")} />
             </div>
           </form>
         )}
@@ -129,7 +130,9 @@ export function FirstRun(props: FirstRunProps) {
       <Show when={actions[props.model.step].length}>
         <div class={actionGroup()}>
           <For each={actions[props.model.step]}>
-            {(action, index) => (
+            {(action, index) => action === "back"
+              ? <BackButton class={props.classes?.action} label={t("first-run-action-back")} onClick={() => props.onAction(action)} />
+              : (
               <button class={actionClass()} data-primary={index() === 0 ? "" : undefined} type="button" onClick={() => props.onAction(action)}>
                 {t(`first-run-action-${action}`)}
               </button>

@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show } from "solid-js";
+import { createMemo, createSignal, For, Show } from "solid-js";
 import { APP_DESCRIPTION_MAX_CHARS, APP_ICON_MAX_CHARS, type ConnectedAppView, type ConsentRequestView } from "../../../panel/view-models/consent.js";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { memorySource } from "../list/source.js";
@@ -6,7 +6,10 @@ import { VirtualList } from "../list/virtual-list.jsx";
 import { ListSearch } from "../list-tools/list-search.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { EmptyState } from "../shared/empty-state.jsx";
-import { activateRow, OpenRow } from "../shared/open-row.jsx";
+import { useHostBack } from "../shared/host-back.jsx";
+import { activateRow } from "../patterns/row/activate-row.js";
+import { Row } from "../patterns/row/index.jsx";
+import { BackButton, Badge, Icon } from "../primitives/index.js";
 
 function Scopes(props: { read: readonly string[]; write: readonly string[]; expires: string }) {
   const t = useT();
@@ -79,8 +82,9 @@ export function ConnectedApps(props: { apps: readonly ConnectedAppView[]; onRevo
     setOpenId(undefined);
     queueMicrotask(() => root?.querySelector<HTMLElement>('[aria-current="true"]')?.closest<HTMLElement>('[role="listitem"]')?.focus());
   };
+  const hosted = useHostBack(() => !!opened(), () => ({ label: t("consent-back"), run: back }));
   return (
-    <section ref={el => { root = el; }} class="hx-flow" aria-label={t("consent-connected-apps")}>
+    <section ref={el => { root = el; }} class="hx-flow" data-back-layout aria-label={t("consent-connected-apps")}>
       <Show when={opened()} fallback={
         <>
           <h2>{t("consent-connected-apps")}</h2>
@@ -92,10 +96,19 @@ export function ConnectedApps(props: { apps: readonly ConnectedAppView[]; onRevo
                 {row => {
                   const app = row();
                   return (
-                    <OpenRow card={appCard(app)} label={t("consent-open-app", { app: app.app })} secondary={description(app)}
-                      chips={chips(app)} meta={t("consent-expires", { when: date(app.expires) || app.expires })}
+                    <Row class="hx-consent-app" label={t("consent-open-app", { app: app.app })} triggerTitle={app.app}
+                      leading={<HxPresentationCard card={appCard(app)} avatarOnly />}
+                      title={<span class="hx-consent-app__name">{app.app}</span>}
+                      subtitle={<>
+                        <Show when={description(app)}><span class="hx-consent-app__detail" title={app.description}>{description(app)}</span></Show>
+                        <span class="hx-consent-app__chips">
+                          <For each={chips(app)}>{chip => <span title={chip}><Badge>{chip}</Badge></span>}</For>
+                          <span>{t("consent-expires", { when: date(app.expires) || app.expires })}</span>
+                        </span>
+                      </>}
+                      trailing={<Icon name="chevron-right" />}
                       selected={lastOpened() === app.id} tabIndex={-1}
-                      onSelect={() => { setLastOpened(app.id); setOpenId(app.id); }} />
+                      actions={{ primary: () => { setLastOpened(app.id); setOpenId(app.id); } }} />
                   );
                 }}
               </VirtualList>
@@ -104,9 +117,7 @@ export function ConnectedApps(props: { apps: readonly ConnectedAppView[]; onRevo
         </>
       }>{app => (
         <>
-          <div class="hx-flow__actions">
-            <button type="button" class="hx-button hx-button--secondary" onClick={back}>{t("consent-back")}</button>
-          </div>
+          <Show when={!hosted}><BackButton label={t("consent-back")} onClick={back} /></Show>
           <HxPresentationCard card={{ ...appCard(app()), bio: description(app()) }} heading kindLabel={t("consent-app-detail")} />
           <Scopes read={app().read} write={app().write} expires={app().expires} />
           <div class="hx-flow__actions">

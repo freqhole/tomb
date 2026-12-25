@@ -1,24 +1,28 @@
+use std::collections::HashMap;
+
 use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
-    peer::{GroupCreateOptions, GroupError, PeerCore},
+    peer::{AvatarView, GroupCreateOptions, GroupError, PeerCore},
     protocol::GroupAnswer,
     record::canonical_json,
     testing::peer::{cast_key, cast_signer, CastName, Fields},
 };
 
-use super::{display, CoreScenarioPeer};
+use super::{display, limit_refusal, match_refusal, probe::PICTURE, CoreScenarioPeer};
 
 const COMMANDS: &[&str] = &[
     "createGroup",
     "renameGroup",
+    "setGroupAvatar",
     "inviteToGroup",
     "removeGroupMember",
     "deleteGroup",
     "answerGroupInvite",
     "leaveGroup",
     "probeGroup",
+    "probeGroupAvatar",
 ];
 
 pub(super) fn is_group_command(command: &str) -> bool {
@@ -61,7 +65,6 @@ impl CoreScenarioPeer {
             }
             PeerKey::parse(value).map_err(display)
         };
-        let expected = args.get("reason").and_then(Value::as_str);
         match command {
             "createGroup" => {
                 let name = name.ok_or("expected a group name")?;
@@ -71,8 +74,36 @@ impl CoreScenarioPeer {
                         .and_then(Value::as_str)
                         .map(str::to_owned),
                     accent: args.get("accent").and_then(Value::as_i64),
+                    avatar: (args.get("avatar") == Some(&Value::Bool(true)))
+                        .then(|| PICTURE.to_owned()),
                 };
-                check(core.create_group(name, options).await, expected)
+                check(core.create_group(name, options).await, args)
+            }
+            "setGroupAvatar" => {
+                let group = owned.ok_or("expected an owned group")?;
+                let clear = args.get("clear") == Some(&Value::Bool(true));
+                check(
+                    core.set_group_avatar(
+                        text(&group.body, "groupId")?,
+                        (!clear).then_some(PICTURE),
+                    )
+                    .await,
+                    args,
+                )
+            }
+            "probeGroupAvatar" => {
+                let reply =
+                    super::probe::avatar(&self.network, self.options.signer.key(), &peer("to")?)
+                        .await?;
+                let reply = if reply == "silent" {
+                    "silent"
+                } else if reply["data"].is_string() {
+                    "picture"
+                } else {
+                    "none"
+                };
+                *self.group_avatar_reply.lock().await = Some(json!(reply));
+                Ok(())
             }
             "renameGroup" => {
                 let group = owned.ok_or("expected an owned group and a new name")?;
@@ -81,30 +112,30 @@ impl CoreScenarioPeer {
                     .get("newName")
                     .and_then(Value::as_str)
                     .ok_or("expected an owned group and a new name")?;
-                check(core.rename_group(group_id, new_name).await, expected)
+                check(core.rename_group(group_id, new_name).await, args)
             }
             "inviteToGroup" => {
                 let group = owned.ok_or("expected an owned group and a peer")?;
                 check(
                     core.invite_to_group(text(&group.body, "groupId")?, peer("to")?)
                         .await,
-                    expected,
+                    args,
                 )
             }
             "removeGroupMember" => {
                 let group = owned.ok_or("expected an owned group and a peer")?;
                 check(
-                    core.remove_group_member(text(&group.body, "groupId")?, peer("peer")?)
-                        .await,
-                    expected,
+                    core.remove_group_member(
+                        text(&group.body, "groupId")?,
+                        peer("to").or_else(|_| peer("peer"))?,
+                    )
+                    .await,
+                    args,
                 )
             }
             "deleteGroup" => {
                 let group = owned.ok_or("expected an owned group")?;
-                check(
-                    core.delete_group(text(&group.body, "groupId")?).await,
-                    expected,
-                )
+                check(core.delete_group(text(&group.body, "groupId")?).await, args)
             }
             "answerGroupInvite" => {
                 let invite = invite.ok_or("expected an invitation and answer")?;
@@ -116,15 +147,12 @@ impl CoreScenarioPeer {
                 check(
                     core.respond_to_group_invite(text(&invite.body, "inviteId")?, answer)
                         .await,
-                    expected,
+                    args,
                 )
             }
             "leaveGroup" => {
                 let member = member.ok_or("expected a membership")?;
-                check(
-                    core.leave_group(text(&member.body, "groupId")?).await,
-                    expected,
-                )
+                check(core.leave_group(text(&member.body, "groupId")?).await, args)
             }
             "probeGroup" => {
                 let to = peer("to")?;
@@ -145,9 +173,11 @@ impl CoreScenarioPeer {
 
 pub(super) fn scenario_view(
     groups: &crate::peer::PeerGroupsSnapshot,
+    pictures: &HashMap<String, AvatarView>,
     identity: &PeerKey,
     name_of: impl Fn(&PeerKey) -> Result<String, String>,
 ) -> Result<Value, String> {
+    let card_view = |card: &Value, owner: &str| card_view(card, owner, pictures);
     let owner = name_of(identity)?;
     let owned = groups
         .owned
@@ -192,10 +222,58 @@ pub(super) fn scenario_view(
     Ok(json!({ "owned": owned, "memberOf": member_of, "invites": invites }))
 }
 
-fn card_view(card: &Value, owner: &str) -> Result<Value, String> {
+/// the groups this peer and `friend` are both in: owned ones that list them, and theirs this peer
+/// joined; sorted by name, then id, as the friend detail lists them.
+pub(super) fn shared_groups(
+    groups: &crate::peer::PeerGroupsSnapshot,
+    friend: &PeerKey,
+) -> Vec<String> {
+    let is_friend = |peer: &Value| peer_key(peer).ok().as_ref() == Some(friend);
+    let mut shared: Vec<(&str, &str)> = groups
+        .owned
+        .iter()
+        .filter(|entry| {
+            entry.body["members"]
+                .as_array()
+                .is_some_and(|members| members.iter().any(is_friend))
+        })
+        .chain(
+            groups
+                .member_of
+                .iter()
+                .filter(|entry| is_friend(&entry.body["owner"])),
+        )
+        .map(|entry| {
+            (
+                entry.body["card"]["name"].as_str().unwrap_or_default(),
+                entry.body["groupId"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    shared.sort_unstable();
+    shared
+        .into_iter()
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+fn card_view(
+    card: &Value,
+    owner: &str,
+    pictures: &HashMap<String, AvatarView>,
+) -> Result<Value, String> {
+    let picture = card["avatar"]
+        .as_str()
+        .and_then(|hash| pictures.get(&hash.to_ascii_lowercase()));
     let mut view = json!({
         "name": card["name"],
         "owner": owner,
+        "createdAt": card.get("created_at").unwrap_or(&Value::Null),
+        "avatar": match picture {
+            Some(AvatarView { avatar: Some(_), .. }) => json!("set"),
+            Some(AvatarView { avatar_pending: true, .. }) => json!("pending"),
+            _ => Value::Null,
+        },
     });
     for field in ["description", "accent"] {
         if let Some(value) = card.get(field) {
@@ -259,6 +337,24 @@ fn probe_packets(
                     "notice": { "kind": "deleted" },
                 })
             }
+            // an owner notice that tries to move the creation time; members must not take it.
+            Some("updated") if args.get("createdAt").is_some_and(Value::is_number) => {
+                let owned = groups
+                    .owned
+                    .iter()
+                    .find(|entry| entry.body["card"]["name"].as_str() == name)
+                    .ok_or("unknown group probe or no matching group")?;
+                json!({
+                    "type": "haruspex:group-notice",
+                    "v": 1,
+                    "group_id": owned.body["groupId"],
+                    "notice": { "kind": "updated", "card": {
+                        "name": args.get("newName").filter(|value| value.is_string())
+                            .unwrap_or(&owned.body["card"]["name"]),
+                        "created_at": args["createdAt"],
+                    } },
+                })
+            }
             _ => return Err("unknown group probe or no matching group".to_owned()),
         };
         let signed_for = args
@@ -313,7 +409,21 @@ fn peer_key(value: &Value) -> Result<PeerKey, String> {
     PeerKey::parse(text).map_err(display)
 }
 
-fn check<T>(result: Result<T, GroupError>, expected: Option<&str>) -> Result<(), String> {
+fn check<T>(result: Result<T, GroupError>, args: &Fields) -> Result<(), String> {
+    if let Some(refused) = args.get("refused") {
+        let actual = match &result {
+            Ok(_) => json!({ "ok": true }),
+            Err(GroupError {
+                limit: Some(limited),
+                ..
+            }) => limit_refusal(limited),
+            Err(error) => {
+                json!({ "ok": false, "reason": error.code.as_str(), "detail": error.detail })
+            }
+        };
+        return match_refusal(refused, &actual);
+    }
+    let expected = args.get("reason").and_then(Value::as_str);
     match (expected, result) {
         (None, Ok(_)) => Ok(()),
         (None, Err(error)) => Err(format!("{}: {}", error.code.as_str(), error.detail)),

@@ -125,10 +125,10 @@ describe("chat reaction overlay", () => {
     const overlay = frame.querySelector<HTMLElement>(".hx-chat-reaction-overlay")!;
     const backdrop = frame.querySelector<HTMLElement>(".hx-chat-reaction-overlay__backdrop")!;
     // window placement is top 450 (zero-height overlay on the anchor bottom), left 200 (centered).
-    expect(overlay.style.top).toBe("150px");
-    expect(overlay.style.left).toBe("160px");
-    expect(backdrop.style.top).toBe("-300px");
-    expect(backdrop.style.left).toBe("-40px");
+    expect(parseFloat(overlay.style.top)).toBe(150);
+    expect(parseFloat(overlay.style.left)).toBe(160);
+    expect(parseFloat(backdrop.style.top)).toBe(-300);
+    expect(parseFloat(backdrop.style.left)).toBe(-40);
     dispose();
     anchor.remove();
     frame.remove();

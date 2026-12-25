@@ -34,6 +34,7 @@ use PeerDeviceOptions
 use PeerError
 use PeerFinding
 use PeerGroupsSnapshot
+use PeerLimits
 use PeerOptions
 use PeerProfile
 use PeerRelayOptions

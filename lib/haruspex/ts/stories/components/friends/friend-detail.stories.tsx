@@ -2,7 +2,8 @@ import { FriendDetail } from "@freqhole/haruspex/solid/ui";
 import { storyTranslator } from "../../_support/pseudo";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
-import { fn, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { freqholeIcon } from "../../_data/apps/sample-apps";
 import { panelFriends, people } from "../../_data/cast";
 import { tagArgs } from "./fixtures";
 
@@ -98,16 +99,42 @@ export const Tagged: Story = {
     addedLabel: sluggo.addedLabel,
     addedAt: sluggo.addedAt,
   },
-  parameters: { docs: { description: { story: "a friend with two tags; each chip can be removed, the add menu offers the remaining tags and \"+ new\" opens an inline field." } } },
+  parameters: { docs: { description: { story: "a friend with two tags; each chip can be removed, \"+ tag\" opens a field that suggests the remaining tags as you type; the chevron shows them all, and a name that matches none is offered as a new tag." } } },
 };
 export const NewTag: Story = {
   args: Tagged.args,
-  parameters: { docs: { description: { story: "typing a new tag name inline; the name is trimmed and capped at 32 characters." } } },
-  play: async ({ canvasElement, globals }) => {
-    const name = storyTranslator(globals.locale)("friends-detail-new-tag");
+  parameters: { docs: { description: { story: "\"+ tag\" opens the tag picker: the chevron lists every remaining tag, typing filters them, and a name that matches none becomes a new tag (trimmed and capped at 32 characters)." } } },
+  play: async ({ args, canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name }));
-    await userEvent.type(canvas.getByRole("textbox", { name }), "swap meet");
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: t("friends-detail-add-tag") }));
+    const field = canvas.getByRole("combobox", { name: t("friends-detail-add-tag") });
+    await waitFor(() => expect(field).toHaveFocus());
+    await expect(await body.findByRole("option", { name: "hub nodes" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(body.queryByRole("option", { name: "hub nodes" })).toBeNull());
+    await userEvent.click(canvas.getByRole("button", { name: new RegExp(`${t("combobox-show-all")}$`) }));
+    await expect(await body.findByRole("option", { name: "hub nodes" })).toBeVisible();
+    await userEvent.type(field, "porch");
+    await expect(await body.findByRole("option", { name: t("friends-detail-create-tag", { tag: "porch" }) })).toBeVisible();
+    await expect(body.queryByRole("option", { name: "hub nodes" })).toBeNull();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onCreateTag).toHaveBeenCalledWith("porch");
+    await waitFor(() => expect(canvas.getByRole("button", { name: t("friends-detail-add-tag") })).toHaveFocus());
+  },
+};
+export const Apps: Story = {
+  args: { ...Tagged.args, apps: [{ app: "record shelf" }, { app: "freqhole", icon: freqholeIcon, shared: true }] },
+  parameters: { docs: { description: { story: "the apps a friend shows on their profile; ones you also use come first." } } },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const list = within(canvasElement).getByRole("list", { name: t("friends-detail-apps") });
+    const rows = list.querySelectorAll("[data-app]");
+    await expect(rows[0]).toHaveAttribute("data-app", "freqhole");
+    await expect(rows[0]?.querySelector("img")).not.toBeNull();
+    await expect(rows[0]).toHaveTextContent(t("friends-detail-app-shared"));
+    await expect(rows[rows.length - 1]).toHaveTextContent("record shelf");
   },
 };
 export const ConfirmingRemove: Story = {

@@ -56,7 +56,7 @@ export function FriendRequestCast(props: {
   const [selected, setSelected] = createSignal<Visitor>();
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
-  const { control, find, openTab } = createPanelScenarioControls(props.panel, (element) =>
+  const { control, find, openAddFriend, openTab } = createPanelScenarioControls(props.panel, (element) =>
     element.click(),
   );
   let operation: AbortController | undefined;
@@ -125,7 +125,7 @@ export function FriendRequestCast(props: {
     run(async (signal) => {
       await openTab("friends", signal);
       if (!props.panel()?.querySelector('[data-tour="friend-id"]'))
-        (await control("add-friend", signal)).click();
+        await openAddFriend(signal);
       const input = await control("friend-id", signal);
       if (!(input instanceof HTMLInputElement)) throw new Error("friend ID field is not an input");
       if (selected() !== name || input.value !== cast[name].key) {
@@ -151,7 +151,7 @@ export function FriendRequestCast(props: {
       submit.click();
       await sent;
       await settleScenario(props.world.env);
-      await openTab("requests", signal);
+      await openTab("inbox", signal);
       props.onStatus(`request sent to ${name}.`);
     });
   const receive = (name: Visitor) =>
@@ -173,7 +173,7 @@ export function FriendRequestCast(props: {
       );
       revision++;
       setSnapshot(current);
-      await openTab("requests", signal);
+      await openTab("inbox", signal);
       if (arrived) await find(`article[aria-label*="${name}"]`, signal);
       props.onStatus(arrived ? `${name}'s request arrived.` : `${name}'s request has not arrived.`);
     });
@@ -197,7 +197,7 @@ export function FriendRequestCast(props: {
       ) {
         throw new Error(`${name}'s response did not appear in the sample panel`);
       }
-      await openTab("requests", signal);
+      await openTab("inbox", signal);
       props.onStatus(`${name} ${expected} nancy's request.`);
     });
   const name = "sluggo";

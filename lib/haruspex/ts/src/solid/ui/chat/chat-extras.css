@@ -2,7 +2,7 @@
   display: grid;
   min-inline-size: 10rem;
   padding: var(--hx-space-1);
-  border: 1px solid var(--hx-border);
+  border: var(--hx-border-thin) solid var(--hx-border);
   border-radius: var(--hx-radius-md);
   background: var(--hx-surface-raised);
   color: var(--hx-text);
@@ -23,6 +23,6 @@
 .hx-friend-menu__item:disabled { color: var(--hx-text-muted); cursor: not-allowed; }
 
 :is(.hx-chat-reactions, .hx-chat-reaction-picker, .hx-friend-menu) :is(button, [tabindex]):focus-visible {
-  outline: 2px solid var(--hx-accent);
-  outline-offset: 2px;
+  outline: var(--hx-border-focus) solid var(--hx-accent);
+  outline-offset: var(--hx-border-focus);
 }

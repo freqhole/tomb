@@ -9,6 +9,7 @@ export const storyPeople = {
   irma: { id: "irma", name: "irma", initials: "I", tone: "yellow", description: "community organizer" },
   oona: { id: "oona", name: "oona goosepimple", initials: "OG", tone: "teal", description: "pleased to meet you" },
   phil: { id: "phil", name: "phil fumble", initials: "PF", tone: "rose", description: "sometimes offline" },
+  agnes: { id: "agnes", name: "agnes", initials: "A", tone: "blue", description: "keeps odd hours" },
 } satisfies Record<string, PersonView>;
 
 export const addFriendStateFixtures = {

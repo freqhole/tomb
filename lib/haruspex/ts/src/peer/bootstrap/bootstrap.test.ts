@@ -15,6 +15,29 @@ it("reports capabilities without opening storage and refuses unavailable links",
   expect(bootstrap.state()).toEqual({ phase: "empty" });
 });
 
+it("writes the first-run answers at creation but leaves a setting the app locked alone", async () => {
+  const { ports } = createBootstrapTestPorts("nancy");
+  const update = vi.fn();
+  const bootstrap = createBootstrap({
+    ...ports,
+    async start(material) {
+      const peer = await ports.start(material);
+      const locks = { requests: { value: "allowed", reason: "a kiosk" } } as const;
+      update.mockImplementation(peer.settings.update);
+      return { ...peer, settings: { get: async () => ({ ...await peer.settings.get(), locks }), update } };
+    },
+  });
+  await bootstrap.open();
+  expect(await bootstrap.createIdentity({
+    name: "nancy", settings: { presenceAudience: "everyone", requests: "not_allowed" },
+  })).toEqual({ ok: true });
+  expect(update).toHaveBeenCalledExactlyOnceWith({ presence: "everyone" });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("not ready");
+  expect((await state.peer.snapshot()).presence.audience).toBe("everyone");
+  await state.peer.close();
+});
+
 it("reports bad bio and avatar without touching storage or generating a key", async () => {
   const { ports } = createBootstrapTestPorts("nancy");
   const generate = vi.fn(ports.generate);

@@ -3,17 +3,19 @@ import type { GroupDetailView, GroupView } from "../../../panel/view-models/grou
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { memorySource } from "../list/source.js";
 import { VirtualList } from "../list/virtual-list.jsx";
+import { activateRow } from "../patterns/row/activate-row.js";
+import { Row } from "../patterns/row/index.jsx";
 import { ListSearch } from "../list-tools/list-search.jsx";
-import { activateRow, OpenRow } from "../shared/open-row.jsx";
+import { BackButton, Badge, Icon, Inline } from "../primitives/index.js";
 import { PersonRow } from "../people/person-row.jsx";
 import { lifetimeLabel } from "../policy/lifetime-choice.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 
-export type GroupListItem = GroupView & {
+export type GroupListItem = Omit<GroupView, "createdAt"> & {
   /** unix ms or an ISO date; without it the given order stays. */
-  createdAt?: number | string; // follow-up: groups do not expose a created date yet
+  createdAt?: number | string;
 };
 
 /** searchable groups, newest first; a row opens the group's detail, where its actions live. */
@@ -46,9 +48,11 @@ export function GroupList(props: {
               const group = row();
               const when = group.createdAt === undefined ? "" : date(group.createdAt, "day");
               return (
-                <OpenRow card={group} label={t("groups-open-group", { name: group.name })} secondary={group.bio}
-                  chips={[t(`groups-role-${group.role}`)]} meta={when ? t("groups-created-on", { when }) : undefined}
-                  selected={props.selectedId === group.id} tabIndex={-1} onSelect={() => props.onOpen(group.id)} />
+                <Row title={group.name} label={t("groups-open-group", { name: group.name })}
+                  leading={<HxPresentationCard card={group} avatarOnly />} subtitle={group.bio}
+                  meta={when ? t("groups-created-on", { when }) : undefined}
+                  trailing={<Inline><Badge>{t(`groups-role-${group.role}`)}</Badge><Icon name="chevron-right" /></Inline>}
+                  selected={props.selectedId === group.id} tabIndex={-1} actions={{ primary: () => props.onOpen(group.id) }} />
               );
             }}
           </VirtualList>
@@ -69,7 +73,7 @@ export function GroupDetail(props: {
   return (
     <section class="hx-flow" aria-label={t("groups-detail")}>
       <div class="hx-flow__actions">
-        <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("back")}>{t("groups-back")}</button>
+        <BackButton label={t("groups-back")} onClick={() => props.onAction("back")} />
       </div>
       <HxPresentationCard card={props.group} heading kindLabel={t("presentation-card-group")} />
       <h3>{t("groups-members")}</h3>

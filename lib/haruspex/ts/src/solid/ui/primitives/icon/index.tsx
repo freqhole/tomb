@@ -1,0 +1,39 @@
+import { Show } from "solid-js";
+
+// the close, plus and more silhouettes match the existing sheet and chat controls.
+const paths = {
+  "chevron-left": "m15 6-6 6 6 6",
+  "chevron-right": "m9 5 7 7-7 7",
+  "chevron-up": "m5 15 7-7 7 7",
+  "chevron-down": "m5 9 7 7 7-7",
+  search: "M15.5 15.5 21 21M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z",
+  close: "m6 6 12 12M18 6 6 18",
+  plus: "M12 5v14M5 12h14",
+  head: "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21v-2a8 5 0 0 1 16 0v2",
+  "three-heads": "M15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0ZM6 21v-2a6 4 0 0 1 12 0v2M2 18v-2a4 3 0 0 1 4-3M22 18v-2a4 3 0 0 0-4-3M7 6a2.5 2.5 0 1 0-2 5M17 6a2.5 2.5 0 1 1 2 5",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  copy: "M8 8h12v12H8zM4 16V4h12",
+  cog: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1",
+  bell: "M4 17h16l-2-3V9a6 6 0 0 0-12 0v5l-2 3Zm6 3a2 2 0 0 0 4 0",
+  send: "M12 19.5v-15M5.25 11.25 12 4.5l6.75 6.75",
+};
+
+export type IconName = keyof typeof paths;
+
+export interface IconProps {
+  name: IconName;
+  label?: string;
+  class?: string;
+}
+
+export function Icon(props: IconProps) {
+  return (
+    <svg data-hxp="icon" class={props.class} viewBox="0 0 24 24" role={props.label ? "img" : undefined}
+      aria-label={props.label} aria-hidden={props.label ? undefined : "true"}
+      fill="none" stroke="currentColor" stroke-width={props.name === "more" ? 3.5 : 2}
+      stroke-linecap="round" stroke-linejoin="round">
+      <Show when={props.label}>{label => <title>{label()}</title>}</Show>
+      <path d={paths[props.name]} />
+    </svg>
+  );
+}

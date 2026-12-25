@@ -1,9 +1,11 @@
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import type { Peer, PeerResult, PresenceAudience, ProfilePatch, SettingsPatch } from "../../peer/api.js";
+import { sharedGroups } from "../../panel/view-models/friend-detail.js";
 import { parseReachability } from "../../social/profile/reachability.js";
 import { addressIdentity, cast, castAddressSigner, castByKey, isCastAddress } from "./cast.js";
 import { groupScenarioView, isGroupCommand, runGroupScenario } from "./groups/adapter.js";
 import type { createProbe } from "./probe.js";
+import { isRefusal, matchRefusal } from "./refusal.js";
 import type { CastAddress, ScenarioPeer, ScenarioView } from "./types.js";
 
 function keyOf(value: unknown, device = false): PeerKey | undefined {
@@ -18,7 +20,8 @@ function nameOf(id: string): string {
   return (parsed.ok ? castByKey(parsed.peer_key)?.name : undefined) ?? id;
 }
 
-function commandResult(result: PeerResult) {
+function commandResult(result: PeerResult, refused?: unknown) {
+  if (isRefusal(refused)) return matchRefusal(result, refused);
   if (result.ok) return result;
   return { ok: false as const, error: result.reason === "not_implemented" ? result.capability : result.detail };
 }
@@ -42,7 +45,7 @@ export function createScenarioPeer<Name extends CastAddress>(
         case "addFriend": {
           const to = keyOf(args.to);
           if (to === undefined) return { ok: false, error: "unknown peer for to" };
-          return commandResult(await peer.addFriend(to, typeof args.introduction === "string" ? args.introduction : undefined));
+          return commandResult(await peer.addFriend(to, typeof args.introduction === "string" ? args.introduction : undefined), args.refused);
         }
         case "acceptRequest":
         case "declineRequest": {
@@ -51,7 +54,7 @@ export function createScenarioPeer<Name extends CastAddress>(
             (item) => item.person.id === from && item.status === "pending",
           );
           if (!request) return { ok: false, error: "no pending request from that peer" };
-          return commandResult(await peer.respondToRequest(request.id, command === "acceptRequest" ? "accept" : "decline"));
+          return commandResult(await peer.respondToRequest(request.id, command === "acceptRequest" ? "accept" : "decline"), args.refused);
         }
         case "block":
         case "removeFriend":
@@ -69,7 +72,7 @@ export function createScenarioPeer<Name extends CastAddress>(
           const value = command === "setAlias" ? args.alias : args.tag;
           if (value !== undefined && value !== null && typeof value !== "string") return { ok: false, error: "expected text" };
           const action = command === "setAlias" ? "alias" : command === "addTag" ? "tag" : "untag";
-          return commandResult(await peer.manageFriend(target, action, value ?? undefined));
+          return commandResult(await peer.manageFriend(target, action, value ?? undefined), args.refused);
         }
         case "setPresenceAudience":
           return commandResult(await peer.setPresenceAudience(args.audience as PresenceAudience));
@@ -94,7 +97,7 @@ export function createScenarioPeer<Name extends CastAddress>(
       }
     },
     async view() {
-      const { friends, blocked, requests, presence, reachability, settings, findings, versionNotices, groups } = await peer.snapshot();
+      const { friends, blocked, requests, presence, reachability, settings, limits, findings, versionNotices, groups } = await peer.snapshot();
       const edges: ScenarioView["friends"][number][] = [
         ...friends.groups.flatMap((group) => group.friends.map(
           (friend) => ({
@@ -105,13 +108,14 @@ export function createScenarioPeer<Name extends CastAddress>(
             tags: friend.tags ?? [],
             presence: friend.presence,
             lastSeen: friend.lastSeenAt ?? null,
+            sharedGroups: sharedGroups(groups, friend.person.id).map((group) => group.name),
           }),
         )),
         ...blocked.map((person) => ({ peer: nameOf(person.id), status: "blocked" as const })),
       ];
       return {
         friends: edges.sort((a, b) => a.peer.localeCompare(b.peer)),
-        groups: groupScenarioView(groups, nameOf),
+        groups: groupScenarioView(groups, nameOf, probe?.readAvatar()),
         requests: {
           incoming: requests.incoming.map((request) => ({
             from: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,
@@ -123,6 +127,7 @@ export function createScenarioPeer<Name extends CastAddress>(
         audience: presence.audience,
         reachability,
         settings,
+        limits,
         probe: probe?.read(),
         profileReply: probe?.readProfile(),
         findings: findings.map((item) => item.code),

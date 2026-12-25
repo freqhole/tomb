@@ -1,9 +1,9 @@
 // packaged mirror of the shared rust/fixtures/world/cast.json; seed.test.ts checks for drift.
 export const castWorld = {
-  "version": 2,
+  "version": 3,
   "people": {
-    "nancy": { "name": "nancy", "bio": "always has a plan and a spare snack to share.", "accent": 0, "seed": "nancy" },
-    "sluggo": { "name": "sluggo", "bio": "likes a slow morning and a fast game of tag.", "accent": 1, "seed": "sluggo" },
+    "nancy": { "name": "nancy", "bio": "always has a plan and a spare snack to share.", "accent": 0, "seed": "nancy", "status": { "text": "planning a picnic", "emoji": "\ud83e\uddfa" } },
+    "sluggo": { "name": "sluggo", "bio": "likes a slow morning and a fast game of tag.", "accent": 1, "seed": "sluggo", "status": { "text": "napping, back after lunch" } },
     "fritzi": { "name": "fritzi", "bio": "knows how to make everyone feel at home.", "accent": 2, "seed": "fritzi" },
     "rollo": { "name": "rollo", "bio": "loves sharing his latest finds with friends.", "accent": 3, "seed": "rollo" }
   },

@@ -1,0 +1,20 @@
+{
+  "name": "limits-clamped-to-bounds",
+  "cast": ["nancy", "sluggo"],
+  "peers": { "nancy": { "limits": { "groups": 0, "friends": 999999, "notificationDisplay": 1, "tagsPerFriend": 64 } } },
+  "steps": [
+    { "peer": "nancy", "expect": { "limits": {
+      "effective": {
+        "friends": 5000, "groups": 1, "groupMembers": 256, "pendingInvites": 32, "pendingRequests": 100,
+        "tagsPerFriend": 16, "tags": 64, "inboxItems": 500, "shares": 200, "notificationDisplay": 9
+      },
+      "current": { "friends": 0, "groups": 0, "pendingInvites": 0, "pendingRequests": 0, "tags": 0 }
+    } } },
+    { "peer": "sluggo", "expect": { "limits": { "effective": {
+      "friends": 1000, "groups": 64, "groupMembers": 256, "pendingInvites": 32, "pendingRequests": 100,
+      "tagsPerFriend": 16, "tags": 64, "inboxItems": 500, "shares": 200, "notificationDisplay": 99
+    } } } },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "book club", "refused": { "reason": "limit_reached", "limit": "groups", "max": 1, "current": 1 } } }
+  ]
+}

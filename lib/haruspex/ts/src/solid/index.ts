@@ -3,6 +3,13 @@ export { createAddPeer } from "./peers/add-peer.js";
 export { createLychgateSelection, type LychgateSelection } from "./lychgate/lychgate-selection.js";
 export { createLychgateAccount, type LychgateAccountState } from "./lychgate/lychgate-account.js";
 export { createUserAdmin, type UserAdminClient } from "./admin/user-admin.js";
+export {
+  appAccountPerson,
+  createAppHostDirectory,
+  type AppHost,
+  type AppHostDirectory,
+  type AppHostDirectoryOptions,
+} from "./admin/app-directory.js";
 export { createBusyActions, type BusyActions, type BusyActionsOptions } from "./busy-actions.js";
 
 export {

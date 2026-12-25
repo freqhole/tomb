@@ -25,6 +25,7 @@ export const castRoles: Record<CastName, string> = {
   irma: "the record club organizer",
   oona: "a hub node",
   phil: "an offline hub node behind a relay",
+  agnes: "the friend who keeps odd hours and is usually offline",
 };
 
 // first and last few hex digits of the deterministic cast key from the testing export
@@ -57,6 +58,7 @@ export const panelFriends: Record<Exclude<CastName, "nancy">, PanelFriendData> =
   irma: { alias: "club irma", presence: "online", peerId: peerId("1a2b"), shortId: "1a2b…1a2b", addedLabel: "added jun 21, 2026", addedAt: "2026-06-21", tags: ["record club"] },
   oona: { presence: "online", hub: true, peerId: peerId("00aa"), shortId: "00aa…00aa", addedLabel: "added feb 1, 2026", addedAt: "2026-02-01", tags: ["hub nodes"] },
   phil: { presence: "offline", hub: true, relayed: true, peerId: peerId("ff01"), shortId: "ff01…ff01", addedLabel: "added may 5, 2026", addedAt: "2026-05-05", tags: ["hub nodes"] },
+  agnes: { presence: "offline", peerId: peerId("a9e5"), shortId: "a9e5…a9e5", addedLabel: "added sep 12, 2026", addedAt: "2026-09-12" },
 };
 
 export const panelTags = ["neighbors", "record club", "hub nodes"] as const;

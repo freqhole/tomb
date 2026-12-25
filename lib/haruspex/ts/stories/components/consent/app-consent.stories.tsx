@@ -50,8 +50,10 @@ export const ConnectedList: Story = {
   play: async ({ canvasElement, args, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole("button", { name: /open .*freqhole/ }).querySelector("img")).not.toBeNull();
-    await expect(canvas.getByRole("button", { name: /open .*skein/ }).querySelector("img")).toBeNull();
+    const rowImage = (name: RegExp) => canvas.getByRole("button", { name }).closest("[data-row-main]")!.querySelector("img");
+    await expect(rowImage(/open .*freqhole/)).not.toBeNull();
+    await expect(rowImage(/open .*skein/)).not.toBeNull();
+    await expect(rowImage(/open .*record shelf/)).toBeNull();
     await expect(canvas.getByText("group chat threads for your friends and groups.")).toBeVisible();
     await expect(canvas.getByText(t("consent-reads-chip", { scopes: "saved records" }))).toBeVisible();
     await expect(canvas.queryByRole("button", { name: /^revoke/ })).not.toBeInTheDocument();

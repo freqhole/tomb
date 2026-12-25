@@ -114,6 +114,7 @@ export type {
   ProfileRulesError,
   ProfileRuleLimits,
   ProfileRulesResult,
+  ProfileStatus,
 } from "./profile/profile.js";
 export {
   PROFILE_AVATAR_MAX_BYTES,
@@ -123,12 +124,14 @@ export {
   PROFILE_HANDLE_MAX_CHARS,
   PROFILE_HANDLE_MIN_CHARS,
   PROFILE_PRESENTATION_NAMESPACE,
+  PROFILE_STATUS_MAX_CHARS,
   ProfileRules,
   defaultProfileRuleLimits,
   validateAvatar,
   validateBio,
   validateDisplayName,
   validateHandle,
+  validateStatus,
 } from "./profile/profile.js";
 export { recordFriendRequestAttempt, RequestRateError } from "./request/rate.js";
 export type { RequestRateDecision } from "./request/rate.js";
@@ -214,7 +217,6 @@ export {
 export type { ContactCardEvent, FriendLabelCommand, LastSeenEvent } from "./friend/decide.js";
 export {
   ALIAS_MAX_CHARS,
-  MAX_TAGS,
   TAG_MAX_CHARS,
   normalizeAlias,
   normalizeContactCard,
@@ -222,6 +224,8 @@ export {
   validTagList,
 } from "./friend/labels.js";
 export type { ContactCardInput, Labelled } from "./friend/labels.js";
+export { DEFAULT_SOCIAL_LIMITS, SOCIAL_LIMIT_BOUNDS, checkLimit, resolveLimits } from "./core/limits.js";
+export type { LimitReached, SocialLimitCounts, SocialLimitName, SocialLimits } from "./core/limits.js";
 export { FriendEdgeService } from "./friend/service.js";
 export type { FriendEdgeServiceOptions } from "./friend/service.js";
 export {

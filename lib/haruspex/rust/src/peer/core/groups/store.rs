@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
 #[cfg(feature = "iroh")]
@@ -7,16 +7,16 @@ use crate::{
     identity::PeerKey,
     protocol::GroupCard,
     record::RecordLimits,
-    social::{OpaqueSocialRecord, RecordId, SocialStoreError, SocialTransaction, UnixMillis},
+    social::{
+        OpaqueSocialRecord, RecordId, SocialStoreError, SocialTransaction, UnixMillis,
+        MAX_GROUP_MEMBERS, MAX_PENDING_INVITES,
+    },
 };
 
 use super::{GroupError, PeerError};
 
 pub(super) const OWNED_KIND: &str = "peer_group";
 pub(super) const MEMBERSHIP_KIND: &str = "peer_group_membership";
-pub(super) const MAX_GROUPS: usize = 64;
-pub(super) const MAX_MEMBERS: usize = 256;
-pub(super) const MAX_PENDING_INVITES: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -291,9 +291,9 @@ pub(super) fn validate_owned(body: &OwnedGroup) -> Result<(), GroupError> {
     if body.group_id.is_empty()
         || body.group_id.chars().count() > 128
         || !body.card.within_bounds()
-        || body.members.len() > MAX_MEMBERS
+        || body.members.len() > MAX_GROUP_MEMBERS
         || body.pending.len() > MAX_PENDING_INVITES
-        || body.members.len() + body.pending.len() > MAX_MEMBERS
+        || body.members.len() + body.pending.len() > MAX_GROUP_MEMBERS
     {
         return Err(GroupError::failed(
             "stored group record is outside its bounds",
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn owned_group_member_bound_accepts_256_and_rejects_257() {
-        let members: Vec<_> = (0..=MAX_MEMBERS)
+        let members: Vec<_> = (0..=MAX_GROUP_MEMBERS)
             .map(|index| {
                 let mut seed = [0; 32];
                 seed[..8].copy_from_slice(&(index as u64).to_le_bytes());
@@ -409,7 +409,7 @@ mod tests {
             pending: Vec::new(),
         };
 
-        assert!(validate_owned(&body(members[..MAX_MEMBERS].to_vec())).is_ok());
+        assert!(validate_owned(&body(members[..MAX_GROUP_MEMBERS].to_vec())).is_ok());
         assert!(validate_owned(&body(members)).is_err());
     }
 }

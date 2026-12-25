@@ -2,6 +2,10 @@ import "fake-indexeddb/auto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { afterEach, expect, it, vi } from "vitest";
+import { createGenesis } from "../../devices/statement.js";
+import { ed25519Signer } from "../../identity/ed25519.js";
+import type { P2PIdentity } from "../../identity/types.js";
+import type { BootstrapMaterial } from "./bootstrap.js";
 import { openWebBootstrap } from "./web.js";
 
 afterEach(async () => {
@@ -132,6 +136,34 @@ it("keeps memory identity for reopen within one bootstrap", async () => {
   expect(await bootstrap.createIdentity({ name: "replacement" })).toEqual({ ok: false, reason: "identity_exists" });
   const reopened = bootstrap.state();
   if (reopened.phase === "ready") await reopened.peer.close();
+});
+
+it("reopens a legacy identity with its first-run answers", async () => {
+  const seed = new Uint8Array(32).fill(6);
+  const signer = ed25519Signer(seed);
+  // created before the answers were written: only the material carries them.
+  const material: BootstrapMaterial<P2PIdentity> = {
+    kind: "created",
+    key: { secret_key: seed, node_id: fakeNode(seed).node_id(), created_at: 0 },
+    identity: signer.key,
+    ops: [await createGenesis(signer)],
+    profile: { name: "legacy", settings: { presenceAudience: "nobody", reachability: "nobody", requests: "not_allowed" } },
+  };
+  const bootstrap = openWebBootstrap({
+    appName: "golf-legacy",
+    storage: "memory",
+    ports: { store: { find: async () => material, createIfAbsent: async () => ({ ok: false, reason: "identity_exists" }) } },
+    async middenFactory(secret) {
+      return fakeNode(secret ?? seed);
+    },
+  });
+
+  expect(await bootstrap.open()).toEqual({ ok: true });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+  const { presence, reachability, requests } = await state.peer.settings.get();
+  expect({ presence, reachability, requests }).toEqual({ presence: "nobody", reachability: "nobody", requests: "not_allowed" });
+  await state.peer.close();
 });
 
 it("isolates separate memory bootstraps", async () => {

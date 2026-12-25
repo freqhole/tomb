@@ -1,1 +1,1 @@
-.hx-status { display: inline-block; padding: var(--hx-space-1) var(--hx-space-2); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-full); color: var(--hx-accent); font-size: var(--hx-type-small); font-weight: 700; }
+.hx-status { display: inline-block; padding: var(--hx-space-1) var(--hx-inset-sm); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-full); color: var(--hx-accent); font-size: var(--hx-type-small); font-weight: 700; }

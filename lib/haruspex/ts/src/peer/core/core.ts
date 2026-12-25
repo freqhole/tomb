@@ -2,6 +2,7 @@ import type { PeerKey } from "../../identity/index.js";
 import { createMemoryAvatarStore } from "../../avatar/memory.js";
 import { createAvatarExchange } from "./avatar/index.js";
 import type { SocialSnapshot } from "../../social/core/contracts.js";
+import type { SocialLimits } from "../../social/core/limits.js";
 import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
 import { DEFAULT_REACHABILITY, parseReachability, type Reachability } from "../../social/profile/reachability.js";
 import type { TraceFeed } from "../trace.js";
@@ -38,12 +39,16 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly snapshot: SocialSnapshot;
   readonly avatars: Awaited<ReturnType<CoreContext["avatars"]["read"]>>;
   readonly groups: Awaited<ReturnType<CoreContext["groups"]["read"]>>;
+  /** the group pictures by hash: the data once held, or pending while it is fetched. */
+  readonly groupAvatars: Awaited<ReturnType<CoreContext["avatars"]["readGroups"]>>;
   readonly profiles: Awaited<ReturnType<typeof readProfiles>>;
   readonly online: ReadonlySet<PeerKey>;
   readonly audience: PresenceAudience;
   readonly reachability: Reachability;
   /** the privacy answers in effect, with the app's locks. */
   readonly settings: PeerSettings;
+  /** the limits in effect: the defaults with the app's `limits`, clamped to the policy bounds. */
+  readonly limits: SocialLimits;
   readonly findings: readonly EmergentItem[];
   /** the version notice for each peer whose reported release needs one, by peer key. */
   readonly versionNotices: ReturnType<CoreContext["versions"]["notices"]>;
@@ -190,7 +195,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     return next;
   }
 
-  function groupCommand<T>(work: (groups: PeerGroups) => Promise<GroupResult<T>>): Promise<GroupResult<T>> {
+  function groupCommand<T>(work: (groups: Required<PeerGroups>) => Promise<GroupResult<T>>): Promise<GroupResult<T>> {
     return enqueue(async () => {
       try {
         await ready;
@@ -208,6 +213,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       create: (...args) => groupCommand<string>((groups) => groups.create(...args)),
       invite: (...args) => groupCommand<string>((groups) => groups.invite(...args)),
       rename: (...args) => groupCommand<void>((groups) => groups.rename(...args)),
+      setAvatar: (...args) => groupCommand<void>((groups) => groups.setAvatar(...args)),
       removeMember: (...args) => groupCommand<void>((groups) => groups.removeMember(...args)),
       delete: (...args) => groupCommand<void>((groups) => groups.delete(...args)),
       respondToInvite: (...args) => groupCommand<void>((groups) => groups.respondToInvite(...args)),
@@ -232,10 +238,11 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       return {
         connection,
         snapshot, avatars: await current.avatars.read(snapshot), profiles: await readProfiles(current, snapshot),
-        groups: await current.groups.read(),
+        groups: await current.groups.read(), groupAvatars: await current.avatars.readGroups(),
         identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
         settings: readSettings(current, snapshot.policy),
+        limits: current.limits,
         devices: {
           currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn(),
           activity: current.sync && await current.syncStore.activity(),

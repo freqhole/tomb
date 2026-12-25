@@ -1,4 +1,4 @@
-.hx-peer-summary { box-sizing: border-box; width: min(100%, 30rem); padding: var(--hx-space-4); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-md); background: var(--hx-surface); color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-peer-summary { box-sizing: border-box; width: min(100%, 30rem); color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
 .hx-peer-summary *, .hx-peer-summary *::before, .hx-peer-summary *::after { box-sizing: border-box; }
 .hx-peer-summary__row { display: flex; align-items: center; gap: var(--hx-space-3); }
 .hx-peer-summary__image { flex: none; }

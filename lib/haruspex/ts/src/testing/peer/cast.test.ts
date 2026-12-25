@@ -5,7 +5,7 @@ import { cast, castByKey, castKey, castSigner, createSeqIds } from "./cast.js";
 
 it("derives distinct fixture keys and looks them up by key", () => {
   const members = Object.values(cast);
-  expect(new Set(members.map(({ key }) => key)).size).toBe(8);
+  expect(new Set(members.map(({ key }) => key)).size).toBe(9);
   expect(castKey("nancy")).toBe("ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d");
   for (const member of members) {
     expect(parsePeerKey(member.key).ok).toBe(true);

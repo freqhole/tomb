@@ -1,5 +1,7 @@
 export { HxGroupPanel, type HxGroupPanelProps } from "./access/group-panel.jsx";
 export { UiI18nProvider, useT } from "./i18n/context.jsx";
+export * from "./primitives/index.js";
+export * from "./patterns/index.js";
 export {
   SocialPanel,
   SocialPanelTrigger,
@@ -9,9 +11,15 @@ export {
   type SocialPanelFlyoutProps,
   type SocialPanelFlyoutRenderProps,
 } from "./social-panel/social-panel.jsx";
+export type { SocialPanelConfig } from "./social-panel/tabs.jsx";
+export type { InlineChatData } from "./chat/inline/chat-inline.jsx";
 export { HxKnockRequestFields, type HxKnockRequestFieldsProps } from "./access/knock-request-fields.jsx";
 export { AccessRequest } from "./access/access-request.jsx";
 export { AppConsent, ConnectedApps } from "./consent/app-consent.jsx";
+export { AppDetail, type AppDetailActions, type AppDetailProps } from "./apps/app-detail.jsx";
+export type { AppAccess, AppDetailsPatch, AppDirectory, AppKnockDecision, AppKnockView, AppMemberView, AppRole, AppView } from "./apps/app-directory.js";
+export { AppKnockCard } from "./apps/app-knock-card.jsx";
+export { AppRow, AppRows, type AppRowView } from "./apps/app-row.jsx";
 export { BackupRecovery } from "./devices/backup-recovery.jsx";
 export { DeviceList } from "./devices/device-list.jsx";
 export { DeviceApproval, DeviceLink } from "./devices/device-link.jsx";
@@ -49,6 +57,7 @@ export { AccessApproval } from "./groups/access-approval.jsx";
 export { GrantedAccess } from "./access/granted-access.jsx";
 export { LifetimeChoice } from "./policy/lifetime-choice.jsx";
 export { CreateGroup, type CreateGroupDraft } from "./groups/create-group.jsx";
+export { CreateGroupSheet, type CreateGroupSheetProps } from "./groups/create-group-sheet.jsx";
 export { GroupDetail, GroupList, type GroupListItem } from "./groups/group-access.jsx";
 export { MembershipCredential } from "./groups/membership-credential.jsx";
 export { ConnectedInstances } from "./instances/connected-instances.jsx";
@@ -66,8 +75,8 @@ export {
   type ChatComposerState,
 } from "./chat/composer/composer.jsx";
 export { ChatConversationHeader, type ChatConversationHeaderProps } from "./chat/conversation-header.jsx";
-export { ChatConversationList, type ChatConversationListProps } from "./chat/conversations/conversation-list.jsx";
-export { ChatConversationView, type ChatConversationViewProps } from "./chat/conversations/conversation-view.jsx";
+export { ChatConversationList, type ChatConversationListProps } from "./chat/tab/conversation-list.jsx";
+export { ChatConversationView, type ChatConversationViewProps } from "./chat/tab/conversation-view.jsx";
 export {
   ChatMessageList,
   type ChatMessage,
@@ -107,7 +116,6 @@ export type { ChatConversation, ChatReaction, ChatReactionOption, ChatReader } f
 export { memorySource, type ListDirection, type ListSource, type ListStatus, type MemorySourceOptions } from "./list/source.js";
 export { VirtualList, type VirtualListProps } from "./list/virtual-list.jsx";
 export { ThreadList, type ThreadListProps, type ThreadStart } from "./list/thread-list.jsx";
-export { CollapsibleSection, type CollapsibleSectionProps } from "./list-tools/collapsible-section.jsx";
 export { FilterChips, type FilterChipOption, type FilterChipsProps } from "./list-tools/filter-chips.jsx";
 export { ListSearch, type ListSearchProps } from "./list-tools/list-search.jsx";
 export {
@@ -123,7 +131,7 @@ export { FirstRunFlow, type FirstRunFlowProps } from "./first-run/first-run-flow
 export { firstRunModelFromBootstrap } from "./first-run/bootstrap-model.js";
 export { FirstRunPresence, type FirstRunPresenceClasses, type FirstRunPresenceProps } from "./first-run/first-run-presence.jsx";
 export { AddFriendSheet, type AddFriendSheetClasses, type AddFriendSheetProps } from "./friends/add-friend-sheet.jsx";
-export { FriendList, type FriendListProps } from "./friends/friend-list.jsx";
+export { FriendList, FriendsMixed, type FriendListProps, type FriendsMixedProps } from "./friends/friends-mixed.jsx";
 export {
   FriendDetail,
   type FriendDetailClasses,
@@ -186,9 +194,8 @@ export {
   type AvatarPickerState,
 } from "./profile/avatar-picker.jsx";
 export { RequestCard, type RequestCardClasses, type RequestCardProps } from "./requests/request-card.jsx";
-export { RequestList, type RequestListClasses, type RequestListProps } from "./requests/request-list.jsx";
+export { RequestList, type RequestListClasses, type RequestListEntry, type RequestListExtra, type RequestListProps } from "./requests/request-list.jsx";
 export { EmptyState, type EmptyStateClasses, type EmptyStateProps } from "./shared/empty-state.jsx";
-export { OpenRow, type OpenRowProps } from "./shared/open-row.jsx";
 export { SegmentedChoice, type SegmentedChoiceClasses, type SegmentedChoiceOption, type SegmentedChoiceProps } from "./settings/segmented-choice.jsx";
 export { ToggleRow, type ToggleRowClasses, type ToggleRowProps } from "./settings/toggle-row.jsx";
 export { ReachabilityChoice, type ReachabilityChoiceProps } from "./settings/reachability-choice.jsx";
@@ -215,6 +222,7 @@ export {
 } from "./settings/settings-screen.jsx";
 export {
   SettingsHub,
+  type SettingsHubLinkRow,
   type SettingsHubProps,
   type SettingsHubScreen,
   type SettingsReachability,

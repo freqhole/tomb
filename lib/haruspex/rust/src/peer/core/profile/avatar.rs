@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::{
-    super::{frame, relay, Context, PeerError, State},
+    super::{frame, groups, relay, Context, PeerError, State},
     friends,
 };
 
@@ -44,7 +44,7 @@ pub(in crate::peer::core) fn agrees(features: &Features) -> bool {
         .is_some_and(|&version| version >= VERSION)
 }
 
-fn reference(value: Option<&str>) -> Option<String> {
+pub(in crate::peer::core) fn reference(value: Option<&str>) -> Option<String> {
     value
         .filter(|value| is_avatar_reference(value))
         .map(str::to_ascii_lowercase)
@@ -58,8 +58,12 @@ fn friend_hash(snapshot: &SocialSnapshot, peer: &PeerKey) -> Option<String> {
     )
 }
 
+pub(in crate::peer::core) fn is_avatar_data(data: &str) -> bool {
+    data.starts_with("data:") && validate_avatar(data).is_ok()
+}
+
 impl Context {
-    pub(super) async fn put_avatar(&self, data: &str) -> Result<String, PeerError> {
+    pub(in crate::peer::core) async fn put_avatar(&self, data: &str) -> Result<String, PeerError> {
         let hash = hash(data);
         self.options.avatar_store.put(&hash, data).await?;
         Ok(hash)
@@ -74,8 +78,10 @@ impl Context {
         let keys = store.keys().await?;
         if !keys.is_empty() {
             let own = self.own_contact().await?.avatar;
+            let groups = groups::pictures(self, None).await?;
             for hash in keys {
                 if own.as_deref() != Some(&hash)
+                    && !groups.contains(&hash)
                     && !friends(&snapshot).any(|edge| {
                         edge.card.as_ref().and_then(|card| card.avatar.as_deref()) == Some(&hash)
                     })
@@ -112,6 +118,24 @@ impl Context {
                     },
                 );
             }
+        }
+        Ok(out)
+    }
+
+    /// the group pictures by hash, for the groups this peer owns or is a member of.
+    pub(in crate::peer::core) async fn group_avatar_views(
+        &self,
+    ) -> Result<HashMap<String, AvatarView>, PeerError> {
+        let mut out = HashMap::new();
+        for hash in groups::pictures(self, None).await? {
+            let avatar = self.options.avatar_store.get(&hash).await?;
+            out.insert(
+                hash,
+                AvatarView {
+                    avatar_pending: avatar.is_none(),
+                    avatar,
+                },
+            );
         }
         Ok(out)
     }
@@ -174,11 +198,13 @@ impl Context {
         }
         let friend = friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer));
         let wanted = hash.to_ascii_lowercase();
-        let data = if (sibling
+        // the own picture goes to whom the profile allows; a group's picture only to its current members.
+        let data = if ((sibling
             || self
                 .disclosed_fields(&snapshot, friend)?
                 .contains(&ProfileField::Avatar))
-            && reference(self.own_contact().await?.avatar.as_deref()).as_deref() == Some(&wanted)
+            && reference(self.own_contact().await?.avatar.as_deref()).as_deref() == Some(&wanted))
+            || (!sibling && groups::serves_picture(self, peer, &wanted).await?)
         {
             self.options.avatar_store.get(&wanted).await?
         } else {
@@ -334,6 +360,9 @@ impl Context {
                     Ok(None) => {}
                     Err(error) => ctx.finding("avatar_exchange_failed", error),
                 }
+                if let Err(error) = ctx.fetch_group_pictures(&peer).await {
+                    ctx.finding("avatar_exchange_failed", error);
+                }
             },
             &self.runtime,
         );
@@ -372,6 +401,18 @@ impl Context {
                 return Ok(());
             }
         };
+        let result = self
+            .within_exchange_deadline(self.exchange_avatar_on(peer, stream.as_ref(), offered))
+            .await;
+        stream.close();
+        result
+    }
+
+    /// runs one exchange for at most ten seconds; running out of time is not an error.
+    async fn within_exchange_deadline(
+        &self,
+        work: impl std::future::Future<Output = Result<(), PeerError>>,
+    ) -> Result<(), PeerError> {
         let at = UnixMillis::new(
             (self.options.clock.now().get() + 10_000).min(crate::social::MAX_UNIX_MILLIS),
         )
@@ -384,12 +425,130 @@ impl Context {
             }),
         );
         let result = tokio::select! {
-            result = self.exchange_avatar_on(peer, stream.as_ref(), offered) => result,
+            result = work => result,
             _ = timeout => Ok(()),
         };
         timer.cancel();
-        stream.close();
         result
+    }
+
+    /// as a member: fetches the pictures of the groups `owner` owns that are not held yet.
+    pub(in crate::peer::core) fn start_group_pictures(&self, owner: &PeerKey) {
+        let ctx = self.weak.clone();
+        let owner = owner.clone();
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                if let Some(ctx) = ctx.upgrade() {
+                    let _changed = ctx.changed_on_return();
+                    if let Err(error) = ctx.fetch_group_pictures(&owner).await {
+                        ctx.finding("avatar_exchange_failed", error);
+                    }
+                }
+            },
+            &self.runtime,
+        );
+    }
+
+    async fn fetch_group_pictures(&self, owner: &PeerKey) -> Result<(), PeerError> {
+        let snapshot = self.read(self.scope([owner])).await?;
+        if !friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(owner)) {
+            return Ok(());
+        }
+        for hash in groups::pictures(self, Some(owner)).await? {
+            if !self.missing_avatar(owner, Some(&hash)).await? {
+                continue;
+            }
+            let Ok(stream) = self.dial_identity(owner).await else {
+                return Ok(());
+            };
+            let result = self
+                .within_exchange_deadline(self.fetch_group_picture(owner, stream.as_ref(), &hash))
+                .await;
+            stream.close();
+            result?;
+        }
+        Ok(())
+    }
+
+    async fn fetch_group_picture(
+        &self,
+        owner: &PeerKey,
+        stream: &dyn Stream,
+        wanted: &str,
+    ) -> Result<(), PeerError> {
+        if self.greet(owner, stream, None).await?.is_none() {
+            return Ok(());
+        }
+        let Some(reply) = request_avatar(stream, wanted).await? else {
+            return Ok(());
+        };
+        let mut state = self.state.lock().await;
+        if !matches!(state.reachability, Reachability::Nobody)
+            && groups::pictures(self, Some(owner))
+                .await?
+                .iter()
+                .any(|hash| hash == wanted)
+        {
+            self.keep_reply(&mut state, owner, wanted, reply).await?;
+        }
+        Ok(())
+    }
+
+    /// greets `peer` and answers what its hello-ok advertises, or `None` when it does not agree on avatars.
+    async fn greet(
+        &self,
+        peer: &PeerKey,
+        stream: &dyn Stream,
+        offered: Option<String>,
+    ) -> Result<Option<Option<String>>, PeerError> {
+        let hello = CoreMessage::Hello {
+            v: 1,
+            node_id: self
+                .key()
+                .canonical_text()
+                .map_err(|_| PeerError::Invalid("invalid local key"))?,
+            username: None,
+            avatar_blob_id: offered,
+            capabilities: relay::local_capabilities(self),
+        };
+        stream.send(frame::encode(&hello)?).await?;
+        let Some(payload) = stream.next_frame().await? else {
+            return Ok(None);
+        };
+        let frame::WireMessage::Core(reply) = frame::decode_wire(&payload)? else {
+            return Ok(None);
+        };
+        let CoreMessage::HelloOk {
+            capabilities,
+            avatar_blob_id,
+            ..
+        } = *reply
+        else {
+            return Ok(None);
+        };
+        self.observe_version(peer, &capabilities);
+        Ok(agrees(&capabilities.features).then_some(avatar_blob_id))
+    }
+
+    /// stores a valid reply's picture, or remembers the hash as rejected from `peer`.
+    async fn keep_reply(
+        &self,
+        state: &mut State,
+        peer: &PeerKey,
+        wanted: &str,
+        reply: Result<frame::WireMessage, crate::protocol::CodecError>,
+    ) -> Result<(), PeerError> {
+        match checked_reply(reply, wanted) {
+            Some(Some(data)) => self.options.avatar_store.put(wanted, &data).await?,
+            Some(None) => {}
+            None => {
+                state
+                    .rejected_avatars
+                    .insert((peer.clone(), wanted.to_owned()));
+                self.finding("avatar_invalid", "an invalid avatar reply was dropped");
+            }
+        }
+        Ok(())
     }
 
     async fn missing_avatar(
@@ -412,49 +571,17 @@ impl Context {
         stream: &dyn Stream,
         offered: Option<String>,
     ) -> Result<(), PeerError> {
-        let hello = CoreMessage::Hello {
-            v: 1,
-            node_id: self
-                .key()
-                .canonical_text()
-                .map_err(|_| PeerError::Invalid("invalid local key"))?,
-            username: None,
-            avatar_blob_id: offered,
-            capabilities: relay::local_capabilities(self),
-        };
-        stream.send(frame::encode(&hello)?).await?;
-        let Some(payload) = stream.next_frame().await? else {
+        let Some(advertised) = self.greet(peer, stream, offered).await? else {
             return Ok(());
         };
-        let frame::WireMessage::Core(reply) = frame::decode_wire(&payload)? else {
-            return Ok(());
-        };
-        let CoreMessage::HelloOk {
-            capabilities,
-            avatar_blob_id,
-            ..
-        } = *reply
-        else {
-            return Ok(());
-        };
-        self.observe_version(peer, &capabilities);
-        if !agrees(&capabilities.features) {
-            return Ok(());
-        }
-        let wanted = self.learn_avatar(peer, avatar_blob_id.as_deref()).await?;
+        let wanted = self.learn_avatar(peer, advertised.as_deref()).await?;
         let Some(wanted) = wanted else { return Ok(()) };
         if !self.missing_avatar(peer, Some(&wanted)).await? {
             return Ok(());
         }
-        let request = AvatarMessage::Request {
-            v: VERSION,
-            hash: wanted.clone(),
-        };
-        stream.send(frame::encode_avatar(request)?).await?;
-        let Some(payload) = stream.next_frame().await? else {
+        let Some(reply) = request_avatar(stream, &wanted).await? else {
             return Ok(());
         };
-        let reply = frame::decode_wire(&payload);
         let mut state = self.state.lock().await;
         let snapshot = self.read(self.scope([peer])).await?;
         if !can_exchange(&state, &snapshot, peer)
@@ -462,19 +589,24 @@ impl Context {
         {
             return Ok(());
         }
-        match checked_reply(reply, &wanted) {
-            Some(data) => {
-                if let Some(data) = data {
-                    self.options.avatar_store.put(&wanted, &data).await?;
-                }
-            }
-            None => {
-                state.rejected_avatars.insert((peer.clone(), wanted));
-                self.finding("avatar_invalid", "an invalid avatar reply was dropped");
-            }
-        }
-        Ok(())
+        self.keep_reply(&mut state, peer, &wanted, reply).await
     }
+}
+
+/// asks for one picture and answers the decoded reply, or `None` when the stream ended.
+async fn request_avatar(
+    stream: &dyn Stream,
+    wanted: &str,
+) -> Result<Option<Result<frame::WireMessage, crate::protocol::CodecError>>, PeerError> {
+    let request = AvatarMessage::Request {
+        v: VERSION,
+        hash: wanted.to_owned(),
+    };
+    stream.send(frame::encode_avatar(request)?).await?;
+    Ok(stream
+        .next_frame()
+        .await?
+        .map(|payload| frame::decode_wire(&payload)))
 }
 
 fn checked_reply(
@@ -487,9 +619,9 @@ fn checked_reply(
             data,
             ..
         })) if wanted.eq_ignore_ascii_case(&received)
-            && data.as_ref().is_none_or(|data| {
-                data.starts_with("data:") && validate_avatar(data).is_ok() && hash(data) == wanted
-            }) =>
+            && data
+                .as_ref()
+                .is_none_or(|data| is_avatar_data(data) && hash(data) == wanted) =>
         {
             Some(data)
         }

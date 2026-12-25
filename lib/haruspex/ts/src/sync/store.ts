@@ -7,7 +7,7 @@ import type { DeltaOperation, SocialDelta, SocialSnapshot, SocialStore, SocialTr
 import { RecordIdSchema } from "../social/core/primitives.js";
 import { isJsonValue } from "../social/policy/json.js";
 import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
-import { SYNC_KINDS, mergeRecord, type SyncKind, type SyncRecord } from "./merge.js";
+import { SYNC_KINDS, mergeRecord, stampLabels, type SyncKind, type SyncRecord } from "./merge.js";
 import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
 import { activityFields, equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord, settingsFields,
   toSocialSyncRecord, type DeviceActivity } from "./records.js";
@@ -59,6 +59,8 @@ export interface SyncApplyResult {
   skew: (SyncItem & { ahead: number })[];
   /** records a sibling sent for another device's own entry; each also counts as ignored. */
   notOwn: SyncItem[];
+  /** friend tags a merge dropped past the per-friend bound. */
+  truncated: number;
 }
 
 export function createSyncStore(store: SocialStore, clock: Clock, identity: IdentityRef, device: PeerKey) {
@@ -143,7 +145,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         const old = held.get(rowKey(incoming))?.record.record;
         if (old && Object.keys(incoming.record).every((key) =>
           ["rev", "updated_at", "hlc", "origin"].includes(key) || equalValue(incoming.record[key], old[key]))) return operation;
-        const marked = mark(incoming, clock.now());
+        const marked = stampLabels(old, mark(incoming, clock.now()));
         pushed.push(marked);
         const record = toSocialSyncRecord(marked, operation.record);
         if (!record) throw new Error("invalid local sync record");
@@ -234,7 +236,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     notices: () => transact(notices),
     apply: (batch: readonly unknown[], sender: PeerKey, kinds: readonly SyncKind[]) => transact(async (tx): Promise<SyncApplyResult> => {
       const { records, social } = await all(tx);
-      const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [], notOwn: [] };
+      const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [], notOwn: [], truncated: 0 };
       const changes: SyncNotice[] = [];
       const operations: DeltaOperation[] = [];
       const now = clock.now();
@@ -261,7 +263,8 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
           continue;
         }
         if (!("record" in merged)) continue;
-        const next = merged.record;
+        result.truncated += merged.dropped ?? 0;
+        const next = merged.restamp ? mark(merged.record, now) : merged.record;
         if (next.kind === "own_profile" || next.kind === "peer_settings" || next.kind === "device_activity") {
           await putOpaque(tx, next.kind, next, now, undefined, next.record.id);
         } else {
@@ -273,7 +276,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         if (operations.length) await tx.apply(delta(operations), "sync");
         records.set(key, next);
         result.accepted.push(next);
-        changes.push(...decideNotices(held, next, now));
+        changes.push(...decideNotices(held, merged.record, now));
       }
       if (changes.length) await putOpaque(tx, "sync_notices", retainNotices([...changes, ...await notices(tx)], now), now, noticeLimits);
       if (start !== local) await putOpaque(tx, "sync_clock", encodeHlc(local), now);
@@ -296,7 +299,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         if (!held) throw new Error("sync notice record not found");
         seed([held]);
         const now = clock.now();
-        next = mark({ ...held, record: { ...held.record, ...change, rev: held.record.rev + 1, updated_at: now } }, now);
+        next = stampLabels(held.record, mark({ ...held, record: { ...held.record, ...change, rev: held.record.rev + 1, updated_at: now } }, now));
         const record = toSocialSyncRecord(next, social.get(key));
         if (!record) throw new Error("invalid sync undo value");
         await tx.apply(delta([{ op: "upsert", record }]), "sync");

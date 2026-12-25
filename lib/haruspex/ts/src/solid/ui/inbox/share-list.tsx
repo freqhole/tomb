@@ -7,6 +7,9 @@ import { VirtualList } from "../list/virtual-list.jsx";
 import { FilterChips } from "../list-tools/filter-chips.jsx";
 import { ListSearch } from "../list-tools/list-search.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
+import type { MenuAction } from "../patterns/menu/index.jsx";
+import { activateRow } from "../patterns/row/activate-row.js";
+import { Row } from "../patterns/row/index.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 
 export interface ShareItem extends PanelCard {
@@ -27,12 +30,8 @@ export interface ShareListProps {
 
 const UNREAD = "unread";
 
-/** shares from other apps: search, app and unread chips, an incremental list and dismiss with undo. */
-export function ShareList(props: ShareListProps) {
-  const t = useT();
-  const date = useDateFormatter();
-  const [query, setQuery] = createSignal("");
-  const [filter, setFilter] = createSignal<string[]>([]);
+/** dismiss with an undo window; "dismiss" reaches the host once the window closes. */
+export function createShareDismissal(props: Pick<ShareListProps, "onAction" | "undoMs">) {
   const [hidden, setHidden] = createSignal<ReadonlySet<string>>(new Set());
   const [pending, setPending] = createSignal<ShareItem>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -58,6 +57,89 @@ export function ShareList(props: ShareListProps) {
     if (share) setHidden(set => { const next = new Set(set); next.delete(share.id); return next; });
   };
   onCleanup(commit);
+  return { hidden, pending, send, dismiss, undo };
+}
+
+export type ShareDismissal = ReturnType<typeof createShareDismissal>;
+
+/** one share: the row opens it, and dismiss sits in the context menu and behind a swipe. */
+export function ShareRow(props: { share: ShareItem; dismissal: ShareDismissal; canOpen: boolean; tabIndex?: number }) {
+  const t = useT();
+  const date = useDateFormatter();
+  const received = () => {
+    const when = props.share.receivedAt === undefined ? "" : date(props.share.receivedAt);
+    return when ? t("inbox-share-received", { when }) : "";
+  };
+  const openable = () => props.canOpen && props.share.safe && isKnownInboxKind(props.share.kind) && props.share.action === "open";
+  const dismiss: MenuAction = {
+    id: "dismiss",
+    label: t("inbox-action-dismiss"),
+    icon: "close",
+    danger: true,
+    get onSelect() { return () => props.dismissal.dismiss(props.share); },
+  };
+  return (
+    <div class="hx-share-row" data-share-id={props.share.id} data-unread={props.share.unread ? "" : undefined} data-openable={openable() ? "" : undefined}>
+      <Row
+        tabIndex={props.tabIndex}
+        label={openable() ? t("inbox-share-open", { title: props.share.title }) : props.share.title}
+        actions={{
+          primary: () => { if (openable()) props.dismissal.send(props.share, "open"); },
+          swipe: dismiss,
+          menu: openable() ? [{ id: "open", label: t("inbox-open"), onSelect: () => props.dismissal.send(props.share, "open") }, dismiss] : [dismiss],
+        }}
+        leading={<HxPresentationCard card={{ name: props.share.title, initials: Array.from(props.share.app ?? props.share.title)[0]?.toLocaleUpperCase() ?? "" }} avatarOnly />}
+        title={<span class="hx-share-row__title">{props.share.title}</span>}
+        subtitle={props.share.subtitle}
+        meta={received() || undefined}
+        trailing={<Show when={props.share.unread || props.share.app}><span class="hx-share-row__meta">
+          <Show when={props.share.unread}><span class="hx-share-row__unread">{t("inbox-share-unread")}</span></Show>
+          <Show when={props.share.app}>{app => <span class="hx-share-row__app">{app()}</span>}</Show>
+        </span></Show>}
+      />
+    </div>
+  );
+}
+
+/** virtual list keys: enter opens the focused share and delete dismisses it. */
+export function shareRowKeys(dismissal: ShareDismissal, shares: () => readonly ShareItem[]) {
+  return (event: KeyboardEvent) => {
+    const row = event.target as HTMLElement;
+    if (!row.hasAttribute("data-index")) return;
+    if (event.key === "Delete" || event.key === "Backspace") {
+      const id = row.querySelector<HTMLElement>("[data-share-id]")?.dataset.shareId;
+      const share = shares().find(item => item.id === id);
+      if (!share) return;
+      event.preventDefault();
+      dismissal.dismiss(share);
+      return;
+    }
+    activateRow(event);
+  };
+}
+
+/** the undo notice for the most recent dismissal. */
+export function ShareUndoToast(props: { dismissal: ShareDismissal }) {
+  const t = useT();
+  return (
+    <div class="hx-share-list__toast" role="status">
+      <Show when={props.dismissal.pending()}>{share => (
+        <>
+          <span>{t("inbox-share-dismissed", { title: share().title })}</span>
+          <button type="button" class="hx-button hx-button--secondary" onClick={props.dismissal.undo}>{t("inbox-share-undo")}</button>
+        </>
+      )}</Show>
+    </div>
+  );
+}
+
+/** shares from other apps: search, app and unread chips, an incremental list and dismiss with undo. */
+export function ShareList(props: ShareListProps) {
+  const t = useT();
+  const [query, setQuery] = createSignal("");
+  const [filter, setFilter] = createSignal<string[]>([]);
+  const dismissal = createShareDismissal(props);
+  const hidden = dismissal.hidden;
 
   const visible = createMemo(() => props.shares.filter(share => !hidden().has(share.id)));
   const apps = createMemo(() => [...new Set(visible().flatMap(share => share.app ? [share.app] : []))].sort((a, b) => a.localeCompare(b)));
@@ -68,22 +150,7 @@ export function ShareList(props: ShareListProps) {
       (!needle || [share.title, share.subtitle, share.app].some(text => text?.toLocaleLowerCase().includes(needle)))
       && (!chip || (chip === UNREAD ? share.unread : share.app === chip)));
   });
-  const received = (share: ShareItem) => {
-    const when = share.receivedAt === undefined ? "" : date(share.receivedAt);
-    return when ? t("inbox-share-received", { when }) : "";
-  };
-  const openable = (share: ShareItem) => share.safe && isKnownInboxKind(share.kind) && share.action === "open";
-  // the kit moves focus between rows: enter and space open the focused share, delete dismisses it.
-  const keys = (event: KeyboardEvent) => {
-    const row = event.target as HTMLElement;
-    if (!row.hasAttribute("data-index")) return;
-    const target = event.key === "Delete" || event.key === "Backspace" ? "[data-dismiss]"
-      : event.key === "Enter" || event.key === " " ? "[data-open]" : undefined;
-    const button = target && row.querySelector<HTMLButtonElement>(target);
-    if (!button) return;
-    event.preventDefault();
-    button.click();
-  };
+  const keys = shareRowKeys(dismissal, () => props.shares);
   const source = memorySource(rows, { chunk: 20 });
 
   return (
@@ -98,41 +165,11 @@ export function ShareList(props: ShareListProps) {
         <div onKeyDown={keys}>
           <VirtualList source={source} key={share => share.id} label={t("inbox-shares")}
             estimateSize={60} empty={<EmptyState title={t("inbox-share-no-match")} />}>
-            {row => {
-              const share = row();
-              return (
-                <div class="hx-share-row" data-unread={share.unread ? "" : undefined}>
-                  <HxPresentationCard card={{ name: share.title, bio: share.subtitle ?? "", initials: Array.from(share.app ?? share.title)[0]?.toLocaleUpperCase() ?? "" }}
-                    class="hx-share-row__card" />
-                  <span class="hx-share-row__meta">
-                    <Show when={share.unread}><span class="hx-share-row__unread">{t("inbox-share-unread")}</span></Show>
-                    <Show when={share.app}>{app => <span class="hx-share-row__app">{app()}</span>}</Show>
-                    <Show when={received(share)}>{when => <span>{when()}</span>}</Show>
-                  </span>
-                  <Show when={openable(share) && props.onAction}>
-                    <button type="button" class="hx-button hx-button--secondary" data-open tabIndex={-1}
-                      aria-label={t("inbox-share-open", { title: share.title })} onClick={() => send(share, "open")}>{t("inbox-open")}</button>
-                  </Show>
-                  <button type="button" class="hx-share-row__dismiss" data-dismiss tabIndex={-1} aria-keyshortcuts="Delete"
-                    aria-label={t("inbox-share-dismiss-item", { title: share.title })} title={t("inbox-action-dismiss")} onClick={() => dismiss(share)}>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                      <path d="M6 6l12 12M18 6 6 18" />
-                    </svg>
-                  </button>
-                </div>
-              );
-            }}
+            {row => <ShareRow share={row()} dismissal={dismissal} canOpen={!!props.onAction} tabIndex={-1} />}
           </VirtualList>
         </div>
       </Show>
-      <div class="hx-share-list__toast" role="status">
-        <Show when={pending()}>{share => (
-          <>
-            <span>{t("inbox-share-dismissed", { title: share().title })}</span>
-            <button type="button" class="hx-button hx-button--secondary" onClick={undo}>{t("inbox-share-undo")}</button>
-          </>
-        )}</Show>
-      </div>
+      <ShareUndoToast dismissal={dismissal} />
     </section>
   );
 }

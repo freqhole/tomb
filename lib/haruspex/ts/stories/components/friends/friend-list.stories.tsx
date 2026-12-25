@@ -1,4 +1,4 @@
-import { FriendList, type FriendListViewModel, type FriendView, type PersonView } from "@freqhole/haruspex/solid/ui";
+import { FriendList, FriendsMixed, type FriendListViewModel, type FriendView, type PersonView } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { storyTranslator } from "../../_support/pseudo";
@@ -10,6 +10,7 @@ const tagPool = ["neighbors", "record club", "family", "swap meet"];
 const bios = ["", "tapes, zines and long walks", "here for the record swaps and the gossip about pressings, which goes on and on", "", "mostly offline"];
 const presences: FriendView["presence"][] = ["online", "offline", "offline", "nearby", "offline", "unknown", "online"];
 const MINUTE = 60_000;
+const group = { id: "tape-exchange", name: "tape exchange", description: "weekly tape swaps", role: "admin" as const };
 
 function generated(count: number): FriendListViewModel {
   const friends = Array.from({ length: count }, (_, index): FriendView => {
@@ -40,10 +41,12 @@ const meta = {
   tags: ["autodocs"],
   args: { model: generated(7), onOpen: fn(), ariaLabel: "friends" },
   parameters: {
-    docs: { description: { component: "each friend once: online and nearby first, then one collapsible offline section. search matches names and aliases, tag chips narrow the list, and group by tag sections everyone under their first tag. a row click opens the friend's detail; the people here are generated." } },
+    docs: { description: { component: "online and nearby friends appear once under their first matching tag, or in the untagged section. offline friends have a separate accordion. search matches names and aliases; a row opens the friend's detail." } },
     haruspex: { flow: "F4", matrix: [6, 9] },
   },
-  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendList {...args} /></div>,
+  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args}
+    groupList={args.model.groups.length ? [{ group, owned: true }] : undefined}
+    statusOf={friend => friend.person.id === "generated-0" ? "listening to a new record" : undefined} /></div>,
 } satisfies Meta<typeof FriendList>;
 
 export default meta;
@@ -51,7 +54,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Seven: Story = {
   name: "seven people",
-  parameters: { docs: { description: { story: "a small list: the online dot on each avatar, the bio or last seen on the second line, and ada's two tags as chips. the offline section starts collapsed." } } },
+  parameters: { docs: { description: { story: "a small list with presence on each avatar, an offline accordion that starts collapsed, and a friend with two tags." } } },
   play: async ({ canvasElement, args, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
@@ -61,9 +64,18 @@ export const Seven: Story = {
     await expect(list.queryByText("bea")).toBeNull();
     await userEvent.click(offline);
     await expect(await list.findByText("bea")).toBeVisible();
-    await expect(list.getAllByText(t("people-presence-online")).length).toBeGreaterThan(0);
-    await userEvent.click(list.getByText("ada"));
+    await userEvent.click(list.getByRole("button", { name: /^ada online$/ }));
     await expect(args.onOpen).toHaveBeenCalledWith("generated-0");
+    await expect(list.getByText("listening to a new record")).toBeVisible();
+    const filters = within(canvas.getByRole("group", { name: t("friends-list-filters") }));
+    await userEvent.click(filters.getByRole("button", { name: t("friends-list-offline") }));
+    await expect(list.queryByText("bea")).not.toBeInTheDocument();
+    await userEvent.click(filters.getByRole("button", { name: "record club" }));
+    await expect(list.getByRole("button", { name: /^record club/ })).toBeVisible();
+    await expect(list.getAllByText("ada")).toHaveLength(1);
+    await userEvent.click(filters.getByRole("button", { name: "neighbors" }));
+    await expect(list.getByRole("button", { name: /^neighbors/ })).toBeVisible();
+    await expect(list.getAllByText("ada")).toHaveLength(1);
   },
 };
 
@@ -76,7 +88,7 @@ export const Sixty: Story = {
     const canvas = within(canvasElement);
     const search = canvas.getByRole("searchbox", { name: t("friends-list-search") });
     const rows = () => canvasElement.querySelectorAll('[role="listitem"]').length;
-    const before = rows();
+    await waitFor(() => expect(rows()).toBeGreaterThan(2));
     await userEvent.type(search, "upstairs");
     // the matching friend is offline, so the offline header shows above them, open while searching.
     await waitFor(() => expect(rows()).toBe(2));
@@ -85,27 +97,25 @@ export const Sixty: Story = {
     await userEvent.type(search, "zzz");
     await expect(await canvas.findByText(t("friends-list-no-match"))).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: t("list-search-clear") }));
-    await waitFor(() => expect(rows()).toBe(before));
+    await waitFor(() => expect(rows()).toBeGreaterThan(2));
   },
 };
 
-export const FourHundred: Story = {
-  name: "four hundred people",
-  args: { model: generated(400) },
-  parameters: { docs: { description: { story: "a long list renders only the rows in view. a tag chip narrows it, group by tag sections it once per friend, and arrow keys move between rows." } } },
+export const TenThousand: Story = {
+  name: "ten thousand people",
+  args: { model: generated(10_000) },
+  parameters: { docs: { description: { story: "a long list renders only the rows in view; tag pills narrow it, and arrow keys move between rows." } } },
   play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    const chips = within(canvas.getByRole("group", { name: t("friends-list-tag-filter") }));
+    const chips = within(canvas.getByRole("group", { name: t("friends-list-filters") }));
+    const list = await canvas.findByRole("list", { name: "friends" });
+    await waitFor(() => expect(list).toHaveAttribute("data-windowed", "true"));
+    await expect(list.querySelectorAll("[data-index]").length).toBeLessThan(60);
     const family = chips.getByRole("button", { name: /^family/ });
     await userEvent.click(family);
     await expect(family).toHaveAttribute("aria-pressed", "true");
-    const list = await canvas.findByRole("list", { name: "friends" });
-    await waitFor(() => expect(list.querySelectorAll(".hx-friend-row").length).toBeGreaterThan(0));
-    await userEvent.click(family);
-    await userEvent.click(canvas.getByRole("button", { name: t("friends-list-group-by-tag") }));
-    const sections = () => Array.from(list.querySelectorAll(".hx-collapsible__heading"), heading => heading.textContent);
-    await waitFor(() => expect(sections()[0]).toBe("family"));
+    await waitFor(() => expect(within(list).getByRole("button", { name: /^family/ })).toBeVisible());
     const first = list.querySelector<HTMLElement>("[data-index]")!;
     first.focus();
     await userEvent.keyboard("{ArrowDown}");

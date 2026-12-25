@@ -85,6 +85,7 @@ fn profile_response_carries_the_two_bug_fix_fields() {
         profile_updated_at: Some("2026-07-07T00:00:00Z".to_string()),
         is_hub: None,
         ext: None,
+        status: None,
     });
     let json = serde_json::to_string(&msg).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
@@ -107,6 +108,7 @@ fn profile_response_omits_absent_optionals() {
         profile_updated_at: None,
         is_hub: None,
         ext: None,
+        status: None,
     });
     let json = serde_json::to_string(&msg).unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();

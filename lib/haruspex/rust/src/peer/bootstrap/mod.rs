@@ -20,7 +20,7 @@ use crate::{
     social::{PresenceAudience, ProfileRules, Reachability},
 };
 
-use super::{ChangeHook, Clock, PeerCore, Transport};
+use super::{ChangeHook, Clock, PeerCore, RequestsAnswer, SettingsPatch, Transport};
 
 pub use file::FileBootstrapStore;
 #[cfg(feature = "iroh")]
@@ -87,6 +87,7 @@ impl CreateIdentityInput {
 pub struct BootstrapSettings {
     pub reachability: Option<Reachability>,
     pub presence_audience: Option<PresenceAudience>,
+    pub requests: Option<RequestsAnswer>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -384,12 +385,34 @@ impl Bootstrap {
         )
     }
 
+    /// starts the peer and seeds the first-run answers that are neither stored nor locked, so an
+    /// identity created before the answers were stored reopens with them; a refusal fails the start.
     async fn start(
         &self,
         material: &BootstrapMaterial,
         transport: Option<Arc<dyn Transport>>,
     ) -> Result<BootstrapState, BootstrapError> {
         let peer = self.0.ports.runtime.start(material, transport).await?;
+        if let BootstrapOrigin::Created {
+            profile:
+                CreateIdentityInput {
+                    settings: Some(answers),
+                    ..
+                },
+        } = &material.origin
+        {
+            let patch = SettingsPatch {
+                presence: answers.presence_audience,
+                requests: answers.requests,
+                reachability: answers.reachability,
+            };
+            if let Err(error) = peer.settings_seed(patch).await {
+                let _ = peer.shutdown().await;
+                return Err(BootstrapError::failed(format!(
+                    "could not write the first-run settings: {error}"
+                )));
+            }
+        }
         Ok(BootstrapState::Ready {
             peer: Arc::new(peer),
         })

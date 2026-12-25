@@ -37,6 +37,9 @@ pub struct ScenarioView {
     pub reachability: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
+    /// the limits in effect and how much of each is used.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limits: Option<Value>,
     /// omitted when the adapter does not provide a probe.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probe: Option<ProbeView>,
@@ -101,6 +104,9 @@ pub struct FriendView {
     /// `None` omits the field; `Some(None)` reports that no heartbeat has been seen.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<Option<UnixMillis>>,
+    /// names of the groups this peer and the friend are both in, sorted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shared_groups: Option<Vec<String>>,
 }
 
 impl FriendView {
@@ -113,6 +119,7 @@ impl FriendView {
             tags: None,
             presence: None,
             last_seen: None,
+            shared_groups: None,
         }
     }
 }

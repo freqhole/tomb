@@ -281,7 +281,7 @@ async function openReactionOverlay(canvasElement: HTMLElement, t: ReturnType<typ
 export const NarrowWidth: Story = {
   name: "narrow width",
   args: { conversationId: "record-club-narrow" },
-  decorators: [Story => <div style={{ "inline-size": "320px", "max-inline-size": "100%" }}><Story /></div>],
+  decorators: [Story => <div style={{ "inline-size": "var(--hx-compact-preview-width)", "max-inline-size": "100%" }}><Story /></div>],
   parameters: {
     ...about("the grouped thread in a 320px column: long names truncate, long words and urls wrap."),
     haruspex: { needs: ["peer.sendMessage", "peer.chatDelivery"] },

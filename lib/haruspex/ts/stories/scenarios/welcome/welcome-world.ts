@@ -1,10 +1,22 @@
 import { cast, settleScenario } from "@freqhole/haruspex/testing";
 import { closeSocialScenarioWorld, createSocialScenarioWorld } from "../friends/scenario-world";
 
+// the apps each person uses; every app shows its profile namespace to friends.
+const welcomeApps = {
+  nancy: ["freqhole", "skein"],
+  sluggo: ["freqhole", "record shelf", "playlistz"],
+  fritzi: ["skein", "canvas"],
+  rollo: ["freqhole"],
+  agnes: ["playlistz"],
+} as const;
+const appPolicy = {
+  disclosure: [{ audience: "friend" as const, fields: [...new Set(Object.values(welcomeApps).flat())].map(app => `ext:${app}` as const) }],
+};
+
 export async function createWelcomeDemoWorld() {
-  const world = await createSocialScenarioWorld("friends", ["oona", "phil"]);
+  const world = await createSocialScenarioWorld("friends", ["oona", "phil", "agnes"], { profileDisclosure: appPolicy });
   try {
-    for (const name of ["fritzi", "rollo", "butch", "irma", "oona", "phil"] as const) {
+    for (const name of ["fritzi", "rollo", "butch", "irma", "oona", "phil", "agnes"] as const) {
       const request = await world.peers.nancy.addFriend(cast[name].key, "hello!");
       if (!request.ok) throw new Error(`could not add ${name}: ${request.reason}`);
       await settleScenario(world.env);
@@ -50,6 +62,15 @@ export async function createWelcomeDemoWorld() {
     }
     const blocked = await world.peers.butch.manageFriend(cast.nancy.key, "block");
     if (!blocked.ok) throw new Error(`could not create blocked sample: ${blocked.reason}`);
+    await settleScenario(world.env);
+    for (const [name, apps] of Object.entries(welcomeApps) as [keyof typeof welcomeApps, readonly string[]][]) {
+      const published = await world.peers[name].profile.update({ ext: Object.fromEntries(apps.map(app => [app, { v: 1 }])) });
+      if (!published.ok) throw new Error(`could not publish ${name}'s apps: ${published.reason}`);
+      await settleScenario(world.env);
+    }
+    // presence only goes stale once the clock moves, so step past the heartbeat window.
+    for (const name of ["agnes", "oona"] as const) world.env.network.setOnline(cast[name].key, false);
+    world.env.clock.advance(5 * 60_000);
     await settleScenario(world.env);
     return world;
   } catch (error) {

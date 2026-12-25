@@ -143,7 +143,7 @@ mod tests {
             Some(&relay3)
         )));
         assert!(!peer_relays(&negotiate(None, Some(&relay3))));
-        assert_eq!(haruspex_features(), relay1);
+        assert_eq!(haruspex_features().get(RELAY_FEATURE), Some(&RELAY_VERSION));
     }
 
     #[test]

@@ -2,6 +2,16 @@ export const PROFILE_DISPLAY_NAME_MAX_CHARS = 64;
 export const PROFILE_BIO_MAX_CHARS = 500;
 export const PROFILE_BIO_MAX_LINES = 8;
 export const PROFILE_AVATAR_MAX_BYTES = 1_474_560;
+export const PROFILE_STATUS_MAX_CHARS = 80;
+/** the most code points one status emoji grapheme may carry (a long zwj family sequence fits). */
+export const PROFILE_STATUS_EMOJI_MAX_CODE_POINTS = 16;
+
+/** a short line shown next to a name; `clearAt` is when the owner's clock removes it. */
+export type ProfileStatus = {
+  readonly text: string;
+  readonly emoji?: string;
+  readonly clearAt?: number;
+};
 
 export type ProfileRulesError =
   | "display_name_too_long"
@@ -11,7 +21,12 @@ export type ProfileRulesError =
   | "bio_forbidden_character"
   | "avatar_too_large"
   | "avatar_invalid"
-  | "handle_invalid";
+  | "handle_invalid"
+  | "status_too_long"
+  | "status_forbidden_character"
+  | "status_emoji_invalid"
+  | "status_clear_at_invalid"
+  | "status_invalid";
 
 export type ProfileRulesResult<T> =
   | { readonly ok: true; readonly value: T }

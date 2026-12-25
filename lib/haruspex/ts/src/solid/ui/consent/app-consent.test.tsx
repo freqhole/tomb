@@ -28,12 +28,13 @@ it("shows icons with a letter fallback, one clamped line and grant chips; revoke
   expect(rows[0]!.querySelector("img")?.getAttribute("src")).toBe(icon);
   expect(rows[1]!.querySelector("img")).toBeNull();
   expect(rows[1]!.querySelector(".hx-person__avatar")?.textContent).toBe("N");
-  expect(Array.from(rows[0]!.querySelector(".hx-person__bio")!.textContent!)).toHaveLength(140);
-  expect(Array.from(rows[0]!.querySelectorAll(".hx-open-row__chip")).map(chip => chip.textContent)).toEqual(["consent-reads-chip:profile, friends"]);
-  expect(rows[1]!.querySelector(".hx-open-row__chip")?.textContent).toBe("consent-changes-chip:notes");
+  const trigger = rows[0]!.querySelector<HTMLButtonElement>("[data-row-trigger]")!;
+  expect(Array.from(rows[0]!.querySelector(".hx-consent-app__detail")!.textContent!)).toHaveLength(140);
+  expect(Array.from(rows[0]!.querySelectorAll('[data-hxp="badge"]')).map(chip => chip.textContent)).toEqual(["consent-reads-chip:profile, friends"]);
+  expect(rows[1]!.querySelector('[data-hxp="badge"]')?.textContent).toBe("consent-changes-chip:notes");
   expect(host.querySelector('[aria-label="consent-revoke-app:record player"]')).toBeNull();
 
-  rows[0]!.querySelector<HTMLButtonElement>(".hx-open-row")!.click();
+  trigger.click();
   host.querySelector<HTMLButtonElement>('[aria-label="consent-revoke-app:record player"]')!.click();
   expect(onRevoke).toHaveBeenCalledExactlyOnceWith("player");
   expect(host.querySelector('[role="list"]')).not.toBeNull();

@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::hlc::{MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parse_hlc};
+use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER};
+use super::labels;
 use crate::record::Envelope;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -25,15 +26,25 @@ pub struct SyncBody {
 #[derive(Debug, PartialEq)]
 pub enum MergeResult {
     Keep,
-    Ignore { ahead: Option<u64> },
+    Ignore {
+        ahead: Option<u64>,
+    },
     Take(SyncRecord),
     Merge(SyncRecord),
+    /// a friend edge whose labels merged one by one. `restamp` asks the caller to store it as a new
+    /// write (the newer record's clock would hide what this side adds); `dropped` counts tags past the
+    /// per-friend bound, which the caller reports.
+    Labels {
+        record: SyncRecord,
+        restamp: bool,
+        dropped: usize,
+    },
 }
 
 pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -> MergeResult {
     let invalid = MergeResult::Ignore { ahead: None };
     let fields: &[&str] = match remote.kind.as_str() {
-        "own_profile" => &["name", "bio", "accent", "avatar"],
+        "own_profile" => &["name", "bio", "accent", "avatar", "status"],
         "peer_settings" => &["audience", "relay_policy", "requests"],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity" => &[],
         _ => return invalid,
@@ -62,6 +73,9 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
             return invalid;
         }
     }
+    if remote.kind == "friend_edge" && !labels::sound(incoming) {
+        return invalid;
+    }
     let ahead = wall.saturating_sub(now);
     if ahead > MAX_CLOCK_SKEW_MS {
         return MergeResult::Ignore { ahead: Some(ahead) };
@@ -72,6 +86,27 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
     let held = &local.record;
     let newer = env.hlc > held.envelope.hlc;
     let rev = env.rev.max(held.envelope.rev);
+    if remote.kind == "friend_edge"
+        && env.hlc != held.envelope.hlc
+        && !env.is_deleted()
+        && !held.envelope.is_deleted()
+    {
+        let winner = if newer { incoming } else { held };
+        let (merged, dropped) = labels::merge(held, incoming, newer);
+        if !labels::same(winner, &merged) {
+            let mut record = SyncRecord {
+                kind: local.kind.clone(),
+                record: winner.clone(),
+            };
+            merged.apply(&mut record.record);
+            record.record.envelope.rev = rev;
+            return MergeResult::Labels {
+                record,
+                restamp: newer,
+                dropped,
+            };
+        }
+    }
     if fields.is_empty() || env.is_deleted() || held.envelope.is_deleted() {
         if !newer {
             if rev == held.envelope.rev || env.hlc == held.envelope.hlc {

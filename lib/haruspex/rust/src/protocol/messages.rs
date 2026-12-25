@@ -52,12 +52,15 @@ pub use super::kinds::gossip::{
     GossipDigestPendingFriendRequest, GossipDigestProfileEntry,
 };
 pub use super::kinds::knock::{GossipDigestPendingKnock, WireKnockScope};
+pub use super::kinds::profile::ProfileStatusWire;
 pub use super::registry::CORE_MESSAGE_TYPES;
 pub use super::wire::{FriendzMessage, UnsupportedMessage};
 
 use super::codec::authority;
 pub use super::codec::FriendSignature;
-use super::kinds::profile::{deserialize_profile_ext, serialize_profile_ext};
+use super::kinds::profile::{
+    deserialize_profile_ext, deserialize_profile_status, serialize_profile_ext,
+};
 use super::wire::{
     ZOD_OPTIONAL_AUTHORITY, ZOD_OPTIONAL_BOOLEAN, ZOD_OPTIONAL_I64, ZOD_OPTIONAL_JSON,
     ZOD_OPTIONAL_ROLE, ZOD_OPTIONAL_SIGNATURE, ZOD_OPTIONAL_STRING,
@@ -312,6 +315,12 @@ define_core_messages! {
                 serialize_with = "serialize_profile_ext"
             )]
             ext: Option<Ext> => ("ext", "ProfileExtSchema"),
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "deserialize_profile_status"
+            )]
+            status: Option<ProfileStatusWire> => ("status", "ProfileStatusSchema"),
         },
 
         /// send a friend request to a peer.

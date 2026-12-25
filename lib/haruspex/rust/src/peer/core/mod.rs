@@ -5,6 +5,7 @@ mod devices;
 mod frame;
 pub(crate) mod groups;
 mod inbound;
+mod limits;
 mod outbound;
 mod presence;
 mod profile;
@@ -27,15 +28,15 @@ use crate::{
     identity::{Ed25519Signer, PeerKey, Signature},
     relay::{RelayPolicy, RelayStore},
     social::{
-        Caller, PresenceAudience, ProfilePolicy, Reachability, SenderProfile, SocialError,
-        SocialRecordKind, SocialRuntime, SocialScope, SocialServiceImpl, SocialSnapshot,
-        SocialStore,
+        Caller, LimitReached, PresenceAudience, ProfilePolicy, Reachability, SenderProfile,
+        SocialError, SocialLimitCounts, SocialLimits, SocialRecordKind, SocialRuntime, SocialScope,
+        SocialServiceImpl, SocialSnapshot, SocialStore,
     },
 };
 
 use super::{
-    Cancel, Clock, DialError, IdSource, Transport,
     avatar::{AvatarStore, MemoryAvatarStore},
+    Cancel, Clock, DialError, IdSource, Transport,
 };
 
 pub use devices::link::host::{
@@ -95,6 +96,9 @@ pub struct PeerOptions {
     /// fire more than once per change and is not coalesced; keep it cheap and non-blocking (emit an
     /// event, then read `snapshot` elsewhere).
     pub on_change: Option<ChangeHook>,
+    /// the app's limits over the defaults, built with `SocialLimits::resolve` so each value is
+    /// kept within its policy floor and ceiling. the effective limits are in `snapshot.limits`.
+    pub limits: SocialLimits,
 }
 
 pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
@@ -142,6 +146,7 @@ impl PeerOptions {
             agent: None,
             version_policy: None,
             on_change: None,
+            limits: SocialLimits::default(),
         }
     }
 }
@@ -162,6 +167,9 @@ pub enum PeerError {
     ProfileDisclosure(#[from] crate::social::ProfileDisclosureError),
     #[error("cannot add peer: {0:?}")]
     Refused(crate::social::SendRefusal),
+    /// the command would grow a collection past its limit; nothing was written or sent.
+    #[error(transparent)]
+    LimitReached(#[from] LimitReached),
     #[error(transparent)]
     Social(#[from] SocialError),
     #[error(transparent)]
@@ -208,13 +216,26 @@ pub struct PeerSnapshot {
     pub settings: PeerSettings,
     pub online: HashSet<PeerKey>,
     pub avatars: HashMap<PeerKey, AvatarView>,
+    /// the pictures of owned and joined groups by hash.
+    pub group_avatars: HashMap<String, AvatarView>,
     pub profile: PeerProfile,
     pub friend_profile_ext: HashMap<PeerKey, std::collections::BTreeMap<String, u64>>,
+    /// each friend's status while it has not passed its `clearAt`.
+    pub friend_status: HashMap<PeerKey, crate::social::ProfileStatus>,
     pub version_notices: HashMap<PeerKey, VersionNotice>,
     pub groups: PeerGroupsSnapshot,
+    pub limits: PeerLimits,
     pub device_key: PeerKey,
     #[cfg(feature = "test-utils")]
     pub(crate) presence_transitions: Vec<(PeerKey, bool)>,
+}
+
+/// the limits in effect and how much of each is used; the same counts gate the commands.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[non_exhaustive]
+pub struct PeerLimits {
+    pub effective: SocialLimits,
+    pub current: SocialLimitCounts,
 }
 
 pub struct PeerCore {
@@ -304,6 +325,7 @@ impl PeerCore {
         inner.start_presence();
         inner.start_relay_watch();
         inner.start_sync();
+        inner.start_status();
         Ok(Self {
             inner,
             subscription,
@@ -343,12 +365,19 @@ impl PeerCore {
         )
         .await?;
         let settings = settings::snapshot(&state, &social, &self.inner.options.setting_locks);
+        let limits = PeerLimits {
+            effective: self.inner.options.limits,
+            current: limits::count(&social, &groups),
+        };
         Ok(PeerSnapshot {
             name: profile.card.name.clone(),
             avatars: self.inner.avatar_views(&social, &profile.card).await?,
+            group_avatars: self.inner.group_avatar_views().await?,
             friend_profile_ext: self.inner.friend_ext_versions(&social).await?,
+            friend_status: self.inner.friend_statuses(&social).await?,
             version_notices: self.inner.versions.notices(),
             groups,
+            limits,
             device_key: self.inner.options.signer.key().clone(),
             profile,
             social,

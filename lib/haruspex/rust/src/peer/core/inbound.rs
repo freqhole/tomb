@@ -3,24 +3,24 @@ use std::sync::Arc;
 use crate::{
     identity::PeerKey,
     protocol::{
-        CoreMessage, GROUPS_FEATURE, GROUPS_VERSION, RelayMessage, kinds::avatar::AvatarMessage,
+        kinds::avatar::AvatarMessage, CoreMessage, RelayMessage, GROUPS_FEATURE, GROUPS_VERSION,
     },
     social::{
-        Admission, ContactProfile, DeltaOperation, DirectEvent, FriendOutcome, FriendRequestStatus,
-        OriginProofError, Reachability, RecordId, RelayDelivery, RelayEvent, SocialDelta,
-        SocialError, SocialRecordKind, decision_ids_for, friend_outcome_body,
+        decision_ids_for, friend_outcome_body, Admission, ContactProfile, DeltaOperation,
+        DirectEvent, FriendOutcome, FriendRequestStatus, OriginProofError, Reachability, RecordId,
+        RelayDelivery, RelayEvent, SocialDelta, SocialError, SocialLimitName, SocialRecordKind,
     },
 };
 use serde_json::Value;
 
 use super::{
-    Context, PeerError,
-    devices::Sender,
     devices::link::wire as link,
+    devices::Sender,
     frame::{self, WireMessage},
-    profile::{AvatarExchange, agrees_on_avatar},
+    profile::{agrees_on_avatar, AvatarExchange},
     proof,
     relay::RELAY_PULL_FEATURE,
+    Context, PeerError,
 };
 use crate::peer::Stream;
 
@@ -276,6 +276,7 @@ impl Context {
                 avatar_data_url,
                 accent_color,
                 ext,
+                status,
                 ..
             } => {
                 self.receive_profile(
@@ -287,6 +288,7 @@ impl Context {
                         accent: accent_color,
                     },
                     ext,
+                    status,
                 )
                 .await?;
             }
@@ -330,6 +332,9 @@ impl Context {
                         .is_some()
                 {
                     self.start_avatar_exchange(from, AvatarExchange::Learned);
+                }
+                if session.avatar_agreed && !silent && !sibling {
+                    self.start_group_pictures(from);
                 }
                 if capabilities.features.get(RELAY_PULL_FEATURE) == Some(&1) {
                     if session.relay_agreed
@@ -533,9 +538,10 @@ impl Context {
             .transpose()?)
     }
 
+    /// past the `pendingRequests` limit the oldest unanswered requests are ignored (soft-deleted,
+    /// never answered) and counted as a finding: a request arrives from the network, not a command.
     async fn cap_pending(&self, known: &[PeerKey]) -> Result<(), PeerError> {
-        const MAX_PENDING_REQUESTS: usize = 100;
-
+        let cap = self.options.limits.get(SocialLimitName::PendingRequests);
         let scope = self.scope(known.iter());
         let mut tx = self.options.store.begin().await?;
         let result = async {
@@ -555,7 +561,7 @@ impl Context {
                     .cmp(&right.body.received_at.get())
                     .then_with(|| left.envelope.id.cmp(&right.envelope.id))
             });
-            let overflow = pending.len().saturating_sub(MAX_PENDING_REQUESTS);
+            let overflow = pending.len().saturating_sub(cap);
             if overflow == 0 {
                 return Ok::<_, PeerError>(Vec::new());
             }

@@ -120,6 +120,7 @@ async fn seeded_peer(
     profile.settings = Some(BootstrapSettings {
         reachability: Some(settings.reachability),
         presence_audience: Some(settings.presence_audience),
+        requests: None,
     });
     let material = BootstrapMaterial::created(cast_secret(&person.seed), profile).unwrap();
     let social = Arc::new(MemorySocialStore::new(material.identity.clone()).unwrap());

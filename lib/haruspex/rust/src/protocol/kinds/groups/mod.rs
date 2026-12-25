@@ -5,7 +5,10 @@ use serde_json::Value;
 use zod_gen::{zod_object, ZodGenerator, ZodSchema};
 
 use crate::identity::signing::{MAX_SIGNATURE_VALUE_BYTES, MAX_SUITE_BYTES};
-use crate::social::{PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS};
+use crate::social::{
+    is_avatar_reference, UnixMillis, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES,
+    PROFILE_DISPLAY_NAME_MAX_CHARS,
+};
 
 use super::super::{KindEntry, RegisteredKind, GROUPS_VERSION};
 
@@ -73,6 +76,20 @@ pub struct GroupCard {
         skip_serializing_if = "Option::is_none"
     )]
     pub accent: Option<i64>,
+    /// the picture hash; members fetch the bytes from the owner through the avatar exchange.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub avatar: Option<String>,
+    /// set by the owner at creation and never changed; an updated notice that changes it is ignored.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub created_at: Option<UnixMillis>,
 }
 
 impl GroupCard {
@@ -81,6 +98,8 @@ impl GroupCard {
             name,
             description,
             accent,
+            avatar: None,
+            created_at: None,
         }
     }
 
@@ -94,6 +113,7 @@ impl GroupCard {
             && self
                 .accent
                 .is_none_or(|color| color.unsigned_abs() < (1 << f64::MANTISSA_DIGITS))
+            && self.avatar.as_deref().is_none_or(is_avatar_reference)
     }
 }
 
@@ -112,6 +132,14 @@ impl ZodSchema for GroupCard {
                 ),
                 ("description", &description),
                 ("accent", "z.number().int().optional()"),
+                (
+                    "avatar",
+                    "z.string().regex(/^blake3:[0-9a-fA-F]{64}$/).optional()"
+                ),
+                (
+                    "created_at",
+                    &format!("{}.optional()", UnixMillis::zod_schema())
+                ),
             ])
         )
     }

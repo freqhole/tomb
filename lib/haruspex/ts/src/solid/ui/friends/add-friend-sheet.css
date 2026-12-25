@@ -1,9 +1,6 @@
 .hx-sheet {
   box-sizing: border-box;
   width: min(100%, 30rem);
-  border: 1px solid var(--hx-border);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-surface);
   color: var(--hx-text);
   font: var(--hx-type-body)/1.5 var(--hx-font);
   overflow: hidden;
@@ -14,8 +11,8 @@
 .hx-sheet h1 { margin: 0; font-size: var(--hx-type-heading); line-height: 1.2; }
 .hx-sheet p { margin: var(--hx-space-2) 0 0; }
 .hx-sheet__header p:not(.hx-eyebrow), .hx-hint, .hx-sheet__status p, .hx-capability { color: var(--hx-text-muted); }
-.hx-tabs { display: flex; padding: 0 var(--hx-space-6); border-bottom: 1px solid var(--hx-border); gap: var(--hx-space-4); }
-.hx-tabs button { padding: var(--hx-space-3) 0; border: 0; border-bottom: 2px solid var(--hx-surface); background: var(--hx-surface); color: var(--hx-text-muted); font: inherit; cursor: pointer; }
+.hx-tabs { display: flex; padding: 0 var(--hx-space-6); border-bottom: var(--hx-border-thin) solid var(--hx-border); gap: var(--hx-gap-lg); }
+.hx-tabs button { padding: var(--hx-inset-md) 0; border: 0; border-bottom: var(--hx-border-focus) solid var(--hx-surface); background: var(--hx-surface); color: var(--hx-text-muted); font: inherit; cursor: pointer; }
 .hx-tabs button[aria-pressed="true"] { border-color: var(--hx-accent); color: var(--hx-text); }
 .hx-tabs button:disabled { cursor: not-allowed; }
 .hx-sheet__content { display: grid; gap: var(--hx-space-4); }
@@ -29,7 +26,7 @@
 .hx-sheet__content > .hx-sheet__actions { display: flex; align-items: center; gap: var(--hx-space-2); }
 .hx-label { display: grid; gap: var(--hx-space-2); font-weight: 600; }
 .hx-label span { color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 400; }
-.hx-label textarea, .hx-label input { width: 100%; padding: var(--hx-space-3); border: 1px solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; }
+.hx-label textarea, .hx-label input { width: 100%; padding: var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; }
 .hx-label textarea { min-height: 5rem; resize: vertical; }
 .hx-sheet__status p, .hx-capability { font-size: var(--hx-type-small); }
-.hx-sheet button:focus-visible, .hx-sheet input:focus-visible, .hx-sheet textarea:focus-visible { outline: 2px solid var(--hx-accent); outline-offset: 2px; }
+.hx-sheet button:focus-visible, .hx-sheet input:focus-visible, .hx-sheet textarea:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }

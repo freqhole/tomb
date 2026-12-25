@@ -8,14 +8,14 @@ use crate::{
     identity::PeerKey,
     protocol::FriendzMessage,
     social::{
-        DecisionIds, Effect, EffectExecutor, EffectReceipt, EffectReport, EffectStatus,
-        FriendOutcome, Introduction, PresenceAudience, Reachability, RequestId,
-        SendFriendRequestEvent, SendFriendRequestOutcome, decision_ids_for, friend_outcome_body,
-        record_id_lookup_key,
+        decision_ids_for, friend_outcome_body, normalize_tag, record_id_lookup_key, DecisionIds,
+        Effect, EffectExecutor, EffectReceipt, EffectReport, EffectStatus, FriendOutcome,
+        Introduction, PresenceAudience, Reachability, RequestId, SendFriendRequestEvent,
+        SendFriendRequestOutcome, SocialLimitName,
     },
 };
 
-use super::{Context, PeerCore, PeerError, proof};
+use super::{limits, proof, Context, PeerCore, PeerError, State};
 
 impl PeerCore {
     /// queues a request even when the initial dial fails; delivery failures appear in findings.
@@ -24,6 +24,7 @@ impl PeerCore {
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
+        ctx.friend_limit(&state, &to).await?;
         let ids = decision_ids_for(
             &ctx.options.ids.next("event"),
             "send_friend_request",
@@ -71,6 +72,10 @@ impl PeerCore {
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
+        let accepted = outcome == FriendOutcome::Accepted;
+        if accepted {
+            ctx.friend_limit(&state, from).await?;
+        }
         let ids = decision_ids_for(
             &ctx.options.ids.next("event"),
             "resolve_request",
@@ -79,7 +84,6 @@ impl PeerCore {
             None,
         )
         .map_err(PeerError::Invalid)?;
-        let accepted = outcome == FriendOutcome::Accepted;
         let (_, event) = ctx
             .social()
             .resolve_request(
@@ -185,6 +189,22 @@ impl PeerCore {
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let state = ctx.state.lock().await;
+        let social = ctx
+            .read(ctx.scope(state.known.iter().chain([peer])))
+            .await?;
+        if let (Some(edge), Ok(tag)) = (limits::live_edge(&social, peer), normalize_tag(tag)) {
+            if !edge.tags.contains(&tag) {
+                let limits = &ctx.options.limits;
+                limits.check(SocialLimitName::TagsPerFriend, edge.tags.len())?;
+                if !social
+                    .edges
+                    .iter()
+                    .any(|other| other.deleted_at.is_none() && other.tags.contains(&tag))
+                {
+                    limits.check(SocialLimitName::Tags, limits::tags(&social))?;
+                }
+            }
+        }
         ctx.social()
             .add_tag(peer, tag, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
@@ -296,6 +316,26 @@ impl PeerCore {
         Ok(())
     }
 
+    /// writes only the settings that are neither locked nor stored yet, so a first-run answer
+    /// never replaces a later choice or an app lock.
+    pub(crate) async fn settings_seed(
+        &self,
+        mut patch: super::settings::SettingsPatch,
+    ) -> Result<(), PeerError> {
+        let stored = super::settings::load(self.inner.options.store.as_ref()).await?;
+        let locks = &self.inner.options.setting_locks;
+        patch.presence = patch
+            .presence
+            .filter(|_| stored.audience.is_none() && locks.presence.is_none());
+        patch.requests = patch
+            .requests
+            .filter(|_| stored.requests.is_none() && locks.requests.is_none());
+        patch.reachability = patch
+            .reachability
+            .filter(|_| stored.reachability.is_none() && locks.reachability.is_none());
+        self.settings_update(patch).await
+    }
+
     pub async fn set_reachability(&self, reachability: Reachability) -> Result<(), PeerError> {
         self.settings_update(super::settings::SettingsPatch {
             reachability: Some(reachability),
@@ -314,6 +354,21 @@ impl PeerCore {
 }
 
 impl Context {
+    /// a new friend past the friends limit is refused; a peer that already has a live friend edge
+    /// is left to the engine.
+    async fn friend_limit(&self, state: &State, peer: &PeerKey) -> Result<(), PeerError> {
+        let social = self
+            .read(self.scope(state.known.iter().chain([peer])))
+            .await?;
+        if limits::live_edge(&social, peer).is_some_and(limits::is_friend) {
+            return Ok(());
+        }
+        Ok(self
+            .options
+            .limits
+            .check(SocialLimitName::Friends, limits::friends(&social))?)
+    }
+
     pub(super) fn introduction(&self, message: Option<String>) -> Introduction {
         let profile = &self.options.identity;
         Introduction {

@@ -9,6 +9,7 @@ PendingRemote
 SavedRemote
 addFriendStage
 addFriendStateFixtures
+buildAddressWorld
 buildScenarioWorld
 buildWorld
 cast

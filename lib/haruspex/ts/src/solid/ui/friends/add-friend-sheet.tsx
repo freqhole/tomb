@@ -20,6 +20,8 @@ export interface AddFriendSheetProps {
   model: Omit<AddFriendViewModel, "person"> & { person?: AddFriendViewModel["person"] };
   /** only show the supported id entry method, without the static preview notice. */
   idOnly?: boolean;
+  /** the surrounding panel provides the QR scanner action. */
+  hideScanner?: boolean;
   classes?: AddFriendSheetClasses;
   ariaLabel?: string;
   navigationAriaLabel?: string;
@@ -102,7 +104,7 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
             <p class="hx-hint">{t("friends-add-nearby-hint")}</p>
           </Show>
           <Show when={props.model.tab === "id"}>
-            <Show when={props.onPeerIdChange && !pending()}>
+            <Show when={!props.hideScanner && props.onPeerIdChange && !pending()}>
               <Show when={cameraSupported()} fallback={<p class="hx-hint">{t("friends-add-scan-camera-unavailable")}</p>}>
                 <Show when={!scanning()} fallback={<PeerIdScanner onClose={closeScanner} onScan={value => {
                   props.onPeerIdChange?.(value);

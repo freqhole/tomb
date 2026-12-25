@@ -1,15 +1,15 @@
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 use crate::{
     friend::{FriendDirection, FriendEdge, FriendStatus},
     protocol::{BrowseCapability, Capabilities, CoreMessage},
     record::{Envelope, Enveloped},
     social::{
-        AppGrantBody, Decision, DecisionClaimState, DeltaOperation, FriendRequestStatus,
-        OutboundRequestBody, PresenceAudience, Reachability, RecordId, RequestMode, Scope,
-        ScopedVerb, SocialDelta, SocialPolicy, SocialRecord, UnixMillis, Verb, claim_id_for_target,
-        lock_target_for,
+        claim_id_for_target, lock_target_for, AppGrantBody, Decision, DecisionClaimState,
+        DeltaOperation, FriendRequestStatus, OutboundRequestBody, PresenceAudience, Reachability,
+        RecordId, RequestMode, Scope, ScopedVerb, SocialDelta, SocialPolicy, SocialRecord,
+        UnixMillis, Verb,
     },
     testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
     version::{parse_agent, parse_policy},
@@ -344,18 +344,16 @@ async fn pending_request_cap_tombstones_the_oldest_request() {
         })
         .collect::<Vec<_>>();
     assert_eq!(live.len(), 100);
-    assert!(
-        snapshot
-            .social
-            .pending_requests
-            .iter()
-            .any(|request| request.envelope.id == "request-000"
-                && request.envelope.deleted_at.is_some())
-    );
-    assert!(
-        live.iter()
-            .any(|request| request.envelope.id == "request-100")
-    );
+    assert!(snapshot
+        .social
+        .pending_requests
+        .iter()
+        .any(
+            |request| request.envelope.id == "request-000" && request.envelope.deleted_at.is_some()
+        ));
+    assert!(live
+        .iter()
+        .any(|request| request.envelope.id == "request-100"));
     assert_eq!(
         snapshot
             .findings
@@ -454,14 +452,13 @@ async fn hello_gets_a_reply_on_the_same_stream() {
     assert_eq!(username, None);
     stream.close();
     network.settle().await.unwrap();
-    assert!(
-        peer.snapshot()
-            .await
-            .unwrap()
-            .findings
-            .iter()
-            .any(|finding| finding.code == "avatar_invalid")
-    );
+    assert!(peer
+        .snapshot()
+        .await
+        .unwrap()
+        .findings
+        .iter()
+        .any(|finding| finding.code == "avatar_invalid"));
 }
 
 #[tokio::test]
@@ -529,12 +526,10 @@ async fn retired_release_gets_hello_and_then_update_required() {
     stream.close();
     network.settle().await.unwrap();
     let snapshot = peer.snapshot().await.unwrap();
-    assert!(
-        snapshot
-            .findings
-            .iter()
-            .any(|finding| finding.code == "version_refused")
-    );
+    assert!(snapshot
+        .findings
+        .iter()
+        .any(|finding| finding.code == "version_refused"));
 }
 
 #[tokio::test]
@@ -618,12 +613,10 @@ async fn catchup_retries_once_and_preserves_the_introduction() {
     sender.idle().await.unwrap();
     receiver.idle().await.unwrap();
     assert_eq!(network.dial_count(local.key(), remote.key()), 3);
-    assert!(
-        sender.snapshot().await.unwrap().social.outbound_requests[0]
-            .envelope
-            .deleted_at
-            .is_some()
-    );
+    assert!(sender.snapshot().await.unwrap().social.outbound_requests[0]
+        .envelope
+        .deleted_at
+        .is_some());
 }
 
 #[tokio::test]
@@ -649,6 +642,43 @@ async fn peer_settings_survive_restart() {
     let snapshot = reopened.snapshot().await.unwrap();
     assert!(matches!(snapshot.reachability, Reachability::Nobody));
     assert!(matches!(snapshot.audience, PresenceAudience::Nobody));
+}
+
+#[tokio::test]
+async fn a_status_whose_time_passed_while_closed_is_cleared_on_start() {
+    let network = LoopbackNetwork::default();
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let store = Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap());
+    let clock = ManualClock::new(UnixMillis::new(1_000).unwrap());
+    let core = PeerCore::open(options(
+        store.clone(),
+        &network,
+        local.clone(),
+        clock.clone(),
+    ))
+    .unwrap();
+    core.profile_update(ProfilePatch {
+        status: Some(Some(json!({"text": "away", "clearAt": 2_000}))),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert!(core.inner.own_record().await.unwrap().status.is_some());
+    core.shutdown().await.unwrap();
+    drop(core);
+    clock.advance(5_000).unwrap();
+
+    let reopened = PeerCore::open(options(store, &network, local, clock)).unwrap();
+    reopened.snapshot().await.unwrap();
+    let mut cleared = false;
+    for _ in 0..100 {
+        if reopened.inner.own_record().await.unwrap().status.is_none() {
+            cleared = true;
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(cleared, "the passed status stays stored after start");
 }
 
 #[tokio::test]

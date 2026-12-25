@@ -4,7 +4,7 @@ import { decodeMessageWithRegistry, encodeMessageWithRegistry } from "../protoco
 import { negotiate } from "../protocol/features.js";
 import type { CoreMessage } from "../protocol/messages.js";
 import type { Stream } from "../transport/ports.js";
-import { DEVICE_SYNC_FEATURE, DEVICE_SYNC_VERSION, MAX_SUMMARY_ITEMS, MAX_SYNC_BYTES, MAX_SYNC_RECORDS,
+import { DEVICE_SYNC_FEATURE, DEVICE_SYNC_VERSION, LABEL_CLOCKS_VERSION, MAX_SUMMARY_ITEMS, MAX_SYNC_BYTES, MAX_SYNC_RECORDS,
   syncByteLength, syncKinds, syncMessageKinds, type SummaryItem, type SyncItem, type SyncMessage } from "./messages.js";
 import { diffSummary, itemKey } from "./summary.js";
 import type { SyncKind, SyncRecord } from "./merge.js";
@@ -61,11 +61,18 @@ export function syncSession(
   // until both hellos are seen the session speaks version 1, which carries no sync records anyway.
   let kinds = syncKinds(1);
   let registry = syncMessageKinds(1);
+  let version = 1;
   function agree(other: Hello) {
-    const version = agreedVersion(other) ?? 1;
+    version = agreedVersion(other) ?? 1;
     kinds = syncKinds(version);
     registry = syncMessageKinds(version);
   }
+  // an older sibling refuses a record with a key it does not know, so it gets the edge without label clocks.
+  const forSession = (row: SyncRecord): SyncRecord => {
+    if (version >= LABEL_CLOCKS_VERSION || row.kind !== "friend_edge") return row;
+    const { alias_hlc: _alias, tag_hlc: _tags, ...record } = row.record;
+    return { ...row, record };
+  };
 
   async function send(message: Message) {
     if (!await port.allowed()) throw new Error("device sync counterparty is not active");
@@ -118,7 +125,7 @@ export function syncSession(
   }
 
   async function sendRecords(records: readonly SyncRecord[]) {
-    const chunks = pages(records, MAX_SYNC_RECORDS);
+    const chunks = pages(records.map(forSession), MAX_SYNC_RECORDS);
     if (!chunks.length) chunks.push([]);
     for (const [index, batch] of chunks.entries()) {
       await send({ type: "haruspex:sync-records", v: 1, records: batch, more: index < chunks.length - 1 });
@@ -183,14 +190,23 @@ export function syncSession(
       const local = await snapshot();
       await sendSummary(local.items);
       await readRecords();
-      const available = new Set(diffSummary(local.items, remote).send.map(itemKey));
+      const offered = diffSummary(local.items, remote).send;
+      const available = new Set(offered.map(itemKey));
       const wanted: SyncItem[] = [];
       for (;;) {
         const { items } = await expect("haruspex:sync-want");
         if (!items.length) break;
         for (const item of items) if (available.delete(itemKey(item))) wanted.push(item);
       }
-      await sendRecords(local.select(wanted));
+      if (version < LABEL_CLOCKS_VERSION) {
+        await sendRecords(local.select(wanted));
+        return;
+      }
+      // a label merge restamps what the dialer sent, so hand those back in the same session.
+      const fresh = await snapshot();
+      const before = new Set(offered.map(itemKey));
+      const merged = diffSummary(fresh.items, remote).send.filter((item) => !before.has(itemKey(item)));
+      await sendRecords([...local.select(wanted), ...fresh.select(merged)]);
     },
   };
 }

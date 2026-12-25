@@ -114,9 +114,14 @@
     "memberOf": [],
     "invites": []
   },
+  "limits": {
+    "friends": 1000, "groups": 64, "groupMembers": 256, "pendingInvites": 32, "pendingRequests": 100,
+    "tagsPerFriend": 16, "tags": 64, "inboxItems": 500, "shares": 200, "notificationDisplay": 99
+  },
   "friendProfileExt": {
     "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d": { "game": 3 }
   },
+  "friendStatus": {},
   "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
   "connection": "online",
   "name": "nancy",
@@ -235,7 +240,8 @@
     "bio": "draws comics",
     "avatar": "blake3:2f60342901e9ca56597620ced103778fef4d04679987e3076512ed5c5f6afe67",
     "accent": 42,
-    "ext": { "game": { "v": 2, "level": 4 } }
+    "ext": { "game": { "v": 2, "level": 4 } },
+    "status": null
   },
   "reachability": "friends",
   "versionNotices": {

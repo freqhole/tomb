@@ -1,22 +1,23 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
     record::RecordLimits,
     social::{DeltaOperation, RecordId, SocialDelta, SocialRecord, SocialTransaction, UnixMillis},
     sync::{
-        hlc::{Hlc, encode_hlc, parse_hlc, receive, tick},
-        merge::{MergeResult, SyncRecord, merge_record},
+        hlc::{encode_hlc, parse_hlc, receive, tick, Hlc},
+        labels,
+        merge::{merge_record, MergeResult, SyncRecord},
         messages::{SkewItem, SyncKind},
-        notices::{SyncNotice, decide_notices},
+        notices::{decide_notices, SyncNotice},
     },
 };
 
-use super::{Context, PeerError, records};
-use crate::peer::core::{State, profile::OWN_PROFILE_KIND, settings};
+use super::{records, Context, PeerError};
+use crate::peer::core::{profile::OWN_PROFILE_KIND, settings, State};
 
 const MARKS: &str = "peer_core_sync_rows";
 const NOTICES: &str = "sync_notices";
@@ -183,7 +184,6 @@ impl Context {
             let before = clock.clone();
             let mut dirty = false;
             let mut changed = Vec::new();
-            let card = self.read_contact(tx.as_mut()).await?;
             let mut settings_row = records::empty(SETTINGS, SETTINGS, now.get())?;
             let settings_key = records::key(&settings_row)?;
             let local_settings = settings::load_values(tx.as_mut()).await?;
@@ -210,11 +210,22 @@ impl Context {
                 settings.insert("requests".to_owned(), json!(requests.as_str()));
             }
             settings_row.record.fields = settings;
+            let mut profile: BTreeMap<String, Value> =
+                serde_json::from_value(serde_json::to_value(self.read_own(tx.as_mut()).await?)?)?;
+            // once a status was synced, its clear goes out as null so siblings clear theirs too.
+            let profile_key = records::key(&records::empty(
+                OWN_PROFILE_KIND,
+                OWN_PROFILE_KIND,
+                now.get(),
+            )?)?;
+            if held
+                .get(&profile_key)
+                .is_some_and(|row| row.record.fields.contains_key("status"))
+            {
+                profile.entry("status".to_owned()).or_insert(json!(null));
+            }
             for (kind, fields) in [
-                (
-                    OWN_PROFILE_KIND,
-                    serde_json::from_value(serde_json::to_value(card)?)?,
-                ),
+                (OWN_PROFILE_KIND, profile),
                 (SETTINGS, settings_row.record.fields),
             ] {
                 let mut row = records::empty(kind, kind, now.get())?;
@@ -236,6 +247,13 @@ impl Context {
                     continue;
                 };
                 let old = held.get(&key);
+                if let (Some(old), "friend_edge") = (old, row.kind.as_str()) {
+                    for field in labels::CLOCK_FIELDS {
+                        if let Some(clock) = old.record.fields.get(field) {
+                            row.record.fields.insert(field.to_owned(), clock.clone());
+                        }
+                    }
+                }
                 if old.is_some_and(|old| {
                     old.record.fields == row.record.fields
                         && old.record.envelope.deleted_at == row.record.envelope.deleted_at
@@ -244,6 +262,9 @@ impl Context {
                 }
                 if old.is_some() || row.record.envelope.updated_at != 0 {
                     stamped(&mut clock, &mut row, now)?;
+                    if row.kind == "friend_edge" {
+                        labels::stamp(old.map(|old| &old.record), &mut row.record);
+                    }
                     changed.push(row);
                 } else {
                     row_save(tx.as_mut(), &row, now).await?;
@@ -363,6 +384,7 @@ impl Context {
             let mut remembered = state.known.clone();
             let mut staged = Stage::default();
             let mut ignored = 0;
+            let mut dropped = 0;
             for value in records {
                 let Some(row) = records::parse(value, version) else {
                     ignored += 1;
@@ -391,8 +413,17 @@ impl Context {
                             .ok_or(PeerError::Invalid("invalid sync clock"))?;
                     }
                 }
-                let mut next = match merged {
-                    MergeResult::Take(next) | MergeResult::Merge(next) => next,
+                let mut truncated = 0;
+                let (mut next, restamp) = match merged {
+                    MergeResult::Take(next) | MergeResult::Merge(next) => (next, false),
+                    MergeResult::Labels {
+                        record,
+                        restamp,
+                        dropped,
+                    } => {
+                        truncated = dropped;
+                        (record, restamp)
+                    }
                     MergeResult::Ignore { ahead } => {
                         if let Some(ahead) = ahead {
                             skew.push(SkewItem { item, ahead });
@@ -402,6 +433,13 @@ impl Context {
                     }
                     MergeResult::Keep => continue,
                 };
+                dropped += truncated;
+                // notices compare against what the sibling's write made of the record, before any
+                // restamp of the merge itself.
+                notices.extend(decide_notices(old, &next, now.get() as u64));
+                if restamp {
+                    stamped(&mut clock, &mut next, now)?;
+                }
                 if let Some(record) =
                     stage_row(self, tx.as_mut(), &mut next, social.get(&key), &mut staged).await?
                 {
@@ -410,7 +448,6 @@ impl Context {
                     }
                     social.insert(key.clone(), record);
                 }
-                notices.extend(decide_notices(old, &next, now.get() as u64));
                 row_save(tx.as_mut(), &next, now).await?;
                 held.insert(key, next);
             }
@@ -418,6 +455,12 @@ impl Context {
                 self.finding(
                     "sync_records_ignored",
                     format!("{ignored} sync records were ignored"),
+                );
+            }
+            if dropped > 0 {
+                self.finding(
+                    "tags_merge_truncated",
+                    format!("{dropped} friend tags were dropped past the per-friend limit"),
                 );
             }
             if start != clock {
@@ -438,7 +481,7 @@ impl Context {
                 tx.commit().await?;
                 let new_peer = remembered != state.known;
                 state.known = remembered;
-                staged.install(&mut state);
+                staged.install(self, &mut state);
                 if new_peer {
                     if let Some(ctx) = self.weak.upgrade() {
                         if ctx.beat_all(&mut state).await? {
@@ -499,6 +542,9 @@ impl Context {
             let mut clock = self.sync_clock(tx.as_mut()).await?;
             stamped(&mut clock, &mut next, now)?;
             next.record.envelope.rev += 1;
+            if notice.kind == "friend_edge" {
+                labels::stamp(Some(&current.record), &mut next.record);
+            }
             if matches!(notice.kind.as_str(), OWN_PROFILE_KIND | SETTINGS) {
                 next.record
                     .field_hlc
@@ -516,7 +562,7 @@ impl Context {
         match result {
             Ok((row, staged)) => {
                 tx.commit().await?;
-                staged.install(&mut state);
+                staged.install(self, &mut state);
                 Ok(row)
             }
             Err(error) => {
@@ -564,15 +610,19 @@ fn retain_notices(notices: &mut Vec<SyncNotice>) {
 struct Stage {
     audience: Option<crate::social::PresenceAudience>,
     requests: Option<settings::RequestsAnswer>,
+    status: Option<Option<crate::social::ProfileStatus>>,
 }
 
 impl Stage {
-    fn install(self, state: &mut State) {
+    fn install(self, ctx: &Context, state: &mut State) {
         if let Some(audience) = self.audience {
             state.audience = audience;
         }
         if let Some(requests) = self.requests {
             state.requests = Some(requests);
+        }
+        if let Some(status) = self.status {
+            ctx.arm_status(state, status.as_ref());
         }
     }
 }
@@ -586,9 +636,10 @@ async fn stage_row(
 ) -> Result<Option<SocialRecord>, PeerError> {
     match next.kind.as_str() {
         OWN_PROFILE_KIND => {
-            let card = records::profile(next, ctx.read_contact(tx).await?)?;
-            ctx.write_profile_record(tx, OWN_PROFILE_KIND, OWN_PROFILE_KIND, &card)
+            let own = records::profile(next, ctx.read_own(tx).await?)?;
+            ctx.write_profile_record(tx, OWN_PROFILE_KIND, OWN_PROFILE_KIND, &own)
                 .await?;
+            staged.status = Some(own.status);
         }
         SETTINGS => {
             let before = settings::load_values(tx).await?;

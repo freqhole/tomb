@@ -3,10 +3,14 @@
 
 import type { ContactProfile } from "../profile/contact-profile.js";
 import { validateAvatar, validateBio, validateDisplayName } from "../profile/profile.js";
+import { SOCIAL_LIMIT_BOUNDS } from "../core/limits.js";
 
 export const ALIAS_MAX_CHARS = 64;
 export const TAG_MAX_CHARS = 32;
-export const MAX_TAGS = 16;
+// the record bound is the tagsPerFriend ceiling; the effective limit is checked by the peer.
+const maxTags = SOCIAL_LIMIT_BOUNDS.tagsPerFriend.max;
+/** the sync clocks a friend edge keeps: one per tag held plus the newest removals. */
+export const MAX_TAG_CLOCKS = 2 * maxTags;
 
 const chars = (value: string): number => Array.from(value).length;
 
@@ -29,7 +33,7 @@ export function normalizeTag(value: string): Labelled<string> {
 
 /** a stored list: at most 16 tags, each already normalized, no exact duplicates. */
 export function validTagList(tags: readonly string[]): boolean {
-  if (tags.length > MAX_TAGS) return false;
+  if (tags.length > maxTags) return false;
   const seen = new Set<string>();
   for (const tag of tags) {
     const normalized = normalizeTag(tag);

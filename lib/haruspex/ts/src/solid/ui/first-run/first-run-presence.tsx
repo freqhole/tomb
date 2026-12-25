@@ -1,6 +1,7 @@
 import type { PresenceAudience } from "../../../social/profile/presence.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
+import { BackButton } from "../primitives/index.js";
 import { SegmentedChoice, type SegmentedChoiceClasses } from "../settings/segmented-choice.jsx";
 
 export interface FirstRunPresenceClasses {
@@ -35,7 +36,7 @@ export function FirstRunPresence(props: FirstRunPresenceProps) {
       />
       <div class={joinClasses("hx-first-run__actions", props.classes?.actions)}>
         <button class={actionClass()} data-primary type="button" onClick={() => props.onNext()}>{t("first-run-action-confirm-presence")}</button>
-        <button class={actionClass()} type="button" onClick={() => props.onBack()}>{t("first-run-action-back")}</button>
+        <BackButton class={props.classes?.action} label={t("first-run-action-back")} onClick={() => props.onBack()} />
       </div>
     </div>
   );

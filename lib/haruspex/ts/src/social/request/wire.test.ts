@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PeerKey } from "../../identity/index.js";
 import { decodeFriendzMessage, encodeFriendzMessageToJson } from "../../protocol/codec.js";
-import { friendOutcomeBody, friendRequestBody } from "./wire.js";
+import { claimedApps, friendOutcomeBody, friendRequestBody } from "./wire.js";
 
 const from = `ed25519-v1:${"a".repeat(64)}` as PeerKey;
 
@@ -37,5 +37,14 @@ describe("direct friend message bodies", () => {
       requestId: "r1", sentAt: 1, expiresAt: 2,
     });
     expect(body).not.toHaveProperty("avatarDataUrl");
+  });
+});
+
+describe("claimedApps", () => {
+  it("claims at most eight short registered ids in a fixed order", () => {
+    const registry = ["k", "j", "i", "h", "g", "f", "e", "d", "c", "b", "a", "a", "x".repeat(65), ""].map((app) => ({ app }));
+    expect(claimedApps(registry)).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
+    expect(claimedApps([...registry].reverse())).toEqual(claimedApps(registry));
+    expect(claimedApps([{ app: "y".repeat(64) }])).toEqual(["y".repeat(64)]);
   });
 });

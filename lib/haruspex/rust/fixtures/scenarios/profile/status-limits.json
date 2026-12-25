@@ -1,0 +1,27 @@
+{
+  "name": "status-limits",
+  "cast": ["nancy"],
+  "steps": [
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss" } }, "refused": "status_too_long" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "two\nlines" } }, "refused": "status_forbidden_character" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "a\u202eb" } }, "refused": "status_forbidden_character" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "hi", "emoji": "ab" } }, "refused": "status_emoji_invalid" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "hi", "emoji": "\ud83c\udfb5\ud83c\udfb5" } }, "refused": "status_emoji_invalid" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "hi", "emoji": "" } }, "refused": "status_emoji_invalid" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "hi", "emoji": "\ud83c\uddf3" } }, "refused": "status_emoji_invalid" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "hi", "clearAt": 1700000000000 } }, "refused": "status_clear_at_invalid" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "hi", "clearAt": 1700000060000.5 } }, "refused": "status_clear_at_invalid" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "   " } }, "refused": "status_invalid" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "hi", "mood": "good" } }, "refused": "status_invalid" } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": "hi" }, "refused": "status_invalid" } },
+    { "peer": "nancy", "expect": { "profile": { "status": null } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\u00e9\ud83d\ude00" } } } },
+    { "peer": "nancy", "expect": { "profile": { "status": { "text": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\u00e9\ud83d\ude00" } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "", "emoji": "\ud83c\uddf3\ud83c\uddff" } } } },
+    { "peer": "nancy", "expect": { "profile": { "status": { "text": "", "emoji": "\ud83c\uddf3\ud83c\uddff" } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "family", "emoji": "\ud83d\udc69\u200d\ud83d\udc69\u200d\ud83d\udc67" } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "ok", "emoji": "\ud83d\udc4d\ud83c\udffd" } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "one", "emoji": "1\ufe0f\u20e3" } } } },
+    { "peer": "nancy", "expect": { "profile": { "status": { "text": "one", "emoji": "1\ufe0f\u20e3" } } } }
+  ]
+}

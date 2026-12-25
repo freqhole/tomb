@@ -29,6 +29,19 @@ export const ProfileExtSchema = z.preprocess(
   }, "ext must be a bounded JSON object without unsafe integers").optional(),
 );
 
+/**
+ * the optional status on a profile-response. it is an additive field: a status this release cannot
+ * read is dropped and the rest of the message still counts. the profile rules check its content.
+ */
+export const ProfileStatusSchema = z.preprocess(
+  value => value === null ? undefined : value,
+  z.strictObject({
+    text: z.string(),
+    emoji: z.string().optional(),
+    clearAt: z.int().optional(),
+  }).optional().catch(undefined),
+);
+
 /** the grantable role vocabulary carried on the wire. */
 export const WireRoleSchema = z.enum(["viewer", "member", "admin", "root"]);
 export type WireRole = z.infer<typeof WireRoleSchema>;

@@ -9,10 +9,13 @@ use sha2::{Digest, Sha256};
 use crate::{
     friend::FriendStatus,
     identity::PeerKey,
-    social::{friend_request_body, FriendRequestStatus, UnixMillis, REQUEST_INTRODUCTION_KEY},
+    social::{
+        friend_request_body, FriendRequestStatus, ProfileStatus, UnixMillis,
+        REQUEST_INTRODUCTION_KEY,
+    },
 };
 
-use super::{Cancel, Context, PeerError, State};
+use super::{profile::ProfilePatch, Cancel, Context, PeerError, State};
 
 const FIRST_RETRY_MS: i64 = 30_000;
 const MAX_RETRY_MS: i64 = 3_600_000;
@@ -21,6 +24,8 @@ const MIN_FLUSH_GAP_MS: i64 = 5_000;
 #[derive(Default)]
 pub(super) struct Timers {
     expiry: Option<(UnixMillis, Cancel)>,
+    /// the `clearAt` of the own status the clock is armed for.
+    status: Option<(i64, Cancel)>,
     retries: BTreeMap<String, Retry>,
     last_flush: HashMap<PeerKey, UnixMillis>,
 }
@@ -44,6 +49,9 @@ impl Drop for Timers {
         if let Some((_, cancel)) = self.expiry.take() {
             cancel.cancel();
         }
+        if let Some((_, cancel)) = self.status.take() {
+            cancel.cancel();
+        }
     }
 }
 
@@ -54,9 +62,54 @@ pub(super) enum Timer {
     PresenceStale(PeerKey, PeerKey, u64),
     RelayWatch,
     DeviceActivity,
+    StatusClear(i64),
 }
 
 impl Context {
+    /// clears an own status already past its `clearAt` once the peer starts.
+    pub(super) fn start_status(self: &Arc<Self>) {
+        let weak = Arc::downgrade(self);
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                let Some(ctx) = weak.upgrade() else { return };
+                let armed = async {
+                    ctx.ensure_hydrated().await?;
+                    let mut state = ctx.state.lock().await;
+                    let own = ctx.own_record().await?;
+                    ctx.arm_status(&mut state, own.status.as_ref());
+                    Ok::<_, PeerError>(())
+                };
+                if let Err(error) = armed.await {
+                    ctx.finding("timer_failed", error);
+                }
+            },
+            &self.runtime,
+        );
+    }
+
+    /// arms the clear of the own status at its `clearAt`, or clears it now when that has passed.
+    pub(super) fn arm_status(&self, state: &mut State, status: Option<&ProfileStatus>) {
+        let at = status.and_then(|status| status.clear_at);
+        if state.timers.status.as_ref().map(|(armed, _)| *armed) == at {
+            return;
+        }
+        if let Some((_, cancel)) = state.timers.status.take() {
+            cancel.cancel();
+        }
+        let (Some(at), Some(ctx)) = (at, self.weak.upgrade()) else {
+            return;
+        };
+        let cancel = match UnixMillis::new(at) {
+            Ok(due) if at > self.options.clock.now().get() => {
+                ctx.schedule(due, Timer::StatusClear(at))
+            }
+            _ => {
+                ctx.fire(Timer::StatusClear(at));
+                Cancel::new(|| {})
+            }
+        };
+        state.timers.status = Some((at, cancel));
+    }
     pub(super) fn start_relay_watch(self: &Arc<Self>) {
         if !super::relay::relay_configured(self) {
             return;
@@ -99,27 +152,32 @@ impl Context {
         self.options.clock.schedule(
             at,
             Box::new(move || {
-                let Some(ctx) = weak.upgrade() else { return };
-                let weak = Arc::downgrade(&ctx);
-                let mut tasks = ctx.tasks.lock().unwrap();
-                while let Some(result) = tasks.try_join_next() {
-                    if let Err(error) = result {
-                        ctx.finding("timer_failed", error);
-                    }
+                if let Some(ctx) = weak.upgrade() {
+                    ctx.fire(timer);
                 }
-                tasks.spawn_on(
-                    async move {
-                        if let Some(ctx) = weak.upgrade() {
-                            if let Err(error) = Box::pin(ctx.run_timer(timer)).await {
-                                ctx.finding("timer_failed", error);
-                            }
-                            ctx.changed();
-                        }
-                    },
-                    &ctx.runtime,
-                );
             }),
         )
+    }
+
+    fn fire(self: &Arc<Self>, timer: Timer) {
+        let weak = Arc::downgrade(self);
+        let mut tasks = self.tasks.lock().unwrap();
+        while let Some(result) = tasks.try_join_next() {
+            if let Err(error) = result {
+                self.finding("timer_failed", error);
+            }
+        }
+        tasks.spawn_on(
+            async move {
+                if let Some(ctx) = weak.upgrade() {
+                    if let Err(error) = Box::pin(ctx.run_timer(timer)).await {
+                        ctx.finding("timer_failed", error);
+                    }
+                    ctx.changed();
+                }
+            },
+            &self.runtime,
+        );
     }
 
     fn arm_retry(self: &Arc<Self>, id: &str, backoff: i64) -> Result<Cancel, PeerError> {
@@ -140,6 +198,23 @@ impl Context {
             let known = self.state.lock().await.known.clone();
             super::relay::refresh(self, &known).await?;
             self.schedule_relay_watch();
+            return Ok(());
+        }
+        if let Timer::StatusClear(at) = timer {
+            // a status set again since the timer was armed has its own clear.
+            if self
+                .own_record()
+                .await?
+                .status
+                .and_then(|status| status.clear_at)
+                == Some(at)
+            {
+                self.update_profile(ProfilePatch {
+                    status: Some(None),
+                    ..ProfilePatch::default()
+                })
+                .await?;
+            }
             return Ok(());
         }
         let mut state = self.state.lock().await;
@@ -191,7 +266,7 @@ impl Context {
                     result => result,
                 }
             }
-            Timer::RelayWatch | Timer::DeviceActivity => {
+            Timer::RelayWatch | Timer::DeviceActivity | Timer::StatusClear(_) => {
                 unreachable!("background watches are handled before taking peer state")
             }
         }

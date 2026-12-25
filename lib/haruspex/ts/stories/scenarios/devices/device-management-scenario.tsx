@@ -3,11 +3,11 @@ import { createSignal, Show } from "solid-js";
 import { devices, linkWords } from "../../components/devices/fixtures";
 import "../../_stage/scenario-surface.css";
 
-export function DeviceManagementScenario(props: { onStatus: (message: string) => void; initialModel?: DeviceListView }) {
+export function DeviceManagementScenario(props: { onStatus: (message: string) => void; initialModel?: DeviceListView; bare?: boolean }) {
   const [model, setModel] = createSignal<DeviceListView>(props.initialModel ?? devices);
   const [linking, setLinking] = createSignal(false);
-  return (
-    <div class="sb-scenario-surface sb-scenario-surface--padded">
+  // `bare` drops the padded surface when a host panel already lays the view out.
+  const content = () => (
       <Show when={linking()} fallback={
         <DeviceList model={model()} onLink={() => setLinking(true)} onRemove={(action, id) => {
           setModel(current => ({
@@ -22,6 +22,8 @@ export function DeviceManagementScenario(props: { onStatus: (message: string) =>
           props.onStatus(matches ? "the sample linking words match." : "the sample link was stopped.");
         }} />
       </Show>
-    </div>
   );
+  return <Show when={!props.bare} fallback={content()}>
+    <div class="sb-scenario-surface sb-scenario-surface--padded">{content()}</div>
+  </Show>;
 }

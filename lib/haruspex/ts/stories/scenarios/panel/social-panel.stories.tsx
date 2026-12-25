@@ -55,7 +55,7 @@ function delayProfileSnapshot(peer: World["peers"]["fritzi"]): World["peers"]["f
   });
 }
 
-function LiveStage(props: { world: World }) {
+function LiveStage(props: { world: World; chat?: "off" }) {
   const t = useT();
   onCleanup(() => {
     void Promise.all(names.map(name => props.world.peers[name].close()))
@@ -66,7 +66,7 @@ function LiveStage(props: { world: World }) {
       <For each={names}>{name => (
         <Pane cast={name}>
           <SocialPanel peer={name === "fritzi" ? delayProfileSnapshot(props.world.peers[name]) : props.world.peers[name]}
-            Flyout={Flyout} showUnavailable />
+            Flyout={Flyout} chat={props.chat} showUnavailable />
         </Pane>
       )}</For>
     </Stage>
@@ -108,6 +108,7 @@ type Story = StoryObj<typeof meta>;
 export const Live: Story = {};
 
 export const GroupLifecycle: Story = {
+  render: (_args, { loaded }) => <LiveStage world={loaded.world as World} chat="off" />,
   play: async context => {
     const { t, pane } = steps(context);
     const world = context.loaded.world as World;
@@ -121,13 +122,14 @@ export const GroupLifecycle: Story = {
     await settleScenario(world.env);
 
     const nancy = await pane("nancy");
-    await context.userEvent.click(nancy.getByRole("radio", { name: t("friends-view-groups") }));
+    await context.userEvent.click(nancy.getByRole("button", { name: t("friends-add-actions") }));
+    await context.userEvent.click(within(context.canvasElement.ownerDocument.body).getByRole("menuitem", { name: t("groups-new") }));
     await context.userEvent.type(nancy.getByRole("textbox", { name: t("groups-name") }), "radio club");
     await context.userEvent.click(nancy.getByRole("button", { name: t("groups-create") }));
-    await waitFor(() => expect(nancy.getByRole("button", { name: t("groups-open-group", { name: "radio club" }) })).toBeVisible());
+    await waitFor(() => expect(nancy.getByRole("button", { name: "radio club" })).toBeVisible());
     const firstGroup = (await world.peers.nancy.snapshot()).groups.owned.find(group => group.name === "radio club");
     if (!firstGroup) throw new Error("nancy's group was not created");
-    await context.userEvent.click(nancy.getByRole("button", { name: t("groups-open-group", { name: firstGroup.name }) }));
+    await context.userEvent.click(nancy.getByRole("button", { name: firstGroup.name }));
     await context.userEvent.click(nancy.getByRole("button", { name: t("groups-invite-someone") }));
     await expect(within(nancy.getByRole("region", { name: t("groups-detail") })).getByText("sluggo")).toBeVisible();
     await expect(nancy.queryByText("fritzi")).toBeNull();
@@ -136,7 +138,7 @@ export const GroupLifecycle: Story = {
     await context.userEvent.click(nancy.getByRole("button", { name: t("groups-send-invite") }));
     await settleScenario(world.env);
     const sluggo = await pane("sluggo");
-    await context.userEvent.click(sluggo.getByRole("radio", { name: t("friends-view-groups") }));
+    await context.userEvent.click(sluggo.getByRole("tab", { name: new RegExp(`^${t("panel-inbox")}`) }));
     await context.userEvent.click(await sluggo.findByRole("button", { name: t("groups-invitation-accept") }));
     await settleScenario(world.env);
 
@@ -151,13 +153,19 @@ export const GroupLifecycle: Story = {
     await settleScenario(world.env);
 
     await waitFor(() => expect(within(nancy.getByRole("region", { name: t("groups-detail") })).getByText("sluggo")).toBeVisible());
-    await context.userEvent.click(nancy.getByRole("button", { name: t("groups-remove-member", { name: "sluggo" }) }));
+    const sluggoRow = within(nancy.getByRole("region", { name: t("groups-detail") })).getByText("sluggo")
+      .closest(".hx-group-panel__member")?.querySelector("[data-row-trigger]");
+    if (!sluggoRow) throw new Error("sluggo has no member row");
+    await context.userEvent.pointer({ keys: "[MouseRight]", target: sluggoRow });
+    await context.userEvent.click(await within(context.canvasElement.ownerDocument.body)
+      .findByRole("menuitem", { name: t("groups-remove-member", { name: "sluggo" }) }));
     await context.userEvent.click(nancy.getByRole("button", { name: t("devices-confirm-removal") }));
     await settleScenario(world.env);
     await waitFor(async () => expect((await world.peers.nancy.snapshot()).groups.owned
       .find(group => group.id === firstGroup.id)?.members.some(member => member.person.id === cast.sluggo.key)).toBe(false));
 
-    await context.userEvent.click(sluggo.getByRole("button", { name: t("groups-open-group", { name: "listening room" }) }));
+    await context.userEvent.click(sluggo.getByRole("tab", { name: new RegExp(`^${t("friends-list-title")}`) }));
+    await context.userEvent.click(sluggo.getByRole("button", { name: "listening room" }));
     await context.userEvent.click(sluggo.getByRole("button", { name: t("groups-leave") }));
     await context.userEvent.click(sluggo.getByRole("button", { name: t("groups-confirm-leave") }));
     await settleScenario(world.env);
@@ -169,26 +177,30 @@ export const GroupLifecycle: Story = {
 export const NoIncomingRequests: Story = {
   render: (_args, { loaded }) => <EmptyPanelStage world={loaded.world as World} name="nancy" />,
   play: async context => {
-    const { t, pane } = steps(context);
+    const { t, pane, openInbox } = steps(context);
     const world = context.loaded.world as World;
     await world.peers.nancy.addFriend(cast.sluggo.key);
     await settleScenario(world.env);
     const nancy = await pane("nancy");
-    await context.userEvent.click(nancy.getByRole("tab", { name: t("requests-list-title") }));
-    await expect(nancy.getByText(t("requests-list-empty-incoming"))).toBeVisible();
+    await openInbox(nancy);
+    const pills = within(nancy.getByRole("group", { name: t("requests-list-filter") }));
+    await expect(pills.getByRole("button", { name: new RegExp(`^${t("requests-list-outgoing")}`) })).toBeVisible();
+    await expect(pills.queryByRole("button", { name: new RegExp(`^${t("requests-list-incoming")}`) })).toBeNull();
   },
 };
 
 export const NoOutgoingRequests: Story = {
   render: (_args, { loaded }) => <EmptyPanelStage world={loaded.world as World} name="sluggo" />,
   play: async context => {
-    const { t, pane } = steps(context);
+    const { t, pane, openInbox } = steps(context);
     const world = context.loaded.world as World;
     await world.peers.nancy.addFriend(cast.sluggo.key);
     await settleScenario(world.env);
     const sluggo = await pane("sluggo");
-    await context.userEvent.click(sluggo.getByRole("tab", { name: t("requests-list-title") }));
-    await expect(sluggo.getByText(t("requests-list-empty-outgoing"))).toBeVisible();
+    await openInbox(sluggo);
+    const pills = within(sluggo.getByRole("group", { name: t("requests-list-filter") }));
+    await expect(pills.getByRole("button", { name: new RegExp(`^${t("requests-list-incoming")}`) })).toBeVisible();
+    await expect(pills.queryByRole("button", { name: new RegExp(`^${t("requests-list-outgoing")}`) })).toBeNull();
   },
 };
 
@@ -203,9 +215,10 @@ export const NoFriends: Story = {
 
 export const NoRequests: Story = {
   play: async context => {
-    const { t, pane } = steps(context);
+    const { t, pane, openInbox } = steps(context);
     const panel = await pane("nancy");
-    await context.userEvent.click(panel.getByRole("tab", { name: t("requests-list-title") }));
+    await openInbox(panel);
+    await expect(panel.queryByRole("heading", { name: t("requests-list-title") })).not.toBeInTheDocument();
     await expect(panel.getByText(t("requests-list-empty"))).toBeVisible();
     await expect(panel.getByText(t("requests-list-empty-detail"))).toBeVisible();
   },
@@ -214,7 +227,7 @@ export const NoRequests: Story = {
 export const ConsistentWidth: Story = {
   render: (_args, { loaded }) => <EmptyPanelStage world={loaded.world as World} name="nancy" />,
   play: async context => {
-    const { t, pane } = steps(context);
+    const { t, pane, openProfile } = steps(context);
     const world = context.loaded.world as World;
     await expect(await world.peers.nancy.profile.update({ bio: `https://example.com/${"long".repeat(40)}` }))
       .toMatchObject({ ok: true });
@@ -224,41 +237,51 @@ export const ConsistentWidth: Story = {
     const root = context.canvasElement.querySelector<HTMLElement>(".hx-social-panel-root");
     const popover = root?.querySelector<HTMLElement>(".hx-social-panel");
     if (!root || !popover) throw new Error("missing social panel");
-    const body = panel.getByRole("tabpanel");
-    const tabs = ["friends-list-title", "requests-list-title", "profile-view-title", "settings-title"] as const;
+    const body = () => panel.getByRole("tabpanel").querySelector<HTMLElement>(".hx-panel-popover__body")!;
+    const tabs = ["friends-list-title", "panel-inbox", "settings-title"] as const;
     const width = popover.getBoundingClientRect().width;
     await expect(width).toBe(448);
     for (const key of tabs) {
-      await context.userEvent.click(panel.getByRole("tab", { name: t(key) }));
+      await context.userEvent.click(panel.getByRole("tab", { name: name => name.startsWith(t(key)) }));
       await expect(popover.getBoundingClientRect().width).toBe(width);
-      await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+      await expect(body().scrollWidth).toBeLessThanOrEqual(body().clientWidth);
     }
-    await context.userEvent.click(panel.getByRole("tab", { name: t("profile-view-title") }));
+    await expect(panel.queryByRole("heading", { name: t("settings-title") })).not.toBeInTheDocument();
+    await openProfile(panel);
     await context.userEvent.click(panel.getByRole("button", { name: t("profile-edit") }));
     await expect(popover.getBoundingClientRect().width).toBe(width);
-    await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    await expect(body().scrollWidth).toBeLessThanOrEqual(body().clientWidth);
     await context.userEvent.click(panel.getByRole("tab", { name: t("friends-list-title") }));
-    await context.userEvent.click(panel.getByRole("button", { name: t("friends-add-title") }));
+    // nancy has no friends here, so the empty state offers "add friend" directly.
+    await context.userEvent.click(panel.getByRole("button", { name: t("friends-list-empty-add") }));
     await context.userEvent.type(panel.getByRole("textbox", { name: t("friends-add-their-id") }), cast.sluggo.key);
     await expect(popover.getBoundingClientRect().width).toBe(width);
-    await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
+    await expect(body().scrollWidth).toBeLessThanOrEqual(body().clientWidth);
     await context.userEvent.click(panel.getByRole("button", { name: t("friends-detail-cancel") }));
-    await context.userEvent.click(panel.getByRole("radio", { name: t("friends-view-groups") }));
-    await expect(popover.getBoundingClientRect().width).toBe(width);
-    await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
-    await context.userEvent.click(panel.getByRole("radio", { name: t("friends-view-friends") }));
+    // nothing to filter yet, so the search row and its pills stay hidden.
+    await expect(panel.queryByRole("group", { name: t("friends-list-filters") })).not.toBeInTheDocument();
+    await expect(panel.queryByRole("searchbox", { name: t("friends-list-search") })).not.toBeInTheDocument();
     root.style.setProperty("--hx-social-panel-width", "24rem");
     await expect(popover.getBoundingClientRect().width).toBe(384);
     for (const key of tabs) {
-      await context.userEvent.click(panel.getByRole("tab", { name: t(key) }));
+      await context.userEvent.click(panel.getByRole("tab", { name: name => name.startsWith(t(key)) }));
       await expect(popover.getBoundingClientRect().width).toBe(384);
     }
+    await expect(popover).not.toHaveAttribute("data-compact");
+    root.style.setProperty("--hx-social-panel-width", "20rem");
+    await waitFor(() => expect(popover).toHaveAttribute("data-compact"));
+    // narrow: notifications and settings show their icons and keep their names.
+    for (const key of ["panel-inbox", "settings-title"] as const) {
+      const tab = panel.getByRole("tab", { name: name => name.startsWith(t(key)) });
+      await expect(tab.querySelector("[data-tab-icon]")).toBeVisible();
+      await expect(tab).toHaveAttribute("title", t(key));
+    }
     root.style.setProperty("--hx-social-panel-width", "36rem");
-    await context.userEvent.click(panel.getByRole("tab", { name: t("profile-view-title") }));
-    const card = body.querySelector<HTMLElement>(".hx-profile-tab");
+    await openProfile(panel);
+    const card = body().querySelector<HTMLElement>(".hx-profile-tab");
     if (!card) throw new Error("missing profile card");
     await expect(popover.getBoundingClientRect().width).toBe(576);
-    await expect(card.getBoundingClientRect().width).toBe(body.clientWidth - 16);
+    await expect(card.getBoundingClientRect().width).toBe(body().clientWidth - 16);
     root.style.setProperty("--hx-social-panel-width", "200vw");
     await expect(popover.getBoundingClientRect().width).toBe(window.innerWidth);
   },
@@ -273,20 +296,21 @@ export const ConsistentWidthCustomFlyout: Story = {
     if (!root || !popover) throw new Error("missing social panel");
     const width = popover.getBoundingClientRect().width;
     await expect(width).toBeGreaterThan(0);
-    for (const key of ["requests-list-title", "profile-view-title", "settings-title", "friends-list-title"] as const) {
+    for (const key of ["panel-inbox", "settings-title", "friends-list-title"] as const) {
       await context.userEvent.click(panel.getByRole("tab", { name: t(key) }));
       await expect(popover.getBoundingClientRect().width).toBe(width);
     }
     root.style.setProperty("--hx-social-panel-width", "16rem");
     await expect(popover.getBoundingClientRect().width).toBe(256);
     root.style.setProperty("--hx-social-panel-width", "12rem");
-    const tabs = popover.querySelector<HTMLElement>('[role="tablist"]');
+    const tabs = popover.querySelector<HTMLElement>("[data-scroll-viewport]");
     if (!tabs) throw new Error("missing panel tabs");
     const buttons = Array.from(tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-    await expect(tabs.scrollWidth).toBeGreaterThan(tabs.clientWidth);
+    await waitFor(() => expect(tabs.parentElement).toHaveAttribute("data-fade-end"));
     for (const button of buttons) await expect(button.getBoundingClientRect().top).toBe(buttons[0].getBoundingClientRect().top);
     buttons.at(-1)?.focus();
     await waitFor(() => expect(tabs.scrollLeft).toBeGreaterThan(0));
+    await waitFor(() => expect(tabs.parentElement).toHaveAttribute("data-fade-start"));
     buttons[0].focus();
     await waitFor(() => expect(tabs.scrollLeft).toBe(0));
   },
@@ -316,9 +340,9 @@ export const ThreePanelsOpen: Story = {
 
 export const AccentColors: Story = {
   play: async context => {
-    const { t, pane } = steps(context);
+    const { t, pane, openProfile } = steps(context);
     const profile = await pane("fritzi");
-    await context.userEvent.click(profile.getByRole("tab", { name: t("profile-view-title") }));
+    await openProfile(profile);
     await context.userEvent.click(profile.getByRole("button", { name: t("profile-edit") }));
     const trigger = profile.getByRole("button", { name: t("profile-accent") });
     const picker = trigger.parentElement;
@@ -375,11 +399,13 @@ export const AccentColors: Story = {
 
 export const ThemeButtons: Story = {
   play: async context => {
-    const { t, pane } = steps(context);
+    const { t, pane, openProfile, openAdd } = steps(context);
     const friends = await pane("nancy");
+    await openAdd(friends);
+    await context.userEvent.type(friends.getByRole("textbox", { name: t("friends-add-their-id") }), cast.sluggo.key);
     const profile = await pane("fritzi");
-    const add = friends.getByRole("button", { name: t("friends-add-title") });
-    await context.userEvent.click(profile.getByRole("tab", { name: t("profile-view-title") }));
+    const add = friends.getByRole("button", { name: t("friends-add-send") });
+    await openProfile(profile);
     await context.userEvent.click(profile.getByRole("button", { name: t("profile-edit") }));
     await context.userEvent.type(profile.getByRole("textbox", { name: t("profile-name") }), "!");
     const save = profile.getByRole("button", { name: t("profile-save") });
@@ -428,24 +454,41 @@ function steps({ canvasElement, globals, userEvent }: Parameters<NonNullable<Sto
       name: t("panel-region", { name: people[name].name }),
     }));
   };
+  // an empty friends list offers "add friend" directly; otherwise it sits in the add menu.
+  const addControl = (panel: Awaited<ReturnType<typeof pane>>) => panel.findByRole("button", {
+    name: name => name === t("friends-add-actions") || name === t("friends-list-empty-add"),
+  });
+  const openAdd = async (panel: Awaited<ReturnType<typeof pane>>) => {
+    const add = await addControl(panel);
+    await userEvent.click(add);
+    if (add.getAttribute("aria-haspopup")) {
+      await userEvent.click(within(canvasElement.ownerDocument.body).getByRole("menuitem", { name: t("friends-add-title") }));
+    }
+  };
   const send = async (from: Name, to: Name) => {
     const sender = await pane(from);
-    await userEvent.click(sender.getByRole("button", { name: t("friends-add-title") }));
+    await openAdd(sender);
     const peerId = sender.getByRole("textbox", { name: t("friends-add-their-id") });
     await userEvent.type(peerId, cast[to].key);
     await expect(peerId).toHaveValue(cast[to].key);
     await userEvent.click(sender.getByRole("button", { name: t("friends-add-send") }));
-    await sender.findByRole("button", { name: t("friends-add-title") });
+    await addControl(sender);
+  };
+  const openInbox = (panel: Awaited<ReturnType<typeof pane>>) =>
+    userEvent.click(panel.getByRole("tab", { name: name => name.startsWith(t("panel-inbox")) }));
+  const openProfile = async (panel: Awaited<ReturnType<typeof pane>>) => {
+    await userEvent.click(panel.getByRole("tab", { name: t("settings-title") }));
+    await userEvent.click(panel.getByRole("button", { name: new RegExp(`^${t("profile-view-title")}`) }));
   };
   const respond = async (from: Name, to: Name, action: "accept" | "decline" | "block") => {
     const recipient = await pane(to);
-    await userEvent.click(recipient.getByRole("tab", { name: t("requests-list-title") }));
+    await openInbox(recipient);
     const request = within(await recipient.findByRole("article", {
       name: t("requests-card-incoming", { name: people[from].name }),
     }));
     await userEvent.click(request.getByRole("button", { name: t(`requests-action-${action}`) }));
   };
-  return { t, pane, send, respond };
+  return { t, pane, send, respond, openInbox, openProfile, openAdd };
 }
 
 export const AcceptAndPresence: Story = {
@@ -462,12 +505,14 @@ export const AcceptAndPresence: Story = {
     const nancy = await pane("nancy");
     const sluggo = await pane("sluggo");
     await userEvent.click(sluggo.getByRole("tab", { name: t("friends-list-title") }));
+    await userEvent.type(nancy.getByRole("searchbox", { name: t("friends-list-search") }), people.sluggo.name);
+    await userEvent.type(sluggo.getByRole("searchbox", { name: t("friends-list-search") }), people.nancy.name);
     await expect(await nancy.findByText(people.sluggo.name)).toBeVisible();
     await expect(await sluggo.findByText(people.nancy.name)).toBeVisible();
 
     await tick();
     // the presence is the dot on sluggo's avatar in nancy's list, named by its text alternative.
-    const presenceOf = () => nancy.getByText(people.sluggo.name).closest(".hx-friend-row")?.querySelector(".hx-avatar-status");
+    const presenceOf = () => nancy.getByText(people.sluggo.name).closest(".hx-people-row")?.querySelector(".hx-avatar-status");
     await waitFor(() => {
       expect(presenceOf()?.querySelector(".hx-avatar-status__dot")).toHaveAttribute("data-presence", "online");
       expect(presenceOf()?.querySelector(".hx-avatar-status__text")).toHaveTextContent(t("people-presence-online"));
@@ -489,17 +534,16 @@ export const AcceptAndPresence: Story = {
 export const DeclineAndBlock: Story = {
   play: async context => {
     const { userEvent } = context;
-    const { t, pane, send, respond } = steps(context);
+    const { t, pane, send, respond, openInbox } = steps(context);
     await send("nancy", "sluggo");
     const nancy = await pane("nancy");
-    await userEvent.click(nancy.getByRole("tab", { name: t("requests-list-title") }));
+    await openInbox(nancy);
     const outgoing = within(await nancy.findByRole("article", {
       name: t("requests-card-outgoing", { name: people.sluggo.name }),
     }));
     await expect(outgoing.getByText(t("requests-status-pending"))).toBeVisible();
     await respond("nancy", "sluggo", "decline");
-    // a declined request is handled, so it waits behind the show handled toggle.
-    await userEvent.click(await nancy.findByRole("button", { name: t("requests-list-show-handled", { count: 1 }) }));
+    await userEvent.click(await nancy.findByRole("button", { name: new RegExp(`^${t("requests-list-resolved")}`) }));
     await expect(await nancy.findByText(t("requests-status-declined"))).toBeVisible();
     await send("fritzi", "sluggo");
     await respond("fritzi", "sluggo", "block");
@@ -513,9 +557,9 @@ export const DeclineAndBlock: Story = {
 export const EditProfile: Story = {
   play: async context => {
     const { userEvent } = context;
-    const { t, pane } = steps(context);
+    const { t, pane, openProfile } = steps(context);
     const fritzi = await pane("fritzi");
-    await userEvent.click(fritzi.getByRole("tab", { name: t("profile-view-title") }));
+    await openProfile(fritzi);
     const key = fritzi.getByTitle(cast.fritzi.key);
     await expect(key).toBeVisible();
     await expect(key).toHaveTextContent(/^ed25519-v1:7d7…13c4bf$/);
@@ -563,7 +607,7 @@ export const EditProfile: Story = {
     await expect(await fritzi.findByText(updatedName)).toBeVisible();
     await expect(fritzi.getByTitle(cast.fritzi.key)).toBeVisible();
     await userEvent.click(fritzi.getByRole("tab", { name: t("friends-list-title") }));
-    await userEvent.click(fritzi.getByRole("tab", { name: t("profile-view-title") }));
+    await openProfile(fritzi);
     await expect(fritzi.getByText(updatedName)).toBeVisible();
   },
 };

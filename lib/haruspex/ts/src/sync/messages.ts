@@ -7,8 +7,13 @@ import { MAX_CLOCK_SKEW_MS, parseHlc } from "./hlc.js";
 import { SYNC_KINDS, type SyncKind } from "./merge.js";
 
 export const DEVICE_SYNC_FEATURE = "device-sync";
-/** version 2 adds `device_activity`; a session at version 1 neither sends nor accepts it. */
-export const DEVICE_SYNC_VERSION = 2;
+/**
+ * version 2 adds `device_activity`; a session at version 1 neither sends nor accepts it. version 3 adds
+ * the friend edge's label clocks (`alias_hlc`, `tag_hlc`); a session below 3 sends the edge without them.
+ */
+export const DEVICE_SYNC_VERSION = 3;
+/** the first version whose friend edges carry label clocks. */
+export const LABEL_CLOCKS_VERSION = 3;
 export const MAX_SUMMARY_ITEMS = 500;
 export const MAX_SYNC_RECORDS = 200;
 export const MAX_SYNC_BYTES = 256 * 1024;

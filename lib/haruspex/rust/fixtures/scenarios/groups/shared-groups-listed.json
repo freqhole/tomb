@@ -1,0 +1,34 @@
+{
+  "name": "shared-groups-listed",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "book club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "rollo" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "book club", "to": "rollo" } },
+    { "peer": "sluggo", "do": "createGroup", "args": { "name": "band" } },
+    { "peer": "sluggo", "do": "inviteToGroup", "args": { "name": "band", "to": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "peer": "rollo", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "peer": "rollo", "do": "answerGroupInvite", "args": { "name": "book club", "answer": "accept" } },
+    { "peer": "nancy", "do": "answerGroupInvite", "args": { "name": "band", "answer": "accept" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [
+      { "peer": "rollo", "sharedGroups": ["book club", "garden club"] },
+      { "peer": "sluggo", "sharedGroups": ["band", "garden club"] },
+      { "sharedGroups": { "$length": 2 } }, { "sharedGroups": { "$length": 2 } }] } },
+    { "peer": "rollo", "expect": { "friends": [{ "peer": "nancy", "sharedGroups": ["book club", "garden club"] }] } },
+    { "peer": "rollo", "do": "leaveGroup", "args": { "name": "book club" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "rollo", "sharedGroups": { "$length": 1 } }] } },
+    { "peer": "rollo", "expect": { "friends": [{ "peer": "nancy", "sharedGroups": ["garden club"] }] } }
+  ]
+}

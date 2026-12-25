@@ -1,7 +1,10 @@
 import { createSignal, For, Show } from "solid-js";
 import type { DeviceListView } from "../../../panel/view-models/devices.js";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
-import { OpenRow } from "../shared/open-row.jsx";
+import { Row } from "../patterns/row/index.jsx";
+import { useHostBack } from "../shared/host-back.jsx";
+import { HxPresentationCard } from "../presentation/index.js";
+import { BackButton, Badge, Icon, Inline } from "../primitives/index.js";
 
 function DeviceInfo(props: { device: DeviceListView["devices"][number]; current?: boolean; removed?: boolean }) {
   const t = useT();
@@ -84,20 +87,22 @@ export function DeviceList(props: {
     setOpenId(undefined);
     queueMicrotask(() => root?.querySelector<HTMLElement>('[aria-current="true"]')?.focus());
   };
+  const hosted = useHostBack(() => !!opened(), () => ({ label: t("devices-back"), run: () => { const device = opened(); if (device) back(device); } }));
   return (
-    <section ref={el => { root = el; }} class="hx-flow" aria-label={t("devices-my-devices")}>
+    <section ref={el => { root = el; }} class="hx-flow" data-back-layout aria-label={t("devices-my-devices")}>
       <Show when={opened()} fallback={
         <>
           <h2>{t("devices-my-devices")}</h2>
           <ul class="hx-flow__list">
             <For each={props.model.devices}>{device => (
               <li>
-                <OpenRow card={{ name: device.name }} label={t("devices-open-device", { name: device.name })}
-                  secondary={summary(device, device.id === props.model.currentId)}
-                  chips={device.conflict ? [t("devices-conflict-badge")] : []}
+                <Row title={device.name} label={t("devices-open-device", { name: device.name })}
+                  leading={<HxPresentationCard card={{ name: device.name }} avatarOnly />}
+                  subtitle={summary(device, device.id === props.model.currentId)}
                   meta={device.id === props.model.currentId && device.lastActive ? t("devices-this-device") : undefined}
+                  trailing={<Inline><Show when={device.conflict}><Badge tone="warning">{t("devices-conflict-badge")}</Badge></Show><Icon name="chevron-right" /></Inline>}
                   selected={lastOpened() === device.id}
-                  onSelect={() => { setLastOpened(device.id); setOpenId(device.id); }} />
+                  actions={{ primary: () => { setLastOpened(device.id); setOpenId(device.id); } }} />
               </li>
             )}</For>
           </ul>
@@ -117,9 +122,7 @@ export function DeviceList(props: {
         </>
       }>{device => (
         <>
-          <div class="hx-flow__actions">
-            <button type="button" class="hx-button hx-button--secondary" onClick={() => back(device())}>{t("devices-back")}</button>
-          </div>
+          <Show when={!hosted}><BackButton label={t("devices-back")} onClick={() => back(device())} /></Show>
           <h2>{t("devices-detail")}</h2>
           <DeviceInfo device={device()} current={device().id === props.model.currentId} />
           <Show when={device().id !== props.model.currentId}>

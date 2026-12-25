@@ -3,6 +3,7 @@
 pub(super) mod contract;
 pub(super) mod decide_shared;
 pub(super) mod decision;
+pub(crate) mod limits;
 pub(super) mod model;
 pub(super) mod owner;
 pub(super) mod primitives;

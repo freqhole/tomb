@@ -16,9 +16,9 @@ const meta = {
     docs: { description: { component: "wraps any avatar with the presence dot the panel trigger uses, plus the presence as text for screen readers. without a presence the avatar renders alone." } },
   },
   render: () => (
-    <ul style={{ display: "flex", gap: "1.5rem", "list-style": "none", padding: 0 }}>
+    <ul style={{ display: "flex", gap: "var(--hx-section-md)", "list-style": "none", padding: 0 }}>
       <For each={presences}>{presence => (
-        <li style={{ display: "grid", "justify-items": "center", gap: "0.25rem" }}>
+        <li style={{ display: "grid", "justify-items": "center", gap: "var(--hx-gap-xs)" }}>
           <AvatarWithStatus presence={presence}>
             <span class="hx-avatar hx-avatar--teal" style={{ "inline-size": "2.5rem", "block-size": "2.5rem" }} aria-hidden="true">s</span>
           </AvatarWithStatus>

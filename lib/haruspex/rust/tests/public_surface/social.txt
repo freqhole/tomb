@@ -56,6 +56,7 @@ use KindBounds
 use KnockAcceptance
 use KnockSettings
 use LAST_SEEN_MIN_GAP_MS
+use LimitReached
 use MAX_ACCEPT_RULES
 use MAX_BLOCKED_LIMIT
 use MAX_UNIX_MILLIS
@@ -72,6 +73,8 @@ use PROFILE_DISPLAY_NAME_MAX_CHARS
 use PROFILE_HANDLE_MAX_CHARS
 use PROFILE_HANDLE_MIN_CHARS
 use PROFILE_PRESENTATION_NAMESPACE
+use PROFILE_STATUS_EMOJI_MAX_CODE_POINTS
+use PROFILE_STATUS_MAX_CHARS
 use PartyRef
 use PendingRequest
 use PendingRequestBody
@@ -90,6 +93,7 @@ use ProfileField
 use ProfilePolicy
 use ProfileRules
 use ProfileRulesError
+use ProfileStatus
 use RateWindow
 use Reachability
 use RecordId
@@ -125,6 +129,9 @@ use ShareAudience
 use SignedOriginVerifier
 use SocialDelta
 use SocialError
+use SocialLimitCounts
+use SocialLimitName
+use SocialLimits
 use SocialOwner
 use SocialOwnerError
 use SocialPolicy
@@ -175,3 +182,4 @@ use validate_avatar
 use validate_bio
 use validate_display_name
 use validate_handle
+use validate_status

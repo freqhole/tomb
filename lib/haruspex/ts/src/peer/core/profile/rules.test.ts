@@ -14,6 +14,7 @@ const game: ProfilePolicy = { disclosure: [{ audience: "friend", fields: ["ext:g
 const own: OwnProfile = {
   name: "nancy", bio: "draws comics", avatar: avatarHash(picture), accent: 3,
   ext: { game: { v: 2, level: 4 }, notes: { v: 1, text: "private" } },
+  status: { text: "at the studio", emoji: "\u{1F3A8}", clearAt: 1_700_000_060_000 },
 };
 
 describe("checkPatch", () => {
@@ -32,8 +33,21 @@ describe("checkPatch", () => {
     [{ ext: { presentation: { v: 1 } } }, "ext_invalid"],
     [{ ext: { game: { v: 1, big: 2 ** 60 } } }, "ext_invalid"],
     [{ ext: { game: { v: 1, text: "x".repeat(EXTRA_MAX_BYTES) } } }, "ext_too_large"],
+    [{ status: { text: "s".repeat(81) } }, "status_too_long"],
+    [{ status: { text: "a\nb" } }, "status_forbidden_character"],
+    [{ status: { text: "hi", emoji: "ab" } }, "status_emoji_invalid"],
+    [{ status: { text: "hi", clearAt: 1_000 } }, "status_clear_at_invalid"],
+    [{ status: { text: " " } }, "status_invalid"],
+    [{ status: { text: "hi", mood: 1 } }, "status_invalid"],
   ] as const)("refuses %j with %s", (patch, error) => {
-    expect(checkPatch(patch as never, {}, rules)).toEqual({ ok: false, error });
+    expect(checkPatch(patch as never, {}, rules, 1_000)).toEqual({ ok: false, error });
+  });
+
+  it("takes a status of up to 80 characters with one emoji, and clears it with null", () => {
+    const text = `${"s".repeat(79)}\u{1F600}`;
+    expect(checkPatch({ status: { text: ` ${text} `, emoji: "\u{1F44D}\u{1F3FD}", clearAt: 2_000 } }, {}, rules, 1_000))
+      .toEqual({ ok: true, fields: { status: { text, emoji: "\u{1F44D}\u{1F3FD}", clearAt: 2_000 } } });
+    expect(checkPatch({ status: null }, {}, rules)).toEqual({ ok: true, fields: { status: null } });
   });
 
   it("applies the tighter app rules", () => {
@@ -59,6 +73,7 @@ describe("disclosedFields", () => {
     expect(disclosedFields(policy, game, stranger)).toEqual([]);
     expect(profileResponse(own, disclosedFields(policy, game, stranger)))
       .toEqual({ type: "profile-response", v: 1, username: "", bio: "", avatarDataUrl: "" });
+    expect(profileResponse(own, ["name"])).not.toHaveProperty("status");
   });
 
   it("gives a friend the presentation fields and only the registered namespace", () => {
@@ -66,7 +81,7 @@ describe("disclosedFields", () => {
     expect(fields).toEqual(expect.arrayContaining(["name", "bio", "avatar", "accent", "ext:game"]));
     expect(profileResponse(own, fields)).toEqual({
       type: "profile-response", v: 1, username: "nancy", bio: "draws comics", avatarDataUrl: own.avatar,
-      accentColor: 3, ext: { game: own.ext.game },
+      accentColor: 3, ext: { game: own.ext.game }, status: own.status,
     });
   });
 
