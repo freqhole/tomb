@@ -1,0 +1,17 @@
+{
+  "name": "ignored-sender-dropped",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "ignoreRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "open": { "$length": 0 }, "handled": [{ "from": "nancy", "status": "ignored" }] }, "requestsSuppressed": 0 } },
+    { "advance": "61d" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "open": [{ "from": "fritzi", "status": "pending" }], "handled": [{ "from": "nancy", "status": "ignored" }] }, "findings": ["requests_suppressed"], "friends": { "$length": 0 } } },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } }
+  ]
+}

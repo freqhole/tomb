@@ -1,51 +1,36 @@
 import type { PeerKey } from "../identity/index.js";
 import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
-import type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 import type { FriendView } from "../panel/view-models/friend-list.js";
-import type { IncomingFriendRequestView, OutgoingFriendRequestView } from "../panel/view-models/friend-requests.js";
+import { sharedApps, type IncomingFriendRequestView, type OutgoingFriendRequestView, type SharedAppsView } from "../panel/view-models/friend-requests.js";
 import type { SocialSnapshot } from "../social/core/contracts.js";
 import { DEFAULT_SOCIAL_LIMITS, type SocialLimits } from "../social/core/limits.js";
 import type { ProfileStatus } from "../social/profile/profile.js";
-import { outboundIntroduction } from "../social/request/wire.js";
-import { retainNotices } from "../sync/notices.js";
+import { outboundIntroduction, requestApps, REQUEST_APPS_KEY } from "../social/request/wire.js";
 import type { PeerSnapshot } from "./api.js";
 import type { CoreSnapshot } from "./core/core.js";
 import { projectGroups } from "./core/groups/view.js";
+import { projectChat } from "./core/chat/view.js";
 import { countLimits } from "./core/limits/count.js";
 import { extVersions } from "./core/profile/rules.js";
+import { personView, projectDevices } from "./projections.js";
 
 export interface PeerDirectory {
   nameOf(key: PeerKey): string | undefined;
 }
 
 /** what the projector reads; the remote peer builds it from the bridge snapshot. */
-export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "groups" | "groupAvatars" | "limits" | "profiles"> & {
+export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "groups" | "groupAvatars" | "limits" | "profiles" | "registeredApps" | "outbox" | "chat" | "inbox" | "shares" | "access"> & {
+  readonly chat?: CoreSnapshot["chat"];
   readonly profiles: Omit<CoreSnapshot["profiles"], "statuses"> & Partial<Pick<CoreSnapshot["profiles"], "statuses">>;
   readonly identity: Pick<CoreSnapshot["identity"], "key">;
   readonly snapshot: Pick<SocialSnapshot, "edges" | "pendingRequests" | "outboundRequests">;
   readonly groups?: CoreSnapshot["groups"];
   readonly groupAvatars?: CoreSnapshot["groupAvatars"];
+  readonly registeredApps?: SharedAppsView["apps"];
   readonly connection?: "online" | "connecting" | "offline";
   /** the effective limits; the defaults when the source does not report them. */
   readonly limits?: SocialLimits;
 };
-
-const TONES: readonly PersonView["tone"][] = [
-  "pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose",
-];
-
-function personView(key: PeerKey, name: string | undefined, description = ""): PersonView {
-  let hash = 0x811c9dc5;
-  for (const char of key) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
-  const label = name?.trim() || `${key.slice(0, 16)}...${key.slice(-4)}`;
-  return {
-    id: key,
-    name: label,
-    initials: label.split(/\s+/).slice(0, 2).map((word) => [...word][0] ?? "").join("").toUpperCase(),
-    tone: TONES[(hash >>> 0) % TONES.length],
-    description,
-  };
-}
 
 /** the card fields a person shows beside the name, leaving out the ones that are empty. */
 const cardDetails = ({ bio, accent }: { bio?: string | null; accent?: number | null } = {},
@@ -62,7 +47,7 @@ function friendPresence(online: boolean, lastSeenAt: number | null): FriendView[
   return lastSeenAt === null ? "unknown" : "offline";
 }
 
-function incomingStatus(status: string): "pending" | "accepted" | "declined" | undefined {
+function commonRequestStatus(status: string): "pending" | "accepted" | "declined" | undefined {
   switch (status) {
     case "pending": return "pending";
     case "accepted":
@@ -71,45 +56,8 @@ function incomingStatus(status: string): "pending" | "accepted" | "declined" | u
   }
 }
 
-function outgoingStatus(status: string): OutgoingFriendRequestView["status"] | undefined {
-  return status === "expired" ? status : incomingStatus(status);
-}
-
-function projectDevices({ currentKey, history, now, activity }: CoreSnapshot["devices"]): DeviceSnapshot {
-  const { set, ops, frozen, rulesTooNew } = history ?? { set: undefined, ops: [], frozen: false, rulesTooNew: false };
-  const entries = set?.devices.map((entry) => {
-    const own = activity?.get(entry.key);
-    return {
-      ...entry, isCurrent: entry.key === currentKey,
-      lastActive: own?.lastActiveAt ?? null, app: own?.app ? { ...own.app } : null, platform: own?.platform ?? null,
-    };
-  }) ?? [];
-  const byKey = new Map(entries.map((entry) => [entry.key, entry]));
-  const currentActive = byKey.get(currentKey)?.status === "active";
-  const degraded = new Set(set?.degraded);
-  const disputedRemovals: DeviceSnapshot["disputedRemovals"][number][] = [];
-  const notices: DeviceNotice[] = [];
-  for (const { id, statement } of ops) {
-    const { kind, key, by, at } = statement;
-    const entry = byKey.get(key);
-    if (!entry) continue;
-    const disputed = kind === "remove_key" && entry.status === "suspended" && entry.reason === "dispute";
-    if (disputed) disputedRemovals.push({ by, key, at });
-    if (by === currentKey) continue;
-    if (kind === "add_key" && entry.addedBy === by && entry.addedAt === at) {
-      const suspended = entry.status === "suspended" && degraded.has(id);
-      notices.push({ id, key, origin: by, at, kind: suspended ? "suspended" : "added", canUndo: false });
-    } else if (disputed) {
-      notices.push({ id, key, origin: by, at, kind: "suspended", canUndo: currentActive });
-    } else if (kind === "remove_key" && entry.removedBy === by && entry.removedAt === at) {
-      notices.push({ id, key, origin: by, at, kind: "removed", canUndo: false });
-    }
-  }
-  return { currentKey, entries, frozen, rulesTooNew, disputedRemovals, notices: retainNotices(notices, now) };
-}
-
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, audience, reachability, settings, limits, findings, devices, versionNotices, connection }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -151,12 +99,13 @@ export function projectSnapshot(
   const unmapped = [...findings];
   for (const request of snapshot.pendingRequests) {
     if (request.deleted_at != null) continue;
-    const status = incomingStatus(request.status);
+    const status = request.status === "ignored" ? "ignored" : commonRequestStatus(request.status);
     if (status === undefined) {
       unmapped.push({ code: "unsupported_request_status", detail: `${request.id}: ${request.status}` });
       continue;
     }
     const avatar = request.from.card?.avatar;
+    const apps = request.relayed_by == null ? sharedApps(requestApps(request.extra[REQUEST_APPS_KEY]), registeredApps) : undefined;
     incoming.push({
       direction: "incoming", id: request.id, person: person(request.from.key), status,
       introduction: request.message ?? undefined,
@@ -164,13 +113,14 @@ export function projectSnapshot(
       receivedAt: request.received_at,
       expiresAt: request.expires_at ?? undefined,
       image: avatar?.kind === "data_url" ? avatar.value : undefined,
+      ...(apps && { sharedApps: apps }),
     });
   }
   for (const request of snapshot.outboundRequests) {
     const expired = request.status === "pending" && request.expires_at != null &&
       request.deleted_at != null && request.deleted_at >= request.expires_at;
     if (request.deleted_at != null && !expired) continue;
-    const status = expired ? "expired" : outgoingStatus(request.status);
+    const status = expired || request.status === "expired" ? "expired" : commonRequestStatus(request.status);
     if (status === undefined) {
       unmapped.push({ code: "unsupported_request_status", detail: `${request.id}: ${request.status}` });
       continue;
@@ -206,6 +156,7 @@ export function projectSnapshot(
     }] },
     requests: { incoming, outgoing, pendingCount: incoming.filter((request) => request.status === "pending").length },
     groups: projectGroups(groups, identity.key, (key) => friendCards.get(key) ?? person(key), groupAvatars),
+    chat: projectChat(chat, (key) => friendCards.get(key) ?? person(key), sealed),
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),
     presence: { audience },
     reachability,

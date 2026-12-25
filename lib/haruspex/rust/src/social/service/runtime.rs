@@ -2,6 +2,8 @@
 //! and prune. sends follow the decide, claim, run effects, finalize loop; the rest apply their
 //! claimless decision in one transaction.
 
+use std::{future::Future, pin::Pin};
+
 use super::super::core::decide_shared::claim_ref;
 use super::super::core::decision::request_id_lookup_key;
 use super::super::request::decide_local::SendFriendRequestEvent;
@@ -17,6 +19,13 @@ use crate::identity::PeerKey;
 mod friend;
 mod inbound;
 mod resolve;
+
+type StageFuture<'tx, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'tx>>;
+type FriendStage<'a, T, E> = Box<
+    dyn for<'tx> FnOnce(&'tx mut dyn SocialTransaction, &'tx Decision) -> StageFuture<'tx, T, E>
+        + Send
+        + 'a,
+>;
 
 pub(crate) use inbound::DirectEvent;
 
@@ -154,6 +163,32 @@ impl<'a> SocialRuntime<'a> {
         now: UnixMillis,
         ids: &DecisionIds,
     ) -> Result<SentFriendRequest, SocialError> {
+        self.send_friend_request_inner::<(), SocialError>(event, scope, now, ids, None)
+            .await
+            .map(|(sent, _)| sent)
+    }
+
+    pub(crate) async fn stage_friend_request<T: Send, E: From<SocialError> + Send>(
+        &self,
+        event: &SendFriendRequestEvent,
+        scope: &SocialScope,
+        now: UnixMillis,
+        ids: &DecisionIds,
+        stage: impl for<'tx> FnOnce(&'tx mut dyn SocialTransaction, &'tx Decision) -> StageFuture<'tx, T, E>
+            + Send,
+    ) -> Result<(SentFriendRequest, Option<T>), E> {
+        self.send_friend_request_inner(event, scope, now, ids, Some(Box::new(stage)))
+            .await
+    }
+
+    async fn send_friend_request_inner<T: Send, E: From<SocialError> + Send>(
+        &self,
+        event: &SendFriendRequestEvent,
+        scope: &SocialScope,
+        now: UnixMillis,
+        ids: &DecisionIds,
+        stage: Option<FriendStage<'_, T, E>>,
+    ) -> Result<(SentFriendRequest, Option<T>), E> {
         Self::require_scope(
             scope,
             &event.to,
@@ -180,6 +215,7 @@ impl<'a> SocialRuntime<'a> {
             snapshot,
             policy,
         } = self.load(scope, now).await?;
+        let mut queued = None;
         let settled = match tx.load_claim(&claim.id).await {
             Err(error) => {
                 tx.rollback().await;
@@ -210,17 +246,30 @@ impl<'a> SocialRuntime<'a> {
                             "decision claim does not match the request",
                         ))
                     }
-                    Ok(decision) => {
+                    Ok(mut decision) => {
+                        if let Some(stage) = stage.filter(|_| !decision.effects.is_empty()) {
+                            match stage(tx.as_mut(), &decision).await {
+                                Ok(item) => queued = Some(item),
+                                Err(error) => {
+                                    tx.rollback().await;
+                                    return Err(error);
+                                }
+                            }
+                            decision.effects.clear();
+                        }
                         settle_new(self.store, self.executor, tx, &decision, &claim.id).await
                     }
                 }
             }
         }?;
         let outcome = send_outcome(&settled, &snapshot, &event.to);
-        Ok(SentFriendRequest {
-            result: settled,
-            outcome,
-        })
+        Ok((
+            SentFriendRequest {
+                result: settled,
+                outcome,
+            },
+            queued,
+        ))
     }
 
     async fn apply_local<F>(

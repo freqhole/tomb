@@ -53,7 +53,15 @@ export function DestroyConfirmSheet(props: DestroyConfirmSheetProps) {
         disabled={props.destroying}
         onInput={event => props.onTypedChange(event.currentTarget.value)}
       />
-      <div class={joinClasses("hx-destroy-sheet__actions", props.classes?.actions)}>
+      <div class={joinClasses("hx-actions", props.classes?.actions)}>
+        <button
+          type="button"
+          class={joinClasses("hx-button", "hx-button--secondary", props.classes?.cancel)}
+          disabled={props.destroying}
+          onClick={() => props.onCancel()}
+        >
+          {t("settings-danger-cancel")}
+        </button>
         <button
           type="button"
           class={joinClasses("hx-button", "hx-button--danger", props.classes?.confirm)}
@@ -63,14 +71,6 @@ export function DestroyConfirmSheet(props: DestroyConfirmSheetProps) {
           }}
         >
           {t(props.destroying ? "settings-danger-destroying" : "settings-danger-confirm-action")}
-        </button>
-        <button
-          type="button"
-          class={joinClasses("hx-button", "hx-button--secondary", props.classes?.cancel)}
-          disabled={props.destroying}
-          onClick={() => props.onCancel()}
-        >
-          {t("settings-danger-cancel")}
         </button>
       </div>
     </div>

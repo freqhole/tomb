@@ -22,6 +22,9 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   own_profile: ["name", "bio", "accent", "avatar"],
   peer_settings: ["audience", "relay_policy", "requests"],
   device_activity: [],
+  chat_read: [],
+  ignored_identity: [],
+  inbox_entry_state: [],
 };
 
 const NOTICE_MAX_VALUE_BYTES = 4096;
@@ -31,6 +34,8 @@ const decode = new TextDecoder();
 
 export function decideNotices(local: SyncRecord | undefined, next: SyncRecord, at: number): SyncNotice[] {
   if (!local || next.record.origin === null) return [];
+  // a synced ignore is not a reversible request status edit; its identity marker is independent.
+  if (next.kind === "pending_request" && next.record.status === "ignored") return [];
   return VISIBLE[next.kind].flatMap((field) => {
     const before = local.record.field_hlc ? local.record.field_hlc[field] ?? "" : local.record.hlc;
     const after = next.record.field_hlc ? next.record.field_hlc[field] ?? "" : next.record.hlc;

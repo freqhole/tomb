@@ -8,13 +8,15 @@ import type { Reachability } from "../../../social/profile/reachability.js";
 import { RecordIdSchema } from "../../../social/core/primitives.js";
 import { settingsFields } from "../../../sync/records.js";
 import type { CoreContext } from "../context.js";
-import type { RequestsAnswer } from "../settings/rules.js";
+import type { KnocksAnswer, RelayConnections, RequestsAnswer } from "../settings/rules.js";
 
 /** what the local record holds; the names are the stored ones, kept from earlier releases. */
 export interface LocalSettings {
   readonly audience?: PresenceAudience;
   readonly reachability?: Reachability;
   readonly requests?: RequestsAnswer;
+  readonly knocks?: KnocksAnswer;
+  readonly relays?: Array<RelayConnections["relays"][number]>;
 }
 
 const SETTING_KIND = "peer_core_setting";

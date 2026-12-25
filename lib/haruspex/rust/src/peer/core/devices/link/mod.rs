@@ -339,6 +339,10 @@ impl Driver<'_> {
             .begin()
             .await
             .map_err(|_| LinkFailure::Refused)?;
+        let mut settings = super::super::settings::load_values(tx.as_mut())
+            .await
+            .map_err(refused)?;
+        settings.remove("relays");
         let bundle = LinkBundle {
             profile: Some(profile),
             friend_edges: snapshot
@@ -346,11 +350,7 @@ impl Driver<'_> {
                 .into_iter()
                 .map(json_object)
                 .collect::<Result<_, _>>()?,
-            settings: Some(
-                super::super::settings::load_values(tx.as_mut())
-                    .await
-                    .map_err(refused)?,
-            ),
+            settings: Some(settings),
         };
         if self.history.len() >= MAX_LINK_OPS
             || bundle.friend_edges.len() > MAX_BUNDLE_EDGES

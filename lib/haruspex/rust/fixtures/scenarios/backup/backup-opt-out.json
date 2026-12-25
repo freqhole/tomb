@@ -1,0 +1,26 @@
+{
+  "name": "backup-opt-out",
+  "cast": ["nancy", "rollo", "fritzi"],
+  "peers": {
+    "nancy": { "relays": ["rollo"] },
+    "fritzi": { "relays": ["rollo"] }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "enableBackup" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "backup": { "state": "on", "seq": 1 } } },
+    { "peer": "nancy", "do": "disableBackup" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "backup": { "state": "opted_out", "seq": 2 } } },
+    { "peer": "fritzi", "do": "restoreBackup", "args": { "codeFrom": "nancy", "refused": { "reason": "backup_not_found" } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "name": "nancy ritz" } } },
+    { "advance": "2h" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "backup": { "state": "opted_out", "seq": 2, "pending": false } } }
+  ]
+}

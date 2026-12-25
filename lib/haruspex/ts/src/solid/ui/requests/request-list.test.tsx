@@ -25,7 +25,7 @@ it("renders incoming request context and forwards each action with the request i
   expect(host.querySelector("blockquote")?.textContent).toBe(incoming.introduction);
   expect(host.textContent).toContain("mutual friends: \u2068fritzi, rollo\u2069");
   host.querySelectorAll("button").forEach(button => button.click());
-  expect(onAction.mock.calls).toEqual(["accept", "decline", "block", "ignore"].map(action => [action, "request-1"]));
+  expect(onAction.mock.calls).toEqual(["block", "decline", "ignore", "accept"].map(action => [action, "request-1"]));
   expect(host.querySelector(".hx-status")?.textContent).toBe("pending");
   dispose();
   host.remove();
@@ -102,7 +102,7 @@ it("adds app pills only for apps that have entries", () => {
     Array.from(group.querySelectorAll<HTMLButtonElement>(".hx-filter-chips__chip"), chip => chip.textContent));
   const shown = () => Array.from(host.querySelectorAll(".entry"), node => node.textContent).sort();
 
-  expect(groups().at(-1)).toEqual(["freqhole2", "skein1"]);
+  expect(groups()).toEqual([["incoming1", "shares2", "access2", "freqhole2", "skein1"]]);
   Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-filter-chips__chip")).find(chip => chip.textContent === "freqhole2")!.click();
   expect(shown()).toEqual(["knock", "tape"]);
   expect(host.querySelector("article")).toBeNull();

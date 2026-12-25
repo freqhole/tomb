@@ -42,7 +42,6 @@
 @import "./devices/devices.css";
 @import "./settings/settings.css";
 @import "./settings/hub/settings-hub.css";
-@import "./requests/request-box.css";
 @import "./primitives/primitives.css";
 @import "./patterns/patterns.css";
 
@@ -219,9 +218,6 @@
   .hx-device-code,
   .hx-auth-view__toggle,
   .hx-chat-messages__unread,
-  .hx-request-box-header__count,
-  .hx-request-box-header__tool[aria-pressed="true"],
-  .hx-outbox-group__status,
   .hx-friend-detail__back,
   .hx-lychgate-account p > button,
   .hx-chat-messages__message[data-direction="own"] .hx-chat-messages__sender,

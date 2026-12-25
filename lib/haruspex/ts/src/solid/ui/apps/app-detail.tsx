@@ -190,9 +190,9 @@ export function AppDetail(props: AppDetailProps) {
             </Show>
           </div>
           <Show when={iconError()}><p role="alert" class="hx-app-detail__error">{t("apps-edit-icon-too-large")}</p></Show>
-          <div class="hx-flow__actions">
-            <button type="submit" class="hx-button hx-button--primary" disabled={!name().trim()}>{t("apps-edit-save")}</button>
+          <div class="hx-actions">
             <Button variant="secondary" onClick={stopEdit}>{t("apps-edit-cancel")}</Button>
+            <button type="submit" class="hx-button hx-button--primary" disabled={!name().trim()}>{t("apps-edit-save")}</button>
           </div>
         </form>
       </section>

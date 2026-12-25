@@ -1,5 +1,6 @@
 import { createSignal } from "solid-js";
 import type { FriendAction, FriendView } from "../../../panel/view-models/friend-list.js";
+import type { FriendDetailView } from "../../../panel/view-models/friend-detail.js";
 import { FriendDetail, type FriendDetailProps, type FriendDetailRemoveStep } from "../friends/friend-detail.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 
@@ -8,6 +9,7 @@ export type FriendDetailEntry = NonNullable<FriendDetailProps["initialFocus"]>;
 /** the friend detail screen with its local state; changes go through the peer's friend management. */
 export function FriendDetailPanel(props: {
   friend: FriendView;
+  detail?: FriendDetailView;
   /** every tag in use, to offer the ones this friend does not have. */
   allTags: readonly string[];
   apps?: FriendDetailProps["apps"];
@@ -19,18 +21,19 @@ export function FriendDetailPanel(props: {
 }) {
   const t = useT();
   const formatDate = useDateFormatter();
-  const [aliasDraft, setAliasDraft] = createSignal(props.entry === "alias" ? props.friend.alias ?? "" : undefined);
+  const friend = () => props.detail ?? props.friend;
+  const [aliasDraft, setAliasDraft] = createSignal(props.entry === "alias" ? friend().alias ?? "" : undefined);
   const [copied, setCopied] = createSignal(false);
   const [removeStep, setRemoveStep] = createSignal<FriendDetailRemoveStep>(props.entry === "remove" ? "confirming" : "idle");
-  const id = () => props.friend.person.id;
-  const tags = () => props.friend.tags ?? [];
+  const id = () => friend().person.id;
+  const tags = () => friend().tags ?? [];
   const added = () => props.friend.addedAt === undefined ? "" : formatDate(props.friend.addedAt, "day");
 
   return (
     <FriendDetail
-      person={props.friend.person}
-      presence={props.friend.presence}
-      alias={props.friend.alias}
+      person={friend().person}
+      presence={friend().presence}
+      alias={friend().alias}
       aliasEditing={aliasDraft() !== undefined}
       aliasDraft={aliasDraft()}
       initialFocus={props.entry}
@@ -38,6 +41,8 @@ export function FriendDetailPanel(props: {
       fullId={id()}
       copied={copied()}
       tags={tags()}
+      tagLimits={props.detail?.limits}
+      sharedGroups={props.detail?.sharedGroups}
       apps={props.apps}
       onOpenApp={props.onOpenApp}
       selectedApp={props.selectedApp}
@@ -46,7 +51,7 @@ export function FriendDetailPanel(props: {
       addedAt={props.friend.addedAt === undefined ? "" : new Date(props.friend.addedAt).toISOString()}
       removeStep={removeStep()}
       onBack={props.onBack}
-      onAliasEdit={() => setAliasDraft(props.friend.alias ?? "")}
+      onAliasEdit={() => setAliasDraft(friend().alias ?? "")}
       onAliasDraftChange={setAliasDraft}
       onAliasSave={() => {
         const alias = aliasDraft()?.trim() ?? "";
@@ -60,6 +65,7 @@ export function FriendDetailPanel(props: {
       onCreateTag={tag => { void props.manage("tag", tag); }}
       onRemoveTag={tag => { void props.manage("untag", tag); }}
       onRemove={() => setRemoveStep("confirming")}
+      onBlock={props.detail?.actions.includes("block") ? () => { void props.manage("block").then(ok => { if (ok) props.onBack(); }); } : undefined}
       onRemoveCancel={() => setRemoveStep("idle")}
       onRemoveConfirm={() => {
         setRemoveStep("removing");

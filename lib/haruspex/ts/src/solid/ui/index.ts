@@ -12,6 +12,7 @@ export {
   type SocialPanelFlyoutRenderProps,
 } from "./social-panel/social-panel.jsx";
 export type { SocialPanelConfig } from "./social-panel/tabs.jsx";
+export { navigate, type SocialPanelRoute, type SocialPanelTarget } from "./social-panel/route.js";
 export type { InlineChatData } from "./chat/inline/chat-inline.jsx";
 export { HxKnockRequestFields, type HxKnockRequestFieldsProps } from "./access/knock-request-fields.jsx";
 export { AccessRequest } from "./access/access-request.jsx";
@@ -161,6 +162,7 @@ export {
 } from "./profile/accent-swatch-row.jsx";
 export { HxInboxPanel, type HxInboxPanelProps } from "./inbox/inbox-panel.jsx";
 export { InboxAppCard, type InboxAppCardAction, type InboxAppCardProps } from "./inbox/app-card.jsx";
+export { InboxList, type InboxFilter, type InboxListProps, type InboxRowView } from "./inbox/inbox-list.jsx";
 export { ShareList, type ShareItem, type ShareListProps } from "./inbox/share-list.jsx";
 export { PersonRow, type PersonRowClasses, type PersonRowProps } from "./people/person-row.jsx";
 export {
@@ -228,17 +230,6 @@ export {
   type SettingsReachability,
   type SettingsRequests,
 } from "./settings/hub/settings-hub.jsx";
-export { RequestBoxHeader, type RequestBoxHeaderClasses, type RequestBoxHeaderProps, type RequestBoxName } from "./requests/request-box-header.jsx";
-export {
-  RequestItem,
-  type RequestItemAction,
-  type RequestItemClasses,
-  type RequestItemProps,
-  type RequestItemStatus,
-  type RequestItemView,
-} from "./requests/request-item.jsx";
-export { OutboxGroup, type OutboxGroupClasses, type OutboxGroupProps } from "./requests/outbox-group.jsx";
-export { RequestBox, type RequestBoxClasses, type RequestBoxOutboxGroupView, type RequestBoxProps } from "./requests/request-box.jsx";
 export type { AddFriendState, AddFriendTab, AddFriendViewModel, PersonView } from "../../panel/view-models/add-friend.js";
 export type { FriendAction, FriendListViewModel, FriendPresence, FriendView } from "../../panel/view-models/friend-list.js";
 export type { ConnectedAppView, ConsentRequestView } from "../../panel/view-models/consent.js";

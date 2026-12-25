@@ -1,12 +1,14 @@
-import { createEffect, createSignal, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, Show } from "solid-js";
 import type { PeerResult, PeerSnapshot, ProfilePatch, ProfileUpdateError } from "../../../peer/api.js";
 import type { MessageKey } from "../../../i18n/generated.js";
 import { accentFromHex, accentToHex } from "../../../state/accent-color.js";
 import { useT } from "../i18n/context.jsx";
 import { AccentPicker } from "../profile/accent-picker.jsx";
-import { AvatarPicker } from "../profile/avatar-picker.jsx";
+import { AvatarPicker, readDataUrl } from "../profile/avatar-picker.jsx";
 import { ProfileEditor, type ProfileDraft } from "../profile/profile-editor.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
+import { HxPersonAbout } from "../presentation/presentation-card.jsx";
+import { Button, TextField } from "../primitives/index.js";
 import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
 
 const errorMessages: Record<ProfileUpdateError, { key: MessageKey; field?: keyof ProfileDraft }> = {
@@ -60,15 +62,6 @@ function savedProfile(person: PeerSnapshot["self"], patch: ProfilePatch): PeerSn
   };
 }
 
-function readDataUrl(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("could not read avatar"));
-    reader.onerror = () => reject(reader.error ?? new Error("could not read avatar"));
-    reader.readAsDataURL(file);
-  });
-}
-
 export function ProfileTab(props: {
   person: PeerSnapshot["self"];
   canEdit: boolean;
@@ -78,6 +71,7 @@ export function ProfileTab(props: {
 }) {
   const t = useT();
   const [editing, setEditing] = createSignal(false);
+  const [statusOpen, setStatusOpen] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [saved, setSaved] = createSignal(false);
   const [edits, setEdits] = createSignal<ProfileDraft>();
@@ -87,6 +81,7 @@ export function ProfileTab(props: {
   const [optimistic, setOptimistic] = createSignal<ProfilePatch>();
   let root: HTMLElement | undefined;
   let editButton: HTMLButtonElement | undefined;
+  let statusButton: HTMLButtonElement | undefined;
   let wasEditing = false;
   const person = () => optimistic() ? savedProfile(props.person, optimistic()!) : props.person;
   const draft = () => edits() ?? draftFrom(person());
@@ -122,6 +117,7 @@ export function ProfileTab(props: {
     setFormError(undefined);
     setSaved(false);
     setEditing(true);
+    setStatusOpen(false);
   };
   const cancel = () => {
     setEditing(false);
@@ -204,20 +200,34 @@ export function ProfileTab(props: {
               {t("panel-not-available", { capability: "peer.setProfile" })}
             </button>
           ) : null}>
-            <button
-              ref={element => { editButton = element; }}
-              type="button"
-              class="hx-button hx-button--secondary"
-              onClick={enterEdit}
-            >
-              {t("profile-edit")}
-            </button>
+            <div class="hx-profile-tab__header-actions">
+              <Show when={!statusOpen()}>
+                <Button ref={button => { statusButton = button; }} variant="secondary" onClick={() => setStatusOpen(true)}>
+                  {t("profile-status-edit")}
+                </Button>
+              </Show>
+              <button
+                ref={element => { editButton = element; }}
+                type="button"
+                class="hx-button hx-button--secondary"
+                onClick={enterEdit}
+              >
+                {t("profile-edit")}
+              </button>
+            </div>
           </Show>
         </Show>
       </header>
       <Show when={editing()} fallback={
         <div class="hx-profile-tab__view">
-          <HxPresentationCard card={person()} />
+          <HxPresentationCard card={person()} summary={false} />
+          <HxPersonAbout person={person()} />
+          <Show when={props.canEdit && statusOpen()}>
+            <StatusEditor status={props.person.status} save={props.save} busy={props.busy} close={() => {
+              setStatusOpen(false);
+              queueMicrotask(() => statusButton?.focus());
+            }} />
+          </Show>
         </div>
       }>
         <ProfileEditor
@@ -256,4 +266,74 @@ export function ProfileTab(props: {
       </p>
     </section>
   );
+}
+
+const statusDurations = ["hour", "today", "week", "never"] as const;
+
+function StatusEditor(props: {
+  status?: PeerSnapshot["self"]["status"];
+  save: (patch: ProfilePatch) => Promise<PeerResult>;
+  busy: boolean;
+  close: () => void;
+}) {
+  const t = useT();
+  const [text, setText] = createSignal(props.status?.text ?? "");
+  const [emoji, setEmoji] = createSignal(props.status?.emoji ?? "");
+  const [expiry, setExpiry] = createSignal(props.status?.clearAt ? "keep" : "never");
+  const [error, setError] = createSignal<string>();
+  const [saving, setSaving] = createSignal(false);
+  const busy = () => saving() || props.busy;
+  const save = async (clear = false) => {
+    if (busy()) return;
+    setSaving(true);
+    setError(undefined);
+    try {
+      const now = Date.now();
+      const tomorrow = new Date(now);
+      tomorrow.setHours(24, 0, 0, 0);
+      const clearAt = expiry() === "hour" ? now + 3_600_000
+        : expiry() === "today" ? tomorrow.getTime()
+        : expiry() === "week" ? now + 604_800_000
+        : expiry() === "keep" && (props.status?.clearAt ?? 0) > now ? props.status?.clearAt : undefined;
+      const result = await props.save({ status: clear ? null : {
+        text: text(), ...(emoji().trim() && { emoji: emoji().trim() }), ...(clearAt && { clearAt }),
+      } });
+      if (result.ok) props.close();
+      else setError(t(result.reason === "invalid_profile" ? errorMessages[result.error].key : "profile-error-save-failed"));
+    } catch {
+      setError(t("profile-error-save-failed"));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const expiryId = createUniqueId();
+  return <form class="hx-profile-status" aria-label={t("profile-status-edit")} onSubmit={event => { event.preventDefault(); void save(); }}
+    onKeyDown={event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!busy()) props.close();
+    }}>
+    <TextField ref={input => queueMicrotask(() => input.focus())} label={t("profile-status-text")} value={text()}
+      disabled={busy()} onInput={event => setText(event.currentTarget.value)} />
+    <TextField label={t("profile-status-emoji")} value={emoji()} disabled={busy()}
+      onInput={event => setEmoji(event.currentTarget.value)} />
+    <div data-hxp="text-field">
+      <label for={expiryId}>{t("profile-status-expiry")}</label>
+      <div data-field-control>
+        <select id={expiryId} disabled={busy()} value={expiry()} onChange={event => setExpiry(event.currentTarget.value)}>
+          <Show when={props.status?.clearAt}><option value="keep">{t("profile-status-keep")}</option></Show>
+          {statusDurations.map(value => <option value={value}>{t(`profile-status-${value}`)}</option>)}
+        </select>
+      </div>
+    </div>
+    <Show when={error()}><p role="alert">{error()}</p></Show>
+    <div class="hx-actions">
+      <Button variant="secondary" disabled={busy()} onClick={props.close}>{t("friends-detail-cancel")}</Button>
+      <Show when={props.status}><Button variant="secondary" disabled={busy()} onClick={() => { void save(true); }}>
+        {t("profile-status-clear")}
+      </Button></Show>
+      <Button variant="primary" type="submit" disabled={busy() || !(text().trim() || emoji().trim())}>{t("profile-save")}</Button>
+    </div>
+  </form>;
 }

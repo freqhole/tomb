@@ -13,9 +13,13 @@ const appPolicy = {
   disclosure: [{ audience: "friend" as const, fields: [...new Set(Object.values(welcomeApps).flat())].map(app => `ext:${app}` as const) }],
 };
 
+const welcomeNow = Date.parse("2026-12-24T17:00:00Z");
+
 export async function createWelcomeDemoWorld() {
   const world = await createSocialScenarioWorld("friends", ["oona", "phil", "agnes"], { profileDisclosure: appPolicy });
   try {
+    // the sample shares and access requests are dated in this week, so the world's clock moves there before anything new happens.
+    world.env.clock.advance(welcomeNow - world.env.clock.now());
     for (const name of ["fritzi", "rollo", "butch", "irma", "oona", "phil", "agnes"] as const) {
       const request = await world.peers.nancy.addFriend(cast[name].key, "hello!");
       if (!request.ok) throw new Error(`could not add ${name}: ${request.reason}`);
@@ -72,6 +76,17 @@ export async function createWelcomeDemoWorld() {
     for (const name of ["agnes", "oona"] as const) world.env.network.setOnline(cast[name].key, false);
     world.env.clock.advance(5 * 60_000);
     await settleScenario(world.env);
+    // each sample status clears after a different while on the world's clock: in an hour, tonight and in a week.
+    const now = world.env.clock.now();
+    for (const [name, status] of [
+      ["rollo", { emoji: "\u{1f6b2}", text: "out riding", clearAt: now + 60 * 60_000 }],
+      ["irma", { emoji: "\u{1f4bf}", text: "sorting the club crates", clearAt: new Date(now).setHours(23, 59, 0, 0) }],
+      ["fritzi", { emoji: "\u{2708}\u{fe0f}", text: "visiting family", clearAt: now + 7 * 24 * 60 * 60_000 }],
+    ] as const) {
+      const set = await world.peers[name].profile.update({ status });
+      if (!set.ok) throw new Error(`could not set ${name}'s status: ${set.reason}`);
+      await settleScenario(world.env);
+    }
     return world;
   } catch (error) {
     await closeSocialScenarioWorld(world);

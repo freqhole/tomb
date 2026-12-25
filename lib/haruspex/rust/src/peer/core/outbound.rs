@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -8,19 +8,34 @@ use crate::{
     identity::PeerKey,
     protocol::FriendzMessage,
     social::{
-        decision_ids_for, friend_outcome_body, normalize_tag, record_id_lookup_key, DecisionIds,
-        Effect, EffectExecutor, EffectReceipt, EffectReport, EffectStatus, FriendOutcome,
-        Introduction, PresenceAudience, Reachability, RequestId, SendFriendRequestEvent,
-        SendFriendRequestOutcome, SocialLimitName,
+        decision_ids_for, friend_outcome_body, friend_request_body, normalize_tag,
+        record_id_lookup_key, DecisionIds, DeltaOperation, Effect, EffectExecutor, EffectReceipt,
+        EffectReport, EffectStatus, FriendOutcome, FriendRequestStatus, Introduction,
+        PresenceAudience, Reachability, RecordId, RequestId, SendFriendRequestEvent,
+        SendFriendRequestOutcome, SocialDelta, SocialLimitName, SocialRecord, SocialRecordKind,
+        SocialTransaction, REQUEST_INTRODUCTION_KEY,
     },
 };
 
-use super::{limits, proof, Context, PeerCore, PeerError, State};
+use super::{
+    limits,
+    outbox::{OutboxDelivery, OutboxDraft, OutboxHandler, OutboxItem},
+    proof, Context, PeerCore, PeerError, State,
+};
+
+pub(super) const FRIEND_OUTBOX: &str = "friend-request";
+pub(super) struct FriendOutbox;
+
+enum SendDelivery {
+    Direct,
+    Relayed,
+}
 
 impl PeerCore {
     /// queues a request even when the initial dial fails; delivery failures appear in findings.
     pub async fn add_friend(&self, to: PeerKey, message: Option<String>) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        ctx.outbox_start().await?;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
@@ -34,9 +49,10 @@ impl PeerCore {
         )
         .map_err(PeerError::Invalid)?;
         let scope = ctx.scope([&to]);
-        let sent = ctx
+        let owner = Arc::clone(ctx);
+        let (sent, queued) = ctx
             .social()
-            .send_friend_request(
+            .stage_friend_request(
                 &SendFriendRequestEvent {
                     to: to.clone(),
                     introduction: ctx.introduction(message),
@@ -44,6 +60,33 @@ impl PeerCore {
                 &scope,
                 ctx.options.clock.now(),
                 &ids,
+                move |tx, decision| {
+                    Box::pin(async move {
+                        let request = decision
+                            .delta
+                            .operations
+                            .iter()
+                            .find_map(|operation| match operation {
+                                DeltaOperation::Upsert {
+                                    record: SocialRecord::OutboundRequest(request),
+                                } => Some(request),
+                                _ => None,
+                            })
+                            .ok_or(PeerError::Invalid("missing outbound request"))?;
+                        owner
+                            .outbox_insert(
+                                tx,
+                                OutboxDraft {
+                                    id: request.envelope.id.clone(),
+                                    kind: FRIEND_OUTBOX.into(),
+                                    target: request.body.to.key.clone(),
+                                    payload_ref: request.envelope.id.clone(),
+                                    expires_at: request.body.expires_at,
+                                },
+                            )
+                            .await
+                    })
+                },
             )
             .await?;
         if let SendFriendRequestOutcome::Refused(reason) = sent.outcome {
@@ -51,28 +94,44 @@ impl PeerCore {
         }
         ctx.remember(&mut state, to).await?;
         ctx.capture_local_change(&state).await;
-        ctx.reconcile(&mut state).await
+        ctx.reconcile(&mut state).await?;
+        drop(state);
+        if let Some(item) = queued {
+            let sent = ctx.outbox_committed(item).await?;
+            if let Some(error) = sent
+                .last_error
+                .filter(|error| !matches!(error.as_str(), "unreachable" | "awaiting_outcome"))
+            {
+                ctx.finding("send_failed", error);
+            }
+        }
+        Ok(())
     }
 
     pub async fn accept_request(&self, from: &PeerKey, id: &RequestId) -> Result<(), PeerError> {
-        self.resolve(from, id, FriendOutcome::Accepted).await
+        self.resolve(from, id, Some(FriendOutcome::Accepted)).await
     }
 
     pub async fn decline_request(&self, from: &PeerKey, id: &RequestId) -> Result<(), PeerError> {
-        self.resolve(from, id, FriendOutcome::Rejected).await
+        self.resolve(from, id, Some(FriendOutcome::Rejected)).await
+    }
+
+    /// resolves a live request locally and silences further requests from its identity.
+    pub async fn ignore_request(&self, from: &PeerKey, id: &RequestId) -> Result<(), PeerError> {
+        self.resolve(from, id, None).await
     }
 
     async fn resolve(
         &self,
         from: &PeerKey,
         id: &RequestId,
-        outcome: FriendOutcome,
+        outcome: Option<FriendOutcome>,
     ) -> Result<(), PeerError> {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
-        let accepted = outcome == FriendOutcome::Accepted;
+        let accepted = outcome == Some(FriendOutcome::Accepted);
         if accepted {
             ctx.friend_limit(&state, from).await?;
         }
@@ -84,16 +143,28 @@ impl PeerCore {
             None,
         )
         .map_err(PeerError::Invalid)?;
+        let scope = ctx.scope([from]);
+        let now = ctx.options.clock.now();
+        let Some(outcome) = outcome else {
+            let requester = from.clone();
+            let device = ctx.options.signer.key().clone();
+            let marker = ctx
+                .social()
+                .ignore_friend_request(&scope, from, id, now, &ids, move |tx| {
+                    Box::pin(async move {
+                        super::devices::sync::write_ignored_identity(tx, &requester, &device, now)
+                            .await
+                            .map_err(super::retention::social_error)
+                    })
+                })
+                .await?;
+            ctx.capture_local_change(&state).await;
+            ctx.queue_sync(marker.into_iter().collect());
+            return ctx.reconcile(&mut state).await;
+        };
         let (_, event) = ctx
             .social()
-            .resolve_request(
-                &ctx.scope([from]),
-                from,
-                id,
-                outcome,
-                ctx.options.clock.now(),
-                &ids,
-            )
+            .resolve_request(&scope, from, id, outcome, now, &ids)
             .await?;
         ctx.remember(&mut state, from.clone()).await?;
         if accepted {
@@ -112,6 +183,8 @@ impl PeerCore {
             ctx.finding("outcome_unsent", error);
         }
         if accepted {
+            #[cfg(feature = "seal")]
+            super::sealed::start_sync(ctx, from);
             if let Err(error) = ctx.beat_to(&mut state, from).await {
                 ctx.finding("presence_send_failed", error);
             }
@@ -132,7 +205,8 @@ impl PeerCore {
             record_id_lookup_key(&event_key, "friend_edge", &target),
             ctx.options.ids.next("edge"),
         )]);
-        ctx.social()
+        let decision = ctx
+            .social()
             .block_peer(
                 peer,
                 &ctx.scope([peer]),
@@ -140,6 +214,17 @@ impl PeerCore {
                 &DecisionIds { event_key, values },
             )
             .await?;
+        for op in decision.delta.operations {
+            if let DeltaOperation::Tombstone {
+                record_kind: SocialRecordKind::OutboundRequest,
+                id,
+                ..
+            } = op
+            {
+                ctx.outbox_cancel_matching(id.as_str(), FRIEND_OUTBOX, peer)
+                    .await?;
+            }
+        }
         ctx.remember(&mut state, peer.clone()).await?;
         ctx.capture_local_change(&state).await;
         ctx.sweep_avatars(&state).await?;
@@ -194,14 +279,13 @@ impl PeerCore {
             .await?;
         if let (Some(edge), Ok(tag)) = (limits::live_edge(&social, peer), normalize_tag(tag)) {
             if !edge.tags.contains(&tag) {
-                let limits = &ctx.options.limits;
-                limits.check(SocialLimitName::TagsPerFriend, edge.tags.len())?;
+                ctx.check_limit(SocialLimitName::TagsPerFriend, edge.tags.len())?;
                 if !social
                     .edges
                     .iter()
                     .any(|other| other.deleted_at.is_none() && other.tags.contains(&tag))
                 {
-                    limits.check(SocialLimitName::Tags, limits::tags(&social))?;
+                    ctx.check_limit(SocialLimitName::Tags, limits::tags(&social))?;
                 }
             }
         }
@@ -272,6 +356,15 @@ impl PeerCore {
                     .is_none_or(|(value, locked)| value == locked),
                 locks.reachability.as_ref().map(|lock| lock.reason.as_str()),
             ),
+            (
+                super::settings::SettingName::Knocks,
+                patch.knocks.is_some(),
+                patch
+                    .knocks
+                    .zip(locks.knocks.as_ref().map(|lock| lock.value))
+                    .is_none_or(|(value, locked)| value == locked),
+                locks.knocks.as_ref().map(|lock| lock.reason.as_str()),
+            ),
         ] {
             if changed && !allowed {
                 return Err(PeerError::SettingLocked {
@@ -291,16 +384,22 @@ impl PeerCore {
         if let Some(reachability) = patch.reachability {
             changes.push(super::settings::Change::Reachability(reachability));
         }
+        if let Some(knocks) = patch.knocks {
+            changes.push(super::settings::Change::Knocks(knocks));
+        }
         if changes.is_empty() {
             return Ok(());
         }
-        super::settings::save_changes(ctx, &changes, ctx.options.clock.now()).await?;
         let mut state = ctx.state.lock().await;
+        super::settings::save_changes(ctx, &changes, ctx.options.clock.now()).await?;
         if let Some(presence) = patch.presence {
             state.audience = presence;
         }
         if let Some(requests) = patch.requests {
             state.requests = Some(requests);
+        }
+        if let Some(knocks) = patch.knocks {
+            state.knocks = knocks;
         }
         let reachability_changed = patch.reachability.is_some();
         if let Some(reachability) = patch.reachability {
@@ -333,6 +432,9 @@ impl PeerCore {
         patch.reachability = patch
             .reachability
             .filter(|_| stored.reachability.is_none() && locks.reachability.is_none());
+        patch.knocks = patch
+            .knocks
+            .filter(|_| stored.knocks.is_none() && locks.knocks.is_none());
         self.settings_update(patch).await
     }
 
@@ -353,6 +455,90 @@ impl PeerCore {
     }
 }
 
+#[async_trait]
+impl OutboxHandler for FriendOutbox {
+    async fn cancel(
+        &self,
+        ctx: &Context,
+        tx: &mut dyn SocialTransaction,
+        item: &OutboxItem,
+    ) -> Result<(), PeerError> {
+        let snapshot = tx.load(&ctx.scope([&item.target])).await?;
+        if let Some(request) = snapshot.outbound_requests.iter().find(|request| {
+            request.envelope.id == item.payload_ref
+                && request.body.to.key == item.target
+                && request.envelope.deleted_at.is_none()
+                && request.body.status == FriendRequestStatus::Pending
+        }) {
+            tx.apply(SocialDelta {
+                operations: vec![DeltaOperation::Tombstone {
+                    record_kind: SocialRecordKind::OutboundRequest,
+                    id: RecordId::new(&request.envelope.id).map_err(PeerError::Invalid)?,
+                    expected_rev: request.envelope.rev,
+                    deleted_at: ctx.options.clock.now(),
+                }],
+                ..Default::default()
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn send(&self, ctx: &Context, item: &OutboxItem) -> OutboxDelivery {
+        use OutboxDelivery::*;
+        let result = async {
+            if item.attempts != 1 && ctx.state.lock().await.reachability == Reachability::Nobody {
+                return Ok(Retry("unreachable".into()));
+            }
+            let snapshot = ctx.read(ctx.scope([&item.target])).await?;
+            let Some(request) = snapshot.outbound_requests.iter().find(|request| {
+                request.envelope.id == item.payload_ref
+                    && request.body.to.key == item.target
+                    && request.envelope.deleted_at.is_none()
+            }) else {
+                return Ok(Cancelled);
+            };
+            if snapshot.edges.iter().any(|edge| {
+                edge.deleted_at.is_none()
+                    && edge.peer_key.as_ref() == Some(&item.target)
+                    && edge.status == crate::friend::FriendStatus::Blocked
+            }) {
+                return Ok(Cancelled);
+            }
+            if request.body.status != FriendRequestStatus::Pending {
+                return Ok(Accepted);
+            }
+            let intro = ctx.introduction(
+                request
+                    .extra
+                    .get(REQUEST_INTRODUCTION_KEY)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            );
+            let body = friend_request_body(
+                ctx.key(),
+                &intro,
+                &item.payload_ref,
+                request.body.sent_at.get(),
+                item.expires_at.get(),
+            )?;
+            Ok::<_, PeerError>(match ctx.send_delivery(&item.target, body).await {
+                Ok(SendDelivery::Relayed) => Accepted,
+                Ok(SendDelivery::Direct) => Retry("awaiting_outcome".into()),
+                Err(error @ (PeerError::Dial(_) | PeerError::Io(_))) => {
+                    if item.attempts == 1 {
+                        ctx.finding("send_failed", error);
+                    }
+                    Retry("unreachable".into())
+                }
+                Err(error) => Retry(error.to_string()),
+            })
+        }
+        .await;
+        result.unwrap_or_else(|error| Retry(error.to_string()))
+    }
+}
+
 impl Context {
     /// a new friend past the friends limit is refused; a peer that already has a live friend edge
     /// is left to the engine.
@@ -363,10 +549,7 @@ impl Context {
         if limits::live_edge(&social, peer).is_some_and(limits::is_friend) {
             return Ok(());
         }
-        Ok(self
-            .options
-            .limits
-            .check(SocialLimitName::Friends, limits::friends(&social))?)
+        Ok(self.check_limit(SocialLimitName::Friends, limits::friends(&social))?)
     }
 
     pub(super) fn introduction(&self, message: Option<String>) -> Introduction {
@@ -383,6 +566,10 @@ impl Context {
     }
 
     pub(super) async fn send(&self, to: &PeerKey, body: Value) -> Result<(), PeerError> {
+        self.send_delivery(to, body).await.map(|_| ())
+    }
+
+    async fn send_delivery(&self, to: &PeerKey, body: Value) -> Result<SendDelivery, PeerError> {
         let FriendzMessage::Core(mut message) = serde_json::from_value(body)? else {
             return Err(PeerError::Invalid("send effect is not a core message"));
         };
@@ -411,13 +598,35 @@ impl Context {
                 );
             }
         }
-        let frame = super::frame::encode(&FriendzMessage::Core(message.clone()))?;
+        let mut frame = None;
         let mut delivered = false;
         let mut error = PeerError::Invalid("identity has no active devices");
         for device in self.active_devices(to).await? {
             match self.options.transport.dial(&device).await {
                 Ok(stream) => {
-                    let sent = stream.send(frame.clone()).await;
+                    if frame.is_none() {
+                        let mut direct = message.clone();
+                        if let crate::protocol::CoreMessage::FriendRequest { apps, .. } =
+                            &mut direct
+                        {
+                            let registry = self.registered_apps().await;
+                            let ids = crate::social::claimed_apps(
+                                registry
+                                    .iter()
+                                    .filter(|app| app.is_discoverable())
+                                    .map(|app| app.app.as_str()),
+                            );
+                            *apps = (!ids.is_empty()).then(|| serde_json::json!(ids));
+                        }
+                        match super::frame::encode(&FriendzMessage::Core(direct)) {
+                            Ok(encoded) => frame = Some(encoded),
+                            Err(error) => {
+                                stream.close();
+                                return Err(error.into());
+                            }
+                        }
+                    }
+                    let sent = stream.send(frame.as_ref().unwrap().clone()).await;
                     stream.close();
                     match sent {
                         Ok(()) => delivered = true,
@@ -429,14 +638,14 @@ impl Context {
             }
         }
         if delivered {
-            return Ok(());
+            return Ok(SendDelivery::Direct);
         }
         if let (Some(binding), Some(signature)) =
             (binding, super::relay::remote_signature(&message))
         {
             let authority = super::relay::remote_authority(&message);
             if super::relay::hand_off(self, to, &binding, &signature, authority).await? {
-                return Ok(());
+                return Ok(SendDelivery::Relayed);
             }
         }
         Err(error)

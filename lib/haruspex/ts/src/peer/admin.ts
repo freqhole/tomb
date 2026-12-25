@@ -1,0 +1,322 @@
+import { adminErrorDetails, adminErrorMessage } from "../admin/dispatch.js";
+import type { AdminDispatch } from "../admin/dispatch.js";
+import { adminUserOps } from "../admin/users.js";
+import { UnavailableStrongAuthorizer, type PeerKey } from "../identity/index.js";
+import type { StrongAssertion, StrongAuthorizer } from "../knock/types.js";
+import { FREQHOLE_ROLE_HIERARCHY, hasAtLeastRole, type FreqholeRole } from "../permissions/index.js";
+import type { Clock } from "./ports.js";
+
+export interface AdminResource {
+  readonly kind: "app" | "hub";
+  readonly id: string;
+}
+
+export type GrantableAdminRole = Exclude<FreqholeRole, "root">;
+export type AdminFailureReason =
+  | "not_admin" | "not_implemented" | "not_found" | "invalid_role"
+  | "invalid_options" | "root_protected" | "last_admin" | "strong_required" | "failed";
+
+export class PeerAdminError extends Error {
+  constructor(readonly reason: AdminFailureReason, detail: string) {
+    super(detail);
+    this.name = "PeerAdminError";
+  }
+}
+
+export interface LocalAdminSession {
+  /** the identity authenticated by the host, independent of the peer's configuration. */
+  readonly identity: PeerKey;
+  /** effective role from the host ACL, not from registration metadata or a request. */
+  roleOf(identity: PeerKey): Promise<FreqholeRole | null>;
+  /** existing dispatch, scoped to this resource and bound to the authenticated identity. */
+  readonly dispatch: AdminDispatch;
+  readonly strongAuthorizer?: StrongAuthorizer;
+}
+
+export interface LocalAdminAuthority {
+  /**
+   * run at the local authority only; return undefined for an unowned resource. the host must
+   * serialize this callback against other writes to the resource's ACL and admin state.
+   * a remote client or a dispatch that bypasses that boundary is not an authority.
+   */
+  withResource<T>(
+    resource: AdminResource, run: (session: LocalAdminSession) => Promise<T>,
+  ): Promise<T | undefined>;
+}
+
+export interface AdminMember {
+  readonly id: string;
+  readonly name: string;
+  readonly role: FreqholeRole;
+  readonly status: "active" | "removed";
+}
+
+export interface AdminMemberListOptions {
+  readonly includeRemoved?: boolean;
+  readonly limit?: number;
+  readonly offset?: number;
+}
+
+export interface AdminRequest {
+  readonly id: string;
+  readonly name: string;
+  readonly message: string;
+  readonly status: "pending" | "accepted" | "rejected";
+  readonly createdAt: number; // unix milliseconds
+}
+
+export interface AdminInvite {
+  readonly code: string;
+  readonly role: GrantableAdminRole;
+  readonly active: boolean;
+  readonly expiresAt?: number; // unix milliseconds
+}
+
+export interface AdminInviteOptions {
+  readonly role: GrantableAdminRole;
+  readonly count?: number;
+  readonly wordCount?: number;
+  readonly expiresHours?: number;
+}
+
+type AdminResolvableRequest =
+  | { readonly kind: "accept"; readonly role: GrantableAdminRole; readonly expiresAt?: number }
+  | { readonly kind: "deny" };
+export type AdminRequestDecision = AdminResolvableRequest | { readonly kind: "ignore" };
+export interface AdminRequestFilter {
+  readonly createdBefore?: number;
+  readonly createdAtOrAfter?: number;
+}
+export type AdminRequestOutcome =
+  | { readonly id: string; readonly ok: true }
+  | { readonly id: string; readonly ok: false; readonly reason: AdminFailureReason };
+
+export interface PeerAdmin {
+  readonly members: {
+    list(options?: AdminMemberListOptions): Promise<AdminMember[]>;
+    changeRole(id: string, role: GrantableAdminRole, proof?: StrongAssertion): Promise<void>;
+    remove(id: string, proof?: StrongAssertion): Promise<void>;
+    restore(id: string, proof?: StrongAssertion): Promise<void>;
+  };
+  readonly requests: {
+    list(includeResolved?: boolean): Promise<AdminRequest[]>;
+    decide(id: string, decision: AdminRequestDecision, proof?: StrongAssertion): Promise<void>;
+    decideAll(filter: AdminRequestFilter, decision: AdminResolvableRequest): Promise<AdminRequestOutcome[]>;
+  };
+  readonly invites: {
+    list(activeOnly?: boolean): Promise<AdminInvite[]>;
+    generate(options: AdminInviteOptions, proof?: StrongAssertion): Promise<string[]>;
+    revoke(code: string): Promise<void>;
+    changeRole(code: string, role: GrantableAdminRole, proof?: StrongAssertion): Promise<void>;
+    shareText(code: string): Promise<string>;
+  };
+}
+
+type PeerAdminApi = (resource: AdminResource) => Promise<PeerAdmin>;
+type UserOps = ReturnType<typeof adminUserOps>;
+const unavailableStrong = new UnavailableStrongAuthorizer();
+const notAdmin = () => new PeerAdminError("not_admin", "admin role required on this local resource");
+const reject = (reason: AdminFailureReason, detail: string): never => { throw new PeerAdminError(reason, detail); };
+const knownRole = (role: unknown): role is FreqholeRole =>
+  typeof role === "string" && Object.hasOwn(FREQHOLE_ROLE_HIERARCHY, role);
+const grantable = (role: unknown): role is GrantableAdminRole => knownRole(role) && role !== "root";
+const checkRole = (role: unknown) => {
+  if (!grantable(role)) reject("invalid_role", "only viewer, member or admin can be granted");
+};
+const proofText = (assertion?: StrongAssertion) =>
+  typeof assertion?.proof === "string" ? assertion.proof : undefined;
+const strongRole = (role: FreqholeRole) => hasAtLeastRole(FREQHOLE_ROLE_HIERARCHY, role, "admin");
+const invalidUInt = (value: number | undefined, min: number, max = 0xffffffff) =>
+  value !== undefined && (!Number.isInteger(value) || value < min || value > max);
+
+function dispatchError(error: unknown): PeerAdminError {
+  if (error instanceof PeerAdminError) return error;
+  const code = adminErrorDetails(error)[0]?.error_type;
+  switch (code) {
+    case "forbidden": return notAdmin();
+    case "account_not_found": case "knock_not_found": case "knock_already_processed":
+      return new PeerAdminError("not_found", adminErrorMessage(error));
+    case "not_admin": case "last_admin": case "strong_required": case "not_found": case "root_protected":
+      return new PeerAdminError(code, adminErrorMessage(error));
+    default:
+      return new PeerAdminError("failed", adminErrorMessage(error));
+  }
+}
+
+export function bindPeerAdmin(actor: PeerKey, clock: Clock, authority?: LocalAdminAuthority): PeerAdminApi {
+  return async (input) => {
+    const { kind, id } = input ?? {};
+    if (!authority || (kind !== "app" && kind !== "hub") || typeof id !== "string" || id.length === 0) throw notAdmin();
+    const resource: AdminResource = Object.freeze({ kind, id });
+    const authorized = async <T>(work: (session: LocalAdminSession, role: FreqholeRole, ops: UserOps) => Promise<T>) => {
+      try {
+        const result = await authority.withResource(resource, async (session) => {
+          if (session.identity !== actor) throw notAdmin();
+          const role = await session.roleOf(actor);
+          if (!knownRole(role) || !strongRole(role)) throw notAdmin();
+          return { value: await work(session, role, adminUserOps(session.dispatch)) };
+        });
+        if (result === undefined) throw notAdmin();
+        return result.value;
+      } catch (error) {
+        throw dispatchError(error);
+      }
+    };
+    await authorized(async () => undefined);
+
+    async function strong(
+      session: LocalAdminSession, role: FreqholeRole, operation: readonly unknown[], proof?: string,
+    ) {
+      const bound = JSON.stringify(["peer.admin", resource.kind, resource.id, ...operation]);
+      const result = await (session.strongAuthorizer ?? unavailableStrong).requireStrong(
+        { nodeId: actor, role }, bound, proof === undefined ? undefined : { proof },
+      );
+      if (!proof || !result.ok || result.value.operation !== bound) {
+        reject("strong_required", "operation requires strong authorization");
+      }
+    }
+
+    const memberMutation = (
+      action: "change-role" | "remove" | "restore", target: string, next?: GrantableAdminRole, proof?: string,
+    ) => authorized(async (session, role, ops) => {
+      if (action === "change-role") checkRole(next);
+      const account = await ops.getUser(target);
+      if (account.id !== target || !knownRole(account.role)) return reject("not_found", "member not found");
+      if (account.role === "root") return reject("root_protected", "root is structural");
+      const active = account.deleted_at == null;
+      if (action === "change-role" && !active) return reject("not_found", "active member not found");
+      if ((action === "remove" && !active) || (action === "restore" && active) ||
+          (action === "change-role" && next === account.role)) return;
+      if (account.role === "admin" && active && (action === "remove" || action === "change-role")) {
+        const others = await ops.listUsers({ role: "admin", limit: 2 });
+        if (!others.some((entry) => entry.id !== target && entry.role === "admin" && entry.deleted_at == null)) {
+          return reject("last_admin", "cannot remove or demote the last active admin");
+        }
+      }
+      if (account.role === "admin" || next === "admin") {
+        await strong(session, role, ["member", action, target, next], proof);
+      }
+      if (action === "remove") await ops.deleteUser(target);
+      else if (action === "restore") await ops.restoreUser(target);
+      else if (next !== undefined) await ops.updateRole(target, next);
+    });
+
+    function checkDecision(decision: AdminRequestDecision) {
+      if (decision.kind === "ignore") reject("not_implemented", "persistent resource knock ignore is unavailable");
+      else if (decision.kind === "accept") {
+        checkRole(decision.role);
+        if (decision.expiresAt !== undefined) reject("not_implemented", "expiring resource grants are unavailable");
+      } else if (decision.kind !== "deny") reject("invalid_options", "invalid request decision");
+    }
+    const pendingDecision = async (
+      session: LocalAdminSession, role: FreqholeRole, requestId: string, decision: AdminRequestDecision, proof?: string,
+    ) => {
+      if (decision.kind === "accept") {
+        if (decision.role === "admin") await strong(session, role, ["request", "accept", requestId, decision.role], proof);
+        await session.dispatch.dispatchOrThrow("knocks_accept", { knock_id: requestId, role: decision.role });
+      } else {
+        await session.dispatch.dispatchOrThrow("knocks_reject", { knock_id: requestId });
+      }
+    };
+    const listInvites = async (ops: UserOps, activeOnly = false): Promise<AdminInvite[]> => {
+      const rows = await ops.listInvites(activeOnly);
+      const now = Math.floor(clock.now() / 1000);
+      return rows.flatMap((row) => {
+        // the account API doesn't expose quota. only unredeemed codes are shareable.
+        const active = row.is_active && row.used_at == null && (row.expires_at == null || now <= row.expires_at);
+        return row.code_type === "invite" && grantable(row.grants_role) && (!activeOnly || active)
+          ? [{ code: row.code, role: row.grants_role, active, expiresAt: row.expires_at == null ? undefined : row.expires_at * 1000 }]
+          : [];
+      });
+    };
+    const findInvite = async (ops: UserOps, code: string, activeOnly = false) =>
+      (await listInvites(ops, activeOnly)).find((row) => row.code === code) ?? reject("not_found", "invite not found");
+
+    return {
+      members: {
+        list: ({ includeRemoved = false, limit, offset } = {}) => authorized(async (_session, _role, ops) => {
+          if (invalidUInt(limit, 1) || invalidUInt(offset, 0)) return reject("invalid_options", "invalid member page");
+          return (await ops.listUsers({ includeDeleted: includeRemoved, limit, offset })).flatMap((row) =>
+            knownRole(row.role) && (includeRemoved || row.deleted_at == null)
+              ? [{ id: row.id, name: row.username, role: row.role, status: row.deleted_at == null ? "active" : "removed" }]
+              : []);
+        }),
+        changeRole: (target, next, proof) => memberMutation("change-role", target, next, proofText(proof)),
+        remove: (target, proof) => memberMutation("remove", target, undefined, proofText(proof)),
+        restore: (target, proof) => memberMutation("restore", target, undefined, proofText(proof)),
+      },
+      requests: {
+        list: (includeResolved = false) => authorized(async (_session, _role, ops) =>
+          (await ops.listKnocks(includeResolved)).filter((row) => includeResolved || row.status === "pending")
+            .map((row) => ({ id: row.id, name: row.username, message: row.message, status: row.status, createdAt: row.created_at * 1000 }))),
+        decide(target, decision, assertion) {
+          const input = { ...decision };
+          const proof = proofText(assertion);
+          return authorized(async (session, role, ops) => {
+            checkDecision(input);
+            if (!(await ops.listKnocks()).some((row) => row.id === target && row.status === "pending")) {
+              return reject("not_found", "pending resource request not found");
+            }
+            await pendingDecision(session, role, target, input, proof);
+          });
+        },
+        decideAll({ createdBefore, createdAtOrAfter }, decision) {
+          const input = { ...decision };
+          return authorized(async (session, role, ops) => {
+            checkDecision(input);
+            if (input.kind === "accept" && input.role === "admin") {
+              return reject("strong_required", "admin requests require individual authorization");
+            }
+            if ([createdBefore, createdAtOrAfter].some((value) => value !== undefined && !Number.isFinite(value))) {
+              return reject("invalid_options", "invalid request time filter");
+            }
+            const outcomes: AdminRequestOutcome[] = [];
+            for (const row of await ops.listKnocks()) {
+              const createdAt = row.created_at * 1000;
+              if (row.status !== "pending" || (createdBefore !== undefined && createdAt >= createdBefore) ||
+                (createdAtOrAfter !== undefined && createdAt < createdAtOrAfter)) continue;
+              try {
+                await pendingDecision(session, role, row.id, input);
+                outcomes.push({ id: row.id, ok: true });
+              } catch (error) {
+                outcomes.push({ id: row.id, ok: false, reason: dispatchError(error).reason });
+              }
+            }
+            return outcomes;
+          });
+        },
+      },
+      invites: {
+        list: (activeOnly) => authorized((_session, _role, ops) => listInvites(ops, activeOnly)),
+        generate({ role: next, count, wordCount, expiresHours }, assertion) {
+          const proof = proofText(assertion);
+          return authorized(async (session, role, ops) => {
+            checkRole(next);
+            if (invalidUInt(count, 1, 100) || invalidUInt(wordCount, 1, 16) || invalidUInt(expiresHours, 1)) {
+              return reject("invalid_options", "invite options exceed the local generation bounds");
+            }
+            if (next === "admin") await strong(session, role, ["invite", "generate", next, count, wordCount, expiresHours], proof);
+            return ops.generateInvites({ role: next, count, wordCount, expiresHours });
+          });
+        },
+        revoke: (code) => authorized(async (_session, _role, ops) => {
+          await findInvite(ops, code);
+          await ops.revokeInvite(code);
+        }),
+        changeRole(code, next, assertion) {
+          const proof = proofText(assertion);
+          return authorized(async (session, role, ops) => {
+            checkRole(next);
+            const current = await findInvite(ops, code, true);
+            if (current.role === next) return;
+            if (next === "admin") await strong(session, role, ["invite", "change-role", code, next], proof);
+            await ops.updateInviteRole(code, next);
+          });
+        },
+        shareText: (code) => authorized(async (_session, _role, ops) => {
+          return (await findInvite(ops, code, true)).code;
+        }),
+      },
+    };
+  };
+}

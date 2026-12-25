@@ -23,6 +23,8 @@ export function messageClass(type: unknown): MessageClass {
     case "friend-accept":
     case "friend-reject":
     case "friend-accept-ack": return "friend_outcome";
+    case "knock-request": return "knock_request";
+    case "knock-outcome": return "knock_outcome";
     case "haruspex:relay-put": return "relay_put";
     case "haruspex:relay-items": return "relay_items";
     case "haruspex:device-ops": return "device_ops";

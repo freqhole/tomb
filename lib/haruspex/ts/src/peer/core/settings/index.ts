@@ -17,6 +17,7 @@ export type SettingsResult =
 const patchSchema = z.strictObject({
   presence: settingsFields.shape.audience.unwrap(),
   requests: settingsFields.shape.requests.unwrap(),
+  knocks: settingsFields.shape.knocks.unwrap(),
   reachability: z.enum(REACHABILITY),
 }).partial();
 
@@ -25,6 +26,7 @@ export function readSettings(ctx: CoreContext, policy: SocialPolicy): PeerSettin
   return {
     presence: ctx.audience,
     requests: ctx.requests ?? policyAnswer(policy),
+    knocks: ctx.knocks,
     reachability: ctx.reachability,
     locks: ctx.options.settings?.locks ?? {},
   };
@@ -32,10 +34,11 @@ export function readSettings(ctx: CoreContext, policy: SocialPolicy): PeerSettin
 
 /** stores a change, syncs presence and the request answer to the siblings when sync is on, and applies it now. */
 export async function writeSettings(ctx: CoreContext, change: SettingsPatch): Promise<void> {
-  const { presence, requests, reachability } = change;
+  const { presence, requests, knocks, reachability } = change;
   const shared = {
     ...(presence === undefined ? {} : { audience: presence }),
     ...(requests === undefined ? {} : { requests }),
+    ...(knocks === undefined ? {} : { knocks }),
   };
   const local = ctx.sync ? {} : shared;
   if (reachability !== undefined || Object.keys(local).length) {

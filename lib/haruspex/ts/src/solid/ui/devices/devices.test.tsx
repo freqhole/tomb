@@ -43,6 +43,27 @@ it("renders a text-only challenge without qr or expiry", () => {
   expect(host.textContent).not.toContain("expires");
 });
 
+it("hides the offer when its countdown expires and lets the host retry", () => {
+  vi.useFakeTimers();
+  try {
+    const onRetry = vi.fn();
+    const expiresAt = Date.now() + 2000;
+    dispose = render(() => <DeviceLink model={{ status: "code", code: "river moss cedar fern" }}
+      challengeOffer={{ text: "hx-link:offer", expiresAt }} onRetry={onRetry} />, host);
+    expect(host.querySelector('[role="timer"]')?.textContent).toMatch(/2.*seconds/);
+    vi.advanceTimersByTime(1000);
+    expect(host.querySelector('[role="timer"]')?.textContent).toMatch(/1.*second/);
+    vi.advanceTimersByTime(1000);
+    expect(host.querySelector("code")).toBeNull();
+    expect(host.querySelector('[role="timer"]')).toBeNull();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("this link expired");
+    button("get a new code")!.click();
+    expect(onRetry).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const open = (name: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("[data-row-trigger]"))
   .find(row => row.getAttribute("aria-label") === `open \u2068${name}\u2069`)!.click();
 

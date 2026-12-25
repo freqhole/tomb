@@ -1,0 +1,215 @@
+//! `on_items`: the batch algorithm of contracts 6.5 and the ack table of 6.4. dedupe by item id
+//! before any crypto (D13), welcomes first, then per thread by `(epoch, handshake first, hash)`;
+//! items that cannot be read yet wait in `orphans` and are retried until nothing moves. commits
+//! for the current epoch wait in `held` for the settle window (R3, `settle`).
+
+use std::collections::BTreeSet;
+
+use super::book::{Book, ThreadBook, SEEN_RING};
+use super::types::{AllowedDevices, Delivery, Effects, HeldItem, Notice};
+use super::{Seal, MLS_KIND};
+use crate::seal::device::{Device, REKEY_CONTENT_TYPE};
+use crate::seal::error::SealError;
+use crate::seal::model::{hex, DeviceRef, Envelope, EnvelopeKind, Opened};
+
+/// what became of an item.
+pub(super) enum Fate {
+    /// the peer core may ack it (relay-taken).
+    Taken,
+    /// not readable by this build; left with the relay until its ttl.
+    Held,
+    /// may become readable after a commit or welcome.
+    Orphan,
+    /// a commit waiting for its settle window (R3); acked once it is decided.
+    Pending,
+}
+
+impl Seal {
+    pub(super) fn items_received(
+        &mut self,
+        items: Vec<HeldItem>,
+        allowed: &AllowedDevices,
+        now: u64,
+    ) -> Effects {
+        let mut effects = Effects::default();
+        self.book.allowed = allowed.clone();
+        // incoming commits are held before any window is decided, so an own commit whose
+        // window passed while offline still competes with them (R3)
+        let allowed = self.allowed_refs(allowed);
+        let mut in_batch = BTreeSet::new();
+        let mut fresh = Vec::new();
+        for item in items {
+            if !in_batch.insert(item.id.clone()) {
+                continue;
+            }
+            if self.book.seen.contains(&item.id) {
+                let waiting = self.book.orphans.iter().any(|o| o.item.id == item.id)
+                    || self.book.held.iter().any(|h| h.item.id == item.id);
+                if !waiting {
+                    effects.taken.push(item.id);
+                }
+                continue;
+            }
+            Book::remember(&mut self.book.seen, item.id.clone(), SEEN_RING);
+            match Envelope::from_bytes(&item.payload) {
+                Ok(envelope) if item.kind == MLS_KIND && envelope.suite == item.suite => {
+                    fresh.push((item, envelope));
+                }
+                _ => {
+                    effects.errors.push(SealError::MalformedEnvelope);
+                    effects.taken.push(item.id);
+                }
+            }
+        }
+        fresh.sort_by_cached_key(|(item, envelope)| order(item, envelope));
+        for (item, envelope) in fresh {
+            if let Fate::Orphan = self.open_item(&item, &envelope, &allowed, now, &mut effects) {
+                // behind on a thread it holds: a state, not an error (plan 2.11)
+                if envelope.kind != EnvelopeKind::Welcome
+                    && self.device.epoch(&envelope.thread).is_some()
+                {
+                    let thread = hex(&envelope.thread);
+                    if let Some(book) = self.book.threads.get_mut(&thread) {
+                        book.behind_since.get_or_insert(now);
+                    }
+                    effects.emit_once(Notice::ThreadState {
+                        thread,
+                        state: "catching_up".into(),
+                    });
+                }
+                self.book.orphan(item, now);
+            }
+        }
+        self.retry_orphans(&allowed, now, &mut effects);
+        self.settle(now, &mut effects);
+        effects
+    }
+
+    /// retries every orphan, in batch order, until a pass opens none.
+    pub(super) fn retry_orphans(&mut self, allowed: &[DeviceRef], now: u64, effects: &mut Effects) {
+        loop {
+            let mut orphans = std::mem::take(&mut self.book.orphans);
+            orphans.sort_by_cached_key(|orphan| {
+                Envelope::from_bytes(&orphan.item.payload)
+                    .map(|envelope| order(&orphan.item, &envelope))
+                    .ok()
+            });
+            let mut moved = false;
+            for orphan in orphans {
+                let fate = match Envelope::from_bytes(&orphan.item.payload) {
+                    Ok(envelope) => self.open_item(&orphan.item, &envelope, allowed, now, effects),
+                    Err(_) => Fate::Taken,
+                };
+                match fate {
+                    Fate::Orphan => self.book.orphans.push(orphan),
+                    _ => moved = true,
+                }
+            }
+            if !moved {
+                return;
+            }
+        }
+    }
+
+    fn open_item(
+        &mut self,
+        item: &HeldItem,
+        envelope: &Envelope,
+        allowed: &[DeviceRef],
+        now: u64,
+        effects: &mut Effects,
+    ) -> Fate {
+        if let Some(fate) = self.hold_commit(item, envelope, now, effects) {
+            return fate;
+        }
+        let fate = match self.device.open(envelope, allowed, now) {
+            Ok(Opened::Message {
+                thread,
+                content_type,
+                ..
+            }) if content_type == REKEY_CONTENT_TYPE => {
+                // the library marked the thread superseded; the new thread's welcome follows
+                effects.emit.push(Notice::ThreadState {
+                    thread: hex(&thread),
+                    state: "superseded".into(),
+                });
+                Fate::Taken
+            }
+            Ok(Opened::Message {
+                thread,
+                content_type,
+                bytes,
+                sender,
+            }) => {
+                effects.deliver.push(Delivery {
+                    item: item.id.clone(),
+                    thread: hex(&thread),
+                    content_type,
+                    body: bytes,
+                    sender,
+                });
+                Fate::Taken
+            }
+            Ok(Opened::Commit { .. }) => Fate::Taken,
+            Ok(Opened::Joined { thread, suite }) => {
+                self.joined(&thread, &suite, now, effects);
+                Fate::Taken
+            }
+            Ok(Opened::Removed { thread }) => {
+                let thread = hex(&thread);
+                if let Some(book) = self.book.threads.get_mut(&thread) {
+                    book.archived = true;
+                }
+                effects.emit.push(Notice::Removed { thread });
+                Fate::Taken
+            }
+            Err(SealError::Behind) => Fate::Orphan,
+            Err(SealError::UnknownThread) if envelope.kind != EnvelopeKind::Welcome => Fate::Orphan,
+            Err(SealError::AlreadyOpened) => Fate::Taken,
+            Err(error @ (SealError::UnknownSuite(_) | SealError::SuiteMismatch { .. })) => {
+                effects.errors.push(error);
+                Fate::Held
+            }
+            Err(error) => {
+                effects.errors.push(error);
+                Fate::Taken
+            }
+        };
+        if let Fate::Taken = fate {
+            effects.taken.push(item.id.clone());
+        }
+        fate
+    }
+
+    /// a welcome made this device a member: book the thread under the other identity in it,
+    /// then add this identity's other devices if this device is their committer.
+    fn joined(&mut self, thread: &[u8], suite: &str, now: u64, effects: &mut Effects) {
+        let members = self.device.members(thread).unwrap_or_default();
+        let peer = members
+            .iter()
+            .map(|member| &member.identity)
+            .find(|identity| **identity != self.me.identity)
+            .unwrap_or(&self.me.identity)
+            .clone();
+        let id = hex(thread);
+        // a resynced thread is joined again under the same id (R5): its old book is replaced
+        self.book.resync.remove(&id);
+        self.book.threads.insert(id.clone(), ThreadBook::new(&peer));
+        effects.emit.push(Notice::ThreadReady {
+            thread: id.clone(),
+            peer,
+            suite: suite.to_string(),
+        });
+        self.reconcile(&id, now, effects);
+    }
+}
+
+/// welcomes first; then by thread, epoch, handshake before application, and payload hash.
+fn order(item: &HeldItem, envelope: &Envelope) -> (bool, Vec<u8>, u64, bool, [u8; 32]) {
+    let hash = *blake3::hash(&item.payload).as_bytes();
+    if envelope.kind == EnvelopeKind::Welcome {
+        return (false, Vec::new(), 0, false, hash);
+    }
+    let (epoch, handshake) = Device::peek(envelope).unwrap_or((u64::MAX, false));
+    (true, envelope.thread.clone(), epoch, !handshake, hash)
+}

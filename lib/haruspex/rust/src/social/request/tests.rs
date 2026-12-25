@@ -699,4 +699,18 @@ fn claims_at_most_eight_short_registered_ids_in_a_fixed_order() {
     assert_eq!(claimed_apps(registry.iter().copied()), expected);
     let max = "é".repeat(64);
     assert_eq!(claimed_apps([max.as_str()]), [max]);
+    assert_eq!(
+        claimed_apps(["\u{e000}", "\u{10000}"]),
+        ["\u{10000}", "\u{e000}"]
+    );
+}
+
+#[test]
+fn tolerates_bad_unsigned_app_hints_and_only_reads_eight_entries() {
+    use super::wire::request_apps;
+    let max = "\u{1f3b5}".repeat(64);
+    let long = format!("{max}a");
+    let hint = json!(["a", "a", false, "", long, max, "c", "d", "ignored"]);
+    assert_eq!(request_apps(Some(&hint)), ["a", max.as_str(), "c", "d"]);
+    assert!(request_apps(Some(&json!({"app":"a"}))).is_empty());
 }

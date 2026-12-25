@@ -16,6 +16,7 @@ const paths = {
   cog: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM12 19a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1",
   bell: "M4 17h16l-2-3V9a6 6 0 0 0-12 0v5l-2 3Zm6 3a2 2 0 0 0 4 0",
   send: "M12 19.5v-15M5.25 11.25 12 4.5l6.75 6.75",
+  "check-all": "m2 12.5 4.5 4.5L17 6.5M11.5 16.5l.5.5L22.5 6.5",
 };
 
 export type IconName = keyof typeof paths;

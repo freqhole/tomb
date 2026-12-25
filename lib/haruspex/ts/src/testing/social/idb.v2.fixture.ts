@@ -21,7 +21,7 @@ import type { FriendEdgeRecord } from "../../record/friend-edge.js";
 
 type PreviousReleaseSocialTransaction = Omit<
   SocialTransaction,
-  "loadOpaque" | "listOpaque" | "compareExchangeOpaque"
+  "loadOpaque" | "listOpaque" | "compareExchangeOpaque" | "putOrdered" | "pageOrdered"
 >;
 
 interface PreviousReleaseSocialStore {
@@ -172,7 +172,7 @@ export function createIndexedDbSocialStore(
   async function open(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       // the frozen runtime opens the current database version for the compatibility test.
-      const req = indexedDB.open(databaseName, 4);
+      const req = indexedDB.open(databaseName, 5);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains("social_snapshot")) {

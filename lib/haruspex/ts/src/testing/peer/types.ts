@@ -2,11 +2,16 @@
 
 import type { PeerKey } from "../../identity/index.js";
 import type { DeviceSnapshot, deviceViews } from "../../panel/view-models/devices.js";
-import type { PeerSettings, PeerSnapshot } from "../../peer/api.js";
+import type { SharedAppsView } from "../../panel/view-models/friend-requests.js";
+import type { PeerSettings, PeerSnapshot, RelayConnections } from "../../peer/api.js";
+import type { PeerOptions } from "../../peer/assemble.js";
+import type { AppRegistration } from "../../peer/apps.js";
 import type { Clock } from "../../peer/ports.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
-import type { Transport, TransportStatus } from "../../transport/ports.js";
+import type { TransportStatus } from "../../transport/ports.js";
 import type { groupScenarioView } from "./groups/adapter.js";
+import type { createChatScenario } from "./chat/adapter.js";
+import type { createBackupScenario } from "./backup/adapter.js";
 
 export interface ManualClock extends Clock {
   /** moves time forward by `ms` and runs every callback that became due, in time order. */
@@ -18,12 +23,14 @@ export interface ManualClock extends Clock {
 
 /** an in-process network of transports for tests, scenarios and storybook. */
 export interface LoopbackNetwork {
-  transportFor(self: PeerKey): Transport;
+  transportFor(self: PeerKey): PeerOptions["transport"];
   /** an offline peer cannot be dialed (dial fails with `unreachable`) and open streams to it close. */
   setOnline(peer: PeerKey, online: boolean): void;
   /** sets the simulated transport state and notifies peer snapshots. */
   setConnectionStatus(peer: PeerKey, status: TransportStatus): void;
   isOnline(peer: PeerKey): boolean;
+  /** every frame sent from the first call on (the same array each call), for wire checks in tests. */
+  tap(): Uint8Array[];
   /**
    * resolves when no delivery or handler is in flight and nothing more can happen without a
    * timer firing. timers do not fire during settle; the clock decides when they do.
@@ -68,7 +75,10 @@ export interface Scenario<Name extends CastAddress = CastName> {
 
 /** what an assertion sees: peers are cast names where known, otherwise the key text. */
 export interface ScenarioView {
+  readonly apps?: readonly AppRegistration[];
   readonly groups?: ReturnType<typeof groupScenarioView>;
+  readonly chat?: Awaited<ReturnType<ReturnType<typeof createChatScenario>["view"]>>;
+  readonly backup?: Awaited<ReturnType<ReturnType<typeof createBackupScenario>["view"]>>;
   readonly friends: readonly {
     readonly peer: string;
     readonly status: "pending" | "accepted" | "allowed" | "blocked";
@@ -83,21 +93,31 @@ export interface ScenarioView {
     readonly sharedGroups?: readonly string[];
   }[];
   readonly requests: {
-    readonly incoming: readonly { readonly from: string; readonly status: string; readonly expiresAt: number | null }[];
+    readonly incoming: readonly {
+      readonly from: string; readonly status: string; readonly expiresAt: number | null;
+      readonly relayed?: boolean; readonly sharedApps?: SharedAppsView | null;
+    }[];
     readonly outgoing: readonly { readonly to: string; readonly status: string; readonly expiresAt: number | null }[];
+    readonly open?: ScenarioView["requests"]["incoming"];
+    readonly handled?: ScenarioView["requests"]["incoming"];
   };
   /** who may see this peer online. */
   readonly audience: string;
   readonly reachability?: string;
   /** the privacy answers in effect, with the app's locks. */
   readonly settings?: PeerSettings;
+  readonly connections?: Omit<RelayConnections, "relays"> & {
+    readonly relays: readonly { readonly key: string; readonly policy: RelayConnections["relays"][number]["policy"] }[];
+  };
   /** the limits in effect and how much of each is used. */
   readonly limits?: PeerSnapshot["limits"];
   readonly probe?: { readonly replies: number; readonly closed: number; readonly pullAdvertised: boolean };
   /** the last profile reply this peer's probe got: the shown fields, or "silent". */
   readonly profileReply?: unknown;
+  readonly relayReply?: unknown;
   /** the codes of what the peer dropped or could not do, in the order seen. */
   readonly findings: readonly string[];
+  readonly requestsSuppressed?: number;
   /** each peer whose release this peer shows a notice for, with the notice. */
   readonly versionNotices?: readonly { readonly peer: string; readonly kind: string; readonly min?: string }[];
   /** how many times this peer dialed each peer since the world was built (ts runner). */

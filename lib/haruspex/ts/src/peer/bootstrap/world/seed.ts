@@ -5,7 +5,9 @@ import { createGenesis } from "../../../devices/statement.js";
 import { ed25519Signer } from "../../../identity/ed25519.js";
 import type { PeerKey } from "../../../identity/index.js";
 import type { P2PIdentity } from "../../../identity/types.js";
-import { UnixMillisSchema } from "../../../social/core/primitives.js";
+import { receiveDelivery } from "../../../inbox/model.js";
+import { createSocialInboxStore } from "../../../inbox/social-store.js";
+import { RecordIdSchema, UnixMillisSchema } from "../../../social/core/primitives.js";
 import { memberships, ownedGroups } from "../../../social/group/records.js";
 import { ProfileRules } from "../../../social/profile/profile.js";
 import { REACHABILITY } from "../../../social/profile/reachability.js";
@@ -16,6 +18,7 @@ import { nodeIdFromPeerKey } from "../../../transport/node-key.js";
 import type { Transport } from "../../../transport/ports.js";
 import { assemblePeer, type PeerOptions } from "../../assemble.js";
 import { CoreContext } from "../../core/context.js";
+import { writeChatHistory } from "../../core/chat/records.js";
 import { peerCoreSnapshot } from "../../core/ids.js";
 import { saveSettings } from "../../core/presence/settings.js";
 import { createTrace } from "../../core/trace.js";
@@ -25,13 +28,14 @@ import { seedSocial } from "./social.js";
 const name = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const pair = { from: name, to: name };
 const worldSchema = z.strictObject({
-  version: z.literal(3),
+  version: z.union([z.literal(5), z.literal(6)]),
   people: z.record(name, z.strictObject({
     name: z.string(), bio: z.string(), accent: z.int(), seed: name,
     status: z.strictObject({ text: z.string(), emoji: z.string().optional() }).optional(),
   })),
   friends: z.array(z.strictObject({ ...pair, tags: z.array(z.string()) })),
   requests: z.array(z.strictObject(pair)),
+  ignored: z.array(z.strictObject({ owner: name, requester: name })),
   groups: z.array(z.strictObject({
     name: z.string(),
     description: z.string(),
@@ -41,11 +45,22 @@ const worldSchema = z.strictObject({
     pendingInvitees: z.array(name),
     createdAt: UnixMillisSchema,
   })),
+  // local history as each member's device would hold it; `readUpTo` counts the messages each has read.
+  chats: z.array(z.strictObject({
+    id: name,
+    members: z.array(name).min(2),
+    messages: z.array(z.strictObject({ from: name, text: z.string().min(1), at: UnixMillisSchema })).min(1),
+    readUpTo: z.record(name, z.int().nonnegative()),
+  })),
+  shares: z.array(z.strictObject({
+    ...pair, id: name, app: name, title: z.string().min(1),
+    payloadRef: z.strictObject({ target: z.enum(["app", "web"]), url: z.string().min(1) }),
+  })).optional(),
   settings: z.record(name, z.strictObject({
     reachability: z.enum(REACHABILITY),
     presenceAudience: z.enum(["friends", "everyone", "nobody"] satisfies readonly PresenceAudience[]),
   })),
-});
+}).refine(world => (world.version === 6) === (world.shares !== undefined), "cast shares require version 6");
 
 // group ids are `group-` plus the lowercase name with spaces replaced by hyphens.
 const groupId = (name: string) => `group-${name.toLowerCase().replaceAll(" ", "-")}`;
@@ -179,6 +194,28 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
     }
     links.add(pair);
   }
+  const ignored = new Set<string>();
+  for (const { owner, requester } of world.ignored) {
+    const pair = `${owner}:${requester}`;
+    if (owner === requester || !people.has(owner) || !people.has(requester) || ignored.has(pair)) {
+      throw new Error(`invalid seed ignored identity: ${requester} by ${owner}`);
+    }
+    ignored.add(pair);
+  }
+  for (const chat of world.chats) {
+    const members = new Set(chat.members);
+    if (members.size !== chat.members.length || !chat.members.every(member => people.has(member)) ||
+        !chat.messages.every(({ from }) => members.has(from)) ||
+        !Object.entries(chat.readUpTo).every(([member, count]) => members.has(member) && count <= chat.messages.length)) {
+      throw new Error(`invalid seed chat: ${chat.id}`);
+    }
+    const shareIds = new Set<string>();
+    for (const { id, from, to } of world.shares ?? []) {
+      const friends = world.friends.some(link => (link.from === from && link.to === to) || (link.from === to && link.to === from));
+      if (!friends || shareIds.has(id)) throw new Error(`invalid seed share: ${id}`);
+      shareIds.add(id);
+    }
+  }
 
   const { clock, ids } = runtime;
   const { signer, seed, status, profile: { name: displayName, bio, accent } } = people.get(name)!;
@@ -213,6 +250,25 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
       peers.set(remote.signer.key, remote.profile.name);
     }
     await seedGroups(social, world.groups, people, world.friends, name);
+    for (const chat of world.chats.filter(({ members }) => members.includes(name))) {
+      await writeChatHistory(social, {
+        thread: { threadId: chat.id, members: chat.members.map(member => people.get(member)!.signer.key), createdAt: chat.messages[0].at },
+        messages: chat.messages.map(({ from, text, at }, index) => ({
+          id: `${chat.id}-${index + 1}`, author: people.get(from)!.signer.key, sentAt: at, text,
+          ...(from === name && { status: "delivered" as const }),
+        })),
+      });
+    }
+    const inbox = createSocialInboxStore(social);
+    for (const { id, app, from, to, title, payloadRef } of world.shares ?? []) {
+      if (to !== name) continue;
+      const result = await receiveDelivery({
+        sourceItemId: RecordIdSchema.parse(id), kind: "share", app, from: people.get(from)!.signer.key,
+        to: [signer.key], summary: { title }, open: [payloadRef], actions: ["open", "dismiss"],
+        expiresAt: UnixMillisSchema.parse(now + 30 * day), ext: {}, extra: {},
+      }, now, inbox, { list: async () => ({ ok: true, value: [signer.key] }) });
+      if (!result.ok) throw new Error(`could not seed share: ${id}`);
+    }
     const ops = createMemoryDeviceOpStore();
     await ops.put(material.identity, material.ops);
     return { material, social, ops, peers };
@@ -240,6 +296,22 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
         directory: { nameOf: key => peers.get(key) },
       };
       const staging = new CoreContext(options, createTrace(clock));
+      const tx = await staging.store.begin();
+      try {
+        for (const { owner, requester } of world.ignored) {
+          if (owner === name) await staging.syncStore.writeIgnoredIdentity(tx, people.get(requester)!.signer.key, clock.now());
+        }
+        await tx.commit();
+      } catch (error) {
+        await tx.rollback();
+        throw error;
+      }
+      for (const chat of world.chats) {
+        const read = chat.readUpTo[name] ?? 0;
+        if (read > 0 && chat.members.includes(name)) {
+          await staging.syncStore.writeChatRead(chat.id, { at: chat.messages[read - 1].at, id: `${chat.id}-${read}` });
+        }
+      }
       for (const key of peers.keys()) await staging.remember(key);
       await saveSettings(staging, { reachability: settings.reachability, audience: settings.presenceAudience });
       const { peer } = assemblePeer(options);

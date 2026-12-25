@@ -78,9 +78,9 @@ fn shared_merge_vectors() {
             MergeResult::Keep => ("keep", None, None),
             MergeResult::Ignore { ahead } => ("ignore", None, ahead),
             MergeResult::Take(record) => ("take", Some(record), None),
-            MergeResult::Merge(record) | MergeResult::Labels { record, .. } => {
-                ("merge", Some(record), None)
-            }
+            MergeResult::Merge(record)
+            | MergeResult::Restamp(record)
+            | MergeResult::Labels { record, .. } => ("merge", Some(record), None),
         };
         assert_eq!(action, row.action, "{}", row.name);
         assert_eq!(ahead, row.ahead, "{}", row.name);
@@ -156,6 +156,35 @@ fn records_enforce_count_and_utf8_frame_size() {
 }
 
 const ORIGIN: &str = "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c";
+
+#[test]
+fn newer_ignore_wins_over_an_expiry_with_a_later_clock() {
+    let marker = |updated_at: u64, wall: u64, deleted_at: Option<u64>| -> SyncRecord {
+        serde_json::from_value(serde_json::json!({
+            "kind": "ignored_identity",
+            "record": {
+                "id": ORIGIN, "v": 1, "rev": 1, "updated_at": updated_at, "deleted_at": deleted_at,
+                "hlc": format!("{wall:016}:0000000000000000:{ORIGIN}"), "origin": ORIGIN,
+            },
+        }))
+        .unwrap()
+    };
+    let old = marker(1000, 1000, None);
+    let ignored = marker(2000, 2000, None);
+    let expired = marker(1000, 3000, Some(3000));
+    assert_eq!(
+        merge_record(Some(&old), &expired, 3000),
+        MergeResult::Take(expired.clone())
+    );
+    assert_eq!(
+        merge_record(Some(&ignored), &expired, 3000),
+        MergeResult::Restamp(ignored.clone())
+    );
+    assert_eq!(
+        merge_record(Some(&expired), &ignored, 3000),
+        MergeResult::Restamp(ignored)
+    );
+}
 
 fn edge(wall: u64, tags: &[String], alias: Option<&str>) -> SyncRecord {
     serde_json::from_value(serde_json::json!({

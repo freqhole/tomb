@@ -42,5 +42,10 @@ describe("panel view model", () => {
     expect(allowed.ok && allowed.value.shares?.[0]?.id).toBe(item.id);
     expect(await loadInboxPanel(...args, DEFAULT_RECORD_LIMITS, store, 10))
       .toEqual({ ok: false, error: { kind: "store", error: { kind: "invalid-item" } } });
+    expect(await store.setState(item.id, item.rev, "dismissed", 100 as UnixMillis)).toMatchObject({ ok: true });
+    expect(await loadInboxPanel(...args, limits, store, 10)).toMatchObject({ ok: true, value: { shares: [] } });
+    expect(await loadInboxPanel(...args, limits, store, 10, true)).toMatchObject({
+      ok: true, value: { shares: [{ id: item.id }] },
+    });
   });
 });

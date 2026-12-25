@@ -1,31 +1,61 @@
 //! direct peer orchestration over host ports and the social service. no transport adapter or
 //! persistence implementation is required; remove with the peer facade, not the engine.
 
+mod access;
+mod apps;
+#[cfg(feature = "backup")]
+mod backup;
+mod chat;
 mod devices;
 mod frame;
 pub(crate) mod groups;
 mod inbound;
 mod limits;
+mod notifications;
 mod outbound;
+mod outbox;
 mod presence;
 mod profile;
 pub(super) mod proof;
 mod reachability;
 mod relay;
+mod retention;
+#[cfg(feature = "seal")]
+mod sealed;
 mod settings;
+pub(super) mod shares;
 #[cfg(test)]
 mod tests;
 mod timers;
+pub use groups::GroupInviteResult;
+
+pub use outbox::{
+    OutboxChangeHook, OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft, OutboxError,
+    OutboxFailure, OutboxFailureHook, OutboxFilter, OutboxItem, OutboxKind, OutboxPage,
+    OutboxStatus, PeerOutbox,
+};
+
+#[cfg(feature = "iroh")]
+pub(super) use devices::sync::write_ignored_identity;
+#[cfg(feature = "iroh")]
+pub(super) use devices::sync::write_chat_read;
 
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, Weak,
+    },
 };
 
 use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, task::JoinSet};
 
 use crate::{
     identity::{Ed25519Signer, PeerKey, Signature},
+    inbox::{
+        read_model::{InboxCounts, NotificationPolicy, NotificationSink},
+        AppEntry, InboxStore,
+    },
     relay::{RelayPolicy, RelayStore},
     social::{
         Caller, LimitReached, PresenceAudience, ProfilePolicy, Reachability, SenderProfile,
@@ -39,19 +69,45 @@ use super::{
     Cancel, Clock, DialError, IdSource, Transport,
 };
 
+pub use access::{
+    AppExtensions, ConsentAccess, ConsentRequest, ConsentScopes, KnockAnswer, KnockAnswerOptions,
+    KnockError, KnockErrorCode, PeerAccess, PeerConsent, ScopedError, ScopedPeer,
+};
+pub use apps::{AppError, AppRegistration, PeerApps};
+#[cfg(feature = "backup")]
+pub use backup::{
+    BackupEnabled, BackupReason, BackupRestored, BackupState, BackupStatus, PeerBackup,
+    PeerBackupError, PrfUnavailable,
+};
+pub use chat::{
+    CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
+    ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, Ciphertext, CiphertextCarrier,
+    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealedState,
+    SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE, CHAT_UNREAD_SCAN,
+};
+#[cfg(feature = "seal")]
+pub use chat::ManagedSeal;
+#[cfg(any(test, feature = "test-utils", feature = "iroh"))]
+pub(crate) use chat::{write_chat_history, ThreadRecord};
 pub use devices::link::host::{
     LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions,
-    NewDeviceLink,
+    LinkRequestHook, NewDeviceLink,
 };
 pub(super) use devices::link::words as link_words;
 pub use devices::link::{DeviceLinkApproval, DeviceLinkError, PeerDeviceLink};
 pub use devices::sync::{DevicePlatform, PeerSyncOptions};
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
+pub use notifications::{InboxUndo, PeerInbox, PeerNotifications};
+pub use shares::{PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter};
 pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
+pub use relay::{
+    PreparedItem, RelayConnection, RelayConnections, RelaySettingsError, RelayUse,
+};
 pub use settings::{
-    PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch,
+    BackupExportError, KnockAudience, PeerSettings, RequestsAnswer, SettingLock, SettingLocks,
+    SettingName, SettingsPatch,
 };
 
 pub const PEER_CORE_APP: &str = "haruspex.peer-core";
@@ -96,9 +152,23 @@ pub struct PeerOptions {
     /// fire more than once per change and is not coalesced; keep it cheap and non-blocking (emit an
     /// event, then read `snapshot` elsewhere).
     pub on_change: Option<ChangeHook>,
+    /// policy-filtered, coalesced notification delivery. the host owns presentation.
+    pub notify: Option<NotificationSink>,
+    /// host default until the person has saved or received their own policy.
+    pub notify_policy: Option<NotificationPolicy>,
+    /// called once when an item enters failed; the host may project a retry notification.
+    pub on_outbox_failure: Option<OutboxFailureHook>,
     /// the app's limits over the defaults, built with `SocialLimits::resolve` so each value is
     /// kept within its policy floor and ceiling. the effective limits are in `snapshot.limits`.
     pub limits: SocialLimits,
+    /// the seal and carrier chat sends through; without one, chat answers `unavailable`.
+    pub chat: Option<PeerChatOptions>,
+    pub app_extensions: Option<Arc<dyn AppExtensions>>,
+    pub unlisted_apps: crate::social::UnlistedAppPolicy,
+    /// an isolated knock store for this identity; absent disables knock handling.
+    pub knock_store: Option<Arc<dyn crate::knock::KnockStore>>,
+    /// authority for resources owned by this host; no remote admin fallback.
+    pub admin_authority: Option<Arc<dyn crate::peer::admin::LocalAdminAuthority>>,
 }
 
 pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
@@ -108,6 +178,7 @@ pub struct PeerRelayOptions {
     pub store: Arc<dyn RelayStore>,
     pub policy: RelayPolicy,
     pub relays: Vec<PeerKey>,
+    pub hub: crate::relay::RelayHub,
 }
 
 impl PeerRelayOptions {
@@ -116,6 +187,7 @@ impl PeerRelayOptions {
             store,
             policy: RelayPolicy::default(),
             relays: Vec::new(),
+            hub: crate::relay::RelayHub::default(),
         }
     }
 }
@@ -146,7 +218,15 @@ impl PeerOptions {
             agent: None,
             version_policy: None,
             on_change: None,
+            notify: None,
+            notify_policy: None,
+            on_outbox_failure: None,
             limits: SocialLimits::default(),
+            chat: None,
+            app_extensions: None,
+            unlisted_apps: crate::social::UnlistedAppPolicy::Prompt,
+            knock_store: None,
+            admin_authority: None,
         }
     }
 }
@@ -170,6 +250,8 @@ pub enum PeerError {
     /// the command would grow a collection past its limit; nothing was written or sent.
     #[error(transparent)]
     LimitReached(#[from] LimitReached),
+    #[error(transparent)]
+    Outbox(#[from] OutboxError),
     #[error(transparent)]
     Social(#[from] SocialError),
     #[error(transparent)]
@@ -198,11 +280,13 @@ impl From<crate::social::SocialStoreError> for PeerError {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 #[non_exhaustive]
 pub struct PeerFinding {
     pub code: &'static str,
     pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
 }
 
 #[non_exhaustive]
@@ -214,6 +298,9 @@ pub struct PeerSnapshot {
     pub audience: PresenceAudience,
     pub reachability: Reachability,
     pub settings: PeerSettings,
+    pub consent: Vec<ConsentRequest>,
+    pub knocks_in: Vec<crate::knock::KnockRecord>,
+    pub knocks_out: Vec<crate::knock::KnockRecord>,
     pub online: HashSet<PeerKey>,
     pub avatars: HashMap<PeerKey, AvatarView>,
     /// the pictures of owned and joined groups by hash.
@@ -224,7 +311,14 @@ pub struct PeerSnapshot {
     pub friend_status: HashMap<PeerKey, crate::social::ProfileStatus>,
     pub version_notices: HashMap<PeerKey, VersionNotice>,
     pub groups: PeerGroupsSnapshot,
+    /// chat threads with unread counts, the most recent activity first.
+    pub chat: PeerChatSnapshot,
+    /// local registry entries used to display the unverified apps on incoming requests.
+    pub registered_apps: Vec<AppEntry>,
     pub limits: PeerLimits,
+    pub outbox: OutboxCounts,
+    pub inbox: InboxCounts,
+    pub shares: ShareCounts,
     pub device_key: PeerKey,
     #[cfg(feature = "test-utils")]
     pub(crate) presence_transitions: Vec<(PeerKey, bool)>,
@@ -241,6 +335,7 @@ pub struct PeerLimits {
 pub struct PeerCore {
     inner: Arc<Context>,
     subscription: Cancel,
+    reachable: Cancel,
 }
 
 struct Context {
@@ -250,10 +345,14 @@ struct Context {
     state: AsyncMutex<State>,
     group_lock: AsyncMutex<()>,
     findings: Mutex<Vec<PeerFinding>>,
+    requests_suppressed: AtomicUsize,
     inbound_budget: Mutex<reachability::Budget>,
     tasks: Mutex<JoinSet<()>>,
-    relay_held: Mutex<HashSet<String>>,
+    outbox: outbox::Outbox,
+    inbox_events: notifications::Events,
     relay_pushes: Mutex<HashSet<PeerKey>>,
+    /// relays that refused a kind for good this run: (relay, kind).
+    relay_refused: Mutex<HashSet<(PeerKey, String)>>,
     relay_watch: Mutex<Option<Cancel>>,
     avatar_exchanges: Mutex<HashSet<PeerKey>>,
     weak: Weak<Self>,
@@ -261,6 +360,10 @@ struct Context {
     directory: devices::Directory,
     sync: devices::sync::SyncState,
     link: Mutex<Option<PeerDeviceLink>>,
+    chat: chat::ChatState,
+    consent: access::ConsentState,
+    knock_lock: AsyncMutex<()>,
+    knock_checking: Mutex<HashSet<uuid::Uuid>>,
 }
 
 #[derive(Default)]
@@ -269,6 +372,7 @@ struct State {
     audience: PresenceAudience,
     reachability: Reachability,
     requests: Option<settings::RequestsAnswer>,
+    knocks: KnockAudience,
     hydrated: bool,
     timers: timers::Timers,
     presence: presence::Presence,
@@ -276,6 +380,21 @@ struct State {
 }
 
 impl PeerCore {
+    pub async fn admin(
+        &self,
+        resource: crate::peer::admin::AdminResource,
+    ) -> Result<crate::peer::admin::PeerAdmin, crate::peer::admin::AdminError> {
+        use crate::peer::admin::{AdminError, PeerAdmin};
+        let options = &self.inner.options;
+        PeerAdmin::open(
+            options.admin_authority.clone().ok_or(AdminError::NotAdmin)?,
+            options.signer.key().clone(),
+            options.clock.clone(),
+            resource,
+        )
+        .await
+    }
+
     pub fn open(options: PeerOptions) -> Result<Self, PeerError> {
         if options.signer.key() != options.transport.self_key() {
             return Err(PeerError::Invalid("signer and transport keys do not match"));
@@ -293,11 +412,22 @@ impl PeerCore {
                 ..State::default()
             }),
             group_lock: AsyncMutex::new(()),
+            inbox_events: notifications::Events::default(),
             findings: Mutex::default(),
+            requests_suppressed: AtomicUsize::default(),
             inbound_budget: Mutex::default(),
             tasks: Mutex::default(),
-            relay_held: Mutex::default(),
+            outbox: outbox::Outbox::with_kinds([
+                (
+                    outbound::FRIEND_OUTBOX,
+                    Arc::new(outbound::FriendOutbox) as Arc<dyn outbox::OutboxHandler>,
+                ),
+                (groups::GROUP_OUTBOX, Arc::new(groups::GroupOutbox)),
+                (relay::RELAY_OUTBOX, Arc::new(relay::RelayOutbox)),
+                (chat::CHAT_OUTBOX, Arc::new(chat::ChatOutbox)),
+            ]),
             relay_pushes: Mutex::default(),
+            relay_refused: Mutex::default(),
             relay_watch: Mutex::default(),
             avatar_exchanges: Mutex::default(),
             weak: weak.clone(),
@@ -305,7 +435,20 @@ impl PeerCore {
             directory: devices::Directory::default(),
             sync: devices::sync::SyncState::default(),
             link: Mutex::default(),
+            chat: chat::ChatState::default(),
+            consent: access::ConsentState::default(),
+            knock_lock: AsyncMutex::default(),
+            knock_checking: Mutex::default(),
         });
+        let weak = Arc::downgrade(&inner);
+        let reachable = inner
+            .options
+            .transport
+            .on_reachable(Arc::new(move |target| {
+                if let Some(ctx) = weak.upgrade() {
+                    ctx.fire(timers::Timer::OutboxReachable(target, None));
+                }
+            }));
         let weak = Arc::downgrade(&inner);
         let subscription = inner
             .options
@@ -326,10 +469,16 @@ impl PeerCore {
         inner.start_relay_watch();
         inner.start_sync();
         inner.start_status();
-        Ok(Self {
+        #[cfg(feature = "backup")]
+        backup::start(&inner);
+        inner.fire(timers::Timer::OutboxStart);
+        let core = Self {
             inner,
             subscription,
-        })
+            reachable,
+        };
+        chat::watch(&core);
+        Ok(core)
     }
 
     pub async fn snapshot(&self) -> Result<PeerSnapshot, PeerError> {
@@ -338,6 +487,15 @@ impl PeerCore {
         let mut findings = self.inner.findings.lock().unwrap().clone();
         if let Some(finding) = self.inner.inbound_budget.lock().unwrap().summary() {
             findings.push(finding);
+        }
+        let count = self.inner.requests_suppressed.load(Ordering::Relaxed);
+        if count > 0 {
+            let noun = if count == 1 { "request" } else { "requests" };
+            findings.push(PeerFinding {
+                code: "requests_suppressed",
+                count: Some(count),
+                detail: format!("{count} {noun} suppressed"),
+            });
         }
         if self
             .inner
@@ -352,6 +510,7 @@ impl PeerCore {
             findings.push(PeerFinding {
                 code: "device_conflict",
                 detail: "a device conflict suspended all active devices".to_owned(),
+                count: None,
             });
         }
         let social = self
@@ -369,6 +528,8 @@ impl PeerCore {
             effective: self.inner.options.limits,
             current: limits::count(&social, &groups),
         };
+        let (inbox, shares) = self.inner.inbox_counts(&social).await?;
+        let (knocks_in, knocks_out) = self.inner.knock_records().await?;
         Ok(PeerSnapshot {
             name: profile.card.name.clone(),
             avatars: self.inner.avatar_views(&social, &profile.card).await?,
@@ -377,7 +538,12 @@ impl PeerCore {
             friend_status: self.inner.friend_statuses(&social).await?,
             version_notices: self.inner.versions.notices(),
             groups,
+            chat: chat::snapshot(self).await?,
+            registered_apps: self.inner.registered_apps().await,
             limits,
+            outbox: self.inner.outbox_counts().await?,
+            inbox,
+            shares,
             device_key: self.inner.options.signer.key().clone(),
             profile,
             social,
@@ -385,6 +551,9 @@ impl PeerCore {
             audience: state.audience,
             reachability: state.reachability,
             settings,
+            consent: self.inner.consent.requests(),
+            knocks_in,
+            knocks_out,
             online: state.presence.online(),
             #[cfg(feature = "test-utils")]
             presence_transitions: state.presence.transitions.clone(),
@@ -411,6 +580,8 @@ impl PeerCore {
             link.cancel();
         }
         self.subscription.cancel();
+        self.reachable.cancel();
+        self.inner.outbox.close();
         self.inner.tasks.lock().unwrap().abort_all();
         self.inner.options.transport.shutdown().await
     }
@@ -429,11 +600,17 @@ impl Drop for PeerCore {
             link.cancel();
         }
         self.subscription.cancel();
+        self.reachable.cancel();
+        self.inner.outbox.close();
         self.inner.tasks.lock().unwrap().abort_all();
     }
 }
 
 impl Context {
+    async fn registered_apps(&self) -> Vec<AppEntry> {
+        self.inbox().list_apps().await.unwrap_or_default()
+    }
+
     pub(super) async fn ensure_hydrated(&self) -> Result<(), PeerError> {
         let mut state = self.state.lock().await;
         if state.hydrated {
@@ -448,6 +625,12 @@ impl Context {
             state.audience = audience;
         }
         state.requests = stored.requests;
+        state.knocks = self
+            .options
+            .setting_locks
+            .knocks
+            .as_ref()
+            .map_or(stored.knocks.unwrap_or_default(), |lock| lock.value);
         if let Some(lock) = &self.options.setting_locks.presence {
             state.audience = lock.value;
         }
@@ -460,6 +643,8 @@ impl Context {
                 .await?;
         }
         self.sweep_avatars(&state).await?;
+        self.start_retention(&mut state).await;
+        self.prime_inbox(&state).await;
         state.hydrated = true;
         Ok(())
     }
@@ -517,6 +702,7 @@ impl Context {
     }
 
     fn changed(&self) {
+        self.inbox_events.changed(self);
         if let Some(hook) = &self.options.on_change {
             hook();
         }
@@ -531,6 +717,7 @@ impl Context {
         self.findings.lock().unwrap().push(PeerFinding {
             code,
             detail: detail.to_string(),
+            count: None,
         });
     }
 }

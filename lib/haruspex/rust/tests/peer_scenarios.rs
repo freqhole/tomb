@@ -18,7 +18,21 @@ const SKIPPED: &[(&str, &str)] = &[];
 async fn shared_peer_scenarios() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
     let mut paths: Vec<_> = [
-        "", "avatar", "devices", "groups", "limits", "profile", "settings", "sync", "version",
+        "",
+        "access",
+        "apps",
+        "avatar",
+        "chat",
+        "connections",
+        "devices",
+        "groups",
+        "limits",
+        "outbox",
+        "peer-finish",
+        "profile",
+        "settings",
+        "sync",
+        "version",
     ]
     .into_iter()
     .flat_map(|dir| fs::read_dir(fixtures.join(dir)).unwrap())
@@ -40,14 +54,14 @@ async fn shared_peer_scenarios() {
     for path in paths {
         let stem = path.file_stem().unwrap().to_str().unwrap();
         assert!(names.insert(stem.to_owned()), "duplicate scenario: {stem}");
-        if let Some(reason) = skipped.remove(stem) {
-            println!("{stem} | skipped | {reason}");
-            continue;
-        }
         let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let name = scenario.name.as_str();
         assert_eq!(stem, name);
+        if let Some(reason) = skipped.remove(stem) {
+            println!("{stem} | skipped | {reason}");
+            continue;
+        }
         let world = match build_peer_world(&scenario).await {
             Ok(world) => world,
             Err(error) => {
@@ -57,7 +71,16 @@ async fn shared_peer_scenarios() {
             }
         };
         let mut stepper = ScenarioStepper::new(&scenario, &world);
+        let access = path.parent().and_then(Path::file_name).and_then(|name| name.to_str())
+            == Some("access");
         let failure = loop {
+            // these fixtures assume a ready host and observe commands across peers without a
+            // separate settle step; the Rust host starts its transport work in background tasks.
+            if access {
+                if let Err(error) = world.settle().await {
+                    break Some(format!("settle: {error}"));
+                }
+            }
             match stepper.next().await {
                 Ok(Some(step)) if !step.ok => {
                     break Some(format!("step {}: {}", step.index, step.message.unwrap()));

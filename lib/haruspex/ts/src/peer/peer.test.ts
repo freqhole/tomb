@@ -1,9 +1,14 @@
+import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { cast, castSigner, createSeqIds } from "../testing/peer/cast.js";
 import { buildWorld } from "../testing/peer/world.js";
 import { createPeer, createPeerSocialSnapshot } from "./peer.js";
 import { createPeerCoreStore } from "./core/ids.js";
 import { createMemorySocialStore } from "../social/store/memory.js";
+import { createIndexedDbSocialStore } from "../social/store/idb.js";
+import { filterFriendRequests, ignoreFriendRequests } from "../panel/view-models/friend-requests.js";
+import type { AppRegistration } from "./apps.js";
 
 it("seeds an app-owned social store for the peer core", async () => {
   const { clock, peers, network } = buildWorld(["sluggo"]);
@@ -21,6 +26,128 @@ it("seeds an app-owned social store for the peer core", async () => {
   await network.settle();
   expect((await peers.sluggo.snapshot()).requests.pendingCount).toBe(1);
   await peer.close();
+});
+
+it("persists the friend request and its retry together in IndexedDB, and cancels both", async () => {
+  const { clock, network, peers } = buildWorld(["sluggo"]);
+  const { key, card } = cast.nancy;
+  const options = {
+    identity: { key, card }, clock, reachability: "open" as const,
+    ids: createSeqIds("idb-outbox"), transport: network.transportFor(key), signer: castSigner("nancy"),
+  };
+  const open = () => createPeer({ ...options, store: createIndexedDbSocialStore("peer-outbox", createPeerSocialSnapshot(key)) });
+  const peer = open();
+  network.setOnline(cast.sluggo.key, false);
+  try {
+    expect(await peer.addFriend(cast.sluggo.key)).toEqual({ ok: true });
+  } finally {
+    await peer.close();
+    await peers.sluggo.close();
+  }
+  const reopened = open();
+  try {
+    const [item] = (await reopened.outbox.list({ kind: "friend-request", status: "waiting" })).items;
+    expect(item).toMatchObject({ target: cast.sluggo.key, nextAttemptAt: clock.now() + 60_000 });
+    expect((await reopened.snapshot()).requests.outgoing).toMatchObject([{ id: item.id, status: "pending" }]);
+    expect(await reopened.outbox.cancel(item.id)).toMatchObject({ ok: true, value: { status: "cancelled" } });
+    expect((await reopened.snapshot()).requests.outgoing).toEqual([]);
+  } finally {
+    await reopened.close();
+  }
+});
+
+it("pages filtered outbox rows and gives a failed item one manual attempt without rearming", async () => {
+  const { peers: { nancy }, clock } = buildWorld(["nancy"]);
+  const changed = vi.fn();
+  const off = nancy.outbox.subscribe(changed);
+  const send = vi.fn(() => ({ status: "retry", reason: "offline" }) as const);
+  nancy.registerOutboxKind("custom", { send, schedule: [2_000], maxAttempts: 2 });
+  try {
+    await nancy.outbox.enqueue({ id: "a", kind: "custom", target: cast.sluggo.key, payloadRef: "payload-a" });
+    await nancy.outbox.enqueue({ id: "b", kind: "custom", target: cast.sluggo.key, payloadRef: "payload-b" });
+    const first = await nancy.outbox.list({ target: cast.sluggo.key, status: "waiting", limit: 1 });
+    expect(first).toMatchObject({ items: [{ id: "a", nextAttemptAt: clock.now() + 2_000 }], next: "a" });
+    expect(await nancy.outbox.list({ kind: "custom", after: first.next ?? undefined }))
+      .toMatchObject({ items: [{ id: "b" }], next: null });
+    clock.advance(2_000);
+    await nancy.idle();
+    expect(changed).toHaveBeenCalledWith({
+      type: "outbox.changed", item: expect.objectContaining({ id: "a", status: "failed", attempts: 2 }),
+    });
+
+    off();
+    changed.mockClear();
+    expect(await nancy.outbox.retry("a")).toMatchObject({
+      ok: true, value: { status: "failed", attempts: 3, nextAttemptAt: null },
+    });
+    clock.advance(30_000);
+    await nancy.idle();
+    expect(send).toHaveBeenCalledTimes(5);
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    off();
+    await nancy.close();
+  }
+});
+
+it("expires an in-flight send even if its handler never settles", async () => {
+  const { peers: { nancy }, clock } = buildWorld(["nancy"]);
+  let started = () => {};
+  const sending = new Promise<void>((resolve) => { started = resolve; });
+  nancy.registerOutboxKind("slow", {
+    schedule: [2_000],
+    expiresAfter: 3_000,
+    async send({ attempts }) {
+      if (attempts === 1) return { status: "retry", reason: "offline" };
+      started();
+      return new Promise(() => {});
+    },
+  });
+  try {
+    await nancy.outbox.enqueue({ id: "slow", kind: "slow", target: cast.sluggo.key, payloadRef: "payload" });
+    clock.advance(2_000);
+    await sending;
+    clock.advance(1_000);
+    await nancy.idle();
+    expect(await nancy.outbox.list({ status: "failed" })).toMatchObject({
+      items: [{ id: "slow", attempts: 2, lastError: "expired", nextAttemptAt: null }],
+    });
+  } finally {
+    await nancy.close();
+  }
+});
+
+it("keeps other outbox retries on schedule while a send is in flight", async () => {
+  const { peers: { nancy }, clock } = buildWorld(["nancy"]);
+  let started = () => {};
+  const sending = new Promise<void>((resolve) => { started = resolve; });
+  nancy.registerOutboxKind("slow", {
+    schedule: [2_000],
+    async send({ attempts }) {
+      if (attempts === 1) return { status: "retry", reason: "offline" };
+      started();
+      return new Promise(() => {});
+    },
+  });
+  nancy.registerOutboxKind("fast", {
+    schedule: [3_000],
+    send: ({ attempts }) => attempts === 1 ? { status: "retry", reason: "offline" } : { status: "accepted" },
+  });
+  try {
+    for (const kind of ["slow", "fast"]) {
+      await nancy.outbox.enqueue({ id: kind, kind, target: cast.sluggo.key, payloadRef: kind });
+    }
+    clock.advance(2_000);
+    await sending;
+    clock.advance(1_000);
+    await vi.waitFor(async () => {
+      expect(await nancy.outbox.list({ kind: "fast" })).toMatchObject({
+        items: [{ status: "delivered", attempts: 2 }],
+      });
+    });
+  } finally {
+    await nancy.close();
+  }
 });
 
 it("projects real request details, resolves by id, and preserves person tone across views", async () => {
@@ -104,15 +231,42 @@ it("notifies once in a tick for local, network and timer changes, and respects c
   // the 61-day advance replays about 1,440 hourly resends, each signed and verified.
 }, 30_000);
 
-it("keeps unsupported actions explicit and blocks a request without reporting a response to the sender", async () => {
+it("notifies app subscribers after commits, not after a refused or replayed registration", async () => {
+  const { peers: { nancy } } = buildWorld(["nancy"]);
+  await nancy.idle();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const changed = vi.fn();
+  const cancel = nancy.subscribe(changed);
+  const app = { id: "garden", name: "garden club", description: "seed exchange", icon: "data:image/png;base64,iVBORw0KGgo=" };
+  try {
+    expect(await nancy.apps.register(app)).toEqual({ ok: true });
+    await vi.runOnlyPendingTimersAsync();
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(await nancy.apps.register(app)).toEqual({ ok: true });
+    expect(await nancy.apps.update(app.id, { description: "x".repeat(141) })).toMatchObject({ reason: "invalid_app" });
+    await vi.runOnlyPendingTimersAsync();
+    expect(changed).toHaveBeenCalledTimes(1);
+
+    expect(await nancy.apps.update(app.id, { description: " ", icon: null })).toEqual({ ok: true });
+    await vi.runOnlyPendingTimersAsync();
+    expect(changed).toHaveBeenCalledTimes(2);
+    expect(await nancy.apps.list()).toStrictEqual({ ok: true, value: [{ id: app.id, name: app.name }] });
+    expect(await nancy.apps.remove(app.id)).toEqual({ ok: true });
+    await vi.runOnlyPendingTimersAsync();
+    expect(changed).toHaveBeenCalledTimes(3);
+  } finally {
+    cancel();
+    vi.useRealTimers();
+    await nancy.close();
+  }
+});
+
+it("blocks a request without reporting a response to the sender", async () => {
   const { peers, network } = buildWorld(["nancy", "sluggo"]);
   const { nancy, sluggo } = peers;
   await nancy.addFriend(sluggo.key);
   await network.settle();
   const [request] = (await sluggo.snapshot()).requests.incoming;
-  expect(await sluggo.respondToRequest(request.id, "ignore")).toEqual({
-    ok: false, reason: "not_implemented", capability: "respondToRequest",
-  });
   for (const action of ["tag", "untag"] as const) {
     expect(await sluggo.manageFriend(nancy.key, action, "family")).toEqual({
       ok: false, reason: "refused", detail: "no such friend",
@@ -122,6 +276,60 @@ it("keeps unsupported actions explicit and blocks a request without reporting a 
   await network.settle();
   expect((await sluggo.snapshot()).blocked).toEqual([request.person]);
   expect((await nancy.snapshot()).requests.outgoing[0].status).toBe("pending");
+});
+
+it("keeps invite-only metadata local and out of direct request hints", async () => {
+  const { registration } = JSON.parse(readFileSync(
+    new URL("../../../rust/fixtures/inbox/app-visibility.json", import.meta.url), "utf8",
+  )) as { registration: AppRegistration };
+  const { peers: { nancy, sluggo }, network } = buildWorld(["nancy", "sluggo"]);
+  const { id, name } = registration;
+  const publicApp = { id: "public", name: "public garden" };
+  try {
+    expect(await nancy.apps.register(registration)).toEqual({ ok: true });
+    expect(await nancy.apps.register({ id, name })).toEqual({ ok: true }); // startup replay cannot make it public
+    expect(await sluggo.apps.register({ id, name })).toEqual({ ok: true });
+    for (const peer of [nancy, sluggo]) expect(await peer.apps.register(publicApp)).toEqual({ ok: true });
+    expect(await nancy.apps.list()).toEqual({ ok: true, value: [registration, publicApp] });
+    await nancy.addFriend(sluggo.key);
+    await network.settle();
+    expect((await sluggo.snapshot()).requests.incoming[0]?.sharedApps).toEqual({
+      apps: [{ app: publicApp.id, name: publicApp.name }], moreCount: 0, claim: "unverified",
+    });
+    expect(await nancy.apps.update(id, { visibility: "public" })).toEqual({ ok: true });
+    expect(await nancy.apps.list()).toEqual({ ok: true, value: [{ id, name, visibility: "public" }, publicApp] });
+  } finally {
+    await Promise.all([nancy.close(), sluggo.close()]);
+  }
+});
+
+it("bulk-ignores matching pending requests and cleans resolved history when opened again", async () => {
+  const { clock, network, peers } = buildWorld(["nancy", "fritzi", "rollo"]);
+  const { key, card } = cast.sluggo;
+  const options = {
+    identity: { key, card }, clock, store: createPeerCoreStore(key),
+    ids: createSeqIds("bulk"), transport: network.transportFor(key), signer: castSigner("sluggo"),
+    reachability: "open" as const, limits: { resolvedRequestRetentionDays: 1 },
+  };
+  let receiver = createPeer(options);
+  try {
+    for (const [name, sender] of Object.entries(peers)) {
+      expect(await sender.addFriend(key, name === "rollo" ? "keep" : "ignore")).toEqual({ ok: true });
+    }
+    await network.settle();
+    const matches = ({ introduction }: { introduction?: string }) => introduction === "ignore";
+    expect(await ignoreFriendRequests((await receiver.snapshot()).requests, matches, receiver.respondToRequest))
+      .toEqual([{ ok: true }, { ok: true }]);
+    expect(await ignoreFriendRequests((await receiver.snapshot()).requests, matches, receiver.respondToRequest)).toEqual([]);
+    expect(filterFriendRequests((await receiver.snapshot()).requests, true).incoming).toHaveLength(2);
+    await receiver.close();
+    clock.advance(2 * 86_400_000);
+    receiver = createPeer(options);
+    const { requests } = await receiver.snapshot();
+    expect(requests.incoming).toMatchObject([{ status: "pending", introduction: "keep" }]);
+  } finally {
+    await Promise.all([receiver.close(), ...Object.values(peers).map(peer => peer.close())]);
+  }
 });
 
 it("reports thrown store and transport failures without rejecting the command promise", async () => {

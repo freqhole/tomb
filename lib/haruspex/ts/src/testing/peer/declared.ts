@@ -8,7 +8,7 @@ import type { PeerKey } from "../../identity/index.js";
 import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
 import { versionNotice } from "../../panel/view-models/version-notice.js";
 import { signed } from "../../peer/core/proof.js";
-import { isGroupMessage, signGroup, type GroupMessage } from "../../peer/core/groups/wire.js";
+import { groupBodyFor, isGroupMessage, signGroup } from "../../peer/core/groups/wire.js";
 import { decodeWire, encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
 import { negotiate } from "../../protocol/features.js";
 import type { CoreMessage } from "../../protocol/messages.js";
@@ -31,13 +31,15 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
     knows: z.array(names).optional(),
     agent: z.strictObject({ name: z.string(), version: z.string() }).optional(),
     features: z.record(z.string(), z.number().int().positive()).optional(),
+    apps: z.record(z.string().min(1), z.string().min(1)).optional(),
     /** the peer's outgoing messages carry none of the optional fields added after its release. */
     previous: z.boolean().optional(),
     /**
      * the peer's friend messages go out without a signature, with the request deadline changed
-     * after signing, or (handed to a relay) with a vouched_by claim beside the signed statement.
+     * after signing, (handed to a relay) with a vouched_by claim beside the signed statement, or
+     * (sent directly) with an apps hint that is not a list.
      */
-    sends: z.enum(["unsigned", "unsigned-first-retry", "tampered-deadline", "vouched-claim"]).optional(),
+    sends: z.enum(["unsigned", "unsigned-first-retry", "tampered-deadline", "vouched-claim", "malformed-apps"]).optional(),
     /** the peers it hands undelivered items to first, before its reachable friends. */
     relays: z.array(names).optional(),
     reachability: z.enum([...REACHABILITY, "default"]).optional(),
@@ -91,7 +93,7 @@ export interface DeclaredScenario<Name extends CastAddress = CastName> extends S
 }
 
 const NEW_FIELDS: Readonly<Record<string, readonly string[]>> = {
-  "friend-request": ["sentAt", "expiresAt"],
+  "friend-request": ["sentAt", "expiresAt", "apps"],
   "friend-accept": ["resolvedAt", "requestDeadline"],
   "friend-reject": ["resolvedAt", "requestDeadline"],
   "profile-response": ["status"],
@@ -99,26 +101,16 @@ const NEW_FIELDS: Readonly<Record<string, readonly string[]>> = {
 
 const DAY_MS = 86_400_000;
 
-/** the group card fields added after the first groups release (GROUPS-2). */
-const NEW_CARD_FIELDS = ["avatar", "created_at"] as const;
-
-function previousGroup(name: CastName, message: GroupMessage, to: PeerKey): GroupMessage | Promise<GroupMessage> {
-  const card = message.type === "haruspex:group-invite" ? message.card
-    : message.type === "haruspex:group-notice" && message.notice.kind === "updated" ? message.notice.card : undefined;
-  if (card === undefined || NEW_CARD_FIELDS.every((field) => card[field] === undefined)) return message;
-  const { signature: _signature, ...body } = message;
-  const older = { ...card };
-  for (const field of NEW_CARD_FIELDS) delete older[field];
-  return signGroup(castSigner(name), to, body.type === "haruspex:group-invite" ? { ...body, card: older }
-    : body.type === "haruspex:group-notice" ? { ...body, notice: { kind: "updated", card: older } } : body);
-}
-
 type Rewrite = (message: WireMessage, to: PeerKey) => WireMessage | Promise<WireMessage>;
 
 /** what an older release would have sent: the same message without the fields added since, signed as sent. */
 function asPreviousRelease(name: CastName): Rewrite {
   return (message, to) => {
-    if (isGroupMessage(message)) return previousGroup(name, message, to);
+    if (isGroupMessage(message)) {
+      const { signature: _signature, ...body } = message;
+      const older = groupBodyFor(body, 1);
+      return older === body ? message : signGroup(castSigner(name), to, older);
+    }
     const fields = NEW_FIELDS[message.type];
     if (fields === undefined) return message;
     const stripped: Record<string, unknown> = { ...message };
@@ -141,6 +133,9 @@ const tamperedDeadline: Rewrite = (message) =>
   message.type === "friend-request" && message.expiresAt !== undefined
     ? { ...message, expiresAt: message.expiresAt + DAY_MS }
     : message;
+
+const malformedApps: Rewrite = (message) =>
+  message.type === "friend-request" && message.apps !== undefined ? { ...message, apps: "a" } : message;
 
 /** rewrites a held payload's json; a payload that does not parse passes unchanged. */
 function editPayload(payload: string, edit: (body: Record<string, unknown>) => void): string {
@@ -170,17 +165,22 @@ const forgedPayload: Rewrite = (message) =>
       }
     : message;
 
-function rewriting(transport: Transport, rewrite: Rewrite): Transport {
+function rewriting(transport: Transport, rewrite: Rewrite, receive?: Rewrite): Transport {
   const wrap = (peer: PeerKey, stream: Stream): Stream => ({
     send: async (frame) => {
       const message = decodeWire(frame);
       return stream.send(message === undefined ? frame : encodeWire(await rewrite(message, peer)));
     },
-    frames: () => stream.frames(),
+    frames: receive === undefined ? () => stream.frames() : async function* () {
+      for await (const frame of stream.frames()) {
+        const message = decodeWire(frame);
+        yield message === undefined ? frame : encodeWire(await receive(message, peer));
+      }
+    },
     close: () => stream.close(),
   });
   return {
-    self: transport.self,
+    ...transport,
     onStream: (handler) => transport.onStream((from, stream) => handler(from, wrap(from, stream))),
     dial: async (to) => {
       const result = await transport.dial(to);
@@ -193,6 +193,15 @@ function rewriting(transport: Transport, rewrite: Rewrite): Transport {
 export function previousPeers<Name extends CastAddress>(scenario: DeclaredScenario<Name>): (transport: Transport, name: Name) => Transport {
   return (transport, name) => {
     const setup = scenario.peers?.[name];
+    const groupVersion = setup?.features?.groups;
+    if (groupVersion !== undefined) transport = rewriting(transport, (message) =>
+      message.type === "hello" || message.type === "hello-ok"
+        ? { ...message, capabilities: { ...message.capabilities, features: { ...message.capabilities.features, groups: groupVersion } } }
+        : message, groupVersion === 1 ? (message) => {
+      if (message.type !== "hello" || message.capabilities.features?.groups === 1) return message;
+      const { groups: _groups, ...features } = message.capabilities.features ?? {};
+      return { ...message, capabilities: { ...message.capabilities, features } };
+    } : undefined);
     if (setup?.previous === true) transport = rewriting(transport, asPreviousRelease(addressIdentity(name)));
     if (setup?.sends === "unsigned") transport = rewriting(transport, unsigned);
     if (setup?.sends === "unsigned-first-retry") {
@@ -208,6 +217,7 @@ export function previousPeers<Name extends CastAddress>(scenario: DeclaredScenar
     }
     if (setup?.sends === "tampered-deadline") transport = rewriting(transport, tamperedDeadline);
     if (setup?.sends === "vouched-claim") transport = rewriting(transport, vouchedClaim);
+    if (setup?.sends === "malformed-apps") transport = rewriting(transport, malformedApps);
     if (setup?.alters === "payload") transport = rewriting(transport, forgedPayload);
     return transport;
   };

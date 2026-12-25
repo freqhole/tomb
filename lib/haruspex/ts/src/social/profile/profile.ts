@@ -7,7 +7,11 @@ import {
   PROFILE_DISPLAY_NAME_MAX_CHARS,
   PROFILE_STATUS_EMOJI_MAX_CODE_POINTS,
   PROFILE_STATUS_MAX_CHARS,
+  forbiddenTextCharacter,
+  trimProfileText,
   validateAvatar,
+  validateBio,
+  validateDisplayName,
   type ProfileRulesResult,
   type ProfileStatus,
 } from "./values.js";
@@ -19,6 +23,8 @@ export {
   PROFILE_STATUS_EMOJI_MAX_CODE_POINTS,
   PROFILE_STATUS_MAX_CHARS,
   validateAvatar,
+  validateBio,
+  validateDisplayName,
 } from "./values.js";
 export type { ProfileRulesError, ProfileRulesResult, ProfileStatus } from "./values.js";
 
@@ -118,53 +124,6 @@ export class ProfileRules {
   validateStatus(value: unknown, now?: number): ProfileRulesResult<ProfileStatus> {
     return validateStatus(value, now);
   }
-}
-
-function forbiddenTextCharacter(ch: string): boolean {
-  const code = ch.codePointAt(0) ?? 0;
-  return code <= 0x1f ||
-    (code >= 0x7f && code <= 0x9f) ||
-    (code >= 0xd800 && code <= 0xdfff) ||
-    (code >= 0x202a && code <= 0x202e) ||
-    (code >= 0x2066 && code <= 0x2069);
-}
-
-function trimProfileText(value: string): string {
-  const chars = Array.from(value);
-  const whitespace = (ch: string) => {
-    const code = ch.codePointAt(0) ?? 0;
-    return (code >= 9 && code <= 13) || code === 0x20 || code === 0x85 ||
-      code === 0xa0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) ||
-      code === 0x2028 || code === 0x2029 || code === 0x202f ||
-      code === 0x205f || code === 0x3000;
-  };
-  let start = 0;
-  let end = chars.length;
-  while (start < end && whitespace(chars[start])) start++;
-  while (end > start && whitespace(chars[end - 1])) end--;
-  return chars.slice(start, end).join("");
-}
-
-export function validateDisplayName(value: unknown): ProfileRulesResult<string> {
-  if (typeof value !== "string") return { ok: false, error: "display_name_forbidden_character" };
-  if ([...value].some(forbiddenTextCharacter))
-    return { ok: false, error: "display_name_forbidden_character" };
-  const normalized = trimProfileText(value);
-  if (Array.from(normalized).length > PROFILE_DISPLAY_NAME_MAX_CHARS)
-    return { ok: false, error: "display_name_too_long" };
-  return { ok: true, value: normalized };
-}
-
-export function validateBio(value: unknown): ProfileRulesResult<string> {
-  if (typeof value !== "string") return { ok: false, error: "bio_forbidden_character" };
-  if ([...value].some((ch) => ch !== "\n" && forbiddenTextCharacter(ch)))
-    return { ok: false, error: "bio_forbidden_character" };
-  const normalized = trimProfileText(value);
-  if (Array.from(normalized).length > PROFILE_BIO_MAX_CHARS)
-    return { ok: false, error: "bio_too_long" };
-  if (normalized.split("\n").length > PROFILE_BIO_MAX_LINES)
-    return { ok: false, error: "bio_too_many_lines" };
-  return { ok: true, value: normalized };
 }
 
 /**

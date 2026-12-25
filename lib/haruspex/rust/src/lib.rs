@@ -28,6 +28,8 @@ pub mod account;
 pub mod acl;
 pub mod api;
 pub mod auth;
+#[cfg(feature = "backup")]
+pub mod backup;
 pub mod challenge;
 pub mod credential;
 pub mod device;
@@ -50,6 +52,8 @@ pub mod protocol;
 pub mod record;
 pub mod registration;
 pub mod relay;
+#[cfg(feature = "seal")]
+pub mod seal;
 pub mod social;
 pub mod sqlite;
 pub mod sync;

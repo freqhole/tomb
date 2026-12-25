@@ -5,12 +5,15 @@ import { GroupCardSchema, type GroupCard, type GroupNoticeKind } from "../../../
 import type { SocialTransaction } from "../../../social/core/contracts.js";
 import { checkLimit } from "../../../social/core/limits.js";
 import { liveEdge } from "../../../social/friend/edge.js";
+import type { InboxEntry } from "../../../inbox/read-model/contracts.js";
+import { personView } from "../../projections.js";
 import { groupRecords, memberships, ownedGroups, readGroupRecords } from "../../../social/group/records.js";
 import { groupFailure, type GroupPort, type GroupResult, type PeerGroups } from "../../groups.js";
 import type { CoreContext } from "../context.js";
 import { isFriend } from "../devices/directory.js";
 import { scopeFor } from "../ids.js";
 import { pendingInvites } from "../limits/count.js";
+import { entry } from "../notifications/entry.js";
 import { decodeWire } from "../relay/session.js";
 import { sendGroup } from "./direct.js";
 import { groupBytes, isGroupMessage } from "./wire.js";
@@ -89,6 +92,28 @@ export function createGroups(ctx: CoreContext): GroupPort {
   const announce = (group: Owned, card: GroupCard) =>
     notify(group.body.groupId, group.body.members, { kind: "updated", card });
 
+  const registerOutbox = () => ctx.outbox.register("group-invite", {
+    async send(item) {
+      const group = await owned(item.payloadRef);
+      if (!group?.body.pending.some(({ id, peer }) => id === item.id && peer === item.target)) {
+        return { status: "cancelled" };
+      }
+      const sent = await sendGroup(ctx, item.target, {
+        type: "haruspex:group-invite", v: 1, group_id: item.payloadRef, invite_id: item.id, card: group.body.card,
+      });
+      return sent.ok ? { status: "accepted" }
+        : { status: sent.reason === "unreachable" ? "retry" : "fail", reason: sent.reason };
+    },
+    async cancel(tx, item) {
+      const group = (await groupRecords(tx, now())).owned.find(({ body }) => body.groupId === item.payloadRef);
+      if (!group) return;
+      const pending = group.body.pending.filter(({ id }) => id !== item.id);
+      if (pending.length !== group.body.pending.length) {
+        await ownedGroups.put(tx, { ...group.body, pending }, now(), group.row);
+      }
+    },
+  });
+
   const api: Required<PeerGroups> = {
     create: (name, { avatar, ...options } = {}) => command<string>(async () => {
       const card = checkCard({ ...options, name, created_at: now() });
@@ -130,16 +155,23 @@ export function createGroups(ctx: CoreContext): GroupPort {
       const state = await read();
       const group = state.owned.find(({ body }) => body.groupId === groupId);
       if (!group) return noGroup;
-      const { members, pending, card } = group.body;
+      const { members, pending } = group.body;
       if (members.includes(friend)) return groupFailure("already_member", "friend is already a member");
       if (pending.some(({ peer }) => peer === friend)) return groupFailure("already_invited", "friend already has an invitation");
+      if (!isFriend(liveEdge(await ctx.readSender(friend), friend)?.status)) {
+        return groupFailure("not_a_friend", "group messages may only be sent to an active friend");
+      }
       const limited = inviteLimit(state) ?? checkLimit(ctx.limits, "groupMembers", members.length + pending.length);
       if (limited) return limited;
       const id = ctx.ids.next("group-invite");
-      const sent = await sendGroup(ctx, friend, { type: "haruspex:group-invite", v: 1, group_id: groupId, invite_id: id, card });
-      if (!sent.ok) return sent;
-      await write((tx) => ownedGroups.put(tx, { ...group.body, pending: [{ id, peer: friend }, ...pending] }, now(), group.row));
-      return { ok: true, value: id };
+      const sent = await ctx.outbox.enqueue({ id, kind: "group-invite", target: friend, payloadRef: groupId },
+        (tx) => ownedGroups.put(tx, { ...group.body, pending: [{ id, peer: friend }, ...pending] }, now(), group.row));
+      if (!sent.ok) return sent.reason === "limit_reached" ? sent : groupFailure("failed", sent.detail);
+      if (sent.value.status === "delivered") return { ok: true, value: id };
+      if (sent.value.status === "waiting") return { ok: true, value: id, queued: true };
+      const reason = sent.value.lastError;
+      return reason === "unsupported" || reason === "not_a_friend" ? groupFailure(reason, "friend cannot receive group invites")
+        : groupFailure("failed", reason ?? "group invite was not delivered");
     }),
     removeMember: (groupId, friend) => command<void>(async () => {
       const group = await owned(groupId);
@@ -186,6 +218,7 @@ export function createGroups(ctx: CoreContext): GroupPort {
   function receive(from: PeerKey, device: PeerKey, raw: Uint8Array): Promise<void> {
     // what to start once the change is committed: a picture offer to a new member, a picture fetch from the owner.
     let after: (() => Promise<void>) | undefined;
+    let noticeEntry: InboxEntry | undefined;
     return serial(async () => { await edit(async (tx) => {
       const scope = scopeFor(ctx.key, [from], ["friend_edge"]);
       const status = liveEdge(await tx.load(scope), from)?.status;
@@ -235,14 +268,22 @@ export function createGroups(ctx: CoreContext): GroupPort {
           const group = state.memberOf.find(({ body }) => body.owner === from && body.groupId === frame.group_id);
           if (!group) return false;
           const { notice } = frame;
+          const mark = () => entry(`group:${group.row.id}:${group.row.revision + 1}`, {
+            kind: "system", createdAt: at, from: personView(from, undefined),
+            summary: { key: "inbox-notification-system" },
+          }, "system", frame.group_id);
           if (notice.kind !== "updated") {
             await memberships.put(tx, group.body, at, group.row, true);
+            noticeEntry = mark();
             return true;
           }
           // the creation time is set once by the owner: a notice that changes it is not taken at all.
           const createdAt = group.body.card.created_at;
           if (notice.card.created_at !== undefined && notice.card.created_at !== createdAt) return false;
           const card = createdAt === undefined ? notice.card : { ...notice.card, created_at: createdAt };
+          if (JSON.stringify(card) !== JSON.stringify(group.body.card)) {
+            noticeEntry = mark();
+          }
           await memberships.put(tx, { ...group.body, card }, at, group.row);
           if (card.avatar !== undefined) after = () => ctx.avatars.groupPictures(device);
           return true;
@@ -251,9 +292,10 @@ export function createGroups(ctx: CoreContext): GroupPort {
           return false;
       }
     });
+    if (noticeEntry) ctx.options.onInboxEntry?.(noticeEntry);
     if (after) ctx.track(after());
     });
   }
 
-  return { api, read, receive };
+  return { api, read, receive, registerOutbox };
 }

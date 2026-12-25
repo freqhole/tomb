@@ -30,12 +30,22 @@ import { UnixMillisSchema, RecordIdSchema, type RecordId } from "../core/primiti
 import type { RecordLimits } from "../../record/extra.js";
 import { parseSocialOwner, socialOwnerKey, type SocialOwner } from "../core/owner.js";
 import { applyDelta as applySyncDelta } from "./apply.js";
+import {
+  parseOrderedEntry,
+  parseOrderedName,
+  parseOrderedPage,
+  selectOrderedPage,
+  type OrderedEntry,
+  type OrderedPage,
+} from "../core/ordered.js";
 
 interface MemoryState {
   snapshot: SocialSnapshot;
   claims: Map<string, DecisionClaimState>;
   claimTargets: Map<string, string>;
   opaqueRecords: Map<string, OpaqueSocialRecord>;
+  /** by `opaqueKey(kind, stream)`, then by entry id. */
+  ordered: Map<string, Map<string, OrderedEntry>>;
   version: number;
 }
 
@@ -212,6 +222,7 @@ function cloneState(state: MemoryState): MemoryState {
       key,
       clone(record),
     ])),
+    ordered: new Map([...state.ordered].map(([key, stream]) => [key, new Map(stream)])),
     version: state.version,
   };
 }
@@ -297,6 +308,24 @@ class MemoryTransaction implements SocialTransaction {
       }
     }
     this.state.opaqueRecords.set(key, clone(parsed));
+  }
+
+  async putOrdered(kind: string, stream: string, entry: OrderedEntry): Promise<boolean> {
+    this.ensureOpen();
+    const key = opaqueKey(parseOrderedName(kind), parseOrderedName(stream));
+    const parsed = parseOrderedEntry(entry);
+    const entries = this.state.ordered.get(key) ?? new Map<string, OrderedEntry>();
+    if (entries.has(parsed.id)) return false;
+    entries.set(parsed.id, clone(parsed));
+    this.state.ordered.set(key, entries);
+    return true;
+  }
+
+  async pageOrdered(kind: string, stream: string, page: OrderedPage): Promise<readonly OrderedEntry[]> {
+    this.ensureOpen();
+    const key = opaqueKey(parseOrderedName(kind), parseOrderedName(stream));
+    const entries = this.state.ordered.get(key)?.values() ?? [];
+    return selectOrderedPage(entries, parseOrderedPage(page)).map(clone);
   }
 
   async loadClaim(id: string): Promise<DecisionClaimState | undefined> {
@@ -429,6 +458,7 @@ export function createMemorySocialStore(
     claims: new Map(),
     claimTargets: new Map(),
     opaqueRecords: new Map(),
+    ordered: new Map(),
     version: 0,
   };
 
@@ -453,6 +483,7 @@ export function createMemorySocialStore(
             key,
             clone(record),
           ]));
+          state.ordered = draft.ordered;
           state.version++;
         },
         snapshotSchema,

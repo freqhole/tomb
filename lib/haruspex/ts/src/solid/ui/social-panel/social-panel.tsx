@@ -1,14 +1,18 @@
 import { createEffect, createMemo, on, untrack, createResource, createSignal, createUniqueId, onCleanup, onMount, Show, type ComponentProps, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
-import type { Peer, PeerResult, PeerSnapshot } from "../../../peer/api.js";
+import type { Peer, PeerFailure, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { useT } from "../i18n/context.jsx";
 import { findApp } from "../apps/app-directory.js";
+import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
+import { InboxList } from "../inbox/inbox-list.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
 import { TabBar } from "../patterns/tab-bar/index.jsx";
 import { PersonProfiles, sharedGroupNames } from "../people/person-profile-ref.jsx";
+import { PanelDestination, type PanelDestinations } from "./destination.jsx";
 import { ProfileTab } from "./profile-tab.jsx";
+import { navigate, type SocialPanelRoute } from "./route.js";
 import { panelTabs, panelUnreadMessages, type SocialPanelConfig } from "./tabs.jsx";
 
 
@@ -18,7 +22,6 @@ const PRESENTATION_NAMESPACE = "presentation";
 /** the app namespaces a person shows on their profile, which name the apps they use. */
 const publishedApps = (person: PersonView | undefined) =>
   Object.keys(person?.ext ?? {}).filter(namespace => namespace !== PRESENTATION_NAMESPACE);
-import type { SecurityDevicesSectionProps } from "../devices/security-devices.js";
 
 export interface SocialPanelFlyoutRenderProps {
   open: boolean;
@@ -33,6 +36,7 @@ export interface SocialPanelTriggerProps {
   connection: "online" | "connecting" | "offline";
   requestCount?: number;
   notificationCount?: number;
+  badgeMax?: number;
   open: boolean;
   onToggle: () => void;
   ariaControls: string;
@@ -41,7 +45,7 @@ export interface SocialPanelTriggerProps {
 
 export function SocialPanelTrigger(props: SocialPanelTriggerProps) {
   return <PanelToolbar me={props.me} presence={props.connection} requestCount={props.requestCount ?? 0}
-    notificationCount={props.notificationCount}
+    notificationCount={props.notificationCount} badgeMax={props.badgeMax}
     open={props.open} onToggle={props.onToggle} ariaControls={props.ariaControls} extra={props.extra} />;
 }
 
@@ -55,17 +59,18 @@ export interface SocialPanelFlyoutProps extends SocialPanelFlyoutRenderProps {
 export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
   let root: HTMLDivElement | undefined;
   onMount(() => {
+    const toolbar = () => props.anchor?.closest(".hx-panel-toolbar");
     const ownsOverlay = (target: EventTarget | null) => {
       const overlay = target instanceof Element && target.closest<HTMLElement>('[data-hx-pattern="menu"], [data-hx-pattern="hover-card"]');
+      if (!overlay) return false;
       // a combobox controls the listbox inside its overlay rather than the overlay itself.
-      return Boolean(overlay && Array.from(root?.querySelectorAll("[aria-controls]") ?? []).some(trigger => {
-        const controlled = document.getElementById(trigger.getAttribute("aria-controls") ?? "");
-        return controlled !== null && overlay.contains(controlled);
-      }));
+      return [root, toolbar()].some(scope => Array.from(scope?.querySelectorAll("[aria-controls]") ?? [])
+        .some(trigger => overlay.contains(document.getElementById(trigger.getAttribute("aria-controls") ?? ""))));
     };
     const outside = (event: PointerEvent) => {
       if (props.dismissOnClickOutside !== false && props.open && root && event.target instanceof Node &&
-        !root.contains(event.target) && !props.anchor?.contains(event.target) && !ownsOverlay(event.target)) props.onClose();
+        !root.contains(event.target) && !toolbar()?.contains(event.target) &&
+        !props.anchor?.contains(event.target) && !ownsOverlay(event.target)) props.onClose();
     };
     const escape = (event: KeyboardEvent) => {
       if (props.open && event.key === "Escape") queueMicrotask(() => {
@@ -87,10 +92,13 @@ export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
   );
 }
 
-export interface SocialPanelProps extends SocialPanelConfig {
+export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
   peer: Peer | RemotePeer;
   onLinkDevice?: () => void;
   security?: SecurityDevicesSectionProps;
+  /** the host owns this route when supplied, including back and tab changes. */
+  route?: SocialPanelRoute;
+  onRouteChange?: (route: SocialPanelRoute) => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   showUnavailable?: boolean;
@@ -128,25 +136,39 @@ function ConnectedPanel(props: SocialPanelProps & {
   };
   const close = () => {
     setOpen(false);
-    queueMicrotask(() => panelRoot?.querySelector<HTMLButtonElement>("button")?.focus());
+    queueMicrotask(() => {
+      if (!open()) panelRoot?.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]')?.focus();
+    });
   };
   const [revision, refresh] = createSignal(0);
   const [snapshot] = createResource(revision, () => props.peer.snapshot());
-  const [tab, select] = createSignal("friends");
+  createEffect(on(open, visible => { if (visible) refresh(value => value + 1); }, { defer: true }));
+  const [localRoute, setLocalRoute] = createSignal<SocialPanelRoute>({ tab: "friends" });
+  const route = () => props.route ?? localRoute();
+  const select = (next: SocialPanelRoute) => {
+    setFailed(false);
+    if (props.route === undefined) setLocalRoute(next);
+    props.onRouteChange?.(next);
+  };
+  const choose = (tab: string) => select({ tab });
+  const back = () => select({ ...route(), screens: route().screens?.slice(0, -1) });
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
+  const [failure, setFailure] = createSignal<string>();
   const profile = "profile" in props.peer ? props.peer.profile : undefined;
   const groupApi = "groups" in props.peer ? props.peer.groups : undefined;
   onCleanup(props.peer.subscribe(() => refresh(value => value + 1)));
 
-  const run = async (command: () => Promise<PeerResult>) => {
+  const run = async (command: () => Promise<PeerResult>, explain?: (result: PeerFailure) => string | undefined) => {
     if (busy()) return false;
     setBusy(true);
     setFailed(false);
+    setFailure(undefined);
     try {
       const result = await command();
       if (result.ok) return true;
       console.error("social panel command refused", result);
+      setFailure(explain?.(result));
     } catch (error) {
       console.error("social panel command failed", error);
     } finally {
@@ -155,6 +177,10 @@ function ConnectedPanel(props: SocialPanelProps & {
     setFailed(true);
     return false;
   };
+  const addFriendFailure = (result: PeerFailure) =>
+    result.reason === "limit_reached" && result.limit === "friends" ? t("limits-friends", { max: result.max })
+      : result.reason === "refused" ? t("friends-add-failed-refused")
+        : result.reason === "failed" ? t("friends-add-failed-saved") : undefined;
   const runProfileUpdate = async (command: () => Promise<PeerResult>): Promise<PeerResult> => {
     if (busy()) return { ok: false, reason: "busy", detail: "another panel action is in progress" };
     setBusy(true);
@@ -174,13 +200,10 @@ function ConnectedPanel(props: SocialPanelProps & {
       setBusy(false);
     }
   };
-  const choose = (next: string) => {
-    setFailed(false);
-    select(next);
-  };
   function PanelView(view: { snapshot: PeerSnapshot }) {
     const peer = props.peer;
     const [requestedProfile, setRequestedProfile] = createSignal<string>();
+    const canEdit = () => profile !== undefined && peer.capabilities?.().has("setProfile");
     const friends = createMemo(() => new Map(view.snapshot.friends.groups
       .flatMap(group => group.friends.map(friend => [friend.person.id, friend] as const))));
     const sharedGroups = createMemo(() => sharedGroupNames(view.snapshot.groups));
@@ -212,21 +235,25 @@ function ConnectedPanel(props: SocialPanelProps & {
         id: entry.id as string,
         icon: "icon" in entry ? entry.icon : undefined,
         get label() { return t(entry.label); },
-        get count() { return entry.badge(badges()); },
-        render: () => entry.component({
+        get count() { return entry.id === "inbox" && props.inbox ? props.inbox.actionable : entry.badge(badges(), props); },
+        render: () => entry.id === "inbox" && props.inbox ? <InboxList {...props.inbox} onOpen={item => {
+          if (item.target) select(navigate({ kind: item.target.kind ?? item.kind, id: item.target.id }));
+          else return props.inbox?.onOpen(item);
+        }} /> : entry.component({
           panel: props,
           get conversations() { return conversations ?? (typeof props.conversations === "function" ? undefined : props.conversations); },
           get snapshot() { return view.snapshot; },
           friends: {
             get model() { return view.snapshot.friends; },
             get groups() { return view.snapshot.groups; },
+            get limits() { return view.snapshot.limits; },
             groupApi,
             get separateGroups() { return props.groups === "tab"; },
             selectedGroupId: props.selectedGroupId,
             onSelectedGroupChange: props.onSelectedGroupChange,
             get busy() { return busy(); },
             get showUnavailable() { return props.showUnavailable; },
-            addFriend: (key, intro) => run(() => peer.addFriend(key, intro)),
+            addFriend: (key, intro) => run(() => peer.addFriend(key, intro), addFriendFailure),
             manage: (id, action, value) => run(() => peer.manageFriend(id, action, value)),
             get startConversation() {
               const start = props.chat === "tab" ? props.onStartConversation : undefined;
@@ -258,7 +285,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             },
           },
           profile: () => <ProfileTab person={view.snapshot.self} busy={busy()} showUnavailable={props.showUnavailable}
-            canEdit={profile !== undefined && "capabilities" in peer && peer.capabilities().has("setProfile")}
+            canEdit={Boolean(canEdit())}
             save={patch => runProfileUpdate(() => profile?.update(patch) ?? Promise.resolve({
               ok: false, reason: "not_implemented", capability: "setProfile",
             }))} />,
@@ -300,23 +327,38 @@ function ConnectedPanel(props: SocialPanelProps & {
       if (!compact()) queueMicrotask(measure);
       else { setCompact(false); queueMicrotask(measure); }
     }, { defer: true }));
-    const selected = () => tabs().some(entry => entry.id === tab()) ? tab() : "friends";
-    createEffect(() => { if (selected() !== tab()) choose(selected()); });
+    const selected = () => tabs().some(entry => entry.id === route().tab) ? route().tab : "friends";
+    const destination = () => selected() === route().tab ? route().screens?.at(-1) : undefined;
+    createEffect(() => { if (props.route === undefined && selected() !== route().tab) choose(selected()); });
+    createEffect(on([destination, open], ([target, visible], previous) => {
+      if (!visible || (!target && !previous?.[0])) return;
+      queueMicrotask(() => {
+        if (!open() || destination() !== target) return;
+        const tab = section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+        const panel = section?.querySelector<HTMLElement>('[role="tabpanel"]:not([hidden])');
+        (target ? panel?.querySelector<HTMLElement>("[data-screen-body], .hx-app-detail__back") ?? tab : tab)?.focus();
+      });
+    }));
     return (
       <div ref={element => { panelRoot = element; }} class="hx-social-panel-root">
         <SocialPanelTrigger me={view.snapshot.self} connection={view.snapshot.connection}
+          badgeMax={view.snapshot.limits?.effective.notificationDisplay}
           notificationCount={tabs().reduce((sum, entry) => sum + entry.count, 0)}
           open={open()} onToggle={() => setOpen(!open())} ariaControls={flyoutId} />
         <Dynamic component={props.Flyout ?? SocialPanelFlyout} open={open()} onClose={close}
-          anchor={panelRoot?.querySelector<HTMLButtonElement>("button") ?? undefined} id={flyoutId}
+          anchor={panelRoot?.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]') ?? undefined} id={flyoutId}
           ariaLabel={label()} dismissOnClickOutside={props.dismissOnClickOutside}>
           <section class="hx-panel-popover hx-social-panel" aria-label={label()} ref={observeWidth}
             data-compact={compact() ? "" : undefined}>
             <PersonProfiles.Provider value={profiles}>
-              <TabBar label={t("panel-tabs")} tabs={tabs()} selected={selected()} onSelect={choose}>{id =>
+              <TabBar label={t("panel-tabs")} tabs={tabs()} selected={selected()} onSelect={choose}
+                badgeMax={view.snapshot.limits?.effective.notificationDisplay}>{id =>
                 <div class="hx-panel-popover__body">
-                  <Show when={failed()}><p role="alert">{t("panel-command-failed")}</p></Show>
-                  {tabs().find(entry => entry.id === id)?.render()}
+                  <Show when={failed()}><p role="alert">{failure() ?? t("panel-command-failed")}</p></Show>
+                  <Show when={id === selected() && destination()} keyed fallback={tabs().find(entry => entry.id === id)?.render()}>
+                    {target => <PanelDestination panel={props} target={target} groups={groupApi}
+                      invites={view.snapshot.groups.invites} self={view.snapshot.self} onBack={back} />}
+                  </Show>
                 </div>
               }</TabBar>
             </PersonProfiles.Provider>

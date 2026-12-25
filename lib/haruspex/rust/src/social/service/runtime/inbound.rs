@@ -4,8 +4,14 @@ use crate::social::{
     SocialScope, SocialService, SocialServiceResult, UnixMillis,
 };
 use crate::{devices::DeviceOp, friend::FriendStatus, identity::PeerKey};
+use serde_json::Value;
 
-use super::super::super::{core::decide_shared::claimless, friend::edge::live_edge};
+use super::super::super::{
+    core::decide_shared::claimless,
+    friend::edge::live_edge,
+    request::wire::{request_apps, REQUEST_APPS_KEY},
+    DeltaOperation, SocialRecord,
+};
 use super::super::settle::settle_claimless;
 use super::{claim_ref, invalid, settle_existing, settle_new, Loaded, SocialRuntime};
 
@@ -60,7 +66,8 @@ impl SocialRuntime<'_> {
         ids: &DecisionIds,
     ) -> Result<(SocialServiceResult, bool), SocialError> {
         let direct = DirectEvent::verify(sender, sender, delivery, event, &[])?;
-        self.receive_verified_direct(scope, direct, now, ids).await
+        self.receive_verified_direct(scope, direct, now, ids, None)
+            .await
     }
 
     pub(crate) async fn receive_verified_direct(
@@ -69,6 +76,7 @@ impl SocialRuntime<'_> {
         direct: DirectEvent,
         now: UnixMillis,
         ids: &DecisionIds,
+        apps: Option<&Value>,
     ) -> Result<(SocialServiceResult, bool), SocialError> {
         let binding = direct.binding;
         if binding.target != scope.local_peer {
@@ -127,7 +135,7 @@ impl SocialRuntime<'_> {
                 }
                 return Ok(Err(existing));
             }
-            let decision = match &binding.event {
+            let mut decision = match &binding.event {
                 RelayEvent::Request(event) => self.decisions.incoming_friend_request(
                     &self.caller,
                     &snapshot,
@@ -145,6 +153,21 @@ impl SocialRuntime<'_> {
                     ids,
                 ),
             }?;
+            if matches!(binding.event, RelayEvent::Request(_)) {
+                let apps = request_apps(apps);
+                if !apps.is_empty() {
+                    for op in &mut decision.delta.operations {
+                        if let DeltaOperation::Upsert {
+                            record: SocialRecord::PendingRequest(request),
+                        } = op
+                        {
+                            request
+                                .extra
+                                .insert(REQUEST_APPS_KEY, serde_json::json!(apps));
+                        }
+                    }
+                }
+            }
             Ok(Ok(decision))
         }
         .await;

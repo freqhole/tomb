@@ -9,7 +9,7 @@
     { "peer": "sluggo", "do": "unblock", "args": { "peer": "nancy" } },
     { "peer": "sluggo", "expect": { "friends": { "$length": 0 } } },
     { "peer": "sluggo", "do": "unblock", "args": { "peer": "nancy" } },
-    { "advance": "31s" },
+    { "advance": "1m" },
     { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } },
     { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
     { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },

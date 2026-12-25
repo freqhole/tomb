@@ -6,7 +6,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-haruspex = { path = "../../../rust", features = ["augur"] }
+haruspex = { path = "../../../rust", features = ["augur", "test-utils"] }
 serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }
 tracing = "0.1"

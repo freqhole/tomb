@@ -23,11 +23,12 @@ export async function acceptKnock(
   knockId: string,
   policy: KnockPolicy,
   decidedBy: string,
+  at = Date.now(),
 ): Promise<KnockRecord> {
   const claim: KnockDecision = {
     byNodeId: decidedBy,
     outcome: "accepted",
-    at: Date.now(),
+    at,
   };
   const record = await store.getKnock(knockId);
   if (!record) {
@@ -67,11 +68,12 @@ export async function denyKnock(
   store: KnockStore,
   knockId: string,
   decidedBy: string,
+  at = Date.now(),
 ): Promise<KnockRecord> {
   const claim: KnockDecision = {
     byNodeId: decidedBy,
     outcome: "denied",
-    at: Date.now(),
+    at,
   };
   return store.denyDecision(knockId, claim);
 }

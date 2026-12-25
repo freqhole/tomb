@@ -65,6 +65,8 @@ export interface RelayDeliveryContext {
   readonly target: PeerKey;
   /** the origin's signed statement, required for every request and outcome, direct or relayed. */
   readonly originProof: unknown;
+  /** unsigned display data from a direct frame, not part of the statement. */
+  readonly directApps?: unknown;
 }
 
 function trustedSenderMatches(
@@ -163,7 +165,7 @@ export async function handleFriendRelay(
     if (delivery !== undefined) {
       const target = parsePeerKey(delivery.target);
       if (!target.ok) return failure("relay_delivery.target", "invalid relay target peer");
-      deliveryValue = { target: target.peer_key, originProof: delivery.originProof };
+      deliveryValue = { ...delivery, target: target.peer_key };
     }
   } catch (error) {
     return failure(
@@ -293,6 +295,12 @@ export async function handleFriendRelay(
       transaction = undefined;
       return { ok: false, error: { code: "origin_proof", reason: proofFailure } };
     }
+    if (eventValue.type === "incoming_friend_request" &&
+        await options.suppressRequest?.(tx, eventValue.event.from, now)) {
+      await rollback(tx);
+      transaction = undefined;
+      return { ok: false, error: { code: "request_suppressed" } };
+    }
 
     const existing = await tx.loadClaim(claimResult.value.id);
     if (existing !== undefined) {
@@ -335,6 +343,7 @@ export async function handleFriendRelay(
           now,
           ids,
           options.localProfile ?? null,
+          deliveryValue?.directApps,
         )
       : decideFriendRequestOutcome(snapshot, eventValue.event, effective.value, now, ids);
     if (!decision.ok) {

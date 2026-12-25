@@ -10,6 +10,10 @@ mod knock_pair;
 
 #[cfg(feature = "test-utils")]
 pub mod peer;
+#[cfg(feature = "test-utils")]
+mod serve_bridge;
+#[cfg(feature = "test-utils")]
+pub use serve_bridge::serve_bridge;
 
 #[cfg(test)]
 pub(crate) mod conformance;

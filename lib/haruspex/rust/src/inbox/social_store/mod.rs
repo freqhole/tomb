@@ -37,6 +37,15 @@ pub struct SocialInboxStore {
 }
 
 impl SocialInboxStore {
+    pub(crate) fn for_peer(store: Arc<dyn SocialStore>) -> Self {
+        Self::new(
+            store,
+            RecordLimits::default(),
+            ExtRegistry::standard(),
+            RecordLimits::new(160_000, 20),
+        )
+    }
+
     /// opaque limits bound the entire stored body, separately from record bag limits.
     pub fn new(
         store: Arc<dyn SocialStore>,

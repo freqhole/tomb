@@ -1,0 +1,33 @@
+const destinations = {
+  "friend-request": ["inbox", "request"],
+  "request-outcome": ["inbox", "entry"],
+  "group-invite": ["inbox", "group-invite"],
+  share: ["inbox", "share"],
+  knock: ["inbox", "access-request"],
+  "knock-outcome": ["inbox", "app"],
+  "admin-event": ["inbox", "entry"],
+  security: ["settings", "security"],
+  "device-link": ["settings", "device-link"],
+  "request-failed": ["inbox", "outgoing"],
+  system: ["inbox", "entry"],
+} as const;
+
+export interface SocialPanelTarget {
+  kind: string;
+  id: string;
+}
+
+export interface SocialPanelRoute {
+  tab: string;
+  screens?: readonly {
+    screen: (typeof destinations)[keyof typeof destinations][1];
+    id: string;
+  }[];
+}
+
+/** resolve an inbox target to a route; app-defined and unknown kinds open their inbox entry. */
+export function navigate(target: SocialPanelTarget): SocialPanelRoute {
+  const [tab, screen] = Object.hasOwn(destinations, target.kind)
+    ? destinations[target.kind as keyof typeof destinations] : destinations.system;
+  return { tab, screens: [{ screen, id: target.id }] };
+}

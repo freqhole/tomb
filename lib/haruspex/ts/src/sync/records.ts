@@ -9,6 +9,7 @@ import { parseSemver } from "../version/semver.js";
 import { peerKeyText } from "../devices/wire.js";
 import { parseHlc } from "./hlc.js";
 import { SYNC_KINDS, type SyncRecord } from "./merge.js";
+import { inboxEntryId, inboxEntryStatus, notificationPolicy } from "../inbox/read-model/schema.js";
 
 const envelope = {
   id: z.string().min(1).max(256),
@@ -41,10 +42,15 @@ export const settingsFields = z.strictObject({
     maxItems: cap, maxPerPeer: cap, maxPerTarget: cap, maxPayloadBytes: cap, maxTtlMs: cap,
   }),
   requests: z.enum(["allowed", "not_allowed"]),
+  knocks: z.enum(["friends", "anyone", "off"]),
+  notification_policy: notificationPolicy,
 }).partial();
 // a field added by a later release is kept as sent and not read; the known fields still merge.
 const profileBody = z.object({ ...profileFields.shape, ...envelope, field_hlc: fieldHlc }).passthrough();
-const settingsBody = z.object({ ...settingsFields.shape, ...envelope, field_hlc: fieldHlc }).passthrough();
+// an unsupported policy shape must not stop unrelated settings from syncing.
+const settingsBody = z.object({ ...settingsFields.shape, knocks: z.unknown().optional(), notification_policy: z.unknown().optional(),
+  ...envelope, field_hlc: fieldHlc }).passthrough();
+const inboxEntryBody = inboxEntryStatus.extend({ ...envelope, id: inboxEntryId });
 export const DEVICE_PLATFORMS = ["web", "desktop", "android", "ios", "server", "other"] as const;
 export type DevicePlatform = typeof DEVICE_PLATFORMS[number];
 /** what a device says about its own use; only the device itself writes it, so it merges as one value. */
@@ -58,6 +64,11 @@ export const activityFields = z.strictObject({
 });
 export type DeviceActivity = z.output<typeof activityFields>;
 const activityBody = activityFields.extend({ ...envelope, id: peerKeyText });
+/** how far this identity has read one chat thread; the record id is the thread id. */
+export const chatReadFields = z.strictObject({
+  upTo: z.strictObject({ at: z.int().nonnegative(), id: z.string().min(1).max(128) }),
+});
+const chatReadBody = chatReadFields.extend(envelope);
 const rawRecord = z.strictObject({ kind: z.enum(SYNC_KINDS), record: z.object(envelope).passthrough() });
 const social = socialRecordSchema();
 
@@ -91,7 +102,10 @@ export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): S
   switch (row.kind) {
     case "own_profile":
     case "peer_settings":
-    case "device_activity": return;
+    case "device_activity":
+    case "ignored_identity":
+    case "inbox_entry_state":
+    case "chat_read": return;
     case "friend_edge": {
       const edge = local?.kind === "friend_edge" ? local.record : undefined;
       // the label clocks come from the synced record alone: an older record without them states its whole list.
@@ -130,10 +144,25 @@ export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
   const parsed = rawRecord.safeParse(raw);
   if (!parsed.success) return;
   const { data } = parsed;
+  if (data.kind === "ignored_identity") {
+    const { id, hlc, updated_at, deleted_at } = data.record;
+    const stamp = parseHlc(hlc);
+    if (stamp && updated_at <= stamp[0] && (deleted_at === null || (deleted_at >= updated_at && deleted_at <= stamp[0])) &&
+        peerKeyText.safeParse(id).success) return data;
+    return;
+  }
   if (data.kind === "device_activity") {
     const activity = activityBody.safeParse(data.record);
     return activity.success && (activity.data.hlc === "" || parseHlc(activity.data.hlc)?.[2] === activity.data.id)
       ? { kind: data.kind, record: activity.data } : undefined;
+  }
+  if (data.kind === "chat_read") {
+    const read = chatReadBody.safeParse(data.record);
+    return read.success ? { kind: data.kind, record: read.data } : undefined;
+  }
+  if (data.kind === "inbox_entry_state") {
+    const state = inboxEntryBody.safeParse(data.record);
+    return state.success && state.data.deleted_at === null && parseHlc(state.data.hlc) ? data : undefined;
   }
   if (data.kind === "own_profile" || data.kind === "peer_settings") {
     const schema = data.kind === "own_profile" ? profileBody : settingsBody;

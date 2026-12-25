@@ -2,7 +2,7 @@ import type { PeerKey } from "../../../identity/index.js";
 import type { Signer } from "../../../identity/signing.js";
 import {
   GroupInviteSchema, GroupNoticeSchema, GroupReplySchema,
-  type GroupInvite, type GroupNotice, type GroupReply,
+  type GroupCard, type GroupInvite, type GroupNotice, type GroupReply,
 } from "../../../protocol/codegen/schema.js";
 import { negotiate, type FeatureMap } from "../../../protocol/features.js";
 import type { KindEntry } from "../../../protocol/messages.js";
@@ -13,9 +13,22 @@ type Unsigned<M> = M extends { signature: unknown } ? Omit<M, "signature"> : nev
 export type GroupMessage = GroupInvite | GroupReply | GroupNotice;
 export type GroupBody = Unsigned<GroupMessage>;
 
-export const GROUP_FEATURES = { groups: 1 } as const;
-export const agreesOnGroups = (remote: FeatureMap | undefined) =>
-  negotiate(GROUP_FEATURES, remote).supports("groups") === GROUP_FEATURES.groups;
+export const GROUP_FEATURES = { groups: 2 } as const;
+export const agreedGroups = (remote: FeatureMap | undefined) =>
+  negotiate(GROUP_FEATURES, remote).supports("groups");
+
+function v1Card({ avatar: _avatar, created_at: _createdAt, ...card }: GroupCard): GroupCard {
+  return card;
+}
+
+export function groupBodyFor(body: GroupBody, version: number): GroupBody {
+  if (version >= 2) return body;
+  if (body.type === "haruspex:group-invite") return { ...body, card: v1Card(body.card) };
+  if (body.type === "haruspex:group-notice" && body.notice.kind === "updated") {
+    return { ...body, notice: { ...body.notice, card: v1Card(body.notice.card) } };
+  }
+  return body;
+}
 
 function entry<M extends GroupMessage>(schema: { parse(value: unknown): M }, ty: M["type"]): KindEntry<M> {
   return { ty, request: false, max_v: 1, decode: (value) => schema.parse(value), encode: (value) => schema.parse(value) };

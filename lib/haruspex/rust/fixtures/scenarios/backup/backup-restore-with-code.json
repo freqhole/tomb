@@ -1,0 +1,24 @@
+{
+  "name": "backup-restore-with-code",
+  "cast": ["nancy", "rollo", "fritzi"],
+  "peers": {
+    "nancy": { "relays": ["rollo"] },
+    "fritzi": { "relays": ["rollo"] }
+  },
+  "steps": [
+    { "peer": "nancy", "expect": { "backup": { "state": "off", "hub": "rollo", "seq": 0 } } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "enableBackup" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "backup": { "state": "on", "hub": "rollo", "seq": 1, "generation": 1, "pending": false } } },
+    { "peer": "fritzi", "do": "restoreBackup", "args": { "code": "nope", "refused": { "reason": "recovery_code_invalid" } } },
+    { "peer": "fritzi", "do": "restoreBackup", "args": { "codeFrom": "nancy" } },
+    { "peer": "fritzi", "expect": { "backup": { "state": "off", "restored": {
+      "identity": "nancy", "friends": 1, "generation": 1,
+      "datasets": ["backup-control", "friends", "identity", "profile"]
+    } } } }
+  ]
+}

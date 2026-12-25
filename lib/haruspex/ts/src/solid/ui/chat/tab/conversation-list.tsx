@@ -80,6 +80,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
                 if (label) return <time dateTime={new Date(at).toISOString()}>{label}</time>;
               });
               const unread = () => row().unread ?? 0;
+              const personId = () => row().personId ?? row().id;
               return (
                 <Row
                   class="hx-chat-conversation"
@@ -87,7 +88,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
                   selected={props.selectedId === row().id}
                   actions={{ primary: () => props.onOpen(row().id) }}
                   leading={row().kind === "group" ? <HxPresentationCard card={row()} avatarOnly />
-                    : <PersonProfileRef person={{ ...row(), id: row().personId ?? row().id }} presence={row().presence} avatarOnly
+                    : <PersonProfileRef person={{ ...row(), id: personId() }} presence={row().presence} avatarOnly
                       onOpenPerson={props.onOpenPerson ? () => props.onOpenPerson?.(row().id) : undefined} />}
                   title={
                     <>

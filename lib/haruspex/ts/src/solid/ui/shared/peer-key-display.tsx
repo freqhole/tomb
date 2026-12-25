@@ -2,7 +2,7 @@ import { createEffect, createSignal, createUniqueId, onCleanup, Show } from "sol
 import QRCode from "qrcode";
 import { useT } from "../i18n/context.jsx";
 
-export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-offer" }) {
+export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-offer"; inlineQr?: boolean }) {
   const t = useT();
   const [feedback, setFeedback] = createSignal<"copied" | "failed">();
   const [qrOpen, setQrOpen] = createSignal(false);
@@ -11,15 +11,14 @@ export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-
   const qrId = createUniqueId();
   let qrButton: HTMLButtonElement | undefined;
   createEffect(() => {
-    if (!qrOpen()) return;
+    if (!qrOpen() && !props.inlineQr) return;
     const value = props.value;
     let active = true;
     setQrImage("");
     setQrFailed(false);
-    void QRCode.toDataURL(value, { errorCorrectionLevel: "M", margin: 4, width: 256 }).then(
+    void QRCode.toDataURL(value, { errorCorrectionLevel: props.inlineQr ? "H" : "M", margin: 4, width: 256 }).then(
       image => { if (active) setQrImage(image); },
-      error => {
-        console.error("could not generate peer id QR code", error);
+      () => {
         if (active) setQrFailed(true);
       },
     );
@@ -29,6 +28,10 @@ export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-
     setQrOpen(false);
     qrButton?.focus();
   };
+  const image = () => <Show when={qrImage()} fallback={<p role={qrFailed() ? "alert" : "status"}>
+    {t(qrFailed() ? "panel-peer-id-qr-error" : "panel-peer-id-qr-loading")}
+  </p>}>{src => <img src={src()} class={props.inlineQr ? "hx-device-qr" : undefined}
+    alt={t(props.kind === "link-offer" ? "devices-link-offer-qr" : "panel-peer-id-qr-title")} width="256" height="256" />}</Show>;
   const short = () => props.kind !== "link-offer" && props.value.length > 21
     ? `${props.value.slice(0, 14)}…${props.value.slice(-6)}` : props.value;
   const copy = async () => {
@@ -47,7 +50,8 @@ export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-
       <button type="button" class="hx-button hx-button--secondary"
         aria-label={t(props.kind === "link-offer" ? "devices-link-copy" : "panel-copy-peer-id")}
         onClick={() => { void copy(); }}>{t(props.kind === "link-offer" ? "devices-link-copy" : "friends-detail-copy-id")}</button>
-      <Show when={props.kind !== "link-offer"}>
+      <Show when={props.inlineQr}><div class="hx-peer-key__qr">{image()}</div></Show>
+      <Show when={props.kind !== "link-offer" && !props.inlineQr}>
         <button ref={element => { qrButton = element; }} type="button" class="hx-button hx-button--secondary"
           aria-expanded={qrOpen()} aria-controls={qrOpen() ? qrId : undefined}
           onClick={() => setQrOpen(!qrOpen())}>{t("panel-peer-id-qr")}</button>
@@ -61,9 +65,7 @@ export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-
             on:toggle={event => { if (event.newState === "closed") setQrOpen(false); }}
             onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeQr(); } }}>
             <p>{t("panel-peer-id-qr-detail")}</p>
-            <Show when={qrImage()} fallback={<p role={qrFailed() ? "alert" : "status"}>{t(qrFailed() ? "panel-peer-id-qr-error" : "panel-peer-id-qr-loading")}</p>}>
-              {image => <img src={image()} alt={t("panel-peer-id-qr-title")} width="256" height="256" />}
-            </Show>
+            {image()}
             <button type="button" class="hx-button hx-button--secondary" onClick={closeQr}>{t("panel-peer-id-qr-close")}</button>
           </div>
         </Show>

@@ -542,10 +542,10 @@ export const Guided: Story = {
     await expect(guide.queryByRole("button", { name: "show me" })).not.toBeInTheDocument();
 
     await context.userEvent.click(canvas.getByRole("button", { name: "create an identity" }));
-    await expect(canvas.getByRole("heading", { name: "who can see you online" })).toBeVisible();
-    await context.userEvent.click(canvas.getByRole("button", { name: "continue" }));
+    await expect(canvas.getByRole("heading", { name: "set up your profile" })).toBeVisible();
     await context.userEvent.type(canvas.getByRole("textbox", { name: "display name" }), "nancy");
-    await context.userEvent.click(canvas.getByRole("button", { name: "confirm name" }));
+    await context.userEvent.click(canvas.getByRole("button", { name: "continue" }));
+    await context.userEvent.click(canvas.getByRole("button", { name: "create identity" }));
     await waitFor(() =>
       expect(guide.getByRole("status")).toHaveTextContent("identity setup!"),
     );

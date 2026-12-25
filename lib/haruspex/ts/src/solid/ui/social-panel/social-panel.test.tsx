@@ -7,6 +7,7 @@ import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";
 import { createRemotePeer } from "../../../peer/remote.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
+import { navigate, type SocialPanelRoute } from "./route.js";
 import { SocialPanel } from "./social-panel.jsx";
 
 beforeEach(() => {
@@ -30,6 +31,34 @@ const snapshot = {
   reachability: "friends",
   findings: [],
 };
+
+it("requests a single back step without changing the controlled route", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = navigate({ kind: "app:club/update", id: "update" });
+  const [route, setRoute] = createSignal<SocialPanelRoute>({
+    tab: root.tab, screens: [...root.screens!, { screen: "app", id: "club" }],
+  });
+  const onRouteChange = vi.fn<(value: SocialPanelRoute) => void>();
+  const dispose = render(() => <SocialPanel peer={peer} open route={route()} onRouteChange={onRouteChange}
+    appDirectory={{ apps: [{ id: "club", name: "record club", access: "member" }] }} />, host);
+  try {
+    const detail = await vi.waitFor(() => {
+      const element = host.querySelector(".hx-app-detail");
+      expect(element?.textContent).toContain("record club");
+      return element!;
+    });
+    detail.querySelector("button")!.click();
+    expect(onRouteChange).toHaveBeenCalledExactlyOnceWith(root);
+    expect(detail.isConnected).toBe(true);
+    setRoute(onRouteChange.mock.calls[0]![0]);
+    expect(detail.isConnected).toBe(false);
+    expect(host.textContent).toContain("this notification is no longer available.");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
 
 it("switches between host-provided tabs and the regular panel", async () => {
   const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
@@ -250,6 +279,39 @@ it("reports an invalid friend id instead of silently ignoring it", async () => {
   }
 });
 
+it("explains a refused or unsaved friend request instead of the generic failure", async () => {
+  let code = "refused";
+  const peer = createRemotePeer(createLoopbackChannel(request => request.method === "addFriend"
+    ? { ok: false, error: { code, message: "social write authorization denied" } }
+    : { ok: true, value: snapshot }));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => (
+    <UiI18nProvider translate={(key, ..._args) => key}><SocialPanel peer={peer} /></UiI18nProvider>
+  ), host);
+  const send = async (expected: string) => {
+    const input = host.querySelector<HTMLInputElement>(".hx-sheet input")!;
+    input.value = `ed25519-v1:${"5678abcd".repeat(8)}`;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe(expected));
+  };
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    host.querySelector<HTMLButtonElement>('button[data-tour="add-friend"]')!.click();
+    await send("friends-add-failed-refused");
+    code = "failed";
+    await send("friends-add-failed-saved");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
 it("combines the tab badges, caps the trigger, and reacts to a config change", async () => {
   const self = {
     id: `ed25519-v1:${"1234abcd".repeat(8)}`,
@@ -265,6 +327,7 @@ it("combines the tab badges, caps the trigger, and reacts to a config change", a
       friends: { groups: [] },
       requests: { pendingCount: 2, incoming: [], outgoing: [] },
       groups: { owned: [], memberOf: [], invites: [{ id: "one", group: { name: "sample group", owner: self } }] },
+      limits: { effective: { notificationDisplay: 17 }, current: {} },
     } as unknown as PeerSnapshot),
     subscribe: () => () => {},
     groups: {},
@@ -288,11 +351,11 @@ it("combines the tab badges, caps the trigger, and reacts to a config change", a
     expect(tabs()).toEqual(["tab-friends", "tab-inbox", "tab-settings"]);
     expect(count(tab("inbox"))).toBe("4");
     expect(count(tab("settings"))).toBe("1");
-    expect(count(tab("friends"))).toBe("99+");
-    expect(count(trigger)).toBe("99+");
+    expect(count(tab("friends"))).toBe("17+");
+    expect(count(trigger)).toBe("17+");
 
     setChat("tab");
-    expect(count(tab("conversations"))).toBe("99+");
+    expect(count(tab("conversations"))).toBe("17+");
     tab("conversations")?.click();
     expect(tab("conversations")?.getAttribute("aria-selected")).toBe("true");
     setChat("off");

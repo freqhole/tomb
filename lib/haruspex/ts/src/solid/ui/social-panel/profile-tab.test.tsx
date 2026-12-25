@@ -24,7 +24,7 @@ it("keeps the resolved profile update visible while the peer snapshot is stale",
 
   try {
     expect(host.querySelector(".hx-peer-key code")?.getAttribute("title")).toBe("peer-id");
-    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button:last-child")!.click();
     expect(host.querySelector(".hx-peer-key")).toBeNull();
     const name = host.querySelector<HTMLInputElement>('.hx-profile-editor input:not([type="color"])')!;
     name.value = "new name";
@@ -59,7 +59,7 @@ it("keeps a stored avatar unless the user clears it", async () => {
   ), host);
 
   try {
-    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button:last-child")!.click();
     host.querySelector<HTMLButtonElement>(".hx-avatar-picker__button:not(.hx-avatar-picker__save)")!.click();
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(host.querySelector(".hx-profile-tab__view")).not.toBeNull());
@@ -82,7 +82,7 @@ it("keeps the saved profile through a stale snapshot and reconciles when it catc
   ), host);
 
   try {
-    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button:last-child")!.click();
     const name = host.querySelector<HTMLInputElement>('.hx-profile-editor input:not([type="color"])')!;
     name.value = "new name";
     name.dispatchEvent(new Event("input", { bubbles: true }));
@@ -120,7 +120,7 @@ it("keeps typed validation errors in edit mode and cancels with focus restored",
   ), host);
 
   try {
-    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button:last-child")!.click();
     const name = host.querySelector<HTMLInputElement>('.hx-profile-editor input:not([type="color"])')!;
     await vi.waitFor(() => expect(document.activeElement).toBe(name));
     name.value = "a display name that is too long";
@@ -132,7 +132,7 @@ it("keeps typed validation errors in edit mode and cancels with focus restored",
 
     name.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await vi.waitFor(() => expect(host.querySelector(".hx-profile-tab__view")).not.toBeNull());
-    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(".hx-profile-tab__header button")));
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(".hx-profile-tab__header button:last-child")));
   } finally {
     dispose();
     host.remove();
@@ -150,7 +150,7 @@ it("edits the accent with presets, a custom color, and a clear option", async ()
   ), host);
 
   try {
-    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button:last-child")!.click();
     const picker = host.querySelector<HTMLElement>(".hx-accent-picker")!;
     for (const tone of ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"]) {
       picker.style.setProperty(`--hx-avatar-${tone}`, accentToHex(tone === "blue" ? 0xa7d6ff : 0xff8fe0));
@@ -214,7 +214,7 @@ it("clears an existing accent", async () => {
     />
   ), host);
   try {
-    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button")!.click();
+    host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button:last-child")!.click();
     const picker = host.querySelector<HTMLElement>(".hx-accent-picker")!;
     for (const tone of ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"]) {
       picker.style.setProperty(`--hx-avatar-${tone}`, accentToHex(0xff8fe0));

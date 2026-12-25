@@ -1,8 +1,9 @@
-import { expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { expect, it, vi } from "vitest";
 import type { PeerSnapshot } from "../../peer/api.js";
 import { DEFAULT_SOCIAL_LIMITS } from "../../social/core/limits.js";
 import type { PersonView } from "./add-friend.js";
-import { friendDetailView } from "./friend-detail.js";
+import { friendDetailView, projectFriendApps, type FriendAppAccess } from "./friend-detail.js";
 
 const person = (id: string, name: string): PersonView => ({ id, name, initials: name[0]!, tone: "pink", description: "" });
 const sluggo = person("sluggo", "sluggo"), nancy = person("nancy", "nancy");
@@ -33,4 +34,28 @@ it("shows a friend's labels, shared groups and the actions they allow", () => {
   expect(friendDetailView(snapshot(["work", "school"]), "sluggo")?.actions).toEqual(["alias", "untag", "remove", "block"]);
   expect(friendDetailView(snapshot([]), "sluggo")?.actions).toEqual(["alias", "tag", "remove", "block"]);
   expect(friendDetailView(snapshot([]), "rollo")).toBeUndefined();
+});
+
+const { cases } = JSON.parse(readFileSync(
+  new URL("../../../../rust/fixtures/inbox/app-visibility.json", import.meta.url), "utf8",
+)) as { cases: (Omit<FriendAppAccess, "id"> & { shared?: boolean; canRequestAccess?: boolean })[] };
+
+it.each(cases)("projects host-confirmed app access: $name", ({ shared, canRequestAccess, ...access }) => {
+  const apps = projectFriendApps([{ id: "app", ...access }]);
+  if (shared === undefined) expect(apps).toEqual([]);
+  else expect(apps).toMatchObject([{ id: "app", shared, canRequestAccess }]);
+});
+
+it("projects only the accepted friend's access and caps the preview after filtering", () => {
+  const read = vi.fn((): FriendAppAccess[] => ["e", "a", "d", "c", "b"].map(id => ({
+    id, name: id, ownerRole: "admin", viewerRole: null, ...(id === "a" ? { visibility: "invite_only" } : {}),
+  })));
+  expect(friendDetailView(snapshot([]), "rollo", read)).toBeUndefined();
+  expect(read).not.toHaveBeenCalled();
+  const view = friendDetailView(snapshot([]), "sluggo", read);
+  expect(read).toHaveBeenCalledExactlyOnceWith("sluggo");
+  expect(view?.apps.map(app => app.id)).toEqual(["b", "c", "d", "e"]);
+  expect(view?.appsPreview.apps.map(app => app.id)).toEqual(["b", "c", "d"]);
+  expect(view?.appsPreview.moreCount).toBe(1);
+  expect(friendDetailView(snapshot([]), "sluggo")?.apps).toEqual([]);
 });

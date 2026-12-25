@@ -3,9 +3,12 @@ use serde_json::{json, Value};
 use crate::{
     friend::FriendStatus,
     identity::{verify_signature, PeerKey},
-    peer::core::{frame, relay, Context, PeerError},
+    peer::{
+        core::{frame, relay, Context, PeerError},
+        Stream,
+    },
     protocol::{
-        decode_with_registry, encode_with_registry, GroupMessage, RegisteredMessage,
+        decode_with_registry, encode_with_registry, negotiate, GroupMessage, RegisteredMessage,
         GROUPS_FEATURE, GROUPS_VERSION, GROUP_KINDS,
     },
     record::canonical_json,
@@ -14,7 +17,7 @@ use crate::{
 
 use super::GroupError;
 
-pub(super) async fn send(ctx: &Context, to: &PeerKey, mut body: Value) -> Result<(), GroupError> {
+pub(super) async fn require_friend(ctx: &Context, to: &PeerKey) -> Result<(), GroupError> {
     let snapshot = ctx.read(ctx.scope([to])).await.map_err(failed)?;
     let friend = snapshot.edges.iter().any(|edge| {
         edge.deleted_at.is_none()
@@ -24,47 +27,36 @@ pub(super) async fn send(ctx: &Context, to: &PeerKey, mut body: Value) -> Result
     if !friend {
         return Err(GroupError::not_a_friend());
     }
+    Ok(())
+}
+
+pub(super) async fn send(ctx: &Context, to: &PeerKey, body: Value) -> Result<(), GroupError> {
+    require_friend(ctx, to).await?;
     if matches!(ctx.state.lock().await.reachability, Reachability::Nobody) {
         return Err(GroupError::unreachable());
     }
 
-    let signed = json!(["haruspex:groups", ctx.options.signer.key(), to, body,]);
-    let bytes = canonical_json(&signed).map_err(|error| GroupError::failed(error.to_string()))?;
-    let signature = ctx.options.signer.sign(bytes.as_bytes()).map_err(failed)?;
-    body.as_object_mut()
-        .ok_or_else(|| GroupError::failed("group message body must be an object"))?
-        .insert(
-            "signature".to_owned(),
-            serde_json::to_value(signature)
-                .map_err(|error| GroupError::failed(error.to_string()))?,
-        );
-    let registered = decode_with_registry(body, GROUP_KINDS)
-        .map_err(|error| GroupError::failed(error.to_string()))?;
-    let RegisteredMessage::Registered(message) = registered else {
-        return Err(GroupError::failed(
-            "group message did not match its registry",
-        ));
-    };
-    let encoded = encode_with_registry(&RegisteredMessage::Registered(message), GROUP_KINDS)
-        .map_err(|error| GroupError::failed(error.to_string()))?;
-    let encoded = frame::encode(&encoded).map_err(failed)?;
+    let local = relay::local_capabilities(ctx);
     let mut unsupported = false;
     for device in ctx.active_devices(to).await.map_err(failed)? {
         let Ok(stream) = ctx.options.transport.dial(&device).await else {
             continue;
         };
+        let _close = CloseStream(stream.as_ref());
         let result = async {
-            let hello = crate::protocol::CoreMessage::Hello {
+            let node_id = ctx
+                .key()
+                .canonical_text()
+                .map_err(|_| PeerError::Invalid("invalid local key"))?;
+            let hello = |version| crate::protocol::CoreMessage::Hello {
                 v: 1,
-                node_id: ctx
-                    .key()
-                    .canonical_text()
-                    .map_err(|_| PeerError::Invalid("invalid local key"))?,
+                node_id: node_id.clone(),
                 username: None,
                 avatar_blob_id: None,
-                capabilities: relay::local_capabilities(ctx),
+                capabilities: local.clone().with_feature(GROUPS_FEATURE, version),
             };
-            stream.send(frame::encode(&hello)?).await?;
+            let mut offered = GROUPS_VERSION;
+            stream.send(frame::encode(&hello(offered))?).await?;
             while let Some(reply) = stream.next_frame().await? {
                 let frame::WireMessage::Core(message) = frame::decode_wire(&reply)? else {
                     continue;
@@ -73,20 +65,30 @@ pub(super) async fn send(ctx: &Context, to: &PeerKey, mut body: Value) -> Result
                     continue;
                 };
                 ctx.observe_version(to, &capabilities);
+                let agreed = negotiate(Some(&local.features), Some(&capabilities.features));
+                let Some(version) = agreed.supports(GROUPS_FEATURE).map(|v| v.min(offered)) else {
+                    return Ok::<bool, PeerError>(false);
+                };
                 if ctx
                     .refuses_version(to, "haruspex:group-invite", stream.as_ref(), false)
                     .await
-                    || capabilities.features.get(GROUPS_FEATURE) != Some(&GROUPS_VERSION)
                 {
-                    return Ok::<bool, PeerError>(false);
+                    return Ok(false);
                 }
-                stream.send(encoded.clone()).await?;
+                // older Rust receivers require an exact feature match on the inbound hello.
+                if version < offered {
+                    offered = version;
+                    stream.send(frame::encode(&hello(offered))?).await?;
+                    continue;
+                }
+                stream
+                    .send(signed_frame(ctx, to, body.clone(), version)?)
+                    .await?;
                 return Ok(true);
             }
             Ok(false)
         }
         .await;
-        stream.close();
         match result {
             Ok(true) => return Ok(()),
             Ok(false) => unsupported = true,
@@ -100,6 +102,48 @@ pub(super) async fn send(ctx: &Context, to: &PeerKey, mut body: Value) -> Result
     } else {
         Err(GroupError::unreachable())
     }
+}
+
+struct CloseStream<'a>(&'a dyn Stream);
+
+impl Drop for CloseStream<'_> {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+fn signed_frame(
+    ctx: &Context,
+    to: &PeerKey,
+    mut body: Value,
+    version: u32,
+) -> Result<Vec<u8>, PeerError> {
+    if version < 2 {
+        for path in ["/card", "/notice/card"] {
+            if let Some(card) = body.pointer_mut(path).and_then(Value::as_object_mut) {
+                card.remove("avatar");
+                card.remove("created_at");
+            }
+        }
+    }
+    let signed = json!(["haruspex:groups", ctx.options.signer.key(), to, body]);
+    let signature = ctx
+        .options
+        .signer
+        .sign(canonical_json(&signed)?.as_bytes())?;
+    body.as_object_mut()
+        .ok_or(PeerError::Invalid("group message body must be an object"))?
+        .insert("signature".to_owned(), serde_json::to_value(signature)?);
+    let registered = decode_with_registry(body, GROUP_KINDS)?;
+    if !matches!(registered, RegisteredMessage::Registered(_)) {
+        return Err(PeerError::Invalid(
+            "group message did not match its registry",
+        ));
+    }
+    Ok(frame::encode(&encode_with_registry(
+        &registered,
+        GROUP_KINDS,
+    )?)?)
 }
 
 pub(super) fn verified_body<'a>(

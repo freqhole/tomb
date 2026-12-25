@@ -6,6 +6,7 @@ pub(crate) use store::{
     seed_groups, SeedGroupMembership, SeedGroupMembershipStatus, SeedGroupRecord,
 };
 
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -13,16 +14,24 @@ use crate::{
     friend::FriendStatus,
     identity::PeerKey,
     protocol::{GroupAnswer, GroupCard, GroupMessage, GroupNoticeKind},
-    social::{LimitReached, OpaqueSocialRecord, SocialLimitName, SocialStore, UnixMillis},
+    social::{
+        LimitReached, OpaqueSocialRecord, SocialLimitName, SocialStore, SocialTransaction,
+        UnixMillis,
+    },
 };
 
 use super::{
+    outbox::{OutboxDelivery, OutboxDraft, OutboxHandler, OutboxItem, OutboxStatus},
     profile::{avatar_reference, is_avatar_data, AvatarExchange},
     Context, PeerCore, PeerError,
 };
 use store::{GroupRecords, Membership, MembershipStatus, OwnedGroup, PendingInvite};
 
 pub use store::PeerGroupsSnapshot;
+pub(super) use store::put as put_record;
+
+pub(super) const GROUP_OUTBOX: &str = "group-invite";
+pub(super) struct GroupOutbox;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -115,6 +124,12 @@ pub struct GroupCreateOptions {
     pub accent: Option<i64>,
     /// the group picture as a data url; members fetch it from the owner.
     pub avatar: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupInviteResult {
+    pub id: String,
+    pub queued: bool,
 }
 
 impl PeerCore {
@@ -212,7 +227,18 @@ impl PeerCore {
         group_id: &str,
         friend: PeerKey,
     ) -> Result<String, GroupError> {
+        self.invite_to_group_with_delivery(group_id, friend)
+            .await
+            .map(|result| result.id)
+    }
+
+    pub async fn invite_to_group_with_delivery(
+        &self,
+        group_id: &str,
+        friend: PeerKey,
+    ) -> Result<GroupInviteResult, GroupError> {
         let ctx = &self.inner;
+        ctx.outbox_start().await.map_err(failed)?;
         let _guard = ctx.group_lock.lock().await;
         active(ctx).await?;
         let records = current(ctx).await.map_err(failed)?;
@@ -234,40 +260,158 @@ impl PeerCore {
                 "friend already has an invitation",
             ));
         }
-        let limits = &ctx.options.limits;
-        limits
-            .check(SocialLimitName::PendingInvites, pending_count(&records))
+        direct::require_friend(ctx, &friend).await?;
+        ctx.check_limit(SocialLimitName::PendingInvites, pending_count(&records))
             .and_then(|()| {
-                limits.check(
+                ctx.check_limit(
                     SocialLimitName::GroupMembers,
                     body.members.len() + body.pending.len(),
                 )
             })?;
         let id = ctx.options.ids.next("group-invite");
-        direct::send(
-            ctx,
-            &friend,
-            json!({
-                "type": "haruspex:group-invite",
-                "v": 1,
-                "group_id": group_id,
-                "invite_id": id,
-                "card": body.card,
-            }),
-        )
-        .await?;
         let mut next = body.clone();
         next.pending.insert(
             0,
             PendingInvite {
                 id: id.clone(),
-                peer: friend,
+                peer: friend.clone(),
             },
         );
-        put_owned(ctx, &next, Some(&group.row), false).await?;
-        Ok(id)
+        store::validate_owned(&next)?;
+        let mut tx = ctx.options.store.begin().await.map_err(failed)?;
+        let staged = async {
+            let item = ctx
+                .outbox_insert(
+                    tx.as_mut(),
+                    OutboxDraft {
+                        id: id.clone(),
+                        kind: GROUP_OUTBOX.into(),
+                        target: friend,
+                        payload_ref: group_id.into(),
+                        expires_at: None,
+                    },
+                )
+                .await?;
+            store::put(
+                tx.as_mut(),
+                store::OWNED_KIND,
+                group_id,
+                &next,
+                Some(&group.row),
+                ctx.options.clock.now(),
+                false,
+            )
+            .await?;
+            Ok::<_, PeerError>(item)
+        }
+        .await;
+        let item = match staged {
+            Ok(item) => {
+                tx.commit().await.map_err(failed)?;
+                item
+            }
+            Err(error) => {
+                tx.rollback().await;
+                return Err(outbox_error(error));
+            }
+        };
+        drop(_guard);
+        let sent = ctx.outbox_committed(item).await.map_err(outbox_error)?;
+        match sent.status {
+            OutboxStatus::Delivered => Ok(GroupInviteResult { id, queued: false }),
+            OutboxStatus::Waiting | OutboxStatus::Pending => {
+                Ok(GroupInviteResult { id, queued: true })
+            }
+            _ => Err(match sent.last_error.as_deref() {
+                Some("unsupported") => GroupError::unsupported(),
+                Some("not_a_friend") => GroupError::not_a_friend(),
+                Some(reason) => GroupError::failed(reason),
+                None => GroupError::failed("group invite was not delivered"),
+            }),
+        }
+    }
+}
+
+fn outbox_error(error: PeerError) -> GroupError {
+    match error {
+        PeerError::LimitReached(limit) => limit.into(),
+        other => failed(other),
+    }
+}
+
+#[async_trait]
+impl OutboxHandler for GroupOutbox {
+    async fn send(&self, ctx: &Context, item: &OutboxItem) -> OutboxDelivery {
+        let group = match current(ctx).await {
+            Ok(records) => records
+                .owned
+                .into_iter()
+                .find(|entry| entry.body.group_id == item.payload_ref),
+            Err(error) => return OutboxDelivery::Retry(error.to_string()),
+        };
+        let Some(group) = group.filter(|entry| {
+            entry
+                .body
+                .pending
+                .iter()
+                .any(|invite| invite.id == item.id && invite.peer == item.target)
+        }) else {
+            return OutboxDelivery::Cancelled;
+        };
+        match direct::send(
+            ctx,
+            &item.target,
+            json!({
+                "type": "haruspex:group-invite", "v": 1, "group_id": item.payload_ref,
+                "invite_id": item.id, "card": group.body.card,
+            }),
+        )
+        .await
+        {
+            Ok(()) => OutboxDelivery::Accepted,
+            Err(error) if error.code == GroupErrorCode::Unreachable => {
+                OutboxDelivery::Retry("unreachable".into())
+            }
+            Err(error) => OutboxDelivery::Fail(error.code.as_str().into()),
+        }
     }
 
+    async fn cancel(
+        &self,
+        ctx: &Context,
+        tx: &mut dyn SocialTransaction,
+        item: &OutboxItem,
+    ) -> Result<(), PeerError> {
+        let now = ctx.options.clock.now();
+        if let Some(mut group) = store::read(tx, now)
+            .await?
+            .owned
+            .into_iter()
+            .find(|entry| entry.body.group_id == item.payload_ref)
+        {
+            let count = group.body.pending.len();
+            group
+                .body
+                .pending
+                .retain(|invite| invite.id != item.id || invite.peer != item.target);
+            if group.body.pending.len() != count {
+                store::put(
+                    tx,
+                    store::OWNED_KIND,
+                    &item.payload_ref,
+                    &group.body,
+                    Some(&group.row),
+                    now,
+                    false,
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PeerCore {
     pub async fn remove_group_member(
         &self,
         group_id: &str,
@@ -420,6 +564,7 @@ pub(super) async fn receive(
     let at = ctx.options.clock.now();
     let records = store::read(tx.as_mut(), at).await?;
     let mut after = None;
+    let mut notice_entry = None;
     let changed = match message {
         GroupMessage::Invite(frame) => {
             if frame.expires_at.is_some_and(|expires| expires <= at)
@@ -433,10 +578,8 @@ pub(super) async fn receive(
                     .any(|entry| entry.body.owner == *from && entry.body.group_id == frame.group_id)
             {
                 false
-            } else if let Err(limited) = ctx
-                .options
-                .limits
-                .check(SocialLimitName::PendingInvites, pending_count(&records))
+            } else if let Err(limited) =
+                ctx.check_limit(SocialLimitName::PendingInvites, pending_count(&records))
             {
                 // an invitation is not a command: past the limit it is dropped and counted.
                 ctx.finding("group_limit_reached", limited);
@@ -545,6 +688,10 @@ pub(super) async fn receive(
                 }
                 GroupNoticeKind::Removed {} | GroupNoticeKind::Deleted {} => true,
             };
+            if !deleted && next.card == entry.body.card {
+                tx.rollback().await;
+                return Ok(false);
+            }
             store::put(
                 tx.as_mut(),
                 store::MEMBERSHIP_KIND,
@@ -555,11 +702,19 @@ pub(super) async fn receive(
                 deleted,
             )
             .await?;
+            let mut row = super::notifications::entry("system",
+                &format!("group:{}:{}", entry.row.id.as_str(), entry.row.revision + 1), at.get(),
+                Some(super::notifications::person(from, None)), "inbox-notification-system");
+            row.target.id = frame.group_id.clone();
+            notice_entry = Some(row);
             true
         }
     };
     if changed {
         tx.commit().await?;
+        if let Some(row) = notice_entry {
+            ctx.add_inbox_entry(row);
+        }
         match after {
             Some(After::Offer) => ctx.start_avatar_exchange(from, AvatarExchange::Publish),
             Some(After::Fetch) => ctx.start_group_pictures(from),
@@ -577,6 +732,20 @@ enum After {
     Offer,
     /// a member fetches an updated group picture from the owner.
     Fetch,
+}
+
+pub(super) async fn owned_members(
+    ctx: &Context,
+    group: &str,
+) -> Result<Option<Vec<PeerKey>>, PeerError> {
+    let mut tx = ctx.options.store.begin().await?;
+    let records = store::read(tx.as_mut(), ctx.options.clock.now()).await;
+    tx.rollback().await;
+    Ok(records?
+        .owned
+        .into_iter()
+        .find(|entry| entry.body.group_id == group)
+        .map(|entry| entry.body.members))
 }
 
 pub(super) async fn snapshot(
@@ -674,7 +843,7 @@ impl From<LimitReached> for GroupError {
 }
 
 fn group_limit(ctx: &Context, records: &GroupRecords) -> Result<(), LimitReached> {
-    ctx.options.limits.check(
+    ctx.check_limit(
         SocialLimitName::Groups,
         records.owned.len() + records.member_of.len(),
     )
@@ -694,6 +863,28 @@ async fn current(ctx: &Context) -> Result<GroupRecords, PeerError> {
     let records = store::read(tx.as_mut(), ctx.options.clock.now()).await;
     tx.rollback().await;
     records
+}
+
+pub(super) async fn inbox_invites(ctx: &Context) -> Result<Vec<crate::inbox::read_model::InboxEntry>, PeerError> {
+    use super::notifications::{entry, invite_actions, person, resolve};
+    use crate::inbox::read_model::InboxEntryState::Resolved;
+
+    let now = ctx.options.clock.now();
+    Ok(current(ctx).await?.all_memberships.into_iter().map(|item| {
+        let mut row = entry("group-invite", item.row.id.as_str(), item.row.updated_at,
+            Some(person(&item.body.owner, None)), "inbox-summary-group");
+        row.target.id = item.body.invite_id;
+        let how = if item.body.status == MembershipStatus::Member { Some("accepted") }
+            else if item.row.deleted_at.is_some() { Some("declined") }
+            else if item.body.expires_at.is_some_and(|at| at <= now) { Some("expired") }
+            else { None };
+        if let Some(how) = how {
+            resolve(&mut row, Resolved, how, item.row.updated_at);
+        } else {
+            row.actions = invite_actions();
+        }
+        row
+    }).collect())
 }
 
 async fn active(ctx: &Context) -> Result<(), GroupError> {

@@ -38,6 +38,9 @@ pub use self::core::model::{
     FriendOutcome, FriendRequestStatus, OutboundRequest, PendingRequest, RelayedOutcome,
     RelayedRequest,
 };
+pub use self::core::ordered::{
+    select_ordered_page, OrderedCursor, OrderedEntry, OrderedPage, ORDERED_PAGE_MAX,
+};
 pub use self::core::owner::{SocialOwner, SocialOwnerError};
 pub use self::core::primitives::{EffectId, RecordId, RequestId, UnixMillis, MAX_UNIX_MILLIS};
 pub use access::rules::{authorize, AuthorizationDecision, AuthorizationPolicy, UnlistedAppPolicy};
@@ -90,8 +93,14 @@ pub use request::origin::{
     statement_bytes, SignedOriginVerifier, FRIEND_OUTCOME_DOMAIN, FRIEND_REQUEST_DOMAIN,
 };
 pub use request::rate::{record_friend_request_attempt, RequestRateDecision, RequestRateError};
-pub(crate) use request::wire::REQUEST_INTRODUCTION_KEY;
-pub use request::wire::{friend_outcome_body, friend_request_body, SenderProfile};
+pub use request::tickets::{
+    check_ticket_bundles, inline_tickets, ticket_count, CheckedTickets, TicketRefusal,
+    TicketRefusalReason, FRIEND_TICKETS_MAX_BYTES, MAX_TICKET_BUNDLES,
+};
+pub(crate) use request::wire::{claimed_apps, REQUEST_INTRODUCTION_KEY};
+pub use request::wire::{attach_tickets, friend_outcome_body, friend_request_body, SenderProfile};
+#[cfg(feature = "test-utils")]
+pub(crate) use request::wire::{request_apps, REQUEST_APPS_KEY};
 pub use service::relay::{
     RelayDelivery, RelayEvent, RelayOriginBinding, RelayOriginVerifier, SocialRelayEngine,
 };

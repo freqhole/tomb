@@ -3,7 +3,7 @@ import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { useT } from "../i18n/context.jsx";
 import { PersonProfileRef } from "../people/person-profile-ref.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
-import { Button, Inline } from "../primitives/index.js";
+import { Button } from "../primitives/index.js";
 
 export function GroupInvitations(props: {
   invitations: PeerGroupsSnapshot["invites"];
@@ -33,15 +33,15 @@ export function GroupInvitations(props: {
         <HxPresentationCard card={invitation.group} />
         <p><PersonProfileRef person={invitation.group.owner}
           label={t("groups-owner", { name: invitation.group.owner.name })} /></p>
-        <Inline wrap>
+        <div class="hx-actions">
+          <Button variant="secondary" disabled={busy()} onClick={() => { void respond(invitation.id, "decline"); }}>
+            {t("groups-invitation-decline")}
+          </Button>
           <Button variant="primary" data-tour="group-invitation-accept"
             disabled={busy()} onClick={() => { void respond(invitation.id, "accept"); }}>
             {t("groups-invitation-accept")}
           </Button>
-          <Button variant="secondary" disabled={busy()} onClick={() => { void respond(invitation.id, "decline"); }}>
-            {t("groups-invitation-decline")}
-          </Button>
-        </Inline>
+        </div>
       </section>
     )}</For>
   </>;

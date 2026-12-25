@@ -1,63 +1,42 @@
-// the relay wire: four haruspex-namespaced messages, sent only on a stream whose hello and hello-ok
-// both advertised RELAY_ITEMS_FEATURE. a put is answered by an ack, a batch of items by the ids taken.
+// the relay wire: haruspex-namespaced messages, sent only on a stream whose hello and hello-ok both
+// advertised RELAY_ITEMS_FEATURE. a put is answered by an ack, a batch of items by the ids taken;
+// version 2 adds the header fields and the get, list, retract, purge and info exchanges. the
+// schemas are generated from the rust types; a version 1 message reads exactly as before.
 
-import { z } from "zod";
+import type { z } from "zod";
 
-import { fromBase64url } from "../identity/foundation/base64url.js";
 import type { KindEntry } from "../protocol/messages.js";
+import {
+  RelayAckSchema, RelayGetSchema, RelayInfoSchema, RelayItemsSchema, RelayLimitsSchema,
+  RelayListingSchema, RelayListSchema, RelayPurgeSchema, RelayPutSchema, RelayRemovedSchema,
+  RelayRetractSchema, RelayTakenSchema,
+  type RelayAck, type RelayGet, type RelayInfo, type RelayItems, type RelayLimits, type RelayList,
+  type RelayListing, type RelayPurge, type RelayPut, type RelayRemoved, type RelayRetract,
+  type RelayTaken,
+} from "../protocol/codegen/schema.js";
 import { reserveHaruspexKinds } from "../protocol/registry.js";
 
+export type {
+  RelayAck, RelayGet, RelayInfo, RelayItems, RelayLimits, RelayList, RelayListing, RelayPurge,
+  RelayPut, RelayRemoved, RelayRetract, RelayTaken,
+};
+
 export const RELAY_ITEMS_FEATURE = "relay-items";
-export const RELAY_ITEMS_VERSION = 1;
+/** the version this peer advertises. */
+export const RELAY_ITEMS_VERSION = 2;
+export const RELAY_ITEMS_MAX_V = 2;
 export const MAX_RELAY_BATCH = 20;
+export const MAX_RELAY_LIST = 100;
+/** the payload ceiling of a version 1 message. */
 export const MAX_RELAY_PAYLOAD_BYTES = 16 * 1024;
+/** the payload ceiling of a version 2 message; each kind's row caps it lower. */
+export const MAX_RELAY_V2_PAYLOAD_BYTES = 1024 * 1024;
+/** the only kind fetched by locator. */
+export const RELAY_LOCATOR_KIND = "haruspex:backup";
 
-const version = z.number().int().nonnegative().max(1).default(1);
-const text = (max: number) => z.string().min(1).max(max);
-const kind = text(64);
-const id = text(128);
-const payload = z.string().max(Math.ceil(MAX_RELAY_PAYLOAD_BYTES * 4 / 3)).refine(
-  (value) => (fromBase64url(value)?.length ?? Infinity) <= MAX_RELAY_PAYLOAD_BYTES,
-  { message: "payload must be unpadded base64url of at most 16 KiB" },
-);
-
-const RelayPutSchema = z.object({
-  type: z.literal("haruspex:relay-put"),
-  v: version,
-  kind,
-  target: text(256),
-  payload,
-});
-
-const RelayAckSchema = z.object({
-  type: z.literal("haruspex:relay-ack"),
-  v: version,
-  id,
-  result: z.enum(["stored", "duplicate", "refused"]),
-  // the RelayRefusal reasons, plus "invalid" for a friend statement whose signature does not check.
-  reason: z.enum([
-    "not_a_friend", "policy_off", "too_large", "expired", "full",
-    "too_many_from_peer", "too_many_for_target", "invalid",
-  ]).optional(),
-});
-
-const RelayItemsSchema = z.object({
-  type: z.literal("haruspex:relay-items"),
-  v: version,
-  items: z.array(z.object({ id, kind, payload })).max(MAX_RELAY_BATCH),
-});
-
-const RelayTakenSchema = z.object({
-  type: z.literal("haruspex:relay-taken"),
-  v: version,
-  ids: z.array(id).max(MAX_RELAY_BATCH),
-});
-
-export type RelayPut = z.infer<typeof RelayPutSchema>;
-export type RelayAck = z.infer<typeof RelayAckSchema>;
-export type RelayItems = z.infer<typeof RelayItemsSchema>;
-export type RelayTaken = z.infer<typeof RelayTakenSchema>;
-export type RelayMessage = RelayPut | RelayAck | RelayItems | RelayTaken;
+export type RelayMessage =
+  | RelayPut | RelayAck | RelayItems | RelayTaken | RelayGet | RelayList | RelayListing
+  | RelayRetract | RelayPurge | RelayRemoved | RelayInfo | RelayLimits;
 
 function entry<M extends RelayMessage>(
   ty: M["type"],
@@ -65,7 +44,7 @@ function entry<M extends RelayMessage>(
   schema: z.ZodType<M, unknown>,
 ): KindEntry<RelayMessage> {
   const parse = (value: unknown) => schema.parse(value);
-  return { ty, request, max_v: 1, decode: parse, encode: (message) => parse(message) };
+  return { ty, request, max_v: RELAY_ITEMS_MAX_V, decode: parse, encode: (message) => parse(message) };
 }
 
 /** the relay kinds for the additional-kinds registry. */
@@ -74,4 +53,12 @@ export const RELAY_ITEM_KINDS: readonly KindEntry<RelayMessage>[] = reserveHarus
   entry("haruspex:relay-ack", false, RelayAckSchema),
   entry("haruspex:relay-items", true, RelayItemsSchema),
   entry("haruspex:relay-taken", false, RelayTakenSchema),
+  entry("haruspex:relay-get", true, RelayGetSchema),
+  entry("haruspex:relay-list", true, RelayListSchema),
+  entry("haruspex:relay-listing", false, RelayListingSchema),
+  entry("haruspex:relay-retract", true, RelayRetractSchema),
+  entry("haruspex:relay-purge", true, RelayPurgeSchema),
+  entry("haruspex:relay-removed", false, RelayRemovedSchema),
+  entry("haruspex:relay-info", true, RelayInfoSchema),
+  entry("haruspex:relay-limits", false, RelayLimitsSchema),
 ]);

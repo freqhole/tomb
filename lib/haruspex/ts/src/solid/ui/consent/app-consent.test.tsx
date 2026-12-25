@@ -6,10 +6,10 @@ import type { ConnectedAppView } from "../../../panel/view-models/consent.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { ConnectedApps } from "./app-consent.jsx";
 
-const icon = `data:image/png;base64,${"A".repeat(64)}`;
+const icon = `data:image/png;base64,${"A".repeat(87_382)}==`;
 const apps: ConnectedAppView[] = [
   { id: "player", app: "record player", read: ["profile", "friends"], write: [], expires: "never", icon, description: "x".repeat(200) },
-  { id: "notes", app: "notes", read: [], write: ["notes"], expires: "never", icon: `data:image/png;base64,${"A".repeat(70_000)}` },
+  { id: "notes", app: "notes", read: [], write: ["notes"], expires: "never", icon: `data:image/png;base64,${"A".repeat(87_383)}=` },
 ];
 
 let cleanup: (() => void) | undefined;

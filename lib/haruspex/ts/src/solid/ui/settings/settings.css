@@ -13,8 +13,7 @@
 .hx-relay-settings__list { display: grid; gap: var(--hx-space-3); margin: 0; padding: 0; list-style: none; }
 .hx-relay-settings__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-3); }
 .hx-relay-settings__label { flex: 1; overflow-wrap: anywhere; }
-.hx-relay-settings__confirm { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); padding: var(--hx-space-3); border: var(--hx-border-thin) solid var(--hx-danger); border-radius: var(--hx-radius-sm); }
-.hx-relay-settings__confirm p { flex-basis: 100%; }
+.hx-relay-settings__confirm { display: grid; gap: var(--hx-space-2); padding: var(--hx-space-3); border: var(--hx-border-thin) solid var(--hx-danger); border-radius: var(--hx-radius-sm); }
 .hx-relay-settings__add { display: grid; gap: var(--hx-space-2); }
 .hx-relay-settings__add button { justify-self: start; }
 .hx-relay-settings__input { min-width: 0; padding: var(--hx-space-2) var(--hx-space-3); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface); color: var(--hx-text); font: inherit; }
@@ -70,4 +69,3 @@
 .hx-destroy-sheet__instruction strong { color: var(--hx-danger); font-family: monospace; }
 .hx-destroy-sheet__input { width: 100%; padding: var(--hx-space-2) var(--hx-space-3); border: var(--hx-border-thin) solid var(--hx-danger); border-radius: var(--hx-radius-sm); background: var(--hx-surface); color: var(--hx-text); font: inherit; font-family: monospace; }
 .hx-destroy-sheet__input:focus-visible, .hx-destroy-sheet button:focus-visible, .hx-danger-zone__action:focus-visible { outline: var(--hx-border-focus) solid var(--hx-danger); outline-offset: var(--hx-border-focus); }
-.hx-destroy-sheet__actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }

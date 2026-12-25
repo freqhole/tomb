@@ -17,7 +17,7 @@ use tokio::sync::{watch, OwnedMutexGuard};
 use crate::{
     devices::{create_genesis, link::LinkBundle, DeviceOp},
     identity::{Ed25519Signer, PeerKey},
-    social::{PresenceAudience, ProfileRules, Reachability},
+    social::{PresenceAudience, ProfileRules, Reachability, MAX_UNIX_MILLIS},
 };
 
 use super::{ChangeHook, Clock, PeerCore, RequestsAnswer, SettingsPatch, Transport};
@@ -33,6 +33,8 @@ pub struct CreateIdentityInput {
     pub name: String,
     pub bio: Option<String>,
     pub avatar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<i64>,
     pub settings: Option<BootstrapSettings>,
 }
 
@@ -42,6 +44,7 @@ impl CreateIdentityInput {
             name: name.into(),
             bio: None,
             avatar: None,
+            accent: None,
             settings: None,
         }
     }
@@ -77,6 +80,12 @@ impl CreateIdentityInput {
                 return Err(invalid(ProfileField::Avatar, "avatar_invalid"));
             }
         }
+        if self
+            .accent
+            .is_some_and(|accent| !(-MAX_UNIX_MILLIS..=MAX_UNIX_MILLIS).contains(&accent))
+        {
+            return Err(invalid(ProfileField::Accent, "accent_invalid"));
+        }
         Ok(self)
     }
 }
@@ -96,6 +105,7 @@ pub enum ProfileField {
     Name,
     Bio,
     Avatar,
+    Accent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
@@ -405,6 +415,7 @@ impl Bootstrap {
                 presence: answers.presence_audience,
                 requests: answers.requests,
                 reachability: answers.reachability,
+                ..Default::default()
             };
             if let Err(error) = peer.settings_seed(patch).await {
                 let _ = peer.shutdown().await;

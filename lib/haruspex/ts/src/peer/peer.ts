@@ -1,4 +1,4 @@
-import type { Peer } from "./api.js";
+import type { LocalPeer } from "./api.js";
 import {
   assemblePeer,
   createPeerFromLink,
@@ -8,10 +8,37 @@ import {
 import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 
 export type {
-  LimitReached, OwnProfile, Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerLinkOffer, PeerProfile, PeerResult,
-  PeerSnapshot, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability, SocialLimitCounts, SocialLimits,
+  LimitReached, LocalPeer, OwnProfile, Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerFinding, PeerLinkOffer, PeerProfile, PeerResult,
+  PeerAccessSnapshot, PeerSettingsApi, PeerSnapshot, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability,
+  RelayConnections, RelayUse, SocialLimitCounts, SocialLimits,
 } from "./api.js";
+export type { AppRegistration, AppResult, PeerApps } from "./apps.js";
+export type { AppConsent, ScopedPeer, ScopedResult } from "./apps.js";
+export type { PeerAccess, KnockFailure, KnockResult } from "./access.js";
+export { PeerAdminError } from "./admin.js";
+export type {
+  AdminFailureReason, AdminInvite, AdminInviteOptions, AdminMember, AdminMemberListOptions, AdminRequest, AdminRequestDecision,
+  AdminRequestFilter, AdminRequestOutcome, AdminResource, GrantableAdminRole, LocalAdminAuthority,
+  LocalAdminSession, PeerAdmin,
+} from "./admin.js";
+export type { KnocksAnswer } from "./core/settings/rules.js";
+export type {
+  CarrierReceipt, ChatCarrierEnvelope, Ciphertext, CiphertextCarrier, OpenedChat, PeerChatOptions, SealPort,
+} from "./chat.js";
+export type { PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter, ShareSendResult } from "./shares.js";
+export {
+  backupCatalogKey, type BackupEnabled, type BackupReason, type BackupReasonCode, type BackupRestored, type BackupResult,
+  type BackupState, type BackupStatus, type PeerBackup, type PrfUnavailable,
+} from "./backup.js";
+export type {
+  InboxCounts, InboxEntry, InboxEntryState, InboxFilter, InboxKind, InboxListOptions, InboxListSource, InboxMessage,
+  InboxResult, Notification, NotificationFilter, NotificationPolicy, NotificationSink, PeerEvent, PeerInbox, PeerNotifications,
+} from "../inbox/read-model/contracts.js";
 export type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "./groups.js";
+export type {
+  OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft, OutboxFailure, OutboxFilter, OutboxItem,
+  OutboxKind, OutboxPage, OutboxResult, PeerOutbox,
+} from "./outbox.js";
 export type { LinkApprovalGate } from "../devices/link/existing.js";
 export type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 export type { DevicePlatform } from "../sync/records.js";
@@ -40,6 +67,6 @@ export type {
   WebBootstrapStores,
 } from "./bootstrap/web.js";
 
-export function createPeer(options: PeerOptions): Peer {
+export function createPeer(options: PeerOptions): LocalPeer {
   return assemblePeer(options).peer;
 }

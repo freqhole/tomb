@@ -9,19 +9,24 @@ import { decodeWithRegistry, encodeMessageWithRegistry } from "../../../protocol
 import { negotiate, type FeatureMap } from "../../../protocol/features.js";
 import type { CoreMessage } from "../../../protocol/messages.js";
 import { RELAY_ITEM_KINDS, RELAY_ITEMS_FEATURE, type RelayMessage } from "../../../relay/messages.js";
+import {
+  SEAL_TICKETS_FEATURE, SEAL_TICKETS_KINDS, SEAL_TICKETS_VERSION, type SealTicketsMessage,
+} from "../../../seal/tickets.js";
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import type { Stream } from "../../../transport/ports.js";
 import type { CoreContext, RelayExchange } from "../context.js";
 import { dialDevice, dialIdentity } from "../devices/dial.js";
 import { GROUP_FEATURES, GROUP_KINDS, type GroupMessage } from "../groups/wire.js";
 
-const KINDS = [...RELAY_ITEM_KINDS, ...DEVICE_OPS_KINDS, ...AVATAR_MESSAGE_KINDS, ...GROUP_KINDS];
-type RegisteredMessage = RelayMessage | DeviceOpsMessage | AvatarMessage | GroupMessage;
+const KINDS = [...RELAY_ITEM_KINDS, ...DEVICE_OPS_KINDS, ...AVATAR_MESSAGE_KINDS, ...GROUP_KINDS, ...SEAL_TICKETS_KINDS];
+type RegisteredMessage = RelayMessage | DeviceOpsMessage | AvatarMessage | GroupMessage | SealTicketsMessage;
 export type WireMessage = CoreMessage | RegisteredMessage;
 export const RELAY_PULL_FEATURE = "relay-pull";
 export const PULL_TIMEOUT_MS = 10_000;
 
 interface Session extends RelayExchange {
+  /** the relay-items version both sides agreed on. */
+  readonly version: number;
   close(): void;
 }
 
@@ -52,6 +57,7 @@ export async function hello(ctx: CoreContext, type: AvatarHello["type"], device:
     ...AVATAR_FEATURES,
     ...GROUP_FEATURES,
     ...(ctx.devices && { [DEVICE_OPS_FEATURE]: DEVICE_OPS_VERSION }),
+    ...(ctx.options.chat && { [SEAL_TICKETS_FEATURE]: SEAL_TICKETS_VERSION }),
     ...(pull && { [RELAY_PULL_FEATURE]: 1 }),
   };
   const { agent } = ctx.versions;
@@ -102,6 +108,7 @@ export async function openSession(
     return true;
   } : undefined);
   const next = async () => (await incoming.next()).value as WireMessage | undefined;
+  let version: number | undefined;
   try {
     if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
     await stream.send(encodeWire(await hello(ctx, "hello", device, pulls !== undefined)));
@@ -109,8 +116,9 @@ export async function openSession(
     if (answer?.type === "hello-ok") {
       ctx.versions.observe(to, answer.capabilities);
       ctx.track(ctx.avatars.observe(device, answer));
+      version = negotiate(ctx.relay.features, answer.capabilities.features).supports(RELAY_ITEMS_FEATURE);
     }
-    if (answer?.type !== "hello-ok" || !agrees(ctx, answer.capabilities.features)) {
+    if (answer?.type !== "hello-ok" || version === undefined) {
       close();
       return answer === undefined ? "unreachable" : "silent";
     }
@@ -119,6 +127,7 @@ export async function openSession(
     throw error;
   }
   return {
+    version,
     send: (message) => stream.send(encodeWire(message)),
     async reply() {
       for (let message = await next(); message !== undefined; message = await next()) {

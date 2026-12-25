@@ -544,6 +544,40 @@ mod storage {
         }
     }
 
+    #[tokio::test]
+    async fn first_run_accent_and_avatar_persist_across_reopen() {
+        let root = tempfile::tempdir().unwrap();
+        let bootstrap = open_bootstrap(BootstrapOptions::new(root.path()))
+            .await
+            .unwrap();
+        let mut invalid = CreateIdentityInput::new("nancy");
+        invalid.accent = Some(i64::MAX);
+        assert!(matches!(
+            bootstrap.create_identity(invalid).await,
+            Err(haruspex::peer::bootstrap::BootstrapError::InvalidProfile { error, .. }) if error == "accent_invalid"
+        ));
+        let mut profile = CreateIdentityInput::new("nancy");
+        profile.avatar = Some(AVATAR.into());
+        profile.accent = Some(7);
+        bootstrap.create_identity(profile).await.unwrap();
+        let BootstrapState::Ready { peer } = bootstrap.state() else {
+            panic!("expected a ready peer");
+        };
+        peer.shutdown().await.unwrap();
+        drop(bootstrap);
+
+        let reopened = open_bootstrap(BootstrapOptions::new(root.path()))
+            .await
+            .unwrap();
+        reopened.open().await.unwrap();
+        let BootstrapState::Ready { peer } = reopened.state() else {
+            panic!("expected the stored identity to reopen");
+        };
+        let card = peer.profile_get().await.unwrap().card;
+        assert_eq!(card.accent, Some(7));
+        assert!(card.avatar.is_some());
+    }
+
     #[cfg(feature = "iroh")]
     mod seeded {
         use super::*;

@@ -1,13 +1,27 @@
-//! the relay store over sqlite (`relay_items`, migration 0017).
+//! the relay store over sqlite (`relay_items` and `relay_slots`, migrations 0017 and 0023).
 
 use async_trait::async_trait;
-use sqlx::{Row, SqlitePool};
+use sqlx::query::Query;
+use sqlx::sqlite::SqliteArguments;
+use sqlx::{AssertSqlSafe, QueryBuilder, Row, Sqlite, SqliteConnection, SqlitePool};
 
-use super::policy::{check_put, held_expiry, RelayHeld};
-use super::store::{RelayItem, RelayPolicy, RelayPutResult, RelayStore};
+use super::policy::{bound_locator, check_binding, check_put, held_expiry, RelayHeld};
+use super::store::{
+    PurgeScope, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal, RelayStore, SlotBinding,
+    VerifiedProof,
+};
+use super::target::RelayTarget;
 use crate::error::StoreError;
 use crate::identity::PeerKey;
 use crate::social::UnixMillis;
+
+const COLUMNS: &str =
+    "id, kind, target, author, payload, expires_at, handed_by, received_at, suite, slot";
+
+/// the bindings whose last item is gone; run after every delete.
+const DROP_ORPHAN_SLOTS: &str = "DELETE FROM relay_slots WHERE NOT EXISTS (
+     SELECT 1 FROM relay_items
+     WHERE relay_items.target = relay_slots.target AND relay_items.kind = relay_slots.kind)";
 
 #[derive(Debug, Clone)]
 pub struct SqliteRelayStore {
@@ -17,6 +31,43 @@ pub struct SqliteRelayStore {
 impl SqliteRelayStore {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
+    }
+
+    /// deletes the rows `filter` selects (a `WHERE` clause body), then the orphaned bindings.
+    async fn delete(
+        &self,
+        filter: impl FnOnce(&mut QueryBuilder<Sqlite>),
+    ) -> Result<u64, StoreError> {
+        let mut query = QueryBuilder::new("DELETE FROM relay_items WHERE ");
+        filter(&mut query);
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let done = query.build().execute(&mut *tx).await?;
+        sqlx::query(DROP_ORPHAN_SLOTS).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(done.rows_affected())
+    }
+
+    /// the items of `target`, oldest first, narrowed by `filter` (an `AND` clause body).
+    async fn select(
+        &self,
+        target: &RelayTarget,
+        filter: impl FnOnce(&mut QueryBuilder<Sqlite>),
+        limit: usize,
+    ) -> Result<Vec<RelayItem>, StoreError> {
+        let mut query =
+            QueryBuilder::new(format!("SELECT {COLUMNS} FROM relay_items WHERE target = "));
+        query.push_bind(target.to_string()).push(" AND ");
+        filter(&mut query);
+        query
+            .push(" ORDER BY received_at, id LIMIT ")
+            .push_bind(i64::try_from(limit).unwrap_or(i64::MAX));
+        query
+            .build()
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(item_from_row)
+            .collect()
     }
 }
 
@@ -35,13 +86,146 @@ fn item_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<RelayItem, StoreError>
     Ok(RelayItem {
         id: row.get("id"),
         kind: row.get("kind"),
-        target: peer("target")?,
+        target: row.get::<&str, _>("target").parse().map_err(corrupt)?,
         from: peer("author")?,
         payload: row.get("payload"),
         expires_at: millis("expires_at")?,
         handed_by: peer("handed_by")?,
         received_at: millis("received_at")?,
+        suite: row.get("suite"),
+        slot: row.get("slot"),
     })
+}
+
+/// the `IN (...)` list of `ids`; sqlite reads an empty list as matching nothing.
+fn push_ids(query: &mut QueryBuilder<Sqlite>, ids: &[String]) {
+    query.push("id IN (");
+    let mut list = query.separated(", ");
+    for id in ids {
+        list.push_bind(id.clone());
+    }
+    query.push(")");
+}
+
+/// the rows `item` replaces (see `policy::replaces`), as a clause and its binds.
+const REPLACED: &str =
+    "? IS NOT NULL AND target = ? AND kind = ? AND slot IS ? AND (? OR handed_by = ?)";
+
+fn bind_replaced<'q>(
+    query: Query<'q, Sqlite, SqliteArguments>,
+    item: &RelayItem,
+    handed_by: &str,
+    any_sender: bool,
+) -> Query<'q, Sqlite, SqliteArguments> {
+    query
+        .bind(item.slot.clone())
+        .bind(item.target.to_string())
+        .bind(item.kind.clone())
+        .bind(item.slot.clone())
+        .bind(any_sender)
+        .bind(handed_by.to_owned())
+}
+
+async fn binding(
+    conn: &mut SqliteConnection,
+    kind: &str,
+    locator: &[u8; 32],
+) -> Result<Option<SlotBinding>, StoreError> {
+    let row = sqlx::query(
+        "SELECT write_pub, seq, updated_at FROM relay_slots WHERE kind = ? AND target = ?",
+    )
+    .bind(kind)
+    .bind(RelayTarget::Locator(*locator).to_string())
+    .fetch_optional(conn)
+    .await?;
+    row.map(|row| {
+        Ok(SlotBinding {
+            kind: kind.to_owned(),
+            locator: *locator,
+            write_pub: PeerKey::parse(row.get("write_pub")).map_err(corrupt)?,
+            seq: u64::try_from(row.get::<i64, _>("seq")).map_err(corrupt)?,
+            updated_at: UnixMillis::new(row.get("updated_at")).map_err(corrupt)?,
+        })
+    })
+    .transpose()
+}
+
+/// counts what is held, leaving out what `item` replaces, checks the caps and stores the item
+/// in the open transaction.
+async fn put_in(
+    conn: &mut SqliteConnection,
+    item: &RelayItem,
+    policy: &RelayPolicy,
+    proof: Option<RelayRefusal>,
+    any_sender: bool,
+) -> Result<RelayPutResult, StoreError> {
+    let target = item.target.to_string();
+    let handed_by = peer_text(&item.handed_by)?;
+    let counted = format!(
+        "WITH kept AS (SELECT target, handed_by, length(payload) AS size FROM relay_items
+                       WHERE NOT ({REPLACED}))
+         SELECT
+           EXISTS (SELECT 1 FROM relay_items WHERE target = ? AND id = ?) AS duplicate,
+           COUNT(*) AS total,
+           COALESCE(SUM(size), 0) AS bytes,
+           COALESCE(SUM(handed_by = ?), 0) AS from_peer,
+           COALESCE(SUM(CASE WHEN handed_by = ? THEN size END), 0) AS bytes_from_peer,
+           COALESCE(SUM(target = ?), 0) AS for_target,
+           COALESCE(SUM(CASE WHEN target = ? THEN size END), 0) AS bytes_for_target
+         FROM kept"
+    );
+    let row = bind_replaced(
+        sqlx::query(AssertSqlSafe(counted)),
+        item,
+        &handed_by,
+        any_sender,
+    )
+    .bind(&target)
+    .bind(&item.id)
+    .bind(&handed_by)
+    .bind(&handed_by)
+    .bind(&target)
+    .bind(&target)
+    .fetch_one(&mut *conn)
+    .await?;
+    let count = |column: &str| row.get::<i64, _>(column) as u64;
+    let held = RelayHeld {
+        duplicate: row.get("duplicate"),
+        total: count("total"),
+        from_peer: count("from_peer"),
+        for_target: count("for_target"),
+        bytes: count("bytes"),
+        bytes_from_peer: count("bytes_from_peer"),
+        bytes_for_target: count("bytes_for_target"),
+    };
+    let result = check_put(item, policy, &held, proof);
+    if result == RelayPutResult::Stored {
+        let replaced = format!("DELETE FROM relay_items WHERE {REPLACED}");
+        bind_replaced(
+            sqlx::query(AssertSqlSafe(replaced)),
+            item,
+            &handed_by,
+            any_sender,
+        )
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(AssertSqlSafe(format!(
+            "INSERT INTO relay_items ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        )))
+        .bind(&item.id)
+        .bind(&item.kind)
+        .bind(&target)
+        .bind(peer_text(&item.from)?)
+        .bind(&item.payload)
+        .bind(held_expiry(item, policy).get())
+        .bind(&handed_by)
+        .bind(item.received_at.get())
+        .bind(&item.suite)
+        .bind(&item.slot)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(result)
 }
 
 #[async_trait]
@@ -51,42 +235,129 @@ impl RelayStore for SqliteRelayStore {
         item: &RelayItem,
         policy: &RelayPolicy,
     ) -> Result<RelayPutResult, StoreError> {
-        let target = peer_text(&item.target)?;
-        let handed_by = peer_text(&item.handed_by)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let row = sqlx::query(
-            "SELECT
-               EXISTS (SELECT 1 FROM relay_items WHERE id = ?) AS duplicate,
-               (SELECT COUNT(*) FROM relay_items) AS total,
-               (SELECT COUNT(*) FROM relay_items WHERE handed_by = ?) AS from_peer,
-               (SELECT COUNT(*) FROM relay_items WHERE target = ?) AS for_target",
+        let result = put_in(&mut tx, item, policy, None, false).await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    async fn for_target(
+        &self,
+        target: &RelayTarget,
+        limit: usize,
+    ) -> Result<Vec<RelayItem>, StoreError> {
+        self.select(
+            target,
+            |query| {
+                query.push("1");
+            },
+            limit,
         )
-        .bind(&item.id)
-        .bind(&handed_by)
-        .bind(&target)
-        .fetch_one(&mut *tx)
+        .await
+    }
+
+    async fn get(
+        &self,
+        target: &RelayTarget,
+        ids: &[String],
+    ) -> Result<Vec<RelayItem>, StoreError> {
+        self.select(target, |query| push_ids(query, ids), ids.len())
+            .await
+    }
+
+    async fn list(
+        &self,
+        target: &RelayTarget,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<RelayItem>, StoreError> {
+        let after = after.map(str::to_owned);
+        let target_text = target.to_string();
+        // past the cursor item; a cursor that is no longer held matches no row, so all are kept.
+        self.select(
+            target,
+            |query| {
+                query
+                    .push("NOT EXISTS (SELECT 1 FROM relay_items AS cursor WHERE cursor.target = ")
+                    .push_bind(target_text)
+                    .push(" AND cursor.id = ")
+                    .push_bind(after)
+                    .push(
+                        " AND (relay_items.received_at, relay_items.id)
+                              <= (cursor.received_at, cursor.id))",
+                    );
+            },
+            limit,
+        )
+        .await
+    }
+
+    async fn remove(&self, target: &RelayTarget, ids: &[String]) -> Result<(), StoreError> {
+        let target = target.to_string();
+        self.delete(|query| {
+            query.push("target = ").push_bind(target).push(" AND ");
+            push_ids(query, ids);
+        })
         .await?;
-        let count = |column: &str| row.get::<i64, _>(column) as u64;
-        let held = RelayHeld {
-            duplicate: row.get("duplicate"),
-            total: count("total"),
-            from_peer: count("from_peer"),
-            for_target: count("for_target"),
+        Ok(())
+    }
+
+    async fn retract(&self, handed_by: &PeerKey, ids: &[String]) -> Result<u64, StoreError> {
+        let handed_by = peer_text(handed_by)?;
+        self.delete(|query| {
+            query
+                .push("handed_by = ")
+                .push_bind(handed_by)
+                .push(" AND ");
+            push_ids(query, ids);
+        })
+        .await
+    }
+
+    async fn purge(&self, scope: PurgeScope) -> Result<u64, StoreError> {
+        let (target, peer) = match scope {
+            PurgeScope::Target(target) => (target, None),
+            PurgeScope::HandedBy { target, peer } => (target, Some(peer_text(&peer)?)),
         };
-        let result = check_put(item, policy, &held);
-        if result == RelayPutResult::Stored {
+        self.delete(|query| {
+            query.push("target = ").push_bind(target.to_string());
+            if let Some(peer) = peer {
+                query.push(" AND handed_by = ").push_bind(peer);
+            }
+        })
+        .await
+    }
+
+    async fn expire(&self, now: UnixMillis) -> Result<u64, StoreError> {
+        self.delete(|query| {
+            query.push("expires_at <= ").push_bind(now.get());
+        })
+        .await
+    }
+
+    async fn bind_and_put(
+        &self,
+        item: &RelayItem,
+        proof: &VerifiedProof,
+        policy: &RelayPolicy,
+    ) -> Result<RelayPutResult, StoreError> {
+        let locator = bound_locator(item)?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let bound = binding(&mut tx, &item.kind, &locator).await?;
+        let checked = check_binding(bound.as_ref(), proof, item, policy);
+        let result = put_in(&mut tx, item, policy, checked.as_ref().err().copied(), true).await?;
+        if let (RelayPutResult::Stored, Ok(write_pub)) = (result, checked) {
             sqlx::query(
-                "INSERT INTO relay_items
-                   (id, kind, target, author, payload, expires_at, handed_by, received_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO relay_slots (kind, target, write_pub, seq, updated_at)
+                 VALUES (?, ?, ?, ?, ?)",
             )
-            .bind(&item.id)
             .bind(&item.kind)
-            .bind(&target)
-            .bind(peer_text(&item.from)?)
-            .bind(&item.payload)
-            .bind(held_expiry(item, policy).get())
-            .bind(&handed_by)
+            .bind(item.target.to_string())
+            .bind(peer_text(&write_pub)?)
+            .bind(
+                i64::try_from(proof.seq)
+                    .map_err(|_| StoreError::Conflict("slot seq out of range".to_owned()))?,
+            )
             .bind(item.received_at.get())
             .execute(&mut *tx)
             .await?;
@@ -95,42 +366,12 @@ impl RelayStore for SqliteRelayStore {
         Ok(result)
     }
 
-    async fn for_target(
+    async fn slot(
         &self,
-        target: &PeerKey,
-        limit: usize,
-    ) -> Result<Vec<RelayItem>, StoreError> {
-        sqlx::query(
-            "SELECT id, kind, target, author, payload, expires_at, handed_by, received_at
-             FROM relay_items WHERE target = ? ORDER BY received_at, id LIMIT ?",
-        )
-        .bind(peer_text(target)?)
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-        .fetch_all(&self.pool)
-        .await?
-        .iter()
-        .map(item_from_row)
-        .collect()
-    }
-
-    async fn remove(&self, ids: &[String]) -> Result<(), StoreError> {
-        let mut tx = self.pool.begin().await?;
-        for id in ids {
-            sqlx::query("DELETE FROM relay_items WHERE id = ?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    async fn expire(&self, now: UnixMillis) -> Result<u64, StoreError> {
-        let done = sqlx::query("DELETE FROM relay_items WHERE expires_at <= ?")
-            .bind(now.get())
-            .execute(&self.pool)
-            .await?;
-        Ok(done.rows_affected())
+        kind: &str,
+        locator: &[u8; 32],
+    ) -> Result<Option<SlotBinding>, StoreError> {
+        binding(&mut *self.pool.acquire().await?, kind, locator).await
     }
 }
 

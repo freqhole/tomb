@@ -6,24 +6,45 @@ use serde_json::{json, Map, Value};
 use crate::identity::PeerKey;
 
 use super::super::{Introduction, SocialError};
+use super::tickets::{inline_tickets, ticket_count, FRIEND_TICKETS_MAX_BYTES};
 
 pub const REQUEST_INTRODUCTION_KEY: &str = "haruspex.request_introduction";
 
-// the request wire does not carry the claim yet (waiting on the owner), so only tests call these.
-#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) const REQUEST_APPS_KEY: &str = "haruspex.request_apps";
 pub(crate) const APP_CLAIM_MAX: usize = 8;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const APP_CLAIM_ID_MAX_CHARS: usize = 64;
 
-/// the app ids a friend request claims: the registered app ids (from the inbox registry) that are
-/// short, deduped, sorted by byte order and capped. the one place that decides what is claimed, so
-/// a later settings switch can gate it.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn claimed_apps<'a>(registered: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let ids: std::collections::BTreeSet<&str> = registered
+fn valid_app_id(id: &str) -> bool {
+    !id.is_empty() && id.chars().take(APP_CLAIM_ID_MAX_CHARS + 1).count() <= APP_CLAIM_ID_MAX_CHARS
+}
+
+pub(crate) fn request_apps(hint: Option<&Value>) -> Vec<&str> {
+    let mut apps = Vec::new();
+    for id in hint
+        .and_then(Value::as_array)
         .into_iter()
-        .filter(|app| !app.is_empty() && app.chars().count() <= APP_CLAIM_ID_MAX_CHARS)
+        .flatten()
+        .take(APP_CLAIM_MAX)
+        .filter_map(Value::as_str)
+        .filter(|id| valid_app_id(id))
+    {
+        if !apps.contains(&id) {
+            apps.push(id);
+        }
+    }
+    apps
+}
+
+/// the app ids a friend request claims: the registered app ids (from the inbox registry) that are
+/// short, deduped, sorted by JavaScript string order and capped. the one place that decides what
+/// is claimed, so a later settings switch can gate it.
+pub(crate) fn claimed_apps<'a>(registered: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut ids: Vec<_> = registered
+        .into_iter()
+        .filter(|app| valid_app_id(app))
         .collect();
+    ids.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    ids.dedup();
     ids.into_iter()
         .take(APP_CLAIM_MAX)
         .map(str::to_owned)
@@ -125,4 +146,17 @@ pub fn friend_outcome_body(
         body.insert("requestDeadline".to_owned(), json!(deadline));
     }
     Ok(Value::Object(body))
+}
+
+/// inlines what fits of `bundles` (the sender's seal ticket bundles, one per active device) as the
+/// body's optional `tickets`, outside the signed statement, within [`FRIEND_TICKETS_MAX_BYTES`]
+/// and the current suite first. returns the number of tickets left for the direct
+/// `haruspex:seal-tickets` exchange. a body with nothing inlined gets no `tickets` field.
+pub fn attach_tickets(body: &mut Value, bundles: &[Value], current_suite: &str) -> usize {
+    let inlined = inline_tickets(bundles, Some(current_suite), FRIEND_TICKETS_MAX_BYTES);
+    let left = ticket_count(bundles) - ticket_count(&inlined);
+    if let (Some(object), false) = (body.as_object_mut(), inlined.is_empty()) {
+        object.insert("tickets".to_owned(), Value::Array(inlined));
+    }
+    left
 }

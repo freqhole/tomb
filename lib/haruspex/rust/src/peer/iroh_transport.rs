@@ -29,7 +29,7 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler, Router},
     Endpoint, EndpointAddr, SecretKey,
 };
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::{sync::Mutex as AsyncMutex, task::JoinSet};
 
 use crate::{
     identity::{Ed25519Signer, PeerKey},
@@ -133,9 +133,9 @@ pub async fn open_iroh_peer(
     })
 }
 
-async fn grant_peer_core(store: &dyn SocialStore) -> Result<(), String> {
+pub(crate) async fn grant_peer_core(store: &dyn SocialStore) -> Result<(), String> {
     let grant = Enveloped::new(
-        Envelope::new("hello-cli-peer-core-grant", 1).map_err(|error| error.to_string())?,
+        Envelope::new("peer-core-friends-grant", 1).map_err(|error| error.to_string())?,
         AppGrantBody::new(
             crate::peer::PEER_CORE_APP,
             [Verb::Read, Verb::Write]
@@ -211,9 +211,13 @@ pub struct IrohTransport {
     handler: Arc<Mutex<Option<(u64, StreamHandler)>>>,
     next_handler_id: AtomicU64,
     unmapped_node_id_count: Arc<AtomicU64>,
+    closing: Closing,
     router: Router,
     shutdown_lock: AsyncMutex<()>,
 }
+
+/// streams still flushing their last frames; shutdown waits for them.
+type Closing = Arc<Mutex<JoinSet<()>>>;
 
 impl IrohTransport {
     /// registers the `haruspex/1` handler on `endpoint`.
@@ -237,12 +241,14 @@ impl IrohTransport {
 
         let handler = Arc::new(Mutex::new(None));
         let unmapped_node_id_count = Arc::new(AtomicU64::new(0));
+        let closing = Closing::default();
         let router = Router::builder(endpoint.clone())
             .accept(
                 HARUSPEX_ALPN,
                 IrohProtocolHandler {
                     handler: Arc::clone(&handler),
                     unmapped_node_id_count: Arc::clone(&unmapped_node_id_count),
+                    closing: Arc::clone(&closing),
                 },
             )
             .spawn();
@@ -254,6 +260,7 @@ impl IrohTransport {
             handler,
             next_handler_id: AtomicU64::new(0),
             unmapped_node_id_count,
+            closing,
             router,
             shutdown_lock: AsyncMutex::new(()),
         })
@@ -268,6 +275,8 @@ impl IrohTransport {
     /// closes the listener and all active connections.
     pub async fn shutdown(&self) -> io::Result<()> {
         let _guard = self.shutdown_lock.lock().await;
+        let closing = std::mem::take(&mut *self.closing.lock().unwrap());
+        let _ = tokio::time::timeout(DIAL_TIMEOUT, closing.join_all()).await;
         let result = self.router.shutdown().await.map_err(io::Error::other);
         self.endpoint.close().await;
         result
@@ -341,7 +350,12 @@ impl Transport for IrohTransport {
             }
         };
 
-        Ok(Box::new(IrohStream::new(connection, send, recv)))
+        Ok(Box::new(IrohStream::new(
+            connection,
+            send,
+            recv,
+            Arc::clone(&self.closing),
+        )))
     }
 
     fn on_stream(&self, handler: StreamHandler) -> Cancel {
@@ -370,6 +384,7 @@ impl Transport for IrohTransport {
 struct IrohProtocolHandler {
     handler: Arc<Mutex<Option<(u64, StreamHandler)>>>,
     unmapped_node_id_count: Arc<AtomicU64>,
+    closing: Closing,
 }
 
 impl std::fmt::Debug for IrohProtocolHandler {
@@ -394,7 +409,12 @@ impl ProtocolHandler for IrohProtocolHandler {
             return Ok(());
         };
         let (send, recv) = connection.accept_bi().await?;
-        let stream = Box::new(IrohStream::new(connection, send, recv));
+        let stream = Box::new(IrohStream::new(
+            connection,
+            send,
+            recv,
+            Arc::clone(&self.closing),
+        ));
         let handler = self
             .handler
             .lock()
@@ -416,14 +436,16 @@ struct IrohStream {
     connection: Connection,
     send: Arc<AsyncMutex<SendStream>>,
     recv: Arc<AsyncMutex<RecvStream>>,
+    closing: Closing,
 }
 
 impl IrohStream {
-    fn new(connection: Connection, send: SendStream, recv: RecvStream) -> Self {
+    fn new(connection: Connection, send: SendStream, recv: RecvStream, closing: Closing) -> Self {
         Self {
             connection,
             send: Arc::new(AsyncMutex::new(send)),
             recv: Arc::new(AsyncMutex::new(recv)),
+            closing,
         }
     }
 }
@@ -455,20 +477,34 @@ impl Stream for IrohStream {
         let connection = self.connection.clone();
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
-                runtime.spawn(close_stream(send, recv));
+                let mut closing = self.closing.lock().unwrap();
+                while closing.try_join_next().is_some() {}
+                closing.spawn_on(close_stream(connection, send, recv), &runtime);
             }
             Err(_) => connection.close(0u32.into(), b"stream closed"),
         }
     }
 }
 
-async fn close_stream(send: Arc<AsyncMutex<SendStream>>, recv: Arc<AsyncMutex<RecvStream>>) {
-    if let Err(error) = send.lock().await.finish() {
-        tracing::debug!(%error, "iroh transport could not finish the send stream");
-    }
+async fn close_stream(
+    connection: Connection,
+    send: Arc<AsyncMutex<SendStream>>,
+    recv: Arc<AsyncMutex<RecvStream>>,
+) {
+    let stopped = {
+        let mut send = send.lock().await;
+        if let Err(error) = send.finish() {
+            tracing::debug!(%error, "iroh transport could not finish the send stream");
+        }
+        send.stopped()
+    };
     if let Err(error) = recv.lock().await.stop(0u32.into()) {
         tracing::debug!(%error, "iroh transport could not stop the receive stream");
     }
+    // dropping the last handle closes the connection at once and discards
+    // whatever the peer has not acknowledged, so hold it until then.
+    let _ = tokio::time::timeout(DIAL_TIMEOUT, stopped).await;
+    drop(connection);
 }
 
 fn invalid_data(error: serde_json::Error) -> io::Error {

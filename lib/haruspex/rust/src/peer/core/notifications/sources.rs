@@ -1,0 +1,248 @@
+use serde_json::json;
+
+use crate::{
+    devices::{DeviceOpKind, DeviceStatus, DeviceSuspensionReason},
+    identity::PeerKey,
+    inbox::{read_model::*, InboxAction, InboxQuery, InboxState, InboxStore},
+    social::{FriendRequestStatus as RequestState, SocialSnapshot},
+};
+
+use super::super::{Context, PeerError};
+use super::{action, entry, person, resolve};
+use InboxActionRole::{Destructive, Primary, Secondary};
+use InboxEntryState::{Dismissed, Ignored, Read, Resolved};
+
+pub(super) fn requests(social: &SocialSnapshot, now: i64) -> Vec<InboxEntry> {
+    let mut entries = Vec::new();
+    for request in &social.pending_requests {
+        if request.envelope.is_deleted() || matches!(request.status, RequestState::Unknown(_)) {
+            continue;
+        }
+        let from = &request.from;
+        let mut row = entry(
+            "friend-request",
+            &request.envelope.id,
+            request.received_at.get(),
+            Some(person(
+                &from.key,
+                from.card
+                    .as_ref()
+                    .and_then(|card| card.display_name.as_deref()),
+            )),
+            "inbox-summary-friend",
+        );
+        match request.status {
+            RequestState::Pending if request.expires_at.is_none_or(|at| at.get() > now) => {
+                row.actions = invite_actions();
+                row.actions
+                    .push(action("ignore", "requests-action-ignore", Destructive));
+            }
+            RequestState::Ignored => {
+                resolve(&mut row, Ignored, "ignored", request.envelope.updated_at)
+            }
+            RequestState::Pending => {
+                resolve(&mut row, Resolved, "expired", request.envelope.updated_at)
+            }
+            _ => resolve(
+                &mut row,
+                Resolved,
+                request.status.as_str(),
+                request.envelope.updated_at,
+            ),
+        }
+        entries.push(row);
+    }
+    for request in &social.outbound_requests {
+        if request.envelope.is_deleted()
+            || !matches!(
+                request.status,
+                RequestState::Accepted | RequestState::AcceptedPendingAck | RequestState::Rejected
+            )
+        {
+            continue;
+        }
+        let to = &request.to;
+        entries.push(entry(
+            "request-outcome",
+            &request.envelope.id,
+            request.envelope.updated_at,
+            Some(person(
+                &to.key,
+                to.card
+                    .as_ref()
+                    .and_then(|card| card.display_name.as_deref()),
+            )),
+            "inbox-notification-request-outcome",
+        ));
+    }
+    entries
+}
+
+pub(super) async fn knocks(ctx: &Context) -> Result<Vec<InboxEntry>, PeerError> {
+    use crate::knock::{KnockDirection, KnockScope, KnockStatus};
+
+    let (inbound, outbound) = ctx.knock_records().await?;
+    Ok(inbound.into_iter().chain(outbound).filter_map(|knock| {
+        let peer = PeerKey::parse(&knock.node_id).ok()?;
+        let id = knock.id.to_string();
+        let at = knock.processed_at.unwrap_or(knock.created_at).saturating_mul(1000);
+        if knock.direction == KnockDirection::Outbound {
+            return (knock.status != KnockStatus::Pending).then(|| entry(
+                "knock-outcome", &id, at, Some(person(&peer, None)), "inbox-notification-access-outcome",
+            ));
+        }
+        let mut row = entry("knock", &id, knock.created_at.saturating_mul(1000), Some(person(&peer, None)), "inbox-notification-access-request");
+        if knock.status == KnockStatus::Pending {
+            row.actions = invite_actions();
+            if matches!(knock.scope, KnockScope::Resource { .. }) {
+                row.actions.retain(|action| action.id != "accept");
+            }
+            row.actions.push(action("ignore", "requests-action-ignore", Destructive));
+        } else {
+            resolve(&mut row, Resolved, knock.status.as_str(), at);
+        }
+        Some(row)
+    }).collect())
+}
+
+pub(in crate::peer::core) fn invite_actions() -> Vec<InboxEntryAction> {
+    vec![
+        action("accept", "inbox-action-accept", Primary),
+        action("decline", "inbox-action-decline", Secondary),
+    ]
+}
+
+pub(super) async fn items(ctx: &Context, now: i64) -> Vec<InboxEntry> {
+    let rows = ctx
+        .inbox()
+        .list(&InboxQuery {
+            app: None,
+            states: None,
+            limit: u32::MAX,
+        })
+        .await
+        .unwrap_or_default();
+    rows.into_iter()
+        .filter(|row| row.expires_at > now)
+        .map(|item| {
+            let kind = match item.kind.as_str() {
+                kind @ ("share" | "group-invite") => kind.to_owned(),
+                kind => format!("app:{}/{kind}", item.app),
+            };
+            let mut row = entry(
+                &kind,
+                &item.envelope.id,
+                item.envelope.updated_at,
+                Some(person(&item.from, None)),
+                match kind.as_str() {
+                    "share" => "inbox-summary-share",
+                    "group-invite" => "inbox-summary-group",
+                    _ => "inbox-notification-app",
+                },
+            );
+            row.id = format!("item:{}", item.envelope.id);
+            row.app = Some(item.app.clone());
+            if kind == "share" {
+                row.summary
+                    .values
+                    .insert("title".to_owned(), json!(item.summary.title));
+            }
+            match item.state {
+                InboxState::New => {}
+                InboxState::Seen => row.state = Read,
+                InboxState::Dismissed => {
+                    resolve(&mut row, Dismissed, "dismissed", item.envelope.updated_at)
+                }
+                InboxState::Accepted => {
+                    resolve(&mut row, Resolved, "accepted", item.envelope.updated_at)
+                }
+                InboxState::Declined => {
+                    resolve(&mut row, Resolved, "declined", item.envelope.updated_at)
+                }
+            }
+            if !row.state.handled() || (kind == "share" && row.state == Dismissed) {
+                if matches!(
+                    item.kind.as_str(),
+                    "friend-request"
+                        | "friend-outcome"
+                        | "device-link"
+                        | "knock"
+                        | "knock-outcome"
+                        | "share"
+                        | "group-invite"
+                ) && item.actions.contains(&InboxAction::Open)
+                    && !item.open.is_empty()
+                {
+                    row.actions.push(action("open", "inbox-open", Primary));
+                }
+                if item.actions.contains(&InboxAction::Dismiss) {
+                    row.actions
+                        .push(action("dismiss", "inbox-action-dismiss", Destructive));
+                }
+            }
+            row
+        })
+        .collect()
+}
+
+pub(super) async fn device_security(ctx: &Context, now: i64) -> Result<Vec<InboxEntry>, PeerError> {
+    let Some(options) = &ctx.options.devices else {
+        return Ok(Vec::new());
+    };
+    let Some(set) = ctx.device_set(ctx.key()).await? else {
+        return Ok(Vec::new());
+    };
+    let mut rows = Vec::new();
+    for op in options.ops.list(ctx.key()).await? {
+        let statement = op.statement;
+        let at = statement.at.get();
+        if now.saturating_sub(at) >= 7 * 86_400_000 {
+            continue;
+        }
+        let Some(device) = set
+            .devices
+            .iter()
+            .find(|device| device.key == statement.key)
+        else {
+            continue;
+        };
+        let how = match statement.kind {
+            DeviceOpKind::AddKey
+                if device.added_by.as_ref() == Some(&statement.by)
+                    && device.added_at == statement.at =>
+            {
+                if device.status == DeviceStatus::Suspended && set.degraded.contains(&op.id) {
+                    "suspended"
+                } else {
+                    "added"
+                }
+            }
+            DeviceOpKind::RemoveKey
+                if device.status == DeviceStatus::Suspended
+                    && device.reason == Some(DeviceSuspensionReason::Dispute) =>
+            {
+                "suspended"
+            }
+            DeviceOpKind::RemoveKey
+                if device.removed_by.as_ref() == Some(&statement.by)
+                    && device.removed_at == Some(statement.at) =>
+            {
+                "removed"
+            }
+            _ => continue,
+        };
+        let mut row = security(&op.id, at, &statement.key, "inbox-notification-security");
+        row.resolution = Some(InboxResolution {
+            how: how.to_owned(),
+            at,
+        });
+        rows.push(row);
+    }
+    rows.sort_by(super::newest);
+    rows.truncate(50);
+    Ok(rows)
+}
+
+pub(super) fn security(id: &str, at: i64, key: &PeerKey, summary: &str) -> InboxEntry {
+    entry("security", id, at, Some(person(key, None)), summary)
+}

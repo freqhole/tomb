@@ -14,6 +14,8 @@
 .hx-profile-editor fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 .hx-profile-tab__view { display: grid; gap: var(--hx-space-4); min-width: 0; }
 .hx-profile-tab__header { display: flex; align-items: center; justify-content: space-between; gap: var(--hx-space-3); }
+.hx-profile-tab__header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--hx-space-2); }
+.hx-profile-status { display: grid; gap: var(--hx-space-3); min-width: 0; }
 .hx-profile-tab__header h2 { font-size: var(--hx-type-heading); }
 .hx-accent-picker { display: grid; justify-items: start; gap: var(--hx-space-2); }
 .hx-accent-picker__trigger, .hx-accent-picker__custom {
@@ -69,7 +71,6 @@
   font: inherit;
 }
 .hx-profile-editor textarea { resize: vertical; }
-.hx-profile-editor__actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--hx-space-3); }
 .hx-profile-editor__submit { justify-self: start; }
 .hx-profile-editor :disabled { cursor: not-allowed; }
 .hx-profile-editor :is(.hx-profile-editor__control, .hx-profile-editor__submit):disabled { opacity: 0.6; }

@@ -65,7 +65,11 @@ pub struct LinkHostOptions {
     pub ops: Arc<dyn DeviceOpStore>,
     pub limits: DeviceLimits,
     pub import_bundle: Option<Arc<dyn LinkBundleImport>>,
+    /// observes a hello accepted by the one-use offer gate.
+    pub on_link_request: Option<LinkRequestHook>,
 }
+
+pub type LinkRequestHook = Arc<dyn Fn(PeerKey, crate::social::UnixMillis) + Send + Sync>;
 
 impl LinkHostOptions {
     pub fn new(
@@ -81,6 +85,7 @@ impl LinkHostOptions {
             ops,
             limits: DeviceLimits::default(),
             import_bundle: None,
+            on_link_request: None,
         }
     }
 }
@@ -188,6 +193,7 @@ struct Intake {
     options: Arc<LinkHostOptions>,
     offer: Mutex<Option<Offer>>,
     budget: Mutex<Budget>,
+    hello_budget: Mutex<Budget>,
     stopped: watch::Sender<bool>,
 }
 
@@ -207,6 +213,7 @@ impl LinkHost {
             options: Arc::new(options),
             offer: Mutex::default(),
             budget: Mutex::default(),
+            hello_budget: Mutex::default(),
             stopped: watch::Sender::new(false),
         });
         let weak = Arc::downgrade(&intake);
@@ -230,6 +237,7 @@ impl LinkHost {
         })
     }
 
+    /// opens a single-use window for a transport-bound link hello; the handle exposes its expiry.
     pub fn open_offer(
         &self,
         options: LinkOfferOptions,
@@ -248,7 +256,7 @@ impl LinkHost {
         let mut current = self.intake.offer.lock().unwrap();
         if current
             .as_ref()
-            .is_some_and(|offer| offer.link.state.borrow().phase != NewDevicePhase::Failed)
+            .is_some_and(|offer| offer.link.state().phase != NewDevicePhase::Failed)
         {
             return Err(LinkHostError::Busy);
         }
@@ -363,6 +371,18 @@ impl Intake {
                 .lock()
                 .unwrap()
                 .drop_frame("link_host_not_link_hello");
+            return;
+        }
+        if !self.hello_budget.lock().unwrap().allow_with_limits(
+            &from,
+            self.options.clock.now().get(),
+            3,
+            30,
+        ) {
+            self.budget
+                .lock()
+                .unwrap()
+                .drop_frame("link_host_over_budget");
             return;
         }
         let mut current = self.offer.lock().unwrap();

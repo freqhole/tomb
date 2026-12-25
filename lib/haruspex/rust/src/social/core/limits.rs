@@ -14,13 +14,20 @@
 //! | tagsPerFriend       | 16      | 1     | 16      | tags on one friend (record)                                    |
 //! | tags                | 64      | 1     | 256     | decision taken; distinct tags over all friends                 |
 //! | inboxItems          | 500     | 1     | 5000    | decision taken; not enforced until the inbox joins the peer    |
-//! | shares              | 200     | 1     | 1000    | decision taken; not enforced until shares join the peer        |
+//! | shares              | 200     | 1     | 1000    | recipients per draft, also bounded by the share policy          |
 //! | notificationDisplay | 99      | 9     | 999     | the badge count cap: a larger count shows as "99+"             |
+//! | chatText            | 4000    | 1     | 4000    | characters in one chat message (record)                        |
+//! | chatPending         | 200     | 1     | 200     | chat messages queued unsent in one thread                      |
+//! | chatThreads         | 1000    | 1     | 5000    | chat threads kept; the same numbers as friends                 |
+//! | resolvedRequestRetentionDays | 90 | 1 | 3650 | days resolved requests remain in history |
+//! | ignoredIdentityRetentionDays | 365 | 1 | 3650 | days a requester stays ignored |
+//! | outboxPending        | 500     | 1     | 500     | local requests waiting to be delivered                        |
+//! | outboxPerTarget      | 50      | 1     | 50      | local requests waiting on one target identity                 |
 
 use serde::Serialize;
 
 /// one row of the table: (name, default, floor, ceiling).
-const TABLE: [(SocialLimitName, usize, usize, usize); 10] = [
+const TABLE: [(SocialLimitName, usize, usize, usize); 17] = [
     (SocialLimitName::Friends, 1000, 1, 5000),
     (SocialLimitName::Groups, 64, 1, 256),
     (SocialLimitName::GroupMembers, 256, 1, 256),
@@ -31,6 +38,13 @@ const TABLE: [(SocialLimitName, usize, usize, usize); 10] = [
     (SocialLimitName::InboxItems, 500, 1, 5000),
     (SocialLimitName::Shares, 200, 1, 1000),
     (SocialLimitName::NotificationDisplay, 99, 9, 999),
+    (SocialLimitName::ChatText, 4000, 1, 4000),
+    (SocialLimitName::ChatPending, 200, 1, 200),
+    (SocialLimitName::ChatThreads, 1000, 1, 5000),
+    (SocialLimitName::ResolvedRequestRetentionDays, 90, 1, 3650),
+    (SocialLimitName::IgnoredIdentityRetentionDays, 365, 1, 3650),
+    (SocialLimitName::OutboxPending, 500, 1, 500),
+    (SocialLimitName::OutboxPerTarget, 50, 1, 50),
 ];
 
 /// the record bounds: no limit may raise these, and stored or synced records are held to them.
@@ -52,10 +66,17 @@ pub enum SocialLimitName {
     InboxItems,
     Shares,
     NotificationDisplay,
+    ChatText,
+    ChatPending,
+    ChatThreads,
+    ResolvedRequestRetentionDays,
+    IgnoredIdentityRetentionDays,
+    OutboxPending,
+    OutboxPerTarget,
 }
 
 impl SocialLimitName {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; TABLE.len()] = [
         Self::Friends,
         Self::Groups,
         Self::GroupMembers,
@@ -66,6 +87,13 @@ impl SocialLimitName {
         Self::InboxItems,
         Self::Shares,
         Self::NotificationDisplay,
+        Self::ChatText,
+        Self::ChatPending,
+        Self::ChatThreads,
+        Self::ResolvedRequestRetentionDays,
+        Self::IgnoredIdentityRetentionDays,
+        Self::OutboxPending,
+        Self::OutboxPerTarget,
     ];
 
     /// the camelCase wire name.
@@ -81,6 +109,13 @@ impl SocialLimitName {
             Self::InboxItems => "inboxItems",
             Self::Shares => "shares",
             Self::NotificationDisplay => "notificationDisplay",
+            Self::ChatText => "chatText",
+            Self::ChatPending => "chatPending",
+            Self::ChatThreads => "chatThreads",
+            Self::ResolvedRequestRetentionDays => "resolvedRequestRetentionDays",
+            Self::IgnoredIdentityRetentionDays => "ignoredIdentityRetentionDays",
+            Self::OutboxPending => "outboxPending",
+            Self::OutboxPerTarget => "outboxPerTarget",
         }
     }
 
@@ -107,7 +142,7 @@ impl SocialLimitName {
 /// the limits in effect; build with `default` or `resolve`, read with `get`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct SocialLimits([usize; 10]);
+pub struct SocialLimits([usize; TABLE.len()]);
 
 impl Default for SocialLimits {
     fn default() -> Self {

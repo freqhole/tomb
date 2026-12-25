@@ -24,7 +24,7 @@ it("writes the first-run answers at creation but leaves a setting the app locked
       const peer = await ports.start(material);
       const locks = { requests: { value: "allowed", reason: "a kiosk" } } as const;
       update.mockImplementation(peer.settings.update);
-      return { ...peer, settings: { get: async () => ({ ...await peer.settings.get(), locks }), update } };
+      return { ...peer, settings: { ...peer.settings, get: async () => ({ ...await peer.settings.get(), locks }), update } };
     },
   });
   await bootstrap.open();
@@ -49,6 +49,9 @@ it("reports bad bio and avatar without touching storage or generating a key", as
   });
   expect(await bootstrap.createIdentity({ name: "nancy", avatar: "not a picture" })).toEqual({
     ok: false, reason: "invalid_profile", field: "avatar", error: "avatar_invalid",
+  });
+  expect(await bootstrap.createIdentity({ name: "nancy", accent: 1.5 })).toEqual({
+    ok: false, reason: "invalid_profile", field: "accent", error: "accent_invalid",
   });
   expect(generate).not.toHaveBeenCalled();
   expect(write).not.toHaveBeenCalled();

@@ -136,7 +136,7 @@ it("numbers actual backstop attempts and stamps the timer fire", async () => {
   await w.peers.nancy.addFriend(sluggo.key);
   const [{ id }] = (await w.peers.nancy.snapshot()).requests.outgoing;
   const start = w.clock.now();
-  for (const ms of [31_000, 61_000]) {
+  for (const ms of [60_000, 300_000]) {
     w.clock.advance(ms);
     await w.peers.nancy.idle();
   }
@@ -144,9 +144,7 @@ it("numbers actual backstop attempts and stamps the timer fire", async () => {
   expect(retries).toEqual([1, 2].map((attempt) => ({
     kind: "retried", at: expect.any(Number), item: id, to: sluggo.key, attempt,
   })));
-  expect(retries[0].at).toBeGreaterThanOrEqual(start + 27_000);
-  expect(retries[0].at).toBeLessThanOrEqual(start + 30_000);
-  expect(retries[1].at).toBeGreaterThan(retries[0].at);
+  expect(retries.map(({ at }) => at - start)).toEqual([60_000, 360_000]);
 });
 
 it.each([true, false])("prunes outbound and held items without delivering them (reports held ids: %s)", async (reportIds) => {
@@ -214,7 +212,7 @@ it("isolates failing observers and keeps subscriptions across restart until canc
   await w.peers.nancy.idle();
   expect(received.map(({ kind }) => kind)).toEqual(["dial_failed", "retried", "dial_failed"]);
   cancel();
-  w.clock.advance(61_000);
+  w.clock.advance(60_000);
   await w.peers.nancy.idle();
   expect(received).toHaveLength(3);
   expect(events(w, "nancy", "retried").map(({ attempt }) => attempt)).toEqual([1, 2]);

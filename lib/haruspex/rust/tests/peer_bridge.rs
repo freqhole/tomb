@@ -4,9 +4,282 @@ use std::{fs, path::Path};
 
 use haruspex::{
     peer::PeerBridge,
-    testing::peer::{build_peer_world, cast_key, parse_scenario, CastName, ScenarioStepper},
+    testing::peer::{
+        build_peer_world, cast_key, parse_scenario, CastName, ScenarioPeer, ScenarioStepper,
+    },
 };
 use serde_json::{json, Value};
+
+#[tokio::test]
+async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
+    let scenario = parse_scenario(
+        r#"{"name":"access-bridge","cast":["nancy","sluggo"],"steps":[]}"#,
+    ).unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let call = |method, params| nancy.bridge(json!({ "method": method, "params": params }));
+
+    let pending = call("consent_request", json!({
+        "app":"reader", "reason":"read the profile",
+        "scopes":{"read":[{"kind":"dataset","name":"profile"}],"write":[]}
+    })).await.unwrap();
+    let id = &pending["value"]["value"]["id"];
+    assert!(id.is_string(), "{pending}");
+    assert_eq!(
+        call("snapshot", json!({})).await.unwrap()["value"]["access"]["consent"][0]["id"], *id,
+    );
+    assert_eq!(
+        call("consent_grant", json!({"id":id,"access":"read-only"})).await.unwrap(),
+        json!({"ok":true,"value":{"ok":true}}),
+    );
+    let access = call("snapshot", json!({})).await.unwrap()["value"]["access"].clone();
+    assert_eq!(access["consent"], json!([]));
+    assert_eq!(access["appGrants"][0]["app"], "reader");
+    assert_eq!(
+        call("readDataset", json!({"app":"reader","name":"profile"})).await.unwrap()["error"]["code"],
+        "unknown_method",
+    );
+    assert_eq!(
+        call("access_knock", json!({"to":cast_key(CastName::Sluggo),"scope":{"kind":"account"}}))
+            .await.unwrap()["value"]["reason"],
+        "unreachable",
+    );
+}
+
+#[tokio::test]
+async fn app_bridge_commands_notify_only_on_committed_writes() {
+    use haruspex::{
+        identity::Ed25519Signer,
+        peer::{PeerCore, PeerOptions},
+        social::{MemorySocialStore, SenderProfile},
+        testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    let network = LoopbackNetwork::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[4; 32]));
+    let key = signer.key().clone();
+    let mut options = PeerOptions::new(
+        SenderProfile {
+            name: "garden".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+        Arc::new(network.transport_for(key)),
+        signer,
+        Arc::new(ManualClock::default()),
+        Arc::new(SeqIds::new("apps")),
+    );
+    let count = Arc::new(AtomicUsize::new(0));
+    let notified = count.clone();
+    options.on_change = Some(Arc::new(move || {
+        notified.fetch_add(1, Ordering::Relaxed);
+    }));
+    let bridge = PeerBridge::new(PeerCore::open(options).unwrap());
+    let register = json!({ "app": { "id": "garden", "name": "garden" } });
+    let id = json!({ "id": "garden" });
+    for (method, params, ok, notifications) in [
+        ("registerApp", register.clone(), true, 1),
+        ("registerApp", register, true, 1),
+        (
+            "updateApp",
+            json!({ "id": "garden", "patch": { "name": "" } }),
+            false,
+            1,
+        ),
+        (
+            "updateApp",
+            json!({ "id": "garden", "patch": { "name": "new garden" } }),
+            true,
+            2,
+        ),
+        ("removeApp", id.clone(), true, 3),
+        ("removeApp", id, true, 3),
+    ] {
+        assert_eq!(bridge.call(method, params).await.unwrap()["ok"], ok);
+        assert_eq!(count.load(Ordering::Relaxed), notifications, "{method}");
+    }
+}
+
+#[tokio::test]
+async fn app_visibility_stays_local_and_filters_direct_hints() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../fixtures/inbox/app-visibility.json")).unwrap();
+    let private = &fixture["registration"];
+    let omitted = json!({ "id": private["id"], "name": private["name"] });
+    let public = json!({ "id": "garden", "name": "garden", "visibility": "public" });
+    let legacy = json!({ "id": "legacy", "name": "legacy" });
+    let scenario = parse_scenario(
+        r#"{"name":"app-visibility","cast":["nancy","sluggo","rollo"],"steps":[]}"#,
+    )
+    .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let sluggo = world.peer(CastName::Sluggo).unwrap();
+    let rollo = world.peer(CastName::Rollo).unwrap();
+    for (peer, app) in [
+        (nancy, private),
+        (nancy, &omitted), // startup defaults do not change stored visibility
+        (nancy, &public),
+        (nancy, &legacy),
+        (sluggo, &omitted),
+        (sluggo, &public),
+        (sluggo, &legacy),
+        (rollo, &omitted),
+    ] {
+        assert_eq!(
+            peer.bridge(json!({ "method": "registerApp", "params": { "app": app } }))
+                .await
+                .unwrap(),
+            json!({ "ok": true, "value": { "ok": true } }),
+        );
+    }
+    nancy.restart().await.unwrap();
+    let list = nancy.bridge(json!({ "method": "listApps" })).await.unwrap();
+    assert_eq!(list["value"]["value"], json!([public, legacy, private]));
+    let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    assert_eq!(snapshot["value"]["appVisibility"], true);
+    assert!(snapshot["value"]["registeredApps"].as_array().unwrap().contains(
+        &json!({ "app": private["id"], "name": private["name"], "visibility": private["visibility"] }),
+    ));
+
+    for (sender, recipient) in [(nancy, CastName::Sluggo), (rollo, CastName::Nancy)] {
+        let reply = sender
+            .bridge(json!({ "method": "addFriend", "params": {
+                "to": cast_key(recipient).canonical_text().unwrap(),
+            } }))
+            .await
+            .unwrap();
+        assert_eq!(reply["ok"], true);
+    }
+    world.settle().await.unwrap();
+    let snapshot = sluggo.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    assert_eq!(
+        snapshot["value"]["pendingRequests"][0]["extra"]["haruspex.request_apps"],
+        json!(["garden", "legacy"]),
+    );
+    let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    assert_eq!(
+        snapshot["value"]["pendingRequests"][0]["extra"]["haruspex.request_apps"],
+        json!([private["id"]]),
+    );
+    let incoming = nancy.view().await.unwrap().requests.incoming;
+    assert_eq!(incoming.len(), 1);
+    assert_eq!(incoming[0].shared_apps, None);
+
+    for visibility in [json!("unrecognized"), Value::Null] {
+        let reply = nancy
+            .bridge(json!({ "method": "updateApp", "params": {
+                "id": private["id"], "patch": { "visibility": visibility },
+            } }))
+            .await
+            .unwrap();
+        assert_eq!(reply["error"]["code"], "bad_request");
+    }
+    let reply = nancy
+        .bridge(json!({ "method": "updateApp", "params": {
+            "id": private["id"], "patch": { "visibility": "public" },
+        } }))
+        .await
+        .unwrap();
+    assert_eq!(reply, json!({ "ok": true, "value": { "ok": true } }));
+    let list = nancy.bridge(json!({ "method": "listApps" })).await.unwrap();
+    assert_eq!(list["value"]["value"][2]["visibility"], "public");
+}
+
+#[tokio::test]
+async fn outbox_bridge_pages_items_and_forwards_lifecycle_events() {
+    use haruspex::{
+        identity::Ed25519Signer,
+        peer::{OutboxDelivery, OutboxItem, OutboxKind, PeerCore, PeerOptions},
+        social::{MemorySocialStore, SenderProfile},
+        testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    };
+    use std::sync::{Arc, Mutex};
+
+    struct Unreachable;
+    #[async_trait::async_trait]
+    impl OutboxKind for Unreachable {
+        async fn send(&self, _: &OutboxItem) -> OutboxDelivery {
+            OutboxDelivery::Retry("unreachable".into())
+        }
+    }
+
+    let network = LoopbackNetwork::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[4; 32]));
+    let key = signer.key().clone();
+    let core = PeerCore::open(PeerOptions::new(
+        SenderProfile {
+            name: "garden".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+        Arc::new(network.transport_for(key)),
+        signer,
+        Arc::new(ManualClock::default()),
+        Arc::new(SeqIds::new("outbox")),
+    ))
+    .unwrap();
+    core.register_outbox_kind("note", Arc::new(Unreachable))
+        .unwrap();
+    let bridge = PeerBridge::new(core);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let received = events.clone();
+    let subscription = bridge
+        .subscribe_outbox(move |event| received.lock().unwrap().push(event))
+        .unwrap();
+    for id in ["b", "a"] {
+        let item = bridge.call("outboxEnqueue", json!({
+                "id": id, "kind": "note", "target": cast_key(CastName::Sluggo), "payloadRef": id,
+            })).await.unwrap();
+        assert_eq!(item["status"], "waiting");
+        assert_eq!(item["attempts"], 1);
+    }
+    let page = bridge
+        .call("outboxList", json!({"limit": 1, "status": "waiting"}))
+        .await
+        .unwrap();
+    assert_eq!(page["items"][0]["id"], "a");
+    assert_eq!(page["next"], "a");
+    let page = bridge
+        .call("outboxList", json!({"after": page["next"]}))
+        .await
+        .unwrap();
+    assert_eq!(page["items"][0]["id"], "b");
+    assert_eq!(page["next"], Value::Null);
+    let retried = bridge
+        .call("outboxRetry", json!({"id": "b"}))
+        .await
+        .unwrap();
+    assert_eq!(retried["attempts"], 2);
+    let cancelled = bridge
+        .call("outboxCancel", json!({"id": "b"}))
+        .await
+        .unwrap();
+    assert_eq!(cancelled["status"], "cancelled");
+    assert_eq!(
+        events.lock().unwrap().last().unwrap(),
+        &json!({"type": "outbox.changed", "item": cancelled})
+    );
+    subscription.cancel();
+    let count = events.lock().unwrap().len();
+    bridge
+        .call("outboxCancel", json!({"id": "a"}))
+        .await
+        .unwrap();
+    assert_eq!(events.lock().unwrap().len(), count);
+    assert_eq!(
+        bridge.snapshot().await.unwrap()["outbox"],
+        json!({"pending": 0, "failed": 0})
+    );
+}
 
 fn fixture(name: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -14,6 +287,167 @@ fn fixture(name: &str) -> Value {
         .join(name);
     serde_json::from_str(&fs::read_to_string(&path).unwrap())
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[tokio::test]
+async fn notification_bridge_pages_projects_and_forwards_shared_wire_values() {
+    use haruspex::{
+        identity::Ed25519Signer,
+        inbox::{
+            InboxItem, InboxItemBody, InboxItemDelivery, InboxStore, SocialInboxStore, NO_EXPIRY_AT,
+        },
+        peer::{Clock, PeerCore, PeerOptions},
+        record::{Envelope, ExtRegistry, RecordLimits},
+        social::{MemorySocialStore, SenderProfile},
+        testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    };
+    use std::sync::{Arc, Mutex};
+
+    let spec = fixture("notifications.json");
+    let wire = &spec["bridge"];
+    let signer = Arc::new(Ed25519Signer::from_seed(&[4; 32]));
+    let key = signer.key().clone();
+    let from = cast_key(CastName::Sluggo);
+    let store = Arc::new(MemorySocialStore::new(key.clone()).unwrap());
+    let inbox = SocialInboxStore::new(
+        store.clone(),
+        RecordLimits::default(),
+        ExtRegistry::standard(),
+        RecordLimits::new(160_000, 20),
+    );
+    let clock = ManualClock::default();
+    let network = LoopbackNetwork::default();
+    let core = PeerCore::open(PeerOptions::new(
+        SenderProfile {
+            name: "garden".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        store,
+        Arc::new(network.transport_for(key.clone())),
+        signer,
+        Arc::new(clock.clone()),
+        Arc::new(SeqIds::new("notification-bridge")),
+    ))
+    .unwrap();
+    assert!(core
+        .inbox()
+        .list(Default::default())
+        .await
+        .unwrap()
+        .items
+        .is_empty());
+    let link_hook = core.link_request_hook();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let forwarding = Arc::new(tokio::sync::Notify::new());
+    let forwarded = forwarding.clone();
+    let bridge = PeerBridge::new(core);
+    let subscription = bridge
+        .subscribe_events(move |event| {
+            captured.lock().unwrap().push(event);
+            forwarded.notify_one();
+        })
+        .unwrap();
+    for id in ["share-a", "share-b"] {
+        let delivery: InboxItemDelivery = serde_json::from_value(json!({
+            "source_item_id": id, "kind": "share", "app": "radio", "from": from, "to": [key],
+            "summary": { "title": "a rehearsal" }, "offer": null, "open": wire["open"],
+            "actions": ["open", "dismiss"], "expires_at": NO_EXPIRY_AT, "ext": {}, "extra": {},
+        }))
+        .unwrap();
+        let mut envelope = Envelope::new(id, clock.now().get()).unwrap();
+        envelope.rev = 1;
+        let item = InboxItem::new(envelope, InboxItemBody::from_delivery(&delivery)).unwrap();
+        inbox.insert_received(&item).await.unwrap();
+    }
+    // a real peer input triggers the inbox watcher; the persisted items are already committed.
+    link_hook(from.clone(), clock.now());
+    let page = bridge
+        .call("inbox_list", json!({"kind": ["share"], "app": "radio", "limit": 1}))
+        .await
+        .unwrap();
+    let cursor = json!({"at": wire["entry"]["createdAt"], "id": wire["entry"]["id"]});
+    assert_eq!(page, json!({"items": [wire["entry"]], "next": cursor, "total": 2}));
+    let next = bridge
+        .call("inbox_list", json!({"kind": "share", "limit": 1, "after": cursor}))
+        .await
+        .unwrap();
+    assert_eq!(next["items"][0]["id"], "item:share-b");
+    assert_eq!(next["next"], Value::Null);
+    assert_eq!(
+        bridge.snapshot().await.unwrap()["inbox"]["byKind"]["share"],
+        json!({"unread": 2, "actionable": 2}),
+    );
+    let listed = bridge.call("notifications_list", Value::Null).await.unwrap();
+    assert!(listed.as_array().unwrap().contains(&wire["notification"]));
+    let entry_event = json!({"type": "inbox.entry", "entry": wire["entry"]});
+    let mut live_notification = wire["notification"].clone();
+    live_notification["id"] = json!("item:share-b");
+    live_notification["entryId"] = json!("item:share-b");
+    live_notification["target"]["id"] = json!("share-b");
+    let notification_event = json!({"type": "notification", "notification": live_notification});
+    let link_kind = &spec["sources"]["deviceLink"]["kind"];
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let found = {
+                let events = events.lock().unwrap();
+                events.contains(&entry_event)
+                    && events.contains(&notification_event)
+                    && events.iter().any(|event| {
+                        event["type"] == "notification"
+                            && event["notification"]["kind"] == *link_kind
+                    })
+            };
+            if found {
+                break;
+            }
+            forwarding.notified().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        bridge.call("inbox_act", json!({"id": "item:share-a", "action": "open"})).await.unwrap(),
+        json!({"open": wire["open"]}),
+    );
+    assert_eq!(
+        bridge.call("notifications_mark_read", json!({"entryId": "item:share-b"})).await.unwrap(),
+        json!({}),
+    );
+    assert_eq!(
+        bridge.call("inbox_set_state", json!({"id": "missing", "state": "read"})).await.unwrap_err().code,
+        "not_found",
+    );
+    let dismissed = bridge
+        .call("inbox_dismiss_all", json!({"filter": {"kind": "share"}}))
+        .await
+        .unwrap();
+    assert_eq!(dismissed["undoMs"], wire["undoMs"]);
+    assert_eq!(bridge.snapshot().await.unwrap()["inbox"]["byKind"]["share"]["actionable"], 0);
+    let undo = json!({"token": dismissed["token"]});
+    assert_eq!(bridge.call("inbox_undo", undo.clone()).await.unwrap(), json!({}));
+    assert_eq!(bridge.call("inbox_undo", undo).await.unwrap_err().code, "undo_expired");
+    assert_eq!(bridge.snapshot().await.unwrap()["inbox"]["byKind"]["share"]["actionable"], 2);
+    let late = bridge.call("inbox_dismiss_all", Value::Null).await.unwrap();
+    clock.advance(late["undoMs"].as_i64().unwrap()).unwrap();
+    assert_eq!(
+        bridge.call("inbox_undo", json!({"token": late["token"]})).await.unwrap_err().code,
+        "undo_expired",
+    );
+    let policy = &spec["sync"]["policyWrite"]["record"]["notification_policy"];
+    assert_eq!(
+        bridge.call("notifications_set_policy", json!({"policy": policy})).await.unwrap(),
+        json!({}),
+    );
+    assert_eq!(bridge.call("notifications_policy", Value::Null).await.unwrap(), *policy);
+    assert_eq!(
+        bridge.call("notifications_set_policy", json!({"policy": {"preview": "none"}})).await.unwrap_err().code,
+        "invalid_policy",
+    );
+    subscription.cancel();
+    bridge.shutdown().await.unwrap();
 }
 
 // the shared calls run in order on nancy after the setup scenario; the final snapshot must equal
@@ -77,6 +511,77 @@ async fn bridge_fixtures_match_a_scenario_run() {
 }
 
 #[tokio::test]
+async fn bridge_ignores_a_request_and_reports_suppressed_retries() {
+    let scenario = parse_scenario(
+        r#"{"name":"bridge-ignore","cast":["nancy","sluggo"],"steps":[
+            {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},{"settle":true}
+        ]}"#,
+    )
+    .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let mut stepper = ScenarioStepper::new(&scenario, &world);
+    while let Some(step) = stepper.next().await.unwrap() {
+        assert!(step.ok, "{:?}", step.message);
+    }
+    let sluggo = world.peer(CastName::Sluggo).unwrap();
+    let snapshot = sluggo.bridge(json!({"method":"snapshot"})).await.unwrap();
+    let request_id = &snapshot["value"]["pendingRequests"][0]["id"];
+    assert_eq!(
+        sluggo
+            .bridge(json!({"method":"respondToRequest","params":{
+                "requestId":request_id,"action":"ignore"
+            }}))
+            .await
+            .unwrap()["ok"],
+        true,
+    );
+    for _ in 0..2 {
+        world.clock.advance(3_600_001).unwrap();
+        world.settle().await.unwrap();
+    }
+    let snapshot = sluggo.bridge(json!({"method":"snapshot"})).await.unwrap();
+    assert_eq!(snapshot["value"]["pendingRequests"][0]["status"], "ignored");
+    assert_eq!(
+        snapshot["value"]["findings"],
+        json!([{
+            "code":"requests_suppressed","count":2,"detail":"2 requests suppressed"
+        }])
+    );
+}
+
+#[tokio::test]
+async fn ignored_identity_is_suppressed_through_a_relay() {
+    let scenario = parse_scenario(
+        r#"{"name":"relayed-ignore","cast":["nancy","sluggo","rollo"],
+            "peers":{"nancy":{"relays":["rollo"]},"sluggo":{"relays":["rollo"]}},
+            "steps":[
+                {"peer":"rollo","do":"addFriend","args":{"to":"nancy"}},
+                {"peer":"sluggo","do":"addFriend","args":{"to":"rollo"}},
+                {"settle":true},
+                {"peer":"nancy","do":"acceptRequest","args":{"from":"rollo"}},
+                {"peer":"rollo","do":"acceptRequest","args":{"from":"sluggo"}},
+                {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+                {"settle":true},
+                {"peer":"sluggo","do":"ignoreRequest","args":{"from":"nancy"}},
+                {"advance":"61d"},
+                {"offline":"sluggo"},
+                {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+                {"settle":true},
+                {"online":"sluggo"},
+                {"advance":"2m"},
+                {"peer":"sluggo","expect":{"requests":{"open":{"$length":0}},"findings":["requests_suppressed"]}},
+                {"peer":"nancy","expect":{"requests":{"outgoing":[{"to":"sluggo","status":"pending"}]}}}
+            ]}"#,
+    )
+    .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let mut stepper = ScenarioStepper::new(&scenario, &world);
+    while let Some(step) = stepper.next().await.unwrap() {
+        assert!(step.ok, "step {}: {:?}", step.index, step.message);
+    }
+}
+
+#[tokio::test]
 async fn bridge_settings_methods_share_the_snapshot_and_enforce_locks() {
     let scenario = parse_scenario(
         r#"{
@@ -130,6 +635,78 @@ async fn bridge_settings_methods_share_the_snapshot_and_enforce_locks() {
 }
 
 #[tokio::test]
+async fn bridge_settings_edit_persisted_relay_connections_and_refuse_backup() {
+    let scenario = parse_scenario(
+        r#"{
+            "name": "bridge-relay-settings",
+            "cast": ["nancy", "sluggo"],
+            "peers": { "nancy": { "reachability": "nobody" } },
+            "steps": [
+                { "advance": "1m" },
+                { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } },
+                { "advance": "1m" },
+                { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } }
+            ]
+        }"#,
+    )
+    .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    world.settle().await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let sluggo = cast_key(CastName::Sluggo);
+    let added = nancy
+        .bridge(json!({ "method": "settings_add_relay", "params": { "key": sluggo } }))
+        .await
+        .unwrap();
+    assert_eq!(added, json!({ "ok": true, "value": null }));
+    let mut steps = ScenarioStepper::new(&scenario, &world);
+    for _ in 0..2 {
+        let step = steps.next().await.unwrap().unwrap();
+        assert!(step.ok, "{:?}", step.message);
+    }
+    for (method, params) in [
+        (
+            "settings_set_relay_policy",
+            json!({ "key": sluggo, "policy": "off" }),
+        ),
+        ("settings_set_relay_holding", json!({ "holdFor": "nobody" })),
+    ] {
+        assert_eq!(
+            nancy
+                .bridge(json!({ "method": method, "params": params }))
+                .await
+                .unwrap(),
+            json!({ "ok": true, "value": null }),
+        );
+    }
+    for _ in 0..2 {
+        let step = steps.next().await.unwrap().unwrap();
+        assert!(step.ok, "{:?}", step.message);
+    }
+    nancy.restart().await.unwrap();
+    let connections = nancy
+        .bridge(json!({ "method": "settings_connections" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        connections["value"]["relays"],
+        json!([{ "key": sluggo, "policy": "off" }])
+    );
+    assert_eq!(connections["value"]["holding"]["holdFor"], "nobody");
+
+    let removed = nancy.bridge(json!({
+        "method": "settings_remove_relay", "params": { "key": sluggo },
+    })).await.unwrap();
+    assert_eq!(removed, json!({ "ok": true, "value": null }));
+    let refused = nancy.bridge(json!({
+        "method": "settings_set_relay_policy", "params": { "key": sluggo, "policy": "use" },
+    })).await.unwrap();
+    assert_eq!(refused["error"]["code"], "refused");
+    let backup = nancy.bridge(json!({ "method": "settings_export_backup" })).await.unwrap();
+    assert_eq!(backup["error"]["code"], "not_available");
+}
+
+#[tokio::test]
 async fn configured_device_calls_use_the_device_directory() {
     let suite = fixture("device-calls.json");
     let scenario = parse_scenario(&suite["setup"].to_string()).unwrap();
@@ -155,7 +732,9 @@ async fn bridge_group_commands_update_the_group_snapshot() {
     let created = nancy
         .bridge(json!({
             "method": "groupCreate",
-            "params": { "name": "garden", "options": { "description": "seed swap", "accent": 123 } },
+            "params": { "name": "garden", "options": {
+                "description": "seed swap", "accent": 123, "avatar": "data:image/png;base64,AA==",
+            } },
         }))
         .await
         .unwrap();
@@ -163,9 +742,13 @@ async fn bridge_group_commands_update_the_group_snapshot() {
     assert!(created["value"].as_str().is_some());
 
     let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    let card = &snapshot["value"]["groups"]["owned"][0]["body"]["card"];
+    assert_eq!(card["name"], "garden");
+    assert!(card["created_at"].as_u64().is_some());
+    let hash = card["avatar"].as_str().unwrap();
     assert_eq!(
-        snapshot["value"]["groups"]["owned"][0]["body"]["card"]["name"],
-        "garden"
+        snapshot["value"]["groupAvatars"][hash],
+        json!({ "avatar": "data:image/png;base64,AA==" })
     );
     assert_eq!(
         snapshot["value"]["groups"]["owned"][0]["body"]["card"]["description"],

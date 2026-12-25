@@ -230,6 +230,7 @@ impl Context {
         if was_offline {
             #[cfg(feature = "test-utils")]
             state.presence.transitions.push((peer.clone(), true));
+            self.fire(Timer::OutboxReachable(Some(peer.clone()), None));
             if let Err(error) = self.beat_to(&mut state, peer).await {
                 self.finding("presence_send_failed", error);
             }

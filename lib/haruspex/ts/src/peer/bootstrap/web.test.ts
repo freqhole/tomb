@@ -2,9 +2,11 @@ import "fake-indexeddb/auto";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { afterEach, expect, it, vi } from "vitest";
+import { avatarHash } from "../../avatar/value.js";
 import { createGenesis } from "../../devices/statement.js";
 import { ed25519Signer } from "../../identity/ed25519.js";
 import type { P2PIdentity } from "../../identity/types.js";
+import { createMemoryRelayStore } from "../../relay/memory.js";
 import type { BootstrapMaterial } from "./bootstrap.js";
 import { openWebBootstrap } from "./web.js";
 
@@ -28,6 +30,40 @@ function fakeNode(seed: Uint8Array) {
     async accept() { return null; },
   };
 }
+
+it("reopens relay settings through a fresh browser bootstrap with the same identity", async () => {
+  const peerKey = ed25519Signer(new Uint8Array(32).fill(45)).key;
+  const bootstrap = () => openWebBootstrap({
+    appName: "relay-settings",
+    middenFactory: (secret) => fakeNode(secret ?? new Uint8Array(32).fill(44)),
+    relay: { store: createMemoryRelayStore() },
+  });
+  const first = bootstrap();
+  await first.open();
+  await first.createIdentity({ name: "relay settings" });
+  const active = first.state();
+  if (active.phase !== "ready") throw new Error("not ready");
+  try {
+    expect(active.peer.capabilities().has("relayList")).toBe(true);
+    expect(await active.peer.settings.addRelay(peerKey)).toEqual({ ok: true });
+    expect(await active.peer.settings.setRelayHolding("nobody")).toEqual({ ok: true });
+  } finally {
+    await active.peer.close();
+  }
+
+  const fresh = bootstrap();
+  await fresh.open();
+  const reopened = fresh.state();
+  if (reopened.phase !== "ready") throw new Error("not ready");
+  try {
+    expect(await reopened.peer.settings.connections()).toMatchObject({
+      ok: true, value: { relays: [{ key: peerKey, policy: "use" }], holding: { holdFor: "nobody" } },
+    });
+    expect(await reopened.peer.settings.exportBackup()).toMatchObject({ ok: false, reason: "not_available" });
+  } finally {
+    await reopened.peer.close();
+  }
+});
 
 it("opens empty storage without generating or starting a node", async () => {
   let generates = 0;
@@ -223,4 +259,23 @@ it("lists cast names in the typed unknown-name error", () => {
   expect(() => openWebBootstrap({ seed: "nobody" })).toThrow(expect.objectContaining({
     code: "unknown_cast_name", message: expect.stringContaining("nancy, sluggo, fritzi, rollo"),
   }));
+});
+
+it("stores the first-run avatar and accent and reopens with them", async () => {
+  const picture = "data:image/png;base64,AA==";
+  const middenFactory = async (secret?: Uint8Array) => fakeNode(secret ?? new Uint8Array(32).fill(8));
+  const first = openWebBootstrap({ appName: "golf-first-run", middenFactory });
+  await first.open();
+  expect(await first.createIdentity({ name: "nancy", avatar: picture, accent: 7 })).toEqual({ ok: true });
+  const created = first.state();
+  if (created.phase !== "ready") throw new Error("not ready");
+  await created.peer.close();
+
+  const again = openWebBootstrap({ appName: "golf-first-run", middenFactory });
+  expect(await again.open()).toEqual({ ok: true });
+  const reopened = again.state();
+  if (reopened.phase !== "ready") throw new Error("not reopened");
+  expect(await reopened.peer.profile.get()).toMatchObject({ name: "nancy", accent: 7, avatar: avatarHash(picture) });
+  expect((await reopened.peer.snapshot()).self.avatar).toBeDefined();
+  await reopened.peer.close();
 });

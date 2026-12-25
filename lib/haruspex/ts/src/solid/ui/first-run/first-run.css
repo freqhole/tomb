@@ -18,11 +18,20 @@
   border-radius: var(--hx-radius-sm);
   background: var(--hx-surface-raised);
 }
-.hx-first-run form, .hx-first-run label { display: grid; gap: var(--hx-space-2); }
-.hx-first-run form { gap: var(--hx-space-4); }
-.hx-first-run__actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }
 .hx-first-run__presence { display: grid; gap: var(--hx-space-4); }
-.hx-first-run input, .hx-first-run__action {
+.hx-first-run__presence .hx-segmented__group { display: grid; justify-self: stretch; }
+.hx-first-run__presence .hx-segmented__option {
+  border-inline-start: 0;
+  border-block-start: var(--hx-border-thin) solid var(--hx-border);
+  text-align: start;
+}
+.hx-first-run__presence .hx-segmented__option:first-child { border-block-start: 0; }
+.hx-first-run__presence .hx-segmented__option-detail {
+  display: block;
+  font-size: var(--hx-type-small);
+  font-weight: normal;
+}
+.hx-first-run__action {
   box-sizing: border-box;
   min-width: 0;
   padding: var(--hx-space-2) var(--hx-space-3);

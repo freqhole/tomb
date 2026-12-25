@@ -1,0 +1,10 @@
+{
+  "name": "knock-from-stranger-dropped",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    {"peer":"nancy","expect":{"settings":{"knocks":"friends"},"reachability":"open"}},
+    {"peer":"sluggo","do":"probeKnock","args":{"to":"nancy"}},
+    {"peer":"sluggo","expect":{"probe":{"replies":0}}},
+    {"peer":"nancy","expect":{"access":{"knocksIn":[]}}}
+  ]
+}

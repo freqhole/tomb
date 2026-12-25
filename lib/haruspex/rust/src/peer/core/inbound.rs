@@ -3,7 +3,7 @@ use std::sync::Arc;
 use crate::{
     identity::PeerKey,
     protocol::{
-        kinds::avatar::AvatarMessage, CoreMessage, RelayMessage, GROUPS_FEATURE, GROUPS_VERSION,
+        kinds::avatar::AvatarMessage, negotiate, CoreMessage, RelayMessage, GROUPS_FEATURE,
     },
     social::{
         decision_ids_for, friend_outcome_body, Admission, ContactProfile, DeltaOperation,
@@ -29,6 +29,8 @@ struct Session {
     relay_agreed: bool,
     avatar_agreed: bool,
     groups_agreed: bool,
+    /// both sides advertised the ticket exchange; sealed items may come direct.
+    sealed_agreed: bool,
     started: bool,
 }
 
@@ -70,10 +72,10 @@ impl Context {
         }
         stream.close();
         if let Some(from) = arrived {
-            let mut state = self.state.lock().await;
-            if let Err(error) = self.flush(&mut state, &from).await {
-                self.finding("inbound_error", error);
+            if self.options.knock_store.is_some() {
+                self.fire(super::timers::Timer::KnockRefresh(from.clone()));
             }
+            self.fire(super::timers::Timer::OutboxReachable(Some(from), None));
         }
     }
 
@@ -131,8 +133,26 @@ impl Context {
             }
             return Ok(None);
         }
+        if matches!(&wire, WireMessage::Core(message)
+            if matches!(message.as_ref(), CoreMessage::KnockRequest { .. } | CoreMessage::KnockOutcome { .. }))
+        {
+            let WireMessage::Core(message) = wire else { unreachable!() };
+            if let Sender::Friend(from) = sender {
+                let request = matches!(*message, CoreMessage::KnockRequest { .. });
+                if self.knock_admitted(&from, request).await?
+                    && !self.refuses_version(&from, message.message_type(), stream, false).await
+                    && self.receive_knock(&from, *message, stream).await?
+                {
+                    return Ok(None);
+                }
+            }
+            self.drop_frame(frame);
+            stream.close();
+            return Ok(None);
+        }
         if sibling
-            && !matches!(&wire, WireMessage::Avatar(_))
+            && !matches!(&wire, WireMessage::Avatar(_) | WireMessage::SealTickets(_))
+            && !matches!(&wire, WireMessage::Relay(RelayMessage::Items { .. }))
             && !matches!(&wire, WireMessage::Core(message)
                 if matches!(message.as_ref(), CoreMessage::Hello { capabilities, .. }
                     if agrees_on_avatar(&capabilities.features)))
@@ -221,7 +241,11 @@ impl Context {
                 return Ok(false);
             }
             WireMessage::Relay(message) => {
-                if !session.relay_agreed {
+                let sealed_only = !session.relay_agreed
+                    && session.sealed_agreed
+                    && matches!(&message, RelayMessage::Items { items, .. }
+                        if items.iter().all(|item| item.kind == "haruspex:mls"));
+                if !session.relay_agreed && !sealed_only {
                     self.finding(
                         "relay_not_agreed",
                         "a relay message on a stream that did not agree on relay-items was dropped",
@@ -229,15 +253,8 @@ impl Context {
                     return Ok(false);
                 }
                 return match message {
-                    RelayMessage::Put {
-                        kind,
-                        target,
-                        payload,
-                        ..
-                    } => {
-                        if let Some(ack) =
-                            super::relay::hold(self, from, kind, target, payload).await?
-                        {
+                    put @ RelayMessage::Put { .. } => {
+                        if let Some(ack) = super::relay::hold(self, from, put).await? {
                             stream.send(super::relay::encode(&ack)?).await?;
                             Ok(true)
                         } else {
@@ -248,6 +265,8 @@ impl Context {
                     RelayMessage::Items { items, .. } => {
                         let ids = super::relay::receive_items(self, from, &items).await?;
                         if ids.is_empty() {
+                            // nothing to say taken: the hand-off ends here.
+                            stream.close();
                             return Ok(false);
                         }
                         stream
@@ -255,7 +274,22 @@ impl Context {
                             .await?;
                         Ok(true)
                     }
-                    RelayMessage::Ack { .. } | RelayMessage::Taken { .. } => {
+                    request @ (RelayMessage::Get { .. }
+                    | RelayMessage::List { .. }
+                    | RelayMessage::Retract { .. }
+                    | RelayMessage::Purge { .. }
+                    | RelayMessage::Info { .. }) => {
+                        if silent && !sibling {
+                            return Ok(false);
+                        }
+                        if let Some(reply) =
+                            super::relay::serve(self, from, device, request).await?
+                        {
+                            stream.send(super::relay::encode(&reply)?).await?;
+                        }
+                        Ok(true)
+                    }
+                    _ => {
                         self.finding("unsupported_message", "ignored an unexpected relay reply");
                         Ok(false)
                     }
@@ -265,6 +299,17 @@ impl Context {
                 self.finding("unsupported_message", "ignored an unsupported core frame");
                 return Ok(false);
             }
+            #[cfg(feature = "seal")]
+            WireMessage::SealTickets(message) => {
+                if session.sealed_agreed {
+                    super::sealed::answer(self, from, stream, message).await?;
+                } else {
+                    stream.close();
+                }
+                return Ok(false);
+            }
+            #[cfg(not(feature = "seal"))]
+            WireMessage::SealTickets(_) => return Ok(false),
         };
         match message {
             CoreMessage::ProfileRequest { .. } if !silent => {
@@ -306,8 +351,19 @@ impl Context {
                     && super::relay::relay_configured(self)
                     && super::relay::is_relay_feature(&capabilities.features);
                 session.avatar_agreed = agrees_on_avatar(&capabilities.features);
+                #[cfg(feature = "seal")]
+                {
+                    session.sealed_agreed = self.options.chat.is_some()
+                        && super::sealed::agrees(&capabilities);
+                    if session.sealed_agreed && (!silent || sibling) {
+                        super::sealed::start_sync(self, from);
+                    }
+                }
+                let local = super::relay::local_capabilities(self);
                 session.groups_agreed =
-                    capabilities.features.get(GROUPS_FEATURE) == Some(&GROUPS_VERSION);
+                    negotiate(Some(&local.features), Some(&capabilities.features))
+                        .supports(GROUPS_FEATURE)
+                        .is_some();
                 let avatar = if session.avatar_agreed && (!silent || sibling) {
                     self.advertised_avatar(from).await?
                 } else {
@@ -321,9 +377,12 @@ impl Context {
                         .map_err(|_| PeerError::Invalid("invalid local key"))?,
                     username: None,
                     avatar_blob_id: avatar,
-                    capabilities: super::relay::local_capabilities(self),
+                    capabilities: local,
                 };
                 stream.send(frame::encode(&reply)?).await?;
+                if !silent && self.options.knock_store.is_some() {
+                    self.fire(super::timers::Timer::KnockRefresh(from.clone()));
+                }
                 if session.avatar_agreed
                     && !silent
                     && self
@@ -405,10 +464,24 @@ impl Context {
                     )
                     .map_err(PeerError::Invalid)?;
                     let request_id = id.as_str().to_owned();
+                    let apps = match &message {
+                        CoreMessage::FriendRequest { apps, .. } => apps.as_ref(),
+                        _ => None,
+                    };
                     let result = match self.prove_direct(from, device, &evidence, event).await? {
                         Ok(proved) => {
+                            if incoming_request {
+                                let mut tx = self.options.store.begin().await?;
+                                let ignored =
+                                    self.is_ignored_identity(tx.as_mut(), from, now).await;
+                                tx.rollback().await;
+                                if ignored? {
+                                    self.request_suppressed();
+                                    return Ok(false);
+                                }
+                            }
                             self.social()
-                                .receive_verified_direct(&scope, proved, now, &ids)
+                                .receive_verified_direct(&scope, proved, now, &ids, apps)
                                 .await
                         }
                         Err(error) => Err(error),
@@ -449,6 +522,14 @@ impl Context {
                             if result.decision.delta.operations.is_empty() {
                                 return Ok(false);
                             }
+                            if !incoming_request {
+                                self.outbox_delivered(
+                                    &request_id,
+                                    super::outbound::FRIEND_OUTBOX,
+                                    from,
+                                )
+                                .await?;
+                            }
                             self.remember(&mut state, from.clone()).await?;
                             if incoming_request {
                                 let known = state.known.iter().cloned().collect::<Vec<_>>();
@@ -456,6 +537,8 @@ impl Context {
                             }
                             if accepted {
                                 self.adopt_authority(from).await?;
+                                #[cfg(feature = "seal")]
+                                super::sealed::start_sync(self, from);
                             }
                             if !silent && replayed && kind == "incoming_friend_request" {
                                 if let Some(body) =
@@ -597,6 +680,7 @@ impl Context {
             return Ok(());
         }
         tx.commit().await?;
+        self.note_limit(SocialLimitName::PendingRequests);
         for _ in ignored {
             self.finding(
                 "pending_requests_full",

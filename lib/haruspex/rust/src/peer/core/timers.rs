@@ -1,47 +1,18 @@
-use std::{
-    collections::{BTreeMap, HashMap},
-    sync::Arc,
-};
-
-use serde_json::Value;
-use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
 use crate::{
-    friend::FriendStatus,
     identity::PeerKey,
-    social::{
-        friend_request_body, FriendRequestStatus, ProfileStatus, UnixMillis,
-        REQUEST_INTRODUCTION_KEY,
-    },
+    social::{FriendRequestStatus, ProfileStatus, UnixMillis},
 };
 
-use super::{profile::ProfilePatch, Cancel, Context, PeerError, State};
-
-const FIRST_RETRY_MS: i64 = 30_000;
-const MAX_RETRY_MS: i64 = 3_600_000;
-const MIN_FLUSH_GAP_MS: i64 = 5_000;
+use super::{profile::ProfilePatch, Cancel, Context, OutboxItem, PeerError, State};
 
 #[derive(Default)]
 pub(super) struct Timers {
     expiry: Option<(UnixMillis, Cancel)>,
+    pub(super) retention: Option<Cancel>,
     /// the `clearAt` of the own status the clock is armed for.
     status: Option<(i64, Cancel)>,
-    retries: BTreeMap<String, Retry>,
-    last_flush: HashMap<PeerKey, UnixMillis>,
-}
-
-struct Retry {
-    to: PeerKey,
-    body: Value,
-    deadline: UnixMillis,
-    backoff: i64,
-    cancel: Cancel,
-}
-
-impl Drop for Retry {
-    fn drop(&mut self) {
-        self.cancel.cancel();
-    }
 }
 
 impl Drop for Timers {
@@ -52,17 +23,25 @@ impl Drop for Timers {
         if let Some((_, cancel)) = self.status.take() {
             cancel.cancel();
         }
+        if let Some(cancel) = self.retention.take() {
+            cancel.cancel();
+        }
     }
 }
 
 pub(super) enum Timer {
     Expiry(UnixMillis),
-    Retry(String, UnixMillis),
+    OutboxStart,
+    OutboxRestore(Vec<OutboxItem>),
+    OutboxDue(UnixMillis),
+    OutboxReachable(Option<PeerKey>, Option<String>),
     PresenceTick,
     PresenceStale(PeerKey, PeerKey, u64),
     RelayWatch,
     DeviceActivity,
     StatusClear(i64),
+    RequestRetention,
+    KnockRefresh(PeerKey),
 }
 
 impl Context {
@@ -159,7 +138,14 @@ impl Context {
         )
     }
 
-    fn fire(self: &Arc<Self>, timer: Timer) {
+    pub(super) fn fire(self: &Arc<Self>, timer: Timer) {
+        let outbox = matches!(
+            timer,
+            Timer::OutboxStart
+                | Timer::OutboxRestore(_)
+                | Timer::OutboxReachable(_, _)
+                | Timer::OutboxDue(_)
+        );
         let weak = Arc::downgrade(self);
         let mut tasks = self.tasks.lock().unwrap();
         while let Some(result) = tasks.try_join_next() {
@@ -173,23 +159,33 @@ impl Context {
                     if let Err(error) = Box::pin(ctx.run_timer(timer)).await {
                         ctx.finding("timer_failed", error);
                     }
-                    ctx.changed();
+                    if !outbox {
+                        ctx.changed();
+                    }
                 }
             },
             &self.runtime,
         );
     }
 
-    fn arm_retry(self: &Arc<Self>, id: &str, backoff: i64) -> Result<Cancel, PeerError> {
-        let hash = Sha256::digest(format!("{id}:{backoff}"));
-        let delay = (backoff * (2560 - i64::from(hash[0])) + 1280) / 2560;
-        let at = UnixMillis::new(self.options.clock.now().get().saturating_add(delay))
-            .map_err(PeerError::Invalid)?;
-        Ok(self.schedule(at, Timer::Retry(id.to_owned(), at)))
-    }
-
     async fn run_timer(self: &Arc<Self>, timer: Timer) -> Result<(), PeerError> {
         self.ensure_hydrated().await?;
+        match timer {
+            Timer::OutboxStart => {
+                {
+                    let mut state = self.state.lock().await;
+                    self.reconcile(&mut state).await?;
+                }
+                return self.outbox_start().await;
+            }
+            Timer::OutboxRestore(items) => return self.outbox_sweep_items(items, true).await,
+            Timer::OutboxDue(at) => return self.outbox_sweep(Some(at), None, None).await,
+            Timer::KnockRefresh(peer) => return self.refresh_knocks(&peer).await,
+            Timer::OutboxReachable(target, kind) => {
+                return self.outbox_sweep(None, target, kind).await
+            }
+            _ => {}
+        }
         if matches!(&timer, Timer::DeviceActivity) {
             return self.activity_tick().await;
         }
@@ -197,6 +193,10 @@ impl Context {
             self.relay_watch.lock().unwrap().take();
             let known = self.state.lock().await.known.clone();
             super::relay::refresh(self, &known).await?;
+            #[cfg(feature = "seal")]
+            if let Err(error) = super::sealed::tick(self).await {
+                self.finding("timer_failed", error);
+            }
             self.schedule_relay_watch();
             return Ok(());
         }
@@ -219,6 +219,10 @@ impl Context {
         }
         let mut state = self.state.lock().await;
         match timer {
+            Timer::RequestRetention => {
+                self.start_retention(&mut state).await;
+                Ok(())
+            }
             Timer::PresenceTick => self.presence_tick(&mut state).await,
             Timer::PresenceStale(peer, device, generation) => {
                 state.presence.forget(&peer, &device, generation);
@@ -235,38 +239,14 @@ impl Context {
                 self.reconcile(&mut state).await
             }
             Timer::Expiry(_) => Ok(()),
-            Timer::Retry(id, due) => {
-                if self.relay_held.lock().unwrap().contains(&id) {
-                    state.timers.retries.remove(&id);
-                    return Ok(());
-                }
-                if matches!(state.reachability, crate::social::Reachability::Nobody) {
-                    state.timers.retries.remove(&id);
-                    return Ok(());
-                }
-                let Some(retry) = state.timers.retries.get_mut(&id) else {
-                    return Ok(());
-                };
-                if due >= retry.deadline
-                    || (self.options.clock.now() >= retry.deadline
-                        && retry.backoff != FIRST_RETRY_MS)
-                {
-                    state.timers.retries.remove(&id);
-                    return Ok(());
-                }
-                let sent = self.send(&retry.to, retry.body.clone()).await;
-                if self.options.clock.now() >= retry.deadline {
-                    state.timers.retries.remove(&id);
-                } else {
-                    retry.backoff = (retry.backoff * 2).min(MAX_RETRY_MS);
-                    retry.cancel = self.arm_retry(&id, retry.backoff)?;
-                }
-                match sent {
-                    Err(PeerError::Dial(_)) => Ok(()),
-                    result => result,
-                }
-            }
-            Timer::RelayWatch | Timer::DeviceActivity | Timer::StatusClear(_) => {
+            Timer::RelayWatch
+            | Timer::DeviceActivity
+            | Timer::StatusClear(_)
+            | Timer::OutboxStart
+            | Timer::OutboxRestore(_)
+            | Timer::OutboxDue(_)
+            | Timer::KnockRefresh(_)
+            | Timer::OutboxReachable(_, _) => {
                 unreachable!("background watches are handled before taking peer state")
             }
         }
@@ -279,11 +259,13 @@ impl Context {
         let next = snapshot
             .pending_requests
             .iter()
+            .filter(|record| record.body.status == FriendRequestStatus::Pending)
             .map(|record| (&record.envelope, record.body.expires_at))
             .chain(
                 snapshot
                     .outbound_requests
                     .iter()
+                    .filter(|record| record.body.status == FriendRequestStatus::Pending)
                     .map(|record| (&record.envelope, record.body.expires_at)),
             )
             .filter_map(|(envelope, at)| at.filter(|_| envelope.deleted_at.is_none()))
@@ -297,93 +279,11 @@ impl Context {
                 .prune_expired(&self.scope(state.known.iter()), now)
                 .await?;
         }
-        let live: BTreeMap<_, _> = snapshot
-            .outbound_requests
-            .iter()
-            .filter_map(|record| {
-                let to = &record.body.to.key;
-                let blocked = snapshot.edges.iter().any(|edge| {
-                    edge.deleted_at.is_none()
-                        && edge.peer_key.as_ref() == Some(to)
-                        && edge.status == FriendStatus::Blocked
-                });
-                let deadline = record.body.expires_at?;
-                (!matches!(state.reachability, crate::social::Reachability::Nobody)
-                    && !blocked
-                    && !self
-                        .relay_held
-                        .lock()
-                        .unwrap()
-                        .contains(&record.envelope.id)
-                    && record.envelope.deleted_at.is_none()
-                    && record.body.status == FriendRequestStatus::Pending
-                    && deadline > now)
-                    .then_some((&record.envelope.id, (record, deadline)))
-            })
-            .collect();
-        state.timers.retries.retain(|id, _| live.contains_key(id));
-        self.relay_held.lock().unwrap().retain(|id| {
-            snapshot.outbound_requests.iter().any(|record| {
-                record.envelope.id == *id
-                    && record.envelope.deleted_at.is_none()
-                    && record.body.status == FriendRequestStatus::Pending
-            })
-        });
-        for (id, (record, deadline)) in live {
-            if state.timers.retries.contains_key(id) {
-                continue;
-            }
-            let intro = self.introduction(
-                record
-                    .extra
-                    .get(REQUEST_INTRODUCTION_KEY)
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            );
-            state.timers.retries.insert(
-                id.clone(),
-                Retry {
-                    to: record.body.to.key.clone(),
-                    deadline,
-                    backoff: FIRST_RETRY_MS,
-                    body: friend_request_body(
-                        self.key(),
-                        &intro,
-                        id,
-                        record.body.sent_at.get(),
-                        deadline.get(),
-                    )?,
-                    cancel: self.arm_retry(id, FIRST_RETRY_MS)?,
-                },
-            );
-        }
         if next != state.timers.expiry.as_ref().map(|(at, _)| *at) {
             if let Some((_, cancel)) = state.timers.expiry.take() {
                 cancel.cancel();
             }
             state.timers.expiry = next.map(|at| (at, self.schedule(at, Timer::Expiry(at))));
-        }
-        Ok(())
-    }
-
-    pub(super) async fn flush(&self, state: &mut State, peer: &PeerKey) -> Result<(), PeerError> {
-        let now = self.options.clock.now();
-        if state
-            .timers
-            .last_flush
-            .get(peer)
-            .is_some_and(|last| now.get() - last.get() < MIN_FLUSH_GAP_MS)
-        {
-            return Ok(());
-        }
-        for retry in state
-            .timers
-            .retries
-            .values()
-            .filter(|retry| &retry.to == peer && now < retry.deadline)
-        {
-            state.timers.last_flush.insert(peer.clone(), now);
-            self.send(peer, retry.body.clone()).await?;
         }
         Ok(())
     }

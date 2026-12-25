@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, Show } from "solid-js";
-import { APP_DESCRIPTION_MAX_CHARS, APP_ICON_MAX_CHARS, type ConnectedAppView, type ConsentRequestView } from "../../../panel/view-models/consent.js";
+import { APP_DESCRIPTION_MAX_CHARS, validateAppDisplay } from "../../../inbox/app-display.js";
+import type { ConnectedAppView, ConsentRequestView } from "../../../panel/view-models/consent.js";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { memorySource } from "../list/source.js";
 import { VirtualList } from "../list/virtual-list.jsx";
@@ -36,15 +37,15 @@ export function AppConsent(props: {
   return (
     <section class="hx-flow" aria-label={t("consent-region")}>
       <h2>{t("consent-asking", { app: props.request.app })}</h2>
-      <p>{props.request.reason}</p>
+      <blockquote class="hx-quote">{props.request.reason}</blockquote>
       <Scopes read={props.request.read} write={props.request.write} expires={props.request.expires} />
       <Show when={props.request.status === "pending"} fallback={<p role="status">{outcome()}</p>}>
-        <div class="hx-flow__actions">
-          <button type="button" class="hx-button hx-button--primary" onClick={() => props.onDecision("granted")}>{t("consent-grant")}</button>
+        <div class="hx-actions">
+          <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("declined")}>{t("consent-decline")}</button>
           <Show when={props.request.read.length && props.request.write.length}>
             <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("read-only")}>{t("consent-read-only")}</button>
           </Show>
-          <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("declined")}>{t("consent-decline")}</button>
+          <button type="button" class="hx-button hx-button--primary" onClick={() => props.onDecision("granted")}>{t("consent-grant")}</button>
         </div>
       </Show>
     </section>
@@ -52,12 +53,12 @@ export function AppConsent(props: {
 }
 
 const description = (app: ConnectedAppView) => {
-  const chars = Array.from(app.description ?? "");
+  const chars = Array.from(app.description?.trim().replace(/\p{Cc}+/gu, " ") ?? "");
   return chars.length > APP_DESCRIPTION_MAX_CHARS ? `${chars.slice(0, APP_DESCRIPTION_MAX_CHARS - 1).join("").trimEnd()}…` : chars.join("");
 };
 const appCard = (app: ConnectedAppView) => ({
   name: app.app,
-  ...(app.icon && app.icon.length <= APP_ICON_MAX_CHARS ? { picture: app.icon } : {}),
+  ...(app.icon && validateAppDisplay({ icon: app.icon }).ok ? { picture: app.icon } : {}),
 });
 
 /** connected apps as a searchable list; a row opens the app's screen, where revoke lives. */
@@ -100,7 +101,7 @@ export function ConnectedApps(props: { apps: readonly ConnectedAppView[]; onRevo
                       leading={<HxPresentationCard card={appCard(app)} avatarOnly />}
                       title={<span class="hx-consent-app__name">{app.app}</span>}
                       subtitle={<>
-                        <Show when={description(app)}><span class="hx-consent-app__detail" title={app.description}>{description(app)}</span></Show>
+                        <Show when={description(app)}><span class="hx-consent-app__detail">{description(app)}</span></Show>
                         <span class="hx-consent-app__chips">
                           <For each={chips(app)}>{chip => <span title={chip}><Badge>{chip}</Badge></span>}</For>
                           <span>{t("consent-expires", { when: date(app.expires) || app.expires })}</span>

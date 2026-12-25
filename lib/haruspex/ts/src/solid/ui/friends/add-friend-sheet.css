@@ -23,7 +23,6 @@
 .hx-sheet__feedback { padding-top: 0; overflow-wrap: anywhere; }
 .hx-sheet__feedback time { margin-inline-start: var(--hx-space-2); color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 .hx-sheet__feedback .hx-sheet__actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }
-.hx-sheet__content > .hx-sheet__actions { display: flex; align-items: center; gap: var(--hx-space-2); }
 .hx-label { display: grid; gap: var(--hx-space-2); font-weight: 600; }
 .hx-label span { color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 400; }
 .hx-label textarea, .hx-label input { width: 100%; padding: var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; }

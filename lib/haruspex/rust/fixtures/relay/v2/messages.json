@@ -1,0 +1,529 @@
+{
+  "comment": "the relay version 2 messages, read by rust and ts through the additional-kinds registry like protocol/relay-items/messages.json (same case format; version 1 cases stay in that file, unchanged). a valid case decodes and re-encodes to `expect`; an invalid case is a registered kind whose body is rejected. payload_repeat_a replaces the payload (of the put, or of every item) with that many 'A' characters, in input and expect.",
+  "valid": [
+    {
+      "name": "a version 2 put with every header field",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:app",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "eyJhIjoxfQ",
+        "suite": "hpke-1",
+        "ttl_ms": 1209600000,
+        "slot": "latest",
+        "app": "app:notes"
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:app",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "eyJhIjoxfQ",
+        "suite": "hpke-1",
+        "ttl_ms": 1209600000,
+        "slot": "latest",
+        "app": "app:notes"
+      }
+    },
+    {
+      "name": "a backup put to a locator with a write-key proof",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "e30",
+        "suite": "key-1",
+        "ttl_ms": 7776000000,
+        "slot": "latest",
+        "proof": {
+          "write_pub": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "seq": 1,
+          "sig": { "suite": "ed25519-v1", "value": "c2ln" }
+        }
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "e30",
+        "suite": "key-1",
+        "ttl_ms": 7776000000,
+        "slot": "latest",
+        "proof": {
+          "write_pub": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "seq": 1,
+          "sig": { "suite": "ed25519-v1", "value": "c2ln" }
+        }
+      }
+    },
+    {
+      "name": "a null optional header field reads as absent",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:mls",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "e30",
+        "suite": "mls-1",
+        "slot": null
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:mls",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "e30",
+        "suite": "mls-1"
+      }
+    },
+    {
+      "name": "a version 2 put over the version 1 ceiling",
+      "payload_repeat_a": 21848,
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:mls",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "",
+        "suite": "mls-1"
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:mls",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "",
+        "suite": "mls-1"
+      }
+    },
+    {
+      "name": "a version 2 put of exactly 1 MiB",
+      "payload_repeat_a": 1398102,
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "",
+        "suite": "key-1"
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "",
+        "suite": "key-1"
+      }
+    },
+    {
+      "name": "an ack with the granted ttl",
+      "input": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "stored", "granted_ttl_ms": 2592000000 },
+      "expect": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "stored", "granted_ttl_ms": 2592000000 }
+    },
+    {
+      "name": "an ack refusing for a rate limit",
+      "input": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "refused", "reason": "rate_limited", "retry_after_ms": 60000 },
+      "expect": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "refused", "reason": "rate_limited", "retry_after_ms": 60000 }
+    },
+    {
+      "name": "an ack refusing a kind",
+      "input": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "refused", "reason": "kind_not_allowed" },
+      "expect": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "refused", "reason": "kind_not_allowed" }
+    },
+    {
+      "name": "an ack refusing a target form",
+      "input": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "refused", "reason": "target_not_allowed" },
+      "expect": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "refused", "reason": "target_not_allowed" }
+    },
+    {
+      "name": "a version 2 batch with header fields",
+      "input": {
+        "type": "haruspex:relay-items",
+        "v": 2,
+        "items": [
+          { "id": "a1", "kind": "haruspex:mls", "payload": "e30", "suite": "mls-1", "remaining_ttl_ms": 1000 },
+          { "id": "b2", "kind": "haruspex:app", "payload": "e30", "suite": "hpke-1", "slot": "latest" },
+          { "id": "c3", "kind": "haruspex:friend-request", "payload": "eyJhIjoxfQ" }
+        ]
+      },
+      "expect": {
+        "type": "haruspex:relay-items",
+        "v": 2,
+        "items": [
+          { "id": "a1", "kind": "haruspex:mls", "payload": "e30", "suite": "mls-1", "remaining_ttl_ms": 1000 },
+          { "id": "b2", "kind": "haruspex:app", "payload": "e30", "suite": "hpke-1", "slot": "latest" },
+          { "id": "c3", "kind": "haruspex:friend-request", "payload": "eyJhIjoxfQ" }
+        ]
+      }
+    },
+    {
+      "name": "the ids taken at version 2",
+      "input": { "type": "haruspex:relay-taken", "v": 2, "ids": ["a1"] },
+      "expect": { "type": "haruspex:relay-taken", "v": 2, "ids": ["a1"] }
+    },
+    {
+      "name": "a get by id",
+      "input": { "type": "haruspex:relay-get", "v": 2, "by": "id", "ids": ["a1", "b2"] },
+      "expect": { "type": "haruspex:relay-get", "v": 2, "by": "id", "ids": ["a1", "b2"] }
+    },
+    {
+      "name": "a get by locator",
+      "input": {
+        "type": "haruspex:relay-get",
+        "v": 2,
+        "by": "locator",
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      },
+      "expect": {
+        "type": "haruspex:relay-get",
+        "v": 2,
+        "by": "locator",
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "a list from the start",
+      "input": { "type": "haruspex:relay-list", "v": 2 },
+      "expect": { "type": "haruspex:relay-list", "v": 2 }
+    },
+    {
+      "name": "a list after a cursor",
+      "input": { "type": "haruspex:relay-list", "v": 2, "after": "a1", "limit": 100 },
+      "expect": { "type": "haruspex:relay-list", "v": 2, "after": "a1", "limit": 100 }
+    },
+    {
+      "name": "a listing with a next page",
+      "input": {
+        "type": "haruspex:relay-listing",
+        "v": 2,
+        "entries": [
+          { "id": "a1", "kind": "haruspex:mls", "suite": "mls-1", "size": 4096, "remaining_ttl_ms": 1000 },
+          { "id": "b2", "kind": "haruspex:app", "suite": "hpke-1", "slot": "latest", "size": 512, "remaining_ttl_ms": 0 }
+        ],
+        "next": "b2"
+      },
+      "expect": {
+        "type": "haruspex:relay-listing",
+        "v": 2,
+        "entries": [
+          { "id": "a1", "kind": "haruspex:mls", "suite": "mls-1", "size": 4096, "remaining_ttl_ms": 1000 },
+          { "id": "b2", "kind": "haruspex:app", "suite": "hpke-1", "slot": "latest", "size": 512, "remaining_ttl_ms": 0 }
+        ],
+        "next": "b2"
+      }
+    },
+    {
+      "name": "an empty listing",
+      "input": { "type": "haruspex:relay-listing", "v": 2, "entries": [] },
+      "expect": { "type": "haruspex:relay-listing", "v": 2, "entries": [] }
+    },
+    {
+      "name": "a retract by ids",
+      "input": { "type": "haruspex:relay-retract", "v": 2, "ids": ["a1", "b2"] },
+      "expect": { "type": "haruspex:relay-retract", "v": 2, "ids": ["a1", "b2"] }
+    },
+    {
+      "name": "a retract of a bound slot with a proof",
+      "input": {
+        "type": "haruspex:relay-retract",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "slot": "latest",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "proof": { "seq": 7, "sig": { "suite": "ed25519-v1", "value": "c2ln" } }
+      },
+      "expect": {
+        "type": "haruspex:relay-retract",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "slot": "latest",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "proof": { "seq": 7, "sig": { "suite": "ed25519-v1", "value": "c2ln" } }
+      }
+    },
+    {
+      "name": "a purge of everything held for me",
+      "input": { "type": "haruspex:relay-purge", "v": 2, "scope": "mine" },
+      "expect": { "type": "haruspex:relay-purge", "v": 2, "scope": "mine" }
+    },
+    {
+      "name": "a purge of what one peer handed over",
+      "input": {
+        "type": "haruspex:relay-purge",
+        "v": 2,
+        "scope": { "handed_by": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c" }
+      },
+      "expect": {
+        "type": "haruspex:relay-purge",
+        "v": 2,
+        "scope": { "handed_by": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c" }
+      }
+    },
+    {
+      "name": "the count removed",
+      "input": { "type": "haruspex:relay-removed", "v": 2, "removed": 3 },
+      "expect": { "type": "haruspex:relay-removed", "v": 2, "removed": 3 }
+    },
+    {
+      "name": "an info request",
+      "input": { "type": "haruspex:relay-info", "v": 2 },
+      "expect": { "type": "haruspex:relay-info", "v": 2 }
+    },
+    {
+      "name": "a friend relay's limits",
+      "input": {
+        "type": "haruspex:relay-limits",
+        "v": 2,
+        "class": "friend",
+        "relay_version": 2,
+        "apps": "any",
+        "kinds": {
+          "haruspex:friend-request": { "allowed": true, "suites": ["none"], "max_payload_bytes": 16384, "max_ttl_ms": 5184000000, "slots": false },
+          "haruspex:mls": {
+            "allowed": true,
+            "suites": ["mls-1", "mls-pq-1"],
+            "max_payload_bytes": 65536,
+            "max_ttl_ms": 5184000000,
+            "slots": false,
+            "quota_remaining": { "items": 500, "bytes": 8388608 }
+          }
+        }
+      },
+      "expect": {
+        "type": "haruspex:relay-limits",
+        "v": 2,
+        "class": "friend",
+        "relay_version": 2,
+        "apps": "any",
+        "kinds": {
+          "haruspex:friend-request": { "allowed": true, "suites": ["none"], "max_payload_bytes": 16384, "max_ttl_ms": 5184000000, "slots": false },
+          "haruspex:mls": {
+            "allowed": true,
+            "suites": ["mls-1", "mls-pq-1"],
+            "max_payload_bytes": 65536,
+            "max_ttl_ms": 5184000000,
+            "slots": false,
+            "quota_remaining": { "items": 500, "bytes": 8388608 }
+          }
+        }
+      }
+    },
+    {
+      "name": "a hub relay's limits for a known asker",
+      "input": {
+        "type": "haruspex:relay-limits",
+        "v": 2,
+        "class": "hub",
+        "relay_version": 2,
+        "apps": ["app:notes"],
+        "kinds": {
+          "haruspex:backup": { "allowed": true, "suites": ["key-1"], "max_payload_bytes": 1048576, "max_ttl_ms": 31536000000, "slots": true }
+        },
+        "asker_class": "member"
+      },
+      "expect": {
+        "type": "haruspex:relay-limits",
+        "v": 2,
+        "class": "hub",
+        "relay_version": 2,
+        "apps": ["app:notes"],
+        "kinds": {
+          "haruspex:backup": { "allowed": true, "suites": ["key-1"], "max_payload_bytes": 1048576, "max_ttl_ms": 31536000000, "slots": true }
+        },
+        "asker_class": "member"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "a version 2 payload over 1 MiB",
+      "payload_repeat_a": 1398104,
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "",
+        "suite": "key-1"
+      }
+    },
+    {
+      "name": "a payload with stray trailing bits",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:mls",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "e31",
+        "suite": "mls-1"
+      }
+    },
+    {
+      "name": "a suite over 32 characters",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:mls",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "e30",
+        "suite": "mls-123456789012345678901234567890"
+      }
+    },
+    {
+      "name": "a negative ttl",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:mls",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "e30",
+        "suite": "mls-1",
+        "ttl_ms": -1
+      }
+    },
+    {
+      "name": "a proof without a signature",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "e30",
+        "suite": "key-1",
+        "proof": { "seq": 1 }
+      }
+    },
+    {
+      "name": "an empty slot",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:app",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "e30",
+        "suite": "hpke-1",
+        "slot": ""
+      }
+    },
+    {
+      "name": "an unknown refusal reason",
+      "input": { "type": "haruspex:relay-ack", "v": 2, "id": "a1b2", "result": "refused", "reason": "busy" }
+    },
+    {
+      "name": "a get at version 1",
+      "input": { "type": "haruspex:relay-get", "v": 1, "by": "id", "ids": ["a1"] }
+    },
+    {
+      "name": "a get without a version",
+      "input": { "type": "haruspex:relay-get", "by": "id", "ids": ["a1"] }
+    },
+    {
+      "name": "a get by an unknown selector",
+      "input": { "type": "haruspex:relay-get", "v": 2, "by": "kind", "kind": "haruspex:mls" }
+    },
+    {
+      "name": "a get by locator for another kind",
+      "input": {
+        "type": "haruspex:relay-get",
+        "v": 2,
+        "by": "locator",
+        "kind": "haruspex:app",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "a get by locator naming a peer key",
+      "input": {
+        "type": "haruspex:relay-get",
+        "v": 2,
+        "by": "locator",
+        "kind": "haruspex:backup",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+      }
+    },
+    {
+      "name": "a get by locator in uppercase hex",
+      "input": {
+        "type": "haruspex:relay-get",
+        "v": 2,
+        "by": "locator",
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "a get of twenty-one ids",
+      "input": {
+        "type": "haruspex:relay-get",
+        "v": 2,
+        "by": "id",
+        "ids": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21"]
+      }
+    },
+    {
+      "name": "a list limit of zero",
+      "input": { "type": "haruspex:relay-list", "v": 2, "limit": 0 }
+    },
+    {
+      "name": "a list limit over 100",
+      "input": { "type": "haruspex:relay-list", "v": 2, "limit": 101 }
+    },
+    {
+      "name": "a listing entry without a size",
+      "input": {
+        "type": "haruspex:relay-listing",
+        "v": 2,
+        "entries": [{ "id": "a1", "kind": "haruspex:mls", "suite": "mls-1", "remaining_ttl_ms": 1000 }]
+      }
+    },
+    {
+      "name": "a retract naming nothing",
+      "input": { "type": "haruspex:relay-retract", "v": 2 }
+    },
+    {
+      "name": "a retract naming a slot without its target",
+      "input": { "type": "haruspex:relay-retract", "v": 2, "kind": "haruspex:backup", "slot": "latest" }
+    },
+    {
+      "name": "a purge of an unknown scope",
+      "input": { "type": "haruspex:relay-purge", "v": 2, "scope": "all" }
+    },
+    {
+      "name": "a purge without a scope",
+      "input": { "type": "haruspex:relay-purge", "v": 2 }
+    },
+    {
+      "name": "a negative count removed",
+      "input": { "type": "haruspex:relay-removed", "v": 2, "removed": -1 }
+    },
+    {
+      "name": "an info request at version 1",
+      "input": { "type": "haruspex:relay-info", "v": 1 }
+    },
+    {
+      "name": "limits of an unknown relay class",
+      "input": { "type": "haruspex:relay-limits", "v": 2, "class": "public", "relay_version": 2, "apps": "any", "kinds": {} }
+    },
+    {
+      "name": "limits naming apps by an unknown word",
+      "input": { "type": "haruspex:relay-limits", "v": 2, "class": "friend", "relay_version": 2, "apps": "some", "kinds": {} }
+    },
+    {
+      "name": "a limits row without its suites",
+      "input": {
+        "type": "haruspex:relay-limits",
+        "v": 2,
+        "class": "friend",
+        "relay_version": 2,
+        "apps": "any",
+        "kinds": { "haruspex:mls": { "allowed": true, "max_payload_bytes": 65536, "max_ttl_ms": 5184000000, "slots": false } }
+      }
+    }
+  ]
+}

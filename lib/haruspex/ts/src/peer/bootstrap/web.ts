@@ -20,7 +20,7 @@ import type { Reachability } from "../../social/profile/reachability.js";
 import type { Peer } from "../api.js";
 import type { Bootstrap, BootstrapMaterial, BootstrapPorts, BootstrapStore } from "./bootstrap.js";
 import { createBootstrap } from "./bootstrap.js";
-import { castWorld } from "./world/cast.generated.js";
+import { castShares, castWorld } from "./world/cast.generated.js";
 import { seedBootstrap, SeedBootstrapError } from "./world/seed.js";
 
 export interface MiddenNodeLike {
@@ -59,6 +59,8 @@ export interface WebBootstrapOptions {
   };
   /** the app's social limits over the defaults, for the opened, linked or seeded peer. */
   readonly limits?: PeerOptions["limits"];
+  /** opt-in relay support for a normal bootstrap, using the app's relay store. */
+  readonly relay?: PeerOptions["relay"];
   readonly middenFactory?: MiddenNodeFactory;
   /** optional alias for middenFactory. */
   readonly midden?: MiddenNodeFactory;
@@ -127,7 +129,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   if (options.seed !== undefined && options.ports !== undefined) {
     throw new SeedBootstrapError("seed_ports_override", "a seed cannot use bootstrap port overrides");
   }
-  const seeded = options.seed === undefined ? undefined : seedBootstrap(castWorld, options.seed, {
+  const seeded = options.seed === undefined ? undefined : seedBootstrap({ ...castWorld, ...castShares }, options.seed, {
     storage: options.storage ?? "memory", clock, ids, limits: options.limits,
     transport: async material => (await startNode(material)).transport,
   });
@@ -235,6 +237,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
       presence: audience ? { audience } : undefined,
       settings: answers?.requests ? { requests: answers.requests } : undefined,
       limits: options.limits,
+      relay: options.relay,
     }).peer;
   }
 
@@ -276,6 +279,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
           store: social,
           card: { displayName: imported.profile?.name ?? "", bio: imported.profile?.bio ?? "" },
           limits: options.limits,
+          relay: options.relay,
         };
       },
     },

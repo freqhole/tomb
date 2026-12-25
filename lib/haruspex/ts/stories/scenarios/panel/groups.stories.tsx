@@ -1,12 +1,13 @@
-import { buildWorld, cast, settleScenario } from "@freqhole/haruspex/testing";
+import { buildScenarioWorld, buildWorld, cast, expectScenarioPasses, parseScenario, runScenario, settleScenario } from "@freqhole/haruspex/testing";
 import type { Peer } from "@freqhole/haruspex/peer";
 import { SocialPanel } from "@freqhole/haruspex/solid/ui";
 import { onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, within, waitFor } from "storybook/test";
 import { storyTranslator } from "../../_support/pseudo";
+import legacyGroup from "../../../../rust/fixtures/scenarios/groups/group-card-from-older-owner.json?raw";
 
-type State = "empty" | "owned" | "member" | "invited" | "error";
+type State = "empty" | "owned" | "member" | "invited" | "error" | "legacy";
 type World = ReturnType<typeof buildWorld>;
 
 async function addSluggoAsFriend(world: World) {
@@ -22,6 +23,12 @@ async function addSluggoAsFriend(world: World) {
 }
 
 async function prepareWorld(state: State) {
+  if (state === "legacy") {
+    const scenario = parseScenario(JSON.parse(legacyGroup));
+    const world = buildScenarioWorld(scenario);
+    expectScenarioPasses(await runScenario(scenario, world.env));
+    return world;
+  }
   const world = buildWorld(["nancy", "sluggo"]);
   if (state === "empty") return world;
   await addSluggoAsFriend(world);
@@ -75,7 +82,8 @@ function offlineInvite(peer: Peer): Peer {
 
 function GroupsExample(props: { state: State; world: World; separate?: boolean }) {
   onCleanup(() => { void Promise.all(Object.values(props.world.peers).map(peer => peer.close())); });
-  const peer = props.state === "error" ? offlineInvite(props.world.peers.nancy) : props.world.peers.nancy;
+  const peer = props.state === "error" ? offlineInvite(props.world.peers.nancy)
+    : props.world.peers[props.state === "legacy" ? "sluggo" : "nancy"];
   return <SocialPanel peer={peer} open chat="off" groups={props.separate ? "tab" : "mixed"} />;
 }
 
@@ -173,9 +181,16 @@ export const PeopleMenus: Story = {
     const memberRef = friends.getByRole("button", { name: "sluggo" });
     await userEvent.hover(memberRef);
     await expect(await body.findByRole("region", { name: "sluggo" })).toHaveTextContent("listening room");
-    await userEvent.click(within(body.getByRole("region", { name: "sluggo" }))
-      .getByRole("button", { name: t("friends-open-details-for", { name: "sluggo" }) }));
+    await userEvent.click(body.getByRole("region", { name: "sluggo" }).querySelector<HTMLElement>("[data-person-summary]")!);
     await expect(friends.getByRole("button", { name: t("friends-detail-edit-alias") })).toBeVisible();
+    await expect(friends.getByText(t("friends-detail-shared-groups"))).toBeVisible();
+    await expect(friends.getByText("listening room", { selector: ".hx-friend-detail__chip" })).toBeVisible();
+    await userEvent.click(friends.getByRole("button", { name: t("friends-detail-edit-alias") }));
+    await userEvent.clear(friends.getByRole("textbox", { name: t("friends-detail-alias") }));
+    await userEvent.click(friends.getByRole("button", { name: t("friends-detail-save") }));
+    await expect(await friends.findByRole("button", { name: t("friends-detail-add-alias") })).toBeVisible();
+    await userEvent.click(friends.getByRole("button", { name: t("chat-friend-block") }));
+    await waitFor(async () => expect((await nancy.snapshot()).blocked.map(person => person.id)).toContain(cast.sluggo.key));
   },
 };
 
@@ -196,10 +211,21 @@ export const Empty: Story = {
     await context.userEvent.click(picker);
     await context.userEvent.click(groups.getByRole("radio", { name: t("profile-accent-blue") }));
     await context.userEvent.type(groups.getByRole("textbox", { name: t("groups-name") }), "color group");
+    const image = context.canvasElement.ownerDocument.createElement("canvas");
+    const png = await new Promise<Blob>(resolve => image.toBlob(blob => resolve(blob!)));
+    await context.userEvent.upload(groups.getByLabelText(t("profile-avatar-choose")), new File([png], "group.png", { type: "image/png" }));
+    await expect(await groups.findByRole("img", { name: t("profile-avatar-preview", { name: "color group" }) })).toBeVisible();
     await context.userEvent.click(groups.getByRole("button", { name: t("groups-create") }));
-    await waitFor(async () => expect((await (context.loaded.world as World).peers.nancy.snapshot()).groups.owned
-      .find(group => group.name === "color group")?.accent).toBe(0x0a141e));
-    await expect(await groups.findByRole("button", { name: "color group" })).toBeVisible();
+    const { nancy } = (context.loaded.world as World).peers;
+    const current = async () => (await nancy.snapshot()).groups.owned.find(group => group.name === "color group");
+    await waitFor(async () => expect(await current()).toMatchObject({ accent: 0x0a141e, avatar: expect.stringMatching(/^data:image\/png/u) }));
+    await context.userEvent.click(await groups.findByRole("button", { name: "color group" }));
+    const detail = within(groups.getByRole("region", { name: t("groups-detail") }));
+    await expect(detail.getByText(/^created /)).toBeVisible();
+    await context.userEvent.click(detail.getByRole("button", { name: t("profile-avatar-clear") }));
+    await waitFor(async () => expect((await current())?.avatar).toBeUndefined());
+    await context.userEvent.upload(detail.getByLabelText(t("profile-avatar-choose")), new File([png], "replacement.png", { type: "image/png" }));
+    await waitFor(async () => expect((await current())?.avatar).toMatch(/^data:image\/png/u));
   },
 };
 
@@ -245,6 +271,19 @@ export const Member: Story = {
     await expect(groups.getByText(t("groups-owner", { name: "sluggo" }))).toBeVisible();
     await expect(groups.queryByRole("heading", { name: t("groups-members") })).toBeNull();
     await expect(groups.getByRole("button", { name: t("groups-leave") })).toBeVisible();
+  },
+};
+
+export const OlderGroup: Story = {
+  args: { state: "legacy" },
+  play: async context => {
+    const t = storyTranslator(context.globals.locale);
+    const canvas = within(context.canvasElement);
+    await context.userEvent.click(await canvas.findByRole("button", { name: "gardeners" }));
+    const detail = within(canvas.getByRole("region", { name: t("groups-detail") }));
+    await expect(detail.getByRole("heading", { name: "gardeners" })).toBeVisible();
+    await expect(detail.queryByText(/^created /)).not.toBeInTheDocument();
+    await expect(detail.queryByRole("img")).not.toBeInTheDocument();
   },
 };
 

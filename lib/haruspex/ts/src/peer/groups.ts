@@ -6,7 +6,7 @@ import type { LimitReached } from "../social/core/limits.js";
 import type { readGroupRecords } from "../social/group/records.js";
 
 export type GroupResult<T = void> =
-  | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
+  | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T; readonly queued?: true })
   | { readonly ok: false; readonly reason:
     | "already_invited" | "already_member" | "failed" | "invalid_answer" | "invalid_card"
     | "not_a_friend" | "not_active" | "not_found" | "unreachable" | "unsupported";
@@ -46,6 +46,7 @@ export interface PeerGroups {
 
 export interface GroupPort {
   readonly api: Required<PeerGroups>;
+  registerOutbox(): void;
   read(): Promise<Pick<Awaited<ReturnType<typeof readGroupRecords>>, "owned" | "memberOf" | "invites">>;
   receive(from: PeerKey, device: PeerKey, frame: Uint8Array): Promise<void>;
 }

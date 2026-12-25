@@ -1,8 +1,9 @@
 import { MAX_FRIEND_AUTHORITY } from "../../devices/wire.js";
 import type { PeerKey } from "../../identity/index.js";
+import { isDiscoverableApp } from "../../inbox/app-display.js";
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import { statementBytes } from "../../social/request/origin.js";
-import type { WireBody } from "../../social/request/wire.js";
+import { claimedApps, type WireBody } from "../../social/request/wire.js";
 import type { Stream } from "../../transport/ports.js";
 import type { CoreContext, Delivery } from "./context.js";
 import { dialDevice, targets } from "./devices/dial.js";
@@ -34,9 +35,9 @@ export async function send(ctx: CoreContext, to: PeerKey, body: WireBody, explic
       ...(ops?.length && ops.length <= MAX_FRIEND_AUTHORITY ? { authority: ops } : {}),
     };
   }
-  const frame = encodeMessage(decoded.kind === "core" && proof !== undefined
-    ? { ...decoded, message: { ...decoded.message, ...proof } } : decoded);
-
+  const signed = decoded.kind === "core" && proof !== undefined
+    ? { ...decoded, message: { ...decoded.message, ...proof } } : decoded;
+  let frame: Uint8Array | undefined;
   let delivered = false;
   for (const device of await targets(ctx, to)) {
     if (!mayDial()) break;
@@ -46,7 +47,13 @@ export async function send(ctx: CoreContext, to: PeerKey, body: WireBody, explic
       if (stream === undefined || !mayDial()) continue;
       if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
       if (!mayDial()) continue;
-      await stream.send(frame);
+      if (frame === undefined && signed.kind === "core" && signed.message.type === "friend-request") {
+        const registry = await ctx.inbox.listApps();
+        const apps = registry.ok ? claimedApps(registry.value.filter(isDiscoverableApp)) : [];
+        frame = encodeMessage({ ...signed, message: { ...signed.message, apps: apps.length ? apps : undefined } });
+      }
+      if (!mayDial()) continue;
+      await stream.send(frame ??= encodeMessage(signed));
       delivered = true;
     } catch (error) {
       if (!ctx.devices) throw error;

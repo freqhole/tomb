@@ -2,19 +2,28 @@
 // the scenario runner can reach core-level methods the facade does not offer yet.
 
 import { parsePeerKey } from "../identity/index.js";
-import type { Peer, PeerFailure, PeerResult } from "./api.js";
+import type { LocalPeer, PeerFailure, PeerResult } from "./api.js";
 import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 import type { CoreContextOptions } from "./core/context.js";
 import { createPeerCore, type PeerCore } from "./core/core.js";
 import { PeerLinkError } from "./core/devices/link.js";
 import type { CoreCommand } from "./core/outbound.js";
+import type { RelayChange } from "./core/settings/connections.js";
 import { projectSnapshot, type PeerDirectory } from "./snapshot.js";
 import { LinkHostError, type LinkHost, type LinkHostResult } from "./link-host.js";
+import type { NotifyOptions } from "./core/notifications/service.js";
+import { bindPeerAdmin, type LocalAdminAuthority } from "./admin.js";
 
-export type PeerOptions = Omit<CoreContextOptions, "onChange"> & { readonly directory?: PeerDirectory };
+const failed = (error: unknown) =>
+  ({ ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) }) as const;
+
+export type PeerOptions = Omit<CoreContextOptions, "onChange" | "onInboxEntry"> & NotifyOptions & {
+  readonly directory?: PeerDirectory;
+  readonly adminAuthority?: LocalAdminAuthority;
+};
 
 /** the facade and the core it wraps; only the facade is public, tests reach the core here. */
-export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore } {
+export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: PeerCore } {
   const listeners = new Set<() => void>();
   let scheduled = false;
   const core = createPeerCore({
@@ -42,7 +51,7 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
       if (command === undefined) return { ok: false, reason: "refused", detail: "invalid peer key" };
       return await core.run(command);
     } catch (error) {
-      return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+      return failed(error);
     }
   }
 
@@ -55,19 +64,35 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
           ? { ok: false, reason: "not_implemented", capability: "deviceLink" }
           : { ok: false, reason: error.reason, detail: error.message };
       }
-      return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+      return failed(error);
     }
   }
 
-  const changeDevice = (kind: "removeDevice" | "restoreDevice", key: Peer["key"]): Promise<PeerResult> =>
+  const changeDevice = (kind: "removeDevice" | "restoreDevice", key: LocalPeer["key"]): Promise<PeerResult> =>
     options.devices
       ? run(() => ({ kind, key }))
       : Promise.resolve({ ok: false, reason: "not_implemented", capability: "deviceOps" });
 
-  const facade: Peer = {
+  const capabilities = options.relay ? IMPLEMENTED_CAPABILITIES : new Set(
+    [...IMPLEMENTED_CAPABILITIES].filter(capability => capability !== "relayList" && capability !== "relayPolicy"),
+  );
+  const writeConnections = (change: RelayChange) => core.writeConnections(change).catch(failed);
+  const facade: LocalPeer = {
     key: core.key,
+    admin: bindPeerAdmin(core.key, options.clock, options.adminAuthority),
     trace: core.trace,
     groups: core.groups,
+    chat: core.chat,
+    apps: core.apps,
+    as: core.as,
+    access: core.access,
+    outbox: core.outbox,
+    inbox: core.inbox,
+    shares: core.shares,
+    backup: core.backup,
+    notifications: core.notifications,
+    subscribeEvents: core.subscribeEvents,
+    registerOutboxKind: core.registerOutboxKind,
     devices: {
       openLinkOffer: (options) => startLink(() => core.openLinkOffer(options)),
       linkNewDevice: (text, gate) => startLink(() => core.linkNewDevice(text, gate)),
@@ -81,9 +106,16 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
     settings: {
       get: async () => (await core.read()).settings,
       update: (patch) => run(() => ({ kind: "updateSettings", patch })),
+      connections: () => core.readConnections().catch(failed),
+      addRelay: (key) => writeConnections({ kind: "addRelay", key }),
+      removeRelay: (key) => writeConnections({ kind: "removeRelay", key }),
+      setRelayPolicy: (key, policy) => writeConnections({ kind: "setRelayPolicy", key, policy }),
+      setRelayHolding: (holdFor) => writeConnections({ kind: "setRelayHolding", holdFor }),
+      exportBackup: async () => ({ ok: false, reason: "not_available", detail: "backup export is not configured" }),
     },
     async snapshot() {
-      return projectSnapshot(await core.read(), options.directory);
+      const current = await core.read();
+      return { ...projectSnapshot(current, options.directory), access: current.access, outbox: current.outbox, inbox: current.inbox, shares: current.shares };
     },
     subscribe(listener) {
       const subscription = () => listener();
@@ -91,10 +123,7 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
       return () => { listeners.delete(subscription); };
     },
     addFriend: (peer, introduction) => run(() => ({ kind: "addFriend", peer, introduction })),
-    async respondToRequest(requestId, action) {
-      if (action === "ignore") return { ok: false, reason: "not_implemented", capability: "respondToRequest" };
-      return run(() => ({ kind: "respondToRequest", requestId, action }));
-    },
+    respondToRequest: (requestId, action) => run(() => ({ kind: "respondToRequest", requestId, action })),
     async manageFriend(personId, action, value) {
       return run(() => {
         const peer = parsePeerKey(personId);
@@ -114,7 +143,7 @@ export function assemblePeer(options: PeerOptions): { peer: Peer; core: PeerCore
     }),
     setPresenceAudience: (audience) => run(() => ({ kind: "setPresenceAudience", audience })),
     setReachability: (reachability) => run(() => ({ kind: "setReachability", reachability })),
-    capabilities: () => IMPLEMENTED_CAPABILITIES,
+    capabilities: () => capabilities,
     idle: () => core.idle(),
     restart: () => core.restart(),
     close: () => core.close(),
@@ -130,7 +159,7 @@ export type PeerFromLinkOptions = Omit<PeerOptions, "identity" | "devices" | key
 export async function createPeerFromLink(
   host: LinkHost,
   options: PeerFromLinkOptions | ((result: LinkHostResult) => PeerFromLinkOptions),
-): Promise<Peer> {
+): Promise<LocalPeer> {
   const result = await host.waitForResult();
   if (result === undefined) throw new LinkHostError("not_completed");
   const { identity, ops } = result;

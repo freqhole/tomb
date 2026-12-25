@@ -1,11 +1,14 @@
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
-use haruspex::peer::{
-    bootstrap::{open_bootstrap, BootstrapOptions},
-    PeerBridge,
+use haruspex::{
+    peer::{
+        bootstrap::{open_bootstrap, BootstrapOptions},
+        changed_event, PeerBridge,
+    },
+    testing::serve_bridge,
 };
 use serde_json::Value;
-use tokio::time::sleep;
+use tokio::{sync::broadcast, time::sleep};
 
 #[tokio::main]
 async fn main() {
@@ -16,13 +19,23 @@ async fn main() {
         )
         .init();
 
-    let Some(name) = std::env::args().nth(1) else {
-        eprintln!("usage: necropolis-cli <cast-name>");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let flag = |name: &str| {
+        let at = args.iter().position(|arg| arg == name)?;
+        args.get(at + 1).cloned()
+    };
+    let Some(name) = args.first().cloned() else {
+        eprintln!("usage: necropolis-cli <cast-name> [--serve-bridge <port> --token <token>]");
         std::process::exit(2);
     };
+    let (events, _) = broadcast::channel(64);
     let mut options = BootstrapOptions::new(".");
     options.memory = true;
     options.seed = Some(name);
+    let sender = events.clone();
+    options.on_change = Some(Arc::new(move || {
+        let _ = sender.send(changed_event());
+    }));
     let bootstrap = match open_bootstrap(options).await {
         Ok(bootstrap) => bootstrap,
         Err(error) => {
@@ -30,7 +43,18 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    let bridge = PeerBridge::from_bootstrap(bootstrap);
+    let bridge = Arc::new(PeerBridge::from_bootstrap(bootstrap));
+    if let Some(port) = flag("--serve-bridge") {
+        let port: u16 = port.parse().expect("--serve-bridge needs a port number");
+        let token = flag("--token").unwrap_or_default();
+        let served = serve_bridge(bridge.clone(), events, ([127, 0, 0, 1], port).into(), token);
+        tokio::spawn(async move {
+            if let Err(error) = served.await {
+                eprintln!("dev bridge stopped: {error}");
+                std::process::exit(1);
+            }
+        });
+    }
 
     loop {
         match bridge.snapshot().await {

@@ -62,18 +62,14 @@
   row-gap: var(--hx-space-half);
   min-inline-size: 0;
 }
-.hx-chat-messages__gutter > .hx-avatar { grid-column: 1 / -1; justify-self: center; }
+.hx-chat-messages__gutter > :is(.hx-avatar, .hx-avatar-status) { grid-column: 1 / -1; justify-self: center; }
 .hx-chat-messages__gutter > .hx-chat-messages__status { grid-column: 2; }
 .hx-chat-messages__message[data-continued="true"] .hx-chat-messages__gutter { block-size: 1.5rem; }
-.hx-chat-messages__gutter > .hx-avatar {
-  box-sizing: border-box;
-  flex: none;
+.hx-chat-messages__gutter .hx-avatar {
   inline-size: var(--hx-chat-avatar);
   block-size: var(--hx-chat-avatar);
-  overflow: hidden;
   font-size: var(--hx-type-small);
 }
-.hx-chat-messages__gutter > .hx-avatar:not([class*="hx-avatar--"]) { background: var(--hx-surface-raised); color: var(--hx-text-muted); }
 .hx-chat-messages__gutter-time {
   grid-column: 1;
   justify-self: end;
@@ -98,12 +94,17 @@
   margin: 0 0 0.125rem;
 }
 .hx-chat-messages__sender {
+  display: block;
   min-inline-size: 0;
   overflow: hidden;
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* the sender name opens the person card but keeps the line height; there is no room for a hover box, so an underline marks it instead. */
+.hx-chat-messages__header [data-hx-pattern="hover-trigger"][data-hxp="button"] { min-block-size: 0; padding: 0; margin: 0; border: 0; }
+.hx-chat-messages__header [data-hx-pattern="hover-trigger"][data-hxp="button"]:is(:hover, :active, [aria-expanded="true"]) { background: none; box-shadow: none; }
+.hx-chat-messages__header [data-hx-pattern="hover-trigger"]:is(:hover, [aria-expanded="true"]) .hx-chat-messages__sender { text-decoration: underline; }
 .hx-chat-messages__message[data-direction="own"] .hx-chat-messages__sender { color: var(--hx-accent); }
 .hx-chat-messages__time { flex: none; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 /* continued rows keep the sender for screen readers only. */

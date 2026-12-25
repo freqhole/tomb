@@ -21,6 +21,9 @@ export type AdminInviteInfo = ApiAdminInviteInfo;
 
 export interface AdminListOptions {
   includeDeleted?: boolean;
+  role?: string;
+  limit?: number;
+  offset?: number;
 }
 
 export interface AdminGenerateInvites {
@@ -37,8 +40,16 @@ export function adminUserOps(dispatch: AdminDispatch) {
 
   return {
     async listUsers(options: AdminListOptions = {}): Promise<AdminUserSummary[]> {
-      const data = await call("users_list", { include_deleted: options.includeDeleted ?? false });
+      const data = await call("users_list", {
+        include_deleted: options.includeDeleted ?? false,
+        ...(options.role === undefined ? {} : { role: options.role }),
+        ...(options.limit === undefined ? {} : { limit: options.limit }),
+        ...(options.offset === undefined ? {} : { offset: options.offset }),
+      });
       return parse(z.array(AdminUserSummarySchema), data ?? []);
+    },
+    async getUser(id: string): Promise<AdminUserSummary> {
+      return parse(AdminUserSummarySchema, await call("users_get", { user_id: id }));
     },
     async listPeers(options: AdminListOptions = {}): Promise<AdminPeerSummary[]> {
       const data = await call("peers_list_all", {

@@ -391,6 +391,8 @@ impl Context {
         }
         let active = self.active_devices(&message.identity).await?;
         drop(_gate);
+        #[cfg(feature = "seal")]
+        super::sealed::start_sync(self, &message.identity);
         self.state
             .lock()
             .await
@@ -445,7 +447,7 @@ impl Context {
         Ok(kept)
     }
 
-    async fn announce_devices(
+    pub(in crate::peer::core) async fn announce_devices(
         &self,
         state: &State,
         peer: &PeerKey,
@@ -471,6 +473,8 @@ impl Context {
         if self.own_device_history().await.is_err() {
             return Ok(());
         }
+        #[cfg(feature = "seal")]
+        super::sealed::start_sync(self, self.key());
         let state = self.state.lock().await;
         let snapshot = self.read(self.scope(state.known.iter())).await?;
         for peer in snapshot

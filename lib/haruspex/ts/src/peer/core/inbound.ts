@@ -26,7 +26,7 @@ import { agreesOnLink, decodeLink } from "../../devices/link/wire.js";
 import { offersSync } from "../../sync/session.js";
 import type { CoreContext } from "./context.js";
 import { isFriend } from "./devices/directory.js";
-import { agreesOnGroups } from "./groups/wire.js";
+import { agreedGroups } from "./groups/wire.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { capPending } from "./limits/pending.js";
 import { answerResolvedDuplicate } from "./outbound.js";
@@ -34,7 +34,8 @@ import { outcomeEvent, requestEvent } from "./proof.js";
 import { profileReply, receiveProfileExt, receiveProfileStatus } from "./profile/index.js";
 import { admitFrame, reachabilityFor } from "./reachability/inbound.js";
 import { frameClass, messageClass } from "./reachability/frame.js";
-import { hold } from "./relay/hold.js";
+import { hold, isRelayRequest, serve } from "./relay/hold.js";
+import { agreesSealed, isSealTickets, MLS_KIND } from "./sealed/service.js";
 import { refuses } from "./version/boundary.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./relay/payload.js";
 import {
@@ -69,8 +70,8 @@ async function orderCore(ctx: CoreContext, device: PeerKey, kind: ReturnType<typ
  */
 async function handleFriend(
   ctx: CoreContext, sender: PeerKey, event: FriendEvent, proof: unknown, silent: boolean,
-  authority: unknown, device?: PeerKey, item: string = event.event.requestId, quiet = false,
-): Promise<boolean> {
+  authority: unknown, device?: PeerKey, item: string = event.event.requestId, quiet = false, directApps?: unknown,
+): Promise<boolean | "suppressed"> {
   const { from, requestId } = event.event;
   const common = { immediateSender: sender, target: ctx.key };
   const binding: SocialOriginBinding = event.type === "incoming_friend_request"
@@ -83,18 +84,24 @@ async function handleFriend(
     return false;
   }
   if (!silent && event.type === "incoming_friend_request" &&
-      (sender === from || isFriend(liveEdge(await ctx.readSender(sender), sender)?.status)) &&
-      await answerResolvedDuplicate(ctx, from, requestId)) return true;
+      (sender === from || isFriend(liveEdge(await ctx.readSender(sender), sender)?.status))) {
+    const duplicate = await answerResolvedDuplicate(ctx, from, requestId);
+    if (duplicate) return duplicate;
+  }
   const result = await (silent ? ctx.silentService : ctx.service).handleFriendRelay(
     event,
     scopeFor(ctx.key, [...new Set([from, sender])]),
     sender,
     ctx.clock.now(),
     decisionIds({ eventKey: ctx.ids.next("event"), kind: event.type, peer: from, requestId }),
-    { target: ctx.key, originProof: verified },
+    { target: ctx.key, originProof: verified, directApps },
   );
   if (!result.ok) {
     const { error } = result;
+    if (error.code === "request_suppressed") {
+      ctx.requestSuppressed();
+      return "suppressed";
+    }
     const code = error.code === "origin_proof" ? error.reason
       : event.type === "incoming_friend_request" ? "incoming_request_failed" : "outcome_failed";
     if (!quiet) ctx.emergent(code, ctx.describe(error), sender, item);
@@ -103,15 +110,21 @@ async function handleFriend(
   if (!quiet && result.value.decision.delta.claim?.decision === "drop_expired") {
     ctx.emergent("friend_statement_expired", `a ${event.type} past its signed deadline was dropped`, sender, item);
   }
+  for (const op of result.value.decision.delta.operations) {
+    if (op.op !== "upsert" || op.record.kind !== "outbound_request") continue;
+    const { id, to, status } = op.record.record;
+    if (to.key !== null && status !== "pending") await ctx.outbox.delivered(id, "friend-request", to.key);
+  }
   if (event.type === "incoming_friend_request") {
     // a dropped request leaves no row, so the peer is not added to what this peer reads.
     if (result.value.decision.delta.operations.length > 0) {
       await ctx.remember(from);
       await capPending(ctx);
     }
-  } else if (!silent && event.event.outcome === "accepted") {
+  } else if (event.event.outcome === "accepted") {
+    ctx.sealed?.startSync(from);
     // a new friend should see us online without waiting for the next heartbeat.
-    ctx.track(ctx.presence.beatTo(from));
+    if (!silent) ctx.track(ctx.presence.beatTo(from));
   }
   return true;
 }
@@ -148,8 +161,8 @@ async function onStatement(
   const event: FriendEvent = request
     ? { type: "incoming_friend_request", event: requestEvent(from, message.requestId, message) }
     : { type: "friend_request_outcome", event: outcomeEvent(from, message.requestId, message, ctx.clock.now()) };
-  return handleFriend(ctx, from, event, message.signature, admission.silent, message.authority, device,
-    message.requestId, admission.quiet);
+  return await handleFriend(ctx, from, event, message.signature, admission.silent, message.authority, device,
+    message.requestId, admission.quiet, request ? message.apps : undefined) === true;
 }
 
 async function onProfileResponse(ctx: CoreContext, from: PeerKey, message: ProfileResponseMessage): Promise<void> {
@@ -179,9 +192,11 @@ export async function receiveRelayItems(
     ctx.trace.emit({ kind: "delivered", items: message.items.map(({ id }) => id), peer: from, direction: "in" });
   }
   const taken: string[] = [];
-  for (const { id, kind, payload } of message.items) {
+  for (const { id, kind, payload, suite, slot } of message.items) {
     const bytes = fromBase64url(payload);
-    if (kind !== FRIEND_REQUEST_KIND && kind !== FRIEND_OUTCOME_KIND) {
+    if (kind === MLS_KIND) {
+      if (await ctx.sealed?.receive({ kind, payload, suite, slot })) taken.push(id);
+    } else if (kind !== FRIEND_REQUEST_KIND && kind !== FRIEND_OUTCOME_KIND) {
       ctx.emergent("relay_item_unknown", `a held item of kind ${kind} was dropped`, from, id);
       taken.push(id);
     } else {
@@ -263,6 +278,7 @@ const MAX_LINK_HELLO_BYTES = 4 * 1024;
 
 export async function handleStream(ctx: CoreContext, device: PeerKey, stream: Stream): Promise<void> {
   let agreed = false;
+  let sealedAgreed = false;
   let avatarAgreed = false;
   let groupsAgreed = false;
   let avatarArrival = false;
@@ -287,20 +303,17 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       let counted = false;
       let from = device;
       try {
-        if (quiet) {
-          // under nobody the only stream taken is device sync from a verified sibling; nothing else.
-          const sibling = sync && kind === "hello" && frame.byteLength <= MAX_SYNC_BYTES
-            && (await ctx.devices?.resolve(device))?.kind === "own_sibling";
-          const first = sibling ? decodeWire(frame) : undefined;
-          if (sync && first?.type === "hello" && offersSync(first)) {
+        const openingHello = opening && kind === "hello";
+        const resolved = (!quiet || (openingHello && frame.byteLength <= MAX_SYNC_BYTES))
+          ? await ctx.devices?.resolve(device) : undefined;
+        if (quiet && sync && resolved?.kind === "own_sibling") {
+          const first = decodeWire(frame);
+          if (first?.type === "hello" && offersSync(first)) {
             await sync.accept(device, stream, frames, first);
             return;
           }
-          ctx.inboundBudget.drop(device, kind);
-          return;
         }
-        const resolved = ctx.devices && await ctx.devices.resolve(device);
-        if (kind === "groups") {
+        if (!quiet && kind === "groups") {
           const sender = ctx.devices ? resolved?.kind === "friend" ? resolved.identity : undefined : device;
           if (groupsAgreed && sender !== undefined && !ctx.versions.refusal(sender)) {
             await ctx.groups.receive(sender, device, frame);
@@ -311,16 +324,18 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           ctx.inboundBudget.drop(device, kind);
           return;
         }
-        // the third admission class: a new device is an unknown key, so a link hello is taken only
-        // while this device shows an offer; any other is closed unanswered and counted.
-        if (opening && kind === "hello" && frame.byteLength <= MAX_LINK_HELLO_BYTES) {
+        if (openingHello && frame.byteLength <= MAX_LINK_HELLO_BYTES) {
           const hello = decodeLink(frame);
           if (hello?.type === "hello" && agreesOnLink(hello)) {
             // the link owns an accepted stream from here: the users may take minutes to compare words.
-            handedOff = ctx.links?.intake(device, stream, hello, frames) !== undefined;
+            handedOff = hello.nodeId === device && ctx.links?.intake(device, stream, hello, frames) !== undefined;
             if (!handedOff) ctx.inboundBudget.drop(device, "link_request");
             return;
           }
+        }
+        if (quiet) {
+          ctx.inboundBudget.drop(device, kind);
+          return;
         }
         if (sync && (resolved?.kind === "own_sibling" || ctx.reachability === "open")
             && frame.byteLength <= MAX_SYNC_BYTES && kind === "hello") {
@@ -331,8 +346,22 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           }
         }
         const sibling = resolved?.kind === "own_sibling";
-        if (sibling && kind !== "device_ops" && kind !== "hello" && kind !== "profile") return;
+        if (sibling && kind !== "device_ops" && kind !== "hello" && kind !== "profile"
+            && kind !== "other" && kind !== "relay_items") return;
         if (resolved?.kind === "friend") from = resolved.identity;
+        if (kind === "knock_request" || kind === "knock_outcome") {
+          if (!await ctx.knocksAccess.admit(from, kind === "knock_request")) {
+            ctx.inboundBudget.drop(device, kind);
+            return;
+          }
+          const message = decodeWire(frame);
+          if (message === undefined || messageClass(message.type) !== kind) return;
+          if (message.type === "knock-request" || message.type === "knock-outcome") {
+            if (await refuses(ctx, from, message.type, stream, true, message.knockId ?? null)) return;
+            await ctx.knocksAccess.receive(from, message, stream);
+          }
+          continue;
+        }
         const unresolved = resolved?.kind === "unknown";
         quiet = unresolved && ctx.reachability === "friends";
         const candidate = quiet && (kind === "friend_request" || kind === "friend_outcome" || kind === "device_ops")
@@ -345,6 +374,10 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         counted = quiet;
         const message = candidate ?? decodeWire(frame);
         if (sibling && kind === "profile" && !isAvatarKind(message?.type)) return;
+        // a sibling's sealed frames: the ticket exchange and its own sealed items.
+        const sealedFrame = isSealTickets(message) || (message?.type === "haruspex:relay-items"
+          && message.items.every((each) => each.kind === MLS_KIND));
+        if (sibling && (kind === "other" || kind === "relay_items") && !sealedFrame) return;
         if (sibling && kind === "hello" &&
             (message?.type !== "hello" || !agreesOnAvatar(message.capabilities.features))) return;
         if (message !== undefined && messageClass(message.type) !== kind) {
@@ -366,19 +399,24 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         } else if (message.type === "hello") {
           const features = message.capabilities.features;
           agreed = agrees(ctx, features);
+          sealedAgreed = ctx.sealed !== undefined && agreesSealed(features);
           avatarAgreed = agreesOnAvatar(features);
-          groupsAgreed = agreesOnGroups(features);
+          groupsAgreed = agreedGroups(features) !== undefined;
           if (!sibling) ctx.versions.observe(from, message.capabilities);
           const answer = await hello(ctx, "hello-ok", device);
           if (ctx.reachability === "nobody") return;
           await stream.send(encodeWire(answer));
           if (avatarAgreed) ctx.track(ctx.avatars.observe(device, message));
+          if (sealedAgreed && (!admission.silent || sibling)) ctx.sealed?.startSync(sibling ? ctx.key : from);
           if (!sibling) arrived = from;
           if (!sibling && agreed && features?.[RELAY_PULL_FEATURE] === 1) {
             if (await refuses(ctx, from, RELAY_PULL_FEATURE, stream, admission.quiet)) return;
             await servePull(ctx, from, device, stream, frames);
             return;
           }
+        } else if (isSealTickets(message)) {
+          if (!sealedAgreed) return;
+          await ctx.sealed?.answer(sibling ? ctx.key : from, stream, message);
         } else if (isAvatarKind(message.type)) {
           if (avatarAgreed && message.type === "haruspex:avatar-request" && (!admission.silent || sibling)) {
             const reply = await ctx.avatars.reply(device, message);
@@ -396,7 +434,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
             arrived = from;
             avatarArrival = true;
           }
-        } else if (!agreed) {
+        } else if (!agreed && !(sealedAgreed && sealedFrame)) {
           ctx.emergent("relay_not_agreed", `a ${message.type} on a stream that did not agree on relay-items was dropped`, from);
         } else if (message.type === "haruspex:relay-put") {
           const ack = await hold(ctx, from, message);
@@ -407,6 +445,11 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           const ids = await receiveRelayItems(ctx, from, message);
           if (!ids.length) return;
           await stream.send(encodeWire({ type: "haruspex:relay-taken", v: 1, ids }));
+          arrived = from;
+        } else if (isRelayRequest(message)) {
+          if (admission.silent) continue;
+          const reply = await serve(ctx, from, device, message);
+          if (reply !== undefined) await stream.send(encodeWire(reply));
           arrived = from;
         }
       } catch (error) {
@@ -424,15 +467,15 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       await frames.return?.();
     }
   }
-  // a stream from this peer proves it is reachable: keep our own requests to it alive and give it
-  // what waits for it here.
+  // an admitted stream proves this peer is reachable.
   if (arrived === undefined) return;
   try {
     if (!await admitArrival(ctx, device, arrived)) return;
     if (avatarArrival) ctx.track(ctx.avatars.arrived(device));
     await ctx.deviceExchange?.announce(arrived, device);
     await ctx.timers.reconcile();
-    await ctx.timers.flush(arrived);
+    await ctx.outbox.reachable(arrived);
+    ctx.track(ctx.knocksAccess.arrived(arrived));
     await ctx.relay.arrived(arrived, device);
   } catch (error) {
     reportError(ctx, error);

@@ -1,0 +1,214 @@
+// the chat facade: one thread model for any member count, history read a page at a time, read
+// markers synced between an identity's devices. sending goes through a seal port: the text is
+// sealed before anything leaves, and without a seal port `open` and `send` answer `unavailable`.
+
+import type { PeerKey } from "../identity/index.js";
+import type { PersonView } from "../panel/view-models/add-friend.js";
+import type { LimitReached } from "../social/core/limits.js";
+
+export const CHAT_CONTENT_TYPE = "haruspex:chat";
+
+/** the events the chat facade emits: a message stored, and a delivery status that changed. */
+export const CHAT_EVENTS = ["chat.message", "chat.status"] as const;
+export type ChatEventType = typeof CHAT_EVENTS[number];
+
+export interface ChatCursor {
+  readonly at: number;
+  readonly id: string;
+}
+
+export type ChatMessageStatus = "pending" | "sent" | "delivered" | "failed";
+
+export interface StoredChatMessage {
+  readonly id: string;
+  readonly threadId: string;
+  readonly author: PeerKey;
+  readonly sentAt: number;
+  readonly text: string;
+  readonly contentType: typeof CHAT_CONTENT_TYPE;
+  /** for a message this identity wrote: how far it got. absent on a message received. */
+  readonly status?: ChatMessageStatus;
+}
+
+export interface ThreadSummary {
+  readonly id: string;
+  /** everyone in the thread but this identity, in the order they joined. */
+  readonly members: readonly PeerKey[];
+  readonly createdAt: number;
+  readonly lastMessage?: StoredChatMessage;
+  /** the last message's time, or the thread's creation time when it has none. */
+  readonly lastActivityAt: number;
+  /** where this identity has read up to, on any of its devices. */
+  readonly readUpTo?: ChatCursor;
+  /** messages from others after the read marker, counted up to `CHAT_UNREAD_SCAN`. */
+  readonly unread: number;
+}
+
+/** how many messages after the read marker are looked at to count unread ones. */
+export const CHAT_UNREAD_SCAN = 100;
+
+/** a page of history, newest first; `next` continues in the same direction and is absent at the end. */
+export interface ChatPage {
+  readonly items: readonly StoredChatMessage[];
+  readonly next?: ChatCursor;
+}
+
+/** a thread's history as a pageable query: `before` walks back from the newest, `after` walks forward. */
+export interface ChatHistory {
+  before(cursor: ChatCursor | undefined, limit: number): Promise<ChatPage>;
+  after(cursor: ChatCursor, limit: number): Promise<ChatPage>;
+}
+
+export type ChatFailureReason = "unavailable" | "not_found" | "not_a_friend" | "blocked" | "invalid_text" | "failed";
+
+export type ChatResult<T = void> =
+  | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
+  | { readonly ok: false; readonly reason: ChatFailureReason; readonly detail: string }
+  /** the text is longer than `chatText`, or the thread or pending limit is used up. */
+  | LimitReached;
+
+export interface ChatSendInput {
+  readonly text: string;
+}
+
+export interface PeerChat {
+  /** every thread, the most recent activity first. */
+  threads(): Promise<readonly ThreadSummary[]>;
+  messages(thread: string): ChatHistory;
+  /** moves the read marker forward to `upTo`; an older cursor changes nothing. */
+  markRead(thread: string, upTo: ChatCursor): Promise<ChatResult>;
+  /** the thread with this friend, made if there is none; `unavailable` without a seal port. */
+  open(friend: PeerKey): Promise<ChatResult<string>>;
+  /**
+   * stores the message as pending and hands it to the outbox, which seals it and gives the
+   * ciphertext to the carrier; an unreachable friend is not an error. answers the message id.
+   */
+  send(thread: string, message: ChatSendInput): Promise<ChatResult<string>>;
+  /**
+   * a sealed item from the wire (a carrier or a relay hand-off calls this): opened by the seal,
+   * stored when it is a chat message from a friend, dropped otherwise.
+   */
+  receive(sealed: Ciphertext): Promise<ChatResult>;
+  subscribe(listener: (event: ChatEvent) => void): () => void;
+}
+
+export type ChatEvent =
+  | { readonly type: "chat.message"; readonly thread: string; readonly message: string }
+  | { readonly type: "chat.status"; readonly thread: string; readonly message: string; readonly status: ChatMessageStatus };
+
+/** a thread as the snapshot shows it: the members as person data. */
+export interface ChatThreadView extends Omit<ThreadSummary, "members"> {
+  readonly members: readonly PersonView[];
+}
+
+export interface PeerChatSnapshot {
+  readonly threads: readonly ChatThreadView[];
+  readonly unreadTotal: number;
+  /** each friend's sealed thread: ready, waiting for a device, catching up, classical only. */
+  readonly sealed: readonly SealedThread[];
+}
+
+export const chatFailure = (reason: ChatFailureReason, detail: string) => ({ ok: false, reason, detail } as const);
+
+export const CHAT_UNAVAILABLE = chatFailure("unavailable", "chat sending needs a seal port, which is not configured");
+
+/** opaque bytes a seal produced; nothing in haruspex reads them but the matching open. */
+export type Ciphertext = Uint8Array & { readonly __ciphertext: unique symbol };
+
+/** wraps a seal's output; only a `SealPort` implementation (and its stored copy) should call this. */
+export const ciphertextFromSealed = (bytes: Uint8Array) => bytes as Ciphertext;
+
+/**
+ * what a chat carrier moves: ciphertext and routing, never plaintext. `out` is the seal's handle
+ * for the item, handed back to `SealPort.acked`.
+ */
+export interface ChatCarrierEnvelope {
+  /** the identity the item is for. */
+  readonly to: PeerKey;
+  /** the device the item is for, as the seal names it. */
+  readonly device: string;
+  readonly out: number;
+  readonly sealed: Ciphertext;
+}
+
+/** how far a carrier got: into the receiving device, or held by a relay for it. */
+export type CarrierReceipt = "delivered" | "held";
+
+/** the only thing a carrier accepts; a plaintext value is not assignable to it. */
+export interface CiphertextCarrier {
+  deliver(envelope: ChatCarrierEnvelope): Promise<
+    { readonly ok: true; readonly receipt: CarrierReceipt } | { readonly ok: false; readonly reason: string }
+  >;
+}
+
+/** what an opened item held: the sending identity and the content. */
+export interface OpenedChat {
+  readonly sender: PeerKey;
+  readonly contentType: string;
+  readonly body: Uint8Array;
+}
+
+/**
+ * what opening one item gave: the chat messages in it, the items the seal answers with, and
+ * whether the item is done with (processed or refused for good) so a relay may let it go.
+ */
+export interface OpenedItem {
+  readonly chats: readonly OpenedChat[];
+  readonly carry: readonly ChatCarrierEnvelope[];
+  readonly taken: boolean;
+}
+
+/**
+ * how a sealed thread with a friend stands: messages seal and leave (`ready`), no device of the
+ * friend handed out tickets yet (`waiting_for_device`), or a missed commit or a device added again
+ * holds items until it catches up (`catching_up`).
+ */
+export type SealedState = "ready" | "waiting_for_device" | "catching_up";
+
+/** the sealed thread with one friend, for the chat snapshot. */
+export interface SealedThread {
+  readonly peer: PeerKey;
+  readonly state: SealedState;
+  /** the devices in the thread, as the seal names them. */
+  readonly devices: readonly string[];
+  readonly suite: string;
+  /** the thread runs on a suite older than this device's current one (a downgrade). */
+  readonly classicalOnly: boolean;
+}
+
+/**
+ * the seam between chat and a seal: plaintext goes only into `seal` and comes only out of `open`.
+ * without one configured, `open` and `send` answer `unavailable` and chat never falls back. the
+ * optional methods are the ticket exchange and the manager's clock, which a seal without tickets
+ * does not have.
+ */
+export interface SealPort {
+  /** the items that carry `body` to every device of `to`; rejects when it cannot seal. */
+  seal(to: PeerKey, contentType: string, body: Uint8Array, now: number): Promise<readonly ChatCarrierEnvelope[]>;
+  /** how the carrier took item `out` (a reason when it could not); answers items released by it. */
+  acked(out: number, receipt: CarrierReceipt | { readonly reason: string }, now: number): Promise<readonly ChatCarrierEnvelope[]>;
+  /** opens one item; no chats when it is not (yet) readable, a duplicate, or not for this device. */
+  open(sealed: Ciphertext, now: number): Promise<OpenedItem>;
+  /** this device's ticket bundles to offer a peer, as json. */
+  offer?(now: number): Promise<readonly unknown[]>;
+  /**
+   * `identity`'s active devices and the bundles that passed the carrier check; answers the items
+   * the change makes (a device added or removed).
+   */
+  learn?(identity: PeerKey, devices: readonly PeerKey[], bundles: readonly unknown[], now: number): Promise<readonly ChatCarrierEnvelope[]>;
+  /** the devices among `devices` this seal holds no tickets of. */
+  lacking?(devices: readonly PeerKey[]): Promise<readonly PeerKey[]>;
+  /** the manager's clock work (rotation, refill, expiry, retries); answers items to carry. */
+  tick?(now: number): Promise<readonly ChatCarrierEnvelope[]>;
+  /** the sealed threads, one per friend. */
+  threads?(): Promise<readonly SealedThread[]>;
+}
+
+/**
+ * sealed chat: the seal port, and the carrier that moves its items. without a carrier, items leave
+ * by the peer's own wire: straight to the device, else handed to its relays.
+ */
+export interface PeerChatOptions {
+  readonly seal: SealPort;
+  readonly carrier?: CiphertextCarrier;
+}

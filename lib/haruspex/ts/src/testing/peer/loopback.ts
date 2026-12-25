@@ -42,10 +42,12 @@ function inbox() {
 export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwork {
   const statuses = new Map<PeerKey, TransportStatus>();
   const statusListeners = new Map<PeerKey, Set<(status: TransportStatus) => void>>();
+  const reachable = new Map<PeerKey, Set<(target: PeerKey) => void | Promise<void>>>();
   const handlers = new Map<PeerKey, Set<{ handle: Handler }>>();
   const connections = new Set<{ from: PeerKey; to: PeerKey; close: () => void }>();
   const pending = new Set<Promise<void>>();
   const errors: unknown[] = [];
+  let tapped: Uint8Array[] | undefined;
   let activity = 0;
 
   const statusFor = (peer: PeerKey) => statuses.get(peer) ?? "online";
@@ -68,6 +70,13 @@ export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwo
     if (statusFor(peer) === status) return;
     statuses.set(peer, status);
     for (const listener of statusListeners.get(peer) ?? []) listener(status);
+    if (status === "online") {
+      for (const [self, listeners] of reachable) {
+        if (self !== peer && statusFor(self) === "online") {
+          for (const listener of listeners) track(() => listener(peer), (error) => errors.push(error));
+        }
+      }
+    }
     if (status !== "online") {
       for (const connection of connections) {
         if (connection.from === peer || connection.to === peer) connection.close();
@@ -76,6 +85,10 @@ export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwo
   }
 
   return {
+    tap() {
+      tapped ??= [];
+      return tapped;
+    },
     isOnline: peer => statusFor(peer) === "online",
     setOnline: (peer, online) => setConnectionStatus(peer, online ? "online" : "offline"),
     setConnectionStatus,
@@ -90,6 +103,15 @@ export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwo
           return () => {
             listeners.delete(listener);
             if (listeners.size === 0) statusListeners.delete(self);
+          };
+        },
+        subscribeReachable(listener) {
+          const listeners = reachable.get(self) ?? new Set();
+          reachable.set(self, listeners);
+          listeners.add(listener);
+          return () => {
+            listeners.delete(listener);
+            if (listeners.size === 0) reachable.delete(self);
           };
         },
         onStream(handle) {
@@ -127,6 +149,7 @@ export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwo
               frames: input.frames,
               send(frame) {
                 const bytes = Uint8Array.from(frame);
+                tapped?.push(bytes.slice());
                 return track(() => {
                   if (closed) throw new Error("loopback stream is closed");
                   for (const target of targets) target.deliver(bytes.slice());

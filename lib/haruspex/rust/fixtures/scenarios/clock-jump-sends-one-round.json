@@ -6,7 +6,8 @@
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
     { "settle": true },
     { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } },
-    { "advance": "61d" },
+    { "advance": "29d" },
+    { "advance": "32d" },
     { "peer": "nancy", "expect": { "dials": { "sluggo": 2 }, "requests": { "outgoing": { "$length": 0 } } } }
   ]
 }

@@ -1,0 +1,17 @@
+{
+  "name": "app-write-refused-with-read-only",
+  "cast": ["nancy"],
+  "steps": [
+    {"peer":"nancy","do":"requestConsent","args":{"app":"reader","scopes":{"read":[{"kind":"ext_namespace","namespace":"hello_music"}],"write":[{"kind":"ext_namespace","namespace":"hello_music"}]}}},
+    {"peer":"nancy","do":"answerConsent","args":{"app":"reader","decision":"read-only","ttlMs":1000}},
+    {"peer":"nancy","do":"readExt","args":{"app":"reader","namespace":"hello_music","decision":"allow"}},
+    {"peer":"nancy","do":"writeExt","args":{"app":"reader","namespace":"hello_music","decision":"needs_prompt","value":"overwritten"}},
+    {"peer":"nancy","do":"readExt","args":{"app":"reader","namespace":"hello_music","decision":"allow","value":"fixture"}},
+    {"advance":"1s"},
+    {"peer":"nancy","do":"readExt","args":{"app":"reader","namespace":"hello_music","decision":"needs_prompt"}},
+    {"peer":"nancy","do":"requestConsent","args":{"app":"reader","scopes":{"read":[{"kind":"ext_namespace","namespace":"hello_music"}],"write":[{"kind":"ext_namespace","namespace":"hello_music"}]}}},
+    {"peer":"nancy","do":"answerConsent","args":{"app":"reader","decision":"full"}},
+    {"peer":"nancy","do":"writeExt","args":{"app":"reader","namespace":"hello_music","decision":"allow","value":"updated"}},
+    {"peer":"nancy","do":"readExt","args":{"app":"reader","namespace":"hello_music","decision":"allow","value":"updated"}}
+  ]
+}

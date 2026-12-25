@@ -23,6 +23,7 @@ pub enum FriendRequestStatus {
     Accepted,
     AcceptedPendingAck,
     Rejected,
+    Ignored,
     Expired,
     Unknown(String),
 }
@@ -34,6 +35,7 @@ impl FriendRequestStatus {
             Self::Accepted => "accepted",
             Self::AcceptedPendingAck => "accepted-pending-ack",
             Self::Rejected => "rejected",
+            Self::Ignored => "ignored",
             Self::Expired => "expired",
             Self::Unknown(value) => value,
         }
@@ -45,9 +47,17 @@ impl FriendRequestStatus {
             "accepted" => Self::Accepted,
             "accepted-pending-ack" => Self::AcceptedPendingAck,
             "rejected" => Self::Rejected,
+            "ignored" => Self::Ignored,
             "expired" => Self::Expired,
             _ => Self::Unknown(value.to_owned()),
         }
+    }
+
+    pub(crate) fn resolved(&self) -> bool {
+        matches!(
+            self,
+            Self::Accepted | Self::AcceptedPendingAck | Self::Rejected | Self::Ignored
+        )
     }
 }
 

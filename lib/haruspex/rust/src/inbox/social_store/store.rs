@@ -3,10 +3,11 @@
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+use crate::inbox::model::AppChange;
 use crate::inbox::state::{transition, validate_time};
 use crate::inbox::{
-    AppEntry, InboxItem, InboxQuery, InboxState, InboxStore, InboxStoreError, InsertResult,
-    RegistryError, NO_EXPIRY_AT,
+    AppEntry, AppWrite, InboxItem, InboxQuery, InboxState, InboxStore, InboxStoreError,
+    InsertResult, RegistryError, NO_EXPIRY_AT,
 };
 
 use super::records::{
@@ -282,41 +283,37 @@ impl InboxStore for SocialInboxStore {
         .await
     }
 
-    async fn register_app(&self, entry: &AppEntry) -> Result<(), RegistryError> {
-        crate::inbox::model::check_app_entry(entry)?;
-        let entry = entry.clone();
-        let id = app_id(&entry.app);
+    async fn write_app(&self, mut write: AppWrite) -> Result<bool, RegistryError> {
+        write.validate()?;
+        let id = app_id(write.id());
         let limits = self.opaque_limits;
         self.transaction(move |tx| {
             let id = id.clone();
-            let entry = entry.clone();
+            let write = write.clone();
             Box::pin(async move {
                 let existing = tx.load_opaque(APP, &id, limits).await?;
-                if let Some(record) = &existing {
-                    let previous = match app_from_opaque(record) {
-                        Ok(value) => value,
-                        Err(error) => return Ok((Err(error), false)),
-                    };
-                    if entry.version < previous.version {
-                        return Ok((Ok(Err(RegistryError::StaleVersion)), false));
-                    }
-                    if entry.version == previous.version {
-                        let result = if entry == previous {
-                            Ok(())
-                        } else {
-                            Err(RegistryError::VersionConflict)
-                        };
-                        return Ok((Ok(result), false));
-                    }
-                }
-                let value = match serde_json::to_value(&entry) {
-                    Ok(value) => value,
-                    Err(_) => return Ok((Err(InboxStoreError::InvalidItem), false)),
+                let live = existing.as_ref().filter(|row| row.deleted_at.is_none());
+                let previous = match live.map(app_from_opaque).transpose() {
+                    Ok(previous) => previous,
+                    Err(error) => return Ok((Err(error), false)),
                 };
-                let next = match auxiliary(APP, id.clone(), existing.as_ref(), value) {
+                let (value, deleted_at) = match write.decide(previous) {
+                    Err(error) => return Ok((Ok(Err(error)), false)),
+                    Ok(AppChange::Unchanged) => return Ok((Ok(Ok(false)), false)),
+                    Ok(AppChange::Save(entry)) => match serde_json::to_value(entry) {
+                        Ok(value) => (value, None),
+                        Err(_) => return Ok((Err(InboxStoreError::InvalidItem), false)),
+                    },
+                    Ok(AppChange::Remove) => {
+                        let row = live.expect("remove is only decided for a live entry");
+                        (row.value.clone(), Some(row.updated_at))
+                    }
+                };
+                let mut next = match auxiliary(APP, id.clone(), existing.as_ref(), value) {
                     Ok(next) => next,
                     Err(error) => return Ok((Err(error), false)),
                 };
+                next.deleted_at = deleted_at;
                 tx.compare_exchange_opaque(
                     APP,
                     &id,
@@ -325,7 +322,7 @@ impl InboxStore for SocialInboxStore {
                     limits,
                 )
                 .await?;
-                Ok((Ok(Ok(())), true))
+                Ok((Ok(Ok(true)), true))
             })
         })
         .await
@@ -339,7 +336,14 @@ impl InboxStore for SocialInboxStore {
             let id = id.clone();
             Box::pin(async move {
                 let existing = tx.load_opaque(APP, &id, limits).await?;
-                Ok((existing.as_ref().map(app_from_opaque).transpose(), false))
+                Ok((
+                    existing
+                        .as_ref()
+                        .filter(|row| row.deleted_at.is_none())
+                        .map(app_from_opaque)
+                        .transpose(),
+                    false,
+                ))
             })
         })
         .await
@@ -350,7 +354,14 @@ impl InboxStore for SocialInboxStore {
         self.transaction(move |tx| {
             Box::pin(async move {
                 let records = tx.list_opaque(APP, limits).await?;
-                Ok((records.iter().map(app_from_opaque).collect(), false))
+                Ok((
+                    records
+                        .iter()
+                        .filter(|row| row.deleted_at.is_none())
+                        .map(app_from_opaque)
+                        .collect(),
+                    false,
+                ))
             })
         })
         .await

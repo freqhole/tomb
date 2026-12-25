@@ -1,0 +1,223 @@
+{
+  "about": "relay store version 2 rules, read by the rust and ts conformance suites with the grammar of ../caps.json. an item is keyed by (target, id); a target name may be a peer or a locator. suite defaults to none and slot to absent. ids, cursors and retracts name items by payload text (the id of the latest put with that text). a slot put replaces the item held for the same target, kind, slot and handing peer; bindAndPut replaces the slot whoever hands it, under a proof whose signature the caller already checked. byte caps count payload bytes only. slot answers the binding of a kind and locator, or null.",
+  "peers": {
+    "alice": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bob": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "carol": "ed25519-v1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "p1": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+    "p2": "ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222",
+    "w1": "ed25519-v1:e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+    "w2": "ed25519-v1:e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+    "l1": "locator:0101010101010101010101010101010101010101010101010101010101010101",
+    "l2": "locator:0202020202020202020202020202020202020202020202020202020202020202"
+  },
+  "cases": [
+    {
+      "name": "the key is (target, id): one statement held for two targets",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "hello", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "hello", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "hello", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "duplicate" } },
+        { "remove": ["hello"], "target": "alice" },
+        { "forTarget": "alice", "limit": 10, "expect": [] },
+        { "forTarget": "bob", "limit": 10, "expect": [{ "payload": "hello", "target": "bob", "handedBy": "p1" }] }
+      ]
+    },
+    {
+      "name": "suite and slot are held as put",
+      "policy": {},
+      "steps": [
+        { "put": { "kind": "haruspex:app", "suite": "hpke-1", "slot": "s1", "payload": "x", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "y", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [
+          { "payload": "x", "kind": "haruspex:app", "suite": "hpke-1", "slot": "s1" },
+          { "payload": "y", "kind": "haruspex:friend-request", "suite": "none", "slot": null }
+        ] }
+      ]
+    },
+    {
+      "name": "the relay byte cap counts payload bytes only",
+      "policy": { "maxBytes": 10 },
+      "steps": [
+        { "put": { "payload": "a", "padTo": 6, "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "padTo": 5, "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "quota_bytes" } },
+        { "put": { "payload": "c", "padTo": 4, "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "d", "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "quota_bytes" } }
+      ]
+    },
+    {
+      "name": "bytes per handing peer",
+      "policy": { "maxBytesPerPeer": 8 },
+      "steps": [
+        { "put": { "payload": "a", "padTo": 5, "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "padTo": 4, "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "quota_bytes" } },
+        { "put": { "payload": "c", "padTo": 8, "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } }
+      ]
+    },
+    {
+      "name": "bytes per target until one is removed",
+      "policy": { "maxBytesPerTarget": 8 },
+      "steps": [
+        { "put": { "payload": "a", "padTo": 5, "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "padTo": 4, "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "quota_bytes" } },
+        { "put": { "payload": "c", "padTo": 8, "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "remove": ["a"], "target": "alice" },
+        { "put": { "payload": "b", "padTo": 4, "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1100 }, "expect": { "kind": "stored" } }
+      ]
+    },
+    {
+      "name": "refusal order: item caps before byte caps",
+      "policy": { "maxPerTarget": 1, "maxBytesPerTarget": 1 },
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "bb", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_many_for_target" } }
+      ]
+    },
+    {
+      "name": "a slot put replaces the held item and frees its count",
+      "policy": { "maxPerTarget": 1 },
+      "steps": [
+        { "put": { "kind": "haruspex:app", "suite": "hpke-1", "slot": "s1", "payload": "v1", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:app", "suite": "hpke-1", "slot": "s1", "payload": "v2", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "v2", "slot": "s1", "receivedAt": 2000 }] },
+        { "put": { "kind": "haruspex:app", "suite": "hpke-1", "slot": "s1", "payload": "v3", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 3000 }, "expect": { "kind": "refused", "reason": "too_many_for_target" } },
+        { "put": { "kind": "haruspex:app", "suite": "hpke-1", "slot": "s1", "payload": "v2", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 4000 }, "expect": { "kind": "duplicate" } }
+      ]
+    },
+    {
+      "name": "a slot is per target, handing peer, kind and slot",
+      "policy": {},
+      "steps": [
+        { "put": { "kind": "haruspex:app", "slot": "s1", "payload": "a1", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:app", "slot": "s1", "payload": "b1", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1100 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:app", "slot": "s2", "payload": "a2", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1200 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:mls", "slot": "s1", "payload": "m1", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1300 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:app", "slot": "s1", "payload": "c1", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1400 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:app", "slot": "s1", "payload": "a3", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1500 }, "expect": { "kind": "stored" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "b1" }, { "payload": "a2" }, { "payload": "m1" }, { "payload": "a3" }] },
+        { "forTarget": "bob", "limit": 10, "expect": [{ "payload": "c1" }] }
+      ]
+    },
+    {
+      "name": "a slot replace frees its bytes",
+      "policy": { "maxBytesPerTarget": 10 },
+      "steps": [
+        { "put": { "kind": "haruspex:app", "slot": "s1", "payload": "a", "padTo": 8, "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:app", "slot": "s1", "payload": "b", "padTo": 9, "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "padTo": 2, "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 3000 }, "expect": { "kind": "refused", "reason": "quota_bytes" } },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "b" }] }
+      ]
+    },
+    {
+      "name": "get answers the asked items held for the target, oldest first",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1500 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "d", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 3000 }, "expect": { "kind": "stored" } },
+        { "get": "alice", "ids": ["d", "a", "c", "never-put"], "expect": [{ "payload": "a" }, { "payload": "d" }] },
+        { "get": "alice", "ids": [], "expect": [] },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "a" }, { "payload": "b" }, { "payload": "d" }] }
+      ]
+    },
+    {
+      "name": "list pages by (receivedAt, id) after a cursor",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 3000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "d", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 4000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "e", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1500 }, "expect": { "kind": "stored" } },
+        { "list": "alice", "limit": 2, "expect": [{ "payload": "a" }, { "payload": "b" }] },
+        { "list": "alice", "after": "b", "limit": 2, "expect": [{ "payload": "c" }, { "payload": "d" }] },
+        { "list": "alice", "after": "d", "limit": 2, "expect": [] },
+        { "list": "alice", "limit": 0, "expect": [] },
+        { "remove": ["b"], "target": "alice" },
+        { "list": "alice", "after": "b", "limit": 10, "expect": [{ "payload": "a" }, { "payload": "c" }, { "payload": "d" }] },
+        { "list": "alice", "after": "e", "limit": 10, "expect": [{ "payload": "a" }, { "payload": "c" }, { "payload": "d" }] }
+      ]
+    },
+    {
+      "name": "retract deletes only what the peer handed over, for any target",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "a", "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "retract": ["a", "b", "c", "never-put"], "handedBy": "p1", "expect": 2 },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "c" }] },
+        { "forTarget": "bob", "limit": 10, "expect": [{ "payload": "a", "handedBy": "p2" }] },
+        { "retract": ["c"], "handedBy": "p1", "expect": 0 },
+        { "retract": [], "handedBy": "p2", "expect": 0 }
+      ]
+    },
+    {
+      "name": "purge everything held for a target, or what one peer handed for it",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "alice", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1100 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1200 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "d", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1300 }, "expect": { "kind": "stored" } },
+        { "purge": "alice", "handedBy": "p1", "expect": 2 },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "b" }] },
+        { "forTarget": "bob", "limit": 10, "expect": [{ "payload": "d" }] },
+        { "purge": "bob", "expect": 1 },
+        { "purge": "alice", "expect": 1 },
+        { "purge": "alice", "expect": 0 },
+        { "forTarget": "alice", "limit": 10, "expect": [] }
+      ]
+    },
+    {
+      "name": "a write-key slot binds at its first put, then needs the bound key and a higher seq",
+      "policy": {},
+      "steps": [
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b1", "target": "l1", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "proof": { "seq": 1 }, "expect": { "kind": "refused", "reason": "bad_proof" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": null },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b1", "target": "l1", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "stored" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w1", "seq": 1, "updatedAt": 1000 } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b2", "target": "l1", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 2000 }, "proof": { "writePub": "w2", "seq": 2 }, "expect": { "kind": "refused", "reason": "bad_proof" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b2", "target": "l1", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 2000 }, "proof": { "seq": 1 }, "expect": { "kind": "refused", "reason": "slot_conflict" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b2", "target": "l1", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 2000 }, "proof": { "seq": 2 }, "expect": { "kind": "stored" } },
+        { "forTarget": "l1", "limit": 10, "expect": [{ "payload": "b2", "target": "l1", "handedBy": "p2", "suite": "key-1", "slot": "latest" }] },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w1", "seq": 2, "updatedAt": 2000 } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b3", "target": "l1", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 3000 }, "proof": { "writePub": "w1", "seq": 3 }, "expect": { "kind": "stored" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b3", "target": "l1", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 4000 }, "proof": { "seq": 4 }, "expect": { "kind": "duplicate" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w1", "seq": 3, "updatedAt": 3000 } },
+        { "forTarget": "l1", "limit": 10, "expect": [{ "payload": "b3" }] }
+      ]
+    },
+    {
+      "name": "a write-key proof is checked after size and expiry and before the caps",
+      "policy": { "maxPayloadBytes": 4, "maxPerTarget": 0 },
+      "steps": [
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "large", "target": "l1", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "proof": { "seq": 1 }, "expect": { "kind": "refused", "reason": "too_large" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "x", "target": "l1", "handedBy": "p1", "expiresAt": 1000, "receivedAt": 1000 }, "proof": { "seq": 1 }, "expect": { "kind": "refused", "reason": "expired" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "x", "target": "l1", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "proof": { "seq": 1 }, "expect": { "kind": "refused", "reason": "bad_proof" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "x", "target": "l1", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "refused", "reason": "too_many_for_target" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": null }
+      ]
+    },
+    {
+      "name": "a binding is deleted with its last item, so the locator is free again",
+      "policy": {},
+      "steps": [
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b1", "target": "l1", "handedBy": "p1", "expiresAt": 20000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "stored" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "c1", "target": "l2", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "proof": { "writePub": "w2", "seq": 1 }, "expect": { "kind": "stored" } },
+        { "purge": "l1", "expect": 1 },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": null },
+        { "slot": "l2", "kind": "haruspex:backup", "expect": { "writePub": "w2", "seq": 1, "updatedAt": 1000 } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "d1", "target": "l1", "handedBy": "p2", "expiresAt": 20000, "receivedAt": 2000 }, "proof": { "writePub": "w2", "seq": 1 }, "expect": { "kind": "stored" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w2", "seq": 1, "updatedAt": 2000 } },
+        { "expire": 10000, "expect": 1 },
+        { "slot": "l2", "kind": "haruspex:backup", "expect": null },
+        { "retract": ["d1"], "handedBy": "p2", "expect": 1 },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": null }
+      ]
+    }
+  ]
+}

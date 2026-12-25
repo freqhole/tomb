@@ -6,7 +6,7 @@ use crate::{
     identity::PeerKey,
     peer::core::profile::OwnRecord,
     record::{Envelope, RecordLimits},
-    social::{validate_status, ProfileRules, SocialRecord, MAX_UNIX_MILLIS},
+    social::{validate_status, OrderedCursor, ProfileRules, SocialRecord, MAX_UNIX_MILLIS},
     sync::{
         hlc::parse_hlc,
         labels,
@@ -41,8 +41,9 @@ fn fields(kind: &str) -> &'static [&'static str] {
         ],
         "outbound_request" => &["to", "sent_at", "expires_at", "status"],
         "own_profile" => &["name", "bio", "accent", "avatar", "status"],
-        "peer_settings" => &["audience", "relay_policy", "requests"],
+        "peer_settings" => &["audience", "relay_policy", "requests", "notification_policy", "knocks"],
         "device_activity" => &["lastActiveAt", "app", "platform"],
+        "chat_read" => &["upTo"],
         _ => &[],
     }
 }
@@ -203,6 +204,13 @@ pub(super) fn profile(row: &SyncRecord, old: OwnRecord) -> Result<OwnRecord, Pee
     Ok(serde_json::from_value(value)?)
 }
 
+/// a `chat_read` record's `upTo`: exactly `{ at, id }`, the newest message read in the thread.
+pub(super) fn chat_marker(value: &Value) -> Option<OrderedCursor> {
+    let marker: OrderedCursor = serde_json::from_value(value.clone()).ok()?;
+    ((0..=MAX_UNIX_MILLIS).contains(&marker.at) && (1..=128).contains(&marker.id.chars().count()))
+        .then_some(marker)
+}
+
 pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
     if !RecordLimits::DEFAULT.contains(&value) || value.as_object()?.len() != 2 {
         return None;
@@ -222,11 +230,13 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
             .origin
             .as_deref()
             .is_some_and(|key| PeerKey::parse(key).is_err())
-        || row.kind != "peer_settings"
-            && body.fields.keys().any(|key| {
-                !fields(&row.kind).contains(&key.as_str())
-                    && !(row.kind == "friend_edge" && labels::CLOCK_FIELDS.contains(&key.as_str()))
-            })
+        || !matches!(
+            item.kind,
+            SyncKind::PeerSettings | SyncKind::IgnoredIdentity | SyncKind::InboxEntryState
+        ) && body.fields.keys().any(|key| {
+            !fields(&row.kind).contains(&key.as_str())
+                && !(row.kind == "friend_edge" && labels::CLOCK_FIELDS.contains(&key.as_str()))
+        })
         || body.field_hlc.values().any(|stamp| {
             parse_hlc(stamp).is_none_or(|(_, _, origin)| PeerKey::parse(&origin).is_err())
         })
@@ -272,6 +282,26 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                     serde_json::from_value::<DevicePlatform>(value.clone()).is_ok()
                 })
         }
+        SyncKind::IgnoredIdentity => {
+            PeerKey::parse(&item.id).is_ok()
+                && parse_hlc(&envelope.hlc).is_some_and(|(wall, _, _)| {
+                    envelope.updated_at as u64 <= wall
+                        && envelope
+                            .deleted_at
+                            .is_none_or(|at| at >= envelope.updated_at && at as u64 <= wall)
+                })
+                && body.field_hlc.is_empty()
+        }
+        SyncKind::ChatRead => body
+            .fields
+            .get("upTo")
+            .is_some_and(|value| chat_marker(value).is_some()),
+        SyncKind::InboxEntryState => {
+            valid_inbox_id(&item.id)
+                && envelope.deleted_at.is_none()
+                && parse_hlc(&envelope.hlc).is_some()
+                && entry_status(&row).is_some()
+        }
         SyncKind::FriendEdge | SyncKind::PendingRequest | SyncKind::OutboundRequest => {
             ["from", "to"].iter().all(|&party| {
                 body.fields.get(party).is_none_or(|value| {
@@ -290,9 +320,58 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
     valid.then_some(row)
 }
 
+pub(super) fn valid_inbox_id(id: &str) -> bool {
+    id.encode_utf16().count() <= 256
+        && id.split_once(':').is_some_and(|(kind, id)| {
+            !id.is_empty()
+                && matches!(
+                    kind, "item" | "friend-request" | "request-outcome" | "request-failed"
+                        | "group-invite" | "share" | "knock" | "knock-outcome"
+                        | "admin-event" | "security" | "device-link" | "system"
+                )
+        })
+}
+
+pub(super) fn entry_status(row: &SyncRecord) -> Option<crate::inbox::read_model::EntryStatus> {
+    serde_json::from_value::<crate::inbox::read_model::EntryStatus>(json!(row.record.fields))
+        .ok()
+        .filter(|status| status.valid())
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse;
+
+    #[test]
+    fn shared_notification_records_keep_policy_and_gate_per_entry_lww() {
+        use crate::{identity::Ed25519Signer, sync::{merge::{merge_record, MergeResult}, messages::DEVICE_SYNC_VERSION}};
+        use serde_json::{json, Value};
+        let fixture: Value = serde_json::from_str(include_str!("../../../../../fixtures/peer/notifications.json")).unwrap();
+        let spec = &fixture["sync"];
+        let v = spec["version"].as_u64().unwrap() as u32;
+        assert_eq!(v, DEVICE_SYNC_VERSION);
+        let old = spec["previousVersion"].as_u64().unwrap() as u32;
+        let key = Ed25519Signer::from_seed(&[5; 32]).key().canonical_text().unwrap();
+        let stamp = |name: &str, at: u64| {
+            let mut input = spec[name].clone();
+            input["record"].as_object_mut().unwrap().extend(json!({
+                "v": 1, "rev": 1, "updated_at": at, "deleted_at": null,
+                "origin": key, "hlc": format!("{at:016}:0000000000000000:{key}"),
+            }).as_object().unwrap().clone());
+            input
+        };
+        let now = 1_700_000_000_000;
+        let policy = parse(stamp("policyWrite", now), old).unwrap();
+        assert_eq!(policy.record.fields["notification_policy"]["future_flag"], true);
+        let first = stamp("entryWrite", now);
+        assert!(parse(first.clone(), old).is_none());
+        let first = parse(first, v).unwrap();
+        let newer = parse(stamp("newerEntry", now + 1), v).unwrap();
+        let unrelated = parse(stamp("unrelatedEntry", now), v).unwrap();
+        assert_eq!(merge_record(Some(&first), &newer, now), MergeResult::Take(newer.clone()));
+        assert_eq!(merge_record(Some(&newer), &first, now), MergeResult::Keep);
+        assert_eq!(merge_record(None, &unrelated, now), MergeResult::Take(unrelated));
+    }
     use serde_json::json;
 
     #[test]

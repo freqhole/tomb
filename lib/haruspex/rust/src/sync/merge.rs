@@ -31,6 +31,7 @@ pub enum MergeResult {
     },
     Take(SyncRecord),
     Merge(SyncRecord),
+    Restamp(SyncRecord),
     /// a friend edge whose labels merged one by one. `restamp` asks the caller to store it as a new
     /// write (the newer record's clock would hide what this side adds); `dropped` counts tags past the
     /// per-friend bound, which the caller reports.
@@ -45,8 +46,9 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
     let invalid = MergeResult::Ignore { ahead: None };
     let fields: &[&str] = match remote.kind.as_str() {
         "own_profile" => &["name", "bio", "accent", "avatar", "status"],
-        "peer_settings" => &["audience", "relay_policy", "requests"],
-        "friend_edge" | "pending_request" | "outbound_request" | "device_activity" => &[],
+        "peer_settings" => &["audience", "relay_policy", "requests", "notification_policy"],
+        "friend_edge" | "pending_request" | "outbound_request" | "device_activity"
+        | "chat_read" | "ignored_identity" | "inbox_entry_state" => &[],
         _ => return invalid,
     };
     let incoming = &remote.record;
@@ -86,6 +88,25 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
     let held = &local.record;
     let newer = env.hlc > held.envelope.hlc;
     let rev = env.rev.max(held.envelope.rev);
+    if remote.kind == "ignored_identity" && env.updated_at != held.envelope.updated_at {
+        // expiry advances the HLC, but cannot erase a newer ignore.
+        let incoming_wins = env.updated_at > held.envelope.updated_at;
+        if !incoming_wins && env.hlc <= held.envelope.hlc {
+            return MergeResult::Keep;
+        }
+        let (winner, loser) = if incoming_wins {
+            (remote, local)
+        } else {
+            (local, remote)
+        };
+        let mut next = winner.clone();
+        next.record.envelope.rev = rev;
+        return if next.record.envelope.hlc < loser.record.envelope.hlc {
+            MergeResult::Restamp(next)
+        } else {
+            MergeResult::Merge(next)
+        };
+    }
     if remote.kind == "friend_edge"
         && env.hlc != held.envelope.hlc
         && !env.is_deleted()

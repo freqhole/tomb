@@ -14,12 +14,23 @@ export interface CreateIdentityInput {
   readonly name: string;
   readonly bio?: string;
   readonly avatar?: string;
+  readonly accent?: number;
   /** the first-run answers, written through `peer.settings` once the identity exists; a setting the app locked keeps its lock. */
   readonly settings?: {
     readonly reachability?: Reachability;
     readonly presenceAudience?: PresenceAudience;
     readonly requests?: RequestsAnswer;
   };
+}
+
+/** stores the picture and accent the card cannot carry; a refused change fails the creation. */
+async function writeProfile(peer: Peer, { avatar, accent }: CreateIdentityInput) {
+  if (avatar === undefined && accent === undefined) return;
+  const written = await peer.profile.update({ avatar, accent });
+  if (!written.ok) {
+    await peer.close();
+    throw new Error(`could not write the first-run profile: ${written.reason}`);
+  }
 }
 
 /** writes the first-run answers the app has not locked; a refused answer fails the creation. */
@@ -54,7 +65,8 @@ export type BootstrapError =
   | { readonly ok: false; readonly reason: "failed"; readonly detail: string }
   | {
     readonly ok: false; readonly reason: "invalid_profile";
-    readonly field: "name" | "bio" | "avatar"; readonly error: ProfileRulesError | "display_name_required";
+    readonly field: "name" | "bio" | "avatar" | "accent";
+    readonly error: ProfileRulesError | "display_name_required" | "accent_invalid";
   };
 export type BootstrapResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
@@ -190,6 +202,9 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
           ok: false, reason: "invalid_profile", field: "avatar", error: avatar.ok ? "avatar_invalid" : avatar.error,
         };
       }
+      if (input.accent !== undefined && !Number.isSafeInteger(input.accent)) return {
+        ok: false, reason: "invalid_profile", field: "accent", error: "accent_invalid",
+      };
       const profile = { ...input, name: name.value, bio: bio.value, settings: input.settings && { ...input.settings } };
       return run("creating", async () => {
         const saved = await ports.exclusive(async () => {
@@ -203,6 +218,7 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
         });
         if (!saved.ok) return refuse(saved);
         const peer = await ports.start(saved.material);
+        await writeProfile(peer, profile);
         if (profile.settings) await writeAnswers(peer, profile.settings);
         publish({ phase: "ready", peer });
         return ok;

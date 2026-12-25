@@ -235,6 +235,47 @@ framework-free core subpaths; `solid-js` is an optional peer dependency for the
 | `./testing`     | browser-safe fixtures + fakes for consumer test suites and stories           |
 | `./testing/vitest` | vitest webauthn and endpoint doubles, protocol fixture loaders, fake IndexedDB harness (node only) |
 
+the registration methods on `peer.apps`, `createRemotePeer(...).apps`, and
+Rust `PeerCore::apps()` do not grant access. `register` seeds defaults without
+replacing stored edits; `list` returns live registrations sorted by id.
+`update` applies the patch atomically: omitted fields stay unchanged, a blank
+description clears it, and a null icon clears it. `remove` is idempotent and
+leaves inbox items and mute state alone. writes notify subscribers after
+commit; no-op registration and removal do not. the bridge carries app results
+inside its transport reply (`invalid_app`, `not_found`, or `failed` on refusal).
+omitted visibility defaults to `public`; `invite_only` registrations stay out
+of direct friend-request app hints and their unverified previews. the remote
+peer confirms bridge support before writing explicit visibility. neither
+registrations nor request hints establish current access.
+
+local TypeScript peers also expose `apps.request/grant/decline/revoke` for
+consent and `peer.as(app)` for guarded dataset and extension operations.
+the trusted host supplies the app id and, for extension data, the optional
+`extensions` reader/writer and registry. unlisted apps prompt by default.
+consent requests are local to the running peer; grants persist in its social
+store. subscribe and read `snapshot.access` to render requests and grants.
+
+provide the existing identity-scoped `knockStore` to enable `peer.access.knock`
+and `respondToKnock`. direct friend knocks support browse/account acceptance,
+denial, local ignore, and reconnect checks; they also appear in the inbox.
+`settings.update({ knocks: ... })` defaults to `friends`; `off` drops requests.
+`anyone` is stored but still admits only friends until a signed stranger
+knock is specified. resource acceptance is unavailable without a TypeScript
+ACL store, and privileged grants are refused. no relay, bridge, or remote
+route is added.
+
+the Rust and TypeScript `peer.shares` facades filter active shares by app and
+read state, and use the inbox's read and dismiss state. restored shares are read.
+use `peer.inbox.act(id, "open")` to obtain the opaque payload reference; the
+host must validate it before opening. `snapshot.shares` counts active and
+unread shares. headless intake accepts authenticated active friends and
+publishes through the inbox. the Rust bridge and `createRemotePeer` expose
+list and state changes, snapshot counts, and send validation, but not intake.
+`send` validates friends, locally owned group
+rosters and the lower of `SocialLimits.shares` and the existing share cap
+(50), then returns `unreachable` without enqueueing: no direct share route
+is negotiated yet, and held delivery needs a sealed relay path.
+
 import `HxAuthForm`, `HxLychgateSelector`, `HxLychgateAccountPanel` and their prop types
 from `@freqhole/haruspex/solid/ui/accounts` rather than `./solid/ui`.
 both styled entrypoints are client-only and use `@freqhole/haruspex/theme.css`.

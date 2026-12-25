@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PeerKey } from "../../identity/index.js";
 import { decodeFriendzMessage, encodeFriendzMessageToJson } from "../../protocol/codec.js";
-import { claimedApps, friendOutcomeBody, friendRequestBody } from "./wire.js";
+import { claimedApps, friendOutcomeBody, friendRequestBody, requestApps } from "./wire.js";
 
 const from = `ed25519-v1:${"a".repeat(64)}` as PeerKey;
 
@@ -46,5 +46,14 @@ describe("claimedApps", () => {
     expect(claimedApps(registry)).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
     expect(claimedApps([...registry].reverse())).toEqual(claimedApps(registry));
     expect(claimedApps([{ app: "y".repeat(64) }])).toEqual(["y".repeat(64)]);
+  });
+
+  it("keeps only bounded ids from a direct hint without rejecting the request", () => {
+    const wide = "\u{1D11E}".repeat(64);
+    const hint = [null, false, "a", "a", "", "x".repeat(65), wide, "b", "outside"];
+    const parsed = decodeFriendzMessage({ type: "friend-request", v: 1, fromNodeId: from, fromUsername: "n", apps: hint });
+    expect(parsed.kind === "core" && parsed.message.type === "friend-request" && requestApps(parsed.message.apps))
+      .toEqual(["a", wide, "b"]);
+    expect(requestApps({ app: "a" })).toEqual([]);
   });
 });

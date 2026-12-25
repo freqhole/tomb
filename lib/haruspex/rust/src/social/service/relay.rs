@@ -8,10 +8,12 @@ use super::super::{
     FriendOutcome, FriendRequestOutcomeEvent, FriendRequestStatus, IncomingFriendRequest,
     OriginProofError, PolicyBounds, RecordId, RequestId, RequestSource, SignedOriginVerifier,
     SocialError, SocialRecordKind, SocialScope, SocialService, SocialServiceImpl,
-    SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError, UnixMillis, Verb,
+    SocialServiceResult, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
+    UnixMillis, Verb,
 };
 use super::runtime::SocialRuntime;
 use super::settle::{settle_claimless, settle_existing, settle_new, EffectExecutor};
+use super::RequestHookFuture;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -173,6 +175,32 @@ impl<'a> SocialRelayEngine<'a> {
         now: UnixMillis,
         ids: &DecisionIds,
     ) -> Result<SocialServiceResult, SocialError> {
+        self.deliver_filtered(
+            caller,
+            scope,
+            immediate_sender,
+            delivery,
+            event,
+            now,
+            ids,
+            |_, _| Box::pin(async { Ok(false) }),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn deliver_filtered(
+        &self,
+        caller: &Caller,
+        scope: &SocialScope,
+        immediate_sender: &PeerKey,
+        delivery: &RelayDelivery<'_>,
+        event: &RelayEvent,
+        now: UnixMillis,
+        ids: &DecisionIds,
+        ignored: impl for<'tx> FnOnce(&'tx mut dyn SocialTransaction, PeerKey) -> RequestHookFuture<'tx, bool>
+            + Send,
+    ) -> Result<SocialServiceResult, SocialError> {
         immediate_sender
             .canonical_text()
             .map_err(|_| invalid("sender", "invalid relay sender"))?;
@@ -255,6 +283,15 @@ impl<'a> SocialRelayEngine<'a> {
         }
         if !self.verifier.verify(delivery.evidence, &binding) {
             return Err(SocialError::OriginProof(OriginProofError::Invalid));
+        }
+        if matches!(event, RelayEvent::Request(_)) {
+            match ignored(tx.as_mut(), peer.clone()).await {
+                Ok(false) => {}
+                result => {
+                    tx.rollback().await;
+                    return Err(result.err().unwrap_or(SocialError::RequestSuppressed));
+                }
+            }
         }
         let outbound = if let RelayEvent::Outcome(outcome) = event {
             let request = snapshot

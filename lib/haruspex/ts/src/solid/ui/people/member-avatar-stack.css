@@ -16,10 +16,8 @@
 button.hx-avatar-stack { border-radius: var(--hx-radius-full); cursor: pointer; }
 button.hx-avatar-stack:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }
 .hx-avatar-stack .hx-avatar-stack__member.hx-avatar {
-  box-sizing: border-box;
-  width: var(--hx-avatar-stack-size);
-  height: var(--hx-avatar-stack-size);
-  overflow: hidden;
+  inline-size: var(--hx-avatar-stack-size);
+  block-size: var(--hx-avatar-stack-size);
   font-size: calc(var(--hx-avatar-stack-size) * 0.45);
   line-height: 1;
 }
@@ -27,6 +25,6 @@ button.hx-avatar-stack:focus-visible { outline: var(--hx-border-focus) solid var
   margin-inline-start: calc(var(--hx-avatar-stack-size) * -0.3);
 }
 .hx-avatar-stack[data-ring="true"] .hx-avatar-stack__member { box-shadow: 0 0 0 var(--hx-border-focus) var(--hx-surface); }
-.hx-avatar-stack__member.hx-avatar:not([class*="hx-avatar--"]) { background: var(--hx-surface-raised); color: var(--hx-text-muted); }
+.hx-avatar-stack .hx-avatar { outline-width: var(--hx-border-thin); outline-offset: calc(-1 * var(--hx-border-thin)); }
 .hx-avatar-stack__overflow { font-weight: 400; }
 .hx-avatar-stack [data-glyph]::before { content: attr(data-glyph); }

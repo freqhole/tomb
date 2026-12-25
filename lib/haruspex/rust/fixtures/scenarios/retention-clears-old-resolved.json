@@ -1,0 +1,20 @@
+{
+  "name": "retention-clears-old-resolved",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "declineRequest", "args": { "from": "nancy" } },
+    { "peer": "sluggo", "do": "ignoreRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "advance": "89d" },
+    { "peer": "sluggo", "expect": { "requests": { "handled": [{ "from": "fritzi", "status": "ignored" }, { "from": "nancy", "status": "rejected" }] } } },
+    { "advance": "1d" },
+    { "peer": "sluggo", "expect": { "requests": { "handled": { "$length": 0 } } } },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": { "$length": 0 } } } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } }, "findings": ["requests_suppressed"] } }
+  ]
+}

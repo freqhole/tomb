@@ -16,16 +16,29 @@ import type { Reachability } from "../social/profile/reachability.js";
 import type { LinkOfferOptions, OpenLinkOffer } from "./core/devices/link.js";
 import type { OwnProfile, ProfilePatch, ProfileUpdateError } from "./core/profile/rules.js";
 import type {
-  PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
+  PeerSettings, RelayConnections, RelayUse, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
 } from "./core/settings/rules.js";
 import type { PeerGroups, PeerGroupsSnapshot } from "./groups.js";
-import type { Cancel } from "./ports.js";
+import type { PeerChat, PeerChatSnapshot } from "./chat.js";
+import type { PeerApps } from "./apps.js";
+import type { OutboxCounts, OutboxKind, PeerOutbox } from "./outbox.js";
+import type { Cancel, PeerFinding } from "./ports.js";
 import type { TraceFeed } from "./trace.js";
+import type { InboxCounts, PeerEvent, PeerInbox, PeerNotifications } from "../inbox/read-model/contracts.js";
+import type { PeerShares, ShareCounts } from "./shares.js";
+import type { PeerBackup } from "./backup.js";
+import type { AppConsent, ScopedPeer } from "./apps.js";
+import type { ConsentRequestView } from "../panel/view-models/consent.js";
+import type { AppGrantRecord } from "../social/access/grant.js";
+import type { PeerAccess } from "./access.js";
+import type { KnockRecord } from "../knock/types.js";
+import type { AdminResource, PeerAdmin } from "./admin.js";
 
 export type { OwnProfile, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability };
+export type { PeerFinding };
 export type { LimitReached, SocialLimitCounts, SocialLimits };
 export type {
-  PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
+  PeerSettings, RelayConnections, RelayUse, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
 };
 
 /**
@@ -92,6 +105,7 @@ export type PeerCapability =
 export type PeerFailure =
   /** the command is understood but its capability is not built yet. */
   | { readonly ok: false; readonly reason: "not_implemented"; readonly capability: PeerCapability }
+  | { readonly ok: false; readonly reason: "not_available"; readonly detail: string }
   /** the engine refused it (self, blocked, already a friend, no such request). */
   | { readonly ok: false; readonly reason: "refused"; readonly detail: string }
   | { readonly ok: false; readonly reason: "busy" | "bad_offer" | "expired" | "not_active" | "would_leave_no_devices"; readonly detail: string }
@@ -144,7 +158,17 @@ export interface PeerSettingsApi {
    * devices; reachability is this device's own and does not. a locked setting can only be set to
    * its locked value.
    */
-  update(patch: SettingsPatch): Promise<PeerResult>;
+  update(patch: Omit<SettingsPatch, "knocks">): Promise<PeerResult>;
+  /** the device's configured relays and its effective policy for holding items. */
+  connections(): Promise<PeerResult<RelayConnections>>;
+  addRelay(key: PeerKey): Promise<PeerResult>;
+  /** drops the explicit entry; a friend can still be discovered as a relay. */
+  removeRelay(key: PeerKey): Promise<PeerResult>;
+  /** opts a configured relay in or out of discovery and outbound hand-off. */
+  setRelayPolicy(key: PeerKey, policy: RelayUse): Promise<PeerResult>;
+  setRelayHolding(holdFor: RelayConnections["holding"]["holdFor"]): Promise<PeerResult>;
+  /** encrypted local export; returns `not_available` when no provider is integrated. */
+  exportBackup(): Promise<PeerResult<Uint8Array>>;
 }
 
 export interface PeerSnapshot {
@@ -153,8 +177,17 @@ export interface PeerSnapshot {
   /** transport state for this peer. a transport without status reports online once started. */
   readonly connection: "online" | "connecting" | "offline";
   readonly friends: FriendListViewModel;
+  /** backing rows for the open and handled request views. */
   readonly requests: FriendRequestListViewModel;
   readonly groups: PeerGroupsSnapshot;
+  /** chat threads, the most recent activity first, and the unread messages across them. */
+  readonly chat: PeerChatSnapshot;
+  /** present on local peers; older bridges do not report it. */
+  readonly outbox?: OutboxCounts;
+  readonly inbox?: InboxCounts;
+  readonly shares?: ShareCounts;
+  /** present on local peers and bridges that expose access. */
+  readonly access?: PeerAccessSnapshot;
   /** blocked people, most recently blocked first. */
   readonly blocked: readonly PersonView[];
   /** who may see this peer online; changes take effect at the next heartbeat. */
@@ -171,7 +204,7 @@ export interface PeerSnapshot {
   /** the state of this peer's add-friend attempt to each person it has asked, by person id. */
   readonly attempts: Readonly<Record<string, AddFriendViewModel>>;
   /** what was dropped, unsent or not understood since the peer opened; for logs and the gaps list. */
-  readonly findings: readonly { readonly code: string; readonly detail: string }[];
+  readonly findings: readonly PeerFinding[];
   /**
    * by person id, the notice for each peer whose reported release the app's version policy marks
    * deprecated or too old; a peer that is simply another release has none.
@@ -195,8 +228,17 @@ export interface Peer {
   readonly profile: PeerProfile;
   readonly settings: PeerSettingsApi;
   readonly groups: PeerGroups;
+  readonly chat: PeerChat;
+  readonly apps: PeerApps;
+  readonly outbox?: PeerOutbox;
+  readonly inbox?: PeerInbox;
+  readonly shares?: PeerShares;
+  readonly notifications?: PeerNotifications;
+  subscribeEvents?(listener: (event: PeerEvent) => void): Cancel;
+  registerOutboxKind?(kind: string, handler: OutboxKind): void;
 
   addFriend(to: PeerKey, introduction?: string): Promise<PeerResult>;
+  /** ignore resolves the request without replying and suppresses later requests from its identity. */
   respondToRequest(requestId: string, action: FriendRequestAction): Promise<PeerResult>;
   /**
    * "alias" sets the alias (`value` blank or absent clears it), "tag" and "untag" add and remove
@@ -217,4 +259,34 @@ export interface Peer {
   /** closes and reopens on the same store, as an app does at launch. */
   restart(): Promise<void>;
   close(): Promise<void>;
+}
+
+/** a local peer owns the delivery engine; remote support follows the Rust implementation. */
+export interface LocalPeer extends Peer {
+  admin(resource: AdminResource): Promise<PeerAdmin>;
+  readonly access: PeerAccess;
+  readonly apps: PeerApps & AppConsent;
+  readonly settings: PeerSettingsApi & {
+    /** the knock audience is synced to this identity's other devices. */
+    update(patch: SettingsPatch): Promise<PeerResult>;
+  };
+  as(app: string): ScopedPeer;
+  readonly inbox: PeerInbox;
+  readonly shares: PeerShares;
+  readonly backup: PeerBackup;
+  readonly notifications: PeerNotifications;
+  subscribeEvents(listener: (event: PeerEvent) => void): Cancel;
+  readonly outbox: PeerOutbox;
+  registerOutboxKind(kind: string, handler: OutboxKind): void;
+  snapshot(): Promise<PeerSnapshot & {
+    readonly outbox: OutboxCounts; readonly inbox: InboxCounts; readonly shares: ShareCounts;
+    readonly access: PeerAccessSnapshot;
+  }>;
+}
+
+export interface PeerAccessSnapshot {
+  readonly knocksIn: readonly KnockRecord[];
+  readonly knocksOut: readonly KnockRecord[];
+  readonly consent: readonly ConsentRequestView[];
+  readonly appGrants: readonly AppGrantRecord[];
 }

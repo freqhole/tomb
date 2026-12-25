@@ -15,6 +15,8 @@ import {
   incomingFriendRequestToWire,
 } from "../../../social/core/decision.js";
 import { statement, statementBytes, type SocialOriginBinding } from "../../../social/request/origin.js";
+import { inlineTickets } from "../../../social/request/tickets.js";
+import { MAX_RELAY_PAYLOAD_BYTES } from "../../../relay/messages.js";
 import type { SocialService } from "../../../social/service/service.js";
 
 export const FRIEND_REQUEST_KIND = "haruspex:friend-request";
@@ -25,17 +27,36 @@ export interface FriendItem {
   readonly binding: SocialOriginBinding;
   readonly signature: unknown;
   readonly authority?: unknown;
+  /** the unsigned seal ticket bundles riding outside the statement, unchecked: the carrier check reads them. */
+  readonly tickets?: unknown;
 }
 
 const fields = z.record(z.string(), z.unknown());
-const PayloadSchema = z.object({ statement: fields, signature: z.unknown(), authority: z.unknown().optional() });
+const PayloadSchema = z.object({
+  statement: fields, signature: z.unknown(), authority: z.unknown().optional(), tickets: z.unknown().optional(),
+});
 
 export function friendKind(binding: SocialOriginBinding): string {
   return binding.kind === "incoming_friend_request" ? FRIEND_REQUEST_KIND : FRIEND_OUTCOME_KIND;
 }
 
-export function friendPayload(binding: SocialOriginBinding, signature: FriendSignature, authority?: readonly DeviceOp[]): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ statement: statement(binding), signature, authority }));
+/**
+ * the held bytes of a friend statement. the optional `tickets` ride outside the statement, trimmed
+ * (in their carried order of suites) to what still fits the relay cap; the rest follows by the
+ * direct exchange.
+ */
+export function friendPayload(
+  binding: SocialOriginBinding,
+  signature: FriendSignature,
+  authority?: readonly DeviceOp[],
+  tickets: readonly unknown[] = [],
+): Uint8Array {
+  const payload = { statement: statement(binding), signature, authority };
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
+  const room = Math.max(0, MAX_RELAY_PAYLOAD_BYTES - bytes.length - ',"tickets":'.length);
+  const inlined = inlineTickets(tickets, null, room);
+  if (inlined.length === 0) return bytes;
+  return new TextEncoder().encode(JSON.stringify({ ...payload, tickets: inlined }));
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
@@ -100,7 +121,10 @@ export function readFriendPayload(
     if (item === undefined || !sameBytes(statementBytes(item.binding), canonicalJson(parsed.statement))) {
       return undefined;
     }
-    return { ...item, signature: parsed.signature, authority: parsed.authority };
+    return {
+      ...item, signature: parsed.signature, authority: parsed.authority,
+      ...(parsed.tickets !== undefined ? { tickets: parsed.tickets } : {}),
+    };
   } catch {
     return undefined;
   }

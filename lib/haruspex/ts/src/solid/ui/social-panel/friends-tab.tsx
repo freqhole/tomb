@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
 import { parsePeerKey, type PeerKey } from "../../../identity/foundation/index.js";
 import type { FriendAction, FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
+import { friendDetailView } from "../../../panel/view-models/friend-detail.js";
+import type { PeerSnapshot } from "../../../peer/api.js";
 import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { findApp, type AppDirectory, type AppView } from "../apps/app-directory.js";
 import { AppDetail } from "../apps/app-detail.jsx";
@@ -15,11 +17,13 @@ import { Menu, type MenuAction } from "../patterns/menu/index.jsx";
 import { Screen } from "../patterns/screen/index.jsx";
 import { sharedGroupNames } from "../people/person-profile-ref.jsx";
 import { Button } from "../primitives/index.js";
+import { LimitNotice } from "../shared/limit-notice.jsx";
 import { FriendDetailPanel, type FriendDetailEntry } from "./friend-detail-panel.jsx";
 
 export function FriendsTab(props: {
   model: FriendListViewModel;
   groups?: PeerGroupsSnapshot;
+  limits?: PeerSnapshot["limits"];
   groupApi?: PeerGroups;
   selectedGroupId: () => string | undefined;
   onSelectedGroupChange: (id: string | undefined) => void;
@@ -66,7 +70,10 @@ export function FriendsTab(props: {
     queueMicrotask(() => detailHost?.querySelector<HTMLElement>(`[data-app="${CSS.escape(key ?? "")}"] [data-row-trigger]`)?.focus());
   };
   const friends = createMemo(() => props.model.groups.flatMap(group => group.friends));
+  const friendsFull = () => props.limits && props.limits.current.friends >= props.limits.effective.friends;
   const openFriend = () => showing() && friends().find(friend => friend.person.id === opened());
+  const detail = (id: string) => props.limits && props.groups
+    ? friendDetailView({ friends: props.model, groups: props.groups, limits: props.limits }, id) : undefined;
   const allTags = createMemo(() => [...new Set(friends().flatMap(friend => friend.tags ?? []))].sort((a, b) => a.localeCompare(b)));
   const sharedGroups = createMemo(() => sharedGroupNames(props.groups));
   let listHost: HTMLDivElement | undefined;
@@ -149,6 +156,7 @@ export function FriendsTab(props: {
   };
   const renderList = (groups?: Parameters<GroupPanelProps["children"]>[0]) => <>
     <div hidden={Boolean(form() || openFriend() || inviteTarget())} ref={element => { listHost = element; }}>
+      <LimitNotice limit="friends" limits={props.limits} />
       <FriendsMixed model={props.model} selectedId={opened()} groupsOf={id => sharedGroups().get(id)}
         presentation={props.rows} onOpenProfile={openProfile} onOpen={openFriendRow}
         appsOf={props.appsOf ? friend => props.appsOf?.(friend.person.id)?.map(entry => entry.app) ?? [] : undefined}
@@ -160,10 +168,10 @@ export function FriendsTab(props: {
             ...(groups ? [{ id: "group", label: t("groups-new"), onSelect: groups.create }] : []),
             { id: "scan", label: t("friends-add-scan"), onSelect: () => openForm("scan") },
           ]} />}
-        emptyAction={<div class="hx-flow__actions">
-          <Button variant="primary" data-tour="add-friend" disabled={props.busy} onClick={() => openForm("add")}>{t("friends-list-empty-add")}</Button>
+        emptyAction={<div class="hx-actions">
           <Show when={groups}>{api => <Button variant="secondary" disabled={props.busy} onClick={() => api().create()}>{t("groups-new")}</Button>}</Show>
           <Button variant="secondary" disabled={props.busy} onClick={() => openForm("scan")}>{t("friends-add-scan")}</Button>
+          <Button variant="primary" data-tour="add-friend" disabled={props.busy} onClick={() => openForm("add")}>{t("friends-list-empty-add")}</Button>
         </div>}
         selectedGroupId={groups?.selectedId} onOpenGroup={id => {
           const group = groups?.list.find(entry => entry.group.id === id)?.group;
@@ -191,7 +199,8 @@ export function FriendsTab(props: {
     }</Show>
     <div ref={element => { detailHost = element; }} hidden={!openFriend()}>
       <Show when={!openApp() && openFriend()}>{friend => (
-        <FriendDetailPanel friend={friend()} allTags={allTags()} entry={lastApp() ? undefined : entry()} onBack={back}
+        <FriendDetailPanel friend={friend()} detail={detail(friend().person.id)} allTags={allTags()}
+          entry={lastApp() ? undefined : entry()} onBack={back}
           apps={props.appsOf?.(friend().person.id)} selectedApp={lastApp()}
           onOpenApp={app => { setLastApp(appKey(app)); setOpenApp(app); }}
           manage={(action, value) => props.manage?.(friend().person.id, action, value) ?? Promise.resolve(false)} />
@@ -201,11 +210,12 @@ export function FriendsTab(props: {
       )}</Show>
     </div>
     <Show when={form() === "add"}>
+      <LimitNotice limit="friends" limits={props.limits} />
       <Show when={invalid()}><p role="alert">{t("panel-add-id-invalid")}</p></Show>
       <AddFriendSheet idOnly hideScanner model={{ state: props.busy ? "pending" : "composing", tab: "id",
         introduction: intro(), peerId: peerId(), status: props.busy ? t("requests-status-sending") : "", detail: "" }}
         onPeerIdChange={value => { setPeerId(value); setInvalid(false); }} onIntroductionChange={setIntro}
-        onSend={() => { void send(); }} onCancel={closeForm} />
+        onSend={friendsFull() ? undefined : () => { void send(); }} onCancel={closeForm} />
     </Show>
     <Show when={form() === "scan"}>
       <Screen title={t("friends-add-scan")} onBack={closeForm}>
@@ -221,7 +231,7 @@ export function FriendsTab(props: {
   </>;
 
   return <Show when={props.groups && props.groupApi} fallback={renderList()}>{api =>
-    <GroupPanel snapshot={props.groups!} friends={props.model} groups={api()}
+    <GroupPanel snapshot={props.groups!} friends={props.model} groups={api()} limits={props.limits}
       selectedId={() => props.separateGroups ? undefined : props.selectedGroupId()}
       onSelectedIdChange={props.onSelectedGroupChange}>{renderList}</GroupPanel>
   }</Show>;

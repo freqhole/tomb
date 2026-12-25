@@ -1,0 +1,335 @@
+import { z } from "zod";
+
+import { peerKeyText } from "../../devices/wire.js";
+import type { PeerKey } from "../../identity/index.js";
+import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
+import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../social/core/contracts.js";
+import { checkLimit, REQUEST_DAY_MS, type SocialLimits } from "../../social/core/limits.js";
+import { RecordIdSchema, UnixMillisSchema } from "../../social/core/primitives.js";
+import type {
+  OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft, OutboxFailure, OutboxItem, OutboxKind, OutboxResult, PeerOutbox,
+} from "../outbox.js";
+import type { Cancel, Clock } from "../ports.js";
+
+const kind = "peer_outbox";
+const recordLimits = DEFAULT_RECORD_LIMITS;
+const schedule = [60_000, 300_000, 1_800_000, 7_200_000, 43_200_000];
+const integer = z.number().int().safe().nonnegative();
+const stored = z.strictObject({
+  id: RecordIdSchema, target: peerKeyText, kind: z.string().min(1), payloadRef: z.string().min(1),
+  firstSentAt: UnixMillisSchema, attempts: integer, maxAttempts: integer.positive(),
+  nextAttemptAt: UnixMillisSchema.nullable(), expiresAt: UnixMillisSchema, lastError: z.string().optional(),
+  status: z.enum(["pending", "waiting", "delivered", "failed", "cancelled"]), automatic: integer,
+});
+type Stored = z.output<typeof stored>;
+type Row = { row: OpaqueSocialRecord; body: Stored };
+type Trigger = "scheduled" | "opportunistic" | "manual";
+type Write = (tx: SocialTransaction, item: OutboxItem) => Promise<void>;
+type Handler = OutboxKind & { cancel?: Write };
+const active = (item: OutboxItem) => item.status === "pending" || item.status === "waiting";
+const detail = (error: unknown) => error instanceof Error ? error.message : String(error);
+const error = (reason: "not_found" | "invalid" | "expired" | "failed", detail: string) =>
+  ({ ok: false, reason, detail } as const);
+const ok = ({ automatic: _, ...value }: Stored) => ({ ok: true, value } as const);
+const delay = (handler: OutboxKind, index: number) => (handler.schedule ?? schedule)[index] ?? REQUEST_DAY_MS;
+const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+
+function parse(row: OpaqueSocialRecord): Row {
+  const body = stored.parse(row.value);
+  if (row.version !== 1 || row.id !== body.id) throw new Error("invalid outbox record");
+  return { row, body };
+}
+
+export function createOutbox(options: {
+  store: SocialStore;
+  clock: Clock;
+  limits: SocialLimits;
+  track(work: Promise<unknown>): Promise<void>;
+  changed(event: OutboxChanged): void;
+  failed(failure: OutboxFailure): void;
+  attempted(item: OutboxItem): void;
+}) {
+  const { store, clock, limits } = options;
+  const handlers = new Map<string, Handler>();
+  const inFlight = new Map<string, Promise<OutboxResult>>();
+  const stopSends = new Map<string, () => void>();
+  let cancelTimer: Cancel | undefined;
+  let running = false;
+  let armRevision = 0;
+
+  async function transaction<T>(
+    work: (tx: SocialTransaction) => Promise<T>, commit: (result: T) => boolean = () => false,
+  ): Promise<T> {
+    const tx = await store.begin();
+    try {
+      const result = await work(tx);
+      if (commit(result)) await tx.commit();
+      else await tx.rollback();
+      return result;
+    } catch (cause) {
+      await tx.rollback().catch(() => undefined);
+      throw cause;
+    }
+  }
+
+  const list = async (tx: SocialTransaction) => (await tx.listOpaque(kind, recordLimits)).map(parse);
+  const load = async (tx: SocialTransaction, id: string) => {
+    const key = RecordIdSchema.safeParse(id);
+    const row = key.success ? await tx.loadOpaque(kind, key.data, recordLimits) : null;
+    return row === null ? undefined : parse(row);
+  };
+  const put = (tx: SocialTransaction, body: Stored, row?: OpaqueSocialRecord) =>
+    tx.compareExchangeOpaque(kind, body.id, row?.revision ?? null, {
+      recordKind: kind, id: body.id, value: body, version: 1, revision: (row?.revision ?? -1) + 1,
+      updatedAt: clock.now(), deletedAt: null,
+    }, recordLimits);
+
+  function publish(item: OutboxItem, failed = false): void {
+    options.changed({ type: "outbox.changed", item });
+    if (failed) options.failed({ kind: "request-failed", item, action: "retry" });
+  }
+
+  async function insert(tx: SocialTransaction, draft: OutboxDraft): Promise<OutboxResult> {
+    const handler = handlers.get(draft.kind);
+    if (!handler) return error("invalid", "unknown outbox kind");
+    const now = clock.now();
+    const expiresAt = draft.expiresAt ?? now + (handler.expiresAfter ?? 30 * REQUEST_DAY_MS);
+    const range = expiresAt - now;
+    let first = 0;
+    let maxAttempts = 1;
+    for (const ms of handler.schedule ?? schedule) {
+      first += ms;
+      if (first < range) maxAttempts++;
+    }
+    maxAttempts += Math.max(0, Math.ceil((range - first) / REQUEST_DAY_MS) - 1);
+    const body = stored.safeParse({
+      ...draft, firstSentAt: now, attempts: 0, automatic: 0, expiresAt,
+      maxAttempts: handler.maxAttempts ?? maxAttempts, nextAttemptAt: now, status: "pending",
+    });
+    if (!body.success || expiresAt <= now) return error("invalid", "invalid outbox item");
+    const rows = await list(tx);
+    if (rows.some(({ body }) => body.id === draft.id)) return error("invalid", "outbox id already exists");
+    const pending = rows.filter(({ body }) => active(body) && body.expiresAt > now);
+    const limited = checkLimit(limits, "outboxPending", pending.length) ??
+      checkLimit(limits, "outboxPerTarget", pending.filter(({ body }) => body.target === draft.target).length);
+    if (limited) return limited;
+    await put(tx, body.data);
+    return ok(body.data);
+  }
+
+  async function arm(): Promise<void> {
+    const revision = ++armRevision;
+    if (!running) return;
+    const rows = await transaction(list);
+    if (!running || revision !== armRevision) return;
+    cancelTimer?.();
+    const next = rows.reduce((at, { body }) => active(body) && !inFlight.has(body.id)
+      ? Math.min(at, dueAt(body)) : at, Infinity);
+    cancelTimer = Number.isFinite(next) ? clock.schedule(UnixMillisSchema.parse(next), () => {
+      options.track(sweep("scheduled"));
+    }) : undefined;
+  }
+
+  function dueAt(body: Stored): number {
+    return Math.min(body.expiresAt, handlers.has(body.kind) ? body.nextAttemptAt ?? Infinity : Infinity);
+  }
+
+  async function attempt(id: string, trigger: Trigger): Promise<OutboxResult> {
+    const found = await transaction((tx) => load(tx, id));
+    if (!found) return error("not_found", "no such outbox item");
+    const { body } = found;
+    if (!active(body) && (trigger !== "manual" || body.status !== "failed")) {
+      return trigger === "manual" ? error("invalid", "outbox item is no longer retryable") : ok(body);
+    }
+    const now = clock.now();
+    if (trigger === "scheduled" && dueAt(body) > now) return ok(body);
+    if (body.expiresAt <= now) {
+      if (active(body)) await finish(found, { status: "failed", lastError: "expired", nextAttemptAt: null });
+      return error("expired", "outbox item expired");
+    }
+    const handler = handlers.get(body.kind);
+    if (!handler) return error("invalid", "unknown outbox kind");
+    const automatic = body.automatic + (body.automatic === 0 || trigger === "scheduled" ? 1 : 0);
+    const item = { ...body, attempts: body.attempts + 1, automatic };
+    const started = await transaction(async (tx) => {
+      const current = await load(tx, id);
+      if (current?.row.revision !== found.row.revision) return undefined;
+      // record dispatch before the send, which can immediately trigger an authenticated outcome.
+      const dispatched = { ...body, attempts: item.attempts };
+      await put(tx, dispatched, current.row);
+      return { body: dispatched, row: { ...current.row, revision: current.row.revision + 1 } };
+    }, Boolean);
+    if (!started) return error("invalid", "outbox item changed before the attempt");
+    publish(ok(started.body).value);
+    if (body.attempts > 0) options.attempted(ok(item).value);
+    const sent = await send(handler, ok(item).value);
+    const expired = clock.now() >= body.expiresAt;
+    const exhausted = body.status === "failed" || (handler.maxAttempts !== undefined && automatic >= body.maxAttempts);
+    const status = sent.status === "accepted" ? "delivered" : sent.status === "cancelled" ? "cancelled"
+      : sent.status === "fail" || expired || exhausted ? "failed" : "waiting";
+    const due = automatic !== body.automatic
+      ? UnixMillisSchema.parse(Math.min(body.expiresAt, clock.now() + delay(handler, automatic - 1))) : body.nextAttemptAt;
+    return finish(started, {
+      automatic, status, nextAttemptAt: status === "waiting" ? due : null,
+      lastError: expired && sent.status === "retry" ? "expired" : "reason" in sent ? sent.reason.slice(0, 512) : undefined,
+    }, sent.status === "fail" ? handler.cancel : undefined);
+  }
+
+  async function send(handler: Handler, item: OutboxItem): Promise<OutboxDelivery> {
+    if (clock.now() >= item.expiresAt) return { status: "retry", reason: "expired" };
+    let stop: () => void = () => undefined;
+    let expiry: Cancel | undefined;
+    const interrupted = new Promise<OutboxDelivery>((resolve) => {
+      stop = () => resolve({ status: "retry", reason: "closed" });
+      expiry = clock.schedule(UnixMillisSchema.parse(item.expiresAt),
+        () => resolve({ status: "retry", reason: "expired" }));
+    });
+    stopSends.set(item.id, stop);
+    try {
+      return await Promise.race([handler.send(item), interrupted]);
+    } catch (cause) {
+      return { status: "retry", reason: detail(cause) };
+    } finally {
+      expiry?.();
+      stopSends.delete(item.id);
+    }
+  }
+
+  async function finish(found: Row, patch: Partial<Stored>, cancel?: Write): Promise<OutboxResult> {
+    const { body, row } = found;
+    const changed = await transaction(async (tx) => {
+      const current = await load(tx, body.id);
+      if (!current || current.row.revision !== row.revision) return undefined;
+      const next = { ...body, ...patch };
+      if (next.lastError === undefined) delete next.lastError;
+      await cancel?.(tx, ok(next).value);
+      await put(tx, next, row);
+      return next;
+    }, Boolean);
+    if (!changed) {
+      const current = await transaction((tx) => load(tx, body.id));
+      return current ? ok(current.body) : error("not_found", "no such outbox item");
+    }
+    const result = ok(changed);
+    publish(result.value, changed.status === "failed" && body.status !== "failed");
+    return result;
+  }
+
+  function run(id: string, trigger: Trigger): Promise<OutboxResult> {
+    const existing = inFlight.get(id);
+    if (existing) return existing;
+    const result = attempt(id, trigger).catch((cause: unknown) => error("failed", detail(cause))).finally(async () => {
+      inFlight.delete(id);
+      await options.track(arm());
+    });
+    inFlight.set(id, result);
+    return result;
+  }
+
+  async function sweep(trigger: Trigger, target?: PeerKey, kind?: string): Promise<void> {
+    if (!running) return;
+    const now = clock.now();
+    const rows = await transaction(list);
+    if (!running) return;
+    const attempts = [];
+    for (const { body } of rows) {
+      if (!active(body) || (target !== undefined && body.target !== target) ||
+          (kind !== undefined && body.kind !== kind)) continue;
+      const due = dueAt(body) <= now;
+      if (due || (trigger === "opportunistic" && handlers.has(body.kind))) {
+        attempts.push(run(body.id, due ? "scheduled" : trigger));
+      }
+    }
+    // a stalled send must not delay the next retry for another item.
+    await Promise.all([arm(), ...attempts]);
+  }
+
+  const committed = (item: OutboxItem) => {
+    publish(item);
+    return run(item.id, "scheduled");
+  };
+  async function enqueue(draft: OutboxDraft, stage?: Write): Promise<OutboxResult> {
+    try {
+      const result = await transaction(async (tx) => {
+        const inserted = await insert(tx, draft);
+        if (inserted.ok) await stage?.(tx, inserted.value);
+        return inserted;
+      }, (result) => result.ok);
+      return result.ok ? await committed(result.value) : result;
+    } catch (cause) {
+      return error("failed", detail(cause));
+    }
+  }
+  const api: Omit<PeerOutbox, "subscribe"> = {
+    async list(filter = {}) {
+      const size = filter.limit !== undefined && Number.isFinite(filter.limit)
+        ? Math.max(1, Math.min(100, Math.trunc(filter.limit))) : 50;
+      const items = (await transaction(list)).map(({ body }) => ok(body).value)
+        .filter((item) => (filter.kind === undefined || item.kind === filter.kind) &&
+          (filter.status === undefined || item.status === filter.status) &&
+          (filter.target === undefined || item.target === filter.target) &&
+          (filter.after === undefined || compare(item.id, filter.after) > 0))
+        .sort((a, b) => compare(a.id, b.id));
+      return { items: items.slice(0, size), next: items.length > size ? items[size - 1].id : null };
+    },
+    retry: (id) => run(id, "manual"),
+    async cancel(id) {
+      try {
+        for (;;) {
+          const found = await transaction((tx) => load(tx, id));
+          if (!found) return error("not_found", "no such outbox item");
+          if (found.body.status === "cancelled") return ok(found.body);
+          if (found.body.status === "delivered") return error("invalid", "outbox item was already delivered");
+          const result = await finish(found, { status: "cancelled", nextAttemptAt: null }, handlers.get(found.body.kind)?.cancel);
+          if (!result.ok) return result;
+          if (result.value.status === "cancelled") {
+            stopSends.get(id)?.();
+            return result;
+          }
+        }
+      } catch (cause) {
+        return error("failed", detail(cause));
+      } finally {
+        options.track(arm());
+      }
+    },
+    enqueue,
+  };
+
+  return {
+    api, insert, committed, enqueue,
+    failedRows: () => transaction(async (tx) => (await list(tx))
+      .filter(({ body }) => body.status === "failed")
+      .map(({ row, body }) => ({ item: ok(body).value, at: row.updatedAt }))),
+    async delivered(id: string, kind: string, target: PeerKey): Promise<void> {
+      for (;;) {
+        const found = await transaction((tx) => load(tx, id));
+        if (!found || !active(found.body) || found.body.kind !== kind || found.body.target !== target) return;
+        const result = await finish(found, { status: "delivered", nextAttemptAt: null, lastError: undefined });
+        if (!result.ok || active(result.value)) continue;
+        stopSends.get(id)?.();
+        await arm();
+        return;
+      }
+    },
+    async counts(): Promise<OutboxCounts> {
+      const rows = await transaction(list);
+      return { pending: rows.filter(({ body }) => active(body)).length,
+        failed: rows.filter(({ body }) => body.status === "failed").length };
+    },
+    register(name: string, handler: Handler) {
+      if (!name || handlers.has(name)) throw new Error(`invalid or duplicate outbox kind: ${name}`);
+      if (![...(handler.schedule ?? []), handler.expiresAfter ?? 1, handler.maxAttempts ?? 1]
+        .every((value) => Number.isSafeInteger(value) && value > 0)) throw new Error("invalid outbox policy");
+      handlers.set(name, handler);
+      if (running) options.track(sweep("opportunistic", undefined, name));
+    },
+    start() { running = true; return sweep("opportunistic"); },
+    reachable: (target?: PeerKey, kind?: string) => sweep("opportunistic", target, kind),
+    close() {
+      running = false;
+      cancelTimer?.();
+      for (const stop of stopSends.values()) stop();
+    },
+  };
+}

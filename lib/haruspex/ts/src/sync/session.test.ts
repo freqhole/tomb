@@ -5,7 +5,7 @@ import { createMemorySocialStore } from "../social/store/memory.js";
 import { cast } from "../testing/peer/cast.js";
 import { createManualClock } from "../testing/peer/clock.js";
 import { createLoopbackNetwork } from "../testing/peer/loopback.js";
-import { stampLabels, type SyncRecord } from "./merge.js";
+import { mergeRecord, stampLabels, type SyncRecord } from "./merge.js";
 import { DEVICE_SYNC_FEATURE, syncKinds, syncMessageKinds, type SyncMessage } from "./messages.js";
 import { parseSyncRecord } from "./records.js";
 import { syncSession, type Hello } from "./session.js";
@@ -23,6 +23,28 @@ const edge = (wall: number, tags: string[]) => parseSyncRecord({
 }) as SyncRecord;
 const hello = (version: number): Hello => ({
   type: "hello", v: 1, nodeId: sluggo, capabilities: { browse: "knock", features: { [DEVICE_SYNC_FEATURE]: version } },
+});
+
+it("holds a tolerant marker as one value and does not let expiry erase a later ignore", async () => {
+  const clock = createManualClock();
+  const held = createSyncStore(createMemorySocialStore(peerCoreSnapshot(nancy)), clock, nancy, nancy);
+  const now = clock.now();
+  const marker = {
+    kind: "ignored_identity",
+    record: { id: fritzi, v: 1, rev: 1, updated_at: now - 10, deleted_at: null,
+      hlc: at(now - 10), origin: sluggo, future_field: { version: 2 } },
+  } as const;
+  expect((await held.apply([marker], sluggo, syncKinds(4))).accepted).toEqual([]);
+  expect((await held.apply([marker], sluggo, syncKinds(5))).accepted).toEqual([marker]);
+  expect(await held.isIgnored(fritzi, now - 11)).toBe(true);
+  const [expired] = await held.pruneIgnored(now - 10, now);
+  expect(expired.record).toMatchObject({ updated_at: now - 10, deleted_at: now });
+  expect(await held.isIgnored(fritzi, now - 11)).toBe(false);
+  const renewed = { ...marker, record: { ...marker.record, updated_at: now - 5, hlc: at(now - 5) } };
+  expect(mergeRecord(renewed, expired, now)).toMatchObject({
+    action: "merge", restamp: true,
+    record: { kind: "ignored_identity", record: { updated_at: now - 5, deleted_at: null } },
+  });
 });
 
 it("gives a version 2 sibling the edge without label clocks and merges its edit back", async () => {

@@ -7,6 +7,11 @@ mod storage;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::peer::core) use storage::ignored_since;
+pub(in crate::peer) use storage::write_ignored_identity;
+#[cfg(feature = "iroh")]
+pub(in crate::peer) use storage::write_chat_read;
+
 use std::{
     collections::HashSet,
     future::Future,
@@ -161,6 +166,13 @@ impl Context {
                 return;
             }
         };
+        self.queue_sync(rows);
+    }
+
+    pub(in crate::peer::core) fn queue_sync(&self, rows: Vec<SyncRecord>) {
+        if rows.is_empty() || self.sync_options().is_none() {
+            return;
+        }
         let weak = self.weak.clone();
         self.tasks.lock().unwrap().spawn_on(
             async move {

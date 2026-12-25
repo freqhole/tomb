@@ -11,9 +11,9 @@ use crate::record::canonical_json;
 use crate::record::Envelope;
 
 use super::{
-    validate_app_display, ActionResult, AppDisplay, AppEntry, InboxAction, InboxActionFailure,
-    InboxError, InboxItem, InboxItemBody, InboxItemDelivery, InboxQuery, InboxState,
-    InboxStoreError, InsertResult, RegistryError,
+    validate_app_display, ActionResult, AppChange, AppDisplay, AppEntry, AppWrite, InboxAction,
+    InboxActionFailure, InboxError, InboxItem, InboxItemBody, InboxItemDelivery, InboxQuery,
+    InboxState, InboxStoreError, InsertResult, RegistryError,
 };
 
 #[async_trait]
@@ -31,7 +31,16 @@ pub trait InboxStore: Send + Sync {
     async fn expire_due(&self, now: i64) -> Result<Vec<String>, InboxStoreError>;
     async fn set_app_muted(&self, app: &str, muted: bool) -> Result<(), InboxStoreError>;
     async fn is_app_muted(&self, app: &str) -> Result<bool, InboxStoreError>;
-    async fn register_app(&self, entry: &AppEntry) -> Result<(), RegistryError>;
+    async fn register_app(&self, entry: &AppEntry) -> Result<(), RegistryError> {
+        self.write_app(AppWrite::Register {
+            entry: entry.clone(),
+            if_absent: false,
+        })
+        .await
+        .map(|_| ())
+    }
+    /// returns whether the store committed a change.
+    async fn write_app(&self, write: AppWrite) -> Result<bool, RegistryError>;
     async fn get_app(&self, app: &str) -> Result<Option<AppEntry>, InboxStoreError>;
     async fn list_apps(&self) -> Result<Vec<AppEntry>, InboxStoreError>;
 }
@@ -68,25 +77,16 @@ impl InboxRegistry {
     }
 
     pub fn register_app(&mut self, entry: AppEntry) -> Result<(), RegistryError> {
-        check_app_entry(&entry)?;
-        match self.apps.get(&entry.app) {
-            None => {
-                self.apps.insert(entry.app.clone(), entry);
-                Ok(())
-            }
-            Some(existing) if entry.version < existing.version => Err(RegistryError::StaleVersion),
-            Some(existing) if entry.version == existing.version => {
-                if existing == &entry {
-                    Ok(())
-                } else {
-                    Err(RegistryError::VersionConflict)
-                }
-            }
-            Some(_) => {
-                self.apps.insert(entry.app.clone(), entry);
-                Ok(())
-            }
+        let mut write = AppWrite::Register {
+            entry,
+            if_absent: false,
+        };
+        write.validate()?;
+        let previous = self.apps.get(write.id()).cloned();
+        if let AppChange::Save(entry) = write.decide(previous)? {
+            self.apps.insert(entry.app.clone(), entry);
         }
+        Ok(())
     }
 
     pub fn handler(&self, kind: &str) -> Option<Arc<dyn ActionHandler>> {
@@ -94,14 +94,19 @@ impl InboxRegistry {
     }
 }
 
-/// what every `register_app` checks before it looks at the stored entry.
-pub(crate) fn check_app_entry(entry: &AppEntry) -> Result<(), RegistryError> {
+/// normalize before comparing against the stored entry at the same version.
+pub(crate) fn normalize_app_entry(entry: &mut AppEntry) -> Result<(), RegistryError> {
     if entry.app.is_empty() || entry.name.is_empty() || entry.version == 0 {
         return Err(RegistryError::InvalidEntry);
     }
-    validate_app_display(&AppDisplay::new(None, entry.icon.clone()))
-        .map(drop)
-        .map_err(RegistryError::InvalidDisplay)
+    let display = validate_app_display(&AppDisplay::new(
+        entry.description.take(),
+        entry.icon.take(),
+    ))
+    .map_err(RegistryError::InvalidDisplay)?;
+    entry.description = display.description;
+    entry.icon = display.icon;
+    Ok(())
 }
 
 pub fn inbox_deterministic_id(

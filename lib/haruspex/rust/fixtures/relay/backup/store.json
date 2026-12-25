@@ -1,0 +1,67 @@
+{
+  "about": "write-key slots held under a hub class (plan 3.14, contract 2.5), read by the rust and ts conformance suites with the grammar of ../v2/store.json. a case with `hub` (a RelayHubPolicy, camelCase, missing fields at their defaults) holds the haruspex:backup row under the class named by `class`, or the row alone when `class` is absent: the class's bytes cap everything one handing peer has held, its retention caps an item's life, and the hub's floor spaces two replacements of one bound slot. the key and seq checks come before the floor.",
+  "peers": {
+    "carol": "ed25519-v1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "p1": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+    "p2": "ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222",
+    "w1": "ed25519-v1:e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1",
+    "w2": "ed25519-v1:e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+    "l1": "locator:0101010101010101010101010101010101010101010101010101010101010101",
+    "l2": "locator:0202020202020202020202020202020202020202020202020202020202020202"
+  },
+  "cases": [
+    {
+      "name": "the floor refuses a replacement too soon, after the key and seq checks",
+      "policy": {},
+      "hub": { "slotFloorMs": 600000 },
+      "class": "friend",
+      "steps": [
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "b1", "target": "l1", "handedBy": "p1", "expiresAt": 9000000000000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "stored" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "b2", "target": "l1", "handedBy": "p1", "expiresAt": 9000000000000, "receivedAt": 2000 }, "proof": { "seq": 2 }, "expect": { "kind": "refused", "reason": "rate_limited" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "b2", "target": "l1", "handedBy": "p1", "expiresAt": 9000000000000, "receivedAt": 2000 }, "proof": { "writePub": "w2", "seq": 2 }, "expect": { "kind": "refused", "reason": "bad_proof" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "b2", "target": "l1", "handedBy": "p1", "expiresAt": 9000000000000, "receivedAt": 2000 }, "proof": { "seq": 1 }, "expect": { "kind": "refused", "reason": "slot_conflict" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w1", "seq": 1, "updatedAt": 1000 } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "b2", "target": "l1", "handedBy": "p2", "expiresAt": 9000000000000, "receivedAt": 601000 }, "proof": { "seq": 2 }, "expect": { "kind": "stored" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w1", "seq": 2, "updatedAt": 601000 } },
+        { "forTarget": "l1", "limit": 10, "expect": [{ "payload": "b2", "handedBy": "p2", "expiresAt": 7776601000 }] }
+      ]
+    },
+    {
+      "name": "a class caps the bytes one handing peer has held, over every locator, and its retention caps the life",
+      "policy": {},
+      "hub": { "slotFloorMs": 0, "classes": [{ "name": "visitor", "maxBytes": 8, "retentionMs": 5000 }] },
+      "class": "visitor",
+      "steps": [
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "x", "padTo": 9, "target": "l1", "handedBy": "p1", "expiresAt": 100000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "refused", "reason": "quota_bytes" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": null },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "aaaaa", "target": "l1", "handedBy": "p1", "expiresAt": 100000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "stored" } },
+        { "forTarget": "l1", "limit": 10, "expect": [{ "payload": "aaaaa", "expiresAt": 6000 }] },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "bbbbb", "target": "l2", "handedBy": "p1", "expiresAt": 100000, "receivedAt": 1000 }, "proof": { "writePub": "w2", "seq": 1 }, "expect": { "kind": "refused", "reason": "quota_bytes" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "bbbbb", "target": "l2", "handedBy": "p2", "expiresAt": 100000, "receivedAt": 1000 }, "proof": { "writePub": "w2", "seq": 1 }, "expect": { "kind": "stored" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "cccccccc", "target": "l1", "handedBy": "p1", "expiresAt": 100000, "receivedAt": 2000 }, "proof": { "seq": 2 }, "expect": { "kind": "stored" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "ddddddddd", "target": "l1", "handedBy": "p1", "expiresAt": 100000, "receivedAt": 3000 }, "proof": { "seq": 3 }, "expect": { "kind": "refused", "reason": "quota_bytes" } },
+        { "forTarget": "l1", "limit": 10, "expect": [{ "payload": "cccccccc", "expiresAt": 7000 }] }
+      ]
+    },
+    {
+      "name": "an admin is not byte capped, whatever the relay policy says",
+      "policy": { "maxBytesPerPeer": 4 },
+      "hub": { "slotFloorMs": 0 },
+      "class": "admin",
+      "steps": [
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "aaaaaaaaaa", "target": "l1", "handedBy": "p1", "expiresAt": 100000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "stored" } }
+      ]
+    },
+    {
+      "name": "without a class the row's caps hold, and the floor still spaces replacements",
+      "policy": {},
+      "hub": { "slotFloorMs": 1000 },
+      "steps": [
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "a1", "target": "l1", "handedBy": "p1", "expiresAt": 9000000000000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "stored" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "a2", "target": "l1", "handedBy": "p1", "expiresAt": 9000000000000, "receivedAt": 1999 }, "proof": { "seq": 2 }, "expect": { "kind": "refused", "reason": "rate_limited" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "bundle", "payload": "a2", "target": "l1", "handedBy": "p1", "expiresAt": 9000000000000, "receivedAt": 2000 }, "proof": { "seq": 2 }, "expect": { "kind": "stored" } },
+        { "forTarget": "l1", "limit": 10, "expect": [{ "payload": "a2", "expiresAt": 31536002000 }] }
+      ]
+    }
+  ]
+}

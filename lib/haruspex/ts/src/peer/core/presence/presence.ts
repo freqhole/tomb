@@ -68,6 +68,7 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
   function publish(peer: PeerKey, online: boolean) {
     ctx.options.onChange?.();
     if (ctx.trace.active) ctx.trace.emit({ kind: "presence", peer, online });
+    if (online) ctx.track(ctx.outbox.reachable(peer));
   }
 
   function forget(peer: PeerKey, device: PeerKey) {

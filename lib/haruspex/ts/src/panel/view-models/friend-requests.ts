@@ -1,4 +1,6 @@
 import type { AppEntry } from "../../inbox/model.js";
+import { isDiscoverableApp } from "../../inbox/app-display.js";
+import { compareInboxIds } from "../../inbox/state.js";
 import { APP_CLAIM_MAX } from "../../social/request/wire.js";
 import type { PersonView } from "./add-friend.js";
 
@@ -13,11 +15,11 @@ export interface SharedAppsView {
 
 /** at most three shared apps plus a count of the rest, or undefined when the claim names none of yours. */
 export function sharedApps(
-  claimed: readonly string[] | null | undefined, registry: readonly AppEntry[],
+  claimed: readonly string[] | null | undefined, registry: readonly Pick<AppEntry, "app" | "name" | "icon" | "visibility">[],
 ): SharedAppsView | undefined {
   const wanted = new Set(claimed?.slice(0, APP_CLAIM_MAX));
-  const shared = registry.filter(({ app }) => wanted.has(app))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.app.localeCompare(b.app));
+  const shared = registry.filter(app => wanted.has(app.app) && isDiscoverableApp(app))
+    .sort((a, b) => compareInboxIds(a.name, b.name) || compareInboxIds(a.app, b.app));
   if (!shared.length) return undefined;
   return {
     apps: shared.slice(0, SHARED_APPS_SHOWN).map(({ app, name, icon }) => ({ app, name, ...(icon ? { icon } : {}) })),
@@ -39,7 +41,7 @@ export type IncomingFriendRequestView = RequestDetails & {
   direction: "incoming";
   status: "pending" | "accepted" | "declined" | "blocked" | "ignored"; // needs: peer.requestInbox
   mutualFriends?: readonly string[]; // needs: peer.introductions
-  sharedApps?: SharedAppsView; // needs: an apps claim on the introduction
+  sharedApps?: SharedAppsView;
   relayed?: boolean;
   receivedAt?: number;
   image?: string;
@@ -57,4 +59,26 @@ export interface FriendRequestListViewModel {
   pendingCount: number; // needs: peer.requestInbox
   incoming: readonly IncomingFriendRequestView[]; // needs: peer.requestInbox
   outgoing: readonly OutgoingFriendRequestView[]; // needs: peer.requestOutcomes
+}
+
+/** snapshots carry both views so switching the filter need not fetch again. */
+export function filterFriendRequests(model: FriendRequestListViewModel, handled = false): FriendRequestListViewModel {
+  return {
+    ...model,
+    incoming: model.incoming.filter(({ status }) => handled === (status !== "pending")),
+    outgoing: model.outgoing.filter(({ status }) => handled === (status !== "pending" && status !== "queued offline")),
+  };
+}
+
+/** a bulk action takes the full filtered source, not only the currently rendered page. */
+export async function ignoreFriendRequests<T>(
+  model: FriendRequestListViewModel,
+  matches: (request: IncomingFriendRequestView) => boolean,
+  respond: (id: string, action: "ignore") => Promise<T>,
+): Promise<readonly T[]> {
+  const results: T[] = [];
+  for (const request of model.incoming) {
+    if (request.status === "pending" && matches(request)) results.push(await respond(request.id, "ignore"));
+  }
+  return results;
 }

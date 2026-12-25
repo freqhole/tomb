@@ -1,0 +1,174 @@
+{
+  "policyCases": [
+    {
+      "name": "full preview has the source summary and actor",
+      "kind": "share",
+      "app": "radio",
+      "minuteUtc": 720,
+      "policy": {},
+      "body": { "key": "inbox-summary-share", "values": { "title": "a rehearsal" } },
+      "actor": true,
+      "urgency": "normal"
+    },
+    {
+      "name": "hidden preview removes actor and values",
+      "kind": "share",
+      "app": "radio",
+      "minuteUtc": 720,
+      "policy": { "preview": "hidden" },
+      "body": { "key": "inbox-notification-open" },
+      "actor": false,
+      "urgency": "normal"
+    },
+    {
+      "name": "app disabled",
+      "kind": "share",
+      "app": "radio",
+      "minuteUtc": 720,
+      "policy": { "apps": { "radio": false } }
+    },
+    {
+      "name": "kind disabled",
+      "kind": "share",
+      "app": "radio",
+      "minuteUtc": 720,
+      "policy": { "kinds": { "share": false } }
+    },
+    {
+      "name": "security cannot be disabled by kind or app",
+      "kind": "security",
+      "app": "radio",
+      "minuteUtc": 720,
+      "policy": { "kinds": { "security": false }, "apps": { "radio": false } },
+      "body": { "key": "inbox-notification-security" },
+      "actor": true,
+      "urgency": "alert"
+    },
+    {
+      "name": "quiet hours can quiet security at the inclusive start",
+      "kind": "security",
+      "minuteUtc": 1320,
+      "policy": { "quietHours": { "start": 1320, "end": 420 } }
+    },
+    {
+      "name": "quiet hours wrap midnight",
+      "kind": "share",
+      "minuteUtc": 60,
+      "policy": { "quietHours": { "start": 1320, "end": 420 } }
+    },
+    {
+      "name": "the end of quiet hours is exclusive",
+      "kind": "share",
+      "minuteUtc": 420,
+      "policy": { "quietHours": { "start": 1320, "end": 420 } },
+      "body": { "key": "inbox-summary-share", "values": { "title": "a rehearsal" } },
+      "actor": true,
+      "urgency": "normal"
+    },
+    {
+      "name": "reading on a sibling suppresses delivery",
+      "kind": "share",
+      "minuteUtc": 420,
+      "state": "read",
+      "policy": {}
+    }
+  ],
+  "delivery": {
+    "initialTarget": "first",
+    "distinctTargets": 11,
+    "firstAccepted": 10,
+    "nextWindowAtMs": 60000
+  },
+  "sources": {
+    "friendRequest": { "kind": "friend-request", "state": "unread", "actions": ["accept", "decline", "ignore"] },
+    "friendIgnored": { "kind": "friend-request", "state": "ignored", "actions": [] },
+    "requestOutcome": { "kind": "request-outcome", "state": "unread", "actions": [] },
+    "groupInvite": { "kind": "group-invite", "state": "unread", "actions": ["accept", "decline"] },
+    "groupNotice": { "kind": "system", "state": "unread", "actions": [] },
+    "share": { "kind": "share", "state": "unread", "actions": ["open", "dismiss"] },
+    "appItem": { "kind": "app:studio/announcement", "state": "unread", "actions": ["dismiss"] },
+    "outboxFailure": { "kind": "request-failed", "state": "unread", "actions": ["retry"] },
+    "outboxExpired": { "kind": "request-failed", "state": "unread", "actions": [] },
+    "deviceSecurity": { "kind": "security", "state": "unread", "actions": [] },
+    "deviceLink": { "kind": "device-link", "state": "unread", "actions": [] },
+    "limitReached": { "kind": "system", "state": "unread", "actions": [] },
+    "versionRequired": { "kind": "security", "state": "unread", "actions": [] }
+  },
+  "outboxExpiry": { "afterMs": 1000, "id": "expired-send" },
+  "bridge": {
+    "entry": {
+      "id": "item:share-a",
+      "kind": "share",
+      "app": "radio",
+      "from": {
+        "id": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+        "name": "ed25519-v1:f2de2...915d",
+        "initials": "E",
+        "tone": "pink",
+        "description": ""
+      },
+      "summary": { "key": "inbox-summary-share", "values": { "title": "a rehearsal" } },
+      "createdAt": 1700000000000,
+      "state": "unread",
+      "actions": [
+        { "id": "open", "label": "inbox-open", "role": "primary" },
+        { "id": "dismiss", "label": "inbox-action-dismiss", "role": "destructive" }
+      ],
+      "target": { "kind": "share", "id": "share-a" }
+    },
+    "notification": {
+      "id": "item:share-a",
+      "entryId": "item:share-a",
+      "kind": "share",
+      "urgency": "normal",
+      "app": "radio",
+      "actor": {
+        "id": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+        "name": "ed25519-v1:f2de2...915d",
+        "initials": "E",
+        "tone": "pink",
+        "description": ""
+      },
+      "title": { "key": "inbox-notification-open" },
+      "body": { "key": "inbox-summary-share", "values": { "title": "a rehearsal" } },
+      "groupKey": "[\"share\",\"radio\",\"ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d\"]",
+      "createdAt": 1700000000000,
+      "target": { "kind": "share", "id": "share-a" }
+    },
+    "open": [{ "target": "web", "url": "https://example.com/item" }],
+    "undoMs": 5000
+  },
+  "sync": {
+    "version": 6,
+    "previousVersion": 5,
+    "policyWrite": {
+      "kind": "peer_settings",
+      "record": {
+        "id": "peer_settings",
+        "notification_policy": {
+          "preview": "hidden",
+          "kinds": { "friend-request": false },
+          "apps": { "radio": false },
+          "quietHours": { "start": 1320, "end": 420 },
+          "future_flag": true
+        }
+      }
+    },
+    "entryWrite": {
+      "kind": "inbox_entry_state",
+      "record": { "id": "item:share-a", "state": "read" }
+    },
+    "newerEntry": {
+      "kind": "inbox_entry_state",
+      "record": {
+        "id": "item:share-a",
+        "state": "dismissed",
+        "resolution": { "how": "dismissed", "at": 1700000000001 }
+      }
+    },
+    "unrelatedEntry": {
+      "kind": "inbox_entry_state",
+      "record": { "id": "item:share-b", "state": "read" }
+    }
+  }
+}

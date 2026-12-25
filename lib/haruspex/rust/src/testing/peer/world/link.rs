@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::{
     devices::link::{encode_offer, link_code, ExistingDevicePhase, NewDevicePhase},
-    peer::{LinkHost, LinkHostOptions, PeerCore},
+    peer::{LinkHost, LinkHostOptions, LinkOfferOptions, PeerCore},
     social::{DeltaOperation, SocialDelta, SocialRecord},
     testing::peer::{cast_key, Fields, ScenarioView},
 };
@@ -14,6 +14,29 @@ use super::{devices::address, display, CoreScenarioPeer};
 const WAIT: Duration = Duration::from_secs(2);
 
 impl CoreScenarioPeer {
+    pub(super) async fn finish_link_probe(&self, args: &Fields) -> Result<(), String> {
+        let host = self
+            .link_world
+            .get(&address(args, "to")?)
+            .ok_or("no link host")?;
+        let link = host
+            .lock()
+            .await
+            .as_ref()
+            .and_then(LinkHost::current)
+            .ok_or("no offer")?;
+        // the probe closed its side of the stream; wait for the hosted ceremony to observe that.
+        tokio::time::timeout(
+            WAIT,
+            link.subscribe()
+                .wait_for(|state| state.phase == NewDevicePhase::Failed),
+        )
+        .await
+        .map_err(display)?
+        .map_err(display)?;
+        Ok(())
+    }
+
     pub(super) async fn link_command(
         &self,
         core: &mut Option<PeerCore>,
@@ -37,9 +60,13 @@ impl CoreScenarioPeer {
                     drop(core.take());
                     *host = Some(LinkHost::open(link).map_err(display)?);
                 }
+                let mut options = LinkOfferOptions::default();
+                if let Some(ttl) = args.get("ttlMs") {
+                    options.ttl_ms = ttl.as_i64().ok_or("invalid link offer TTL")?;
+                }
                 host.as_ref()
                     .unwrap()
-                    .open_offer(Default::default())
+                    .open_offer(options)
                     .map_err(display)?;
                 Ok(())
             }

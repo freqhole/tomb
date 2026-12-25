@@ -70,6 +70,22 @@ type Story = StoryObj<typeof meta>;
 export const Default: Story = {
   parameters: { docs: { description: { story: "a nearby friend with no alias and no tags." } } },
 };
+export const StatusAndBio: Story = {
+  args: {
+    person: {
+      ...people.rollo,
+      bio: "fixes bikes on the stoop and lends out the pump.",
+      status: { emoji: "\u{1f6b2}", text: "out riding", clearAt: Date.now() + 3_600_000 },
+    },
+  },
+  parameters: { docs: { description: { story: "the status, with when it clears, and the bio both show in full under the name; neither shows when unset." } } },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(/out riding/)).toBeVisible();
+    await expect(canvas.getByText("fixes bikes on the stoop and lends out the pump.")).toBeVisible();
+    await expect(canvasElement.querySelector(".hx-person-about__clears")).toBeVisible();
+  },
+};
 export const EditingAlias: Story = {
   args: {
     person: people.fritzi,

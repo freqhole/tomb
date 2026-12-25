@@ -389,7 +389,10 @@ impl CoreScenarioPeer {
                 .options
                 .relay
                 .store
-                .for_target(cast_key(identity), 1)
+                .for_target(
+                    &crate::relay::RelayTarget::Peer(cast_key(identity).clone()),
+                    1,
+                )
                 .await
                 .map_err(display)?
                 .is_empty()

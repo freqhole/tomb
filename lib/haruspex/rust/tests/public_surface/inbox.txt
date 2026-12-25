@@ -1,4 +1,5 @@
 # source-level snapshot; `testing` is available only in tests or with test-utils
+mod read_model
 mod testing
 mod wire
 use APP_DESCRIPTION_MAX_CHARS
@@ -9,6 +10,9 @@ use ActionResult
 use AppDisplay
 use AppDisplayError
 use AppEntry
+use AppPatch
+use AppVisibility
+use AppWrite
 use DeliveryReport
 use DeliveryStatus
 use InboxAction

@@ -20,7 +20,8 @@ export interface VersionOptions {
   readonly versionPolicy?: VersionPolicy;
 }
 
-export function createVersionGate({ agent, versionPolicy }: VersionOptions, features: () => FeatureMap, changed?: () => void) {
+export function createVersionGate({ agent, versionPolicy }: VersionOptions, features: () => FeatureMap,
+  changed?: (peer: PeerKey, verdict: Verdict) => void) {
   const own = parseAgent(agent);
   const verdicts = new Map<PeerKey, Verdict>();
   return {
@@ -32,7 +33,7 @@ export function createVersionGate({ agent, versionPolicy }: VersionOptions, feat
       const verdict = evaluatePeer(parseAgent(agent), negotiate(features(), remote), versionPolicy);
       if (JSON.stringify(verdicts.get(peer)) === JSON.stringify(verdict)) return;
       verdicts.set(peer, verdict);
-      changed?.();
+      changed?.(peer, verdict);
     },
     /** the verdict that refuses what `peer` sends; undefined while its traffic may pass or before its first hello. */
     refusal(peer: PeerKey): Extract<Verdict, { kind: "update-required" | "unknown" }> | undefined {

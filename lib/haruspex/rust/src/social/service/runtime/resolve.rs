@@ -1,6 +1,7 @@
 use crate::friend::{FriendDirection, FriendStatus};
 use crate::social::{
     DecisionClaimState, FriendOutcome, FriendRequestOutcomeEvent, SocialServiceResult,
+    SocialTransaction,
 };
 
 use super::super::super::{
@@ -10,6 +11,7 @@ use super::super::super::{
         labels::pending_card,
     },
 };
+use super::super::RequestHookFuture;
 use super::{
     claim_ref, invalid, settle_new, DecisionIds, DeltaOperation, FriendRequestStatus, Loaded,
     PeerKey, RequestId, SocialError, SocialRecord, SocialRecordKind, SocialRuntime, SocialScope,
@@ -27,6 +29,65 @@ impl SocialRuntime<'_> {
         now: UnixMillis,
         ids: &DecisionIds,
     ) -> Result<(SocialServiceResult, FriendRequestOutcomeEvent), SocialError> {
+        let status = match outcome {
+            FriendOutcome::Accepted => FriendRequestStatus::Accepted,
+            FriendOutcome::Rejected => FriendRequestStatus::Rejected,
+            FriendOutcome::Unknown(_) => return Err(invalid("outcome", "unknown outcome")),
+        };
+        let (result, request_deadline, _) = self
+            .resolve_local(scope, peer, request_id, status, now, ids, |_| {
+                Box::pin(async { Ok(()) })
+            })
+            .await?;
+        Ok((
+            result,
+            FriendRequestOutcomeEvent {
+                request_id: request_id.clone(),
+                from: scope.local_peer.clone(),
+                resolved_by: scope.local_peer.clone(),
+                outcome,
+                resolved_at: now,
+                request_deadline,
+                profile: None,
+            },
+        ))
+    }
+
+    pub(crate) async fn ignore_friend_request<T: Send>(
+        &self,
+        scope: &SocialScope,
+        peer: &PeerKey,
+        request_id: &RequestId,
+        now: UnixMillis,
+        ids: &DecisionIds,
+        write_ignore: impl for<'tx> FnOnce(&'tx mut dyn SocialTransaction) -> RequestHookFuture<'tx, T>
+            + Send,
+    ) -> Result<Option<T>, SocialError> {
+        self.resolve_local(
+            scope,
+            peer,
+            request_id,
+            FriendRequestStatus::Ignored,
+            now,
+            ids,
+            write_ignore,
+        )
+        .await
+        .map(|(_, _, marker)| marker)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve_local<T: Send>(
+        &self,
+        scope: &SocialScope,
+        peer: &PeerKey,
+        request_id: &RequestId,
+        status: FriendRequestStatus,
+        now: UnixMillis,
+        ids: &DecisionIds,
+        write_ignore: impl for<'tx> FnOnce(&'tx mut dyn SocialTransaction) -> RequestHookFuture<'tx, T>
+            + Send,
+    ) -> Result<(SocialServiceResult, Option<UnixMillis>, Option<T>), SocialError> {
         Self::require_scope(
             scope,
             peer,
@@ -37,11 +98,7 @@ impl SocialRuntime<'_> {
                 SocialRecordKind::PendingRequest,
             ],
         )?;
-        let accepted = match outcome {
-            FriendOutcome::Accepted => true,
-            FriendOutcome::Rejected => false,
-            FriendOutcome::Unknown(_) => return Err(invalid("outcome", "unknown outcome")),
-        };
+        let accepted = status == FriendRequestStatus::Accepted;
         let claim = claim_ref(ids, "resolve_request", peer, request_id.as_str())?;
         let Loaded {
             mut tx,
@@ -61,15 +118,7 @@ impl SocialRuntime<'_> {
                         && request.body.from.key == *peer
                 })
                 .ok_or_else(|| invalid("request", "pending request not found"))?;
-            let event = FriendRequestOutcomeEvent {
-                request_id: request_id.clone(),
-                from: scope.local_peer.clone(),
-                resolved_by: scope.local_peer.clone(),
-                outcome,
-                resolved_at: now,
-                request_deadline: pending.body.expires_at,
-                profile: None,
-            };
+            let deadline = pending.body.expires_at;
             if let Some(DecisionClaimState::Finalized { result }) = tx.load_claim(&claim.id).await?
             {
                 if result.decision.delta.claim.as_ref().map(|saved| {
@@ -78,14 +127,14 @@ impl SocialRuntime<'_> {
                         saved.decision.as_str(),
                         saved.decided_at,
                     )
-                }) != Some((claim.target.as_str(), event.outcome.as_str(), now))
+                }) != Some((claim.target.as_str(), status.as_str(), now))
                 {
                     return Err(invalid(
                         "claim",
                         "resolution does not match the saved claim",
                     ));
                 }
-                return Ok((event, Err(result)));
+                return Ok((deadline, Err(result)));
             }
             if pending.body.status != FriendRequestStatus::Pending
                 || pending
@@ -98,11 +147,7 @@ impl SocialRuntime<'_> {
             let mut updated = pending.clone();
             updated.envelope.rev = next_rev(updated.envelope.rev, "pending request revision")?;
             updated.envelope.updated_at = now.get();
-            updated.body.status = if accepted {
-                FriendRequestStatus::Accepted
-            } else {
-                FriendRequestStatus::Rejected
-            };
+            updated.body.status = status.clone();
             let mut operations = vec![DeltaOperation::Upsert {
                 record: SocialRecord::PendingRequest(updated),
             }];
@@ -140,23 +185,24 @@ impl SocialRuntime<'_> {
             let decision = claimed(
                 &claim,
                 now,
-                event.outcome.as_str(),
+                status.as_str(),
                 &policy,
                 operations,
                 Vec::new(),
             );
-            Ok((event, Ok(decision)))
+            let marker = write_ignore(tx.as_mut()).await?;
+            Ok((deadline, Ok((decision, marker))))
         }
         .await;
         match resolved {
-            Ok((event, Ok(decision))) => {
+            Ok((deadline, Ok((decision, marker)))) => {
                 let result =
                     settle_new(self.store, self.executor, tx, &decision, &claim.id).await?;
-                Ok((result, event))
+                Ok((result, deadline, Some(marker)))
             }
-            Ok((event, Err(result))) => {
+            Ok((deadline, Err(result))) => {
                 tx.commit().await?;
-                Ok((result, event))
+                Ok((result, deadline, None))
             }
             Err(error) => {
                 tx.rollback().await;

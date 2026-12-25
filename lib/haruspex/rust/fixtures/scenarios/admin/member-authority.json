@@ -1,0 +1,19 @@
+{
+  "name": "member-authority",
+  "resource": { "kind": "hub", "id": "host" },
+  "members": [
+    { "id": "agnes", "role": "admin" },
+    { "id": "nancy", "role": "admin" },
+    { "id": "sluggo", "role": "member" },
+    { "id": "fritzi", "role": "viewer" },
+    { "id": "root", "role": "root" }
+  ],
+  "expected": {
+    "outsider": "not_admin",
+    "forgedProof": "strong_required",
+    "rootChange": "invalid_role",
+    "rootRemoval": "root_protected",
+    "retainedHandle": "not_admin",
+    "finalAdminRemoval": "last_admin"
+  }
+}

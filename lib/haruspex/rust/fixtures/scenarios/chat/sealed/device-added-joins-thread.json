@@ -1,0 +1,38 @@
+{
+  "name": "device-added-joins-thread",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false }
+  },
+  "steps": [
+    { "offline": "nancy.phone" },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "sendMessage", "args": { "with": "nancy", "text": "before the phone" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "chat": { "sealed": [{ "with": "nancy", "state": "ready", "devices": ["nancy"] }] } } },
+    { "peer": "nancy", "do": "linkDevice", "args": { "device": "nancy.phone" } },
+    { "online": "nancy.phone" },
+    { "restart": "nancy.phone" },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }] } },
+    { "peer": "nancy", "do": "deviceOps", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "active": ["nancy", "nancy.phone"] } } } },
+    { "peer": "sluggo", "expect": { "chat": { "sealed": [{ "with": "nancy", "state": "ready", "devices": ["nancy", "nancy.phone"] }] } } },
+    { "peer": "sluggo", "do": "sendMessage", "args": { "with": "nancy", "text": "now with the phone" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy.phone", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy.phone", "expect": { "chat": {
+      "threads": [{ "with": ["sluggo"], "last": "now with the phone" }],
+      "page": { "texts": "now with the phone" },
+      "wire": { "plaintext": false }
+    } } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": { "page": { "texts": "now with the phone,before the phone" } } } }
+  ]
+}

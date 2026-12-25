@@ -14,18 +14,19 @@ export interface PrivacySettingView<K extends SettingName> {
 
 export type PrivacySettingsView = { [K in SettingName]: PrivacySettingView<K> };
 
-const SYNCED: Record<SettingName, boolean> = { presence: true, requests: true, reachability: false };
+const SYNCED: Record<SettingName, boolean> = { presence: true, requests: true, knocks: true, reachability: false };
 
-/** the three privacy answers from `snapshot.settings` (or `peer.settings.get()`), each written through `update`. */
+/** the privacy answers from `snapshot.settings` (or `peer.settings.get()`), each written through `update`. */
 export function privacySettingsView(settings: PeerSettings, update: (patch: SettingsPatch) => void): PrivacySettingsView {
+  const values: SettingValues = { ...settings, knocks: settings.knocks ?? "friends" };
   const row = <K extends SettingName>(name: K): PrivacySettingView<K> => {
     const reason = settings.locks[name]?.reason;
     return {
-      value: settings[name], synced: SYNCED[name], ...(reason === undefined ? {} : { lockedReason: reason }),
+      value: values[name], synced: SYNCED[name], ...(reason === undefined ? {} : { lockedReason: reason }),
       onChange: value => update({ [name]: value }),
     };
   };
-  return { presence: row("presence"), requests: row("requests"), reachability: row("reachability") };
+  return { presence: row("presence"), requests: row("requests"), knocks: row("knocks"), reachability: row("reachability") };
 }
 
 export interface ReachabilityView {

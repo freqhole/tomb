@@ -1,11 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { buildDeviceWorld } from "../../../testing/peer/device-world.js";
 import { expectScenarioPasses, parseDeviceScenario, runScenario } from "../../../testing/peer/scenario.js";
-import { buildAddressWorld } from "../../../testing/peer/world.js";
+import { buildAddressWorld, buildWorld } from "../../../testing/peer/world.js";
 
-const dir = new URL("../../../../../rust/fixtures/scenarios/settings/", import.meta.url);
-const files = readdirSync(dir).filter((file) => file.endsWith(".json")).sort();
+const dir = new URL("../../../../../rust/fixtures/scenarios/", import.meta.url);
+const files = ["settings", "connections"].flatMap(folder =>
+  readdirSync(new URL(`${folder}/`, dir)).filter(file => file.endsWith(".json")).sort().map(file => `${folder}/${file}`));
 
 describe("shared settings scenarios", () => {
   it.each(files)("%s", async (file) => {
@@ -18,4 +19,31 @@ describe("shared settings scenarios", () => {
       await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
     }
   });
+});
+
+it("does not hand off to an opted-out relay even if it is a friend", async () => {
+  const { peers, held, network } = buildWorld(["nancy", "rollo", "sluggo", "fritzi"]);
+  const { nancy, rollo, sluggo, fritzi } = peers;
+  try {
+    await rollo.addFriend(nancy.key);
+    await network.settle();
+    const [request] = (await nancy.snapshot()).requests.incoming;
+    await nancy.respondToRequest(request.id, "accept");
+    await network.settle();
+
+    await nancy.settings.addRelay(rollo.key);
+    await nancy.settings.setRelayPolicy(rollo.key, "off");
+    network.setOnline(sluggo.key, false);
+    await nancy.addFriend(sluggo.key);
+    await network.settle();
+    expect(await held.rollo.forTarget(sluggo.key, 1)).toEqual([]);
+
+    await nancy.settings.setRelayPolicy(rollo.key, "use");
+    network.setOnline(fritzi.key, false);
+    await nancy.addFriend(fritzi.key);
+    await network.settle();
+    expect(await held.rollo.forTarget(fritzi.key, 1)).toMatchObject([{ from: nancy.key }]);
+  } finally {
+    await Promise.all(Object.values(peers).map(peer => peer.close()));
+  }
 });

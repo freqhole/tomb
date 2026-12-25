@@ -4,7 +4,10 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it } from "vitest";
 import { PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS } from "../../../social/profile/profile.js";
+import { defaultUiTranslator } from "../../../i18n/index.js";
+import { UiI18nProvider } from "../i18n/context.jsx";
 import { AvatarWithStatus, HxPresentationCard, type AvatarPresence } from "./index.js";
+import { HxPersonAbout } from "./presentation-card.jsx";
 
 it("uses the shared bounds for Unicode text and line breaks", () => {
   const host = document.createElement("div");
@@ -68,4 +71,24 @@ it("puts the presence dot on any avatar with a text alternative outside the hidd
   } finally {
     dispose();
   }
+});
+
+it("labels how long a status is set for, and nothing when it never clears", () => {
+  const now = Date.UTC(2024, 0, 10, 9);
+  const label = (clearAt?: number) => {
+    const host = document.createElement("div");
+    const dispose = render(() => (
+      <UiI18nProvider translate={defaultUiTranslator} locale="en-US" timeZone="UTC" now={() => now}>
+        <HxPersonAbout person={{ status: { text: "out", ...(clearAt === undefined ? {} : { clearAt }) } }} />
+      </UiI18nProvider>
+    ), host);
+    const text = host.querySelector(".hx-person-about__clears")?.textContent?.replace(/[\u2068\u2069]/gu, "");
+    dispose();
+    return text;
+  };
+  expect(label(now + 3_600_000)).toBe("for 1 hour");
+  expect(label(now + 6 * 3_600_000)).toBe("today");
+  expect(label(now + 3 * 86_400_000)).toBe("this week");
+  expect(label(now + 30 * 86_400_000)).toBe("until february 9");
+  expect(label()).toBeUndefined();
 });

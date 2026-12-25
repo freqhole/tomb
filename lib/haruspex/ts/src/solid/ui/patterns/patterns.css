@@ -4,6 +4,7 @@
   font: var(--hx-font-label)/var(--hx-line-tight) var(--hx-font);
   color: var(--hx-text);
 }
+[data-hx-pattern="row"][data-unread] { background: color-mix(in srgb, var(--hx-accent) 14%, transparent); }
 [data-hx-pattern="row"] [data-row-main] {
   flex: 1;
   display: flex;
@@ -66,7 +67,6 @@
   padding: var(--hx-inset-md);
   border-block-start: var(--hx-border-thin) solid var(--hx-border);
 }
-[data-hx-pattern="screen"] [data-sheet-footer] > [data-hxp="inline"] { justify-content: end; }
 [data-hx-pattern="screen"] [data-sheet-footer] button { min-inline-size: 0; overflow-wrap: anywhere; }
 [data-hx-pattern="search"] input::-webkit-search-cancel-button { appearance: none; }
 :is([data-hx-pattern="search"], [data-hx-pattern="combobox"]) :is([data-field-control] > svg, [data-field-control] > button) { flex-shrink: 0; }
@@ -77,16 +77,21 @@
   --hx-fade-start: 0%;
   --hx-fade-end: 0%; /* calc() needs a unit, so a bare 0 would drop the whole mask */
   --hx-fade-direction: to right;
+  --hx-fade-size: var(--hx-section-lg);
+}
+/* pill rows fade wider so a half-hidden pill at either edge clearly reads as more to scroll. */
+[data-hx-pattern="overflow-bar"]:has(> [data-scroll-viewport] > :is([data-hx-pattern="pill-bar"], .hx-filter-chips)) {
+  --hx-fade-size: calc(var(--hx-section-lg) * 2.5);
 }
 [data-hx-pattern="overflow-bar"]:dir(rtl) { --hx-fade-direction: to left; }
-[data-hx-pattern="overflow-bar"][data-fade-start] { --hx-fade-start: var(--hx-section-lg); }
-[data-hx-pattern="overflow-bar"][data-fade-end] { --hx-fade-end: var(--hx-section-lg); }
+[data-hx-pattern="overflow-bar"][data-fade-start] { --hx-fade-start: var(--hx-fade-size); }
+[data-hx-pattern="overflow-bar"][data-fade-end] { --hx-fade-end: var(--hx-fade-size); }
 [data-hx-pattern="overflow-bar"] > [data-scroll-viewport] {
   min-inline-size: 0;
   overflow-x: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--hx-control-border) transparent;
-  scroll-padding-inline: var(--hx-section-lg);
+  scroll-padding-inline: var(--hx-fade-size);
 }
 [data-hx-pattern="overflow-bar"]:is([data-fade-start], [data-fade-end]) > [data-scroll-viewport] {
   mask-image: linear-gradient(var(--hx-fade-direction),
@@ -191,8 +196,13 @@
 [data-hx-pattern="menu"] [aria-disabled="true"] { color: var(--hx-text-muted); cursor: default; }
 [data-hx-pattern="hover-card"] { padding: var(--hx-inset-md); }
 [data-hx-pattern="hover-card"]:focus-visible { outline: var(--hx-border-focus) solid var(--hx-focus); }
-[data-hx-pattern="hover-trigger"] { text-align: start; overflow-wrap: anywhere; }
-[data-hx-pattern="hover-trigger"] [data-person-trigger] { display: inline-flex; align-items: center; gap: var(--hx-gap-xs); }
+[data-hx-pattern="hover-trigger"] { min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }
+/* the same avatar-then-name layout as the presentation card: name and any detail line stack beside the avatar. */
+[data-hx-pattern="hover-trigger"] [data-person-trigger] { display: inline-flex; text-align: start; }
+/* a person reference lines up with the text around it: the hover box grows outward instead of shifting the avatar. */
+[data-hx-pattern="hover-trigger"]:has([data-person-trigger]) { padding-inline: var(--hx-space-2); margin-inline-start: calc(-1 * var(--hx-space-2)); }
+[data-hx-pattern="hover-trigger"] [data-person-detail] { color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: normal; overflow-wrap: anywhere; white-space: pre-wrap; }
 [data-hx-pattern="person-card"] [data-person-summary] { justify-content: start; text-align: start; }
 [data-hx-pattern="person-card"] [data-person-summary] > span > [data-hxp="text"] { display: block; }
-[data-hx-pattern="person-card"] [data-person-chips] { display: flex; flex-wrap: wrap; gap: var(--hx-gap-xs); margin-block-start: var(--hx-gap-xs); }
+[data-hx-pattern="person-card"] [data-person-card-about] { display: block; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+[data-hx-pattern="person-card"] [data-person-chips] { display: flex; flex-wrap: wrap; gap: var(--hx-gap-xs); }

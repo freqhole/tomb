@@ -2,12 +2,16 @@ import { render } from "solid-js/web";
 import { MiddenNode, MiddenNodeOptions } from "@freqhole/midden";
 import { createRemoteBootstrap, openWebBootstrap } from "@freqhole/haruspex/peer";
 import { FirstRunFlow, SocialPanel } from "@freqhole/haruspex/solid/ui";
+import { createHttpChannel } from "@freqhole/haruspex/testing";
 import "@freqhole/haruspex/theme.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("necropolis root element is missing");
 
 async function start() {
+  const query = new URLSearchParams(location.search);
+  const bridge = query.get("bridge");
+  if (bridge) return createRemoteBootstrap(createHttpChannel(bridge, query.get("token") ?? ""));
   const { shellChannel } = await import("../../shell/bridge.js");
   if (shellChannel) return createRemoteBootstrap(shellChannel);
 

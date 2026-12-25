@@ -9,7 +9,7 @@ const meta = {
   component: FirstRun,
   tags: ["autodocs"],
   parameters: { haruspex: { flow: "F1" } },
-  args: { model: fixtures.welcome, onNameChange: fn(), onAudienceChange: fn(), onAction: fn() },
+  args: { model: fixtures.welcome, onNameChange: fn(), onProfileChange: fn(), onAudienceChange: fn(), onRequestsChange: fn(), onAction: fn() },
   render: args => {
     const [, updateArgs] = useArgs();
     return (
@@ -17,17 +17,15 @@ const meta = {
         <FirstRun {...args} onAudienceChange={audience => {
           args.onAudienceChange?.(audience);
           if (args.model.step === "presence") updateArgs({ model: { ...args.model, audience } });
+        }} onRequestsChange={requests => {
+          args.onRequestsChange?.(requests);
+          if (args.model.step === "presence") updateArgs({ model: { ...args.model, requests } });
+        }} onProfileChange={(field, value) => {
+          args.onProfileChange?.(field, value);
+          if (args.model.step === "name") updateArgs({ model: { ...args.model, [field]: value } });
         }} onNameChange={name => {
           args.onNameChange(name);
-          if (args.model.step === "name") updateArgs({
-            model: {
-              ...args.model,
-              name,
-              preview: name.trim() ? {
-                person: { ...fixtures.name.preview.person, name, initials: name.trim().slice(0, 1).toUpperCase() },
-              } : undefined,
-            },
-          });
+          if (args.model.step === "name") updateArgs({ model: { ...args.model, name } });
         }} />
       </main>
     );

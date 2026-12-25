@@ -95,6 +95,35 @@ pub(super) async fn profile(
     }
 }
 
+pub(super) async fn relay(
+    network: &LoopbackNetwork,
+    from: &PeerKey,
+    to: &PeerKey,
+    message: Value,
+) -> Result<Value, String> {
+    let stream = network
+        .probe_transport_for(from.clone())
+        .dial(to)
+        .await
+        .map_err(|error| error.to_string())?;
+    let result = async {
+        let hello = json!({
+            "type": "hello", "v": 1, "nodeId": from,
+            "capabilities": {"browse": "knock", "features": {"relay-items": 2}}
+        });
+        match exchange(stream.as_ref(), hello).await? {
+            Some(reply) if reply["type"] == "hello-ok" => {}
+            _ => return Ok(json!("silent")),
+        }
+        Ok(exchange(stream.as_ref(), message)
+            .await?
+            .unwrap_or_else(|| json!("silent")))
+    }
+    .await;
+    stream.close();
+    result
+}
+
 pub(super) async fn send(
     network: &LoopbackNetwork,
     from: &PeerKey,
@@ -102,7 +131,7 @@ pub(super) async fn send(
     args: &Fields,
 ) -> Result<ProbeView, String> {
     let kind = args.get("message").and_then(Value::as_str);
-    if !matches!(kind, Some("hello" | "relay-put" | "pull" | "device-link")) {
+    if !matches!(kind, Some("hello" | "relay-put" | "pull" | "device-link" | "knock")) {
         return Err("unknown probe message".to_owned());
     }
     let count = match args.get("frames") {
@@ -116,6 +145,8 @@ pub(super) async fn send(
     let to_text = to.canonical_text().map_err(|error| error.to_string())?;
     let message = if kind == Some("relay-put") {
         json!({"type": "haruspex:relay-put", "v": 1, "kind": "app:probe", "target": to_text, "payload": "YQ"})
+    } else if kind == Some("knock") {
+        json!({"type":"knock-request","v":1,"nodeId":from_text,"knockId":"fixture-knock","message":"","scope":{"kind":"account"}})
     } else {
         let mut features = if kind == Some("device-link") {
             json!({"device-link": 1})

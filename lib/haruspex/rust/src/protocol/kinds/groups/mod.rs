@@ -10,9 +10,9 @@ use crate::social::{
     PROFILE_DISPLAY_NAME_MAX_CHARS,
 };
 
-use super::super::{KindEntry, RegisteredKind, GROUPS_VERSION};
+use super::super::{KindEntry, RegisteredKind};
 
-const V1: u8 = GROUPS_VERSION as u8;
+const V1: u8 = 1;
 const MAX_ID_CHARS: usize = 128;
 
 macro_rules! group_frame {

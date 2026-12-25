@@ -28,3 +28,5 @@ pub use runner::{
     run_scenario, ScenarioEnv, ScenarioError, ScenarioReport, ScenarioStepResult, ScenarioStepper,
 };
 pub use world::{build_peer_world, CoreScenarioPeer};
+#[cfg(feature = "seal")]
+pub use world::build_sealed_peer_world;

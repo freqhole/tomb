@@ -89,9 +89,9 @@ export function DeviceRemovalFlow(props: DeviceRemovalFlowProps) {
             <li>{t("devices-remove-explanation-undo")}</li>
             <li>{t("devices-remove-explanation-copies")}</li>
           </ul>
-          <div class="hx-flow__actions">
-            <button type="button" class="hx-button hx-button--primary" onClick={props.onContinue}>{t("devices-remove-continue")}</button>
+          <div class="hx-actions">
             <button type="button" class="hx-button hx-button--secondary" onClick={props.onCancel}>{t("devices-keep")}</button>
+            <button type="button" class="hx-button hx-button--primary" onClick={props.onContinue}>{t("devices-remove-continue")}</button>
           </div>
         </Match>
         <Match when={props.step === "confirm"}>
@@ -99,11 +99,11 @@ export function DeviceRemovalFlow(props: DeviceRemovalFlowProps) {
             <input type="checkbox" checked={understood()} onChange={event => setUnderstood(event.currentTarget.checked)} />
             {t("devices-remove-strong-confirm")}
           </label>
-          <div class="hx-flow__actions">
+          <div class="hx-actions">
+            <button type="button" class="hx-button hx-button--secondary" onClick={props.onCancel}>{t("devices-keep")}</button>
             <button type="button" class="hx-button hx-button--danger" disabled={!understood()} onClick={() => props.hasSecurityKey ? props.onRequestSecurityKey() : props.onConfirm()}>
               {t(props.hasSecurityKey ? "devices-remove-security-key" : "devices-confirm-removal")}
             </button>
-            <button type="button" class="hx-button hx-button--secondary" onClick={props.onCancel}>{t("devices-keep")}</button>
           </div>
         </Match>
         <Match when={props.step === "security-key"}>
@@ -173,9 +173,9 @@ export function LostDeviceFlow(props: LostDeviceFlowProps) {
         </Switch>
       }>
         <p role="note">{t("devices-lost-unrecoverable")}</p>
-        <div class="hx-flow__actions">
-          <button type="button" class="hx-button hx-button--primary" onClick={props.onAddDevice}>{t("devices-link-device")}</button>
+        <div class="hx-actions">
           <button type="button" class="hx-button hx-button--secondary" onClick={props.onAddSecurityKey}>{t("devices-add-security-key")}</button>
+          <button type="button" class="hx-button hx-button--primary" onClick={props.onAddDevice}>{t("devices-link-device")}</button>
         </div>
       </Show>
     </section>

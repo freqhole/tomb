@@ -54,6 +54,7 @@ use crate::profile::PeerDirectory;
 mod admin;
 mod friends;
 mod profile;
+pub mod resource;
 
 // ---------------------------------------------------------------------------
 // types

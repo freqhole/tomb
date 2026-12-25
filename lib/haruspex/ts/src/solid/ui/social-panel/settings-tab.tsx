@@ -1,5 +1,6 @@
-import { createSignal, Show, type ComponentProps, type JSX } from "solid-js";
-import type { Peer, PeerSnapshot } from "../../../peer/api.js";
+import { createMemo, createSignal, Show, type ComponentProps, type JSX } from "solid-js";
+import type { PeerSnapshot, SettingsPatch } from "../../../peer/api.js";
+import { privacySettingsView } from "../../../panel/view-models/settings.js";
 import { ConnectedApps } from "../consent/app-consent.jsx";
 import { useT } from "../i18n/context.jsx";
 import { BackButton } from "../primitives/index.js";
@@ -7,21 +8,24 @@ import { HostBackProvider, type HostBackStep } from "../shared/host-back.jsx";
 import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "../settings/hub/settings-hub.jsx";
 
 export function SettingsTab(props: {
-  view: Pick<PeerSnapshot, "presence" | "reachability" | "self">;
+  view: Pick<PeerSnapshot, "settings" | "self">;
   panel: Pick<SettingsHubProps, "onLinkDevice" | "security"> & {
     devices?: JSX.Element;
     apps?: ComponentProps<typeof ConnectedApps>;
   };
   profile: () => JSX.Element;
-  requests?: SettingsHubProps["requests"];
   connections?: SettingsHubProps["connections"];
   danger?: SettingsHubProps["danger"];
-  setAudience: (...args: Parameters<Peer["setPresenceAudience"]>) => void;
-  setReachability: (...args: Parameters<Peer["setReachability"]>) => void;
+  update: (patch: SettingsPatch) => void;
 }) {
   const [screen, setScreen] = createSignal<SettingsHubScreen | null>(null);
   const [section, setSection] = createSignal<string>();
   const t = useT();
+  const privacy = createMemo(() => privacySettingsView(props.view.settings, props.update));
+  const reach = () => {
+    const value = privacy().reachability.value;
+    return value === "open" ? "everyone" : value;
+  };
   let hub: HTMLDivElement | undefined;
   let backButton: HTMLButtonElement | undefined;
   // nested screens (an app or a device) hand their own back step to this one button.
@@ -63,15 +67,13 @@ export function SettingsTab(props: {
           screen={screen()}
           onScreenChange={setScreen}
           reachability={{
-            value: props.view.reachability === "open" ? "everyone" : props.view.reachability,
-            onChange: value => props.setReachability(value === "everyone" ? "open" : value),
+            ...privacy().reachability,
+            value: reach(),
+            onChange: value => privacy().reachability.onChange(value === "everyone" ? "open" : value),
           }}
-          presence={{
-            value: props.view.presence.audience,
-            onChange: props.setAudience,
-          }}
+          presence={privacy().presence}
           onLinkDevice={props.panel.onLinkDevice}
-          requests={props.requests}
+          requests={privacy().requests}
           connections={props.connections}
           security={props.panel.security}
           danger={props.danger}

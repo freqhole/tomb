@@ -1,7 +1,7 @@
 use super::{
-    inbox_deterministic_id, AppDisplayError, AppEntry, InboxAction, InboxItem, InboxItemBody,
-    InboxItemDelivery, InboxQuery, InboxState, InboxStore, InboxStoreError, InboxSummary,
-    InsertResult, RegistryError, NO_EXPIRY_AT,
+    inbox_deterministic_id, AppDisplayError, AppEntry, AppPatch, AppVisibility, AppWrite,
+    InboxAction, InboxItem, InboxItemBody, InboxItemDelivery, InboxQuery, InboxState, InboxStore,
+    InboxStoreError, InboxSummary, InsertResult, RegistryError, NO_EXPIRY_AT,
 };
 use crate::identity::PeerKey;
 use crate::record::{Envelope, Ext, Extra};
@@ -210,7 +210,9 @@ pub async fn run_inbox_store_suite(store: &dyn InboxStore) -> Result<(), InboxTe
     let mut entry = AppEntry {
         app: "suite".into(),
         name: "suite".into(),
+        description: None,
         icon: None,
+        visibility: None,
         scheme: None,
         web_url_template: None,
         kinds: vec!["share".into()],
@@ -231,6 +233,7 @@ pub async fn run_inbox_store_suite(store: &dyn InboxStore) -> Result<(), InboxTe
         ));
     }
     entry.version = 2;
+    entry.description = Some("  shared space  ".into());
     store
         .register_app(&entry)
         .await
@@ -242,6 +245,7 @@ pub async fn run_inbox_store_suite(store: &dyn InboxStore) -> Result<(), InboxTe
         ));
     }
     entry.version = 2;
+    entry.description = Some("shared space".into());
     if store
         .get_app("suite")
         .await
@@ -293,6 +297,49 @@ pub async fn run_inbox_store_suite(store: &dyn InboxStore) -> Result<(), InboxTe
         .map_err(|error| InboxTestError::Assertion(format!("{error:?}")))?;
     if !muted {
         return Err(InboxTestError::Assertion("mute was not stored".to_owned()));
+    }
+    let update = |patch| AppWrite::Update {
+        id: "suite".into(),
+        patch,
+    };
+    let (rename, describe, set_visibility) = tokio::join!(
+        store.write_app(update(AppPatch {
+            name: Some("renamed".into()),
+            ..AppPatch::default()
+        })),
+        store.write_app(update(AppPatch {
+            description: Some("revised".into()),
+            ..AppPatch::default()
+        })),
+        store.write_app(update(AppPatch {
+            visibility: Some(AppVisibility::InviteOnly),
+            ..AppPatch::default()
+        })),
+    );
+    entry.name = "renamed".into();
+    entry.description = Some("revised".into());
+    entry.visibility = Some(AppVisibility::InviteOnly);
+    entry.version += 3;
+    if rename != Ok(true)
+        || describe != Ok(true)
+        || set_visibility != Ok(true)
+        || store.get_app("suite").await != Ok(Some(entry))
+    {
+        return Err(InboxTestError::Assertion(
+            "app patches did not merge atomically".into(),
+        ));
+    }
+    let remove = || AppWrite::Remove { id: "suite".into() };
+    if store.write_app(remove()).await != Ok(true)
+        || store.write_app(remove()).await != Ok(false)
+        || store.get_app("suite").await != Ok(None)
+        || !matches!(store.list_apps().await, Ok(apps) if apps.iter().all(|entry| entry.app != "suite"))
+        || store.is_app_muted("suite").await != Ok(true)
+        || !matches!(store.get(&id).await, Ok(Some(_)))
+    {
+        return Err(InboxTestError::Assertion(
+            "app removal did not preserve inbox data".into(),
+        ));
     }
     store
         .set_app_muted("suite", false)

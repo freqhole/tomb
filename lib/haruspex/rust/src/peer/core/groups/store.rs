@@ -335,7 +335,7 @@ pub(super) fn validate_membership(body: &Membership) -> Result<(), GroupError> {
     Ok(())
 }
 
-pub(super) async fn put<T: Serialize>(
+pub(in crate::peer::core) async fn put<T: Serialize>(
     tx: &mut dyn SocialTransaction,
     kind: &str,
     id: &str,

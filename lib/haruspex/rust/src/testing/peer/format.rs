@@ -225,6 +225,8 @@ pub struct PeerSetup {
     pub agent: Option<AgentInfo>,
     #[serde(default, deserialize_with = "features")]
     pub features: Option<BTreeMap<String, i64>>,
+    #[serde(default)]
+    pub apps: BTreeMap<String, String>,
     #[serde(default, deserialize_with = "present")]
     pub previous: Option<bool>,
     #[serde(default, deserialize_with = "present")]
@@ -290,6 +292,7 @@ pub enum Sends {
     UnsignedFirstRetry,
     TamperedDeadline,
     VouchedClaim,
+    MalformedApps,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]

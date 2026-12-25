@@ -23,7 +23,21 @@ import {
 import type { RecordLimits } from "../../record/extra.js";
 import type { SocialRecordOptions } from "../core/model.js";
 import { RecordIdSchema, UnixMillisSchema, type RecordId } from "../core/primitives.js";
-import { openSocialDatabase } from "./idb-upgrade.js";
+import { ORDERED_ID_INDEX, ORDERED_STORE, openSocialDatabase } from "./idb-upgrade.js";
+import {
+  parseOrderedEntry,
+  parseOrderedName,
+  parseOrderedPage,
+  selectOrderedPage,
+  type OrderedEntry,
+  type OrderedPage,
+} from "../core/ordered.js";
+
+function storedEntry(row: unknown): unknown {
+  if (typeof row !== "object" || row === null) return row;
+  const { id, at, value } = row as Record<string, unknown>;
+  return { id, at, value };
+}
 import { applyDelta } from "./apply.js";
 import {
   claimStorageKey,
@@ -122,6 +136,11 @@ export function createIndexedDbSocialStore(
       let draft = clone(base);
       const opaqueRecords = opaqueMap(baseOpaqueRecords);
       let opaqueDirty = false;
+      const orderedWrites = new Map<string, {
+        readonly kind: string;
+        readonly stream: string;
+        readonly entry: OrderedEntry;
+      }>();
       let closed = false;
       let finalized = false;
 
@@ -225,6 +244,60 @@ export function createIndexedDbSocialStore(
           opaqueRecords.set(key, clone(parsed));
           opaqueDirty = true;
         },
+        async putOrdered(kind: string, stream: string, entry: OrderedEntry): Promise<boolean> {
+          ensureOpen();
+          const orderedKind = parseOrderedName(kind);
+          const orderedStream = parseOrderedName(stream);
+          const parsed = parseOrderedEntry(entry);
+          const key = JSON.stringify([orderedKind, orderedStream, parsed.id]);
+          if (orderedWrites.has(key)) return false;
+          const tx = db.transaction(ORDERED_STORE, "readonly");
+          const existing = await request(tx.objectStore(ORDERED_STORE).index(ORDERED_ID_INDEX)
+            .getKey([ownerKey, orderedKind, orderedStream, parsed.id]));
+          await transactionComplete(tx);
+          if (existing !== undefined) return false;
+          orderedWrites.set(key, { kind: orderedKind, stream: orderedStream, entry: clone(parsed) });
+          return true;
+        },
+        async pageOrdered(
+          kind: string,
+          stream: string,
+          page: OrderedPage,
+        ): Promise<readonly OrderedEntry[]> {
+          ensureOpen();
+          const orderedKind = parseOrderedName(kind);
+          const orderedStream = parseOrderedName(stream);
+          const parsed = parseOrderedPage(page);
+          const prefix = [ownerKey, orderedKind, orderedStream];
+          // an array sorts after every number, so `[]` in the time slot closes the stream's range.
+          const range = parsed.after !== undefined
+            ? IDBKeyRange.bound([...prefix, parsed.after.at, parsed.after.id], [...prefix, []], true, false)
+            : parsed.before !== undefined
+              ? IDBKeyRange.bound(prefix, [...prefix, parsed.before.at, parsed.before.id], false, true)
+              : IDBKeyRange.bound(prefix, [...prefix, []]);
+          const tx = db.transaction(ORDERED_STORE, "readonly");
+          const rows = await new Promise<unknown[]>((resolve, reject) => {
+            const found: unknown[] = [];
+            const cursor = tx.objectStore(ORDERED_STORE)
+              .openCursor(range, parsed.after !== undefined ? "next" : "prev");
+            cursor.onerror = () => reject(cursor.error ?? new Error("IndexedDB cursor failed"));
+            cursor.onsuccess = () => {
+              const row = cursor.result;
+              if (row === null || found.length >= parsed.limit) {
+                resolve(found);
+                return;
+              }
+              found.push(row.value);
+              row.continue();
+            };
+          });
+          await transactionComplete(tx);
+          const pending = [...orderedWrites.values()]
+            .filter((write) => write.kind === orderedKind && write.stream === orderedStream)
+            .map((write) => write.entry);
+          const stored = rows.map((row) => parseOrderedEntry(storedEntry(row)));
+          return selectOrderedPage([...stored, ...pending], parsed).map(clone);
+        },
         async loadClaim(id: string): Promise<DecisionClaimState | undefined> {
           ensureOpen();
           const tx = db.transaction("social_claims", "readonly");
@@ -284,10 +357,10 @@ export function createIndexedDbSocialStore(
           prepare?: (delta: SocialDelta, current: SocialSnapshot) => SocialDelta,
         ): Promise<SocialServiceResult> {
           ensureOpen();
-          if (opaqueDirty) {
+          if (orderedWrites.size > 0) {
             throw new SocialStoreError(
               "unavailable",
-              "effect finalization cannot discard pending opaque record mutations",
+              "effect finalization cannot discard pending ordered record mutations",
             );
           }
           const id = RecordIdSchema.parse(claimId);
@@ -320,6 +393,10 @@ export function createIndexedDbSocialStore(
           }
           const claimState = claimStateSchema.parse(claimRow.state);
           if (claimState.state === "finalized") {
+            if (opaqueDirty) {
+              tx.abort();
+              throw new SocialStoreError("unavailable", "finalized replay cannot discard pending opaque record mutations");
+            }
             await transactionComplete(tx);
             return claimState.result;
           }
@@ -352,7 +429,7 @@ export function createIndexedDbSocialStore(
           });
           const nextVersion = nextMetaVersion(baseVersion);
           snapshotStore.put(packSnapshotRow(next, trustedOwner, ownerKey));
-          snapshotStore.put(packOpaqueStorageRow(currentOpaqueRecords, ownerKey));
+          snapshotStore.put(packOpaqueStorageRow(opaqueDirty ? [...opaqueRecords.values()] : currentOpaqueRecords, ownerKey));
           tx.objectStore("social_meta").put({
             localPeer: ownerKey,
             version: nextVersion,
@@ -371,7 +448,9 @@ export function createIndexedDbSocialStore(
         async commit(): Promise<void> {
           if (finalized) return;
           ensureOpen();
-          const tx = db.transaction(["social_snapshot", "social_meta"], "readwrite");
+          const tx = db.transaction([
+            "social_snapshot", "social_meta", ...orderedWrites.size > 0 ? [ORDERED_STORE] : [],
+          ], "readwrite");
           const snapshotStore = tx.objectStore("social_snapshot");
           const currentMeta = await request(
             tx.objectStore("social_meta").get(ownerKey),
@@ -383,6 +462,10 @@ export function createIndexedDbSocialStore(
           const nextVersion = nextMetaVersion(baseVersion);
           snapshotStore.put(packSnapshotRow(draft, trustedOwner, ownerKey));
           snapshotStore.put(packOpaqueStorageRow([...opaqueRecords.values()], ownerKey));
+          const orderedStore = orderedWrites.size > 0 ? tx.objectStore(ORDERED_STORE) : undefined;
+          for (const { kind, stream, entry } of orderedWrites.values()) {
+            orderedStore?.add({ owner: ownerKey, kind, stream, at: entry.at, id: entry.id, value: entry.value });
+          }
           tx.objectStore("social_meta").put({
             localPeer: ownerKey,
             version: nextVersion,

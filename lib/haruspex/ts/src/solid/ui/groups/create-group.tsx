@@ -7,6 +7,7 @@ export interface CreateGroupDraft {
   description: string;
   /** a hex accent, only when `withAccent` is set and one was picked. */
   accent?: string;
+  avatar?: string;
 }
 
 /** the create form behind a "new group" button; it closes once a create succeeds. */

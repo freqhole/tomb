@@ -6,7 +6,7 @@ import { createLoopbackNetwork } from "../../../testing/peer/loopback.js";
 import { peerKeyFromNodeId } from "../../../transport/node-key.js";
 import type { Peer } from "../../api.js";
 import { createBootstrap } from "../bootstrap.js";
-import { castWorld } from "./cast.generated.js";
+import { castShares, castWorld } from "./cast.generated.js";
 import { seedBootstrap } from "./seed.js";
 
 function fixture(file: string): unknown {
@@ -47,8 +47,8 @@ function harness() {
   }
   return {
     clock, network, messages, ports,
-    async open(name: string) {
-      const bootstrap = createBootstrap(ports(name));
+    async open(name: string, world?: unknown) {
+      const bootstrap = createBootstrap(ports(name, world));
       const outcome = await bootstrap.open();
       const state = bootstrap.state();
       if (state.phase !== "ready") throw new Error(`seed did not open: ${JSON.stringify(outcome)}`);
@@ -60,6 +60,16 @@ function harness() {
 
 it("packages the same cast as Rust's fixture", () => {
   expect(castWorld).toEqual(fixture("cast"));
+  expect(castShares).toEqual(fixture("cast-shares"));
+});
+
+it("seeds two local shares addressed only to nancy", async () => {
+  const { open } = harness();
+  const world = { ...castWorld, ...castShares };
+  const nancy = await open("nancy", world);
+  const sluggo = await open("sluggo", world);
+  expect((await nancy.snapshot()).shares).toEqual({ unread: 2, total: 2 });
+  expect((await sluggo.snapshot()).shares).toEqual({ unread: 0, total: 0 });
 });
 
 it("seeds owner, member, and pending-invite group views without sending group traffic", async () => {
@@ -153,6 +163,22 @@ it("seeds only the local view, including tagged friends and both views of the pe
   ]);
 });
 
+it("seeds a silent ignore only for the chosen owner", async () => {
+  const { open, network } = harness();
+  const fritzi = await open("fritzi");
+  const sluggo = await open("sluggo");
+  const rollo = await open("rollo");
+  expect(await fritzi.addFriend(sluggo.key)).toEqual({ ok: true });
+  expect(await fritzi.addFriend(rollo.key)).toEqual({ ok: true });
+  await network.settle();
+  const { requests, findings } = await sluggo.snapshot();
+  expect(requests.incoming.some(({ person }) => person.id === fritzi.key)).toBe(false);
+  const suppressed = findings.find(({ code }) => code === "requests_suppressed");
+  expect(suppressed?.count).toBeGreaterThan(0);
+  expect(suppressed?.detail).toMatch(/^\d+ requests? suppressed$/);
+  expect((await rollo.snapshot()).requests.incoming).toMatchObject([{ status: "pending", person: { id: fritzi.key } }]);
+});
+
 it("two independently seeded friends see each other online without sending friend requests or outcomes", async () => {
   const { network, messages, open } = harness();
   const nancy = await open("nancy");
@@ -170,6 +196,11 @@ it("two independently seeded friends see each other online without sending frien
   );
   expect(messages).toContain("heartbeat");
   expect(messages.filter(message => ["friend-request", "friend-accept", "friend-reject"].includes(message))).toEqual([]);
+  const { chat } = await nancy.snapshot();
+  expect(chat.threads.map(({ id, unread, members }) => ({ id, unread, members: members.map(({ name }) => name) }))).toEqual([
+    { id: "chat-nancy-rollo", unread: 2, members: ["rollo"] }, { id: "chat-nancy-sluggo", unread: 1, members: ["sluggo"] },
+  ]);
+  expect((await sluggo.snapshot()).chat.unreadTotal).toBe(0);
 });
 
 it("nancy and fritzi become friends by the real add-friend flow", async () => {

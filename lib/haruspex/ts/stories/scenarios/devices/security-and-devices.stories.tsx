@@ -432,9 +432,9 @@ export const ProtectAccount: Story = {
     const t = storyTranslator(context.globals.locale);
     const canvas = within(context.canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-create") }));
-    await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-presence") }));
-    await userEvent.type(canvas.getByRole("textbox", { name: t("first-run-label-name") }), "moss");
+    await userEvent.type(canvas.getByRole("textbox", { name: t("profile-name") }), "moss");
     await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-name") }));
+    await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-presence") }));
     const paneHeading = await canvas.findByRole("heading", { name: t("first-run-story-device") });
     const firstRunPane = within(paneHeading.closest(".sb-stage-pane")!);
     const firstRunChecklist = firstRunPane.getByRole("region", { name: t("devices-protect-title") });

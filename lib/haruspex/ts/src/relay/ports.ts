@@ -10,21 +10,30 @@ import type { UnixMillis } from "../social/core/primitives.js";
 /** namespaced like the other haruspex kinds. */
 export type RelayKind = "haruspex:friend-request" | "haruspex:friend-outcome" | (string & {});
 
+/** a backup locator, `locator:` and the lowercase hex of 32 bytes: a secret capability, never a key. */
+export type RelayLocator = `locator:${string}`;
+/** who an item is held for: a peer key (a device or an identity, the kind's row says which) or a locator. */
+export type RelayTarget = PeerKey | RelayLocator;
+
 export interface RelayItem {
-  /** hash of kind and payload, so the same signed statement is held once however many times it is handed over. */
+  /** hash of kind and payload, so the same signed statement is held once per target however many times it is handed over. */
   readonly id: string;
   readonly kind: RelayKind;
-  /** who the item is for: only this peer is ever given it. */
-  readonly target: PeerKey;
+  /** who the item is for: only this peer (or a locator's holder) is ever given it. */
+  readonly target: RelayTarget;
   /** the author named inside the signed payload; informational for the relay. */
   readonly from: PeerKey;
   /** the signed statement exactly as the author made it; opaque to the relay. */
   readonly payload: Uint8Array;
-  /** taken from the signed statement, then clamped to the relay's own maximum. */
+  /** the signed deadline, or receipt plus the put's relative ttl; clamped to the relay's own maximum. */
   readonly expiresAt: UnixMillis;
   /** the authenticated peer that handed it to this relay (not necessarily the author). */
   readonly handedBy: PeerKey;
   readonly receivedAt: UnixMillis;
+  /** the seal suite the header names; `none` for a version 1 item. */
+  readonly suite: string;
+  /** replace-the-latest key: a put with the same target, kind, slot and handing peer replaces the held item. */
+  readonly slot?: string;
 }
 
 export type RelayRefusal =
@@ -34,21 +43,72 @@ export type RelayRefusal =
   | "expired"
   | "full"
   | "too_many_from_peer"
-  | "too_many_for_target";
+  | "too_many_for_target"
+  /** a byte cap (relay total, per handing peer or per target) would be exceeded. */
+  | "quota_bytes"
+  /** a slot's write key is missing at the first put, or differs from the bound one. */
+  | "bad_proof"
+  /** the proof's seq is not above the slot's bound one. */
+  | "slot_conflict"
+  /** a bound slot was replaced less than RelayPolicy.slotFloorMs ago. */
+  | "rate_limited";
 
 export type RelayPutResult =
   | { readonly kind: "stored" | "duplicate" }
   | { readonly kind: "refused"; readonly reason: RelayRefusal };
 
+/** a backup slot bound to a write key: the first accepted put names the key, every later one needs a higher seq. */
+export interface RelaySlotBinding {
+  readonly kind: RelayKind;
+  readonly locator: RelayLocator;
+  readonly writePub: PeerKey;
+  readonly seq: number;
+  readonly updatedAt: UnixMillis;
+}
+
+/** the fields of a write-key proof whose signature the caller already checked. */
+export interface RelayVerifiedProof {
+  /** present at the first put, to bind the slot; optional after it. */
+  readonly writePub?: PeerKey;
+  readonly seq: number;
+}
+
+/** what relay-purge deletes: everything held for a target, or what one peer handed for it. */
+export interface RelayPurgeScope {
+  readonly target: RelayTarget;
+  readonly handedBy?: PeerKey;
+}
+
+/**
+ * every item is keyed by (target, id). the store enforces the numeric caps, expiry and slot rules;
+ * whether the handing peer may hand items over at all, and whether a proof's signature checks, are
+ * the caller's checks.
+ */
 export interface RelayStore {
-  /** applies the caps in RelayPolicy atomically; never stores an expired item. */
+  /**
+   * applies the caps in RelayPolicy atomically; never stores an expired item. an item with a slot
+   * replaces the one held for the same target, kind, slot and handing peer, freeing its count and bytes.
+   */
   put(item: RelayItem, policy: RelayPolicy): Promise<RelayPutResult>;
   /** oldest first; the items stay until `remove` (a delivery that failed halfway is retried). */
-  forTarget(target: PeerKey, limit: number): Promise<readonly RelayItem[]>;
-  remove(ids: readonly string[]): Promise<void>;
+  forTarget(target: RelayTarget, limit: number): Promise<readonly RelayItem[]>;
+  /** the held items among `ids` for `target`, oldest first; unknown ids are skipped. */
+  get(target: RelayTarget, ids: readonly string[]): Promise<readonly RelayItem[]>;
+  /** a page in (receivedAt, id) order after the item `after`; when it is no longer held the page starts at the beginning. */
+  list(target: RelayTarget, after: string | undefined, limit: number): Promise<readonly RelayItem[]>;
+  remove(target: RelayTarget, ids: readonly string[]): Promise<void>;
+  /** deletes the items among `ids` that `handedBy` handed over, for any target; returns how many. */
+  retract(handedBy: PeerKey, ids: readonly string[]): Promise<number>;
+  purge(scope: RelayPurgeScope): Promise<number>;
   /** deletes items whose expiresAt has passed; returns how many. */
   expire(now: UnixMillis): Promise<number>;
   expireIds?(now: UnixMillis): Promise<readonly string[]>;
+  /**
+   * a slotted put to a locator under a verified write-key proof: binds the slot at the first put,
+   * then requires the bound key and a higher seq, and replaces the slot whoever hands it over.
+   */
+  bindAndPut(item: RelayItem, proof: RelayVerifiedProof, policy: RelayPolicy): Promise<RelayPutResult>;
+  slot(kind: RelayKind, locator: RelayLocator): Promise<RelaySlotBinding | undefined>;
 }
 
 /** local policy, owned by the user or the app; none of these are protocol constants. */
@@ -61,6 +121,12 @@ export interface RelayPolicy {
   readonly maxPayloadBytes: number;
   /** a held item never outlives this, whatever its signed deadline says. */
   readonly maxTtlMs: number;
+  /** byte caps over payload length; absent leaves only the item caps. */
+  readonly maxBytes?: number;
+  readonly maxBytesPerPeer?: number;
+  readonly maxBytesPerTarget?: number;
+  /** the least time between two accepted puts to one bound slot; absent sets no floor. */
+  readonly slotFloorMs?: number;
 }
 
 export const DEFAULT_RELAY_POLICY: RelayPolicy = {

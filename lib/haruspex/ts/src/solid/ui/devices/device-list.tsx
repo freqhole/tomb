@@ -135,9 +135,9 @@ export function DeviceList(props: {
               <div class="hx-flow-notice" aria-label={t("devices-confirm-removal-of", { name: device().name })}>
                 <strong>{t("devices-remove-question", { name: device().name })}</strong>
                 <p>{t("devices-remove-detail")}</p>
-                <div class="hx-flow__actions">
-                  <button type="button" class="hx-button hx-button--danger" onClick={() => props.onRemove("confirm", device().id)}>{t("devices-confirm-removal")}</button>
+                <div class="hx-actions">
                   <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onRemove("cancel", device().id)}>{t("devices-keep")}</button>
+                  <button type="button" class="hx-button hx-button--danger" onClick={() => props.onRemove("confirm", device().id)}>{t("devices-confirm-removal")}</button>
                 </div>
               </div>
             </Show>

@@ -22,7 +22,7 @@ fn knock_id(id: &str) -> Result<Uuid, KnockManagementError> {
     Uuid::parse_str(id).map_err(|_| KnockManagementError::NotFound)
 }
 
-impl<K: ManagedKnockStore + KnockStore> KnockApi<'_, K> {
+impl<K: ManagedKnockStore + KnockStore + ?Sized> KnockApi<'_, K> {
     /// a knock from a peer; a node that already knocked gets its knock back.
     pub async fn create(
         &self,

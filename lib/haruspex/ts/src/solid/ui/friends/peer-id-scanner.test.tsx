@@ -75,7 +75,8 @@ it("moves the panel scanner to the add menu and opens the prefilled friend form"
   expect(host.querySelector("video")).toBeNull();
   // an empty list has no search row; its empty state offers scanning directly.
   expect(host.querySelector('[data-tour="friend-actions"]')).toBeNull();
-  Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-empty-state__action button")).at(-1)!.click();
+  // the scan choice sits just before the primary add button at the end of the row.
+  Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-empty-state__action button")).at(-2)!.click();
   await vi.waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
   mocks.instances[0].decode({ data: key });
   expect(host.querySelector<HTMLInputElement>('[data-tour="friend-id"]')?.value).toBe(key);

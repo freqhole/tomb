@@ -1,0 +1,234 @@
+//! host-local, identity-level resource administration. the legacy lychgate
+//! request dispatcher takes a precomputed role and is not used as an authority.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::{
+    account::{AccountManagementError, ManagedAccountStore},
+    acl::{Caller, Role},
+    api::{knocks::KnockApi, ApiResponse},
+    identity::PeerKey,
+    invite::{InviteManagementError, ManagedInviteStore},
+    knock::{KnockStore, ManagedKnockStore, StrongAssertion, StrongAuthorizer},
+    peer::Clock,
+};
+
+mod invites;
+mod members;
+mod requests;
+pub use invites::{AdminInvite, AdminInviteOptions};
+pub use members::{AdminMember, AdminMemberListOptions, AdminMemberStatus};
+pub use requests::{AdminRequest, AdminRequestDecision, AdminRequestFilter, AdminRequestOutcome};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdminResourceKind {
+    App,
+    Hub,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminResource {
+    pub kind: AdminResourceKind,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AdminError {
+    #[error("admin role required on this local resource")]
+    NotAdmin,
+    #[error("operation is not implemented on this resource")]
+    NotImplemented,
+    #[error("resource entry not found")]
+    NotFound,
+    #[error("root cannot be granted")]
+    InvalidRole,
+    #[error("invalid administration options")]
+    InvalidOptions,
+    #[error("root is structural")]
+    RootProtected,
+    #[error("cannot remove or demote the last active admin")]
+    LastAdmin,
+    #[error("operation requires strong authorization")]
+    StrongRequired,
+    #[error("administration operation failed")]
+    Failed,
+}
+
+pub trait AdminKnockStore: KnockStore + ManagedKnockStore {}
+impl<T: KnockStore + ManagedKnockStore> AdminKnockStore for T {}
+
+/// a live, host-authenticated lease for exactly one resource. its lifetime
+/// must serialize reads and writes here against other administration, ACL,
+/// and invite changes on that resource, including writes via legacy APIs.
+/// the member accounts and `role_of` must reflect the same resource ACL.
+/// all three stores must be scoped to this resource by the host; the facade
+/// cannot partition instance-wide account, knock, or invite tables for it.
+#[async_trait]
+pub trait LocalAdminSession: Send + Sync {
+    fn identity(&self) -> &PeerKey;
+    fn account_id(&self) -> Uuid;
+    async fn role_of(&self, identity: &PeerKey) -> Result<Option<Role>, AdminError>;
+    fn accounts(&self) -> &dyn ManagedAccountStore;
+    fn knocks(&self) -> KnockApi<'_, dyn AdminKnockStore + '_>;
+    fn invites(&self) -> &dyn ManagedInviteStore;
+    fn new_invite_codes(&self, word_count: usize, count: u32) -> Result<Vec<String>, AdminError>;
+    fn strong_authorizer(&self) -> Option<&dyn StrongAuthorizer> {
+        None
+    }
+}
+
+/// trusted native host composition only. never look up authority in app
+/// registration metadata or forward to a remote peer. return `None` for
+/// an unowned resource or a peer without an active authenticated identity.
+#[async_trait]
+pub trait LocalAdminAuthority: Send + Sync {
+    async fn acquire(
+        &self,
+        resource: &AdminResource,
+        actor: &PeerKey,
+    ) -> Result<Option<Box<dyn LocalAdminSession + '_>>, AdminError>;
+}
+
+pub struct PeerAdmin {
+    authority: Arc<dyn LocalAdminAuthority>,
+    actor: PeerKey,
+    clock: Arc<dyn Clock>,
+    resource: AdminResource,
+}
+
+impl PeerAdmin {
+    pub(crate) async fn open(
+        authority: Arc<dyn LocalAdminAuthority>,
+        actor: PeerKey,
+        clock: Arc<dyn Clock>,
+        resource: AdminResource,
+    ) -> Result<Self, AdminError> {
+        let handle = Self {
+            authority,
+            actor,
+            clock,
+            resource,
+        };
+        drop(handle.authorize().await?);
+        Ok(handle)
+    }
+
+    async fn authorize(&self) -> Result<(Box<dyn LocalAdminSession + '_>, Caller), AdminError> {
+        if self.resource.id.is_empty() {
+            return Err(AdminError::NotAdmin);
+        }
+        let session = self
+            .authority
+            .acquire(&self.resource, &self.actor)
+            .await?
+            .ok_or(AdminError::NotAdmin)?;
+        if session.identity() != &self.actor {
+            return Err(AdminError::NotAdmin);
+        }
+        let role = session
+            .role_of(&self.actor)
+            .await?
+            .filter(|role| role.is_admin())
+            .ok_or(AdminError::NotAdmin)?;
+        let account_id = session.account_id();
+        let account = session
+            .accounts()
+            .get(account_id)
+            .await
+            .map_err(|_| AdminError::Failed)?;
+        if !account.is_some_and(|row| row.deleted_at.is_none() && row.role == role) {
+            return Err(AdminError::NotAdmin);
+        }
+        let node = self
+            .actor
+            .canonical_text()
+            .map_err(|_| AdminError::NotAdmin)?;
+        Ok((session, Caller::new(node, role).with_identity(account_id)))
+    }
+
+    async fn strong(
+        &self,
+        session: &dyn LocalAdminSession,
+        caller: &Caller,
+        operation: &[Value],
+        assertion: Option<&StrongAssertion>,
+    ) -> Result<(), AdminError> {
+        let mut parts = vec![
+            "peer.admin".into(),
+            serde_json::json!(self.resource.kind),
+            self.resource.id.clone().into(),
+        ];
+        parts.extend_from_slice(operation);
+        let bound = Value::Array(parts).to_string();
+        let assertion = assertion
+            .filter(|assertion| !assertion.proof.is_empty())
+            .ok_or(AdminError::StrongRequired)?;
+        let authorizer = session
+            .strong_authorizer()
+            .ok_or(AdminError::StrongRequired)?;
+        let proof = authorizer
+            .require_strong(caller, &bound, Some(assertion))
+            .await
+            .map_err(|_| AdminError::StrongRequired)?;
+        if proof.operation != bound {
+            return Err(AdminError::StrongRequired);
+        }
+        Ok(())
+    }
+
+    fn now_seconds(&self) -> i64 {
+        self.clock.now().get().div_euclid(1000)
+    }
+}
+
+fn check_role(role: Role) -> Result<(), AdminError> {
+    if role == Role::Root {
+        Err(AdminError::InvalidRole)
+    } else {
+        Ok(())
+    }
+}
+
+fn account_error(error: AccountManagementError) -> AdminError {
+    match error {
+        AccountManagementError::NotAuthorized => AdminError::NotAdmin,
+        AccountManagementError::NotFound => AdminError::NotFound,
+        AccountManagementError::RootProtected => AdminError::RootProtected,
+        AccountManagementError::RootNotGrantable => AdminError::InvalidRole,
+        _ => AdminError::Failed,
+    }
+}
+
+fn invite_error(error: InviteManagementError) -> AdminError {
+    match error {
+        InviteManagementError::NotAuthorized => AdminError::NotAdmin,
+        InviteManagementError::InviteNotFound | InviteManagementError::Unavailable(_) => {
+            AdminError::NotFound
+        }
+        InviteManagementError::RootNotGrantable => AdminError::InvalidRole,
+        InviteManagementError::Account(error) => account_error(error),
+        _ => AdminError::Failed,
+    }
+}
+
+fn knock_result<T>(result: ApiResponse<T>) -> Result<T, AdminError> {
+    result.data.filter(|_| result.success).ok_or_else(|| {
+        match result.errors.first().map(|error| error.error_type.as_str()) {
+            Some("knock_not_found" | "knock_already_processed") => AdminError::NotFound,
+            Some("forbidden") => AdminError::NotAdmin,
+            _ => AdminError::Failed,
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests;

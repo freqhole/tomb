@@ -8,14 +8,17 @@ import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { memoizeVerify } from "../../identity/memoize-verify.js";
 import type { Signer } from "../../identity/signing.js";
 import { verifySignature } from "../../identity/verify-signature.js";
+import { createSocialInboxStore } from "../../inbox/social-store.js";
 import type { FeatureMap } from "../../protocol/features.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
+import type { RelayHub } from "../../relay/hub.js";
 import type { RelayMessage } from "../../relay/messages.js";
 import { DEFAULT_RELAY_POLICY, type RelayPolicy, type RelayStore } from "../../relay/ports.js";
 import type {
   Effect,
   EffectReport,
   SocialError,
+  SocialTransaction,
   SocialScope,
   SocialSnapshot,
   SocialStore,
@@ -32,8 +35,13 @@ import { verifyFriendOrigin, type SocialOriginBinding, type VerifiedSocialOrigin
 import { FriendEdgeService } from "../../social/friend/service.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { Stream, Transport } from "../../transport/ports.js";
-import type { Clock, IdSource } from "../ports.js";
+import type { Clock, IdSource, PeerFinding } from "../ports.js";
 import type { GroupPort } from "../groups.js";
+import type { OutboxFailure, OutboxResult } from "../outbox.js";
+import type { Cancel } from "../ports.js";
+import type { createOutbox } from "./outbox.js";
+import type { PreparedItem } from "./relay/relay.js";
+import type { Sealed } from "./sealed/service.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
 import type { FriendProof } from "./proof.js";
@@ -44,34 +52,48 @@ import { createInboundBudget, type InboundBudgetOptions } from "./reachability/b
 import { createSyncHandler, type DeviceSyncOptions, type SyncFinding } from "../../sync/handler.js";
 import { createSyncStore } from "../../sync/store.js";
 import { profileFields, settingsFields } from "../../sync/records.js";
+import type { InboxEntry, NotificationPolicy } from "../../inbox/read-model/contracts.js";
+import { notificationPolicy } from "../../inbox/read-model/schema.js";
+import { entry } from "./notifications/entry.js";
+import { personView } from "../projections.js";
 import type { SyncRecord } from "../../sync/merge.js";
 import type { AvatarExchange } from "./avatar/port.js";
 import { createVersionGate, type VersionOptions } from "./version/gate.js";
-import { resolveLimits, type SocialLimits } from "../../social/core/limits.js";
+import { REQUEST_DAY_MS, resolveLimits, type SocialLimits } from "../../social/core/limits.js";
+import type { ConsentOptions } from "../apps.js";
+import type { PeerChatOptions } from "../chat.js";
+import type { KnockOptions, KnockService } from "../access.js";
 import {
-  lockedValue, projectPolicy, type RequestsAnswer, type SettingLocks, type SettingValues,
+  lockedValue, projectPolicy, type KnocksAnswer, type RelayConnections, type RequestsAnswer, type SettingLocks, type SettingValues,
 } from "./settings/rules.js";
 
-/** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
-export interface EmergentItem {
-  readonly code: string;
-  readonly detail: string;
-  readonly sync?: SyncFinding;
-}
+// byte caps in the installed relay policy are local and not part of the existing sync record.
+const syncedRelayPolicy = settingsFields.shape.relay_policy.unwrap().strip();
 
-export interface CoreContextOptions extends VersionOptions {
+/** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
+export type EmergentItem = PeerFinding & {
+  readonly sync?: SyncFinding;
+};
+
+export interface CoreContextOptions extends VersionOptions, ConsentOptions, KnockOptions {
   readonly identity: {
     readonly key: PeerKey;
     readonly card: { readonly displayName: string; readonly bio: string };
   };
   readonly store: SocialStore;
-  readonly transport: Transport;
+  readonly transport: Transport & {
+    /** optional transport signal that the target identity can be dialed again. */
+    subscribeReachable?(listener: (target: PeerKey) => void | Promise<void>): Cancel;
+  };
   /** signs for this device; with devices configured, its key matches the transport key. */
   readonly signer: Signer;
   readonly clock: Clock;
   readonly ids: IdSource;
   readonly onEmergent?: (item: EmergentItem) => void;
   readonly onChange?: () => void;
+  readonly onInboxEntry?: (entry: InboxEntry) => void;
+  /** receives new failures; the failed row remains readable after restart. */
+  readonly onOutboxFailure?: (entry: OutboxFailure) => void;
   /** heartbeat interval, stale timeout and the starting audience. */
   readonly presence?: PresenceOptions;
   readonly reachability?: Reachability;
@@ -92,12 +114,14 @@ export interface CoreContextOptions extends VersionOptions {
    * stay stored underneath. `requests`: the starting answer to whether strangers may send friend
    * requests, used until an answer is stored.
    */
-  readonly settings?: { readonly locks?: SettingLocks; readonly requests?: RequestsAnswer };
+  readonly settings?: { readonly locks?: SettingLocks; readonly requests?: RequestsAnswer; readonly knocks?: KnocksAnswer };
   /**
    * the app's limits over the defaults; each value is kept within its policy floor and ceiling
    * (see `social/core/limits.ts`). the effective limits are in `snapshot.limits`.
    */
   readonly limits?: Partial<SocialLimits>;
+  /** sealed chat; without it chat answers `unavailable` and never sends plaintext. */
+  readonly chat?: PeerChatOptions;
   /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
    * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).
@@ -107,6 +131,8 @@ export interface CoreContextOptions extends VersionOptions {
     readonly policy?: RelayPolicy;
     readonly relays?: readonly PeerKey[];
     readonly outbox?: RelayStore;
+    /** friend relay or hub, the class table and the hook naming a storing identity's class (BACKUP-1a3). */
+    readonly hub?: RelayHub;
   };
 }
 
@@ -127,18 +153,19 @@ export interface Relay {
   refresh(): Promise<void>;
   /** hands a signed statement its target did not take to up to three relays; true when one holds it. */
   handOff(binding: SocialOriginBinding, proof: FriendProof): Promise<boolean>;
-  /** a relay holds this request, so the backstop timer does not resend it. */
-  held(requestId: string): boolean;
+  /** hands a prepared item to up to three relays now; how many stored it. */
+  handOffItem(item: PreparedItem): Promise<number>;
+  /** keeps a prepared item in the outbox until one relay acks it or its ttl ends. */
+  enqueue(item: PreparedItem): Promise<OutboxResult>;
   /** announces this peer and starts watching for long gaps. */
   start(): void;
   close(): void;
 }
 
 export interface Timers {
-  /** brings retry and expiry timers in line with the stored records. */
+  /** brings expiry timers in line with the stored records. */
   reconcile(): Promise<void>;
-  /** resends live outbound requests to a peer that just proved reachable. */
-  flush(peer: PeerKey): Promise<void>;
+  retainRequests(): Promise<void>;
   /** arms the clear of the own status at its `clearAt`, or clears it now when that has passed. */
   status(): void;
   close(): void;
@@ -177,6 +204,7 @@ const PEER_KIND = "peer_core_peer";
 export class CoreContext {
   readonly key: PeerKey;
   readonly store: SocialStore;
+  readonly inbox: ReturnType<typeof createSocialInboxStore>;
   readonly service: SocialService;
   readonly silentService: SocialService;
   readonly inboundBudget: ReturnType<typeof createInboundBudget>;
@@ -189,6 +217,9 @@ export class CoreContext {
   readonly sync?: ReturnType<typeof createSyncHandler>;
   avatars!: AvatarExchange;
   groups!: GroupPort;
+  knocksAccess!: KnockService;
+  outbox!: ReturnType<typeof createOutbox>;
+  notificationPolicy?: NotificationPolicy;
   readonly devices?: ReturnType<typeof createDeviceDirectory>;
   readonly deviceExchange?: ReturnType<typeof createDeviceExchange>;
   readonly versions: ReturnType<typeof createVersionGate>;
@@ -196,13 +227,16 @@ export class CoreContext {
   timers!: Timers;
   presence!: Presence;
   relay!: Relay;
+  sealed?: Sealed;
   links?: LinkIntake;
   /** the settings as the person chose them; `audience`, `reachability` and `requests` are them with the app's locks. */
   readonly chosen: Partial<SettingValues>;
   audience: PresenceAudience;
   reachability: Reachability = "nobody";
   requests?: RequestsAnswer;
+  knocks: KnocksAnswer = "friends";
   relayPolicy: RelayPolicy;
+  configuredRelays: RelayConnections["relays"] = [];
   readonly limits: SocialLimits;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
@@ -222,7 +256,13 @@ export class CoreContext {
       this.devices = createDeviceDirectory(this, devices);
       this.deviceExchange = createDeviceExchange(this, devices);
     }
-    this.versions = createVersionGate(options, () => this.relay.features, options.onChange);
+    this.versions = createVersionGate(options, () => this.relay.features, (peer, verdict) => {
+      if (verdict.kind === "update-required") options.onInboxEntry?.(entry(`version:${peer}:${verdict.min}`, {
+        kind: "security", createdAt: clock.now(), from: personView(peer, undefined),
+        summary: { key: "policy-update-required-detail", values: { version: verdict.min } },
+      }));
+      options.onChange?.();
+    });
     this.audience = options.presence?.audience ?? DEFAULT_PRESENCE_AUDIENCE;
     this.chosen = { presence: this.audience };
     this.relayPolicy = options.relay?.policy ?? DEFAULT_RELAY_POLICY;
@@ -231,6 +271,7 @@ export class CoreContext {
       const { scope, prepare } = this.syncStore;
       return { scope, prepare, pushed: (records) => { this.track(this.sync!.push(records)); } };
     } : undefined);
+    this.inbox = createSocialInboxStore(this.store, { onAppChange: options.onChange, onItemChange: options.onChange });
     const { displayName, bio } = options.identity.card;
     this.profile = { name: displayName, bio };
     this.intro = {
@@ -261,30 +302,40 @@ export class CoreContext {
         connected: (peer, avatar) => { this.track(this.avatars.synced(peer, avatar)); },
       }, async () => (await this.devices!.active(this.key)).filter((key) => key !== transport.self));
     }
-    this.service = this.createService();
-    this.silentService = this.createService(undefined, true);
+    this.service = this.createService(false);
+    this.silentService = this.createService(true);
     this.inboundBudget = createInboundBudget(options.clock, options.inboundBudget);
     this.friends = new FriendEdgeService({ store: this.store, caller: PEER_CORE_CALLER });
   }
 
-  createService(onSendError?: (error: unknown) => void, silent = false): SocialService {
+  private createService(silent: boolean): SocialService {
     const executor: EffectExecutor = {
       execute: (effects) => silent
         ? Promise.resolve(effects.map(({ id }) => ({
             type: "executed", receipt: { effectId: id, status: "failed" },
           })))
-        : this.execute(effects, onSendError),
+        : this.execute(effects),
     };
     return new SocialService({
       store: this.store,
       caller: PEER_CORE_CALLER,
       effects: executor,
       localProfile: this.profile,
+      suppressRequest: (tx, peer, now) => this.isIgnoredIdentity(peer, now, tx),
       originVerifier: {
         verify: (proof) => typeof proof === "object" && proof !== null
           ? this.originProofs.get(proof) ?? null : null,
       },
     });
+  }
+
+  /** also used by access intake once it verifies the requester identity. */
+  isIgnoredIdentity(peer: PeerKey, now = this.clock.now(), tx?: SocialTransaction): Promise<boolean> {
+    return this.syncStore.isIgnored(peer, now - this.limits.ignoredIdentityRetentionDays * REQUEST_DAY_MS, tx);
+  }
+
+  requestSuppressed(): void {
+    this.options.onEmergent?.({ code: "requests_suppressed", count: 1, detail: "1 request suppressed" });
   }
 
   async verifyOrigin(proof: unknown, binding: SocialOriginBinding, authority?: unknown, device?: PeerKey) {
@@ -311,12 +362,17 @@ export class CoreContext {
     if (!this.sync) {
       const record = await this.syncStore.fieldRecord("own_profile");
       if (record) await this.applySyncView([record]);
+      const settings = await this.syncStore.fieldRecord("peer_settings");
+      const policy = notificationPolicy.safeParse(settings?.record.notification_policy);
+      if (policy.success) this.notificationPolicy = policy.data;
+      const relay = settingsFields.shape.relay_policy.safeParse(settings?.record.relay_policy);
+      if (relay.success && relay.data) this.relayPolicy = { ...this.relayPolicy, ...relay.data };
       return;
     }
     const { records } = await this.syncStore.initialize({
       own_profile: { ...this.profile, avatar: this.profile.avatar ?? null, accent: this.profile.accent ?? null },
       peer_settings: {
-        audience: this.chosen.presence, relay_policy: this.relayPolicy,
+        audience: this.chosen.presence, relay_policy: syncedRelayPolicy.parse(this.relayPolicy),
         ...(this.chosen.requests === undefined ? {} : { requests: this.chosen.requests }),
       },
     });
@@ -335,12 +391,15 @@ export class CoreContext {
         this.timers.status();
       } else if (kind === "peer_settings") {
         const { relay_policy, audience, requests } = settingsFields.parse(Object.fromEntries(
-          Object.entries(record).filter(([key]) => Object.hasOwn(settingsFields.shape, key)),
+          Object.entries(record).filter(([key]) => key !== "notification_policy" && key !== "knocks" && Object.hasOwn(settingsFields.shape, key)),
         ));
-        this.relayPolicy = relay_policy ?? this.relayPolicy;
-        this.storeSettings({ presence: audience, requests });
+        const policy = notificationPolicy.safeParse(record.notification_policy);
+        if (policy.success) this.notificationPolicy = policy.data;
+        if (relay_policy) this.relayPolicy = { ...this.relayPolicy, ...relay_policy };
+        const knocks = settingsFields.shape.knocks.safeParse(record.knocks);
+        this.storeSettings({ presence: audience, requests, ...(knocks.success ? { knocks: knocks.data } : {}) });
         await this.projectAnswers();
-      } else if (kind !== "device_activity") {
+      } else if (kind !== "device_activity" && kind !== "chat_read" && kind !== "inbox_entry_state") {
         const party = kind === "friend_edge" ? record.peer_key : kind === "pending_request" ? record.from : record.to;
         const text = typeof party === "object" && party !== null && "key" in party ? party.key : party;
         if (typeof text === "string") {
@@ -360,10 +419,11 @@ export class CoreContext {
   storeSettings(change: Partial<SettingValues>): void {
     for (const [key, value] of Object.entries(change)) if (value !== undefined) Object.assign(this.chosen, { [key]: value });
     const locks = this.options.settings?.locks;
-    const { presence = this.audience, reachability = this.reachability, requests } = this.chosen;
+    const { presence = this.audience, reachability = this.reachability, requests, knocks = this.knocks } = this.chosen;
     this.audience = lockedValue("presence", presence, locks);
     this.reachability = lockedValue("reachability", reachability, locks);
     this.requests = locks?.requests?.value ?? requests;
+    this.knocks = lockedValue("knocks", knocks, locks);
   }
 
   /** writes the request answer into the stored social policy, when it changes it. */
@@ -392,6 +452,10 @@ export class CoreContext {
     if (this.sync) this.track(this.sync.push([next]));
   }
 
+  writeRelayPolicy(policy: RelayPolicy): Promise<void> {
+    return this.writeSyncFields("peer_settings", { relay_policy: syncedRelayPolicy.parse(policy) });
+  }
+
   /** records that this device is in use now, and tells the siblings it has synced with. */
   async writeActivity(): Promise<void> {
     if (!this.sync) return;
@@ -411,6 +475,7 @@ export class CoreContext {
     if (error.code === "invalid_record") return `${error.field}: ${error.reason}`;
     if (error.code === "store") return `${error.error.code}: ${error.error.detail}`;
     if (error.code === "origin_proof") return `a friend message was dropped: ${error.reason}`;
+    if (error.code === "request_suppressed") return "request suppressed";
     return error.operation;
   }
 
@@ -493,10 +558,7 @@ export class CoreContext {
     }
   }
 
-  private async execute(
-    effects: readonly Effect[],
-    onSendError?: (error: unknown) => void,
-  ): Promise<readonly EffectReport[]> {
+  private async execute(effects: readonly Effect[]): Promise<readonly EffectReport[]> {
     const reports: EffectReport[] = [];
     for (const effect of effects) {
       const kind = effect.kind as { type?: string; to?: string; message?: WireBody };
@@ -504,9 +566,8 @@ export class CoreContext {
       let sent = false;
       try {
         sent = kind.type === "send" && to?.ok === true && kind.message !== undefined &&
-          await this.send(to.peer_key, kind.message, onSendError !== undefined) !== "failed";
+          await this.send(to.peer_key, kind.message) !== "failed";
       } catch (error) {
-        onSendError?.(error);
         this.emergent("send_error", error instanceof Error ? error.message : String(error));
       }
       if (!sent) this.emergent("send_failed", `effect ${effect.id} was not delivered`);

@@ -130,7 +130,7 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
               <Show when={props.model.detail}><p>{props.model.detail}</p></Show>
             </div>
           </Show>
-          <div class={`hx-sheet__actions ${props.classes?.actions ?? ""}`}>
+          <div class={`hx-actions ${props.classes?.actions ?? ""}`}>
             <button type="button" class="hx-button hx-button--secondary" disabled={!props.onCancel} onClick={() => props.onCancel?.()}>{t("friends-detail-cancel")}</button>
             <button type="submit" data-tour="send-friend-request" class="hx-button hx-button--primary" disabled={pending() || !props.onSend || !props.model.peerId.trim()}>{t("friends-add-send")}</button>
           </div>

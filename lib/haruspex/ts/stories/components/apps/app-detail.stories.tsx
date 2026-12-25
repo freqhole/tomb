@@ -31,7 +31,7 @@ const meta = {
   component: AppDetailDemo,
   tags: ["autodocs"],
   parameters: {
-    haruspex: { flow: "F8", previewOnly: true, needs: ["peer.appDirectory"] },
+    haruspex: { flow: "F8", previewOnly: true },
     docs: { description: { component: "one app: what it is, whether you can get in, a request to get in when you cannot, and for its admins the pending requests, details and members." } },
   },
   args: { appId: "freqhole", onBack: fn() },

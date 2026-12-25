@@ -5,7 +5,7 @@ import type { Enveloped, Ext, Extra } from "../record/index.js";
 import { canonicalJson } from "../record/index.js";
 import type { FreqholeRole } from "../permissions/role-table.js";
 import type { RecordId, UnixMillis } from "../social/core/primitives.js";
-import { validateAppDisplay, type AppDisplayError } from "./app-display.js";
+import { isDiscoverableApp, validateAppDisplay, type AppDisplay, type AppDisplayError, type AppVisibility } from "./app-display.js";
 
 export type InboxState = "new" | "seen" | "accepted" | "declined" | "dismissed";
 export type InboxAction = "accept" | "decline" | "dismiss" | "open";
@@ -26,15 +26,18 @@ export type InboxOffer =
 
 export type OpenLink = { target: "app" | "web"; url: string };
 
-export interface AppEntry {
+export interface AppEntry extends AppDisplay {
   app: string;
   name: string;
-  icon?: string;
+  /** omitted registrations are public. */
+  visibility?: AppVisibility;
   scheme?: string;
   webUrlTemplate?: string;
   kinds: string[];
   version: number;
 }
+
+export type AppPatch = Partial<Pick<AppEntry, "name" | "description" | "visibility">> & { icon?: string | null };
 
 export interface InboxItemDelivery {
   sourceItemId: RecordId;
@@ -88,6 +91,7 @@ export type Result<T, E> =
 export type RegistryError =
   | { kind: "invalid-entry" }
   | { kind: "invalid-display"; error: AppDisplayError }
+  | { kind: "not-found" }
   | { kind: "stale-version" }
   | { kind: "version-conflict" }
   | { kind: "handler-conflict" }
@@ -121,24 +125,24 @@ export class InboxRegistry {
     return { ok: true, value: undefined };
   }
 
-  registerApp(entry: AppEntry): Result<void, RegistryError> {
-    if (!entry.app || !entry.name || !Number.isSafeInteger(entry.version) || entry.version < 1) {
+  registerApp({ description, ...entry }: AppEntry, { ifAbsent = false } = {}): Result<void, RegistryError> {
+    if (typeof entry.app !== "string" || !entry.app || typeof entry.name !== "string" || !entry.name ||
+        (!isDiscoverableApp(entry) && entry.visibility !== "invite_only") ||
+        !Number.isSafeInteger(entry.version) || entry.version < 1) {
       return { ok: false, error: { kind: "invalid-entry" } };
     }
-    const display = validateAppDisplay(entry);
+    const display = validateAppDisplay({ description, icon: entry.icon });
     if (!display.ok) return { ok: false, error: { kind: "invalid-display", error: display.error } };
     const existing = this.apps.get(entry.app);
-    if (!existing) {
-      this.apps.set(entry.app, structuredClone(entry));
-      return { ok: true, value: undefined };
-    }
-    if (entry.version < existing.version) return { ok: false, error: { kind: "stale-version" } };
-    if (entry.version === existing.version) {
-      return JSON.stringify(existing) === JSON.stringify(entry)
+    if (existing && ifAbsent) return { ok: true, value: undefined };
+    const saved = { ...entry, ...display.value };
+    if (existing && entry.version < existing.version) return { ok: false, error: { kind: "stale-version" } };
+    if (entry.version === existing?.version) {
+      return JSON.stringify(existing) === JSON.stringify(saved)
         ? { ok: true, value: undefined }
         : { ok: false, error: { kind: "version-conflict" } };
     }
-    this.apps.set(entry.app, structuredClone(entry));
+    this.apps.set(entry.app, structuredClone(saved));
     return { ok: true, value: undefined };
   }
 
@@ -160,7 +164,9 @@ export interface InboxStore {
   expireDue(now: UnixMillis): Promise<Result<RecordId[], InboxStoreError>>;
   setAppMuted(app: string, muted: boolean): Promise<Result<void, InboxStoreError>>;
   isAppMuted(app: string): Promise<Result<boolean, InboxStoreError>>;
-  registerApp(entry: AppEntry): Promise<Result<void, RegistryError>>;
+  registerApp(entry: AppEntry, options?: { ifAbsent?: boolean }): Promise<Result<void, RegistryError>>;
+  updateApp(app: string, patch: AppPatch): Promise<Result<void, RegistryError>>;
+  removeApp(app: string): Promise<Result<void, RegistryError>>;
   getApp(app: string): Promise<Result<AppEntry | null, InboxStoreError>>;
   listApps(): Promise<Result<AppEntry[], InboxStoreError>>;
 }

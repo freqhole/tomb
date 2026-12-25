@@ -71,9 +71,9 @@ export function InstanceTrust(props: {
           </select></label>
           <label>{t("instances-resource")}<input name="resource" required value={rule?.resource ?? ""} /></label>
           <Show when={invalid()}><p role="alert">{t("instances-rule-invalid")}</p></Show>
-          <div class="hx-flow__actions">
-            <button type="submit" class="hx-button hx-button--primary">{t("instances-save")}</button>
+          <div class="hx-actions">
             <button type="button" class="hx-button hx-button--secondary" onClick={() => setEditing(undefined)}>{t("friends-detail-cancel")}</button>
+            <button type="submit" class="hx-button hx-button--primary">{t("instances-save")}</button>
           </div>
         </form>;
       }}</Show>

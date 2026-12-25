@@ -6,6 +6,7 @@
 import type { PeerKey } from "../../identity/index.js";
 import type { Introduction } from "../core/decision.js";
 import type { JsonValue } from "../policy/validate.js";
+import { FRIEND_TICKETS_MAX_BYTES, inlineTickets, ticketCount } from "./tickets.js";
 
 export type WireBody = { [key: string]: JsonValue };
 
@@ -45,13 +46,23 @@ export function outboundIntroduction(request: { readonly extra: Record<string, u
 
 export const APP_CLAIM_MAX = 8;
 export const APP_CLAIM_ID_MAX_CHARS = 64;
+export const REQUEST_APPS_KEY = "haruspex.request_apps";
+
+function validAppId(id: unknown): id is string {
+  return typeof id === "string" && id.length > 0 && id.length <= 2 * APP_CLAIM_ID_MAX_CHARS &&
+    [...id].length <= APP_CLAIM_ID_MAX_CHARS;
+}
+
+export function requestApps(hint: unknown): string[] {
+  return Array.isArray(hint) ? [...new Set(hint.slice(0, APP_CLAIM_MAX).filter(validAppId))] : [];
+}
 
 /**
  * the app ids a friend request claims: the locally registered apps with a short id, sorted and
  * capped. the one place that decides what is claimed, so a later settings switch can gate it.
  */
 export function claimedApps(registry: readonly { readonly app: string }[]): string[] {
-  const ids = registry.map(({ app }) => app).filter((app) => app && [...app].length <= APP_CLAIM_ID_MAX_CHARS);
+  const ids = registry.map(({ app }) => app).filter(validAppId);
   return [...new Set(ids)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, APP_CLAIM_MAX);
 }
 
@@ -97,4 +108,16 @@ export interface HeartbeatBodyInput {
 /** the presence ping. its node id is informational: a receiver trusts the transport's peer, never this field. */
 export function heartbeatBody(input: HeartbeatBodyInput): WireBody {
   return { type: "heartbeat", v: 1, nodeId: input.from, username: input.username };
+}
+
+/**
+ * inlines what fits of `bundles` (the sender's seal ticket bundles, one per active device) as the
+ * body's optional `tickets`, outside the signed statement, within FRIEND_TICKETS_MAX_BYTES and the
+ * current suite first. returns the number of tickets left for the direct `haruspex:seal-tickets`
+ * exchange. a body with nothing inlined gets no `tickets` field.
+ */
+export function attachTickets(body: WireBody, bundles: readonly unknown[], currentSuite: string): number {
+  const inlined = inlineTickets(bundles, currentSuite, FRIEND_TICKETS_MAX_BYTES);
+  if (inlined.length > 0) body.tickets = inlined as JsonValue;
+  return ticketCount(bundles) - ticketCount(inlined);
 }

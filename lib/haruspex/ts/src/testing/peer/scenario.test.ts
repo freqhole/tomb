@@ -45,6 +45,7 @@ function fakeEnv(friends: ScenarioView["friends"] = []) {
       setOnline: (key, online) => { events.push(["setOnline", key, online]); },
       setConnectionStatus: () => { throw new Error("unexpected setConnectionStatus"); },
       isOnline: () => { throw new Error("unexpected isOnline"); },
+      tap: () => { throw new Error("unexpected tap"); },
       async settle() {
         await Promise.resolve();
         events.push("settle");

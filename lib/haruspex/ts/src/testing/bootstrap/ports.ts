@@ -31,7 +31,6 @@ export function createBootstrapTestPorts(address: CastAddress, options?: {
   const store = options?.store ?? createMemoryBootstrapStore<CastAddress>();
   const ops = createMemoryDeviceOpStore();
   let social: ReturnType<typeof createPeerCoreStore> | undefined;
-  let avatarPending = true;
   let card: PeerFromLinkOptions["card"] | undefined;
   const ids = createSeqIds(address);
 
@@ -60,20 +59,11 @@ export function createBootstrapTestPorts(address: CastAddress, options?: {
           presence: { audience: material.profile.settings?.presenceAudience },
         };
       const { card, ...settings } = options;
-      const peer = createPeer({
+      return createPeer({
         ...settings, identity: { key: material.identity, card },
         transport: network.transportFor(signer.key), signer, clock, ids,
         devices: { identity: material.identity, ops },
       });
-      if (avatarPending && material.kind === "created" && material.profile.avatar !== undefined) {
-        const updated = await peer.profile.update({ avatar: material.profile.avatar });
-        if (!updated.ok) {
-          await peer.close();
-          throw new Error(`initial avatar update failed: ${updated.reason}`);
-        }
-        avatarPending = false;
-      }
-      return peer;
     },
     link: {
       async prepare(signer) {

@@ -37,9 +37,9 @@ it("only renders explicitly supplied app actions while a panel's unknown card st
     expect(host.querySelector("article button")).toBeNull();
     setActions(["accept", "decline", "dismiss"]);
     const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>("article button"));
-    expect(buttons.map(button => button.textContent)).toEqual(["accept", "decline", "dismiss"]);
+    expect(buttons.map(button => button.textContent)).toEqual(["decline", "dismiss", "accept"]);
     buttons.forEach(button => button.click());
-    expect(onAppAction.mock.calls).toEqual([["accept", "preview"], ["decline", "preview"], ["dismiss", "preview"]]);
+    expect(onAppAction.mock.calls).toEqual([["decline", "preview"], ["dismiss", "preview"], ["accept", "preview"]]);
     expect(onPanelAction).not.toHaveBeenCalled();
     expect(host.querySelector("article h3")?.textContent).toBe("item summary");
     setHandler(undefined);

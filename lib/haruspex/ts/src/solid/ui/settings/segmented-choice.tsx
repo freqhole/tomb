@@ -4,6 +4,7 @@ import { joinClasses } from "../join-classes.js";
 export interface SegmentedChoiceOption<T extends string> {
   value: T;
   label: string;
+  detail?: string;
 }
 
 export interface SegmentedChoiceClasses {
@@ -61,6 +62,8 @@ export function SegmentedChoice<T extends string>(props: SegmentedChoiceProps<T>
                 role="radio"
                 class={joinClasses("hx-segmented__option", props.classes?.option)}
                 aria-checked={checked() ? "true" : "false"}
+                aria-label={option.detail ? option.label : undefined}
+                aria-describedby={option.detail ? `${id}-option-${index()}` : undefined}
                 tabIndex={checked() ? 0 : -1}
                 disabled={props.disabled}
                 onClick={() => {
@@ -77,6 +80,9 @@ export function SegmentedChoice<T extends string>(props: SegmentedChoiceProps<T>
                 }}
               >
                 {option.label}
+                <Show when={option.detail}>
+                  <span class="hx-segmented__option-detail" id={`${id}-option-${index()}`}>{option.detail}</span>
+                </Show>
               </button>
             );
           }}

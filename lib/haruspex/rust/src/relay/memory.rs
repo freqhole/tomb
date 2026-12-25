@@ -1,19 +1,83 @@
 //! a relay store in a map; for tests and peers that keep nothing across restarts.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
 
-use super::policy::{check_put, held_expiry, RelayHeld};
-use super::store::{RelayItem, RelayPolicy, RelayPutResult, RelayStore};
+use super::policy::{bound_locator, check_binding, check_put, held_expiry, replaces, RelayHeld};
+use super::store::{
+    PurgeScope, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal, RelayStore, SlotBinding,
+    VerifiedProof,
+};
+use super::target::RelayTarget;
 use crate::error::StoreError;
 use crate::identity::PeerKey;
 use crate::social::UnixMillis;
 
 #[derive(Debug, Default)]
 pub struct MemoryRelayStore {
-    items: Mutex<HashMap<String, RelayItem>>,
+    held: Mutex<Held>,
+}
+
+#[derive(Debug, Default)]
+struct Held {
+    items: HashMap<(RelayTarget, String), RelayItem>,
+    slots: HashMap<(String, [u8; 32]), SlotBinding>,
+}
+
+impl Held {
+    fn put(
+        &mut self,
+        item: &RelayItem,
+        policy: &RelayPolicy,
+        proof: Option<RelayRefusal>,
+        any_sender: bool,
+    ) -> RelayPutResult {
+        let held = RelayHeld::tally(self.items.values(), item, any_sender);
+        let result = check_put(item, policy, &held, proof);
+        if result == RelayPutResult::Stored {
+            self.items
+                .retain(|_, held| !replaces(item, held, any_sender));
+            let stored = RelayItem {
+                expires_at: held_expiry(item, policy),
+                ..item.clone()
+            };
+            self.items
+                .insert((item.target.clone(), item.id.clone()), stored);
+        }
+        result
+    }
+
+    /// deletes the matching items, then every binding whose last item went with them.
+    fn delete(&mut self, gone: impl Fn(&RelayItem) -> bool) -> u64 {
+        let before = self.items.len();
+        self.items.retain(|_, held| !gone(held));
+        let items = &self.items;
+        self.slots.retain(|(kind, locator), _| {
+            items
+                .values()
+                .any(|held| &held.kind == kind && held.target == RelayTarget::Locator(*locator))
+        });
+        (before - self.items.len()) as u64
+    }
+
+    fn oldest_first(&self, target: &RelayTarget) -> Vec<RelayItem> {
+        let mut held: Vec<_> = self
+            .items
+            .values()
+            .filter(|held| &held.target == target)
+            .cloned()
+            .collect();
+        held.sort_by(|a, b| (a.received_at, &a.id).cmp(&(b.received_at, &b.id)));
+        held
+    }
+}
+
+impl MemoryRelayStore {
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().expect("relay store lock")
+    }
 }
 
 #[async_trait]
@@ -23,56 +87,97 @@ impl RelayStore for MemoryRelayStore {
         item: &RelayItem,
         policy: &RelayPolicy,
     ) -> Result<RelayPutResult, StoreError> {
-        let mut items = self.items.lock().expect("relay store lock");
-        let count = |matches: &dyn Fn(&RelayItem) -> bool| {
-            items.values().filter(|held| matches(held)).count() as u64
-        };
-        let held = RelayHeld {
-            duplicate: items.contains_key(&item.id),
-            total: items.len() as u64,
-            from_peer: count(&|held| held.handed_by == item.handed_by),
-            for_target: count(&|held| held.target == item.target),
-        };
-        let result = check_put(item, policy, &held);
-        if result == RelayPutResult::Stored {
-            let stored = RelayItem {
-                expires_at: held_expiry(item, policy),
-                ..item.clone()
-            };
-            items.insert(item.id.clone(), stored);
-        }
-        Ok(result)
+        Ok(self.held().put(item, policy, None, false))
     }
 
     async fn for_target(
         &self,
-        target: &PeerKey,
+        target: &RelayTarget,
         limit: usize,
     ) -> Result<Vec<RelayItem>, StoreError> {
-        let items = self.items.lock().expect("relay store lock");
-        let mut held: Vec<_> = items
-            .values()
-            .filter(|held| &held.target == target)
-            .cloned()
-            .collect();
-        held.sort_by(|a, b| (a.received_at, &a.id).cmp(&(b.received_at, &b.id)));
+        let mut held = self.held().oldest_first(target);
         held.truncate(limit);
         Ok(held)
     }
 
-    async fn remove(&self, ids: &[String]) -> Result<(), StoreError> {
-        let mut items = self.items.lock().expect("relay store lock");
-        for id in ids {
-            items.remove(id);
-        }
+    async fn get(
+        &self,
+        target: &RelayTarget,
+        ids: &[String],
+    ) -> Result<Vec<RelayItem>, StoreError> {
+        let mut held = self.held().oldest_first(target);
+        held.retain(|held| ids.contains(&held.id));
+        Ok(held)
+    }
+
+    async fn list(
+        &self,
+        target: &RelayTarget,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<RelayItem>, StoreError> {
+        let held = self.held().oldest_first(target);
+        let start = after
+            .and_then(|after| held.iter().position(|held| held.id == after))
+            .map_or(0, |at| at + 1);
+        Ok(held.into_iter().skip(start).take(limit).collect())
+    }
+
+    async fn remove(&self, target: &RelayTarget, ids: &[String]) -> Result<(), StoreError> {
+        self.held()
+            .delete(|held| &held.target == target && ids.contains(&held.id));
         Ok(())
     }
 
+    async fn retract(&self, handed_by: &PeerKey, ids: &[String]) -> Result<u64, StoreError> {
+        Ok(self
+            .held()
+            .delete(|held| &held.handed_by == handed_by && ids.contains(&held.id)))
+    }
+
+    async fn purge(&self, scope: PurgeScope) -> Result<u64, StoreError> {
+        Ok(self.held().delete(|held| match &scope {
+            PurgeScope::Target(target) => &held.target == target,
+            PurgeScope::HandedBy { target, peer } => {
+                &held.target == target && &held.handed_by == peer
+            }
+        }))
+    }
+
     async fn expire(&self, now: UnixMillis) -> Result<u64, StoreError> {
-        let mut items = self.items.lock().expect("relay store lock");
-        let before = items.len();
-        items.retain(|_, held| held.expires_at > now);
-        Ok((before - items.len()) as u64)
+        Ok(self.held().delete(|held| held.expires_at <= now))
+    }
+
+    async fn bind_and_put(
+        &self,
+        item: &RelayItem,
+        proof: &VerifiedProof,
+        policy: &RelayPolicy,
+    ) -> Result<RelayPutResult, StoreError> {
+        let locator = bound_locator(item)?;
+        let mut held = self.held();
+        let key = (item.kind.clone(), locator);
+        let binding = check_binding(held.slots.get(&key), proof, item, policy);
+        let result = held.put(item, policy, binding.as_ref().err().copied(), true);
+        if let (RelayPutResult::Stored, Ok(write_pub)) = (result, binding) {
+            let binding = SlotBinding {
+                kind: item.kind.clone(),
+                locator,
+                write_pub,
+                seq: proof.seq,
+                updated_at: item.received_at,
+            };
+            held.slots.insert(key, binding);
+        }
+        Ok(result)
+    }
+
+    async fn slot(
+        &self,
+        kind: &str,
+        locator: &[u8; 32],
+    ) -> Result<Option<SlotBinding>, StoreError> {
+        Ok(self.held().slots.get(&(kind.to_owned(), *locator)).cloned())
     }
 }
 

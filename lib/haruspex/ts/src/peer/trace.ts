@@ -25,6 +25,8 @@ export type TraceEvent = { readonly at: UnixMillis } & (
   | { readonly kind: "expired"; readonly item: string }
   /** an incoming item was dropped; `code` is the finding code. */
   | { readonly kind: "dropped"; readonly item: string | null; readonly peer: PeerKey; readonly code: string; readonly sync?: SyncFinding }
+  /** an incoming device-link hello took the open offer; the ceremony has not authenticated the offer yet. */
+  | { readonly kind: "device-link"; readonly peer: PeerKey }
   /** a peer came online or went stale. */
   | { readonly kind: "presence"; readonly peer: PeerKey; readonly online: boolean }
 );

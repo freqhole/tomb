@@ -174,7 +174,7 @@ describe("device link over the loopback", () => {
     await otherOps.put(stranger.key, [await createGenesis(stranger)]);
     const second = env.link({ signer: stranger, identity: stranger.key, ops: otherOps });
     await env.settle();
-    expect(phases(second, env.fresh)).toEqual([["failed", "refused"], ["done", undefined]]);
+    expect(phases(second, env.fresh)).toEqual([["failed", "unreachable"], ["done", undefined]]);
     expect(await otherOps.list(stranger.key)).toHaveLength(1);
   });
 

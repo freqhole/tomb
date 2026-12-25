@@ -56,6 +56,8 @@ pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
     generator.add_schema::<OfflineAnnouncementWire>("OfflineAnnouncement");
     generator.add_schema::<ProfileRequestWire>("ProfileRequest");
     generator.add_schema::<ProfileResponseWire>("ProfileResponse");
+    super::kinds::relay_items::register_types(generator);
+    super::kinds::seal_tickets::register_types(generator);
 }
 
 #[derive(Debug, Clone, PartialEq)]

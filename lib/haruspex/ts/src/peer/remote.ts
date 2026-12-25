@@ -16,13 +16,22 @@ import { parsePresenceAudience } from "../social/profile/presence.js";
 import { parseReachability } from "../social/profile/reachability.js";
 import { parseSemver } from "../version/semver.js";
 import { GroupCardSchema } from "../protocol/codegen/schema.js";
+import { settingsFields } from "../sync/records.js";
+import type { InboxCounts } from "../inbox/read-model/contracts.js";
+import type { AppConsent, AppResult } from "./apps.js";
 import type { CoreSnapshot } from "./core/core.js";
 import type { GroupResult } from "./groups.js";
+import type { OutboxCounts, OutboxResult } from "./outbox.js";
+import type { ShareCounts } from "./shares.js";
 import type {
-  Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerResult, ProfileUpdateError,
+  LocalPeer, Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerFinding, PeerResult, PeerSnapshot, ProfileUpdateError,
 } from "./api.js";
 import type { Cancel } from "./ports.js";
 import { projectSnapshot } from "./snapshot.js";
+import { createRemoteChat, wireChatThread } from "./chat-remote.js";
+import { createRemoteNotifications, wireInboxCounts, wireShareCounts } from "./notifications-remote.js";
+import { createRemoteAccess, wireAccess } from "./access-remote.js";
+import type { SettingsPatch } from "./core/settings/rules.js";
 
 export interface BridgeRequest {
   readonly method: string;
@@ -46,6 +55,9 @@ export type BridgeReply =
 
 export interface BridgeEvent {
   readonly type: string;
+  readonly item?: unknown;
+  readonly entry?: unknown;
+  readonly notification?: unknown;
 }
 
 /** everything a shell forwards: requests one way, change events the other. */
@@ -55,8 +67,48 @@ export interface Channel {
 }
 
 export type RemotePeer = Pick<Peer,
-  "snapshot" | "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
-  "setReachability" | "setPresenceAudience" | "profile" | "settings" | "devices" | "groups" | "capabilities">;
+  "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
+  "setReachability" | "setPresenceAudience" | "profile" | "devices" | "groups" | "chat" | "capabilities"> &
+  Pick<LocalPeer, "outbox" | "inbox" | "shares" | "notifications" | "subscribeEvents" | "access"> & {
+    readonly apps: Peer["apps"] & AppConsent;
+    readonly settings: Peer["settings"] & { update(patch: Omit<SettingsPatch, "knocks"> & { knocks?: "friends" | "off" }): Promise<PeerResult> };
+    snapshot(): Promise<PeerSnapshot & { readonly outbox: OutboxCounts; readonly inbox: InboxCounts; readonly shares: ShareCounts }>;
+  };
+
+const wireOutboxItem = z.object({
+  id: z.string(), kind: z.string(), payloadRef: z.string(),
+  target: z.string().transform((text, ctx) => {
+    const parsed = parsePeerKey(text);
+    if (parsed.ok) return parsed.peer_key;
+    ctx.addIssue({ code: "custom", message: "invalid outbox target" });
+    return z.NEVER;
+  }),
+  firstSentAt: z.int().nonnegative(), attempts: z.int().nonnegative(), maxAttempts: z.int().positive(),
+  nextAttemptAt: z.int().nonnegative().nullable(), lastError: z.string().optional(),
+  expiresAt: z.int().nonnegative(), status: z.enum(["pending", "waiting", "delivered", "failed", "cancelled"]),
+});
+const wireOutboxPage = z.object({ items: z.array(wireOutboxItem), next: z.string().nullable() });
+const wireOutboxCounts = z.object({ pending: z.int().nonnegative(), failed: z.int().nonnegative() });
+const wireOutboxError = z.enum(["not_found", "invalid", "expired", "failed"]);
+const queuedInvite = z.object({ value: z.string(), queued: z.literal(true) });
+
+const wireAppFailure = z.union([
+  z.object({ ok: z.literal(false), reason: z.literal("invalid_app"), detail: z.string(), error: z.enum([
+    "invalid-entry", "description-too-long", "description-control-character",
+    "icon-not-data-url", "icon-mime-not-allowed", "icon-too-large",
+  ]) }),
+  z.object({ ok: z.literal(false), reason: z.enum(["not_found", "failed"]), detail: z.string() }),
+]);
+const wireAppDone = z.union([z.object({ ok: z.literal(true) }), wireAppFailure]);
+const unsupportedAppVisibility = { ok: false, reason: "failed", detail: "app visibility is not supported by the bridge" } as const;
+const wireAppVisibility = z.enum(["public", "invite_only"]).optional();
+const wireAppList = z.union([
+  z.object({ ok: z.literal(true), value: z.array(z.object({
+    id: z.string(), name: z.string(), description: z.string().optional(), icon: z.string().optional(),
+    visibility: wireAppVisibility,
+  })) }),
+  wireAppFailure,
+]);
 
 const version = z.number().int().positive();
 const wireStatus = z.custom<ProfileStatus>((value) => validateStatus(value).ok);
@@ -90,11 +142,13 @@ const wireAvatar = z.union([
   z.object({ avatarPending: z.literal(true) }),
 ]);
 
-const settingNames = z.enum(["presence", "requests", "reachability"]);
+const settingNames = z.enum(["presence", "requests", "reachability", "knocks"]);
+const knockAudience = z.enum(["friends", "off"]);
 const wireSettings = z.object({
   presence: z.enum(["everyone", "friends", "nobody"]),
   requests: z.enum(["allowed", "not_allowed"]),
   reachability: z.enum(["open", "friends", "nobody"]),
+  knocks: knockAudience.optional(),
   locks: z.object({
     presence: z.object({
       value: z.enum(["everyone", "friends", "nobody"]), reason: z.string(),
@@ -105,8 +159,20 @@ const wireSettings = z.object({
     reachability: z.object({
       value: z.enum(["open", "friends", "nobody"]), reason: z.string(),
     }).optional(),
+    knocks: z.object({ value: knockAudience, reason: z.string() }).optional(),
   }),
 });
+
+const wireRelayConnections = z.object({
+  relays: z.array(z.object({ key: z.string().transform(peerKey), policy: z.enum(["use", "off"]) })),
+  holding: settingsFields.shape.relay_policy.unwrap().extend({
+    maxBytes: z.int().nonnegative().optional(),
+    maxBytesPerPeer: z.int().nonnegative().optional(),
+    maxBytesPerTarget: z.int().nonnegative().optional(),
+    slotFloorMs: z.int().nonnegative().optional(),
+  }),
+});
+const wireBackup = z.array(z.int().min(0).max(255)).transform(bytes => Uint8Array.from(bytes));
 
 const baseSnapshot = z.object({
   key: z.string(),
@@ -120,8 +186,14 @@ const baseSnapshot = z.object({
   audience: z.unknown(),
   reachability: z.unknown(),
   settings: wireSettings.optional(),
+  access: wireAccess.optional(),
   limits: z.record(z.string(), z.number()).optional(),
-  findings: z.array(z.object({ code: z.string(), detail: z.string() })),
+  outbox: wireOutboxCounts.optional(),
+  inbox: wireInboxCounts.optional(),
+  shares: wireShareCounts.optional(),
+  findings: z.array(z.object({ code: z.string(), detail: z.string(), count: z.int().positive().optional() })
+    .transform(({ code, detail, count }): PeerFinding =>
+      code === "requests_suppressed" && count !== undefined ? { code, detail, count } : { code, detail })),
   groups: z.object({
     owned: z.array(z.object({
       row: z.unknown(),
@@ -155,11 +227,19 @@ const baseSnapshot = z.object({
       }),
     })),
   }).optional(),
+  /** chat threads; absent from bridges without chat. */
+  chat: z.array(wireChatThread).optional(),
   /** group pictures by hash; absent from bridges that do not serve them yet. */
   groupAvatars: z.record(z.string(), z.union([
     z.object({ avatar: z.string() }).strict(), z.object({ avatarPending: z.literal(true) }).strict(),
   ])).optional(),
+  appVisibility: z.boolean().optional(),
+  relaySettings: z.boolean().optional(),
+  registeredApps: z.array(z.object({
+    app: z.string(), name: z.string(), icon: z.string().optional(), visibility: wireAppVisibility,
+  })).optional(),
 });
+const wireAppCapabilities = baseSnapshot.pick({ appVisibility: true });
 
 const deviceError = z.enum(["refused", "busy", "bad_offer", "expired", "not_active", "would_leave_no_devices"]);
 const groupError = z.enum([
@@ -276,10 +356,14 @@ function remoteLink(channel: Channel, initial: unknown): PeerDeviceLink {
 }
 
 export function createRemotePeer(channel: Channel): RemotePeer {
+  const { access, consent } = createRemoteAccess(channel);
   let supportsProfiles: boolean | undefined;
+  let supportsOutbox = false;
+  let supportsAppVisibility: boolean | undefined;
+  let supportsRelaySettings = false;
 
-  async function read(method: "snapshot" | "profileGet" | "settings_get"): Promise<unknown> {
-    const reply = await channel.call({ method, params: {} });
+  async function read(method: "snapshot" | "profileGet" | "settings_get" | "outboxList", params = {}): Promise<unknown> {
+    const reply = await channel.call({ method, params });
     if (!reply.ok) throw new Error(`${method} failed: ${reply.error.code}: ${reply.error.message}`);
     return reply.value;
   }
@@ -293,6 +377,67 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     }
   }
 
+  async function settingsCall<T>(
+    method: string, params: Record<string, unknown>, schema: z.ZodType<T>,
+  ): Promise<{ ok: true; value: T } | PeerFailure> {
+    try {
+      const reply = await channel.call({ method, params });
+      if (reply.ok) return { ok: true, value: schema.parse(reply.value) };
+      if (reply.error.code === "not_available" || reply.error.code === "unknown_method") {
+        return { ok: false, reason: "not_available", detail: reply.error.message };
+      }
+      return failure(reply);
+    } catch (error) {
+      return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  async function relayCommand(method: string, params: Record<string, unknown>): Promise<PeerResult> {
+    const result = await settingsCall(method, params, z.null());
+    return result.ok ? { ok: true } : result;
+  }
+
+  async function appCommand<T>(
+    method: string, params: Record<string, unknown>, schema: z.ZodType<AppResult<T>>,
+  ): Promise<AppResult<T>> {
+    try {
+      const reply = await channel.call({ method, params });
+      return reply.ok ? schema.parse(reply.value) : { ok: false, reason: "failed", detail: reply.error.message };
+    } catch (error) {
+      return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  async function writeApp(method: "registerApp" | "updateApp", params: Record<string, unknown>, hasVisibility: boolean) {
+    if (hasVisibility) {
+      // older bridges silently ignore the field; confirm support before sending a write.
+      if (supportsAppVisibility === undefined) {
+        try {
+          supportsAppVisibility = wireAppCapabilities.parse(await read("snapshot")).appVisibility === true;
+        } catch {
+          return unsupportedAppVisibility;
+        }
+      }
+      if (!supportsAppVisibility) return unsupportedAppVisibility;
+    }
+    return appCommand<void>(method, params, wireAppDone);
+  }
+
+  async function outboxCommand(
+    method: "outboxEnqueue" | "outboxRetry" | "outboxCancel", params: Record<string, unknown>,
+  ): Promise<OutboxResult> {
+    try {
+      const reply = await channel.call({ method, params });
+      if (reply.ok) return { ok: true, value: wireOutboxItem.parse(reply.value) };
+      const limited = limitReached(reply.error);
+      if (limited) return limited;
+      const parsed = wireOutboxError.safeParse(reply.error.code);
+      return { ok: false, reason: parsed.success ? parsed.data : "failed", detail: reply.error.message };
+    } catch (error) {
+      return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   async function groupCommand<T>(
     method: string,
     params: Record<string, unknown>,
@@ -301,6 +446,10 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     try {
       const reply = await channel.call({ method, params });
       if (reply.ok) {
+        if (method === "groupInvite" && typeof reply.value !== "string") {
+          const queued = queuedInvite.parse(reply.value);
+          return { ok: true, ...queued } as GroupResult<T>;
+        }
         return (hasValue ? { ok: true, value: reply.value as T } : { ok: true }) as GroupResult<T>;
       }
       const limited = limitReached(reply.error);
@@ -315,8 +464,12 @@ export function createRemotePeer(channel: Channel): RemotePeer {
   }
 
   const remote: RemotePeer = {
+    ...createRemoteNotifications(channel, limitReached),
+    access,
     async snapshot() {
       const wire = wireSnapshot.parse(await read("snapshot"));
+      supportsAppVisibility = wire.appVisibility === true;
+      supportsRelaySettings = wire.relaySettings === true;
       const key = peerKey(wire.key);
       const edge = friendEdgeSchema();
       const snapshot = projectSnapshot({
@@ -327,6 +480,8 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         },
         groups: (wire.groups ?? { owned: [], memberOf: [], invites: [] }) as CoreSnapshot["groups"],
         groupAvatars: new Map(Object.entries(wire.groupAvatars ?? {})),
+        chat: wire.chat,
+        registeredApps: wire.registeredApps,
         avatars: new Map(Object.entries(wire.avatars ?? {}).map(([key, avatar]) => [peerKey(key), avatar])),
         profiles: {
           own: wire.profile ?? { name: wire.name, bio: null, avatar: null, accent: null, ext: {}, status: null },
@@ -350,7 +505,14 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         devices: { currentKey: wire.deviceKey === undefined ? key : peerKey(wire.deviceKey), now: 0 },
       });
       supportsProfiles = wire.profile !== undefined;
-      return snapshot;
+      supportsOutbox = wire.outbox !== undefined;
+      return {
+        ...snapshot,
+        ...(wire.access === undefined ? {} : { access: wire.access }),
+        outbox: wire.outbox ?? { pending: 0, failed: 0 },
+        inbox: wire.inbox ?? { unread: 0, actionable: 0, byKind: {} },
+        shares: wire.shares ?? { total: 0, unread: 0 },
+      };
     },
     subscribe(listener) {
       return channel.onEvent((event) => {
@@ -361,6 +523,20 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     respondToRequest: (requestId, action) => command("respondToRequest", { requestId, action }),
     manageFriend: (personId, action, value) => command("manageFriend", { personId, action, value }),
     unblock: (personId) => command("unblock", { personId }),
+    outbox: {
+      list: async ({ limit, ...filter } = {}) => wireOutboxPage.parse(await read("outboxList", {
+        ...filter,
+        ...(limit !== undefined && Number.isFinite(limit) ? { limit: Math.max(1, Math.min(100, Math.trunc(limit))) } : {}),
+      })),
+      enqueue: (draft) => outboxCommand("outboxEnqueue", { ...draft }),
+      retry: (id) => outboxCommand("outboxRetry", { id }),
+      cancel: (id) => outboxCommand("outboxCancel", { id }),
+      subscribe: (listener) => channel.onEvent((event) => {
+        if (event.type !== "outbox.changed") return;
+        const parsed = wireOutboxItem.safeParse(event.item);
+        if (parsed.success) listener({ type: "outbox.changed", item: parsed.data });
+      }),
+    },
     groups: {
       create: (name, options) => groupCommand("groupCreate", {
         name, ...(options === undefined ? {} : { options }),
@@ -374,10 +550,24 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       leave: (groupId) => groupCommand("groupLeave", { groupId }),
     },
     setReachability: (reachability) => command("setReachability", { reachability }),
+    chat: createRemoteChat(channel, limitReached),
     setPresenceAudience: (audience) => command("setPresenceAudience", { audience }),
     settings: {
       get: async () => wireSettings.parse(await read("settings_get")),
       update: (patch) => command("settings_update", { patch }),
+      connections: () => settingsCall("settings_connections", {}, wireRelayConnections),
+      addRelay: (key) => relayCommand("settings_add_relay", { key }),
+      removeRelay: (key) => relayCommand("settings_remove_relay", { key }),
+      setRelayPolicy: (key, policy) => relayCommand("settings_set_relay_policy", { key, policy }),
+      setRelayHolding: (holdFor) => relayCommand("settings_set_relay_holding", { holdFor }),
+      exportBackup: () => settingsCall("settings_export_backup", {}, wireBackup),
+    },
+    apps: {
+      ...consent,
+      register: (app) => writeApp("registerApp", { app }, app.visibility !== undefined),
+      list: () => appCommand("listApps", {}, wireAppList),
+      update: (id, patch) => writeApp("updateApp", { id, patch }, patch.visibility !== undefined),
+      remove: (id) => appCommand("removeApp", { id }, wireAppDone),
     },
     profile: {
       get: async () => wireProfile.parse(await read("profileGet")),
@@ -403,9 +593,11 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       restoreDevice: (key) => command("restoreDevice", { key }),
     },
     capabilities: () => new Set([
-      "addFriend", "respondToRequest", "requestInbox", "requestOutcomes", "friendDirectory",
+      "addFriend", "respondToRequest", "ignoreRequest", "requestInbox", "requestOutcomes", "friendDirectory",
       "friendManagement", "friendTags", "presence", "lastSeen", "profileDisclosure",
       "settings", "groups",
+      ...(supportsRelaySettings ? ["relayList", "relayPolicy"] as const : []),
+      ...(supportsOutbox ? ["retry"] as const : []),
       ...(supportsProfiles ? ["avatarBlob", "setProfile", "versionPolicy"] as const : []),
     ]),
   };

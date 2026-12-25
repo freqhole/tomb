@@ -10,6 +10,9 @@ use super::super::core::contract::{
     snapshot_from, upsert, DeltaOperation, OpaqueSocialRecord, RecordMap, SocialDelta, SocialScope,
     SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
 };
+use super::super::core::ordered::{
+    check_entry, check_name, check_page, select_ordered_page, OrderedEntry, OrderedPage,
+};
 use super::super::{
     Decision, DecisionClaimState, EffectReport, RateWindow, RecordId, SocialOwner,
     SocialServiceResult,
@@ -29,7 +32,11 @@ struct MemoryState {
     rate_windows: BTreeMap<String, RateWindow>,
     claims: BTreeMap<String, DecisionClaimState>,
     claim_targets: BTreeMap<String, String>,
+    ordered: Ordered,
 }
+
+/// (kind, stream) to the stream's entries by id.
+type Ordered = BTreeMap<(String, String), BTreeMap<String, OrderedEntry>>;
 
 impl MemorySocialStore {
     pub fn new(owner: crate::identity::PeerKey) -> Result<Self, SocialStoreError> {
@@ -69,6 +76,7 @@ impl SocialStore for MemorySocialStore {
             rate_windows: state.rate_windows,
             claims: state.claims,
             claim_targets: state.claim_targets,
+            ordered: state.ordered,
             dirty: false,
         }))
     }
@@ -82,6 +90,7 @@ struct MemoryTransaction {
     rate_windows: BTreeMap<String, RateWindow>,
     claims: BTreeMap<String, DecisionClaimState>,
     claim_targets: BTreeMap<String, String>,
+    ordered: Ordered,
     dirty: bool,
 }
 
@@ -138,6 +147,43 @@ impl SocialTransaction for MemoryTransaction {
         compare_exchange_opaque(&mut self.records, kind, id, expected_revision, next, limits)?;
         self.dirty = true;
         Ok(())
+    }
+
+    async fn put_ordered(
+        &mut self,
+        kind: &str,
+        stream: &str,
+        entry: OrderedEntry,
+    ) -> Result<bool, SocialStoreError> {
+        check_name(kind)?;
+        check_name(stream)?;
+        check_entry(&entry)?;
+        let entries = self
+            .ordered
+            .entry((kind.to_owned(), stream.to_owned()))
+            .or_default();
+        if entries.contains_key(&entry.id) {
+            return Ok(false);
+        }
+        entries.insert(entry.id.clone(), entry);
+        self.dirty = true;
+        Ok(true)
+    }
+
+    async fn page_ordered(
+        &mut self,
+        kind: &str,
+        stream: &str,
+        page: &OrderedPage,
+    ) -> Result<Vec<OrderedEntry>, SocialStoreError> {
+        check_name(kind)?;
+        check_name(stream)?;
+        check_page(page)?;
+        Ok(self
+            .ordered
+            .get(&(kind.to_owned(), stream.to_owned()))
+            .map(|entries| select_ordered_page(entries.values(), page))
+            .unwrap_or_default())
     }
 
     async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError> {
@@ -319,6 +365,7 @@ impl SocialTransaction for MemoryTransaction {
         state.rate_windows = self.rate_windows;
         state.claims = self.claims;
         state.claim_targets = self.claim_targets;
+        state.ordered = self.ordered;
         state.version = next_version;
         Ok(())
     }

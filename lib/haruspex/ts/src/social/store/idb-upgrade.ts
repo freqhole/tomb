@@ -4,7 +4,11 @@
 
 import { normalizeTag } from "../friend/labels.js";
 
-const SOCIAL_DATABASE_VERSION = 4;
+const SOCIAL_DATABASE_VERSION = 5;
+
+/** ordered entries, one row each; the key orders a stream by time and the index finds an id. */
+export const ORDERED_STORE = "social_ordered";
+export const ORDERED_ID_INDEX = "by_entry_id";
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -60,6 +64,10 @@ export async function openSocialDatabase(databaseName: string): Promise<IDBDatab
       }
       if (!db.objectStoreNames.contains("social_claim_targets")) {
         db.createObjectStore("social_claim_targets", { keyPath: "target" });
+      }
+      if (!db.objectStoreNames.contains(ORDERED_STORE)) {
+        db.createObjectStore(ORDERED_STORE, { keyPath: ["owner", "kind", "stream", "at", "id"] })
+          .createIndex(ORDERED_ID_INDEX, ["owner", "kind", "stream", "id"], { unique: true });
       }
       if (event.oldVersion > 0 && event.oldVersion < SOCIAL_DATABASE_VERSION && req.transaction !== null) {
         const rows = req.transaction.objectStore("social_snapshot").openCursor();

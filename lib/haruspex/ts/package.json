@@ -69,6 +69,10 @@
             "types": "./dist/version/index.d.ts",
             "import": "./dist/version/index.js"
         },
+        "./seal": {
+            "types": "./dist/seal/index.d.ts",
+            "import": "./dist/seal/index.js"
+        },
         "./state": {
             "types": "./dist/state/index.d.ts",
             "import": "./dist/state/index.js"
@@ -136,6 +140,7 @@
         "generate:i18n": "node scripts/generate-i18n.mjs",
         "generate:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- generate",
         "check:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- check",
+        "build:seal-wasm": "wasm-pack build ../seal-wasm --target web --release --no-pack --no-typescript --out-name seal --out-dir ../ts/src/seal/wasm/pkg",
         "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/build-panel.mjs && node scripts/build-ui.mjs",
         "lint": "eslint .",
         "lint:circular": "madge --circular --extensions ts,tsx src/ stories/ .storybook/ && npm run lint:layers",

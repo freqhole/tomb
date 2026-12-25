@@ -144,10 +144,10 @@ describe("network settings", () => {
     try {
       const group = host.querySelector('[role="group"]')!;
       const buttons = group.querySelectorAll<HTMLButtonElement>("button");
-      buttons[1].click();
+      buttons[0].click();
       expect(props.onRemoveCancel).toHaveBeenCalledOnce();
       expect(props.onRemoveConfirm).not.toHaveBeenCalled();
-      buttons[0].click();
+      buttons[1].click();
       expect(props.onRemoveConfirm).toHaveBeenCalledWith("friend");
       expect(host.querySelectorAll('[role="group"]')).toHaveLength(1);
     } finally {

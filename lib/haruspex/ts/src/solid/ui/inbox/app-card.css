@@ -24,5 +24,4 @@
   font-size: var(--hx-type-small);
   font-weight: 700;
 }
-.hx-inbox-app-card__actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }
 .hx-inbox-app-card button:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }

@@ -116,11 +116,18 @@ impl CoreScenarioPeer {
             }
             "inviteToGroup" => {
                 let group = owned.ok_or("expected an owned group and a peer")?;
-                check(
-                    core.invite_to_group(text(&group.body, "groupId")?, peer("to")?)
-                        .await,
-                    args,
-                )
+                let result = core
+                    .invite_to_group_with_delivery(text(&group.body, "groupId")?, peer("to")?)
+                    .await;
+                if let Some(expected) = args.get("queued").and_then(Value::as_bool) {
+                    if result
+                        .as_ref()
+                        .is_ok_and(|invite| invite.queued != expected)
+                    {
+                        return Err(format!("expected queued={expected}, got {:?}", result.ok()));
+                    }
+                }
+                check(result, args)
             }
             "removeGroupMember" => {
                 let group = owned.ok_or("expected an owned group and a peer")?;

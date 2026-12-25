@@ -1,5 +1,5 @@
 import { createUniqueId, Show, type JSX } from "solid-js";
-import { BackButton, Button, Heading, Inline } from "../../primitives/index.js";
+import { BackButton, Button, Heading } from "../../primitives/index.js";
 
 export interface ScreenProps {
   title: JSX.Element;
@@ -39,12 +39,12 @@ export function Screen(props: ScreenProps) {
 export function Sheet(props: SheetProps) {
   const form = createUniqueId();
   return <Screen {...props} stickyBottom={<footer data-sheet-footer>
-    <Inline gap="sm">
+    <div class="hx-actions">
       <Button variant="ghost" onClick={props.onCancel}>{props.cancelLabel}</Button>
       <Button form={form} type="submit" variant="primary" disabled={props.submitDisabled} loading={props.submitting}>
         {props.submitLabel}
       </Button>
-    </Inline>
+    </div>
   </footer>}>
     <form id={form} onSubmit={event => {
       event.preventDefault();

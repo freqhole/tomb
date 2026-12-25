@@ -312,4 +312,97 @@ pub(crate) async fn run(store: &dyn SocialStore, owner: PeerKey) {
     }
 
     super::social_edges::run(store, owner).await;
+    ordered(store).await;
+}
+
+/// both adapters page a stream like `select_ordered_page`, keep the first write of an id, keep
+/// streams apart, and persist entries across transactions.
+async fn ordered(store: &dyn SocialStore) {
+    use crate::social::{select_ordered_page, OrderedCursor, OrderedEntry, OrderedPage};
+    let entries: Vec<_> = [("c", 2), ("a", 1), ("b", 2), ("d", 3), ("e", 3)]
+        .into_iter()
+        .map(|(id, at)| OrderedEntry {
+            id: id.to_owned(),
+            at,
+            value: json!({ "text": id }),
+        })
+        .collect();
+    let mut transaction = store.begin().await.unwrap();
+    for entry in &entries {
+        assert!(transaction
+            .put_ordered("chat_message", "thread", entry.clone())
+            .await
+            .unwrap());
+    }
+    let mut again = entries[0].clone();
+    again.value = json!("changed");
+    assert!(!transaction
+        .put_ordered("chat_message", "thread", again)
+        .await
+        .unwrap());
+    transaction
+        .put_ordered("chat_message", "other", entries[0].clone())
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    let cursor = |at, id: &str| OrderedCursor {
+        at,
+        id: id.to_owned(),
+    };
+    let mut transaction = store.begin().await.unwrap();
+    for page in [
+        OrderedPage::Before {
+            cursor: None,
+            limit: 2,
+        },
+        OrderedPage::Before {
+            cursor: Some(cursor(3, "d")),
+            limit: 2,
+        },
+        OrderedPage::Before {
+            cursor: Some(cursor(1, "a")),
+            limit: 5,
+        },
+        OrderedPage::After {
+            cursor: cursor(2, "b"),
+            limit: 2,
+        },
+        OrderedPage::After {
+            cursor: cursor(3, "e"),
+            limit: 2,
+        },
+    ] {
+        assert_eq!(
+            transaction
+                .page_ordered("chat_message", "thread", &page)
+                .await
+                .unwrap(),
+            select_ordered_page(&entries, &page),
+            "{page:?}"
+        );
+    }
+    let other = OrderedPage::Before {
+        cursor: None,
+        limit: 500,
+    };
+    assert_eq!(
+        transaction
+            .page_ordered("chat_message", "other", &other)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(transaction
+        .page_ordered(
+            "chat_message",
+            "thread",
+            &OrderedPage::Before {
+                cursor: None,
+                limit: 0,
+            },
+        )
+        .await
+        .is_err());
+    transaction.rollback().await;
 }

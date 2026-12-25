@@ -112,6 +112,17 @@ async fn seeded_peer(
     messages: Arc<Mutex<Vec<String>>>,
     sync: bool,
 ) -> PeerCore {
+    seeded_peer_with(name, network, clock, messages, sync, |_| {}).await
+}
+
+async fn seeded_peer_with(
+    name: &str,
+    network: &LoopbackNetwork,
+    clock: Arc<ManualClock>,
+    messages: Arc<Mutex<Vec<String>>>,
+    sync: bool,
+    configure: impl FnOnce(&mut PeerOptions),
+) -> PeerCore {
     let seed = CastSeed::load(name.to_owned()).unwrap();
     let person = &seed.world.people[name];
     let settings = seed.world.settings[name];
@@ -124,6 +135,7 @@ async fn seeded_peer(
     });
     let material = BootstrapMaterial::created(cast_secret(&person.seed), profile).unwrap();
     let social = Arc::new(MemorySocialStore::new(material.identity.clone()).unwrap());
+    grant_peer_core(social.as_ref()).await.unwrap();
     let identity = SenderProfile {
         name: person.name.clone(),
         bio: Some(person.bio.clone()),
@@ -132,7 +144,7 @@ async fn seeded_peer(
     };
     seed_social(
         &seed,
-        social.as_ref(),
+        social.clone(),
         &material,
         &identity,
         &(clock.clone() as Arc<dyn Clock>),
@@ -166,7 +178,299 @@ async fn seeded_peer(
         device_options.sync = Some(PeerSyncOptions::default());
     }
     options.devices = Some(device_options);
+    configure(&mut options);
     PeerCore::open(options).unwrap()
+}
+
+#[tokio::test]
+async fn shared_seed_and_share_intake_match_the_inbox() {
+    use crate::{
+        inbox::{InboxStore, InsertResult, ShareRecipient},
+        peer::{InboxCommandError, InboxEntryState, ShareCounts, ShareDraft, ShareFilter},
+        social::SocialLimitName,
+    };
+    use serde_json::{json, Value};
+
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../fixtures/peer/shares.json")).unwrap();
+    let cast: Value =
+        serde_json::from_str(include_str!("../../../fixtures/world/cast-shares.json")).unwrap();
+    let network = LoopbackNetwork::default();
+    let clock = Arc::new(ManualClock::default());
+    let messages = Arc::new(Mutex::new(Vec::new()));
+    let delivered = Arc::new(Mutex::new(Vec::new()));
+    let mut store = None;
+    let nancy = seeded_peer_with(
+        "nancy",
+        &network,
+        clock.clone(),
+        messages.clone(),
+        false,
+        |options| {
+            options.limits = SocialLimits::resolve([(
+                SocialLimitName::Shares,
+                fixture["send"]["shareLimit"].as_f64().unwrap(),
+            )]);
+        },
+    )
+    .await;
+    let sluggo = seeded_peer_with(
+        "sluggo",
+        &network,
+        clock.clone(),
+        messages.clone(),
+        false,
+        |options| {
+            store = Some(options.store.clone());
+            let delivered = delivered.clone();
+            options.notify = Some(Arc::new(move |item| delivered.lock().unwrap().push(item)));
+        },
+    )
+    .await;
+    let filters = ShareFilter::default();
+    let counts = nancy.snapshot().await.unwrap().shares;
+    assert_eq!(
+        counts,
+        ShareCounts {
+            total: 2,
+            unread: 2
+        }
+    );
+    let seeded = nancy.shares().list(filters.clone()).await.unwrap();
+    for spec in cast["shares"].as_array().unwrap() {
+        assert!(seeded.items.iter().any(|item| {
+            json!(item.app) == spec["app"] && item.summary.values["title"] == spec["title"]
+        }));
+    }
+    assert_eq!(
+        sluggo.snapshot().await.unwrap().shares,
+        ShareCounts::default()
+    );
+
+    let cast_seed = CastSeed::load("nancy".into()).unwrap();
+    let key = |name: &str| cast_peer(&cast_seed.world.people[name]);
+    let draft = |recipients| {
+        let mut input = fixture["draft"].clone();
+        input["recipients"] = json!(recipients);
+        serde_json::from_value::<ShareDraft>(input).unwrap()
+    };
+    let friend = |name| ShareRecipient::Friend { peer: key(name) };
+    let group = ShareRecipient::Group {
+        group: "group-record-club".into(),
+    };
+    let shares = nancy.shares();
+    let before = messages.lock().unwrap().len();
+    let no_wire = shares
+        .send(draft(vec![group.clone(), friend("sluggo")]))
+        .await
+        .unwrap_err();
+    assert_eq!(no_wire.code(), fixture["send"]["noWire"]);
+    assert_eq!(messages.lock().unwrap().len(), before);
+    assert_eq!(
+        sluggo
+            .shares()
+            .send(draft(vec![group.clone()]))
+            .await
+            .unwrap_err()
+            .code(),
+        fixture["send"]["groupUnavailable"]
+    );
+    assert_eq!(
+        shares
+            .send(draft(vec![friend("fritzi")]))
+            .await
+            .unwrap_err()
+            .code(),
+        fixture["send"]["stranger"]
+    );
+    let capped = shares
+        .send(draft(vec![group, friend("rollo")]))
+        .await
+        .unwrap_err();
+    assert_eq!(capped.code(), fixture["send"]["tooMany"]);
+    assert!(
+        matches!(capped, crate::peer::ShareFailure::LimitReached(limit)
+        if limit.limit == SocialLimitName::Shares && json!(limit.max) == fixture["send"]["shareLimit"] && limit.current == 2)
+    );
+    assert_eq!(nancy.snapshot().await.unwrap().outbox.pending, 0);
+    let mut remote_draft = fixture["draft"].clone();
+    remote_draft["recipients"] = json!([friend("sluggo"), friend("rollo")]);
+    let reply = crate::peer::bridge_handle(
+        &nancy,
+        json!({"method":"shares_send","params":{"draft":remote_draft}}),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], fixture["send"]["tooMany"]);
+    assert_eq!(reply["error"]["limit"], "shares");
+    assert_eq!(reply["error"]["max"], fixture["send"]["shareLimit"]);
+
+    let expiry = clock.now().get() + fixture["receive"]["ttlMs"].as_i64().unwrap();
+    let item: InboxItemDelivery = serde_json::from_value(json!({
+        "source_item_id": fixture["receive"]["sourceItemId"], "kind": "share",
+        "app": fixture["draft"]["appId"], "from": key("nancy"), "to": [key("sluggo")],
+        "summary": fixture["draft"]["summary"], "open": [fixture["draft"]["payloadRef"]],
+        "actions": ["open", "dismiss"], "expires_at": expiry, "ext": {}, "extra": {},
+    }))
+    .unwrap();
+    let shares = sluggo.shares();
+    assert_eq!(
+        shares
+            .receive(&key("fritzi"), item.clone())
+            .await
+            .unwrap_err()
+            .code(),
+        "invalid_share"
+    );
+    let mut stranger = item.clone();
+    stranger.from = key("fritzi");
+    assert_eq!(
+        shares
+            .receive(&stranger.from.clone(), stranger)
+            .await
+            .unwrap_err()
+            .code(),
+        fixture["send"]["stranger"]
+    );
+    let mut expired = item.clone();
+    expired.expires_at = clock.now().get();
+    assert_eq!(
+        shares
+            .receive(&key("nancy"), expired)
+            .await
+            .unwrap_err()
+            .code(),
+        "expired"
+    );
+    assert_eq!(
+        shares.receive(&key("nancy"), item.clone()).await.unwrap(),
+        InsertResult::Inserted
+    );
+    assert_eq!(
+        shares.receive(&key("nancy"), item.clone()).await.unwrap(),
+        InsertResult::Duplicate
+    );
+    let mut collision = item.clone();
+    collision.summary.title.push_str(" changed");
+    assert_eq!(
+        shares
+            .receive(&key("nancy"), collision)
+            .await
+            .unwrap_err()
+            .code(),
+        "invalid_share"
+    );
+    sluggo.idle().await.unwrap();
+    let inbox = SocialInboxStore::for_peer(store.unwrap());
+    let page = shares
+        .list(ShareFilter {
+            app: Some(item.app.clone()),
+            unread: Some(true),
+            ..filters.clone()
+        })
+        .await
+        .unwrap();
+    let row = &page.items[0];
+    assert_eq!(json!(row.state), fixture["receive"]["states"][0]);
+    let all_shares = || async { shares.list(filters.clone()).await.unwrap() };
+    let state = |phase: usize| fixture["receive"]["states"][phase].clone();
+    assert_eq!(
+        sluggo.snapshot().await.unwrap().shares,
+        ShareCounts {
+            total: 1,
+            unread: 1
+        }
+    );
+    assert_eq!(
+        delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == "share")
+            .map(|event| &event.entry_id)
+            .collect::<Vec<_>>(),
+        [&row.id]
+    );
+    shares.mark_read(&row.id).await.unwrap();
+    assert_eq!(json!(all_shares().await.items[0].state), state(1));
+    sluggo.inbox().act(&row.id, "dismiss").await.unwrap();
+    assert_eq!(all_shares().await.total, 0);
+    assert_eq!(
+        json!(
+            shares
+                .list(ShareFilter {
+                    dismissed: Some(true),
+                    ..filters.clone()
+                })
+                .await
+                .unwrap()
+                .items[0]
+                .state
+        ),
+        state(2)
+    );
+    shares.restore(&row.id).await.unwrap();
+    assert_eq!(json!(all_shares().await.items[0].state), state(3));
+    assert_eq!(
+        shares.restore(&row.id).await,
+        Err(InboxCommandError::InvalidState)
+    );
+    assert_eq!(
+        sluggo.inbox().act(&row.id, "open").await.unwrap().open,
+        Some(item.open.clone())
+    );
+
+    let mut stored = inbox.get(&row.target.id).await.unwrap().unwrap();
+    stored.envelope.id = "legacy-dismissed".into();
+    stored.body.state = crate::inbox::InboxState::Dismissed;
+    assert_eq!(
+        inbox.insert_received(&stored).await.unwrap(),
+        InsertResult::Inserted
+    );
+    let reply = crate::peer::bridge_handle(
+        &sluggo,
+        json!({"method":"shares_list","params":{"dismissed":true}}),
+    )
+    .await;
+    assert_eq!(reply["value"]["items"][0]["id"], "item:legacy-dismissed");
+    let reply = crate::peer::bridge_handle(
+        &sluggo,
+        json!({"method":"shares_restore","params":{"id":"item:legacy-dismissed"}}),
+    )
+    .await;
+    assert_eq!(reply, json!({"ok":true,"value":{}}));
+    assert!(all_shares()
+        .await
+        .items
+        .iter()
+        .all(|row| row.state == InboxEntryState::Read));
+    assert_eq!(
+        sluggo
+            .inbox()
+            .act("item:legacy-dismissed", "open")
+            .await
+            .unwrap()
+            .open,
+        Some(item.open)
+    );
+    clock
+        .advance(fixture["receive"]["ttlMs"].as_i64().unwrap())
+        .unwrap();
+    assert_eq!(
+        sluggo.snapshot().await.unwrap().shares,
+        ShareCounts::default()
+    );
+    sluggo.idle().await.unwrap();
+    assert_eq!(
+        delivered
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| event.kind == "share")
+            .count(),
+        1
+    );
+    nancy.shutdown().await.unwrap();
+    sluggo.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -222,6 +526,31 @@ async fn seeded_friends_are_online_without_request_exchange() {
         .outbound_requests
         .iter()
         .all(|request| request.body.status != FriendRequestStatus::Pending));
+}
+
+#[tokio::test]
+async fn seeded_ignored_identity_suppresses_without_a_reply() {
+    let network = LoopbackNetwork::default();
+    let clock = Arc::new(ManualClock::default());
+    let messages = Arc::new(Mutex::new(Vec::new()));
+    let sluggo = seeded_peer("sluggo", &network, clock.clone(), messages.clone(), false).await;
+    let fritzi = seeded_peer("fritzi", &network, clock, messages, false).await;
+    fritzi
+        .add_friend(sluggo.snapshot().await.unwrap().social.local_peer, None)
+        .await
+        .unwrap();
+    network.settle().await.unwrap();
+    let sluggo = sluggo.snapshot().await.unwrap();
+    assert!(sluggo.social.pending_requests.is_empty());
+    assert!(sluggo
+        .findings
+        .iter()
+        .any(|finding| finding.code == "requests_suppressed" && finding.count == Some(1)));
+    let fritzi = fritzi.snapshot().await.unwrap();
+    assert!(fritzi.social.outbound_requests.iter().any(|request| {
+        request.body.to.key == sluggo.social.local_peer
+            && request.body.status == FriendRequestStatus::Pending
+    }));
 }
 
 #[tokio::test]
@@ -426,6 +755,57 @@ async fn linked_bootstrap_starts_sync_and_learns_existing_friends() {
 }
 
 #[tokio::test]
+async fn created_identities_exchange_a_friend_request_through_bootstrap_start() {
+    let network = LoopbackNetwork::default();
+    let clock = Arc::new(ManualClock::default());
+    let mut peers = Vec::new();
+    for name in ["alpha", "bravo"] {
+        let mut options = BootstrapOptions::new("unused-created-data");
+        options.memory = true;
+        let runtime = Runtime {
+            options,
+            clock: clock.clone(),
+            seed: None,
+        };
+        let material = BootstrapMaterial::created(
+            runtime.generate().await.unwrap(),
+            CreateIdentityInput::new(name),
+        )
+        .unwrap();
+        let transport = LoopbackBootstrapLink {
+            network: network.clone(),
+            messages: Arc::default(),
+        }
+        .prepare(&material.key)
+        .await
+        .unwrap();
+        let peer = runtime.start(&material, Some(transport)).await.unwrap();
+        peers.push((material.identity, peer));
+    }
+    let [(alpha_key, alpha), (bravo_key, bravo)] = <[_; 2]>::try_from(peers).ok().unwrap();
+
+    alpha.add_friend(bravo_key, None).await.unwrap();
+    network.settle().await.unwrap();
+    let request = bravo
+        .snapshot()
+        .await
+        .unwrap()
+        .social
+        .pending_requests
+        .remove(0);
+    assert_eq!(request.body.from.key, alpha_key);
+    bravo
+        .accept_request(&alpha_key, &RequestId::new(request.envelope.id).unwrap())
+        .await
+        .unwrap();
+    network.settle().await.unwrap();
+    let edges = alpha.snapshot().await.unwrap().social.edges;
+    assert!(edges
+        .iter()
+        .any(|edge| edge.status == crate::friend::FriendStatus::Accepted));
+}
+
+#[tokio::test]
 async fn invalid_seed_tags_fail_before_any_friend_edge_is_stored() {
     let mut seed = CastSeed::load("nancy".to_owned()).unwrap();
     seed.world.friends[0].tags = vec![" ".to_owned()];
@@ -433,7 +813,7 @@ async fn invalid_seed_tags_fail_before_any_friend_edge_is_stored() {
     let mut profile = CreateIdentityInput::new(person.name.clone());
     profile.bio = Some(person.bio.clone());
     let material = BootstrapMaterial::created(cast_secret(&person.seed), profile).unwrap();
-    let store = MemorySocialStore::new(material.identity.clone()).unwrap();
+    let store = Arc::new(MemorySocialStore::new(material.identity.clone()).unwrap());
     let identity = SenderProfile {
         name: person.name.clone(),
         bio: Some(person.bio.clone()),
@@ -453,7 +833,7 @@ async fn invalid_seed_tags_fail_before_any_friend_edge_is_stored() {
         BootstrapError::Failed { .. }
     ));
 
-    let error = seed_social(&seed, &store, &material, &identity, &clock)
+    let error = seed_social(&seed, store.clone(), &material, &identity, &clock)
         .await
         .unwrap_err();
     assert!(matches!(error, BootstrapError::Failed { .. }));
@@ -473,7 +853,7 @@ async fn non_friend_seed_group_members_fail_before_any_group_record_is_written()
     let material =
         BootstrapMaterial::created(cast_secret(&person.seed), CreateIdentityInput::new("nancy"))
             .unwrap();
-    let store = MemorySocialStore::new(material.identity.clone()).unwrap();
+    let store = Arc::new(MemorySocialStore::new(material.identity.clone()).unwrap());
     let identity = SenderProfile {
         name: person.name.clone(),
         bio: Some(person.bio.clone()),
@@ -490,7 +870,7 @@ async fn non_friend_seed_group_members_fail_before_any_group_record_is_written()
     };
     assert!(runtime.start(&material, None).await.is_err());
 
-    let error = seed_social(&seed, &store, &material, &identity, &clock)
+    let error = seed_social(&seed, store.clone(), &material, &identity, &clock)
         .await
         .unwrap_err();
     assert!(error.to_string().contains("not a friend of its owner"));
@@ -501,4 +881,21 @@ async fn non_friend_seed_group_members_fail_before_any_group_record_is_written()
         .unwrap()
         .is_empty());
     tx.rollback().await;
+}
+
+#[tokio::test]
+async fn seeded_chat_history_and_read_markers_match_the_cast() {
+    let network = LoopbackNetwork::default();
+    let clock = Arc::new(ManualClock::default());
+    let messages = Arc::new(Mutex::new(Vec::new()));
+    let nancy = seeded_peer("nancy", &network, clock.clone(), messages.clone(), false).await;
+    let sluggo = seeded_peer("sluggo", &network, clock, messages, false).await;
+    let chat = nancy.snapshot().await.unwrap().chat;
+    let threads: Vec<_> = chat
+        .threads
+        .iter()
+        .map(|thread| (thread.id.as_str(), thread.unread))
+        .collect();
+    assert_eq!(threads, [("chat-nancy-rollo", 2), ("chat-nancy-sluggo", 1)]);
+    assert_eq!(sluggo.snapshot().await.unwrap().chat.unread_total, 0);
 }

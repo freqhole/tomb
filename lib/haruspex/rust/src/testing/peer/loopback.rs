@@ -10,7 +10,7 @@ use tokio::{sync::mpsc, task::JoinSet};
 
 use crate::{
     identity::PeerKey,
-    peer::{Cancel, DialError, DialErrorKind, Stream, StreamHandler, Transport},
+    peer::{Cancel, DialError, DialErrorKind, ReachableHandler, Stream, StreamHandler, Transport},
 };
 
 type Inbox = (
@@ -22,11 +22,16 @@ type Inbox = (
 struct State {
     offline: HashSet<PeerKey>,
     handlers: HashMap<PeerKey, BTreeMap<u64, StreamHandler>>,
+    reachable: HashMap<u64, (PeerKey, ReachableHandler)>,
     next_handler: u64,
     connections: Vec<Weak<Connection>>,
     tasks: JoinSet<io::Result<()>>,
     dials: HashMap<PeerKey, HashMap<PeerKey, usize>>,
+    tap: Option<Tap>,
 }
+
+/// every frame sent on the network once a tap is set, for checks on what crossed the wire.
+pub(crate) type Tap = Arc<Mutex<Vec<Vec<u8>>>>;
 
 /// in-process transports with deterministic frame ordering and tracked inbound handlers.
 #[derive(Clone, Default)]
@@ -53,11 +58,27 @@ impl LoopbackNetwork {
         !self.0.lock().unwrap().offline.contains(peer)
     }
 
+    /// starts recording every frame sent from now on and returns the record.
+    pub(crate) fn tap(&self) -> Tap {
+        self.0
+            .lock()
+            .unwrap()
+            .tap
+            .get_or_insert_with(Tap::default)
+            .clone()
+    }
+
     /// going offline closes all open streams to and from the peer.
     pub fn set_online(&self, peer: &PeerKey, online: bool) {
         let mut state = self.0.lock().unwrap();
         if online {
-            state.offline.remove(peer);
+            if state.offline.remove(peer) {
+                let watchers = state.reachable.values().cloned().collect::<Vec<_>>();
+                drop(state);
+                for (local, notify) in watchers {
+                    notify((&local != peer).then(|| peer.clone()));
+                }
+            }
         } else {
             state.offline.insert(peer.clone());
             state.connections.retain(|weak| {
@@ -163,6 +184,7 @@ impl Transport for LoopbackTransport {
             from: self.key.clone(),
             to: to.clone(),
             channels: Mutex::new(Some(Channels { caller, targets })),
+            tap: state.tap.clone(),
         });
         state.connections.retain(|weak| weak.strong_count() != 0);
         state.connections.push(Arc::downgrade(&connection));
@@ -208,6 +230,22 @@ impl Transport for LoopbackTransport {
             drop(removed);
         })
     }
+
+    fn on_reachable(&self, handler: ReachableHandler) -> Cancel {
+        let id = {
+            let mut state = self.network.0.lock().unwrap();
+            let id = state.next_handler;
+            state.next_handler += 1;
+            state.reachable.insert(id, (self.key.clone(), handler));
+            id
+        };
+        let network = Arc::downgrade(&self.network.0);
+        Cancel::new(move || {
+            if let Some(network) = network.upgrade() {
+                network.lock().unwrap().reachable.remove(&id);
+            }
+        })
+    }
 }
 
 struct Channels {
@@ -219,6 +257,7 @@ struct Connection {
     from: PeerKey,
     to: PeerKey,
     channels: Mutex<Option<Channels>>,
+    tap: Option<Tap>,
 }
 
 impl Connection {
@@ -254,6 +293,9 @@ impl Stream for Endpoint {
         let channels = channels.as_ref().ok_or_else(|| {
             io::Error::new(io::ErrorKind::BrokenPipe, "loopback stream is closed")
         })?;
+        if let Some(tap) = &self.connection.tap {
+            tap.lock().unwrap().push(frame.clone());
+        }
         // a dropped reader no longer observes deliveries, but does not close other readers.
         if self.is_caller {
             for target in &channels.targets {

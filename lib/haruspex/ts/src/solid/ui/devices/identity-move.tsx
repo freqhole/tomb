@@ -21,11 +21,11 @@ export function IdentityMove(props: { model: IdentityMoveView; onDecision: (deci
       </Show>
       <Switch>
         <Match when={props.model.status === "review"}>
-          <div class="hx-flow__actions">
+          <div class="hx-actions">
+            <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("decline")}>{t("devices-move-decline")}</button>
             <button type="button" class="hx-button hx-button--primary" onClick={() => props.onDecision("accept")}>
               {t(props.model.side === "source" ? "devices-move-request" : "devices-move-accept")}
             </button>
-            <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("decline")}>{t("devices-move-decline")}</button>
           </div>
         </Match>
         <Match when={props.model.status === "waiting"}>

@@ -56,9 +56,21 @@ impl Context {
         let verdict = evaluate_peer(remote.agent.as_ref(), &agreed, policy);
         let mut verdicts = self.versions.0.lock().unwrap();
         if verdicts.get(peer) != Some(&verdict) {
+            let minimum = match &verdict {
+                Verdict::UpdateRequired { min, .. } => Some(min.to_string()),
+                _ => None,
+            };
             verdicts.insert(peer.clone(), verdict);
             drop(verdicts);
-            self.changed();
+            if let Some(version) = minimum {
+                use crate::peer::core::notifications::{entry, person};
+                let mut row = entry("security", &format!("version:{}:{version}", peer.canonical_text().unwrap_or_default()),
+                    self.options.clock.now().get(), Some(person(peer, None)), "policy-update-required-detail");
+                row.summary.values.insert("version".to_owned(), version.into());
+                self.add_inbox_entry(row);
+            } else {
+                self.changed();
+            }
         }
     }
 

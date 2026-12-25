@@ -1,0 +1,16 @@
+{
+  "name": "friend-request-malformed-apps-hint",
+  "cast": ["fritzi", "sluggo"],
+  "peers": {
+    "sluggo": { "apps": { "a": "alpha", "b": "beta" } },
+    "fritzi": { "apps": { "a": "sender a", "b": "sender b" }, "sends": "malformed-apps" }
+  },
+  "steps": [
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "fritzi", "status": "pending", "relayed": false, "sharedApps": null }] } } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "peer": "fritzi", "expect": { "friends": { "$length": 1 } } }
+  ]
+}

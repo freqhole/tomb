@@ -51,6 +51,8 @@ pub type StreamHandler = Arc<
         + Sync,
 >;
 
+pub type ReachableHandler = Arc<dyn Fn(Option<PeerKey>) + Send + Sync>;
+
 /// a transport addresses a peer by identity key, not by an adapter-specific endpoint id.
 #[async_trait]
 pub trait Transport: Send + Sync {
@@ -62,6 +64,12 @@ pub trait Transport: Send + Sync {
 
     /// registers for inbound streams with the remote key authenticated by the transport.
     fn on_stream(&self, handler: StreamHandler) -> Cancel;
+
+    /// reports a newly reachable identity, or `None` when local connectivity returns.
+    /// peers also observe verified arrivals, so transports without a signal can use the default.
+    fn on_reachable(&self, _handler: ReachableHandler) -> Cancel {
+        Cancel::new(|| {})
+    }
 
     /// closes transport resources; safe to call more than once.
     /// transports that own resources must override the default no-op.

@@ -4,6 +4,9 @@ import { useT } from "../i18n/context.jsx";
 
 export type InboxAppCardAction = "accept" | "decline" | "dismiss";
 
+// the rejecting action leads the row and accept always lands last, whatever order the host lists them in.
+const actionOrder: Record<InboxAppCardAction, number> = { decline: 0, dismiss: 1, accept: 2 };
+
 export interface InboxAppCardProps {
   id: string;
   app: string;
@@ -27,8 +30,8 @@ export function InboxAppCard(props: InboxAppCardProps) {
       {props.children}
       <Show when={props.detail}><p>{props.detail}</p></Show>
       <Show when={props.onAction && props.actions?.length}>
-        <div class="hx-inbox-app-card__actions">
-          <For each={props.actions}>{action => (
+        <div class="hx-actions">
+          <For each={[...props.actions ?? []].sort((a, b) => actionOrder[a] - actionOrder[b])}>{action => (
             <button
               type="button"
               class={joinClasses("hx-button", action === "accept" ? "hx-button--primary" : "hx-button--secondary")}

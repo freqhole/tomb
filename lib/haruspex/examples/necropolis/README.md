@@ -28,6 +28,23 @@ networking is unavailable, the cast members still start with their seeded relati
 them offline. set `NANCY_PORT` or `SLUGGO_PORT` if the default ports are occupied. the script is
 manual and is not part of CI.
 
+## web ui on the rust peer
+
+```sh
+make -C lib/haruspex/examples necropolis-rust NAME=nancy [PORT=5173] [BRIDGE_PORT=7357]
+```
+
+this starts the seeded cli peer with `--serve-bridge <port> --token <token>`
+(`haruspex::testing::serve_bridge`, loopback only) and the web dev server, then prints a url like
+`http://127.0.0.1:5173/?bridge=http://127.0.0.1:7357&token=...`. with a `bridge` parameter the
+web app talks to that rust peer through `createHttpChannel` from `@freqhole/haruspex/testing`
+instead of opening its own peer, so the same ui runs on the rust peer without a desktop window.
+run a second pair with other `NAME`, `PORT` and `BRIDGE_PORT` values to see two rust peers.
+
+in dev (`vite serve`) every example resolves `@freqhole/haruspex/*` to `lib/haruspex/ts/src`
+(`examples/haruspex-source.ts`), so library edits show up without `npm run build`; production
+builds still use the package's `dist/`.
+
 ## desktop shell
 
 all Tauri dependencies, permissions, configuration and bridge code live in `shell/`. update

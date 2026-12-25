@@ -50,6 +50,7 @@ export const FriendAcceptSchema = z.object({
   requestId: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
   resolvedAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
   requestDeadline: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
+  tickets: z.unknown().optional(),
   signature: z.preprocess((value) => value === null ? undefined : value, FriendSignatureWireSchema.optional()),
   authority: z.preprocess((value) => value === null ? undefined : value, FriendAuthorityWireSchema.optional())
 });
@@ -88,6 +89,8 @@ export const FriendRequestSchema = z.object({
   sentAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
   expiresAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
   message: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
+  apps: z.unknown().optional(),
+  tickets: z.unknown().optional(),
   signature: z.preprocess((value) => value === null ? undefined : value, FriendSignatureWireSchema.optional()),
   authority: z.preprocess((value) => value === null ? undefined : value, FriendAuthorityWireSchema.optional())
 });
@@ -285,4 +288,163 @@ export const ProfileResponseSchema = z.object({
   status: ProfileStatusSchema
 });
 export type ProfileResponse = z.infer<typeof ProfileResponseSchema>;
+
+export const RelayAckSchema = z.object({
+  type: z.literal('haruspex:relay-ack'),
+  v: z.number().int().nonnegative().max(2).default(1),
+  id: z.string().min(1).max(128),
+  result: z.union([z.literal('stored'), z.literal('duplicate'), z.literal('refused')]),
+  reason: z.union([z.literal('not_a_friend'), z.literal('policy_off'), z.literal('too_large'), z.literal('expired'), z.literal('full'), z.literal('too_many_from_peer'), z.literal('too_many_for_target'), z.literal('invalid'), z.literal('kind_not_allowed'), z.literal('suite_not_allowed'), z.literal('rate_limited'), z.literal('quota_bytes'), z.literal('bad_proof'), z.literal('slot_conflict'), z.literal('app_not_allowed'), z.literal('target_not_allowed')]).optional(),
+  granted_ttl_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional()),
+  retry_after_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional())
+});
+export type RelayAck = z.infer<typeof RelayAckSchema>;
+
+export const RelayGetSchema = z.discriminatedUnion('by', [z.object({
+  type: z.literal('haruspex:relay-get'),
+  v: z.literal(2),
+  by: z.literal('id'),
+  ids: z.array(z.string().min(1).max(128)).max(20)
+}), z.object({
+  type: z.literal('haruspex:relay-get'),
+  v: z.literal(2),
+  by: z.literal('locator'),
+  kind: z.literal('haruspex:backup'),
+  target: z.string().regex(/^locator:[0-9a-f]{64}$/)
+})]);
+export type RelayGet = z.infer<typeof RelayGetSchema>;
+
+export const RelayInfoSchema = z.object({
+  type: z.literal('haruspex:relay-info'),
+  v: z.literal(2)
+});
+export type RelayInfo = z.infer<typeof RelayInfoSchema>;
+
+export const RelayItemsSchema = z.object({
+  type: z.literal('haruspex:relay-items'),
+  v: z.number().int().nonnegative().max(2).default(1),
+  items: z.array(z.object({
+  id: z.string().min(1).max(128),
+  kind: z.string().min(1).max(64),
+  payload: z.string().max(1398102).regex(/^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$/),
+  suite: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(32).optional()),
+  slot: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(128).optional()),
+  remaining_ttl_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional())
+})).max(20)
+}).refine((frame) => frame.v >= 2 || frame.items.every((item) => item.payload.length <= 21846), { message: 'a version 1 payload is at most 16384 bytes' });
+export type RelayItems = z.infer<typeof RelayItemsSchema>;
+
+export const RelayLimitsSchema = z.object({
+  type: z.literal('haruspex:relay-limits'),
+  v: z.literal(2),
+  class: z.union([z.literal('friend'), z.literal('hub')]),
+  relay_version: z.number().int().nonnegative().max(4294967295),
+  apps: z.union([z.literal('any'), z.array(z.string().min(1).max(64)).max(64)]),
+  kinds: z.record(z.string().min(1).max(64), z.object({
+  allowed: z.boolean(),
+  suites: z.array(z.string().min(1).max(32)).max(64),
+  max_payload_bytes: z.number().int().nonnegative(),
+  max_ttl_ms: z.number().int().nonnegative(),
+  slots: z.boolean(),
+  quota_remaining: z.preprocess((value) => value === null ? undefined : value, z.object({
+  items: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative()
+}).optional())
+})).refine((kinds) => Object.keys(kinds).length <= 64),
+  asker_class: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(64).optional())
+});
+export type RelayLimits = z.infer<typeof RelayLimitsSchema>;
+
+export const RelayListSchema = z.object({
+  type: z.literal('haruspex:relay-list'),
+  v: z.literal(2),
+  after: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(128).optional()),
+  limit: z.preprocess((value) => value === null ? undefined : value, z.number().int().min(1).max(100).optional())
+});
+export type RelayList = z.infer<typeof RelayListSchema>;
+
+export const RelayListingSchema = z.object({
+  type: z.literal('haruspex:relay-listing'),
+  v: z.literal(2),
+  entries: z.array(z.object({
+  id: z.string().min(1).max(128),
+  kind: z.string().min(1).max(64),
+  suite: z.string().min(1).max(32),
+  slot: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(128).optional()),
+  size: z.number().int().nonnegative(),
+  remaining_ttl_ms: z.number().int().nonnegative()
+})).max(100),
+  next: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(128).optional())
+});
+export type RelayListing = z.infer<typeof RelayListingSchema>;
+
+export const RelayPurgeSchema = z.object({
+  type: z.literal('haruspex:relay-purge'),
+  v: z.literal(2),
+  scope: z.union([z.literal('mine'), z.object({
+  handed_by: z.string().min(1).max(256)
+})])
+});
+export type RelayPurge = z.infer<typeof RelayPurgeSchema>;
+
+export const RelayPutSchema = z.object({
+  type: z.literal('haruspex:relay-put'),
+  v: z.number().int().nonnegative().max(2).default(1),
+  kind: z.string().min(1).max(64),
+  target: z.string().min(1).max(256),
+  payload: z.string().max(1398102).regex(/^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$/),
+  suite: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(32).optional()),
+  ttl_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional()),
+  slot: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(128).optional()),
+  app: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(64).optional()),
+  proof: z.preprocess((value) => value === null ? undefined : value, z.object({
+  write_pub: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(256).optional()),
+  seq: z.number().int().nonnegative(),
+  sig: SignatureWireSchema
+}).optional())
+}).refine((frame) => frame.v >= 2 || frame.payload.length <= 21846, { message: 'a version 1 payload is at most 16384 bytes' });
+export type RelayPut = z.infer<typeof RelayPutSchema>;
+
+export const RelayRemovedSchema = z.object({
+  type: z.literal('haruspex:relay-removed'),
+  v: z.literal(2),
+  removed: z.number().int().nonnegative()
+});
+export type RelayRemoved = z.infer<typeof RelayRemovedSchema>;
+
+export const RelayRetractSchema = z.object({
+  type: z.literal('haruspex:relay-retract'),
+  v: z.literal(2),
+  ids: z.preprocess((value) => value === null ? undefined : value, z.array(z.string().min(1).max(128)).max(100).optional()),
+  kind: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(64).optional()),
+  slot: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(128).optional()),
+  target: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(256).optional()),
+  proof: z.preprocess((value) => value === null ? undefined : value, z.object({
+  write_pub: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(256).optional()),
+  seq: z.number().int().nonnegative(),
+  sig: SignatureWireSchema
+}).optional())
+}).refine((frame) => frame.ids !== undefined || (frame.kind !== undefined && frame.slot !== undefined && frame.target !== undefined), { message: 'retract names ids or one slot' });
+export type RelayRetract = z.infer<typeof RelayRetractSchema>;
+
+export const RelayTakenSchema = z.object({
+  type: z.literal('haruspex:relay-taken'),
+  v: z.number().int().nonnegative().max(2).default(1),
+  ids: z.array(z.string().min(1).max(128)).max(20)
+});
+export type RelayTaken = z.infer<typeof RelayTakenSchema>;
+
+export const SealTicketsOfferSchema = z.object({
+  type: z.literal('haruspex:seal-tickets'),
+  v: z.literal(1),
+  bundles: z.array(z.record(z.string(), z.unknown())).max(16)
+});
+export type SealTicketsOffer = z.infer<typeof SealTicketsOfferSchema>;
+
+export const SealTicketsRequestSchema = z.object({
+  type: z.literal('haruspex:seal-tickets-request'),
+  v: z.literal(1),
+  devices: z.array(z.string().min(1).max(128)).max(16)
+});
+export type SealTicketsRequest = z.infer<typeof SealTicketsRequestSchema>;
 

@@ -28,6 +28,12 @@ export function useT(): UiTranslator {
   return useContext(UiI18n);
 }
 
+/** the current time the dates are read against; a sample world can run on its own clock. */
+export function useNow(): () => number {
+  const options = useContext(UiDates);
+  return () => options.now?.() ?? Date.now();
+}
+
 export function useDateFormatter() {
   const options = useContext(UiDates);
   const translate = useT();

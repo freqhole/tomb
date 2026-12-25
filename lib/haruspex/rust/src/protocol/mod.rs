@@ -28,7 +28,8 @@ pub use codec::{
 };
 pub use features::{
     haruspex_features, negotiate, peer_relays, Agreed, Features, GROUPS_FEATURE, GROUPS_VERSION,
-    INBOX_FEATURE, INBOX_VERSION, RELAY_FEATURE, RELAY_VERSION,
+    INBOX_FEATURE, INBOX_VERSION, RELAY_FEATURE, RELAY_VERSION, SEAL_TICKETS_FEATURE,
+    SEAL_TICKETS_VERSION,
 };
 pub use gossip::{build_gossip_digest, merge_gossip_digest, GossipMergeResult};
 pub use kinds::groups::{
@@ -36,11 +37,18 @@ pub use kinds::groups::{
     GROUP_KINDS,
 };
 pub use kinds::relay_items::{
-    RelayAckReason, RelayAckResult, RelayMessage, RelayWireItem, MAX_RELAY_BATCH,
-    MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,
+    RelayAckReason, RelayAckResult, RelayApps, RelayAppsAny, RelayClass, RelayGetBy,
+    RelayKindLimits, RelayListingEntry, RelayMessage, RelayProof, RelayPurgeMine, RelayPurgeScope,
+    RelayQuota, RelayWireItem, MAX_RELAY_BATCH, MAX_RELAY_LIST, MAX_RELAY_PAYLOAD_BYTES,
+    MAX_RELAY_V2_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_MAX_V, RELAY_ITEMS_VERSION,
+    RELAY_ITEM_KINDS, RELAY_LOCATOR_KIND,
 };
 pub use kinds::requester_knock::{
     decode_requester_knock_outcome_v1, encode_requester_knock_outcome_v1,
+};
+pub use kinds::seal_tickets::{
+    SealTicketsMessage, MAX_SEAL_TICKET_BUNDLES, MAX_SEAL_TICKET_DEVICE_CHARS, SEAL_TICKETS_KIND,
+    SEAL_TICKETS_KINDS, SEAL_TICKETS_REQUEST_KIND,
 };
 pub use messages::{
     drop_unsupported_digest_entries, is_request_type, BrowseCapability, Capabilities, CoreMessage,

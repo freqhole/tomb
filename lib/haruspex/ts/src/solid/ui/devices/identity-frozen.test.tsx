@@ -19,7 +19,7 @@ it("starts closed, toggles disputed removals both ways and offers recovery", () 
   expect(host.querySelector("h2")?.textContent).toBe("your identity is frozen");
   expect(host.textContent).toContain("device conflict: every device is suspended");
   expect(host.textContent).toContain("your devices disagree and none of them can resolve it. nothing is shared and nothing can be taken over while it is frozen. you can recover with your recovery code.");
-  const [recover, details] = Array.from(host.querySelectorAll("button"));
+  const [details, recover] = Array.from(host.querySelectorAll("button"));
   expect(details.getAttribute("aria-expanded")).toBe("false");
   expect(host.querySelector("ul")).toBeNull();
   recover.click();

@@ -81,7 +81,8 @@ export const panelTabs = [
   {
     id: "friends",
     label: "friends-list-title",
-    badge: snapshot => snapshot.unreadMessages,
+    // unread chats only land here when there is no chats tab to carry them.
+    badge: (snapshot, config) => config.chat === "tab" ? 0 : snapshot.unreadMessages,
     component: props => peopleView(props.panel, rows => <FriendsTab {...props.friends} rows={rows} />),
     enabled: () => true,
   },
@@ -100,7 +101,7 @@ export const panelTabs = [
       const { peer } = props.panel;
       return "groups" in peer
         ? peopleView(props.panel, rows => <GroupsTab snapshot={props.snapshot.groups} friends={props.snapshot.friends}
-          groups={peer.groups} rows={rows} selectedId={props.friends.selectedGroupId}
+          groups={peer.groups} rows={rows} selectedId={props.friends.selectedGroupId} limits={props.snapshot.limits}
           onSelectedIdChange={props.friends.onSelectedGroupChange} />)
         : undefined;
     },
@@ -122,9 +123,7 @@ export const panelTabs = [
     icon: "cog",
     badge: snapshot => snapshot.protection
       ? Number(!snapshot.protection.hasSecondDevice) + Number(!snapshot.protection.hasSecurityKey) : 0,
-    component: props => <SettingsTab view={props.snapshot} panel={props.panel} profile={props.profile}
-      setAudience={value => { void props.run(() => props.panel.peer.setPresenceAudience(value)); }}
-      setReachability={value => { void props.run(() => props.panel.peer.setReachability(value)); }} />,
+    component: props => <SettingsTab view={props.snapshot} panel={props.panel} profile={props.profile} update={patch => { void props.run(() => props.panel.peer.settings.update(patch)); }} />,
     enabled: () => true,
   },
 ] as const satisfies readonly {
@@ -132,7 +131,7 @@ export const panelTabs = [
   label: MessageKey;
   // replaces the label when the panel is narrow.
   icon?: IconName;
-  badge: (snapshot: BadgeSnapshot) => number;
+  badge: (snapshot: BadgeSnapshot, config: SocialPanelConfig) => number;
   component: (props: TabContext) => JSX.Element;
   enabled: (config: SocialPanelConfig) => boolean;
 }[];

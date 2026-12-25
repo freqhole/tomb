@@ -1,8 +1,11 @@
 use crate::{
     devices::{
-        create_genesis, link::ExistingDevicePhase, DeviceAdmission, DeviceOp, MemoryDeviceOpStore,
+        create_genesis,
+        link::{ExistingDevicePhase, LinkMessage},
+        DeviceAdmission, DeviceOp, MemoryDeviceOpStore,
     },
     identity::Ed25519Signer,
+    peer::Stream,
     social::MemorySocialStore,
     testing::peer::{cast_key, CastName, LoopbackNetwork, ManualClock, SeqIds},
 };
@@ -88,6 +91,7 @@ impl World {
             host_ops,
         );
         options.import_bundle = import;
+        options.on_link_request = Some(existing.link_request_hook());
         let host = LinkHost::open(options).unwrap();
         Self {
             host,
@@ -120,19 +124,26 @@ impl World {
         (new, old)
     }
 
-    async fn probe(&self) -> Option<Vec<u8>> {
+    async fn hello(&self, from: &PeerKey, claim: &PeerKey) -> Box<dyn Stream> {
         let stream = self
             .network
-            .transport_for(self.identity.clone())
+            .transport_for(from.clone())
             .dial(&self.new_key)
             .await
             .unwrap();
-        wire::hello(stream.as_ref(), &self.identity, false)
-            .await
-            .unwrap();
+        wire::hello(stream.as_ref(), claim, false).await.unwrap();
+        stream
+    }
+
+    async fn probe_from(&self, from: &PeerKey) -> Option<Vec<u8>> {
+        let stream = self.hello(from, from).await;
         let frame = bounded(stream.next_frame()).await.unwrap();
         stream.close();
         frame
+    }
+
+    async fn probe(&self) -> Option<Vec<u8>> {
+        self.probe_from(&self.identity).await
     }
 }
 
@@ -168,6 +179,15 @@ async fn active_cancel_delivers_refused_and_leaves_no_ops() {
         wire::decode(&bounded(stream.next_frame()).await.unwrap().unwrap()).unwrap(),
         RegisteredMessage::Core(CoreMessage::HelloOk { .. })
     ));
+    let page = world.existing.inbox().list(Default::default()).await.unwrap();
+    let row = page.items.iter().find(|row| row.kind == "device-link").unwrap();
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/peer/notifications.json"
+    )).unwrap();
+    assert_eq!(
+        serde_json::json!({"kind": row.kind, "state": row.state, "actions": row.actions}),
+        fixture["sources"]["deviceLink"]
+    );
     let nonce = new.state().offer.nonce;
     wire::send(
         stream.as_ref(),
@@ -384,6 +404,70 @@ async fn accepts_only_one_link_at_a_time() {
     assert!(world.probe().await.is_none());
     assert_eq!(new.state().phase, NewDevicePhase::ComparingCode);
     assert!(new.cancel());
+}
+
+#[tokio::test]
+async fn binds_the_hello_and_keeps_the_nonce_private_until_proof() {
+    let world = World::new(None).await;
+    let (_, link) = world
+        .host
+        .open_with_nonce(LinkOfferOptions::default(), [1; 16])
+        .unwrap();
+    let stranger = cast_key(CastName::Fritzi);
+    let wrong_key = world.hello(stranger, &world.identity).await;
+    assert!(bounded(wrong_key.next_frame()).await.unwrap().is_none());
+    assert_eq!(link.state().phase, NewDevicePhase::ShowingOffer);
+
+    let stream = world.hello(stranger, stranger).await;
+    let reply = bounded(stream.next_frame()).await.unwrap().unwrap();
+    let reply: Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!(reply["type"], "hello-ok");
+    assert!(reply.get("nonce").is_none());
+    assert_eq!(link.state().phase, NewDevicePhase::AwaitingRequest);
+    assert_eq!(link.state().peer.as_ref(), Some(stranger));
+    assert!(world.probe().await.is_none());
+    wire::send(
+        stream.as_ref(),
+        LinkMessage::Request {
+            v: 1,
+            nonce: base64url_encode(&[2; 16]),
+            identity: stranger.clone(),
+            existing_key: stranger.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    assert!(bounded(stream.next_frame()).await.unwrap().is_none());
+    assert!(matches!(
+        bounded(link.wait_for_result()).await,
+        Err(LinkHostError::Failed(LinkFailure::BadOffer))
+    ));
+    assert!(world.probe().await.is_none());
+}
+
+#[tokio::test]
+async fn budgets_link_hellos_by_transport_key_and_resets_after_a_minute() {
+    let world = World::new(None).await;
+    for _ in 0..3 {
+        assert!(world.probe().await.is_none());
+    }
+    let (_, link) = world.host.open_offer(Default::default()).unwrap();
+    assert!(world.probe().await.is_none());
+    assert_eq!(link.state().phase, NewDevicePhase::ShowingOffer);
+    world.new_clock.advance(60_000).unwrap();
+    assert!(world.probe().await.is_some());
+}
+
+#[tokio::test]
+async fn caps_link_hellos_across_transport_keys() {
+    let world = World::new(None).await;
+    for seed in 30..60 {
+        let signer = Ed25519Signer::from_seed(&[seed; 32]);
+        assert!(world.probe_from(signer.key()).await.is_none());
+    }
+    let (_, link) = world.host.open_offer(Default::default()).unwrap();
+    assert!(world.probe().await.is_none());
+    assert_eq!(link.state().phase, NewDevicePhase::ShowingOffer);
 }
 
 #[tokio::test]

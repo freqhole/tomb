@@ -1,9 +1,9 @@
 import { createContext, useContext, type ComponentProps, type JSX } from "solid-js";
 import type { FriendView } from "../../../panel/view-models/friend-list.js";
 import type { PeerGroupsSnapshot } from "../../../peer/groups.js";
-import { useT } from "../i18n/context.jsx";
 import { PersonRef, PersonRefCard } from "../patterns/person-ref/index.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
+import { HxPersonAbout, statusLineText } from "../presentation/presentation-card.jsx";
 
 export const PersonProfiles = createContext<{
   friend(id: string): FriendView | undefined;
@@ -34,12 +34,14 @@ export function PersonProfileRef(props: {
   /** only the avatar is shown; the name stays the accessible label. */
   avatarOnly?: boolean;
   presence?: ComponentProps<typeof HxPresentationCard>["presence"];
-  summary?: JSX.Element;
+  /** a name-only trigger, for places that already show the avatar. */
+  nameOnly?: boolean;
+  /** shows the status or bio under the name, beside the avatar. */
+  showDetail?: boolean;
   groups?: readonly string[];
   apps?: readonly string[];
   onOpenPerson?: () => void;
 }) {
-  const t = useT();
   const profiles = useContext(PersonProfiles);
   const friend = () => props.person.id ? profiles?.friend(props.person.id) : undefined;
   const visibleName = () => props.name ?? (props.label ? props.person.name : friend()?.alias || props.person.name);
@@ -47,11 +49,12 @@ export function PersonProfileRef(props: {
   const open = () => props.onOpenPerson ?? (friend() ? () => profiles?.open(props.person.id!) : undefined);
   const avatar = () => <HxPresentationCard card={person()} avatarOnly
     presence={props.presence ?? friend()?.presence} class={props.avatarClass} />;
+  const detail = () => statusLineText(person()) || person().bio || person().description;
   return <PersonRef name={visibleName()} label={props.label} avatarOnly={props.avatarOnly}
-    avatar={props.avatar ?? avatar()} onOpenPerson={() => open()?.()}
+    detail={props.showDetail ? detail() : undefined}
+    avatar={props.nameOnly ? undefined : props.avatar ?? avatar()} onOpenPerson={() => open()?.()}
     card={onOpenPerson => <PersonRefCard name={visibleName()} avatar={avatar()}
-      summary={props.summary ?? (person().bio || person().description)}
+      summary={<HxPersonAbout person={person()} />}
       groups={props.groups ?? (props.person.id ? profiles?.groups(props.person.id) : undefined)}
-      apps={props.apps}
-      actions={[t("friends-open-details-for", { name: visibleName() })]} onOpenPerson={open() ? onOpenPerson : undefined} />} />;
+      apps={props.apps} onOpenPerson={open() ? onOpenPerson : undefined} />} />;
 }

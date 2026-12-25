@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { encodeLink, linkHello } from "../../../devices/link/wire.js";
+import { decodeLink, encodeLink, linkHello, type LinkWire } from "../../../devices/link/wire.js";
 import { createMemoryDeviceOpStore } from "../../../devices/memory.js";
 import { createGenesis } from "../../../devices/statement.js";
+import { base64url } from "../../../identity/foundation/base64url.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { verifySignature } from "../../../identity/verify-signature.js";
 import type { Reachability } from "../../../social/profile/reachability.js";
@@ -39,10 +40,10 @@ async function world(options: { reachability?: Reachability } = {}) {
   const [laptop, phone] = [await core("nancy"), await core("sluggo")];
 
   /** sends a device-link hello from `from` to the phone and reports what came back. */
-  async function knock(from: PeerKey = cast.fritzi.key) {
+  async function knock(from: PeerKey = cast.fritzi.key, claimed = from) {
     const dialed = await network.transportFor(from).dial(cast.sluggo.key);
     if (!dialed.ok) throw new Error("knock could not dial");
-    await dialed.stream.send(encodeLink(linkHello(from, "hello")));
+    await dialed.stream.send(encodeLink(linkHello(claimed, "hello")));
     let replies = 0;
     for await (const _ of dialed.stream.frames()) replies++;
     return replies;
@@ -79,11 +80,17 @@ describe("device link admission in the peer core", () => {
 
   it("drops a second device-link hello while a link is active", async () => {
     const env = await world({ reachability: "friends" });
+    const notifications = vi.fn();
+    const unsubscribe = env.phone.notifications.subscribe(notifications, ({ kind }) => kind === "device-link");
     const { opened } = await env.link();
     expect(opened.link.state().phase).toBe("comparing_code");
     expect(await env.knock()).toBe(0);
     expect(await env.linkDropped()).toBe(1);
     expect(opened.link.state().phase).toBe("comparing_code");
+    await env.phone.idle();
+    expect(notifications).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "device-link" }));
+    expect((await env.phone.read()).inbox.byKind["device-link"]).toMatchObject({ unread: 1 });
+    unsubscribe();
   });
 
   it("drops a device-link hello once the offer has expired or the link is done", async () => {
@@ -101,12 +108,62 @@ describe("device link admission in the peer core", () => {
     expect(await done.linkDropped()).toBe(1);
   });
 
-  it("drops a device-link hello under nobody even with an open offer", async () => {
+  it("binds the hello to the transport key before consuming the offer", async () => {
     const env = await world({ reachability: "nobody" });
-    await env.phone.openLinkOffer();
+    await expect(env.phone.openLinkOffer({ dial: Array<string>(8).fill("x".repeat(256)) })).rejects.toThrow();
     expect(await env.knock()).toBe(0);
-    const finding = (await env.phone.read()).findings.find(({ code }) => code === "reachability_dropped");
-    expect(JSON.parse(finding!.detail!).counts.hello).toBe(1);
+    const opened = await env.phone.openLinkOffer();
+    expect(opened.offer.expiresAt - env.clock.now()).toBe(300_000);
+    expect(await env.knock(cast.fritzi.key, cast.nancy.key)).toBe(0);
+    expect(opened.link.state().phase).toBe("showing_offer");
+    expect(await env.linkDropped()).toBe(2);
+  });
+
+  it("counts link attempts by transport key before allowing a key to take an offer", async () => {
+    const env = await world({ reachability: "nobody" });
+    for (let i = 0; i < 3; i++) expect(await env.knock(cast.nancy.key)).toBe(0);
+    const linked = await env.link();
+    expect(linked.existing.state().phase).toBe("failed");
+    expect(linked.opened.link.state().phase).toBe("showing_offer");
+    env.clock.advance(60_000);
+    const retry = await env.laptop.linkNewDevice(linked.opened.text);
+    await env.network.settle();
+    await retry.idle();
+    expect(retry.state().phase).toBe("comparing_code");
+  });
+
+  it.each(["bad nonce", "disconnect", "cancel"])("does not reveal the offer on an unproven hello: %s", async (action) => {
+    const env = await world({ reachability: "nobody" });
+    const events = vi.fn();
+    env.phone.trace(events);
+    const { link } = await env.phone.openLinkOffer({ random: (length) => new Uint8Array(length).fill(1) });
+    const dialed = await env.network.transportFor(cast.fritzi.key).dial(cast.sluggo.key);
+    if (!dialed.ok) throw new Error("knock could not dial");
+    const { stream } = dialed;
+    const frames = stream.frames()[Symbol.asyncIterator]();
+    await stream.send(encodeLink(linkHello(cast.fritzi.key, "hello")));
+    const first = await frames.next();
+    expect(first.done ? undefined : decodeLink(first.value)).toEqual(linkHello(cast.sluggo.key, "hello-ok"));
+    if (action === "bad nonce") {
+      const request: LinkWire = {
+        type: "haruspex:link-request", v: 1, nonce: base64url(new Uint8Array(16)),
+        existingKey: cast.fritzi.key, identity,
+      };
+      await stream.send(encodeLink(request));
+    } else if (action === "cancel") {
+      link.cancel();
+    } else {
+      stream.close();
+    }
+    expect((await frames.next()).done).toBe(true);
+    await env.network.settle();
+    await link.idle();
+    expect(link.words()).toBeUndefined();
+    expect(link.state().phase).toBe("failed");
+    expect(await env.knock()).toBe(0);
+    expect(events.mock.calls.map(([event]) => event)).toEqual([
+      { kind: "device-link", peer: cast.fritzi.key, at: env.clock.now() },
+    ]);
   });
 
   it("keeps the core the only stream listener through a whole link", async () => {

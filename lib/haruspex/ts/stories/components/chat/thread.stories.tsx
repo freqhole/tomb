@@ -113,6 +113,19 @@ export const Paging: Story = {
 
 const LONG_PAGE = 50;
 const longHistory = longThread();
+
+export const TenThousandLoaded: Story = {
+  args: { groups: byDay(longHistory) },
+  play: async ({ canvasElement }) => {
+    const viewport = canvasElement.querySelector<HTMLElement>("[data-list-viewport]")!;
+    await waitFor(() => expect(viewport.querySelector(`[data-message-id="l${LONG_TOTAL - 1}"]`)).not.toBeNull());
+    await expect(viewport.querySelector("[data-windowed]")).toHaveAttribute("data-windowed", "true");
+    viewport.scrollTop = viewport.scrollHeight * 0.5;
+    await waitFor(() => expect(viewport.querySelector(`[data-message-id="l${LONG_TOTAL - 1}"]`)).toBeNull());
+    await expect(viewport.querySelectorAll("[data-index]").length).toBeLessThan(60);
+  },
+};
+
 const storyButton = "hx-button hx-button--secondary";
 const controls = { display: "flex", gap: "var(--hx-space-2)", "margin-block-end": "var(--hx-space-2)", "font-family": "var(--hx-font)" };
 

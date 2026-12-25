@@ -12,25 +12,27 @@ use sha2::{Digest, Sha256};
 use crate::{
     devices::{DeviceLimits, DeviceOpStore, MemoryDeviceOpStore},
     identity::PeerKey,
+    inbox::{InboxAction, InboxItemDelivery, InboxSummary, OpenLink, SocialInboxStore},
     peer::core::groups::{
         seed_groups, SeedGroupMembership, SeedGroupMembershipStatus, SeedGroupRecord,
     },
+    peer::core::shares::receive_local,
     peer::{
         avatar::{AvatarStore, MemoryAvatarStore},
+        iroh_transport::grant_peer_core,
         IdSource, IrohTransport, PeerDeviceOptions, PeerOptions, PeerSyncOptions, RandomIds,
         SystemClock,
     },
     protocol::GroupCard,
     record::RecordLimits,
-    record::{Envelope, Enveloped},
     social::{
-        calculate_friend_request_deadline, decision_ids_for, AppGrantBody, ContactProfile,
-        DecisionIds, DeltaOperation, Effect, EffectExecutor, EffectReceipt, EffectReport,
-        EffectStatus, FriendOutcome, FriendRequestOutcomeEvent, IncomingFriendRequest,
-        Introduction, MemorySocialStore, OpaqueSocialRecord, PresenceAudience, Reachability,
-        RelayDelivery, RelayEvent, RelayOriginBinding, RequestId, RequestSource, Scope, ScopedVerb,
-        SenderProfile, SocialDelta, SocialLimits, SocialRecord, SocialRecordKind, SocialRuntime,
-        SocialScope, SocialServiceImpl, SocialStore, UnixMillis, Verb,
+        calculate_friend_request_deadline, decision_ids_for, ContactProfile, DecisionIds,
+        DeltaOperation, Effect, EffectExecutor, EffectReceipt, EffectReport, EffectStatus,
+        FriendOutcome, FriendRequestOutcomeEvent, IncomingFriendRequest, Introduction,
+        MemorySocialStore, OpaqueSocialRecord, PresenceAudience, Reachability, RelayDelivery,
+        RelayEvent, RelayOriginBinding, RequestId, RequestSource, SenderProfile, SocialLimits,
+        SocialRecord, SocialRecordKind, SocialRuntime, SocialScope, SocialServiceImpl, SocialStore,
+        UnixMillis,
     },
 };
 
@@ -262,12 +264,16 @@ impl BootstrapRuntime for Runtime {
                 "stored device operations were refused",
             ));
         }
+        // every identity's own peer core may write its friends dataset, seeded or not.
+        grant_peer_core(stores.social.as_ref())
+            .await
+            .map_err(BootstrapError::failed)?;
         let (mut identity, settings) = profile(material)?;
         if let Some(seed) = &self.seed {
             identity.accent = Some(seed.world.people[&seed.name].accent);
             seed_social(
                 seed,
-                stores.social.as_ref(),
+                stores.social.clone(),
                 material,
                 &identity,
                 &self.clock,
@@ -365,7 +371,9 @@ struct CastWorld {
     people: BTreeMap<String, CastPerson>,
     friends: Vec<CastFriend>,
     requests: Vec<CastRequest>,
+    ignored: Vec<CastIgnored>,
     groups: Vec<CastGroup>,
+    chats: Vec<chat::CastChat>,
     settings: BTreeMap<String, CastSettings>,
 }
 
@@ -396,6 +404,13 @@ struct CastRequest {
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastIgnored {
+    owner: String,
+    requester: String,
+}
+
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct CastGroup {
     name: String,
@@ -418,6 +433,25 @@ struct CastSettings {
 struct CastSeed {
     name: String,
     world: CastWorld,
+    shares: Vec<CastShare>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastShares {
+    version: u8,
+    shares: Vec<CastShare>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CastShare {
+    id: String,
+    from: String,
+    to: String,
+    app: String,
+    title: String,
+    payload_ref: OpenLink,
 }
 
 impl CastSeed {
@@ -425,7 +459,10 @@ impl CastSeed {
         let world: CastWorld =
             serde_json::from_str(include_str!("../../../fixtures/world/cast.json"))
                 .map_err(BootstrapError::failed)?;
-        if world.version != 3 {
+        let CastShares { version, shares } =
+            serde_json::from_str(include_str!("../../../fixtures/world/cast-shares.json"))
+                .map_err(BootstrapError::failed)?;
+        if world.version != 5 || version != 6 {
             return Err(BootstrapError::failed("unsupported cast world version"));
         }
         let names: Vec<_> = world.people.keys().cloned().collect();
@@ -492,8 +529,33 @@ impl CastSeed {
         {
             return Err(BootstrapError::failed("invalid cast friend tags"));
         }
+        let mut ignored = HashSet::new();
+        for row in &world.ignored {
+            if row.owner == row.requester
+                || !world.people.contains_key(&row.owner)
+                || !world.people.contains_key(&row.requester)
+                || !ignored.insert((&row.owner, &row.requester))
+            {
+                return Err(BootstrapError::failed("invalid cast ignored identity"));
+            }
+        }
         validate_cast_groups(&world)?;
-        Ok(Self { name, world })
+        chat::validate_cast_chats(&world)?;
+        let mut share_ids = HashSet::new();
+        for share in &shares {
+            let friends = world.friends.iter().any(|friend| {
+                (friend.from == share.from && friend.to == share.to)
+                    || (friend.from == share.to && friend.to == share.from)
+            });
+            if !friends || !share_ids.insert(&share.id) {
+                return Err(BootstrapError::failed("invalid cast share"));
+            }
+        }
+        Ok(Self {
+            name,
+            world,
+            shares,
+        })
     }
 }
 
@@ -716,11 +778,12 @@ async fn seed_peer_index(
 
 async fn seed_social(
     seed: &CastSeed,
-    store: &dyn SocialStore,
+    social: Arc<dyn SocialStore>,
     material: &BootstrapMaterial,
     local_profile: &SenderProfile,
     clock: &Arc<dyn Clock>,
 ) -> Result<(), BootstrapError> {
+    let store = social.as_ref();
     if seed
         .world
         .friends
@@ -735,36 +798,6 @@ async fn seed_social(
     let millis_per_day = 86_400_000;
     let now = UnixMillis::new(clock.now().get() / millis_per_day * millis_per_day)
         .map_err(BootstrapError::failed)?;
-    let grant = Enveloped::new(
-        Envelope::new("seed-peer-core-friends-grant", now.get()).map_err(BootstrapError::failed)?,
-        AppGrantBody::new(
-            super::super::core::PEER_CORE_APP,
-            [Verb::Read, Verb::Write]
-                .into_iter()
-                .map(|verb| {
-                    ScopedVerb::new(
-                        Scope::Dataset {
-                            name: "friends".to_owned(),
-                        },
-                        verb,
-                    )
-                })
-                .collect(),
-            now.get(),
-            None,
-        ),
-    )
-    .map_err(BootstrapError::failed)?;
-    let mut tx = store.begin().await.map_err(BootstrapError::failed)?;
-    tx.apply(SocialDelta {
-        operations: vec![DeltaOperation::Upsert {
-            record: SocialRecord::AppGrant(grant),
-        }],
-        ..SocialDelta::default()
-    })
-    .await
-    .map_err(BootstrapError::failed)?;
-    tx.commit().await.map_err(BootstrapError::failed)?;
     let runtime = SocialRuntime::new(
         store,
         crate::social::Caller::new(super::super::core::PEER_CORE_APP),
@@ -966,6 +999,27 @@ async fn seed_social(
         }
     }
 
+    let mut tx = store.begin().await.map_err(BootstrapError::failed)?;
+    let device = Ed25519Signer::from_seed(&material.key);
+    for row in seed
+        .world
+        .ignored
+        .iter()
+        .filter(|row| row.owner == seed.name)
+    {
+        if let Err(error) = super::super::core::write_ignored_identity(
+            tx.as_mut(),
+            &cast_peer(&seed.world.people[&row.requester]),
+            device.key(),
+            clock.now(),
+        )
+        .await
+        {
+            tx.rollback().await;
+            return Err(BootstrapError::failed(error));
+        }
+    }
+    tx.commit().await.map_err(BootstrapError::failed)?;
     seed_peer_index(store, &local_peer, &known, now).await?;
     let groups = seed
         .world
@@ -1026,7 +1080,31 @@ async fn seed_social(
         .collect::<Result<Vec<_>, _>>()?;
     seed_groups(store, &local_peer, &groups)
         .await
-        .map_err(BootstrapError::failed)
+        .map_err(BootstrapError::failed)?;
+    chat::seed_chats(seed, store, &material.key, now).await?;
+    let inbox = SocialInboxStore::for_peer(social);
+    for share in seed.shares.iter().filter(|share| share.to == seed.name) {
+        let item = InboxItemDelivery {
+            source_item_id: share.id.clone(),
+            kind: "share".into(),
+            app: share.app.clone(),
+            from: cast_peer(&seed.world.people[&share.from]),
+            to: vec![local_peer.clone()],
+            summary: InboxSummary::new(&share.title),
+            offer: None,
+            open: vec![share.payload_ref.clone()],
+            actions: vec![InboxAction::Open, InboxAction::Dismiss],
+            expires_at: now.get() + 30 * 86_400_000,
+            ext: Default::default(),
+            extra: Default::default(),
+        };
+        receive_local(&item, now.get(), &inbox, &local_peer)
+            .await
+            .map_err(|error| {
+                BootstrapError::failed(format!("could not seed share {}: {error:?}", share.id))
+            })?;
+    }
+    Ok(())
 }
 
 fn profile(
@@ -1038,7 +1116,7 @@ fn profile(
                 name: profile.name.clone(),
                 bio: profile.bio.clone(),
                 avatar: profile.avatar.clone(),
-                accent: None,
+                accent: profile.accent,
             },
             // the first-run answers are stored by `create_identity` through `settings_update`.
             BootstrapSettings::default(),
@@ -1087,6 +1165,9 @@ fn profile(
         }
     }
 }
+
+#[path = "iroh_chat.rs"]
+mod chat;
 
 #[cfg(all(test, feature = "test-utils"))]
 #[path = "iroh_tests.rs"]

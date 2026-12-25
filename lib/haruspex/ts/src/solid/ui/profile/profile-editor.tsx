@@ -27,6 +27,10 @@ export interface ProfileEditorClasses {
 
 export interface ProfileEditorProps {
   draft: ProfileDraft;
+  hideHeading?: boolean;
+  nameRequired?: boolean;
+  submitLabel?: string;
+  cancelLabel?: string;
   /** options for the default accent select; unused when accentPicker is given. */
   accentOptions?: readonly ProfileAccentOption[];
   /** replaces the accent select, for example with an AccentSwatchRow. */
@@ -55,8 +59,8 @@ export function ProfileEditor(props: ProfileEditorProps) {
   const controlClass = () => joinClasses("hx-profile-editor__control", props.classes?.control);
 
   return (
-    <section class={joinClasses("hx-profile-editor", props.classes?.root, props.class)} aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`} class={props.classes?.heading}>{t("profile-editor-title")}</h2>
+    <section class={joinClasses("hx-profile-editor", props.classes?.root, props.class)} aria-labelledby={props.hideHeading ? undefined : `${id}-heading`}>
+      <Show when={!props.hideHeading}><h2 id={`${id}-heading`} class={props.classes?.heading}>{t("profile-editor-title")}</h2></Show>
       <form onSubmit={event => {
         event.preventDefault();
         if (!disabled()) props.onSave();
@@ -67,6 +71,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
             <input
               class={controlClass()}
               value={props.draft.name}
+              required={props.nameRequired}
               onInput={event => props.onFieldChange("name", event.currentTarget.value)}
               aria-invalid={fieldError("name") ? "true" : undefined}
               aria-describedby={fieldError("name") ? errorId("name") : undefined}
@@ -130,15 +135,15 @@ export function ProfileEditor(props: ProfileEditorProps) {
           </Show>
         </fieldset>
         <Show when={props.formError}><p role="alert" class={props.classes?.feedback}>{props.formError}</p></Show>
-        <div class="hx-profile-editor__actions">
-          <button class={joinClasses("hx-button", "hx-button--primary", "hx-profile-editor__submit", props.classes?.submit)} type="submit" disabled={disabled()}>
-            {t("profile-save")}
-          </button>
+        <div class="hx-actions hx-profile-editor__actions">
           <Show when={props.onCancel}>
             <button type="button" class="hx-button hx-button--secondary" disabled={props.status === "saving"} onClick={() => props.onCancel?.()}>
-              {t("profile-cancel")}
+              {props.cancelLabel ?? t("profile-cancel")}
             </button>
           </Show>
+          <button class={joinClasses("hx-button", "hx-button--primary", "hx-profile-editor__submit", props.classes?.submit)} type="submit" disabled={disabled()}>
+            {props.submitLabel ?? t("profile-save")}
+          </button>
         </div>
       </form>
       <p role="status" class={props.classes?.feedback} data-state={props.status}>

@@ -58,6 +58,11 @@ pub(super) async fn run(
         updates.send_replace(state);
         return;
     }
+    tracing::debug!(kind = "device-link", peer = ?from, "device link hello received");
+    if let Some(hook) = &ports.on_link_request {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(from.clone(), clock.now())));
+    }
+    updates.send_replace(state.clone());
     let stream_ref = stream.0.as_ref();
     let mut next = match until(
         clock,
@@ -76,7 +81,6 @@ pub(super) async fn run(
     let mut installed_result = None;
     loop {
         let deadline = state.deadline.unwrap_or(expires_at);
-        updates.send_replace(state.clone());
         let event = match next.take() {
             Some(event) => event,
             None => until(
@@ -93,6 +97,10 @@ pub(super) async fn run(
         for effect in step.effects {
             match effect {
                 LinkEffect::Send(message) => {
+                    // only a valid request proves the peer already knows the offer nonce.
+                    if state.existing_key.is_none() {
+                        continue;
+                    }
                     let send = wire::send(stream_ref, message);
                     if finished(&state) {
                         // cancellation and the ceremony deadline must not cut off the final reply.
@@ -186,6 +194,7 @@ pub(super) async fn run(
             updates.send_replace(state);
             return;
         }
+        updates.send_replace(state.clone());
     }
 }
 

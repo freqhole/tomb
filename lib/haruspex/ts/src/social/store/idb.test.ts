@@ -262,7 +262,7 @@ describe("IndexedDB social adapter", () => {
     );
     await write.commit();
 
-    const db = await openLegacyV2Database(databaseName, 4);
+    const db = await openLegacyV2Database(databaseName, 5);
     const tx = db.transaction("social_snapshot", "readwrite");
     const key = `\u0000freqhole:social:opaque:v1:${localPeer}`;
     const row = await idbRequest(tx.objectStore("social_snapshot").get(key)) as

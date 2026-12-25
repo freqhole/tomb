@@ -1,3 +1,7 @@
+mod access;
+#[cfg(feature = "backup")]
+mod backup;
+mod chat;
 mod devices;
 mod faults;
 mod groups;
@@ -5,7 +9,10 @@ mod link;
 mod probe;
 mod sync;
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex as SyncMutex},
+};
 
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -14,18 +21,21 @@ use tokio::sync::Mutex;
 use crate::{
     friend::FriendStatus as EdgeStatus,
     identity::{PeerKey, Signature},
+    inbox::{AppEntry, InboxStore, SocialInboxStore},
     peer::{
-        avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, PeerCore, PeerDeviceOptions,
-        PeerError, PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, SettingLocks,
-        SettingsPatch, Transport, PEER_CORE_APP,
+        avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, OutboxDelivery, OutboxDraft,
+        OutboxFailure, OutboxFilter, OutboxItem, OutboxKind, PeerChatOptions, PeerCore,
+        PeerDeviceOptions,
+        PeerError, PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, RelaySettingsError,
+        SettingLocks, SettingsPatch, Transport, PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
     relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
     social::{
-        parse_presence_audience, AppGrantBody, DeltaOperation, FriendRequestStatus, LimitReached,
-        MemorySocialStore, PresenceAudience, ProfileAudience, ProfileDisclosureRule, ProfileField,
-        ProfilePolicy, Reachability, RequestId, Scope, ScopedVerb, SenderProfile, SocialDelta,
-        SocialLimits, SocialRecord, SocialStore, Verb,
+        parse_presence_audience, request_apps, AppGrantBody, DeltaOperation, FriendRequestStatus,
+        LimitReached, MemorySocialStore, PresenceAudience, ProfileAudience, ProfileDisclosureRule,
+        ProfileField, ProfilePolicy, Reachability, RequestId, Scope, ScopedVerb, SenderProfile,
+        SocialDelta, SocialLimits, SocialRecord, SocialStore, UnixMillis, Verb, REQUEST_APPS_KEY,
     },
     version::{AgentInfo, VersionPolicy},
 };
@@ -46,9 +56,12 @@ pub struct CoreScenarioPeer {
     /// the last group picture this peer's probe asked for: "picture", "none" or "silent".
     group_avatar_reply: Mutex<Option<Value>>,
     profile_reply: Mutex<Option<Value>>,
+    relay_reply: Mutex<Option<Value>>,
     device_world: Arc<devices::DeviceWorld>,
     link_world: Arc<BTreeMap<CastName, Mutex<Option<LinkHost>>>>,
     sync_totals: Option<sync::SyncTotals>,
+    /// the last page `pageMessages` read, for the chat view and a `next` cursor.
+    chat_page: Mutex<Option<crate::peer::ChatPage>>,
 }
 
 struct CoreOptions {
@@ -67,6 +80,29 @@ struct CoreOptions {
     setting_locks: SettingLocks,
     limits: SocialLimits,
     sync_fixture: bool,
+    network: LoopbackNetwork,
+    outbox_failures: Arc<SyncMutex<Vec<OutboxFailure>>>,
+    /// the seal and carrier of a sealed chat world; `None` keeps chat `unavailable`.
+    chat: Option<PeerChatOptions>,
+    chat_world: Arc<chat::ChatWorld>,
+    app_extensions: Arc<access::FixtureExtensions>,
+    knock_store: Arc<crate::knock::MemoryKnockStore>,
+}
+
+struct ScenarioOutbox {
+    network: LoopbackNetwork,
+    local: PeerKey,
+}
+
+#[async_trait]
+impl OutboxKind for ScenarioOutbox {
+    async fn send(&self, item: &OutboxItem) -> OutboxDelivery {
+        if self.network.is_online(&self.local) && self.network.is_online(&item.target) {
+            OutboxDelivery::Accepted
+        } else {
+            OutboxDelivery::Retry("unreachable".into())
+        }
+    }
 }
 
 impl CoreOptions {
@@ -80,8 +116,22 @@ impl CoreOptions {
             self.ids.clone(),
         );
         options.devices = self.devices.clone();
+        options.chat = self.chat.clone();
+        options.app_extensions = Some(self.app_extensions.clone());
+        options.knock_store = Some(self.knock_store.clone());
         self.configure(&mut options);
-        PeerCore::open(options)
+        let core = PeerCore::open(options)?;
+        if self.chat.is_some() {
+            self.chat_world.attach(self.signer.key(), &core);
+        }
+        core.register_outbox_kind(
+            "test-request",
+            Arc::new(ScenarioOutbox {
+                network: self.network.clone(),
+                local: self.signer.key().clone(),
+            }),
+        )?;
+        Ok(core)
     }
 
     fn configure(&self, options: &mut PeerOptions) {
@@ -92,6 +142,10 @@ impl CoreOptions {
         options.avatar_store = self.avatars.clone();
         options.agent = self.agent.clone();
         options.version_policy = self.version_policy.clone();
+        let failures = self.outbox_failures.clone();
+        options.on_outbox_failure = Some(Arc::new(move |failure| {
+            failures.lock().unwrap().push(failure)
+        }));
         options.profile_disclosure = Some(ProfilePolicy {
             disclosure: vec![ProfileDisclosureRule {
                 audience: ProfileAudience::Friend,
@@ -119,8 +173,25 @@ impl PeerSigner for CastSigner {
 pub async fn build_peer_world(
     scenario: &Scenario,
 ) -> Result<ScenarioEnv<CoreScenarioPeer>, String> {
+    build_world(scenario, false).await
+}
+
+/// the same world with chat sealed by the real seal manager (memory store) on every peer, the
+/// ciphertext carried over the loopback network; tickets are exchanged up front by the harness.
+#[cfg(feature = "seal")]
+pub async fn build_sealed_peer_world(
+    scenario: &Scenario,
+) -> Result<ScenarioEnv<CoreScenarioPeer>, String> {
+    build_world(scenario, true).await
+}
+
+async fn build_world(
+    scenario: &Scenario,
+    sealed: bool,
+) -> Result<ScenarioEnv<CoreScenarioPeer>, String> {
     let clock = ManualClock::default();
     let network = LoopbackNetwork::default();
+    let chat_world = Arc::new(chat::ChatWorld::new(&network, sealed));
     let mut peers = Vec::new();
     let mut link_world = BTreeMap::new();
     let device_world = Arc::new(devices::DeviceWorld::build(scenario, clock.now()).await?);
@@ -184,6 +255,20 @@ pub async fn build_peer_world(
         .await
         .map_err(display)?;
         tx.commit().await.map_err(display)?;
+        if let Some(setup) = setup {
+            let inbox = SocialInboxStore::for_peer(store.clone());
+            for (id, name) in &setup.apps {
+                inbox
+                    .register_app(&AppEntry::new(id, name, 1))
+                    .await
+                    .map_err(|error| format!("could not seed app {id}: {error:?}"))?;
+            }
+        }
+        let chat = if sealed {
+            Some(chat_world.options(name, identity).await?)
+        } else {
+            None
+        };
         let options = CoreOptions {
             identity: SenderProfile {
                 name: if sync_totals.is_some() {
@@ -215,6 +300,8 @@ pub async fn build_peer_world(
                     previous: setup
                         .is_some_and(|setup| setup.previous == Some(true))
                         .then(|| (name, clock.clone())),
+                    group_version: setup
+                        .and_then(|setup| setup.features.as_ref()?.get("groups").copied()),
                     sync_totals: sync_totals.clone(),
                 },
             }),
@@ -242,6 +329,7 @@ pub async fn build_peer_world(
                     .flatten()
                     .map(|relay| cast_key(*relay).clone())
                     .collect(),
+                hub: crate::relay::RelayHub::default(),
             },
             avatars: Arc::new(MemoryAvatarStore::default()),
             agent: setup.and_then(|setup| setup.agent.clone()),
@@ -250,6 +338,12 @@ pub async fn build_peer_world(
             setting_locks: setup.map_or_else(SettingLocks::default, |setup| setup.locks.clone()),
             limits: setup.and_then(|setup| setup.limits).unwrap_or_default(),
             sync_fixture: sync_totals.is_some(),
+            network: network.clone(),
+            outbox_failures: Arc::default(),
+            chat,
+            chat_world: chat_world.clone(),
+            app_extensions: Arc::default(),
+            knock_store: Arc::default(),
         };
         if setup.is_some_and(|setup| setup.linked == Some(false)) && options.devices.is_some() {
             link_world.insert(name, Mutex::default());
@@ -276,7 +370,9 @@ pub async fn build_peer_world(
             probe: Mutex::new(None),
             avatar_reply: Mutex::new(None),
             group_avatar_reply: Mutex::new(None),
+            chat_page: Mutex::new(None),
             profile_reply: Mutex::new(None),
+            relay_reply: Mutex::new(None),
             device_world: device_world.clone(),
             link_world: link_world.clone(),
             sync_totals: sync_totals.clone(),
@@ -304,6 +400,9 @@ fn refusal(result: Result<(), PeerError>, args: &Fields) -> Result<(), String> {
     let actual = match &result {
         Ok(()) => json!({ "ok": true }),
         Err(PeerError::LimitReached(limited)) => limit_refusal(limited),
+        Err(PeerError::Outbox(error)) => {
+            json!({ "ok": false, "reason": error.code(), "detail": error.to_string() })
+        }
         Err(error) => json!({ "ok": false, "detail": error.to_string() }),
     };
     match_refusal(refused, &actual)
@@ -365,7 +464,14 @@ impl ScenarioPeer for CoreScenarioPeer {
         if groups::is_group_command(command) {
             return self.group_command(core, command, args).await;
         }
-        let key = |field| {
+        if chat::is_chat_command(command) {
+            return self.chat_command(core, command, args).await;
+        }
+        #[cfg(feature = "backup")]
+        if backup::is_backup_command(command) {
+            return backup::command(self.name, core, command, args).await;
+        }
+        let key = |field: &str| {
             let text = args
                 .get(field)
                 .and_then(Value::as_str)
@@ -378,7 +484,39 @@ impl ScenarioPeer for CoreScenarioPeer {
                 None => PeerKey::parse(text).map_err(display),
             }
         };
+        if access::is_command(command) {
+            return self.access_command(core, command, args, key).await;
+        }
         match command {
+            "enqueueOutbox" | "retryOutbox" | "cancelOutbox" => {
+                let id = args
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or("expected an outbox id")?;
+                let result = match command {
+                    "enqueueOutbox" => {
+                        let expires_at = args
+                            .get("ttlMs")
+                            .and_then(Value::as_i64)
+                            .map(|ttl| {
+                                UnixMillis::new(self.options.clock.now().get().saturating_add(ttl))
+                            })
+                            .transpose()?;
+                        core.outbox()
+                            .enqueue(OutboxDraft {
+                                id: id.into(),
+                                kind: "test-request".into(),
+                                target: key("to")?,
+                                payload_ref: id.into(),
+                                expires_at,
+                            })
+                            .await
+                    }
+                    "retryOutbox" => core.outbox().retry(id).await,
+                    _ => core.outbox().cancel(id).await,
+                };
+                refusal(result.map(|_| ()), args)
+            }
             "writeOwnAvatar" => {
                 let mut picture = probe::PICTURE.to_owned();
                 if let Some(bytes) = args.get("bytes") {
@@ -423,6 +561,24 @@ impl ScenarioPeer for CoreScenarioPeer {
                 *self.profile_reply.lock().await = Some(reply);
                 Ok(())
             }
+            "probeRelay" => {
+                let mut message = args
+                    .get("message")
+                    .cloned()
+                    .ok_or("probeRelay requires a message")?;
+                if args.contains_key("target") {
+                    message["target"] = json!(key("target")?);
+                }
+                let reply = probe::relay(
+                    &self.network,
+                    self.options.signer.key(),
+                    &key("to")?,
+                    message,
+                )
+                .await?;
+                *self.relay_reply.lock().await = Some(reply);
+                Ok(())
+            }
             "probeAvatar" => {
                 let reply =
                     probe::avatar(&self.network, self.options.signer.key(), &key("to")?).await?;
@@ -433,6 +589,11 @@ impl ScenarioPeer for CoreScenarioPeer {
                 let result =
                     probe::send(&self.network, self.options.signer.key(), &key("to")?, args)
                         .await?;
+                if result.replies != 0
+                    && args.get("message").and_then(Value::as_str) == Some("device-link")
+                {
+                    self.finish_link_probe(args).await?;
+                }
                 *self.probe.lock().await = Some(result);
                 Ok(())
             }
@@ -450,7 +611,7 @@ impl ScenarioPeer for CoreScenarioPeer {
                 .await,
                 args,
             ),
-            "acceptRequest" | "declineRequest" => {
+            "acceptRequest" | "declineRequest" | "ignoreRequest" => {
                 let from = key("from")?;
                 let snapshot = core.snapshot().await.map_err(display)?.social;
                 let pending = snapshot
@@ -463,10 +624,10 @@ impl ScenarioPeer for CoreScenarioPeer {
                     })
                     .ok_or("no pending request from that peer")?;
                 let id = RequestId::new(&pending.envelope.id).map_err(display)?;
-                if command == "acceptRequest" {
-                    refusal(core.accept_request(&from, &id).await, args)
-                } else {
-                    core.decline_request(&from, &id).await.map_err(display)
+                match command {
+                    "acceptRequest" => refusal(core.accept_request(&from, &id).await, args),
+                    "ignoreRequest" => core.ignore_request(&from, &id).await.map_err(display),
+                    _ => core.decline_request(&from, &id).await.map_err(display),
                 }
             }
             "block" => core.block(&key("peer")?).await.map_err(display),
@@ -505,6 +666,43 @@ impl ScenarioPeer for CoreScenarioPeer {
                     parse_presence_audience(args.get("audience").unwrap_or(&Value::Null));
                 core.set_presence_audience(audience).await.map_err(display)
             }
+            "registerApp" | "updateApp" | "removeApp" => {
+                let apps = core.apps();
+                let input = |key| args.get(key).cloned().unwrap_or(Value::Null);
+                let id = || {
+                    args.get("id")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .ok_or("app command requires id")
+                };
+                let result = match command {
+                    "registerApp" => {
+                        apps.register(serde_json::from_value(input("app")).map_err(display)?)
+                            .await
+                    }
+                    "updateApp" => {
+                        apps.update(
+                            id()?,
+                            serde_json::from_value(input("patch")).map_err(display)?,
+                        )
+                        .await
+                    }
+                    _ => apps.remove(id()?).await,
+                };
+                if let Some(refused) = args.get("refused") {
+                    let actual = match result {
+                        Ok(()) => json!({ "ok": true }),
+                        Err(error) => {
+                            let mut error = json!(error);
+                            error["ok"] = json!(false);
+                            error
+                        }
+                    };
+                    match_refusal(refused, &actual)
+                } else {
+                    result.map_err(display)
+                }
+            }
             "updateSettings" => {
                 let expected = args.get("refused").and_then(Value::as_str);
                 let patch = match serde_json::from_value::<SettingsPatch>(
@@ -519,6 +717,47 @@ impl ScenarioPeer for CoreScenarioPeer {
                     Ok(()) => Err(format!("expected {expected:?} settings refusal")),
                     Err(PeerError::SettingLocked { .. }) if expected == Some("locked") => Ok(()),
                     Err(error) => Err(display(error)),
+                }
+            }
+            "addRelay" | "removeRelay" | "setRelayPolicy" | "setRelayHolding" | "exportBackup" => {
+                let input = |field| args.get(field).cloned().unwrap_or(Value::Null);
+                let result = match command {
+                    "addRelay" => core.add_relay(&key("key")?).await,
+                    "removeRelay" => core.remove_relay(&key("key")?).await,
+                    "setRelayPolicy" => {
+                        core.set_relay_policy(
+                            &key("key")?,
+                            serde_json::from_value(input("policy")).map_err(display)?,
+                        )
+                        .await
+                    }
+                    "setRelayHolding" => {
+                        core.set_relay_holding(
+                            serde_json::from_value(input("holdFor")).map_err(display)?,
+                        )
+                        .await
+                    }
+                    _ => core
+                        .export_backup()
+                        .map(|_| ())
+                        .map_err(|_| RelaySettingsError::NotAvailable),
+                };
+                if let Some(expected) = args.get("refused") {
+                    let actual = match result {
+                        Ok(()) => json!({ "ok": true }),
+                        Err(error) => json!({
+                            "ok": false,
+                            "reason": match error {
+                                RelaySettingsError::NotAvailable => "not_available",
+                                RelaySettingsError::Refused(_) => "refused",
+                                RelaySettingsError::Peer(_) => "failed",
+                            },
+                            "detail": error.to_string(),
+                        }),
+                    };
+                    match_refusal(expected, &actual)
+                } else {
+                    result.map_err(display)
                 }
             }
             "hideAvatarFromFriends" => self.hide_avatar().await,
@@ -551,7 +790,38 @@ impl ScenarioPeer for CoreScenarioPeer {
             .to_owned(),
         );
         view.settings = Some(serde_json::to_value(&snapshot.settings).map_err(display)?);
+        if core.has_relay_settings() {
+            let connections = core.relay_connections().await.map_err(display)?;
+            let relays = connections
+                .relays
+                .iter()
+                .map(|relay| {
+                    Ok::<_, String>(json!({ "key": name_of(&relay.key)?, "policy": relay.policy }))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            view.connections = Some(json!({ "relays": relays, "holding": connections.holding }));
+        }
+        view.apps = Some(core.apps().list().await.map_err(display)?);
         view.limits = Some(serde_json::to_value(snapshot.limits).map_err(display)?);
+        let now = self.options.clock.now().get();
+        view.access = Some(access::view(&snapshot, now));
+        let items = core.outbox().list(OutboxFilter::default()).await.map_err(display)?.items
+            .into_iter().map(|item| {
+                let mut value = json!({
+                    "id": item.id, "kind": item.kind, "status": item.status, "target": name_of(&item.target)?,
+                    "attempts": item.attempts, "nextInMs": item.next_attempt_at.map(|at| at.get() - now),
+                });
+                if let Some(error) = item.last_error {
+                    value["lastError"] = json!(error);
+                }
+                Ok(value)
+            }).collect::<Result<Vec<_>, String>>()?;
+        let failures: Vec<_> = self.options.outbox_failures.lock().unwrap().iter()
+            .map(|failure| json!({ "id": failure.item.id, "kind": failure.kind, "action": failure.action }))
+            .collect();
+        view.outbox = Some(
+            json!({ "pending": snapshot.outbox.pending, "failed": snapshot.outbox.failed, "items": items, "failures": failures }),
+        );
         view.groups = groups::scenario_view(
             &snapshot.groups,
             &snapshot.group_avatars,
@@ -567,6 +837,11 @@ impl ScenarioPeer for CoreScenarioPeer {
         }
         view.dials = Some(dials);
         view.probe = self.probe.lock().await.clone();
+        view.chat = Some(self.chat_view(&snapshot.chat).await?);
+        #[cfg(feature = "backup")]
+        {
+            view.backup = Some(backup::view(self.name, core).await?);
+        }
         if self.options.devices.is_some() {
             view.presence_transitions = Some(
                 snapshot
@@ -580,6 +855,7 @@ impl ScenarioPeer for CoreScenarioPeer {
         }
         view.avatar_reply = self.avatar_reply.lock().await.clone();
         view.profile_reply = self.profile_reply.lock().await.clone();
+        view.relay_reply = self.relay_reply.lock().await.clone();
         let mut own = serde_json::to_value(&snapshot.profile).map_err(display)?;
         own["ext"] = json!(probe::ext_versions(&own["ext"]));
         view.profile = Some(own);
@@ -605,6 +881,14 @@ impl ScenarioPeer for CoreScenarioPeer {
             )
             .and_then(|view| view.avatar.as_ref())
             .map(String::len);
+        view.requests_suppressed = Some(
+            snapshot
+                .findings
+                .iter()
+                .find(|finding| finding.code == "requests_suppressed")
+                .and_then(|finding| finding.count)
+                .unwrap_or_default(),
+        );
         view.findings = snapshot
             .findings
             .into_iter()
@@ -691,8 +975,18 @@ impl ScenarioPeer for CoreScenarioPeer {
                 from: name_of(&record.body.from.key)?,
                 status: record.body.status.as_str().to_owned(),
                 expires_at: record.body.expires_at,
+                relayed: record.body.relayed_by.is_some(),
+                shared_apps: if record.body.relayed_by.is_some() {
+                    None
+                } else {
+                    shared_apps(
+                        &snapshot.registered_apps,
+                        record.extra.get(REQUEST_APPS_KEY),
+                    )
+                },
             });
         }
+
         for record in snapshot
             .social
             .outbound_requests
@@ -707,6 +1001,14 @@ impl ScenarioPeer for CoreScenarioPeer {
         }
         view.friends.sort_by(|a, b| a.peer.cmp(&b.peer));
         view.requests.incoming.sort_by(|a, b| a.from.cmp(&b.from));
+        let (open, handled) = view
+            .requests
+            .incoming
+            .iter()
+            .cloned()
+            .partition(|row| row.status == "pending");
+        view.requests.open = Some(open);
+        view.requests.handled = Some(handled);
         view.requests.outgoing.sort_by(|a, b| a.to.cmp(&b.to));
         self.device_view(&mut view).await?;
         Ok(view)
@@ -716,6 +1018,7 @@ impl ScenarioPeer for CoreScenarioPeer {
         let mut core = self.core.lock().await;
         drop(core.take().ok_or("peer is closed")?);
         *core = Some(self.options.open().map_err(display)?);
+        core.as_ref().unwrap().idle().await.map_err(display)?;
         Ok(())
     }
 
@@ -726,4 +1029,28 @@ impl ScenarioPeer for CoreScenarioPeer {
         }
         Ok(())
     }
+}
+
+fn shared_apps(registry: &[AppEntry], hint: Option<&Value>) -> Option<Value> {
+    let claimed = request_apps(hint);
+    let mut shared: Vec<_> = registry
+        .iter()
+        .filter(|entry| entry.is_discoverable() && claimed.contains(&entry.app.as_str()))
+        .collect();
+    shared.sort_unstable_by(|a, b| (&a.name, &a.app).cmp(&(&b.name, &b.app)));
+    let more_count = shared.len().saturating_sub(3);
+    (!shared.is_empty()).then(|| {
+        let apps: Vec<_> = shared
+            .into_iter()
+            .take(3)
+            .map(|entry| {
+                let mut app = json!({"app": entry.app, "name": entry.name});
+                if let Some(icon) = &entry.icon {
+                    app["icon"] = json!(icon);
+                }
+                app
+            })
+            .collect();
+        json!({"claim": "unverified", "moreCount": more_count, "apps": apps})
+    })
 }

@@ -10,7 +10,11 @@ pub const RELAY_VERSION: u32 = 1;
 pub const INBOX_FEATURE: &str = "inbox";
 pub const INBOX_VERSION: u32 = 1;
 pub const GROUPS_FEATURE: &str = "groups";
-pub const GROUPS_VERSION: u32 = 1;
+pub const GROUPS_VERSION: u32 = 2;
+/// the seal tickets direct exchange (`haruspex:seal-tickets`); advertised by the peer that runs a
+/// seal manager, not by [`haruspex_features`].
+pub const SEAL_TICKETS_FEATURE: &str = "seal-tickets";
+pub const SEAL_TICKETS_VERSION: u32 = 1;
 
 pub fn haruspex_features() -> Features {
     Features::from([
@@ -147,9 +151,10 @@ mod tests {
     }
 
     #[test]
-    fn protocol_advertises_groups_v1() {
-        let remote = Features::from([(GROUPS_FEATURE.to_owned(), GROUPS_VERSION)]);
+    fn groups_v2_can_still_negotiate_v1() {
+        assert_eq!(haruspex_features().get(GROUPS_FEATURE), Some(&2));
+        let remote = Features::from([(GROUPS_FEATURE.to_owned(), 1)]);
         let agreed = negotiate(Some(&haruspex_features()), Some(&remote));
-        assert_eq!(agreed.supports(GROUPS_FEATURE), Some(GROUPS_VERSION));
+        assert_eq!(agreed.supports(GROUPS_FEATURE), Some(1));
     }
 }

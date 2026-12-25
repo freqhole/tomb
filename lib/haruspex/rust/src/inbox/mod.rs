@@ -8,6 +8,7 @@ mod access;
 mod dismiss;
 mod memory;
 mod model;
+pub mod read_model;
 mod share;
 mod social_store;
 #[cfg(test)]
@@ -22,11 +23,11 @@ pub use dismiss::{dispatch_inbox_authorized, InboxWriteError};
 pub use memory::MemoryInboxStore;
 pub use model::{
     dispatch_action, inbox_deterministic_id, receive_delivery, validate_app_display, ActionHandler,
-    ActionResult, AppDisplay, AppDisplayError, AppEntry, InboxAction, InboxActionFailure,
-    InboxError, InboxItem, InboxItemBody, InboxItemDelivery, InboxOffer, InboxQuery, InboxRegistry,
-    InboxState, InboxStore, InboxStoreError, InboxSummary, InsertResult, OpenLink, OwnKeyStore,
-    RegistryError, ShareRecipient, APP_DESCRIPTION_MAX_CHARS, APP_ICON_MAX_BYTES,
-    APP_ICON_MIME_TYPES, NO_EXPIRY_AT,
+    ActionResult, AppDisplay, AppDisplayError, AppEntry, AppPatch, AppVisibility, AppWrite,
+    InboxAction, InboxActionFailure, InboxError, InboxItem, InboxItemBody, InboxItemDelivery, InboxOffer,
+    InboxQuery, InboxRegistry, InboxState, InboxStore, InboxStoreError, InboxSummary, InsertResult,
+    OpenLink, OwnKeyStore, RegistryError, ShareRecipient, APP_DESCRIPTION_MAX_CHARS,
+    APP_ICON_MAX_BYTES, APP_ICON_MIME_TYPES, NO_EXPIRY_AT,
 };
 pub use share::{
     deliver_to_resource_admins, send_group_invite, send_share, DeliveryReport, DeliveryStatus,

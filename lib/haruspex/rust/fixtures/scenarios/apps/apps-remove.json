@@ -1,0 +1,14 @@
+{
+  "name": "apps-remove",
+  "cast": ["nancy"],
+  "steps": [
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "garden", "name": "garden club", "description": "seed exchange" } } },
+    { "peer": "nancy", "do": "removeApp", "args": { "id": "garden" } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "apps": [] } },
+    { "peer": "nancy", "do": "removeApp", "args": { "id": "garden" } },
+    { "peer": "nancy", "do": "updateApp", "args": { "id": "garden", "patch": { "name": "new garden" }, "refused": { "reason": "not_found" } } },
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "garden", "name": "garden club" } } },
+    { "peer": "nancy", "expect": { "apps": [{ "id": "garden", "name": "garden club" }] } }
+  ]
+}

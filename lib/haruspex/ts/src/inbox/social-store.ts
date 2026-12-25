@@ -20,35 +20,39 @@ import {
 } from "./model.js";
 import { inboxItemFromWire, inboxItemToWire, type InboxRecordOptions } from "./record.js";
 import { validateAppDisplay } from "./app-display.js";
-import { compareInboxIds, transitionInboxState } from "./state.js";
+import { compareInboxIds, patchAppEntry, transitionInboxState } from "./state.js";
 
 const ITEM = "inbox_item";
 const APP = "inbox_app";
 const MUTE = "inbox_mute";
 const MAX_ATTEMPTS = 16;
 const envelopeKeys = ["id", "rev", "updated_at", "deleted_at", "v"] as const;
-const appSchema = z.object({
+const appFields = {
   app: z.string().min(1),
   name: z.string().min(1),
+  description: z.string().optional(),
+  visibility: z.enum(["public", "invite_only"]).optional(),
+  kinds: z.array(z.string()),
+  version: z.number().int().positive().safe(),
+};
+const appSchema = z.object({
+  ...appFields,
   icon: z.string().optional(),
   scheme: z.string().optional(),
   webUrlTemplate: z.string().optional(),
-  kinds: z.array(z.string()),
-  version: z.number().int().positive().safe(),
 }).strict();
 const appWireSchema = z.object({
-  app: z.string().min(1),
-  name: z.string().min(1),
+  ...appFields,
   icon: z.string().nullable(),
   scheme: z.string().nullable(),
   web_url_template: z.string().nullable(),
-  kinds: z.array(z.string()),
-  version: z.number().int().positive().safe(),
-}).strict();
+});
 
 export interface SocialInboxStoreOptions {
   record: InboxRecordOptions;
   opaqueLimits: RecordLimits;
+  onAppChange?: () => void;
+  onItemChange?: () => void;
 }
 
 class InvalidItem extends Error {}
@@ -56,7 +60,7 @@ class InvalidItem extends Error {}
 type Outcome<T> = { value: T; changed: boolean };
 type ItemResult<T> = Result<T, InboxStoreError>;
 
-const ok = <T>(value: T): ItemResult<T> => ({ ok: true, value });
+const ok = <T>(value: T) => ({ ok: true as const, value });
 const failed = <T>(kind: InboxStoreError["kind"]): ItemResult<T> =>
   ({ ok: false, error: { kind } });
 const result = <T>(value: T, changed = false): Outcome<T> => ({ value, changed });
@@ -112,24 +116,27 @@ function toOpaque(item: InboxItem, options: InboxRecordOptions): OpaqueSocialRec
 
 function appFromOpaque(record: OpaqueSocialRecord): AppEntry {
   const parsed = appWireSchema.safeParse(record.value);
-  if (!parsed.success || appKey(parsed.data.app) !== record.id || record.deletedAt !== null) {
+  if (!parsed.success || appKey(parsed.data.app) !== record.id) {
     throw new InvalidItem();
   }
-  return {
-    app: parsed.data.app,
-    name: parsed.data.name,
-    icon: parsed.data.icon ?? undefined,
-    scheme: parsed.data.scheme ?? undefined,
-    webUrlTemplate: parsed.data.web_url_template ?? undefined,
-    kinds: parsed.data.kinds,
-    version: parsed.data.version,
-  };
+  const { icon, scheme, web_url_template, ...entry } = parsed.data;
+  return { ...entry, icon: icon ?? undefined, scheme: scheme ?? undefined, webUrlTemplate: web_url_template ?? undefined };
+}
+
+function validateAppEntry(entry: AppEntry): Result<AppEntry, RegistryError> {
+  const parsed = appSchema.safeParse(entry);
+  if (!parsed.success) return { ok: false, error: { kind: "invalid-entry" } };
+  const { description, ...fields } = parsed.data;
+  const display = validateAppDisplay({ description, icon: fields.icon });
+  return display.ok ? ok({ ...fields, ...display.value }) : { ok: false, error: { kind: "invalid-display", error: display.error } };
 }
 
 function appToWire(entry: AppEntry): JsonValue {
   return {
     app: entry.app,
     name: entry.name,
+    ...(entry.description === undefined ? {} : { description: entry.description }),
+    ...(entry.visibility === undefined ? {} : { visibility: entry.visibility }),
     icon: entry.icon ?? null,
     scheme: entry.scheme ?? null,
     web_url_template: entry.webUrlTemplate ?? null,
@@ -157,12 +164,15 @@ function nextAuxiliary(
 }
 
 /** uses the owner-bound social transaction port; opaque bounds are separate from record bounds. */
-export function createSocialInboxStore(store: SocialStore, options: SocialInboxStoreOptions): InboxStore {
+export function createSocialInboxStore(
+  store: SocialStore,
+  { record = {}, opaqueLimits = { maxBytes: 160_000, maxDepth: 20 }, onAppChange, onItemChange }: Partial<SocialInboxStoreOptions> = {},
+): InboxStore {
   const recordOptions: InboxRecordOptions = {
-    registry: options.record.registry,
-    limits: options.record.limits && { ...options.record.limits },
+    registry: record.registry,
+    limits: record.limits && { ...record.limits },
   };
-  const opaqueLimits = { ...options.opaqueLimits };
+  opaqueLimits = { ...opaqueLimits };
 
   async function rollback(tx: SocialTransaction): Promise<void> {
     try {
@@ -172,7 +182,7 @@ export function createSocialInboxStore(store: SocialStore, options: SocialInboxS
     }
   }
 
-  async function run<T>(operation: (tx: SocialTransaction) => Promise<Outcome<T>>): Promise<T> {
+  async function run<T>(operation: (tx: SocialTransaction) => Promise<Outcome<T>>): Promise<Outcome<T>> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
       const tx = await store.begin();
       let outcome: Outcome<T>;
@@ -185,7 +195,7 @@ export function createSocialInboxStore(store: SocialStore, options: SocialInboxS
       }
       if (!outcome.changed) {
         await rollback(tx);
-        return outcome.value;
+        return outcome;
       }
       try {
         await tx.commit();
@@ -194,7 +204,7 @@ export function createSocialInboxStore(store: SocialStore, options: SocialInboxS
         if (error instanceof SocialStoreError && error.code === "conflict") continue;
         throw error;
       }
-      return outcome.value;
+      return outcome;
     }
     throw new SocialStoreError("unavailable", "inbox transaction retry limit reached");
   }
@@ -203,23 +213,34 @@ export function createSocialInboxStore(store: SocialStore, options: SocialInboxS
     operation: (tx: SocialTransaction) => Promise<Outcome<ItemResult<T>>>,
   ): Promise<ItemResult<T>> {
     try {
-      return await run(operation);
+      const outcome = await run(operation);
+      if (outcome.changed) onItemChange?.();
+      return outcome.value;
     } catch (error) {
       return failed(error instanceof InvalidItem ? "invalid-item" : "unavailable");
     }
   }
 
-  async function registryOperation<T>(
-    operation: (tx: SocialTransaction) => Promise<Outcome<Result<T, RegistryError>>>,
-  ): Promise<Result<T, RegistryError>> {
+  async function registryOperation(
+    operation: (tx: SocialTransaction) => Promise<Outcome<Result<void, RegistryError>>>,
+  ): Promise<Result<void, RegistryError>> {
+    let outcome: Outcome<Result<void, RegistryError>>;
     try {
-      return await run(operation);
+      outcome = await run(operation);
     } catch (error) {
       return { ok: false, error: {
         kind: "store",
         error: { kind: error instanceof InvalidItem ? "invalid-item" : "unavailable" },
       } };
     }
+    if (outcome.changed) onAppChange?.();
+    return outcome.value;
+  }
+
+  async function writeApp(tx: SocialTransaction, id: RecordId, previous: OpaqueSocialRecord | null, entry: AppEntry) {
+    await tx.compareExchangeOpaque(APP, id, previous?.revision ?? null,
+      nextAuxiliary(APP, id, previous, appToWire(entry)), opaqueLimits);
+    return result(ok(undefined), true);
   }
 
   return {
@@ -312,17 +333,16 @@ export function createSocialInboxStore(store: SocialStore, options: SocialInboxS
         return result(ok(record.value.muted));
       });
     },
-    async registerApp(entry) {
-      const parsed = appSchema.safeParse(entry);
-      if (!parsed.success) return { ok: false, error: { kind: "invalid-entry" } };
-      const display = validateAppDisplay(parsed.data);
-      if (!display.ok) return { ok: false, error: { kind: "invalid-display", error: display.error } };
-      const saved = parsed.data;
+    async registerApp(entry, { ifAbsent = false } = {}) {
+      const checked = validateAppEntry(entry);
+      if (!checked.ok) return checked;
+      const saved = checked.value;
       return registryOperation(async tx => {
         const id = appKey(saved.app);
         const existing = await tx.loadOpaque(APP, id, opaqueLimits);
-        if (existing) {
+        if (existing?.deletedAt === null) {
           const previous = appFromOpaque(existing);
+          if (ifAbsent) return result(ok(undefined));
           if (saved.version < previous.version) return result({ ok: false, error: { kind: "stale-version" } });
           if (saved.version === previous.version) {
             return result(JSON.stringify(appToWire(previous)) === JSON.stringify(appToWire(saved))
@@ -330,21 +350,41 @@ export function createSocialInboxStore(store: SocialStore, options: SocialInboxS
               : { ok: false, error: { kind: "version-conflict" } });
           }
         }
-        await tx.compareExchangeOpaque(APP, id, existing?.revision ?? null,
-          nextAuxiliary(APP, id, existing, appToWire(saved)), opaqueLimits);
-        return result({ ok: true, value: undefined }, true);
+        return writeApp(tx, id, existing, saved);
+      });
+    },
+    async updateApp(app, patch) {
+      if (!appFields.app.safeParse(app).success) return { ok: false, error: { kind: "invalid-entry" } };
+      return registryOperation(async tx => {
+        const id = appKey(app);
+        const existing = await tx.loadOpaque(APP, id, opaqueLimits);
+        if (existing?.deletedAt !== null) return result({ ok: false, error: { kind: "not-found" } });
+        const checked = validateAppEntry(patchAppEntry(appFromOpaque(existing), patch));
+        return checked.ok ? writeApp(tx, id, existing, checked.value) : result(checked);
+      });
+    },
+    async removeApp(app) {
+      if (!appFields.app.safeParse(app).success) return { ok: false, error: { kind: "invalid-entry" } };
+      return registryOperation(async tx => {
+        const id = appKey(app);
+        const existing = await tx.loadOpaque(APP, id, opaqueLimits);
+        if (existing?.deletedAt !== null) return result(ok(undefined));
+        await tx.compareExchangeOpaque(APP, id, existing.revision, {
+          ...nextAuxiliary(APP, id, existing, existing.value), deletedAt: existing.updatedAt,
+        }, opaqueLimits);
+        return result(ok(undefined), true);
       });
     },
     async getApp(app) {
       return itemOperation(async tx => {
         const record = await tx.loadOpaque(APP, appKey(app), opaqueLimits);
-        return result(ok(record ? appFromOpaque(record) : null));
+        return result(ok(record?.deletedAt === null ? appFromOpaque(record) : null));
       });
     },
     async listApps() {
       return itemOperation(async tx => {
         const records = await tx.listOpaque(APP, opaqueLimits);
-        return result(ok(records.map(appFromOpaque)));
+        return result(ok(records.filter(record => record.deletedAt === null).map(appFromOpaque)));
       });
     },
   };

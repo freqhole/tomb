@@ -1,11 +1,13 @@
+import { Show } from "solid-js";
 import type { PeerSnapshot } from "../../../peer/api.js";
 import type { PeerGroups } from "../../../peer/groups.js";
 import { knockTime, type AppDirectory } from "../apps/app-directory.js";
 import { AppKnockCard } from "../apps/app-knock-card.jsx";
 import { GroupInvitations } from "../groups/group-invitations.jsx";
 import { useT } from "../i18n/context.jsx";
-import { createShareDismissal, ShareRow, ShareUndoToast, type ShareItem, type ShareListProps } from "../inbox/share-list.jsx";
+import { createShareDismissal, MarkAllRead, ShareRow, ShareUndoToast, type ShareItem, type ShareListProps } from "../inbox/share-list.jsx";
 import { RequestList, type RequestListExtra, type RequestListProps } from "../requests/request-list.jsx";
+import { LimitNotice } from "../shared/limit-notice.jsx";
 
 const shareTime = (share: ShareItem) => {
   if (share.receivedAt === undefined) return undefined;
@@ -15,7 +17,7 @@ const shareTime = (share: ShareItem) => {
 
 /** requests, group invitations, shares and access requests to apps this person administers in one list. */
 export function InboxTab(props: {
-  snapshot: Pick<PeerSnapshot, "requests" | "groups">;
+  snapshot: Pick<PeerSnapshot, "requests" | "groups" | "limits">;
   groups?: PeerGroups;
   shares?: ShareListProps;
   apps?: AppDirectory;
@@ -65,7 +67,15 @@ export function InboxTab(props: {
     ];
   };
   return <>
-    <RequestList model={props.snapshot.requests} actions={props.actions} onAction={props.onAction} extras={extras()} />
+    <LimitNotice limit="pendingRequests" limits={props.snapshot.limits} />
+    <LimitNotice limit="friends" limits={props.snapshot.requests.pendingCount ? props.snapshot.limits : undefined} />
+    <Show when={props.snapshot.groups.invites.length}>
+      <LimitNotice limit="groups" limits={props.snapshot.limits} />
+      <LimitNotice limit="pendingInvites" limits={props.snapshot.limits} />
+    </Show>
+    <RequestList model={props.snapshot.requests} actions={props.actions} onAction={props.onAction} extras={extras()}
+      searchAction={props.shares?.onMarkAllRead && props.shares.shares.some(share => share.unread && !dismissal.hidden().has(share.id))
+        ? <MarkAllRead onClick={() => props.shares?.onMarkAllRead?.()} /> : undefined} />
     <ShareUndoToast dismissal={dismissal} />
   </>;
 }

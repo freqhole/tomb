@@ -6,7 +6,10 @@ use serde_json::{json, Value};
 use crate::{
     identity::PeerKey,
     record::RecordLimits,
-    social::{DeltaOperation, RecordId, SocialDelta, SocialRecord, SocialTransaction, UnixMillis},
+    social::{
+        DeltaOperation, OrderedCursor, RecordId, SocialDelta, SocialRecord, SocialTransaction,
+        UnixMillis,
+    },
     sync::{
         hlc::{encode_hlc, parse_hlc, receive, tick, Hlc},
         labels,
@@ -18,12 +21,16 @@ use crate::{
 
 use super::{records, Context, PeerError};
 use crate::peer::core::{profile::OWN_PROFILE_KIND, settings, State};
+use crate::social::MAX_UNIX_MILLIS;
 
 const MARKS: &str = "peer_core_sync_rows";
 const NOTICES: &str = "sync_notices";
 const CLOCK: &str = "sync_clock";
 const SETTINGS: &str = "peer_settings";
 const ACTIVITY: &str = "device_activity";
+const CHAT_READ: &str = "chat_read";
+const IGNORED: &str = "ignored_identity";
+const INBOX_STATE: &str = "inbox_entry_state";
 const NOTICE_TTL: u64 = 7 * 86_400_000;
 
 async fn load<T: DeserializeOwned>(
@@ -55,7 +62,8 @@ async fn save(
 }
 
 async fn rows(tx: &mut dyn SocialTransaction) -> Result<HashMap<String, SyncRecord>, PeerError> {
-    tx.list_opaque(MARKS, RecordLimits::DEFAULT)
+    let mut rows: HashMap<_, _> = tx
+        .list_opaque(MARKS, RecordLimits::DEFAULT)
         .await?
         .into_iter()
         .map(|row| {
@@ -64,7 +72,14 @@ async fn rows(tx: &mut dyn SocialTransaction) -> Result<HashMap<String, SyncReco
                 serde_json::from_value(row.value)?,
             ))
         })
-        .collect()
+        .collect::<Result<_, PeerError>>()?;
+    for row in ignored_rows(tx).await? {
+        rows.insert(records::key(&row)?, row);
+    }
+    for row in inbox_state_rows(tx).await? {
+        rows.insert(records::key(&row)?, row);
+    }
+    Ok(rows)
 }
 
 async fn row_save(
@@ -72,7 +87,253 @@ async fn row_save(
     row: &SyncRecord,
     now: UnixMillis,
 ) -> Result<(), PeerError> {
-    save(tx, MARKS, &records::key(row)?, now, row).await
+    if matches!(row.kind.as_str(), IGNORED | INBOX_STATE) {
+        save(tx, &row.kind, &row.record.envelope.id, now, row).await
+    } else {
+        save(tx, MARKS, &records::key(row)?, now, row).await
+    }
+}
+
+fn parse_inbox_row(row: crate::social::OpaqueSocialRecord) -> Option<SyncRecord> {
+    if row.deleted_at.is_some() {
+        return None;
+    }
+    records::parse(row.value, crate::sync::messages::DEVICE_SYNC_VERSION)
+        .filter(|parsed| parsed.kind == INBOX_STATE && parsed.record.envelope.id == row.id.as_str())
+}
+
+async fn inbox_state_rows(tx: &mut dyn SocialTransaction) -> Result<Vec<SyncRecord>, PeerError> {
+    Ok(tx
+        .list_opaque(INBOX_STATE, RecordLimits::DEFAULT)
+        .await?
+        .into_iter()
+        .filter_map(parse_inbox_row)
+        .collect())
+}
+
+type EntryStatus = crate::inbox::read_model::EntryStatus;
+
+impl Context {
+    pub(in crate::peer::core) async fn write_notification_policy(
+        &self,
+        policy: crate::inbox::read_model::NotificationPolicy,
+    ) -> Result<(), PeerError> {
+        self.write_synced_setting("notification_policy", serde_json::to_value(policy)?)
+            .await
+    }
+
+    pub(in crate::peer::core) async fn write_synced_setting(
+        &self,
+        field: &str,
+        value: Value,
+    ) -> Result<(), PeerError> {
+        let now = self.options.clock.now();
+        let mut tx = self.options.store.begin().await?;
+        let result = async {
+            let mut values = settings::load_values(tx.as_mut()).await?;
+            let base = records::empty(SETTINGS, SETTINGS, now.get())?;
+            let key = RecordId::new(records::key(&base)?).map_err(PeerError::Invalid)?;
+            let old: SyncRecord = tx
+                .load_opaque(MARKS, &key, RecordLimits::DEFAULT)
+                .await?
+                .map(|row| serde_json::from_value(row.value))
+                .transpose()?
+                .unwrap_or(base);
+            let mut next = old.clone();
+            next.record.fields.insert(field.to_owned(), value.clone());
+            let mut clock = sync_clock(tx.as_mut(), self.options.signer.key()).await?;
+            let changed = update_fields(&mut clock, &old, &mut next, now)?;
+            if changed {
+                row_save(tx.as_mut(), &next, now).await?;
+                save(tx.as_mut(), CLOCK, CLOCK, now, &encode_hlc(&clock)).await?;
+            }
+            if values.get(field) != Some(&value) {
+                values.insert(field.to_owned(), value);
+                settings::put_values(tx.as_mut(), now, values).await?;
+            }
+            Ok::<_, PeerError>(changed.then_some(next))
+        }
+        .await;
+        match result {
+            Ok(row) => {
+                tx.commit().await?;
+                self.queue_sync(row.into_iter().collect());
+                Ok(())
+            }
+            Err(error) => {
+                tx.rollback().await;
+                Err(error)
+            }
+        }
+    }
+
+    pub(in crate::peer::core) async fn inbox_states(
+        &self,
+    ) -> Result<HashMap<String, EntryStatus>, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let rows = inbox_state_rows(tx.as_mut()).await;
+        tx.rollback().await;
+        Ok(rows?
+            .into_iter()
+            .filter_map(|row| Some((row.record.envelope.id.clone(), records::entry_status(&row)?)))
+            .collect())
+    }
+
+    pub(in crate::peer::core) async fn write_inbox_states(
+        &self,
+        changes: Vec<(String, EntryStatus, Option<String>)>,
+    ) -> Result<Vec<SyncRecord>, PeerError> {
+        if changes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = self.options.clock.now();
+        let mut tx = self.options.store.begin().await?;
+        let result = async {
+            let mut clock = sync_clock(tx.as_mut(), self.options.signer.key()).await?;
+            let mut written = Vec::new();
+            for (id, status, expected) in changes {
+                if !records::valid_inbox_id(&id) || !status.valid() {
+                    return Err(PeerError::Invalid("invalid inbox state"));
+                }
+                let key = RecordId::new(&id).map_err(PeerError::Invalid)?;
+                let current = tx
+                    .load_opaque(INBOX_STATE, &key, RecordLimits::DEFAULT)
+                    .await?
+                    .and_then(parse_inbox_row);
+                if expected.as_ref().is_some_and(|stamp| {
+                    current.as_ref().is_none_or(|row| &row.record.envelope.hlc != stamp)
+                }) {
+                    continue;
+                }
+                let mut row = match current {
+                    Some(mut row) => {
+                        row.record.envelope.rev = row.record.envelope.rev.saturating_add(1);
+                        row
+                    }
+                    None => records::empty(INBOX_STATE, &id, now.get())?,
+                };
+                row.record.fields.remove("resolution");
+                row.record.fields.extend(serde_json::from_value::<BTreeMap<String, Value>>(
+                    serde_json::to_value(status)?,
+                )?);
+                stamped(&mut clock, &mut row, now)?;
+                row_save(tx.as_mut(), &row, now).await?;
+                written.push(row);
+            }
+            if !written.is_empty() {
+                save(tx.as_mut(), CLOCK, CLOCK, now, &encode_hlc(&clock)).await?;
+            }
+            Ok::<_, PeerError>(written)
+        }
+        .await;
+        match result {
+            Ok(rows) => {
+                tx.commit().await?;
+                if !rows.is_empty() {
+                    self.queue_sync(rows.clone());
+                    self.changed();
+                }
+                Ok(rows)
+            }
+            Err(error) => {
+                tx.rollback().await;
+                Err(error)
+            }
+        }
+    }
+}
+
+async fn ignored_rows(tx: &mut dyn SocialTransaction) -> Result<Vec<SyncRecord>, PeerError> {
+    Ok(tx
+        .list_opaque(IGNORED, RecordLimits::DEFAULT)
+        .await?
+        .into_iter()
+        .filter_map(|row| parse_ignored(row.id.as_str(), row.value))
+        .collect())
+}
+
+fn parse_ignored(id: &str, value: Value) -> Option<SyncRecord> {
+    records::parse(value, crate::sync::messages::DEVICE_SYNC_VERSION)
+        .filter(|row| row.kind == IGNORED && row.record.envelope.id == id)
+}
+
+async fn ignored_row(
+    tx: &mut dyn SocialTransaction,
+    id: &RecordId,
+) -> Result<Option<SyncRecord>, PeerError> {
+    Ok(tx
+        .load_opaque(IGNORED, id, RecordLimits::DEFAULT)
+        .await?
+        .and_then(|row| parse_ignored(id.as_str(), row.value)))
+}
+
+pub(in crate::peer::core) async fn ignored_since(
+    tx: &mut dyn SocialTransaction,
+    requester: &PeerKey,
+    since: i64,
+) -> Result<bool, PeerError> {
+    let id = requester_id(requester)?;
+    Ok(ignored_row(tx, &id).await?.is_some_and(|row| {
+        let envelope = row.record.envelope;
+        !envelope.is_deleted() && envelope.updated_at > since
+    }))
+}
+
+fn requester_id(requester: &PeerKey) -> Result<RecordId, PeerError> {
+    let key = requester
+        .canonical_text()
+        .map_err(|_| PeerError::Invalid("invalid requester key"))?;
+    RecordId::new(key).map_err(PeerError::Invalid)
+}
+
+pub(in crate::peer) async fn write_ignored_identity(
+    tx: &mut dyn SocialTransaction,
+    requester: &PeerKey,
+    device: &PeerKey,
+    now: UnixMillis,
+) -> Result<SyncRecord, PeerError> {
+    let id = requester_id(requester)?;
+    let mut next = match ignored_row(tx, &id).await? {
+        Some(mut held) => {
+            let envelope = &mut held.record.envelope;
+            envelope.rev = (envelope.rev + 1).min(MAX_UNIX_MILLIS as u64);
+            envelope.updated_at = now.get();
+            envelope.deleted_at = None;
+            held
+        }
+        None => records::empty(IGNORED, id.as_str(), now.get())?,
+    };
+    let mut clock = sync_clock(tx, device).await?;
+    stamped(&mut clock, &mut next, now)?;
+    row_save(tx, &next, now).await?;
+    save(tx, CLOCK, CLOCK, now, &encode_hlc(&clock)).await?;
+    Ok(next)
+}
+
+/// moves a thread's read marker forward in `tx`; `None` when the held marker is already as far.
+pub(in crate::peer) async fn write_chat_read(
+    tx: &mut dyn SocialTransaction,
+    device: &PeerKey,
+    thread: &str,
+    up_to: &OrderedCursor,
+    now: UnixMillis,
+) -> Result<Option<SyncRecord>, PeerError> {
+    let mut row = records::empty(CHAT_READ, thread, now.get())?;
+    row.record.fields = BTreeMap::from([("upTo".to_owned(), json!(up_to))]);
+    let id = RecordId::new(records::key(&row)?).map_err(PeerError::Invalid)?;
+    if let Some(old) = tx.load_opaque(MARKS, &id, RecordLimits::DEFAULT).await? {
+        let old: SyncRecord = serde_json::from_value(old.value)?;
+        let held = old.record.fields.get("upTo").and_then(records::chat_marker);
+        if held.is_some_and(|held| (held.at, &held.id) >= (up_to.at, &up_to.id)) {
+            return Ok(None);
+        }
+        row.record.envelope.rev = old.record.envelope.rev + 1;
+    }
+    let mut clock = sync_clock(tx, device).await?;
+    stamped(&mut clock, &mut row, now)?;
+    row_save(tx, &row, now).await?;
+    save(tx, CLOCK, CLOCK, now, &encode_hlc(&clock)).await?;
+    Ok(Some(row))
 }
 
 async fn notices(
@@ -88,7 +349,9 @@ fn stamped(clock: &mut Hlc, row: &mut SyncRecord, now: UnixMillis) -> Result<(),
     *clock = tick(clock, now.get() as u64).ok_or(PeerError::Invalid("invalid sync clock"))?;
     row.record.envelope.hlc = encode_hlc(clock).ok_or(PeerError::Invalid("invalid sync stamp"))?;
     row.record.envelope.origin = Some(clock.2.clone());
-    row.record.envelope.updated_at = now.get();
+    if row.kind != IGNORED {
+        row.record.envelope.updated_at = now.get();
+    }
     Ok(())
 }
 
@@ -119,19 +382,41 @@ fn update_fields(
     Ok(true)
 }
 
+async fn sync_clock(tx: &mut dyn SocialTransaction, device: &PeerKey) -> Result<Hlc, PeerError> {
+    let device = device
+        .canonical_text()
+        .map_err(|_| PeerError::Invalid("invalid device key"))?;
+    Ok(load::<String>(tx, CLOCK)
+        .await?
+        .and_then(|stamp| parse_hlc(&stamp))
+        .filter(|stamp| stamp.2 == device)
+        .unwrap_or((0, 0, device)))
+}
+
 impl Context {
-    async fn sync_clock(&self, tx: &mut dyn SocialTransaction) -> Result<Hlc, PeerError> {
-        let device = self
-            .options
-            .signer
-            .key()
-            .canonical_text()
-            .map_err(|_| PeerError::Invalid("invalid device key"))?;
-        Ok(load::<String>(tx, CLOCK)
-            .await?
-            .and_then(|stamp| parse_hlc(&stamp))
-            .filter(|stamp| stamp.2 == device)
-            .unwrap_or((0, 0, device)))
+    pub(in crate::peer::core) async fn prune_ignored(
+        &self,
+        tx: &mut dyn SocialTransaction,
+        since: i64,
+        now: UnixMillis,
+    ) -> Result<Vec<SyncRecord>, PeerError> {
+        let mut clock = sync_clock(tx, self.options.signer.key()).await?;
+        let mut expired = Vec::new();
+        for mut row in ignored_rows(tx).await? {
+            let envelope = &mut row.record.envelope;
+            if envelope.is_deleted() || envelope.updated_at > since {
+                continue;
+            }
+            envelope.rev = (envelope.rev + 1).min(MAX_UNIX_MILLIS as u64);
+            envelope.deleted_at = Some(now.get());
+            stamped(&mut clock, &mut row, now)?;
+            row_save(tx, &row, now).await?;
+            expired.push(row);
+        }
+        if !expired.is_empty() {
+            save(tx, CLOCK, CLOCK, now, &encode_hlc(&clock)).await?;
+        }
+        Ok(expired)
     }
 
     async fn social_sync_rows(
@@ -180,7 +465,7 @@ impl Context {
         let now = self.options.clock.now();
         let result = async {
             let held = rows(tx.as_mut()).await?;
-            let mut clock = self.sync_clock(tx.as_mut()).await?;
+            let mut clock = sync_clock(tx.as_mut(), self.options.signer.key()).await?;
             let before = clock.clone();
             let mut dirty = false;
             let mut changed = Vec::new();
@@ -208,6 +493,9 @@ impl Context {
                 .transpose()?
             {
                 settings.insert("requests".to_owned(), json!(requests.as_str()));
+            }
+            if let Some(knocks) = local_settings.get("knocks").and_then(settings::knock_audience) {
+                settings.insert("knocks".to_owned(), json!(knocks));
             }
             settings_row.record.fields = settings;
             let mut profile: BTreeMap<String, Value> =
@@ -338,7 +626,7 @@ impl Context {
                     json!(self.sync_options().expect("sync is configured").platform),
                 ),
             ]);
-            let mut clock = self.sync_clock(tx.as_mut()).await?;
+            let mut clock = sync_clock(tx.as_mut(), self.options.signer.key()).await?;
             let id = RecordId::new(records::key(&row)?).map_err(PeerError::Invalid)?;
             if let Some(old) = tx.load_opaque(MARKS, &id, RecordLimits::DEFAULT).await? {
                 let old: SyncRecord = serde_json::from_value(old.value)?;
@@ -362,6 +650,49 @@ impl Context {
         }
     }
 
+    /// moves a thread's read marker forward; `None` when it already reads that far.
+    pub(in crate::peer::core) async fn write_chat_read(
+        &self,
+        thread: &str,
+        up_to: &OrderedCursor,
+    ) -> Result<Option<SyncRecord>, PeerError> {
+        let _state = self.state.lock().await;
+        let now = self.options.clock.now();
+        let mut tx = self.options.store.begin().await?;
+        let device = self.options.signer.key();
+        match write_chat_read(tx.as_mut(), device, thread, up_to, now).await {
+            Ok(Some(row)) => {
+                tx.commit().await?;
+                Ok(Some(row))
+            }
+            other => {
+                tx.rollback().await;
+                other
+            }
+        }
+    }
+
+    /// each thread's read marker, by thread id.
+    pub(in crate::peer::core) async fn chat_reads(
+        &self,
+    ) -> Result<HashMap<String, OrderedCursor>, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let held = rows(tx.as_mut()).await;
+        tx.rollback().await;
+        Ok(held?
+            .into_values()
+            .filter(|row| row.kind == CHAT_READ)
+            .filter_map(|row| {
+                let marker = row
+                    .record
+                    .fields
+                    .get("upTo")
+                    .and_then(records::chat_marker)?;
+                Some((row.record.envelope.id, marker))
+            })
+            .collect())
+    }
+
     pub(super) async fn apply_sync(
         &self,
         peer: &PeerKey,
@@ -377,7 +708,7 @@ impl Context {
         let result = async {
             let mut held = rows(tx.as_mut()).await?;
             let mut social = self.social_sync_rows(tx.as_mut(), &state).await?;
-            let mut clock = self.sync_clock(tx.as_mut()).await?;
+            let mut clock = sync_clock(tx.as_mut(), self.options.signer.key()).await?;
             let start = clock.clone();
             let mut notices = notices(tx.as_mut(), now).await?;
             let mut skew = Vec::new();
@@ -416,6 +747,7 @@ impl Context {
                 let mut truncated = 0;
                 let (mut next, restamp) = match merged {
                     MergeResult::Take(next) | MergeResult::Merge(next) => (next, false),
+                    MergeResult::Restamp(next) => (next, true),
                     MergeResult::Labels {
                         record,
                         restamp,
@@ -539,7 +871,7 @@ impl Context {
                     .fields
                     .insert(notice.field.clone(), notice.previous);
             }
-            let mut clock = self.sync_clock(tx.as_mut()).await?;
+            let mut clock = sync_clock(tx.as_mut(), self.options.signer.key()).await?;
             stamped(&mut clock, &mut next, now)?;
             next.record.envelope.rev += 1;
             if notice.kind == "friend_edge" {
@@ -578,7 +910,7 @@ impl Context {
         let result = async {
             Ok::<_, PeerError>(json!({
                 "rows": rows(tx.as_mut()).await?.into_values().collect::<Vec<_>>(),
-                "wall": self.sync_clock(tx.as_mut()).await?.0,
+                "wall": sync_clock(tx.as_mut(), self.options.signer.key()).await?.0,
             }))
         }
         .await;
@@ -610,6 +942,7 @@ fn retain_notices(notices: &mut Vec<SyncNotice>) {
 struct Stage {
     audience: Option<crate::social::PresenceAudience>,
     requests: Option<settings::RequestsAnswer>,
+    knocks: Option<settings::KnockAudience>,
     status: Option<Option<crate::social::ProfileStatus>>,
 }
 
@@ -620,6 +953,9 @@ impl Stage {
         }
         if let Some(requests) = self.requests {
             state.requests = Some(requests);
+        }
+        if let Some(knocks) = self.knocks {
+            state.knocks = knocks;
         }
         if let Some(status) = self.status {
             ctx.arm_status(state, status.as_ref());
@@ -648,7 +984,12 @@ async fn stage_row(
                 next.record
                     .fields
                     .iter()
-                    .filter(|(field, _)| !matches!(field.as_str(), "reachability" | "profile"))
+                    .filter(|(field, value)| match field.as_str() {
+                        "reachability" | "profile" | "relays" => false,
+                        "notification_policy" => settings::notification_policy(value).is_some(),
+                        "knocks" => settings::knock_audience(value).is_some(),
+                        _ => true,
+                    })
                     .map(|(field, value)| (field.clone(), value.clone())),
             );
             staged.audience = values
@@ -672,9 +1013,16 @@ async fn stage_row(
             if let Some(answer) = staged.requests {
                 settings::project_request_answer(ctx, tx, answer, ctx.options.clock.now()).await?;
             }
+            staged.knocks = values.get("knocks").and_then(settings::knock_audience).map(|answer| {
+                ctx.options
+                    .setting_locks
+                    .knocks
+                    .as_ref()
+                    .map_or(answer, |lock| lock.value)
+            });
             settings::put_values(tx, ctx.options.clock.now(), values).await?;
         }
-        ACTIVITY => {}
+        ACTIVITY | CHAT_READ | IGNORED | INBOX_STATE => {}
         _ => {
             // the store's revision is local concurrency control; the shared winner is the HLC.
             if let Some(local) = local {

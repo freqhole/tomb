@@ -10,6 +10,7 @@ import { PillBar } from "../patterns/pill-bar/index.jsx";
 import { Row } from "../patterns/row/index.jsx";
 import { SearchField } from "../patterns/search-field/index.jsx";
 import { PersonProfileRef } from "../people/person-profile-ref.jsx";
+import { statusLineText } from "../presentation/presentation-card.jsx";
 import { Icon } from "../primitives/index.js";
 import { EmptyState } from "../shared/empty-state.jsx";
 import { activateRow } from "../patterns/row/activate-row.js";
@@ -158,21 +159,24 @@ export function FriendsMixed(props: FriendsMixedProps) {
             const time = (friend.lastSeenAt !== undefined ? date(friend.lastSeenAt) : "") || friend.lastSeen;
             return time ? t("friends-list-last-seen", { time }) : undefined;
           };
-          const summary = () => props.statusOf?.(friend) || person.bio || person.description ||
+          const summary = () => props.statusOf?.(friend) || statusLineText(person) || person.description ||
             (presence === "online" && friend.onlineOn ? t("friends-online-on", { device: friend.onlineOn }) : undefined);
           return <Row class="hx-people-row hx-people-row--friend" tabIndex={-1} selected={props.selectedId === person.id}
             actions={{ primary: open, menu: props.friendMenu?.(friend) }}
             leading={<PersonProfileRef person={person} name={friend.alias ? `${person.name} (${friend.alias})` : person.name} avatarOnly
               onOpenPerson={props.onOpenProfile || props.onOpen ? () => (props.onOpenProfile ?? props.onOpen)?.(person.id) : undefined}
-              presence={presence} avatarClass="hx-people-row__avatar" summary={summary()} groups={shared()} apps={props.appsOf?.(friend)} />}
+              presence={presence} avatarClass="hx-people-row__avatar" groups={shared()} apps={props.appsOf?.(friend)} />}
             title={<>
               <span class="hx-people-row__name"><strong>{person.name}</strong>{" "}
                 <Show when={friend.alias}>{alias => <em class="hx-friend-row__alias">({alias()})</em>}</Show></span>
               <span class="hx-avatar-status__text">{t(`people-presence-${presence}`)}</span>
             </>}
             subtitle={metadata()?.preview || summary()} meta={metadata()?.time ?? props.timeOf?.(friend) ?? lastSeen()}
-            detail={<FriendRowChips tags={friend.tags?.filter(label => label !== tag)}
-              groups={shared()?.filter(name => name !== tag)} apps={apps} />}
+            detail={<>
+              <Show when={metadata()?.preview && person.status}>{statusLineText(person)}</Show>
+              <FriendRowChips tags={friend.tags?.filter(label => label !== tag)}
+                groups={shared()?.filter(name => name !== tag)} apps={apps} />
+            </>}
             trailing={<span class="hx-people-row__trail">
               {metadata()?.badge ?? props.unreadOf?.(friend)}<Icon name="chevron-right" />
             </span>} />;

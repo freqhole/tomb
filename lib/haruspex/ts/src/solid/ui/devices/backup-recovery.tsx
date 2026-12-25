@@ -18,9 +18,9 @@ export function BackupRecovery(props: {
           <p>{t("devices-backup-intro")}</p>
           <p class="hx-flow-notice">{t("devices-backup-warning")}</p>
           <Show when={props.model.status === "create-failed" && props.model}>{model => <p role="alert">{model().detail}</p>}</Show>
-          <div class="hx-flow__actions">
-            <button type="button" class="hx-button hx-button--primary" onClick={() => props.onAction("create")}>{t("devices-backup-create")}</button>
+          <div class="hx-actions">
             <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("open-restore")}>{t("devices-backup-open-restore")}</button>
+            <button type="button" class="hx-button hx-button--primary" onClick={() => props.onAction("create")}>{t("devices-backup-create")}</button>
           </div>
         </Match>
         <Match when={props.model.status === "creating"}><p role="status">{t("devices-backup-creating")}</p></Match>
@@ -28,7 +28,7 @@ export function BackupRecovery(props: {
           <>
             <p>{t("devices-backup-save-code")}</p>
             <code class="hx-device-code">{model().code}</code>
-            <div class="hx-flow__actions">
+            <div class="hx-actions">
               <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onCopy(model().code)}>{t("devices-backup-copy")}</button>
               <button type="button" class="hx-button hx-button--primary" onClick={() => props.onAction("saved")}>{t("devices-backup-saved-it")}</button>
             </div>
@@ -50,9 +50,9 @@ export function BackupRecovery(props: {
             <label>{t("devices-backup-code")}
               <input type="password" name="code" autocomplete="off" spellcheck={false} required pattern={".*\\S.*"} />
             </label>
-            <div class="hx-flow__actions">
-              <button type="submit" class="hx-button hx-button--primary">{t("devices-backup-restore")}</button>
+            <div class="hx-actions">
               <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("cancel-restore")}>{t("devices-backup-cancel")}</button>
+              <button type="submit" class="hx-button hx-button--primary">{t("devices-backup-restore")}</button>
             </div>
           </form>
         </Match>

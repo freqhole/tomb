@@ -8,6 +8,7 @@ use crate::identity::PeerKey;
 use crate::record::Extra;
 
 mod app_display;
+mod app_write;
 mod body;
 mod ports;
 
@@ -15,8 +16,10 @@ pub use app_display::{
     validate_app_display, AppDisplay, AppDisplayError, APP_DESCRIPTION_MAX_CHARS,
     APP_ICON_MAX_BYTES, APP_ICON_MIME_TYPES,
 };
+pub(crate) use app_write::AppChange;
+pub use app_write::{AppPatch, AppWrite};
 pub use body::{InboxItem, InboxItemBody, InboxItemDelivery, InboxOffer, OpenLink};
-pub(crate) use ports::check_app_entry;
+pub(crate) use ports::normalize_app_entry;
 pub use ports::{
     dispatch_action, inbox_deterministic_id, receive_delivery, ActionHandler, InboxRegistry,
     InboxStore, OwnKeyStore,
@@ -68,13 +71,39 @@ impl InboxSummary {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum AppVisibility {
+    #[default]
+    Public,
+    InviteOnly,
+}
+
+impl AppVisibility {
+    pub(crate) fn deserialize_optional<'de, D: serde::Deserializer<'de>>(
+        value: D,
+    ) -> Result<Option<Self>, D::Error> {
+        Self::deserialize(value).map(Some)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub struct AppEntry {
     pub app: String,
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub icon: Option<String>,
+    /// an omitted class is public for compatibility with existing registrations.
+    #[serde(
+        default,
+        deserialize_with = "AppVisibility::deserialize_optional",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub visibility: Option<AppVisibility>,
     pub scheme: Option<String>,
     pub web_url_template: Option<String>,
     pub kinds: Vec<String>,
@@ -82,17 +111,23 @@ pub struct AppEntry {
 }
 
 impl AppEntry {
-    /// creates an entry with no icon, scheme, URL template, or advertised kinds.
+    /// creates an entry with no description, icon, scheme, URL template, or advertised kinds.
     pub fn new(app: impl Into<String>, name: impl Into<String>, version: u32) -> Self {
         Self {
             app: app.into(),
             name: name.into(),
+            description: None,
             icon: None,
+            visibility: None,
             scheme: None,
             web_url_template: None,
             kinds: Vec::new(),
             version,
         }
+    }
+
+    pub(crate) fn is_discoverable(&self) -> bool {
+        self.visibility.unwrap_or_default() == AppVisibility::Public
     }
 }
 
@@ -125,6 +160,7 @@ pub enum InboxStoreError {
 pub enum RegistryError {
     InvalidEntry,
     InvalidDisplay(AppDisplayError),
+    NotFound,
     StaleVersion,
     VersionConflict,
     HandlerConflict,

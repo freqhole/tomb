@@ -2,6 +2,7 @@
 // event to deliver back to the requester.
 
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
+import type { PeerKey } from "../../identity/index.js";
 import type { ExtRegistry } from "../../record/ext_registry.js";
 import {
   DecisionIdsSchema,
@@ -75,7 +76,8 @@ export async function resolveFriendRequest(
   scopeInput: SocialScope,
   nowInput: UnixMillis,
   idsInput: DecisionIds,
-): Promise<Result<ResolvedFriendRequest, SocialError>> {
+  writeIgnore?: (tx: SocialTransaction, peer: PeerKey, now: UnixMillis) => Promise<unknown>,
+): Promise<Result<ResolvedFriendRequest | { result: SocialServiceResult; outcome: null }, SocialError>> {
   let event: ResolveRequestEvent;
   let scope: SocialScope;
   let now: UnixMillis;
@@ -102,8 +104,8 @@ export async function resolveFriendRequest(
   if (!hasScopeKinds(scope, ["social_policy", "app_grant", "friend_edge", "pending_request"])) {
     return failure("scope.record_kinds", "scope omits records required for request resolution");
   }
-  if (event.outcome !== "accepted" && event.outcome !== "rejected") {
-    return failure("resolve_request.outcome", "request outcome must be accepted or rejected");
+  if (writeIgnore ? event.outcome !== "ignored" : event.outcome !== "accepted" && event.outcome !== "rejected") {
+    return failure("resolve_request.outcome", writeIgnore ? "request outcome must be ignored" : "request outcome must be accepted or rejected");
   }
   const claimId = resolveClaimId(event, ids);
   if (!claimId.ok) return claimId;
@@ -174,10 +176,15 @@ export async function resolveFriendRequest(
       }
       await tx.claimFirstWins(decision.value);
       result = await tx.applyAndFinalize(claimId.value, []);
+      await writeIgnore?.(tx, event.peer, now);
     }
     const savedClaim = result.decision.delta.claim;
     if (savedClaim?.decision !== event.outcome) {
       throw new SocialStoreError("claim_mismatch", "request resolution differs from saved claim");
+    }
+    if (event.outcome === "ignored") {
+      await tx.commit();
+      return { ok: true, value: { result, outcome: null } };
     }
     const updatedPending = result.decision.delta.operations.flatMap((operation) =>
       operation.op === "upsert" &&

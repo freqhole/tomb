@@ -15,7 +15,8 @@ use crate::{
         messages::{
             SummaryItem, SyncItem, SyncMessage, SyncMessageBody, DEVICE_SYNC_FEATURE,
             DEVICE_SYNC_VERSION, LABEL_CLOCKS_VERSION, MAX_BYTES, MAX_ITEMS, MAX_RECORDS,
-            SYNC_MESSAGE_KINDS, SYNC_MESSAGE_KINDS_V2,
+            SYNC_MESSAGE_KINDS, SYNC_MESSAGE_KINDS_V2, SYNC_MESSAGE_KINDS_V4,
+            SYNC_MESSAGE_KINDS_V5, SYNC_MESSAGE_KINDS_V6,
         },
         summary::diff_summary,
     },
@@ -81,10 +82,12 @@ impl<'a> Session<'a> {
     }
 
     fn registry(&self) -> &'static [crate::protocol::KindEntry<SyncMessage>] {
-        if self.version >= 2 {
-            SYNC_MESSAGE_KINDS_V2
-        } else {
-            SYNC_MESSAGE_KINDS
+        match self.version {
+            6.. => SYNC_MESSAGE_KINDS_V6,
+            5 => SYNC_MESSAGE_KINDS_V5,
+            4 => SYNC_MESSAGE_KINDS_V4,
+            2..=3 => SYNC_MESSAGE_KINDS_V2,
+            _ => SYNC_MESSAGE_KINDS,
         }
     }
 

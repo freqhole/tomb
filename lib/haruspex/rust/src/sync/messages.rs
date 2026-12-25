@@ -9,7 +9,9 @@ use crate::protocol::{KindEntry, RegisteredKind};
 pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
 /// 3 adds per-label clocks on friend edges (`alias_hlc`, `tag_hlc`) and the answer side sending back
 /// what its merge changed; a session below 3 sends the old shape.
-pub const DEVICE_SYNC_VERSION: u32 = 3;
+/// 4 adds chat read markers (`chat_read`, one per thread). 5 adds requester ignore markers.
+/// 6 adds per-entry inbox state; notification policy is an additive settings field.
+pub const DEVICE_SYNC_VERSION: u32 = 6;
 pub(crate) const LABEL_CLOCKS_VERSION: u32 = 3;
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_ITEMS: usize = 500;
@@ -26,11 +28,20 @@ pub enum SyncKind {
     OwnProfile,
     PeerSettings,
     DeviceActivity,
+    ChatRead,
+    IgnoredIdentity,
+    InboxEntryState,
 }
 
 impl SyncKind {
     pub(crate) fn supports(&self, version: u32) -> bool {
-        *self != Self::DeviceActivity || version >= 2
+        match self {
+            Self::DeviceActivity => version >= 2,
+            Self::ChatRead => version >= 4,
+            Self::IgnoredIdentity => version >= 5,
+            Self::InboxEntryState => version >= 6,
+            _ => true,
+        }
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -231,3 +242,6 @@ const fn registry<const VERSION: u32>() -> [KindEntry<SyncMessage>; 5] {
 
 pub static SYNC_MESSAGE_KINDS: &[KindEntry<SyncMessage>] = &registry::<1>();
 pub(crate) static SYNC_MESSAGE_KINDS_V2: &[KindEntry<SyncMessage>] = &registry::<2>();
+pub(crate) static SYNC_MESSAGE_KINDS_V4: &[KindEntry<SyncMessage>] = &registry::<4>();
+pub(crate) static SYNC_MESSAGE_KINDS_V5: &[KindEntry<SyncMessage>] = &registry::<5>();
+pub(crate) static SYNC_MESSAGE_KINDS_V6: &[KindEntry<SyncMessage>] = &registry::<6>();

@@ -1,6 +1,8 @@
 //! a shell-neutral bridge from a webview (or any remote caller) to one `PeerCore`. a shell needs
 //! two pieces: forward each request to `PeerBridge::handle` and its reply back, and forward
-//! `changed_event()` whenever `PeerOptions::on_change` fires. no haruspex logic and no per-method
+//! `changed_event()` whenever `PeerOptions::on_change` fires. forward `outbox.changed` using
+//! `PeerBridge::subscribe_outbox` once the peer is ready, and inbox/notification events using
+//! `PeerBridge::subscribe_events`. no haruspex logic and no per-method
 //! code lives in a shell. the typescript side is `createRemotePeer` on the peer subpath.
 //!
 //! the contract, json with camelCase names equal to the typescript `Peer` facade's:
@@ -10,16 +12,50 @@
 //!   `profileError`), `limit_reached` (with `limit`, `max` and `current`), `refused`, `failed`,
 //!   `bad_request` or `unknown_method`
 //! - event `{ "type": "changed" }`; the caller then asks for `snapshot` again
+//! - `registerApp {app}`, `listApps`, `updateApp {id, patch}`, `removeApp {id}` return the
+//!   `PeerApps` result inside the bridge reply; only transport and request errors use `BridgeError`.
+//!   `snapshot.appVisibility: true` confirms that registration and update honor optional
+//!   `visibility` (`public` or `invite_only`). `registeredApps` is local registry metadata,
+//!   not evidence of anyone's access.
+//! - `access_knock {to, scope, message?}` and `access_answer {id, decision, options?}`.
+//!   `consent_request {app, scopes, reason}`, `consent_grant {id, access, expiresAt?}`,
+//!   `consent_decline {id}`, `consent_revoke {app}` are for the trusted peer shell.
+//!   `snapshot.access` contains the local requests and grants. scoped app data is not on this
+//!   bridge: it requires a host-bound app principal.
+//! - `outboxList {kind?, status?, target?, limit?, after?}` returns `{ items, next }`;
+//!   `outboxEnqueue {id, kind, target, payloadRef, expiresAt?}`, `outboxRetry {id}` and
+//!   `outboxCancel {id}` return the item. an `outbox.changed` event includes the changed `item`.
+//!   `groupInvite` returns its id as before, or `{ value: id, queued: true }` when queued.
+//! - `inbox_list {kind?, state?, app?, handled?, limit?, after?}` returns `{ items, total, next }`;
+//!   `inbox_act {id, action}`, `inbox_set_state {id, state}`, `inbox_dismiss_all {filter?}`,
+//!   `inbox_undo {token}`. bulk dismissal returns a one-shot `{ token, undoMs }`.
+//! - `shares_list {app?, unread?, dismissed?, limit?, after?}`, `shares_mark_read {id}`,
+//!   `shares_dismiss {id}`, `shares_restore {id}`, `shares_send {draft}`. send validates only.
+//! - `notifications_list`, `notifications_mark_read {entryId}`, `notifications_policy` and
+//!   `notifications_set_policy {policy}`. predicates run on the caller side; events are
+//!   `{ type: "inbox.entry", entry }` and `{ type: "notification", notification }`.
+//!   an intake host sharing an active peer's inbox sets `LinkHostOptions::on_link_request`
+//!   to `PeerCore::link_request_hook()`; a first-run bootstrap has no active inbox yet.
+//! - `settings_connections`, `settings_add_relay {key}`, `settings_remove_relay {key}`,
+//!   `settings_set_relay_policy {key, policy}`, `settings_set_relay_holding {holdFor}`.
+//!   `snapshot.relaySettings` indicates support; absent support and `settings_export_backup`
+//!   return `not_available` until their respective providers are configured.
 //! - methods: `snapshot`, `addFriend {to, introduction?}`, `respondToRequest {requestId, action}`,
 //!   `manageFriend {personId, action, value?}`, `unblock {personId}`,
 //!   `setReachability {reachability}`, `setPresenceAudience {audience}`, `profileGet`,
 //!   `settings_get`, `settings_update {patch}`, `profileUpdate {patch}`, `groupCreate`, `groupRename`, `groupSetAvatar`, `groupInvite`,
 //!   `groupRemoveMember`, `groupDelete`, `groupRespondToInvite`, `groupLeave`
+//! - `chat_threads`, `chat_messages {thread, before?, after?, limit}` (`{ items, next? }`, newest
+//!   first), `chat_mark_read {thread, upTo}`, `chat_open {friend}`, `chat_send {thread, text}`;
+//!   the last two answer `unavailable` until a seal port is configured. events `chat.message` and
+//!   `chat.status` carry `{ thread, message, status? }` in `item`.
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
 //!   outboundRequests, online, connection, audience, reachability, settings, findings, profile, avatars,
-//!   friendProfileExt, versionNotices, groups, limits }`, records in their wire format; `limits` is
+//!   friendProfileExt, versionNotices, groups, chat, outbox, inbox, limits }`, records in their wire format; `limits` is
 //!   the effective limit per camelCase name, and the projector counts `current` from the records.
 //!   the typescript projector builds the view-models, so they are written once.
+//!   the `"ignore"` action resolves locally without a reply. a `requests_suppressed` finding
+//!   includes the count of subsequent requests dropped since the peer opened.
 //!
 //! the whole tauri shell (tauri 2; the webview passes `invoke` and `listen` to createRemotePeer):
 //!
@@ -78,11 +114,17 @@
 
 use std::{future::Future, pin::Pin};
 
+mod access;
+mod chat;
+mod notifications;
+mod shares;
+
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
+    inbox::AppPatch,
     protocol::GroupAnswer,
     social::{
         parse_presence_audience, FriendRequestStatus, LimitReached, PresenceAudience, Reachability,
@@ -93,8 +135,9 @@ use crate::{
 use super::{
     bootstrap::{Bootstrap, BootstrapError, BootstrapState},
     core::link_words,
-    DeviceChangeRefusal, DeviceLinkError, GroupCreateOptions, GroupError, PeerCore, PeerDeviceLink,
-    PeerError, ProfilePatch, SettingName, SettingsPatch,
+    AppError, AppRegistration, BackupExportError, Cancel, DeviceChangeRefusal, DeviceLinkError,
+    GroupCreateOptions, GroupError, OutboxDraft, OutboxFilter, PeerCore, PeerDeviceLink, PeerError,
+    ProfilePatch, RelaySettingsError, RelayUse, SettingName, SettingsPatch,
 };
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
@@ -103,6 +146,52 @@ type Method = for<'a> fn(&'a PeerCore, Value) -> Reply<'a>;
 // one line per method; adding a method is one line here and one handler below.
 const METHODS: &[(&str, Method)] = &[
     ("snapshot", |core, _| Box::pin(snapshot(core))),
+    ("inbox_list", |core, input| {
+        Box::pin(notifications::list(core, input))
+    }),
+    ("inbox_act", |core, input| {
+        Box::pin(notifications::act(core, input))
+    }),
+    ("inbox_set_state", |core, input| {
+        Box::pin(notifications::set_state(core, input))
+    }),
+    ("shares_list", |core, input| Box::pin(shares::list(core, input))),
+    ("shares_mark_read", |core, input| Box::pin(shares::mark_read(core, input))),
+    ("shares_dismiss", |core, input| Box::pin(shares::dismiss(core, input))),
+    ("shares_restore", |core, input| Box::pin(shares::restore(core, input))),
+    ("shares_send", |core, input| Box::pin(shares::send(core, input))),
+    ("notifications_list", |core, _| {
+        Box::pin(notifications::notifications(core))
+    }),
+    ("notifications_mark_read", |core, input| {
+        Box::pin(notifications::mark_read(core, input))
+    }),
+    ("notifications_policy", |core, _| Box::pin(notifications::policy(core))),
+    ("notifications_set_policy", |core, input| {
+        Box::pin(notifications::set_policy(core, input))
+    }),
+    ("outboxList", |core, value| {
+        Box::pin(async move {
+            let filter = if value.is_null() {
+                OutboxFilter::default()
+            } else {
+                params(value)?
+            };
+            json_value(core.outbox().list(filter).await?)
+        })
+    }),
+    ("outboxEnqueue", |core, value| {
+        Box::pin(async move {
+            let draft: OutboxDraft = params(value)?;
+            json_value(core.outbox().enqueue(draft).await?)
+        })
+    }),
+    ("outboxRetry", |core, value| {
+        Box::pin(outbox_action(core, value, false))
+    }),
+    ("outboxCancel", |core, value| {
+        Box::pin(outbox_action(core, value, true))
+    }),
     ("addFriend", |core, params| {
         Box::pin(add_friend(core, params))
     }),
@@ -122,6 +211,43 @@ const METHODS: &[(&str, Method)] = &[
     ("settings_get", |core, _| Box::pin(settings_get(core))),
     ("settings_update", |core, params| {
         Box::pin(settings_update(core, params))
+    }),
+    ("settings_connections", |core, _| {
+        Box::pin(async move { json_value(core.relay_connections().await?) })
+    }),
+    ("settings_add_relay", |core, input| Box::pin(relay_list(core, input, false))),
+    ("settings_remove_relay", |core, input| Box::pin(relay_list(core, input, true))),
+    ("settings_set_relay_policy", |core, input| Box::pin(relay_policy(core, input))),
+    ("settings_set_relay_holding", |core, input| Box::pin(relay_holding(core, input))),
+    ("settings_export_backup", |core, _| {
+        Box::pin(async move {
+            json_value(core.export_backup().map_err(|error| match error {
+                BackupExportError::NotAvailable => BridgeError::new("not_available", error),
+            })?)
+        })
+    }),
+    ("access_knock", |core, input| Box::pin(access::knock(core, input))),
+    ("access_answer", |core, input| Box::pin(access::answer(core, input))),
+    ("consent_request", |core, input| Box::pin(access::request(core, input))),
+    ("consent_grant", |core, input| Box::pin(access::grant(core, input))),
+    ("consent_decline", |core, input| Box::pin(access::decline(core, input))),
+    ("consent_revoke", |core, input| Box::pin(access::revoke(core, input))),
+    ("registerApp", |core, params| {
+        Box::pin(register_app(core, params))
+    }),
+    ("listApps", |core, _| {
+        Box::pin(async move {
+            Ok(app_result(
+                core.apps().list().await,
+                |value| json!({ "ok": true, "value": value }),
+            ))
+        })
+    }),
+    ("updateApp", |core, params| {
+        Box::pin(update_app(core, params))
+    }),
+    ("removeApp", |core, params| {
+        Box::pin(remove_app(core, params))
     }),
     ("profileGet", |core, _| Box::pin(profile_get(core))),
     ("profileUpdate", |core, params| {
@@ -174,6 +300,19 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("restoreDevice", |core, params| {
         Box::pin(change_device(core, params, true))
+    }),
+    ("chat_threads", |core, _| Box::pin(chat::threads(core))),
+    ("chat_messages", |core, params| {
+        Box::pin(chat::messages(core, params))
+    }),
+    ("chat_mark_read", |core, params| {
+        Box::pin(chat::mark_read(core, params))
+    }),
+    ("chat_open", |core, params| {
+        Box::pin(chat::open(core, params))
+    }),
+    ("chat_send", |core, params| {
+        Box::pin(chat::send(core, params))
     }),
 ];
 
@@ -253,6 +392,7 @@ impl From<PeerError> for BridgeError {
                 };
             }
             PeerError::LimitReached(limited) => return Self::limit_reached(*limited),
+            PeerError::Outbox(error) => error.code(),
             PeerError::Refused(_) | PeerError::Invalid(_) => "refused",
             PeerError::Social(SocialError::Store(_)) => "failed",
             PeerError::Social(_) => "refused",
@@ -267,6 +407,16 @@ impl From<PeerError> for BridgeError {
     }
 }
 
+impl From<RelaySettingsError> for BridgeError {
+    fn from(error: RelaySettingsError) -> Self {
+        match error {
+            RelaySettingsError::NotAvailable => Self::new("not_available", error),
+            RelaySettingsError::Refused(detail) => Self::new("refused", detail),
+            RelaySettingsError::Peer(error) => error.into(),
+        }
+    }
+}
+
 /// the event a shell forwards each time `PeerOptions::on_change` fires.
 pub fn changed_event() -> Value {
     json!({ "type": "changed" })
@@ -274,6 +424,7 @@ pub fn changed_event() -> Value {
 
 pub struct PeerBridge {
     target: Target,
+    inbox_undo: notifications::UndoTokens,
 }
 
 enum Target {
@@ -353,12 +504,41 @@ impl PeerBridge {
     pub fn new(core: PeerCore) -> Self {
         Self {
             target: Target::Peer(core),
+            inbox_undo: Default::default(),
         }
     }
 
     pub fn from_bootstrap(bootstrap: Bootstrap) -> Self {
         Self {
             target: Target::Bootstrap(bootstrap),
+            inbox_undo: Default::default(),
+        }
+    }
+
+    /// forwards peer events; bootstrap targets follow the active peer on the current Tokio runtime.
+    pub fn subscribe_events(
+        &self,
+        emit: impl Fn(Value) + Send + Sync + 'static,
+    ) -> Result<Cancel, BridgeError> {
+        let hook = std::sync::Arc::new(move |event| emit(json!(event)));
+        match &self.target {
+            Target::Peer(core) => Ok(core.subscribe_events(hook)),
+            Target::Bootstrap(bootstrap) => notifications::follow_bootstrap(bootstrap, hook),
+        }
+    }
+
+    /// forwards item events from the active peer. attach again if bootstrap replaces that peer.
+    pub fn subscribe_outbox(
+        &self,
+        emit: impl Fn(Value) + Send + Sync + 'static,
+    ) -> Result<Cancel, BridgeError> {
+        let hook = std::sync::Arc::new(move |event| emit(json!(event)));
+        match &self.target {
+            Target::Peer(core) => Ok(core.outbox().subscribe(hook)),
+            Target::Bootstrap(bootstrap) => match bootstrap.state() {
+                BootstrapState::Ready { peer } => Ok(peer.outbox().subscribe(hook)),
+                _ => Err(BridgeError::new("not_ready", "no peer is ready")),
+            },
         }
     }
 
@@ -375,19 +555,34 @@ impl PeerBridge {
 
     pub async fn call(&self, method: &str, params: Value) -> Result<Value, BridgeError> {
         match &self.target {
-            Target::Peer(core) => call(core, method, params).await,
+            Target::Peer(core) => self.call_peer(core, method, params).await,
             Target::Bootstrap(bootstrap) => {
                 if let Some((_, run)) = BOOTSTRAP_METHODS.iter().find(|(name, _)| *name == method) {
                     return run(bootstrap, params).await;
                 }
                 match bootstrap.state() {
-                    BootstrapState::Ready { peer } => call(&peer, method, params).await,
-                    _ if METHODS.iter().any(|(name, _)| *name == method) => {
+                    BootstrapState::Ready { peer } => self.call_peer(&peer, method, params).await,
+                    _ if METHODS.iter().any(|(name, _)| *name == method)
+                        || notifications::UndoTokens::handles(method) =>
+                    {
                         Err(BridgeError::new("not_ready", "no peer is ready"))
                     }
                     _ => Err(unknown_method(method)),
                 }
             }
+        }
+    }
+
+    async fn call_peer(
+        &self,
+        core: &PeerCore,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, BridgeError> {
+        match method {
+            "inbox_dismiss_all" => self.inbox_undo.dismiss_all(core, params).await,
+            "inbox_undo" => self.inbox_undo.undo(core, params).await,
+            _ => call(core, method, params).await,
         }
     }
 
@@ -416,6 +611,10 @@ impl PeerBridge {
 
     pub async fn decline_request(&self, request_id: &str) -> Result<Value, BridgeError> {
         self.respond_request(request_id, "decline").await
+    }
+
+    pub async fn ignore_request(&self, request_id: &str) -> Result<Value, BridgeError> {
+        self.respond_request(request_id, "ignore").await
     }
 
     pub async fn block_peer(&self, peer: PeerKey) -> Result<Value, BridgeError> {
@@ -534,8 +733,14 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "friendStatus": snapshot.friend_status,
         "versionNotices": snapshot.version_notices,
         "groups": snapshot.groups,
+        "chat": snapshot.chat.threads,
         "limits": snapshot.limits.effective,
+        "outbox": snapshot.outbox,
+        "inbox": snapshot.inbox,
+        "shares": snapshot.shares,
         "settings": snapshot.settings,
+        "appVisibility": true,
+        "relaySettings": core.has_relay_settings(),
         "audience": match snapshot.audience {
             PresenceAudience::Friends => "friends",
             PresenceAudience::Everyone => "everyone",
@@ -546,13 +751,42 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
             Reachability::Friends => "friends",
             Reachability::Nobody => "nobody",
         },
-        "findings": snapshot.findings.iter()
-            .map(|finding| json!({ "code": finding.code, "detail": finding.detail }))
-            .collect::<Vec<_>>(),
+        "findings": snapshot.findings,
     });
     // group pictures by hash; absent while this peer holds no group with a picture.
     if !snapshot.group_avatars.is_empty() {
         value["groupAvatars"] = json!(snapshot.group_avatars);
+    }
+    let mut grants: Vec<_> = social.app_grants.iter()
+        .filter(|row| row.body.app != super::PEER_CORE_APP && !row.envelope.is_deleted())
+        .collect();
+    grants.sort_unstable_by_key(|row| (std::cmp::Reverse(row.envelope.updated_at), &row.envelope.id));
+    grants.truncate(256);
+    if !snapshot.knocks_in.is_empty() || !snapshot.knocks_out.is_empty()
+        || !snapshot.consent.is_empty() || !grants.is_empty()
+    {
+        value["access"] = json!({
+            "knocksIn": snapshot.knocks_in.iter().map(access::knock_record).collect::<Vec<_>>(),
+            "knocksOut": snapshot.knocks_out.iter().map(access::knock_record).collect::<Vec<_>>(),
+            "consent": snapshot.consent,
+            "appGrants": grants,
+        });
+    }
+    if !snapshot.registered_apps.is_empty() {
+        value["registeredApps"] = json!(snapshot
+            .registered_apps
+            .iter()
+            .map(|entry| {
+                let mut display = json!({ "app": entry.app, "name": entry.name });
+                if let Some(icon) = &entry.icon {
+                    display["icon"] = json!(icon);
+                }
+                if let Some(visibility) = entry.visibility {
+                    display["visibility"] = json!(visibility);
+                }
+                display
+            })
+            .collect::<Vec<_>>());
     }
     Ok(value)
 }
@@ -662,12 +896,6 @@ async fn respond(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
         action: Action,
     }
     let Params { request_id, action } = params(value)?;
-    let accept = match action {
-        Action::Ignore => return Err(BridgeError::not_implemented("respondToRequest")),
-        Action::Block => None,
-        Action::Accept => Some(true),
-        Action::Decline => Some(false),
-    };
     let snapshot = core.snapshot().await?.social;
     let from = snapshot
         .pending_requests
@@ -680,10 +908,11 @@ async fn respond(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
         .map(|record| record.body.from.key.clone())
         .ok_or_else(|| BridgeError::new("refused", "no such pending request"))?;
     let id = RequestId::new(request_id).map_err(|error| BridgeError::new("bad_request", error))?;
-    done(match accept {
-        Some(true) => core.accept_request(&from, &id).await,
-        Some(false) => core.decline_request(&from, &id).await,
-        None => core.block(&from).await,
+    done(match action {
+        Action::Accept => core.accept_request(&from, &id).await,
+        Action::Decline => core.decline_request(&from, &id).await,
+        Action::Block => core.block(&from).await,
+        Action::Ignore => core.ignore_request(&from, &id).await,
     })
 }
 
@@ -768,6 +997,90 @@ async fn settings_update(core: &PeerCore, value: Value) -> Result<Value, BridgeE
     done(core.settings_update(patch).await)
 }
 
+async fn relay_list(core: &PeerCore, value: Value, remove: bool) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        key: String,
+    }
+    let Params { key } = params(value)?;
+    let key = person(&key)?;
+    if remove {
+        core.remove_relay(&key).await?;
+    } else {
+        core.add_relay(&key).await?;
+    }
+    Ok(Value::Null)
+}
+
+async fn relay_policy(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        key: String,
+        policy: Value,
+    }
+    let Params { key, policy } = params(value)?;
+    let policy: RelayUse = serde_json::from_value(policy)
+        .map_err(|_| BridgeError::new("refused", "invalid relay policy"))?;
+    core.set_relay_policy(&person(&key)?, policy).await?;
+    Ok(Value::Null)
+}
+
+async fn relay_holding(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        hold_for: Value,
+    }
+    let Params { hold_for } = params(value)?;
+    let hold_for = serde_json::from_value(hold_for)
+        .map_err(|_| BridgeError::new("refused", "invalid relay holding policy"))?;
+    core.set_relay_holding(hold_for).await?;
+    Ok(Value::Null)
+}
+
+fn app_result<T>(result: Result<T, AppError>, success: impl FnOnce(T) -> Value) -> Value {
+    match result {
+        Ok(value) => success(value),
+        Err(error) => {
+            let mut result = json!(error);
+            result["ok"] = json!(false);
+            result
+        }
+    }
+}
+
+fn app_done(result: Result<(), AppError>) -> Value {
+    app_result(result, |()| json!({ "ok": true }))
+}
+
+async fn register_app(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        app: AppRegistration,
+    }
+    let Params { app } = params(value)?;
+    Ok(app_done(core.apps().register(app).await))
+}
+
+async fn update_app(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        id: String,
+        patch: AppPatch,
+    }
+    let Params { id, patch } = params(value)?;
+    Ok(app_done(core.apps().update(id, patch).await))
+}
+
+async fn remove_app(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        id: String,
+    }
+    let Params { id } = params(value)?;
+    Ok(app_done(core.apps().remove(id).await))
+}
+
 async fn group_create(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
     #[derive(Deserialize)]
     struct Params {
@@ -812,10 +1125,34 @@ async fn group_invite(core: &PeerCore, value: Value) -> Result<Value, BridgeErro
         friend: String,
     }
     let Params { group_id, friend } = params(value)?;
-    core.invite_to_group(&group_id, person(&friend)?)
+    core.invite_to_group_with_delivery(&group_id, person(&friend)?)
         .await
-        .map(Value::String)
+        .map(|result| {
+            if result.queued {
+                json!({ "value": result.id, "queued": true })
+            } else {
+                Value::String(result.id)
+            }
+        })
         .map_err(group_error)
+}
+
+fn json_value(value: impl Serialize) -> Result<Value, BridgeError> {
+    serde_json::to_value(value).map_err(|error| BridgeError::new("failed", error))
+}
+
+async fn outbox_action(core: &PeerCore, value: Value, cancel: bool) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        id: String,
+    }
+    let Params { id } = params(value)?;
+    let item = if cancel {
+        core.outbox().cancel(&id).await?
+    } else {
+        core.outbox().retry(&id).await?
+    };
+    json_value(item)
 }
 
 async fn group_remove_member(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {

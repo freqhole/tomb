@@ -9,15 +9,20 @@ import { isJsonValue } from "../social/policy/json.js";
 import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
 import { SYNC_KINDS, mergeRecord, stampLabels, type SyncKind, type SyncRecord } from "./merge.js";
 import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
-import { activityFields, equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord, settingsFields,
-  toSocialSyncRecord, type DeviceActivity } from "./records.js";
+import { activityFields, chatReadFields, equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord,
+  settingsFields, toSocialSyncRecord, type DeviceActivity } from "./records.js";
 import { itemKey } from "./summary.js";
 import type { SyncItem } from "./messages.js";
+import type { InboxEntryStatus } from "../inbox/read-model/contracts.js";
+import { inboxEntryId, inboxEntryStatus } from "../inbox/read-model/schema.js";
+
+type ChatReadMarker = z.output<typeof chatReadFields>["upTo"];
 
 type SocialSyncRecord = Parameters<typeof projectSocialRecord>[0];
 type FieldsKind = "own_profile" | "peer_settings";
 const FIELDS_KINDS = ["own_profile", "peer_settings"] as const;
 const SOCIAL_KINDS = ["friend_edge", "pending_request", "outbound_request"] as const;
+const OPAQUE_KINDS = ["device_activity", "chat_read", "ignored_identity", "inbox_entry_state"] as const;
 const noticeLimits = { ...DEFAULT_RECORD_LIMITS, maxBytes: 512 * 1024 };
 const noticeSchema = z.array(z.strictObject({
   id: z.string(), kind: z.enum(SYNC_KINDS), recordId: z.string(), field: z.string(),
@@ -117,20 +122,38 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       if (record) records.set(rowKey(record), record);
     }
     // a broken activity row is skipped: it only describes a device, and the next write replaces it.
-    for (const record of await activityRows(tx)) records.set(rowKey(record), record);
+    for (const kind of OPAQUE_KINDS) {
+      for (const record of await opaqueRows(tx, kind)) records.set(rowKey(record), record);
+    }
     return { social, records };
   }
 
-  async function activityRows(tx: SocialTransaction): Promise<SyncRecord[]> {
-    return (await tx.listOpaque("device_activity", DEFAULT_RECORD_LIMITS)).flatMap((row) => {
+  async function opaqueRows(tx: SocialTransaction, kind: typeof OPAQUE_KINDS[number]): Promise<SyncRecord[]> {
+    return (await tx.listOpaque(kind, DEFAULT_RECORD_LIMITS)).flatMap((row) => {
       const record = parseSyncRecord(row.value);
-      return record?.kind === "device_activity" && record.record.id === row.id ? [record] : [];
+      return record?.kind === kind && record.record.id === row.id ? [record] : [];
     });
+  }
+
+  async function ignoredIdentity(tx: SocialTransaction, peer: PeerKey): Promise<SyncRecord | undefined> {
+    const row = await tx.loadOpaque("ignored_identity", RecordIdSchema.parse(peer), DEFAULT_RECORD_LIMITS);
+    const record = row && parseSyncRecord(row.value);
+    if (record?.kind === "ignored_identity" && record.record.id === peer) return record;
   }
 
   function mark(record: SyncRecord, now: number): SyncRecord {
     local = tick(local, now);
     return { ...record, record: { ...record.record, hlc: encodeHlc(local), origin: device } };
+  }
+
+  async function writeIgnored(tx: SocialTransaction, id: string, now: number, held?: SyncRecord, deletedAt: number | null = null) {
+    if (held) seed([held]);
+    const next = mark({ kind: "ignored_identity", record: {
+      ...held?.record, id, v: 1, rev: (held?.record.rev ?? -1) + 1,
+      updated_at: deletedAt === null ? now : held?.record.updated_at ?? now, deleted_at: deletedAt, hlc: "", origin: null,
+    } }, now);
+    await putOpaque(tx, next.kind, next, now, undefined, id);
+    return next;
   }
 
   function prepare(change: SocialDelta, snapshot: SocialSnapshot, pushed: SyncRecord[]): SocialDelta {
@@ -218,9 +241,26 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     list: () => transact(async (tx) => [...(await all(tx)).records.values()]),
     fieldRecord: (kind: FieldsKind) => transact((tx) => readFieldRecord(tx, kind)),
     writeFields: (kind: FieldsKind, change: Record<string, unknown>) => transact((tx) => updateFields(tx, kind, change), Boolean),
+    /** use the verified requester identity; a device or relay key is not the requester. */
+    isIgnored: (peer: PeerKey, since: number, tx?: SocialTransaction) => {
+      const read = async (transaction: SocialTransaction) => {
+        const held = await ignoredIdentity(transaction, peer);
+        return held !== undefined && held.record.deleted_at === null && held.record.updated_at > since;
+      };
+      return tx ? read(tx) : transact(read);
+    },
+    writeIgnoredIdentity: async (tx: SocialTransaction, peer: PeerKey, now: number) =>
+      writeIgnored(tx, peer, now, await ignoredIdentity(tx, peer)),
+    pruneIgnored: (since: number, now: number) => transact(async (tx) => {
+      const expired = (await opaqueRows(tx, "ignored_identity"))
+        .filter(({ record }) => record.deleted_at === null && record.updated_at <= since);
+      const tombstones: SyncRecord[] = [];
+      for (const held of expired) tombstones.push(await writeIgnored(tx, held.record.id, now, held, now));
+      return tombstones;
+    }, (rows) => rows.length > 0),
     /** replaces this device's own activity entry; nothing else writes it. */
     writeActivity: (activity: DeviceActivity) => transact(async (tx): Promise<SyncRecord> => {
-      const held = (await activityRows(tx)).find(({ record }) => record.id === device);
+      const held = (await opaqueRows(tx, "device_activity")).find(({ record }) => record.id === device);
       if (held) seed([held]);
       const now = clock.now();
       const next = mark({ kind: "device_activity", record: {
@@ -231,9 +271,51 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       return next;
     }, true),
     /** every device's activity entry, by device key. */
-    activity: () => transact(async (tx) => new Map((await activityRows(tx)).map(({ record }) =>
+    activity: () => transact(async (tx) => new Map((await opaqueRows(tx, "device_activity")).map(({ record }) =>
       [record.id, z.object(activityFields.shape).parse(record)]))),
     notices: () => transact(notices),
+    inboxStates: () => transact(async (tx) => new Map((await opaqueRows(tx, "inbox_entry_state")).map(({ record }) =>
+      [record.id, { ...inboxEntryStatus.strip().parse(record), stamp: record.hlc }]))),
+    writeInboxStates: (changes: readonly { id: string; status: InboxEntryStatus; expected?: string }[]) =>
+      transact(async (tx) => {
+        const next: SyncRecord[] = [];
+        const kind = "inbox_entry_state";
+        const now = clock.now();
+        for (const { id, status, expected } of changes) {
+          const key = RecordIdSchema.parse(inboxEntryId.parse(id));
+          const row = await tx.loadOpaque(kind, key, DEFAULT_RECORD_LIMITS);
+          const held = row && parseSyncRecord(row.value);
+          if (expected !== undefined && expected !== held?.record.hlc) continue;
+          if (held) seed([held]);
+          const { resolution: _previous, ...fields } = { ...held?.record };
+          const { state, resolution } = inboxEntryStatus.strip().parse(status);
+          const record = mark({ kind, record: {
+            ...fields, state, ...(resolution ? { resolution } : {}),
+            id, v: 1, rev: (held?.record.rev ?? -1) + 1,
+            updated_at: now, deleted_at: null, hlc: "", origin: null,
+          } }, now);
+          await putOpaque(tx, kind, record, now, undefined, id);
+          next.push(record);
+        }
+        return next;
+      }, (next) => next.length > 0),
+    /** moves a thread's read marker forward; undefined when it already reads that far. */
+    writeChatRead: (thread: string, upTo: ChatReadMarker) => transact(async (tx): Promise<SyncRecord | undefined> => {
+      const held = (await opaqueRows(tx, "chat_read")).find(({ record }) => record.id === thread);
+      const marker = held && chatReadFields.parse({ upTo: held.record.upTo }).upTo;
+      if (marker && (marker.at > upTo.at || (marker.at === upTo.at && marker.id >= upTo.id))) return;
+      if (held) seed([held]);
+      const now = clock.now();
+      const next = mark({ kind: "chat_read", record: {
+        ...chatReadFields.parse({ upTo }), id: thread, v: 1, rev: (held?.record.rev ?? -1) + 1,
+        updated_at: now, deleted_at: null, hlc: "", origin: null,
+      } }, now);
+      await putOpaque(tx, next.kind, next, now, undefined, thread);
+      return next;
+    }, Boolean),
+    /** each thread's read marker, by thread id. */
+    chatReads: () => transact(async (tx) => new Map((await opaqueRows(tx, "chat_read")).map(({ record }) =>
+      [record.id, chatReadFields.parse({ upTo: record.upTo }).upTo]))),
     apply: (batch: readonly unknown[], sender: PeerKey, kinds: readonly SyncKind[]) => transact(async (tx): Promise<SyncApplyResult> => {
       const { records, social } = await all(tx);
       const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [], notOwn: [], truncated: 0 };
@@ -265,7 +347,8 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         if (!("record" in merged)) continue;
         result.truncated += merged.dropped ?? 0;
         const next = merged.restamp ? mark(merged.record, now) : merged.record;
-        if (next.kind === "own_profile" || next.kind === "peer_settings" || next.kind === "device_activity") {
+        if (next.kind === "own_profile" || next.kind === "peer_settings" ||
+            OPAQUE_KINDS.some((kind) => kind === next.kind)) {
           await putOpaque(tx, next.kind, next, now, undefined, next.record.id);
         } else {
           const record = toSocialSyncRecord(next, social.get(key));

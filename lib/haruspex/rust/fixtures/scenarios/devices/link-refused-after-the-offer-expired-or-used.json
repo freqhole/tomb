@@ -1,0 +1,22 @@
+{
+  "name": "link-refused-after-the-offer-expired-or-used",
+  "cast": ["nancy", "nancy.phone", "fritzi"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false, "reachability": "nobody" }
+  },
+  "steps": [
+    { "peer": "nancy.phone", "do": "openLinkOffer", "args": { "ttlMs": 1000 } },
+    { "advance": "1s" },
+    { "peer": "nancy.phone", "expect": { "link": { "phase": "failed", "reason": "expired" } } },
+    { "peer": "fritzi", "do": "probe", "args": { "to": "nancy.phone", "message": "device-link" } },
+    { "peer": "fritzi", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "nancy.phone", "do": "openLinkOffer" },
+    { "peer": "fritzi", "do": "probe", "args": { "to": "nancy.phone", "message": "device-link" } },
+    { "peer": "fritzi", "expect": { "probe": { "replies": 1, "closed": 0 } } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "link": { "phase": "failed" } } },
+    { "peer": "nancy", "do": "probe", "args": { "to": "nancy.phone", "message": "device-link" } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "nancy.phone", "expect": { "findings": ["reachability_dropped"], "deviceSets": { "nancy": { "active": ["nancy"] } } } }
+  ]
+}

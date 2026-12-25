@@ -79,23 +79,28 @@ async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastN
 }
 
 describe("holding items for friends", () => {
-  it("omits a maximum-size introduction avatar from the relayed statement", async () => {
+  it("omits the inline avatar and the unsigned apps hint from the relayed payload", async () => {
     const prefix = "data:abc;base64,";
     const avatar = prefix + "AAAA".repeat((PROFILE_AVATAR_MAX_BYTES - prefix.length) / 4);
-    const decoded = decodeFriendzMessage(friendRequestBody({
-      from: cast.nancy.key,
-      introduction: { name: "nancy", bio: null, accent: null, message: "hi", avatar, via: null, vouchedBy: null },
-      requestId: "request",
-      sentAt: 1,
-      expiresAt: 2,
-    }));
+    const decoded = decodeFriendzMessage({
+      ...friendRequestBody({
+        from: cast.nancy.key,
+        introduction: { name: "nancy", bio: null, accent: null, message: "hi", avatar, via: null, vouchedBy: null },
+        requestId: "request",
+        sentAt: 1,
+        expiresAt: 2,
+      }),
+      apps: ["local-demo"],
+    });
     if (decoded.kind !== "core") throw new Error("not a core message");
     const binding = bindingFor(cast.nancy.key, cast.sluggo.key, decoded.message, 1);
     if (!binding) throw new Error("not a friend request");
     const signature = await castSigner("nancy").sign(statementBytes(binding));
     const payload = friendPayload(binding, signature);
     expect(payload.length).toBeLessThanOrEqual(MAX_RELAY_PAYLOAD_BYTES);
-    expect(new TextDecoder().decode(payload)).not.toContain(avatar);
+    const json = new TextDecoder().decode(payload);
+    expect(json).not.toContain(avatar);
+    expect(json).not.toContain("local-demo");
   });
 
   it("stores a signed request under its signed deadline and refuses a forged one", async () => {
@@ -119,14 +124,24 @@ describe("holding items for friends", () => {
     expect(await toRollo(open, "nancy", await signedRequest(open, "nancy"))).toMatchObject([{ reason: "not_a_friend" }]);
   });
 
-  it("holds an unknown kind opaque, and serves nothing on a stream without agreement", async () => {
+  it("refuses an unknown kind, and serves nothing on a stream without agreement", async () => {
     const world = buildWorld(["rollo", "nancy", "sluggo"]);
     await friendsWithRollo(world, "nancy");
     const opaque: RelayMessage = { type: "haruspex:relay-put", v: 1, kind: "app:note", target: cast.sluggo.key, payload: "aGk" };
     expect(await toRollo(world, "nancy", opaque, false)).toHaveLength(0);
     expect((await world.peers.rollo.snapshot()).findings.map((item) => item.code)).toContain("relay_not_agreed");
-    expect(await toRollo(world, "nancy", opaque)).toMatchObject([{ result: "stored" }]);
-    expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toMatchObject([{ kind: "app:note", from: cast.nancy.key }]);
+    expect(await toRollo(world, "nancy", opaque)).toMatchObject([{ result: "refused", reason: "kind_not_allowed" }]);
+    expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toHaveLength(0);
+  });
+
+  it("holds a sealed kind under its row, granting its default ttl", async () => {
+    const world = buildWorld(["rollo", "nancy", "sluggo"]);
+    await friendsWithRollo(world, "nancy");
+    const sealed: RelayMessage = {
+      type: "haruspex:relay-put", v: 2, kind: "haruspex:mls", suite: "mls-1", target: cast.sluggo.key, payload: "aGk",
+    };
+    expect(await toRollo(world, "nancy", sealed)).toMatchObject([{ v: 2, result: "stored", granted_ttl_ms: 30 * DAY_MS }]);
+    expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toMatchObject([{ kind: "haruspex:mls", suite: "mls-1" }]);
   });
 
   it("does not hold unsealed group messages from friends", async () => {
@@ -138,7 +153,7 @@ describe("holding items for friends", () => {
       });
       expect(await toRollo(world, "nancy", {
         type: "haruspex:relay-put", v: 1, kind: invite.type, target: cast.sluggo.key, payload: base64url(encodeWire(invite)),
-      })).toMatchObject([{ result: "refused", reason: "invalid" }]);
+      })).toMatchObject([{ result: "refused", reason: "kind_not_allowed" }]);
       expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toHaveLength(0);
     } finally {
       await Promise.all(Object.values(world.peers).map((peer) => peer.close()));

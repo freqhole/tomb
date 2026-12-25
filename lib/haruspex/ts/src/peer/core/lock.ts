@@ -51,6 +51,12 @@ export function serializeStore(store: SocialStore, onChange?: () => void, syncHo
         listOpaque: (kind, limits) => storeCall(() => tx.listOpaque(kind, limits)),
         compareExchangeOpaque: (kind, id, expected, next, limits) =>
           storeCall(() => tx.compareExchangeOpaque(kind, id, expected, next, limits)),
+        async putOrdered(kind, stream, entry) {
+          const added = await storeCall(() => tx.putOrdered(kind, stream, entry));
+          changed ||= added;
+          return added;
+        },
+        pageOrdered: (kind, stream, page) => storeCall(() => tx.pageOrdered(kind, stream, page)),
         loadClaim: (id) => storeCall(() => tx.loadClaim(id)),
         claimFirstWins: (decision) => storeCall(() => tx.claimFirstWins(decision)),
         async apply(delta, mode) {

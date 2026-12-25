@@ -111,9 +111,9 @@ export function GroupDetail(props: {
           <strong>{t("groups-invite-as", { name: invite().person.name, role: t(`groups-role-${invite().role}`) })}</strong>
           <p>{t("groups-invite-grants")}</p>
           <ul><For each={invite().grants}>{grant => <li>{grant}</li>}</For></ul>
-          <div class="hx-flow__actions">
-            <button type="button" class="hx-button hx-button--primary" onClick={() => props.onAction("invite")}>{t("groups-send-invite")}</button>
+          <div class="hx-actions">
             <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("cancel-invite")}>{t("groups-cancel-invite")}</button>
+            <button type="button" class="hx-button hx-button--primary" onClick={() => props.onAction("invite")}>{t("groups-send-invite")}</button>
           </div>
         </section>
       )}</Show>
@@ -122,9 +122,9 @@ export function GroupDetail(props: {
         <div class="hx-flow__actions"><button type="button" class="hx-button hx-button--danger" onClick={() => props.onAction("leave")}>{t("groups-leave")}</button></div>
       }>
         <p>{t("groups-leave-question", { name: props.group.name })}</p>
-        <div class="hx-flow__actions">
-          <button type="button" class="hx-button hx-button--danger" onClick={() => props.onAction("confirm-leave")}>{t("groups-confirm-leave")}</button>
+        <div class="hx-actions">
           <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("cancel-leave")}>{t("groups-stay")}</button>
+          <button type="button" class="hx-button hx-button--danger" onClick={() => props.onAction("confirm-leave")}>{t("groups-confirm-leave")}</button>
         </div>
       </Show>
     </section>

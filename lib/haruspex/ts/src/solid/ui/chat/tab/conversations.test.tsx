@@ -131,7 +131,7 @@ it("opens the direct person's profile card beside the back control", () => {
   person.click();
   document.querySelector<HTMLButtonElement>("[data-person-summary]")!.click();
   expect(onOpenPerson).toHaveBeenCalledWith(sluggo.id);
-  expect(bar.querySelector('[data-presence="online"]')?.textContent).toBe("online");
+  expect(bar.querySelector('.hx-avatar-status__dot[data-presence="online"]')).not.toBeNull();
   expect(host.querySelector("[data-screen-body] [data-thread]")).not.toBeNull();
   expect(host.querySelector("[data-screen-body] + [data-composer]")).not.toBeNull();
   bar.querySelector<HTMLButtonElement>("button")!.click();

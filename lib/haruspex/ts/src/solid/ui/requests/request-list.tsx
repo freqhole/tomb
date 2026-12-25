@@ -44,6 +44,8 @@ export interface RequestListProps {
   onAction?: RequestCardProps["onAction"];
   /** more inbox entries; each kind adds a filter pill. */
   extras?: readonly RequestListExtra[];
+  /** a control beside the search field. */
+  searchAction?: JSX.Element;
   class?: string;
   classes?: RequestListClasses;
 }
@@ -60,6 +62,9 @@ interface Item {
   app?: string;
   render: () => JSX.Element;
 }
+
+// app pills share the kind pills' row, so their values carry a prefix no kind uses.
+const APP = "app:";
 
 const requestTime = (request: FriendRequestView) =>
   (request.direction === "incoming" ? request.receivedAt : request.sentAt) ?? Number.NEGATIVE_INFINITY;
@@ -133,11 +138,13 @@ export function RequestList(props: RequestListProps) {
         </Show>
       </h3>
       <Show when={items().length > 0} fallback={<EmptyState title={t("requests-list-empty")} detail={t("requests-list-empty-detail")} classes={props.classes?.empty} />}>
-        <SearchField value={query()} onValueChange={setQuery} label={t("requests-list-search")} hideClearWhenEmpty />
-        <FilterChips multiple label={t("requests-list-filter")} selected={filter()} onChange={setFilter} options={pills()} />
-        <Show when={apps().length > 0}>
-          <FilterChips multiple label={t("requests-list-filter-app")} selected={appFilter()} onChange={setAppFilter} options={apps()} />
-        </Show>
+        <SearchField value={query()} onValueChange={setQuery} label={t("requests-list-search")} hideClearWhenEmpty action={props.searchAction} />
+        <FilterChips multiple label={t("requests-list-filter")} selected={[...filter(), ...appFilter().map(app => APP + app)]}
+          onChange={picked => {
+            setFilter(picked.filter(value => !value.startsWith(APP)));
+            setAppFilter(picked.filter(value => value.startsWith(APP)).map(value => value.slice(APP.length)));
+          }}
+          options={[...pills(), ...apps().map(app => ({ ...app, value: APP + app.value }))]} />
         <VirtualList
           source={source}
           key={item => item.key}

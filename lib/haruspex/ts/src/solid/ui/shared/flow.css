@@ -28,6 +28,12 @@
 .hx-flow [role="alert"] { color: var(--hx-danger); }
 .hx-flow__actions, .hx-flow__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); }
 .hx-flow__row { justify-content: space-between; padding-block: var(--hx-space-2); }
+/* a decision row: the cancel or most destructive action comes first and sits at the start; the rest sit at
+   the end with the primary action last. a lone action sits at the end. */
+.hx-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--hx-space-2); }
+.hx-actions > :first-child:not(:only-child) { margin-inline-end: auto; }
+/* text someone else wrote (a request note, a knock message), set apart so it never reads as the app's own words. */
+.hx-quote { margin: 0; padding: var(--hx-space-2) var(--hx-space-3); border-inline-start: var(--hx-border-indicator) solid var(--hx-text-muted); background: var(--hx-surface-raised); color: var(--hx-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .hx-flow ul.hx-flow__list { padding: 0; list-style: none; }
 .hx-flow__row + .hx-flow__row { border-block-start: var(--hx-border-thin) solid var(--hx-border); }
 .hx-flow__stack { display: grid; gap: var(--hx-space-2); padding-block: var(--hx-space-2); }

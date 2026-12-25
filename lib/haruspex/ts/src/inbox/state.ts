@@ -1,5 +1,11 @@
 import type { UnixMillis } from "../social/core/primitives.js";
-import type { InboxItem, InboxState, InboxStoreError, Result } from "./model.js";
+import type { AppEntry, AppPatch, InboxItem, InboxState, InboxStoreError, Result } from "./model.js";
+
+export function patchAppEntry(entry: AppEntry, {
+  name = entry.name, description = entry.description, icon = entry.icon, visibility = entry.visibility,
+}: AppPatch): AppEntry {
+  return { ...entry, name, description, icon: icon ?? undefined, visibility, version: entry.version + 1 };
+}
 
 export function compareInboxIds(left: string, right: string): number {
   const encoder = new TextEncoder();

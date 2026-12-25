@@ -34,6 +34,7 @@ export async function runGroupScenario(
   const invite = groups.invites.find(({ group }) => group.name === name);
   const to = keyOf(args.to ?? args.peer);
   const check = (result: GroupResult<string> | GroupResult) => isRefusal(args.refused) ? matchRefusal(result, args.refused)
+    : args.queued === true ? result.ok && "queued" in result && result.queued ? ok : error("expected a queued invite")
     : args.reason === undefined
     ? result.ok ? ok : error(`${result.reason}: ${result.detail}`)
     : !result.ok && result.reason === args.reason ? ok : error(`expected ${args.reason}, got ${JSON.stringify(result)}`);

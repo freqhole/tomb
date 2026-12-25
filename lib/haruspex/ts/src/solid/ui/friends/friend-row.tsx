@@ -5,6 +5,7 @@ import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
 import { Row } from "../patterns/row/index.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
+import { statusLineText } from "../presentation/presentation-card.jsx";
 import { Icon, Inline } from "../primitives/index.js";
 
 export interface FriendRowClasses {
@@ -81,7 +82,7 @@ export function FriendRowChips(props: Pick<FriendRowDetails, "tags" | "groups" |
 
 export function FriendRow(props: FriendRowProps) {
   const t = useT();
-  const secondary = () => props.status || props.person.bio || props.person.description || props.lastSeen
+  const secondary = () => props.status || statusLineText(props.person) || props.person.description || props.lastSeen
     || (props.presence === "online" && props.onlineOn ? t("friends-online-on", { device: props.onlineOn }) : "");
 
   return (

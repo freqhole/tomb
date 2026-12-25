@@ -2,6 +2,7 @@
 
 PWA_PORT ?= $(if $(PORT),$(PORT),5173)
 NECROPOLIS_PORT ?= $(if $(PORT),$(PORT),5173)
+BRIDGE_PORT ?= 7357
 NAME ?=
 INSTANCE_NAME = $(if $(NAME),$(NAME),default)
 CLI_COMMAND ?= help
@@ -10,7 +11,7 @@ CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_
 RUST_LOG ?= debug
 export RUST_LOG
 
-.PHONY: help install pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-help check-necropolis-name
+.PHONY: help install pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-rust necropolis-help check-necropolis-name
 
 help:
 	@printf '%s\n' \
@@ -63,12 +64,21 @@ necropolis-tauri: check-necropolis-name
 necropolis-cli: check-necropolis-name
 	cargo run --manifest-path necropolis/cli/Cargo.toml -- "$(NAME)"
 
+necropolis-rust: check-necropolis-name
+	cargo build --manifest-path necropolis/cli/Cargo.toml
+	@token=$$(openssl rand -hex 16); \
+	necropolis/cli/target/debug/necropolis-cli "$(NAME)" --serve-bridge "$(BRIDGE_PORT)" --token "$$token" & cli=$$!; \
+	trap 'kill $$cli' EXIT INT TERM; \
+	printf 'open http://127.0.0.1:%s/?bridge=http://127.0.0.1:%s&token=%s\n' "$(NECROPOLIS_PORT)" "$(BRIDGE_PORT)" "$$token"; \
+	npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock
+
 necropolis-help:
 	@printf '%s\n' \
 		'necropolis cast examples:' \
 		'  make necropolis NAME=sluggo [PORT=5173]   start the web app' \
 		'  make necropolis-tauri NAME=nancy          start the desktop app' \
 		'  make necropolis-cli NAME=rollo            start the terminal app' \
+		'  make necropolis-rust NAME=nancy           start the web app on the rust peer [BRIDGE_PORT=7357]' \
 		'  NAME is required and selects a seeded cast member; all state is in memory'
 
 tauri-bin:

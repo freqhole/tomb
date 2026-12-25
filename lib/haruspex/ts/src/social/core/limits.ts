@@ -15,6 +15,11 @@
 // | inboxItems          | 500     | 1     | 5000    | decision taken; not enforced until the inbox joins the peer |
 // | shares              | 200     | 1     | 1000    | decision taken; not enforced until shares join the peer     |
 // | notificationDisplay | 99      | 9     | 999     | the badge count cap: a larger count shows as "99+"          |
+// | chatText            | 4000    | 1     | 4000    | characters in one chat message (record)                     |
+// | chatPending         | 200     | 1     | 200     | chat messages queued unsent in one thread                   |
+// | chatThreads         | 1000    | 1     | 5000    | chat threads kept; the same numbers as friends              |
+// | outboxPending       | 500     | 1     | 500     | local requests waiting to be delivered                      |
+// | outboxPerTarget     | 50      | 1     | 50      | local requests waiting on one target identity               |
 
 export interface SocialLimits {
   readonly friends: number;
@@ -27,13 +32,27 @@ export interface SocialLimits {
   readonly inboxItems: number;
   readonly shares: number;
   readonly notificationDisplay: number;
+  readonly chatText: number;
+  readonly chatPending: number;
+  readonly chatThreads: number;
+  readonly outboxPending: number;
+  readonly outboxPerTarget: number;
+  /** days from resolution before accepted, declined and ignored requests are cleared. */
+  readonly resolvedRequestRetentionDays: number;
+  /** days from the last explicit ignore before the identity can send new requests again. */
+  readonly ignoredIdentityRetentionDays: number;
 }
 
 export type SocialLimitName = keyof SocialLimits;
 
+export const REQUEST_DAY_MS = 86_400_000;
+
 export const DEFAULT_SOCIAL_LIMITS: SocialLimits = {
   friends: 1000, groups: 64, groupMembers: 256, pendingInvites: 32, pendingRequests: 100,
   tagsPerFriend: 16, tags: 64, inboxItems: 500, shares: 200, notificationDisplay: 99,
+  chatText: 4000, chatPending: 200, chatThreads: 1000,
+  outboxPending: 500, outboxPerTarget: 50,
+  resolvedRequestRetentionDays: 90, ignoredIdentityRetentionDays: 365,
 };
 
 export const SOCIAL_LIMIT_BOUNDS: { readonly [Name in SocialLimitName]: { readonly min: number; readonly max: number } } = {
@@ -47,6 +66,13 @@ export const SOCIAL_LIMIT_BOUNDS: { readonly [Name in SocialLimitName]: { readon
   inboxItems: { min: 1, max: 5000 },
   shares: { min: 1, max: 1000 },
   notificationDisplay: { min: 9, max: 999 },
+  chatText: { min: 1, max: 4000 },
+  chatPending: { min: 1, max: 200 },
+  chatThreads: { min: 1, max: 5000 },
+  outboxPending: { min: 1, max: 500 },
+  outboxPerTarget: { min: 1, max: 50 },
+  resolvedRequestRetentionDays: { min: 1, max: 3650 },
+  ignoredIdentityRetentionDays: { min: 1, max: 3650 },
 };
 
 /** the current size of each collection the peer enforces a limit on. */

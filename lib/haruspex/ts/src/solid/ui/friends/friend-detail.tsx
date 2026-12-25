@@ -1,12 +1,15 @@
 import { createSignal, createUniqueId, For, Match, Show, splitProps, Switch } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import type { FriendDetailView, SharedGroupView } from "../../../panel/view-models/friend-detail.js";
 import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
+import { HxPersonAbout } from "../presentation/presentation-card.jsx";
 import { Combobox } from "../patterns/combobox/index.jsx";
 import { BackButton, Icon } from "../primitives/index.js";
 import { AppRows, type AppRowView } from "../apps/app-row.jsx";
+import { LimitNotice } from "../shared/limit-notice.jsx";
 
 export type FriendDetailRemoveStep = "idle" | "confirming" | "removing";
 
@@ -42,6 +45,9 @@ export interface FriendDetailProps {
   fullId: string;
   copied?: boolean;
   tags: readonly string[];
+  tagsFull?: boolean;
+  tagLimits?: FriendDetailView["limits"];
+  sharedGroups?: readonly SharedGroupView[];
   /** apps the friend shares with you; the row is hidden when undefined. */
   apps?: readonly FriendAppView[];
   /** opens an app's detail from its row; rows are inert without it. */
@@ -64,6 +70,7 @@ export interface FriendDetailProps {
   /** called with the trimmed, non-empty name typed into the "+ new" field. */
   onCreateTag: (tag: string) => void;
   onRemove: () => void;
+  onBlock?: () => void;
   onRemoveConfirm: () => void;
   onRemoveCancel: () => void;
   class?: string;
@@ -73,6 +80,11 @@ export interface FriendDetailProps {
 export function FriendDetail(props: FriendDetailProps) {
   const id = createUniqueId();
   const [tagDraft, setTagDraft] = createSignal<string>();
+  const tagLimitReached = (name: keyof NonNullable<FriendDetailProps["tagLimits"]>) => {
+    const limit = props.tagLimits?.[name];
+    return limit !== undefined && limit.current >= limit.max;
+  };
+  const cannotAddTag = () => props.tagsFull || tagLimitReached("tagsPerFriend") || tagLimitReached("tags") && !props.availableTags.length;
   let addTagButton: HTMLButtonElement | undefined;
   const closeTagPicker = (refocus = true) => {
     setTagDraft(undefined);
@@ -99,12 +111,14 @@ export function FriendDetail(props: FriendDetailProps) {
         class={joinClasses("hx-friend-detail__header", props.classes?.header)}
         classes={splitProps(props.classes ?? {}, ["root"])[1]}
         presence={props.presence}
+        summary={false}
         nameSuffix={
           <Show when={props.alias}>
             <em class={joinClasses("hx-friend-detail__alias", props.classes?.alias)}>({props.alias})</em>
           </Show>
         }
       />
+      <HxPersonAbout person={props.person} />
 
       <dl class="hx-friend-detail__rows">
         <div class={joinClasses(rowClass(), props.aliasEditing ? undefined : "hx-friend-detail__row--inline")}>
@@ -142,8 +156,8 @@ export function FriendDetail(props: FriendDetailProps) {
                   ref={input => focusEntry("alias", input)}
                   onInput={event => props.onAliasDraftChange(event.currentTarget.value)}
                 />
-                <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("friends-detail-save")}</button>
                 <button type="button" class={buttonClass()} onClick={() => props.onAliasCancel()}>{t("friends-detail-cancel")}</button>
+                <button type="submit" class={buttonClass("hx-friend-detail__button--primary")}>{t("friends-detail-save")}</button>
               </form>
             </Show>
           </dd>
@@ -171,9 +185,9 @@ export function FriendDetail(props: FriendDetailProps) {
               </span>
             )}</For>
             <Show
-              when={tagDraft() !== undefined}
+              when={tagDraft() !== undefined && !cannotAddTag()}
               fallback={
-                <button type="button" class={buttonClass("hx-friend-detail__chip--add")} aria-label={t("friends-detail-add-tag")}
+                <button type="button" class={buttonClass("hx-friend-detail__chip--add")} aria-label={t("friends-detail-add-tag")} disabled={cannotAddTag()}
                   ref={element => { addTagButton = element; }} onClick={() => setTagDraft("")}><Icon name="plus" />{t("friends-detail-tag")}</button>
               }
             >
@@ -181,12 +195,24 @@ export function FriendDetail(props: FriendDetailProps) {
                 <Combobox label={t("friends-detail-add-tag")} options={props.availableTags} autofocus maxLength={32}
                   createLabel={tag => t("friends-detail-create-tag", { tag })}
                   onSelect={tag => { closeTagPicker(); props.onAddTag(tag); }}
-                  onCreate={tag => { closeTagPicker(); props.onCreateTag(tag); }}
+                  onCreate={tagLimitReached("tags") ? undefined : tag => { closeTagPicker(); props.onCreateTag(tag); }}
                   onCancel={reason => closeTagPicker(reason === "escape")} />
               </div>
             </Show>
           </dd>
+          <Show when={(tagLimitReached("tagsPerFriend") || tagLimitReached("tags")) && props.tagLimits}>{limits => <dd class="hx-friend-detail__value">
+            <LimitNotice limit="tagsPerFriend" {...limits().tagsPerFriend} />
+            <LimitNotice limit="tags" {...limits().tags} />
+          </dd>}</Show>
         </div>
+        <Show when={props.sharedGroups?.length}>
+          <div class={rowClass()}>
+            <dt class={labelClass()}>{t("friends-detail-shared-groups")}</dt>
+            <dd class="hx-friend-detail__value hx-friend-detail__chips">
+              <For each={props.sharedGroups}>{group => <span class={chipClass()}>{group.name}</span>}</For>
+            </dd>
+          </div>
+        </Show>
         <Show when={props.apps}>{apps => (
           <div class={rowClass()}>
             <dt class={labelClass()}>{t("friends-detail-apps")}</dt>
@@ -205,16 +231,18 @@ export function FriendDetail(props: FriendDetailProps) {
         <Switch>
           <Match when={props.removeStep === "idle"}>
             <button type="button" class={buttonClass("hx-friend-detail__button--danger-outline")} onClick={() => props.onRemove()}>{t("friends-detail-remove")}</button>
+            <Show when={props.onBlock}><button type="button" class={buttonClass("hx-friend-detail__button--danger-outline")}
+              onClick={() => props.onBlock?.()}>{t("chat-friend-block")}</button></Show>
           </Match>
           <Match when={props.removeStep !== "idle"}>
             <div role="group" aria-label={t("friends-detail-remove-confirm-title")} class={joinClasses("hx-friend-detail__confirm", props.classes?.confirm)}>
               <p>{t("friends-detail-remove-confirm-detail")}</p>
-              <div class="hx-friend-detail__confirm-actions">
+              <div class="hx-actions">
+                <button type="button" class={buttonClass()} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveCancel()}>{t("friends-detail-cancel")}</button>
                 <button type="button" class={buttonClass("hx-friend-detail__button--danger")} disabled={props.removeStep === "removing"}
                   ref={button => focusEntry("remove", button)} onClick={() => props.onRemoveConfirm()}>
                   {t(props.removeStep === "removing" ? "friends-detail-removing" : "friends-detail-remove-confirm")}
                 </button>
-                <button type="button" class={buttonClass()} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveCancel()}>{t("friends-detail-cancel")}</button>
               </div>
             </div>
           </Match>

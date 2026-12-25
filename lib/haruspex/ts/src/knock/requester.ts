@@ -31,6 +31,8 @@ export function requesterStatusReply(record: KnockRecord) {
 }
 
 export interface CheckKnockStatusOptions {
+  /** clock for a decision recorded from a status reply. */
+  now?: () => number;
   /** additional attempts after the first, each with exponential backoff.
    *  default 0 (a single attempt, no retry). */
   retries?: number;
@@ -52,6 +54,7 @@ export async function sendKnock(
   transport: KnockTransport,
   nodeId: string,
   request: KnockRequest,
+  createdAt?: number,
 ): Promise<SendKnockResult> {
   const record = await store.createKnock({
     id: request.knockId,
@@ -59,6 +62,7 @@ export async function sendKnock(
     direction: "outbound",
     scope: request.scope,
     message: request.message,
+    ...(createdAt === undefined ? {} : { createdAt }),
     metadata:
       request.requesterName !== undefined ? { requesterName: request.requesterName } : undefined,
   });
@@ -121,7 +125,7 @@ export async function checkKnockStatus(
       }
       continue;
     }
-    return applyStatusReply(store, record, reply);
+    return applyStatusReply(store, record, reply, options.now ?? Date.now);
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
@@ -135,6 +139,7 @@ async function applyStatusReply(
   store: KnockStore,
   record: KnockRecord,
   reply: KnockStatusReply,
+  now: () => number,
 ): Promise<KnockRecord> {
   if (reply.knockId !== record.id) {
     throw new Error(`status reply for knock ${reply.knockId} does not match ${record.id}`);
@@ -156,7 +161,7 @@ async function applyStatusReply(
       ...(reply.status === "accepted" && reply.grantedRole != null
         ? { grantedRole: reply.grantedRole }
         : {}),
-      at: Date.now(),
+      at: now(),
     },
   );
 }

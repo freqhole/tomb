@@ -90,11 +90,34 @@ pub(super) fn app_from_opaque(record: &OpaqueSocialRecord) -> Result<AppEntry, I
         || app.name.is_empty()
         || app.version == 0
         || app_id(&app.app) != record.id
-        || serde_json::to_value(&app).ok().as_ref() != Some(&record.value)
+        || ["icon", "scheme", "web_url_template"]
+            .iter()
+            .any(|key| record.value.get(key).is_none())
+        || record.value.get("description").is_some_and(Value::is_null)
     {
         return Err(InboxStoreError::InvalidItem);
     }
     Ok(app)
+}
+
+#[cfg(test)]
+#[test]
+fn app_record_matches_shared_fixture_and_ignores_unknown_fields() {
+    let mut body: Value =
+        serde_json::from_str(include_str!("../../../fixtures/inbox/app-record.json")).unwrap();
+    let record = |body| auxiliary(APP, app_id("demo"), None, body).unwrap();
+    let entry = app_from_opaque(&record(body.clone())).unwrap();
+    assert_eq!(entry.description.as_deref(), Some("a place to share"));
+    assert_eq!(serde_json::to_value(&entry).unwrap(), body);
+    body["added_later"] = json!({"version": 1});
+    assert_eq!(app_from_opaque(&record(body.clone())).unwrap(), entry);
+    body.as_object_mut().unwrap().remove("description");
+    let old = app_from_opaque(&record(body)).unwrap();
+    assert!(old.description.is_none());
+    assert!(serde_json::to_value(old)
+        .unwrap()
+        .get("description")
+        .is_none());
 }
 
 pub(super) fn auxiliary(

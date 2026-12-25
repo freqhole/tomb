@@ -10,6 +10,7 @@ import { HxPresentationCard } from "../presentation/index.js";
 import type { MenuAction } from "../patterns/menu/index.jsx";
 import { activateRow } from "../patterns/row/activate-row.js";
 import { Row } from "../patterns/row/index.jsx";
+import { Icon, Tooltip } from "../primitives/index.js";
 import { EmptyState } from "../shared/empty-state.jsx";
 
 export interface ShareItem extends PanelCard {
@@ -25,7 +26,16 @@ export interface ShareListProps {
   onAction?(id: string, action: "open" | "dismiss", rev?: number): void;
   /** how long the undo toast stays, in ms. */
   undoMs?: number;
+  /** offered beside the search while any share is unread. */
+  onMarkAllRead?(): void;
   class?: string;
+}
+
+/** an icon button with a tooltip; hosts show it only while something is unread. */
+export function MarkAllRead(props: { onClick: () => void }) {
+  const t = useT();
+  return <Tooltip description={t("inbox-mark-all-read")} variant="ghost" data-icon-only aria-label={t("inbox-mark-all-read")}
+    onClick={() => props.onClick()}><Icon name="check-all" /></Tooltip>;
 }
 
 const UNREAD = "unread";
@@ -66,10 +76,7 @@ export type ShareDismissal = ReturnType<typeof createShareDismissal>;
 export function ShareRow(props: { share: ShareItem; dismissal: ShareDismissal; canOpen: boolean; tabIndex?: number }) {
   const t = useT();
   const date = useDateFormatter();
-  const received = () => {
-    const when = props.share.receivedAt === undefined ? "" : date(props.share.receivedAt);
-    return when ? t("inbox-share-received", { when }) : "";
-  };
+  const received = () => props.share.receivedAt === undefined ? "" : date(props.share.receivedAt);
   const openable = () => props.canOpen && props.share.safe && isKnownInboxKind(props.share.kind) && props.share.action === "open";
   const dismiss: MenuAction = {
     id: "dismiss",
@@ -79,9 +86,10 @@ export function ShareRow(props: { share: ShareItem; dismissal: ShareDismissal; c
     get onSelect() { return () => props.dismissal.dismiss(props.share); },
   };
   return (
-    <div class="hx-share-row" data-share-id={props.share.id} data-unread={props.share.unread ? "" : undefined} data-openable={openable() ? "" : undefined}>
+    <div class="hx-share-row" data-share-id={props.share.id} data-openable={openable() ? "" : undefined}>
       <Row
         tabIndex={props.tabIndex}
+        unread={props.share.unread}
         label={openable() ? t("inbox-share-open", { title: props.share.title }) : props.share.title}
         actions={{
           primary: () => { if (openable()) props.dismissal.send(props.share, "open"); },
@@ -91,9 +99,8 @@ export function ShareRow(props: { share: ShareItem; dismissal: ShareDismissal; c
         leading={<HxPresentationCard card={{ name: props.share.title, initials: Array.from(props.share.app ?? props.share.title)[0]?.toLocaleUpperCase() ?? "" }} avatarOnly />}
         title={<span class="hx-share-row__title">{props.share.title}</span>}
         subtitle={props.share.subtitle}
-        meta={received() || undefined}
-        trailing={<Show when={props.share.unread || props.share.app}><span class="hx-share-row__meta">
-          <Show when={props.share.unread}><span class="hx-share-row__unread">{t("inbox-share-unread")}</span></Show>
+        trailing={<Show when={received() || props.share.app}><span class="hx-share-row__meta">
+          <Show when={received()}>{when => <span>{when()}</span>}</Show>
           <Show when={props.share.app}>{app => <span class="hx-share-row__app">{app()}</span>}</Show>
         </span></Show>}
       />
@@ -157,7 +164,8 @@ export function ShareList(props: ShareListProps) {
     <section class={joinClasses("hx-flow hx-share-list", props.class)} aria-label={t("inbox-shares")}>
       <h2>{t("inbox-shares")}</h2>
       <Show when={visible().length > 0} fallback={<EmptyState title={t("inbox-empty-shares")} detail={t("inbox-share-empty-detail")} />}>
-        <ListSearch value={query()} onInput={setQuery} label={t("inbox-share-search")} />
+        <ListSearch value={query()} onInput={setQuery} label={t("inbox-share-search")}
+          action={props.onMarkAllRead && visible().some(share => share.unread) ? <MarkAllRead onClick={props.onMarkAllRead} /> : undefined} />
         <FilterChips label={t("inbox-share-filter")} selected={filter()} onChange={setFilter} options={[
           { value: UNREAD, label: t("inbox-share-unread"), count: visible().filter(share => share.unread).length },
           ...apps().map(app => ({ value: app, label: app, count: visible().filter(share => share.app === app).length })),

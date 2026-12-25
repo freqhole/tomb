@@ -212,6 +212,55 @@ async fn shutdown_is_idempotent_and_stops_inbound_frames() {
 }
 
 #[tokio::test]
+async fn closing_a_stream_and_shutting_down_still_delivers_its_frames() {
+    let signer_a = Ed25519Signer::from_seed(&[24; 32]);
+    let signer_b = Ed25519Signer::from_seed(&[25; 32]);
+    let endpoint_a = endpoint(&[24; 32]).await;
+    let endpoint_b = endpoint(&[25; 32]).await;
+    let mut book = TestAddressBook::default();
+    book.0
+        .insert(signer_b.key().clone(), direct_addr(&endpoint_b));
+    let transport_a =
+        IrohTransport::new(endpoint_a, signer_a.key().clone(), Some(Arc::new(book))).unwrap();
+    let transport_b = IrohTransport::new(endpoint_b, signer_b.key().clone(), None).unwrap();
+    let (delivered, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let _registration = transport_b.on_stream(Arc::new(move |_, stream| {
+        let delivered = delivered.clone();
+        Box::pin(async move {
+            while stream.next_frame().await?.is_some() {
+                let _ = delivered.send(());
+            }
+            Ok(())
+        })
+    }));
+    let frame = serde_json::to_vec(&FriendzMessage::Core(CoreMessage::Hello {
+        v: 1,
+        node_id: signer_a.key().canonical_text().unwrap(),
+        username: None,
+        avatar_blob_id: None,
+        capabilities: Capabilities::new(BrowseCapability::Knock),
+    }))
+    .unwrap();
+
+    // a one-shot send, as the peer core does it, from a process about to exit.
+    let stream = transport_a.dial(signer_b.key()).await.unwrap();
+    for _ in 0..64 {
+        stream.send(frame.clone()).await.unwrap();
+    }
+    stream.close();
+    drop(stream);
+    transport_a.shutdown().await.unwrap();
+
+    for _ in 0..64 {
+        tokio::time::timeout(Duration::from_secs(5), received.recv())
+            .await
+            .expect("every frame should arrive")
+            .unwrap();
+    }
+    transport_b.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn bridge_shutdown_closes_the_peer_endpoint() {
     let signer = Arc::new(Ed25519Signer::from_seed(&[23; 32]));
     let endpoint = endpoint(&[23; 32]).await;

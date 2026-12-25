@@ -17,6 +17,13 @@ export interface AppDisplay {
   icon?: string;
 }
 
+export type AppVisibility = "public" | "invite_only";
+
+/** legacy registrations omit visibility; unknown classes are never discoverable. */
+export function isDiscoverableApp({ visibility }: { visibility?: AppVisibility }): boolean {
+  return visibility === undefined || visibility === "public";
+}
+
 const ICON = /^data:([^;,]*);base64,([A-Za-z0-9+/]*={0,2})$/u;
 
 /** the description trimmed (dropped when blank) and the icon checked; counts characters as code points. */

@@ -9,7 +9,7 @@ export const firstRunFixtures = {
   checking: { step: "checking" },
   creating: { step: "creating" },
   presence: { step: "presence", audience: "friends" },
-  name: { step: "name", name: people.nancy.name, preview: { person: people.nancy } },
+  name: { step: "name", name: people.nancy.name, bio: people.nancy.bio ?? "" },
   fresh: { step: "fresh", preview },
   backup: { step: "backup" },
   restoring: { step: "restoring" },

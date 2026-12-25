@@ -218,7 +218,7 @@ pub trait KnockEvents: Send + Sync {
 }
 
 /// the app's side of knock handling.
-pub struct KnockApi<'a, K> {
+pub struct KnockApi<'a, K: ?Sized> {
     pub knocks: &'a K,
     /// the role an accepted knock gets when the admin names none or an
     /// unknown one

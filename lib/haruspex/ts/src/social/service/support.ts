@@ -25,6 +25,7 @@ import { authorize } from "../access/rules.js";
 import type { Caller, Verb } from "../access/scope.js";
 import type { SenderProfile } from "../request/wire.js";
 import type { SocialOriginVerifier } from "../request/origin.js";
+import type { PeerKey } from "../../identity/index.js";
 
 /**
  * performs send effects outside any transaction. one report per effect, in order; a send that
@@ -41,6 +42,8 @@ export interface SocialServiceOptions {
   readonly registry?: ExtRegistry;
   /** defaults to checking the origin's signed statement. */
   readonly originVerifier?: SocialOriginVerifier;
+  /** checks an authenticated requester inside the same transaction as request intake. */
+  readonly suppressRequest?: (tx: SocialTransaction, peer: PeerKey, now: UnixMillis) => Promise<boolean>;
   /** runs send effects; without it a decision that carries effects is refused. */
   readonly effects?: EffectExecutor;
   /** the local card used in replies the engine sends on its own (auto-accept and auto-reject). */

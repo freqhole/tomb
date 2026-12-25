@@ -3,6 +3,10 @@ import type { UnixMillis } from "../social/core/primitives.js";
 /** stops a scheduled callback; safe to call twice. */
 export type Cancel = () => void;
 
+export type PeerFinding = { readonly code: string; readonly detail: string } & (
+  { readonly code: "requests_suppressed"; readonly count: number } | { readonly count?: never }
+);
+
 /**
  * time, injected. peers never call Date.now or setTimeout: every timer (request expiry,
  * retry) goes through schedule so a manual clock can drive it deterministically.

@@ -16,8 +16,10 @@ export async function loadInboxPanel(
   limits: RecordLimits,
   store: InboxStore,
   limit: number,
+  handled = false,
 ): Promise<Result<InboxPanelInput, InboxReadError>> {
-  const items = await listInboxAuthorized(caller, { limit }, now, policy, grants, registry, limits, store);
+  const items = await listInboxAuthorized(caller, { limit, states: handled ? ["accepted", "declined", "dismissed"] : ["new", "seen"] },
+    now, policy, grants, registry, limits, store);
   if (!items.ok) return items;
   const muted = new Map<string, boolean>();
   for (const item of items.value) {

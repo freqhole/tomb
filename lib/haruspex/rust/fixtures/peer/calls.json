@@ -9,7 +9,7 @@
   },
   {
     "request": { "method": "respondToRequest", "params": { "requestId": "[\"rollo\",\"request\",\"1\"]", "action": "ignore" } },
-    "reply": { "ok": false, "error": { "code": "not_implemented", "message": "respondToRequest is not implemented", "capability": "respondToRequest" } }
+    "reply": { "ok": true, "value": null }
   },
   {
     "request": { "method": "manageFriend", "params": { "personId": "ed25519-v1:709a310465a56a05690bde7860683a0b788ce529352d1f9741ebf593c989f4ec", "action": "remove" } },
@@ -108,6 +108,33 @@
   {
     "request": { "method": "groupLeave", "params": { "groupId": "missing" } },
     "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "registerApp", "params": { "app": { "id": "", "name": "books" } } },
+    "reply": { "ok": true, "value": { "ok": false, "reason": "invalid_app", "error": "invalid-entry", "detail": "invalid app registration" } }
+  },
+  {
+    "request": { "method": "registerApp", "params": { "app": { "id": "bridge-books", "name": "books", "description": " book club ", "icon": "data:image/png;base64,iVBORw0KGgo=" } } },
+    "reply": { "ok": true, "value": { "ok": true } }
+  },
+  {
+    "request": { "method": "updateApp", "params": { "id": "bridge-books", "patch": { "description": " ", "icon": null } } },
+    "reply": { "ok": true, "value": { "ok": true } }
+  },
+  {
+    "request": { "method": "listApps", "params": {} },
+    "reply": { "ok": true, "value": { "ok": true, "value": [
+      { "id": "bridge-books", "name": "books" },
+      { "id": "pond", "name": "nancy's pond" }
+    ] } }
+  },
+  {
+    "request": { "method": "removeApp", "params": { "id": "bridge-books" } },
+    "reply": { "ok": true, "value": { "ok": true } }
+  },
+  {
+    "request": { "method": "updateApp", "params": { "id": "bridge-books", "patch": { "name": "garden" } } },
+    "reply": { "ok": true, "value": { "ok": false, "reason": "not_found", "detail": "app not registered" } }
   },
   {
     "request": { "method": "wave", "params": {} },

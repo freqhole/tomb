@@ -1,0 +1,77 @@
+import { Match, Switch } from "solid-js";
+import type { ComponentProps } from "solid-js";
+import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
+import { AppDetail } from "../apps/app-detail.jsx";
+import { findApp } from "../apps/app-directory.js";
+import { DeviceLink } from "../devices/device-link.jsx";
+import { SecurityDevicesSection } from "../devices/security-devices.jsx";
+import { AccessApproval } from "../groups/access-approval.jsx";
+import { GroupInvitations } from "../groups/group-invitations.jsx";
+import { useT } from "../i18n/context.jsx";
+import { InboxList, type InboxListProps, type InboxRowView } from "../inbox/inbox-list.jsx";
+import { createShareDismissal, ShareRow, ShareUndoToast, type ShareListProps } from "../inbox/share-list.jsx";
+import type { AppDirectory } from "../apps/app-directory.js";
+import { Screen } from "../patterns/screen/index.jsx";
+import { EmptyState } from "../shared/empty-state.jsx";
+import type { SocialPanelRoute } from "./route.js";
+
+export interface PanelDestinations {
+  inbox?: Omit<InboxListProps, "entry" | "onBack"> & { getEntry(id: string): InboxRowView | undefined };
+  accessApproval?: (id: string) => ComponentProps<typeof AccessApproval> | undefined;
+  deviceLink?: (id: string) => ComponentProps<typeof DeviceLink> | undefined;
+}
+
+export function PanelDestination(props: {
+  panel: PanelDestinations & {
+    appDirectory?: AppDirectory;
+    shares?: ShareListProps;
+    security?: ComponentProps<typeof SecurityDevicesSection>;
+  };
+  target: NonNullable<SocialPanelRoute["screens"]>[number];
+  invites: PeerGroupsSnapshot["invites"];
+  groups?: PeerGroups;
+  self: { id: string; name: string };
+  onBack: () => void;
+}) {
+  const t = useT();
+  const screen = () => props.target.screen;
+  const id = () => props.target.id;
+  const inbox = () => props.panel.inbox;
+  const entry = () => inbox()?.getEntry(id());
+  const invitation = () => props.invites.filter(invite => invite.id === id());
+  const app = () => findApp(props.panel.appDirectory, id());
+  const share = () => props.panel.shares?.shares.find(item => item.id === id());
+  const dismissal = createShareDismissal({
+    get onAction() { return props.panel.shares?.onAction; },
+    get undoMs() { return props.panel.shares?.undoMs; },
+  });
+  const approval = () => props.panel.accessApproval?.(id());
+  const link = () => props.panel.deviceLink?.(id());
+  return <Switch fallback={<Screen title={t("panel-inbox")} onBack={props.onBack}>
+    <EmptyState title={t("inbox-target-unavailable")} />
+  </Screen>}>
+    <Match when={screen() === "app" && app()}>{view => <AppDetail app={view()} actions={props.panel.appDirectory}
+      selfId={props.self.id} username={props.self.name} onBack={props.onBack} />}</Match>
+    <Match when={screen() === "group-invite" && props.groups && invitation().length > 0}>
+      <Screen title={t("groups-invitations")} onBack={props.onBack}>
+        <GroupInvitations invitations={invitation()} groups={props.groups!} />
+      </Screen>
+    </Match>
+    <Match when={screen() === "share" && share()}>{item => <Screen title={t("inbox-shares")} onBack={props.onBack}>
+      <ShareRow share={item()} dismissal={dismissal} canOpen={!!props.panel.shares?.onAction} />
+      <ShareUndoToast dismissal={dismissal} />
+    </Screen>}</Match>
+    <Match when={screen() === "access-request" && approval()}>{request => <Screen title={t("apps-requests")} onBack={props.onBack}>
+      <AccessApproval {...request()} />
+    </Screen>}</Match>
+    <Match when={screen() === "security" && props.panel.security}>{security => <Screen title={t("settings-title")} onBack={props.onBack}>
+      <SecurityDevicesSection {...security()} />
+    </Screen>}</Match>
+    <Match when={screen() === "device-link" && link()}>{device => <Screen title={t("devices-link-device")} onBack={props.onBack}>
+      <DeviceLink {...device()} />
+    </Screen>}</Match>
+    <Match when={(screen() === "request" || screen() === "outgoing" || screen() === "entry") && entry()}>{row =>
+      <InboxList {...inbox()!} entry={row()} onBack={props.onBack} />
+    }</Match>
+  </Switch>;
+}

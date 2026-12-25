@@ -1,0 +1,63 @@
+{
+  "comment": "the signed statement of a friend request and accept is byte-identical with and without the optional `tickets` field (plan 2.3), read by rust and ts. keys are the rfc 8032 test 1 and 2 seeds of signing/statements.json. each case signs `message` from `signer` to `to` at `now`, once as is and once with `tickets` added: the statement bytes (`statement`, canonical json) and the signature must match. the relay friend payload built with the tickets reads back to the same binding and carries them.",
+  "now": 1700000000000,
+  "keys": {
+    "requester": {
+      "seed": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+      "peer_key": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    },
+    "resolver": {
+      "seed": "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+      "peer_key": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+    }
+  },
+  "cases": [
+    {
+      "name": "request",
+      "signer": "requester",
+      "to": "resolver",
+      "message": {
+        "v": 1,
+        "type": "friend-request",
+        "fromNodeId": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "fromUsername": "alice",
+        "requestId": "req-1",
+        "sentAt": 1700000000000,
+        "expiresAt": 1700600000000,
+        "message": "hi"
+      },
+      "tickets": [
+        {
+          "device": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "identity": "alice",
+          "tickets": [{ "bytes": "PN1", "kind": "normal", "suite": "mls-pq-1" }],
+          "v": 1
+        }
+      ],
+      "statement": "{\"domain\":\"haruspex/friend-request/v1\",\"expires_at\":1700600000000,\"from\":\"ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\",\"introduction\":{\"accent\":null,\"bio\":null,\"message\":\"hi\",\"name\":\"alice\"},\"request_id\":\"req-1\",\"sent_at\":1700000000000,\"to\":\"ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c\"}"
+    },
+    {
+      "name": "accept",
+      "signer": "resolver",
+      "to": "requester",
+      "message": {
+        "v": 1,
+        "type": "friend-accept",
+        "fromNodeId": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "fromUsername": "bob",
+        "requestId": "req-1",
+        "resolvedAt": 1700000100000,
+        "requestDeadline": 1700600000000
+      },
+      "tickets": [
+        {
+          "device": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "identity": "bob",
+          "tickets": [{ "bytes": "CN3", "kind": "normal", "suite": "mls-1" }],
+          "v": 1
+        }
+      ],
+      "statement": "{\"domain\":\"haruspex/friend-outcome/v1\",\"from\":\"ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c\",\"outcome\":\"accepted\",\"profile\":{\"accent\":null,\"bio\":null,\"name\":\"bob\"},\"request_deadline\":1700600000000,\"request_id\":\"req-1\",\"resolved_at\":1700000100000,\"to\":\"ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a\"}"
+    }
+  ]
+}

@@ -256,6 +256,10 @@ export type {
   VerifiedSocialOrigin,
 } from "./request/origin.js";
 export {
+  checkTicketBundles, FRIEND_TICKETS_MAX_BYTES, inlineTickets, MAX_TICKET_BUNDLES, ticketCount,
+} from "./request/tickets.js";
+export type { CheckedTickets, TicketRefusal, TicketRefusalReason } from "./request/tickets.js";
+export {
   defaultPolicyBounds,
   defaultSocialPolicy,
   effectivePolicy,

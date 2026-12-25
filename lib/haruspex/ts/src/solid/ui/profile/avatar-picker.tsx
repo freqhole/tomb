@@ -10,6 +10,15 @@ export type AvatarFileCheck = "ok" | "too-big" | "wrong-type";
 export const AVATAR_ACCEPT: readonly string[] = ["image/png", "image/webp", "image/jpeg"];
 export const AVATAR_MAX_PX = 256;
 
+export function readDataUrl(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("could not read avatar"));
+    reader.onerror = () => reject(reader.error ?? new Error("could not read avatar"));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function checkAvatarFile(
   file: { size: number; type: string },
   options: { maxBytes: number; accept?: readonly string[] },
@@ -121,7 +130,7 @@ export function AvatarPicker(props: AvatarPickerProps) {
       data-state={props.state}
     >
       <span id={`${id}-label`} class="hx-avatar-picker__label">{t("profile-avatar-label")}</span>
-      <div class={joinClasses("hx-avatar-picker__preview", props.classes?.preview)} style={avatarAccentStyle(props.accent)} data-accent={props.accent ? "" : undefined}>
+      <div class={joinClasses("hx-avatar-picker__preview", props.classes?.preview)} style={avatarAccentStyle(props.accent)}>
         <Show
           when={showImage()}
           fallback={

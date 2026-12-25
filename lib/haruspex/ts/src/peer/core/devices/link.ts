@@ -10,6 +10,7 @@ import type { PeerKey } from "../../../identity/index.js";
 import type { Stream } from "../../../transport/ports.js";
 import type { CoreContext } from "../context.js";
 import { scopeFor } from "../ids.js";
+import { createInboundBudget } from "../reachability/budget.js";
 
 export type PeerLinkErrorReason = "busy" | "bad_offer" | "expired" | "not_configured";
 
@@ -41,6 +42,7 @@ const finished = (phase: string) => phase === "done" || phase === "failed";
 export function createLinks(ctx: CoreContext) {
   let current: NewDeviceLink | ExistingDeviceLink | undefined;
   let offered: NewDeviceLink | undefined;
+  const helloBudget = createInboundBudget(ctx.clock, { perSender: 3, global: 30 });
 
   function devices() {
     const devices = ctx.options.devices;
@@ -72,6 +74,7 @@ export function createLinks(ctx: CoreContext) {
       const { ops, verify, limits } = devices();
       const { clock, signer } = ctx.options;
       const offer = createOffer({ key: signer.key, now: clock.now(), random, ttlMs, dial });
+      const text = encodeOffer(offer);
       let imported: LinkBundleImport | undefined;
       const link = claim(awaitLink({
         clock, signer, offer, ops, verify, limits, identity: ctx.key,
@@ -83,7 +86,7 @@ export function createLinks(ctx: CoreContext) {
         },
       }));
       offered = link;
-      return { offer, text: encodeOffer(offer), link: { ...link, imported: () => imported } };
+      return { offer, text, link: { ...link, imported: () => imported } };
     },
     /** the existing device: dials the offer's key and, after both users confirm, adds it. */
     link(text: string, gate?: LinkApprovalGate): ExistingDeviceLink {
@@ -98,8 +101,10 @@ export function createLinks(ctx: CoreContext) {
     },
     /** hands a link hello to the open offer; undefined when there is none, so the caller drops the stream. */
     intake(device: PeerKey, stream: Stream, hello: LinkWire, frames: AsyncIterator<Uint8Array>): Promise<void> | undefined {
-      if (offered === undefined || current !== offered || !offered.open()) return undefined;
-      return offered.accept(device, stream, hello, frames);
+      if (!helloBudget.allow(device) || offered === undefined || current !== offered || !offered.open()) return undefined;
+      const accepted = offered.accept(device, stream, hello, frames);
+      ctx.trace.emit({ kind: "device-link", peer: device });
+      return accepted;
     },
     close() {
       if (current !== undefined && !finished(current.state().phase)) current.cancel();

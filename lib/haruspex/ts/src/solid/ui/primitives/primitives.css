@@ -102,11 +102,11 @@
   background: var(--hx-surface-inset);
 }
 [data-hxp="text-field"] > [data-field-control][data-invalid] { border-color: var(--hx-danger); }
-[data-hxp="text-field"] > [data-field-control]:has(> input:focus-visible) {
+[data-hxp="text-field"] > [data-field-control]:has(> :is(input, select):focus-visible) {
   outline: var(--hx-border-focus) solid var(--hx-focus);
   outline-offset: var(--hx-border-focus);
 }
-[data-hxp="text-field"] [data-field-control] > input {
+[data-hxp="text-field"] [data-field-control] > :is(input, select) {
   flex: 1;
   min-inline-size: 0;
   min-block-size: var(--hx-control-size);
@@ -117,8 +117,8 @@
   color: inherit;
   font: inherit;
 }
-[data-hxp="text-field"] [data-field-control] > input:focus-visible { outline: none; }
-[data-hxp="text-field"] [data-field-control] > input:disabled { color: var(--hx-text-muted); }
+[data-hxp="text-field"] [data-field-control] > :is(input, select):focus-visible { outline: none; }
+[data-hxp="text-field"] [data-field-control] > :is(input, select):disabled { color: var(--hx-text-muted); }
 [data-hxp="text-field"] [data-field-control] > input::placeholder { color: var(--hx-text-muted); }
 [data-hxp="text-field"] [data-field-control]:has(> [data-icon-only]) > input::-webkit-search-cancel-button { appearance: none; }
 

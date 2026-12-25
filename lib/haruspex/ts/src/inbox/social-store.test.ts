@@ -95,7 +95,7 @@ describe("social-backed inbox", () => {
     const store = createSocialInboxStore(social, options);
     const item = inboxItemFromWire(fixture, options.record);
     expect(await store.insertReceived(item)).toEqual({ ok: true, value: "inserted" });
-    expect(await store.registerApp({ app: "demo", name: "demo", kinds: ["share"], version: 1 }))
+    expect(await store.registerApp({ app: "demo", name: "demo", description: "  a place to share  ", kinds: ["share"], version: 1 }))
       .toEqual({ ok: true, value: undefined });
     expect(await store.setAppMuted("demo", true)).toEqual({ ok: true, value: undefined });
     expect(await store.expireDue(item.expiresAt)).toEqual({ ok: true, value: [item.id] });
@@ -109,7 +109,7 @@ describe("social-backed inbox", () => {
     expect(stored.ok && stored.value?.deleted_at).toBe(item.expiresAt);
     expect(await reopened.insertReceived(item)).toEqual({ ok: true, value: "duplicate" });
     expect(await reopened.isAppMuted("demo")).toEqual({ ok: true, value: true });
-    expect(await reopened.getApp("demo")).toMatchObject({ ok: true, value: { name: "demo" } });
+    expect(await reopened.getApp("demo")).toMatchObject({ ok: true, value: { name: "demo", description: "a place to share" } });
 
     const other = createSocialInboxStore(
       createIndexedDbSocialStore(name, snapshot(otherPeer.peer_key)), options,
@@ -140,24 +140,33 @@ describe("social-backed inbox", () => {
   it("stores app registrations in the shared wire shape", async () => {
     const social = createMemorySocialStore(snapshot(peer.peer_key));
     const store = createSocialInboxStore(social, options);
+    const fixture = JSON.parse(readFileSync(
+      new URL("../../../rust/fixtures/inbox/app-record.json", import.meta.url), "utf8",
+    ));
     const entry = {
       app: "demo", name: "demo", kinds: ["share"], version: 1,
-      webUrlTemplate: "https://example.test/{id}",
+      webUrlTemplate: "https://example.test/{id}", description: "  a place to share  ",
     };
     expect(await store.registerApp(entry)).toEqual({ ok: true, value: undefined });
     const tx = await social.begin();
     const row = await tx.loadOpaque("inbox_app", "app:demo" as RecordId, options.opaqueLimits);
-    await tx.rollback();
-    expect(row?.value).toEqual({
-      app: "demo",
-      name: "demo",
-      icon: null,
-      scheme: null,
-      web_url_template: "https://example.test/{id}",
-      kinds: ["share"],
-      version: 1,
+    expect(row?.value).toEqual(fixture);
+    if (!row) throw new Error("app record missing");
+    await tx.compareExchangeOpaque("inbox_app", row.id, row.revision, {
+      ...row, revision: row.revision + 1, value: { ...fixture, future: { label: "ignored" } },
+    }, options.opaqueLimits);
+    await tx.commit();
+    const reopened = createSocialInboxStore(social, options);
+    expect(await reopened.listApps()).toEqual({
+      ok: true, value: [expect.objectContaining({ description: "a place to share" })],
     });
-    expect(await store.registerApp(entry)).toEqual({ ok: true, value: undefined });
+    expect(await reopened.registerApp(entry)).toEqual({ ok: true, value: undefined });
+    expect(await reopened.registerApp({ ...entry, description: " ", version: 2 })).toEqual({ ok: true, value: undefined });
+    const read = await social.begin();
+    const cleared = await read.loadOpaque("inbox_app", row.id, options.opaqueLimits);
+    await read.rollback();
+    expect(cleared?.value).not.toHaveProperty("description");
+    expect(await reopened.getApp(entry.app)).toEqual({ ok: true, value: expect.not.objectContaining({ description: expect.anything() }) });
   });
 
   it("authorizes dataset and extension reads from IndexedDB", async () => {

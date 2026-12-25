@@ -6,6 +6,8 @@
     "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "1.2.0" }] }]
   },
   "peers": {
+    "nancy": { "apps": { "pond": "nancy's pond" } },
+    "rollo": { "apps": { "pond": "rollo's pond" } },
     "sluggo": { "agent": { "name": "skein", "version": "1.1.0" } }
   },
   "steps": [

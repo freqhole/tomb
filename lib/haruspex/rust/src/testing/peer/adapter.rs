@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::social::UnixMillis;
+use crate::{peer::AppRegistration, social::UnixMillis};
 
 use super::{CastName, Fields};
 
@@ -31,12 +31,28 @@ pub struct ScenarioView {
     pub requests: RequestView,
     pub audience: String,
     pub findings: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requests_suppressed: Option<usize>,
     pub groups: Value,
+    /// chat threads, the unread total and the last page read; omitted by adapters without chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Value>,
+    /// the backup facade's status and the last restore; omitted without the `backup` feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outbox: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub apps: Option<Vec<AppRegistration>>,
     /// omitted until the adapter supplies a reachability setting.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reachability: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connections: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub access: Option<Value>,
     /// the limits in effect and how much of each is used.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<Value>,
@@ -60,6 +76,9 @@ pub struct ScenarioView {
     pub cards: BTreeMap<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile_reply: Option<Value>,
+    /// the last reply this peer's relay probe got, or "silent".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_reply: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version_notices: Option<Vec<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,15 +164,21 @@ pub enum FriendPresence {
 #[derive(Debug, Default, Serialize)]
 pub struct RequestView {
     pub incoming: Vec<IncomingRequest>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub open: Option<Vec<IncomingRequest>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handled: Option<Vec<IncomingRequest>>,
     pub outgoing: Vec<OutgoingRequest>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IncomingRequest {
     pub from: String,
     pub status: String,
     pub expires_at: Option<UnixMillis>,
+    pub relayed: bool,
+    pub shared_apps: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]

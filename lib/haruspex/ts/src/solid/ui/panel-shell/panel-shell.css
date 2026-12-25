@@ -6,9 +6,7 @@
 .hx-panel-toolbar__icon { inline-size: 1.25rem; block-size: 1.25rem; }
 .hx-panel-toolbar__badge { position: absolute; inset-block-start: calc(var(--hx-space-1) * -1); inset-inline-end: calc(var(--hx-space-1) * -1); min-inline-size: 1.1rem; padding: 0 var(--hx-space-1); border-radius: var(--hx-radius-full); background: var(--hx-accent); color: var(--hx-accent-contrast); font-size: var(--hx-type-small); font-weight: 700; line-height: 1.1rem; text-align: center; }
 .hx-panel-toolbar [data-glyph]::before { content: attr(data-glyph); }
-.hx-panel-toolbar__avatar { inline-size: 2rem; block-size: 2rem; overflow: hidden; font-size: var(--hx-type-small); }
-.hx-panel-toolbar__avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }
-.hx-panel-toolbar__avatar[data-accent] { background: var(--hx-avatar-accent); color: var(--hx-avatar-accent-text); }
+.hx-panel-toolbar__avatar { inline-size: 2rem; block-size: 2rem; font-size: var(--hx-type-small); }
 
 .hx-social-panel-root { position: relative; display: inline-grid; justify-items: start; gap: var(--hx-space-2); }
 .hx-social-panel-root > [id] { position: absolute; inset-block-start: calc(100% + var(--hx-space-2)); inset-inline-start: 0; z-index: var(--hx-layer-panel); inline-size: min(var(--hx-social-panel-width), 100vw); }

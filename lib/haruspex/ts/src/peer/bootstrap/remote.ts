@@ -11,10 +11,11 @@ export interface RemoteBootstrap extends Omit<Bootstrap, "state" | "subscribe"> 
 }
 
 const invalidProfile = z.object({
-  field: z.enum(["name", "bio", "avatar"]),
+  field: z.enum(["name", "bio", "avatar", "accent"]),
   error: z.enum([
     "display_name_required", "display_name_too_long", "display_name_forbidden_character",
     "bio_too_long", "bio_too_many_lines", "bio_forbidden_character", "avatar_too_large", "avatar_invalid", "handle_invalid",
+    "accent_invalid",
   ]),
 });
 const refusal = z.enum(["busy", "identity_exists", "link_unavailable"]);

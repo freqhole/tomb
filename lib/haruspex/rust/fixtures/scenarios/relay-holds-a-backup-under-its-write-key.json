@@ -1,0 +1,29 @@
+{
+  "name": "relay-holds-a-backup-under-its-write-key",
+  "cast": ["nancy", "rollo"],
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "YQ" } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "bad_proof" } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "YQ", "proof": { "write_pub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "seq": 1, "sig": { "suite": "ed25519-v1", "value": "i_cF2b5aWlpleFnbqY0NyoZI-Zt2eQQMlT-SCRrh-axVzfvmb2B_at01CbXULoMi-FSaKh1xn4vDC_uPrGmEDA" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-ack", "v": 2, "result": "stored", "granted_ttl_ms": 7776000000 } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "Yg", "proof": { "seq": 2, "sig": { "suite": "ed25519-v1", "value": "FzQWPKEK15ERr7a8lQLf0Pik6A5xZ7uGrrf2USwxgm5If6hMAgweiHVv-o3yxWc_37yJViUVgsrar359fQQBCA" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "bad_proof" } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "Yg", "proof": { "write_pub": "ed25519-v1:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", "seq": 2, "sig": { "suite": "ed25519-v1", "value": "r_8yOLDkbEVGfA3mpeH3qkll-PR-JaVblpsiKyLvqteua2td_VTmAqAfJP40-lbnPLxhMfOAuqGa-uZkamlAAg" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "bad_proof" } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "YQ", "proof": { "write_pub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "seq": 1, "sig": { "suite": "ed25519-v1", "value": "i_cF2b5aWlpleFnbqY0NyoZI-Zt2eQQMlT-SCRrh-axVzfvmb2B_at01CbXULoMi-FSaKh1xn4vDC_uPrGmEDA" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "slot_conflict" } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "Yg", "proof": { "seq": 2, "sig": { "suite": "ed25519-v1", "value": "Rzb9bKnPOLg-VWuYBZ6Fp962AIzkAlF93ji9Vo9F-DDaxMWQez7YW0T1UzZzQok-Ve0s8lpZgn5p8L5rrQXoAg" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "rate_limited", "retry_after_ms": 600000 } } },
+    { "advance": "10m" },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "Yg", "proof": { "seq": 2, "sig": { "suite": "ed25519-v1", "value": "Rzb9bKnPOLg-VWuYBZ6Fp962AIzkAlF93ji9Vo9F-DDaxMWQez7YW0T1UzZzQok-Ve0s8lpZgn5p8L5rrQXoAg" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "stored" } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-retract", "v": 2, "kind": "haruspex:backup", "slot": "bundle", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "proof": { "seq": 2, "sig": { "suite": "ed25519-v1", "value": "OD1aMPz_wLuqfjYmfm4wIbrHIErW6sHsooD33rjZuY-CiIaoI7lm53MYm1NDfRL6RH8JMgAS_jfE8uU0AYLOCw" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-removed", "removed": 0 } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-retract", "v": 2, "kind": "haruspex:backup", "slot": "bundle", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "proof": { "seq": 3, "sig": { "suite": "ed25519-v1", "value": "NfhcnoRJJG0BC_y1dIim5c6KDgff4kuq0wtmhFAhVB2quPuwlLIw15jDwHQW-V3rp7WJx4GHefcaFlZeU18RDw" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-removed", "removed": 1 } } }
+  ]
+}

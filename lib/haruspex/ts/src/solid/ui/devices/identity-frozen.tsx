@@ -16,12 +16,12 @@ export function IdentityFrozen(props: {
       <h2>{t("devices-frozen-title")}</h2>
       <p class="hx-flow-notice" role="note">{t("devices-frozen-conflict")}</p>
       <p>{t("devices-frozen-detail")}</p>
-      <div class="hx-flow__actions">
-        <button type="button" class="hx-button hx-button--primary" onClick={props.onRecover}>{t("devices-frozen-recover")}</button>
+      <div class="hx-actions">
         <button type="button" class="hx-button hx-button--secondary" aria-expanded={detailsOpen()} aria-controls={detailsId} onClick={() => {
           setDetailsOpen(open => !open);
           props.onDetails();
         }}>{t("devices-frozen-details")}</button>
+        <button type="button" class="hx-button hx-button--primary" onClick={props.onRecover}>{t("devices-frozen-recover")}</button>
       </div>
       <div id={detailsId} hidden={!detailsOpen()}>
         <Show when={detailsOpen()}>

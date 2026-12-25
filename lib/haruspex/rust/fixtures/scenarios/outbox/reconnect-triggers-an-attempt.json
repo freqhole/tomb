@@ -1,0 +1,14 @@
+{
+  "name": "reconnect-triggers-an-attempt",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
+    { "advance": "10s" },
+    { "online": "sluggo" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "outbox": {
+      "pending": 0, "items": [{ "id": "one", "status": "delivered", "attempts": 2, "nextInMs": null }]
+    } } }
+  ]
+}

@@ -1,3 +1,7 @@
 .hx-request-list { display: grid; gap: var(--hx-space-3); min-inline-size: 0; --hx-list-height: 32rem; }
 .hx-request-list__heading { display: flex; align-items: center; gap: var(--hx-space-2); margin: 0; }
 .hx-request-list .hx-list__row { padding-block-end: var(--hx-space-2); }
+/* row tints bleed into the panel padding so the content stays lined up with the search field. */
+:is(.hx-request-list, .hx-inbox-entries) .hx-list__viewport { margin-inline: calc(-1 * var(--hx-inset-sm)); }
+:is(.hx-request-list, .hx-inbox-entries) .hx-list__row { padding-inline: var(--hx-inset-sm); }
+:is(.hx-request-list, .hx-inbox-entries) .hx-list__row:hover { background: color-mix(in srgb, var(--hx-text) 6%, transparent); }

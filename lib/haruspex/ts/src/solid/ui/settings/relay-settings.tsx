@@ -47,8 +47,10 @@ export function RelaySettings(props: RelaySettingsProps) {
               >
                 <div role="group" class="hx-relay-settings__confirm" aria-label={t("settings-relay-remove-title", { name: relay.label })}>
                   <p>{t("settings-relay-remove-detail", { name: relay.label })}</p>
-                  <button type="button" class="hx-button hx-button--danger" onClick={() => props.onRemoveConfirm(relay.id)}>{t("settings-relay-remove-confirm")}</button>
-                  <button type="button" class="hx-button hx-button--secondary" onClick={props.onRemoveCancel}>{t("settings-relay-remove-cancel")}</button>
+                  <div class="hx-actions">
+                    <button type="button" class="hx-button hx-button--secondary" onClick={props.onRemoveCancel}>{t("settings-relay-remove-cancel")}</button>
+                    <button type="button" class="hx-button hx-button--danger" onClick={() => props.onRemoveConfirm(relay.id)}>{t("settings-relay-remove-confirm")}</button>
+                  </div>
                 </div>
               </Show>
             </li>

@@ -7,6 +7,9 @@ pub(super) mod settle;
 #[cfg(test)]
 mod tests;
 
+type RequestHookFuture<'tx, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, SocialError>> + Send + 'tx>>;
+
 use crate::friend::{FriendDirection, FriendStatus};
 use crate::record::{Envelope, Ext, ExtRegistry, PresentationV1, RecordLimits};
 

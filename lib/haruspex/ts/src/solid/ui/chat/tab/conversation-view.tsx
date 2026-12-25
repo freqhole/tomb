@@ -3,7 +3,6 @@ import { useT } from "../../i18n/context.jsx";
 import { joinClasses } from "../../join-classes.js";
 import { Screen } from "../../patterns/screen/index.jsx";
 import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
-import { PresenceDot } from "../../people/presence-dot.jsx";
 import { Button, Stack } from "../../primitives/index.js";
 import { HxPresentationCard } from "../../presentation/index.js";
 import type { ChatConversation } from "../types.js";
@@ -36,10 +35,7 @@ export function ChatConversationView(props: ChatConversationViewProps) {
     <Screen
       class={joinClasses("hx-chat-view", props.class)}
       title={isGroup() ? props.conversation.name : <PersonProfileRef
-        person={{ ...props.conversation, id: props.conversation.personId ?? props.conversation.id }} presence={props.conversation.presence}
-        avatar={<Show when={presence()}>{status => (
-          <PresenceDot presence={status()} classes={{ label: "hx-avatar-status__text" }} />
-        )}</Show>}
+        person={{ ...props.conversation, id: props.conversation.personId ?? props.conversation.id }} presence={presence()} showDetail
         onOpenPerson={props.onOpenPerson ? () => props.onOpenPerson?.(props.conversation.id) : undefined}
       />}
       headingLevel={3}

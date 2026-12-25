@@ -1,19 +1,16 @@
 import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import type { PeerKey } from "../identity/index.js";
 import { inboxItemToWire, type InboxRecordOptions } from "./record.js";
-import { compareInboxIds, transitionInboxState } from "./state.js";
-import { validateAppDisplay } from "./app-display.js";
+import { compareInboxIds, patchAppEntry, transitionInboxState } from "./state.js";
 import {
   inboxDeterministicId,
   immutablePayload,
+  InboxRegistry,
   NO_EXPIRY_AT,
   type AppEntry,
   type InboxItem,
   type InboxStore,
-  type InboxStoreError,
   type InsertResult,
-  type RegistryError,
-  type Result,
 } from "./model.js";
 
 export function createMemoryInboxStore(options: InboxRecordOptions = {}): InboxStore {
@@ -23,13 +20,10 @@ export function createMemoryInboxStore(options: InboxRecordOptions = {}): InboxS
   };
   const items = new Map<RecordId, InboxItem>();
   const payloads = new Map<RecordId, string>();
-  const apps = new Map<string, AppEntry>();
+  const registry = new InboxRegistry();
   const muted = new Set<string>();
 
-  const ok = <T>(value: T): Result<T, InboxStoreError> =>
-    ({ ok: true, value });
-  const registryOk = <T>(value: T): Result<T, RegistryError> =>
-    ({ ok: true, value });
+  const ok = <T>(value: T) => ({ ok: true as const, value });
 
   return {
     async insertReceived(item) {
@@ -103,33 +97,25 @@ export function createMemoryInboxStore(options: InboxRecordOptions = {}): InboxS
     async isAppMuted(app) {
       return ok(muted.has(app));
     },
-    async registerApp(entry) {
-      if (!entry.app || !entry.name || !Number.isSafeInteger(entry.version) || entry.version < 1) {
-        return { ok: false, error: { kind: "invalid-entry" } };
-      }
-      const display = validateAppDisplay(entry);
-      if (!display.ok) return { ok: false, error: { kind: "invalid-display", error: display.error } };
-      const existing = apps.get(entry.app);
-      if (!existing) {
-        apps.set(entry.app, structuredClone(entry));
-        return registryOk(undefined);
-      }
-      if (entry.version < existing.version) {
-        return { ok: false, error: { kind: "stale-version" } };
-      }
-      if (entry.version === existing.version) {
-        if (JSON.stringify(existing) === JSON.stringify(entry)) return registryOk(undefined);
-        return { ok: false, error: { kind: "version-conflict" } };
-      }
-      apps.set(entry.app, structuredClone(entry));
-      return registryOk(undefined);
+    async registerApp(entry, options) {
+      return registry.registerApp(entry, options);
+    },
+    async updateApp(app, patch) {
+      if (typeof app !== "string" || !app) return { ok: false, error: { kind: "invalid-entry" } };
+      const existing = registry.apps.get(app);
+      return existing ? registry.registerApp(patchAppEntry(existing, patch)) : { ok: false, error: { kind: "not-found" } };
+    },
+    async removeApp(app) {
+      if (typeof app !== "string" || !app) return { ok: false, error: { kind: "invalid-entry" } };
+      registry.apps.delete(app);
+      return ok(undefined);
     },
     async getApp(app) {
-      const entry = apps.get(app);
+      const entry = registry.apps.get(app);
       return ok(entry ? structuredClone(entry) : null);
     },
     async listApps() {
-      return ok(Array.from(apps.values()).map(entry => structuredClone(entry)));
+      return ok(Array.from(registry.apps.values(), entry => structuredClone(entry)));
     },
   };
 }
@@ -230,14 +216,14 @@ export async function runInboxStoreSuite(store: InboxStore): Promise<void> {
   if (appConflict.ok || appConflict.error.kind !== "version-conflict") {
     throw new Error("inbox conformance: app conflict");
   }
-  if (!(await store.registerApp({ ...entry, name: "changed", version: 2 })).ok) {
+  if (!(await store.registerApp({ ...entry, name: "changed", description: "  shared space  ", version: 2 })).ok) {
     throw new Error("inbox conformance: app update");
   }
   const stale = await store.registerApp(entry);
   if (stale.ok || stale.error.kind !== "stale-version") throw new Error("inbox conformance: stale app");
   const registered = await store.getApp("suite");
   const apps = await store.listApps();
-  if (!registered.ok || registered.value?.name !== "changed" || registered.value.version !== 2 ||
+  if (!registered.ok || registered.value?.name !== "changed" || registered.value.description !== "shared space" || registered.value.version !== 2 ||
       !apps.ok || !apps.value.some(value => value.app === "suite" && value.version === 2)) {
     throw new Error("inbox conformance: app update not stored");
   }
@@ -251,7 +237,24 @@ export async function runInboxStoreSuite(store: InboxStore): Promise<void> {
   if (!withIcon.ok || !iconRead.ok || iconRead.value?.icon !== icon) {
     throw new Error("inbox conformance: app icon not stored");
   }
+  const invalidVisibility = await store.updateApp("suite", { visibility: "unknown" as AppEntry["visibility"] });
+  if (invalidVisibility.ok || invalidVisibility.error.kind !== "invalid-entry" ||
+      !(await store.updateApp("suite", { visibility: "invite_only" })).ok) {
+    throw new Error("inbox conformance: app visibility not validated");
+  }
+  const updates = await Promise.all([
+    store.updateApp("suite", { name: "updated" }),
+    store.updateApp("suite", { description: "shared space" }),
+  ]);
+  const updated = await store.getApp("suite");
+  if (!updates.every(update => update.ok) || !updated.ok || updated.value?.name !== "updated" ||
+      updated.value.description !== "shared space" || updated.value.icon !== icon || updated.value.visibility !== "invite_only") {
+    throw new Error("inbox conformance: concurrent app patches lost data");
+  }
   await store.setAppMuted("suite", true);
+  const removed = await store.removeApp("suite");
+  const absent = await store.getApp("suite");
+  if (!removed.ok || !absent.ok || absent.value !== null) throw new Error("inbox conformance: app removal");
   const muted = await store.isAppMuted("suite");
   if (!muted.ok || muted.value !== true) throw new Error("inbox conformance: mute");
   if (!(await store.setAppMuted("suite", false)).ok) throw new Error("inbox conformance: clear mute");

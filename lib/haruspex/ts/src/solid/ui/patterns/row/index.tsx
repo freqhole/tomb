@@ -1,6 +1,7 @@
 import { createMemo, createSignal, createUniqueId, onCleanup, Show, type JSX } from "solid-js";
 import { Button, Icon, Text, type ButtonProps } from "../../primitives/index.js";
 import { ContextMenu, type MenuAction } from "../menu/index.jsx";
+import { useT } from "../../i18n/context.jsx";
 import { touchSwipe } from "./swipe.js";
 
 export interface RowActions {
@@ -22,12 +23,15 @@ export interface RowProps {
   describeTrailing?: boolean;
   actions: RowActions;
   selected?: boolean;
+  /** tints the row; screen readers hear "unread" as its description. */
+  unread?: boolean;
   disabled?: boolean;
   tabIndex?: number;
   class?: string;
 }
 
 export function Row(props: RowProps) {
+  const t = useT();
   const id = createUniqueId();
   const [revealed, setRevealed] = createSignal(false);
   let touch: PointerEvent | undefined;
@@ -54,7 +58,8 @@ export function Row(props: RowProps) {
     get "aria-labelledby"() { return props.label ? undefined : id; },
     get title() { return props.triggerTitle; },
     get "aria-describedby"() {
-      return [props.subtitle && `${id}-subtitle`, props.describeTrailing && `${id}-trailing`].filter(Boolean).join(" ") || undefined;
+      return [props.unread && `${id}-unread`, props.subtitle && `${id}-subtitle`, props.describeTrailing && `${id}-trailing`]
+        .filter(Boolean).join(" ") || undefined;
     },
     get "aria-current"() { return props.selected || undefined; },
     get disabled() { return props.disabled; },
@@ -93,7 +98,7 @@ export function Row(props: RowProps) {
       props.actions.primary();
     },
   };
-  return <div data-hx-pattern="row" class={props.class} data-swipeable={swipe() ? "" : undefined}>
+  return <div data-hx-pattern="row" class={props.class} data-swipeable={swipe() ? "" : undefined} data-unread={props.unread ? "" : undefined}>
     <div data-row-main on:pointerdown={forwardPointer} on:pointermove={forwardPointer}
       on:pointerup={forwardPointer} on:pointercancel={forwardPointer}
       on:contextmenu={event => {
@@ -120,6 +125,7 @@ export function Row(props: RowProps) {
       </Show>
       <Show when={props.leading}><div data-row-side>{props.leading}</div></Show>
       <div data-row-text>
+        <Show when={props.unread}><span id={`${id}-unread`} hidden>{t("inbox-share-unread")}</span></Show>
         <div id={id}>{props.title}</div>
         <Show when={props.subtitle}><Text as="div" id={`${id}-subtitle`} size="caption" tone="muted">{props.subtitle}</Text></Show>
         <Show when={props.detail}><div data-row-detail>{props.detail}</div></Show>

@@ -5,12 +5,15 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use sqlx::{SqlitePool, Transaction};
 
+mod ordered;
+
 use super::super::core::contract::{
     apply_tombstone, compare_exchange_opaque, ensure_supported, list_opaque, load_opaque,
     rate_windows_map, snapshot_from, upsert, upsert_loaded, DeltaOperation, OpaqueSocialRecord,
     RecordMap, SocialDelta, SocialScope, SocialSnapshot, SocialStore, SocialStoreError,
     SocialTransaction,
 };
+use super::super::core::ordered::{OrderedEntry, OrderedPage};
 use super::super::{
     Decision, DecisionClaimState, EffectReport, RecordId, SocialOwner, SocialPolicy, SocialRecord,
     SocialRecordKind, SocialServiceResult,
@@ -518,6 +521,26 @@ impl SocialTransaction for SqliteSocialTransaction {
         compare_exchange_opaque(&mut self.records, kind, id, expected_revision, next, limits)?;
         self.dirty = true;
         Ok(())
+    }
+
+    async fn put_ordered(
+        &mut self,
+        kind: &str,
+        stream: &str,
+        entry: OrderedEntry,
+    ) -> Result<bool, SocialStoreError> {
+        let owner = self.owner_text()?;
+        ordered::put(&mut self.tx, &owner, kind, stream, entry).await
+    }
+
+    async fn page_ordered(
+        &mut self,
+        kind: &str,
+        stream: &str,
+        page: &OrderedPage,
+    ) -> Result<Vec<OrderedEntry>, SocialStoreError> {
+        let owner = self.owner_text()?;
+        ordered::page(&mut self.tx, &owner, kind, stream, page).await
     }
 
     async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError> {

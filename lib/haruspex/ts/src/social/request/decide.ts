@@ -28,7 +28,7 @@ import type { UnixMillis } from "../core/primitives.js";
 import { RecordIdSchema, UnixMillisSchema } from "../core/primitives.js";
 import { pendingRequestFromWire, type PendingRequest } from "../core/model.js";
 import type { ContactProfile } from "../profile/contact-profile.js";
-import { friendOutcomeBody, type SenderProfile } from "./wire.js";
+import { friendOutcomeBody, requestApps, REQUEST_APPS_KEY, type SenderProfile } from "./wire.js";
 
 export {
   decideBlockPeer,
@@ -67,6 +67,7 @@ export function decideIncomingFriendRequest(
   now: UnixMillis,
   ids: DecisionIds,
   localProfile: SenderProfile | null = null,
+  directApps?: unknown,
 ): Result<Decision, SocialError> {
   const claimInfo = claimReference(ids, "incoming_friend_request", event.from, event.requestId);
   if (!claimInfo.ok) return claimInfo;
@@ -142,6 +143,7 @@ export function decideIncomingFriendRequest(
   const profileExt = event.introduction.accent == null
     ? {}
     : { presentation: { v: 1, accent: event.introduction.accent } };
+  const apps = event.source === "direct" && event.relayedBy === null ? requestApps(directApps) : [];
   let pending;
   try {
     pending = pendingRequestFromWire({
@@ -151,7 +153,7 @@ export function decideIncomingFriendRequest(
       deleted_at: null,
       v: 1,
       ext: {},
-      extra: {},
+      extra: apps.length ? { [REQUEST_APPS_KEY]: apps } : {},
       request_id: event.requestId,
       from: {
         key: event.from,
@@ -334,7 +336,7 @@ export function decideResolveRequest(
   if (pending.expires_at != null && pending.expires_at <= now) {
     return { ok: true, value: claimedDecision(claimRef, now, "drop_expired", policy) };
   }
-  if (event.outcome !== "accepted" && event.outcome !== "rejected") {
+  if (event.outcome !== "accepted" && event.outcome !== "rejected" && event.outcome !== "ignored") {
     return {
       ok: true,
       value: claimedDecision(claimRef, now, "ignore_unknown_outcome", policy),
@@ -401,8 +403,8 @@ export function decidePruneExpired(
   _policy: EffectiveSocialPolicy,
   now: UnixMillis,
 ): Result<Decision, SocialError> {
-  const expired = (request: { expires_at?: number | null; deleted_at?: number | null }) =>
-    request.deleted_at == null && request.expires_at != null && request.expires_at <= now;
+  const expired = (request: { status: string; expires_at?: number | null; deleted_at?: number | null }) =>
+    request.status === "pending" && request.deleted_at == null && request.expires_at != null && request.expires_at <= now;
   const operations = [
     ...snapshot.pendingRequests
       .filter(expired)

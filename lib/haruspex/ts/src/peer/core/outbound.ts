@@ -1,6 +1,7 @@
 // the commands a user gives this peer, and the answer to a request that was already resolved.
 
 import type { PeerKey } from "../../identity/index.js";
+import type { FriendRequestAction } from "../../panel/view-models/friend-requests.js";
 import { liveEdge } from "../../social/friend/edge.js";
 import { normalizeTag } from "../../social/friend/labels.js";
 import { recordIdLookupKey } from "../../social/core/decision.js";
@@ -8,8 +9,10 @@ import type { Decision, Result, SocialError, SocialScope } from "../../social/co
 import { checkLimit, type LimitReached } from "../../social/core/limits.js";
 import { parsePresenceAudience, type PresenceAudience } from "../../social/profile/presence.js";
 import { parseReachability, type Reachability } from "../../social/profile/reachability.js";
-import { RequestIdSchema, type UnixMillis } from "../../social/core/primitives.js";
-import { friendOutcomeBody } from "../../social/request/wire.js";
+import { RecordIdSchema, RequestIdSchema, type UnixMillis } from "../../social/core/primitives.js";
+import { friendOutcomeBody, friendRequestBody, outboundIntroduction } from "../../social/request/wire.js";
+import type { SyncRecord } from "../../sync/merge.js";
+import type { OutboxItem, OutboxResult } from "../outbox.js";
 import type { CoreContext } from "./context.js";
 import { isFriend, type DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
@@ -27,7 +30,7 @@ export type CommandResult = DeviceChangeResult | {
 
 export type CoreCommand =
   | { kind: "addFriend"; peer: PeerKey; introduction?: string }
-  | { kind: "respondToRequest"; requestId: string; action: "accept" | "decline" | "block" }
+  | { kind: "respondToRequest"; requestId: string; action: FriendRequestAction }
   | { kind: "block" | "remove" | "unblock"; peer: PeerKey }
   | { kind: "setAlias"; peer: PeerKey; alias: string | null }
   | { kind: "addTag" | "removeTag"; peer: PeerKey; tag: string }
@@ -55,29 +58,80 @@ async function addFriend(ctx: CoreContext, to: PeerKey, introduction?: string): 
   if (limited) return limited;
   const requestId = ctx.ids.next("request");
   const eventKey = ctx.ids.next("event");
-  let sendFailure: string | undefined;
-  const service = ctx.createService((error) => {
-    sendFailure = error instanceof Error ? error.message : String(error);
-  });
-  const sent = await service.sendFriendRequest(
+  let staged: OutboxResult | undefined;
+  const sent = await ctx.service.sendFriendRequest(
     { to, introduction: { ...ctx.intro, message: introduction ?? null } },
     scopeFor(ctx.key, [to]),
     ctx.clock.now(),
     decisionIds({ eventKey, kind: "send_friend_request", peer: to, requestId }),
+    async (tx, decision) => {
+      for (const op of decision.delta.operations) {
+        if (op.op !== "upsert" || op.record.kind !== "outbound_request") continue;
+        const { id, expires_at } = op.record.record;
+        staged = await ctx.outbox.insert(tx, {
+          id, kind: "friend-request", target: to, payloadRef: id,
+          expiresAt: expires_at ?? undefined,
+        });
+        if (!staged.ok) throw new Error(staged.detail);
+      }
+    },
   );
+  if (staged && !staged.ok) return staged.reason === "limit_reached" ? staged
+    : { ok: false, reason: "failed", detail: staged.detail };
   if (!sent.ok) return commandError(ctx, sent.error);
   if (sent.value.outcome.kind === "refused") {
     return refused(`cannot add this peer: ${sent.value.outcome.reason}`);
   }
   await ctx.remember(to);
   await ctx.timers.reconcile();
-  return sendFailure === undefined ? { ok: true } : { ok: false, reason: "failed", detail: sendFailure };
+  if (staged?.ok) {
+    const result = await ctx.outbox.committed(staged.value);
+    if (!result.ok) return { ok: false, reason: "failed", detail: result.detail };
+    const reason = result.value.lastError;
+    if (reason && reason !== "unreachable" && reason !== "awaiting_outcome") {
+      return { ok: false, reason: "failed", detail: reason };
+    }
+  }
+  return { ok: true };
+}
+
+export function registerFriendOutbox(ctx: CoreContext): void {
+  const requestFor = (snapshot: Awaited<ReturnType<CoreContext["readSender"]>>, item: OutboxItem) =>
+    snapshot.outboundRequests.find((request) =>
+      request.id === item.payloadRef && request.to.key === item.target && request.deleted_at == null);
+  ctx.outbox.register("friend-request", {
+    async send(item) {
+      const snapshot = await ctx.readSender(item.target, true);
+      const request = requestFor(snapshot, item);
+      if (!request || request.expires_at == null || liveEdge(snapshot, item.target)?.status === "blocked") {
+        return { status: "cancelled" };
+      }
+      if (request.status !== "pending") return { status: "accepted" };
+      const delivery = await ctx.send(item.target, friendRequestBody({
+        from: ctx.key,
+        introduction: { ...ctx.intro, message: outboundIntroduction(request) ?? null },
+        requestId: request.id, sentAt: request.sent_at, expiresAt: request.expires_at,
+      }), item.attempts === 1);
+      // a direct v1 stream acknowledges bytes, not admission; the signed outcome ends retries.
+      return delivery === "relayed" ? { status: "accepted" } : {
+        status: "retry", reason: delivery === "direct" ? "awaiting_outcome" : "unreachable",
+      };
+    },
+    async cancel(tx, item) {
+      const request = requestFor(await tx.load(scopeFor(ctx.key, [item.target], ["outbound_request"])), item);
+      if (request?.status !== "pending") return;
+      await tx.apply({ claim: null, policyTrace: [], rateWindows: [], operations: [{
+        op: "tombstone", record_kind: "outbound_request", id: RecordIdSchema.parse(request.id),
+        expected_rev: request.rev, deleted_at: ctx.clock.now(),
+      }] });
+    },
+  });
 }
 
 async function resolveRequest(
   ctx: CoreContext,
   requestId: string,
-  action: "accept" | "decline" | "block",
+  action: FriendRequestAction,
 ): Promise<CommandResult> {
   const snapshot = await ctx.read();
   const now = ctx.clock.now();
@@ -90,39 +144,44 @@ async function resolveRequest(
   if (action === "block") return blockPeer(ctx, peer);
   const limited = action === "accept" ? await friendLimit(ctx, peer) : undefined;
   if (limited) return limited;
+  const event = {
+    requestId: RequestIdSchema.parse(pending.id),
+    peer,
+    resolverProfile: { name: ctx.profile.name, bio: ctx.profile.bio ?? undefined },
+  };
+  const scope = scopeFor(ctx.key, [peer]);
+  const ids = decisionIds({ eventKey: ctx.ids.next("event"), kind: "resolve_request", peer, requestId: pending.id });
+  if (action === "ignore") {
+    let marker: SyncRecord | undefined;
+    const ignored = await ctx.service.ignoreFriendRequest(event, scope, now, ids, async (tx, author, at) => {
+      marker = await ctx.syncStore.writeIgnoredIdentity(tx, author, at);
+    });
+    if (!ignored.ok) return commandError(ctx, ignored.error);
+    if (ctx.sync && marker) ctx.track(ctx.sync.push([marker]));
+    await ctx.timers.reconcile();
+    return { ok: true };
+  }
   const outcome = action === "accept" ? "accepted" : "rejected";
-  const resolved = await ctx.service.resolveFriendRequest(
-    {
-      requestId: RequestIdSchema.parse(pending.id),
-      peer,
-      outcome,
-      resolverProfile: { name: ctx.profile.name, bio: ctx.profile.bio ?? undefined },
-    },
-    scopeFor(ctx.key, [peer]),
-    now,
-    decisionIds({
-      eventKey: ctx.ids.next("event"),
-      kind: "resolve_request",
-      peer,
-      requestId: pending.id,
-    }),
-  );
+  const resolved = await ctx.service.resolveFriendRequest({ ...event, outcome }, scope, now, ids);
   if (!resolved.ok) return commandError(ctx, resolved.error);
   if (outcome === "accepted") await ctx.devices?.adopt(peer);
-  const event = resolved.value.outcome;
+  const { resolvedAt, requestDeadline } = resolved.value.outcome;
   const delivered = await ctx.send(peer, friendOutcomeBody({
     from: ctx.key,
     outcome,
     profile: ctx.profile,
     requestId: pending.id,
-    resolvedAt: event.resolvedAt,
-    requestDeadline: event.requestDeadline,
+    resolvedAt,
+    requestDeadline,
   }), true);
   if (delivered === "failed") {
     // the outbox keeps it for when the requester shows up, and a resent request is answered again.
     ctx.emergent("outcome_unsent", `the ${outcome} outcome for ${pending.id} was not delivered`);
   }
-  if (outcome === "accepted") ctx.track(ctx.presence.beatTo(peer));
+  if (outcome === "accepted") {
+    ctx.sealed?.startSync(peer);
+    ctx.track(ctx.presence.beatTo(peer));
+  }
   await ctx.timers.reconcile();
   return { ok: true };
 }
@@ -158,6 +217,9 @@ async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult
     { eventKey, values: { [recordIdLookupKey(eventKey, "friend_edge", peer)]: ctx.ids.next("edge") } },
   );
   if (!blocked.ok) return commandError(ctx, blocked.error);
+  for (const op of blocked.value.delta.operations) {
+    if (op.op === "tombstone" && op.record_kind === "outbound_request") await ctx.outbox.api.cancel(op.id);
+  }
   await ctx.remember(peer);
   await ctx.timers.reconcile();
   return { ok: true };
@@ -215,7 +277,7 @@ export async function answerResolvedDuplicate(
   ctx: CoreContext,
   from: PeerKey,
   requestId: string,
-): Promise<boolean> {
+): Promise<boolean | "suppressed"> {
   const snapshot = await ctx.read([from]);
   if (liveEdge(snapshot, from)?.status === "blocked") return false;
   const record = snapshot.pendingRequests.find((request) =>
@@ -223,6 +285,10 @@ export async function answerResolvedDuplicate(
     (request.status === "accepted" || request.status === "rejected")
   );
   if (record === undefined) return false;
+  if (await ctx.isIgnoredIdentity(from)) {
+    ctx.requestSuppressed();
+    return "suppressed";
+  }
   await ctx.send(from, friendOutcomeBody({
     from: ctx.key,
     outcome: record.status as "accepted" | "rejected",

@@ -1,4 +1,4 @@
-import { SocialPanel } from "@freqhole/haruspex/solid/ui";
+import { SocialPanel, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
@@ -41,14 +41,19 @@ function WelcomeDemo(props: { world: SocialScenarioWorld }) {
     <DeviceManagementScenario bare initialModel={richDevices} onStatus={setDeviceStatus} />
     <Show when={deviceStatus()}><p role="status" class="sb-welcome__status">{deviceStatus()}</p></Show>
   </>;
-  return <SocialPanel peer={props.world.peers.nancy} chat="tab" unreadMessages={unread()}
+  // the sample world runs on its own clock, so dates like "today" read from it.
+  const translate = useT();
+  return <UiI18nProvider translate={translate} now={() => props.world.env.clock.now()}>
+    <SocialPanel peer={props.world.peers.nancy} chat="tab" unreadMessages={unread()}
     onStartConversation={id => { void startConversation(id); }}
     conversations={conversations} devices={devices}
     appDirectory={appDirectory}
     apps={{ apps: apps(), onRevoke: id => setApps(current => current.filter(app => app.id !== id)) }}
     shares={{ shares: shares(), onAction: (id, action) => {
       if (action === "dismiss") setShares(current => current.filter(share => share.id !== id));
-    } }} />;
+      else setShares(current => current.map(share => share.id === id ? { ...share, unread: false } : share));
+    }, onMarkAllRead: () => setShares(current => current.map(share => ({ ...share, unread: false }))) }} />
+  </UiI18nProvider>;
 }
 
 function WelcomePanel() {
@@ -168,6 +173,14 @@ export const LocalProfile: Story = {
       checkedChips += 1;
     }
     await expect(checkedChips).toBeGreaterThan(0);
+    // each sample status says how long it lasts, not a countdown.
+    for (const [name, span] of [["rollo", "profile-status-for-hour"], ["irma", "profile-status-for-today"], ["fritzi", "profile-status-for-week"]] as const) {
+      const row = social.getAllByRole("button", { name: new RegExp(`^${name}\\b`, "i") }).find(button => button.hasAttribute("data-row-trigger"));
+      if (!row) throw new Error(`expected ${name}'s row`);
+      await context.userEvent.click(row);
+      await waitFor(() => expect(context.canvasElement.querySelector(".hx-person-about__clears")).toHaveTextContent(t(span)));
+      await context.userEvent.click(social.getByRole("button", { name: t("friends-list-title") }));
+    }
     const rollo = social.getAllByRole("button", { name: /^rollo\b/i }).find(button => button.hasAttribute("data-row-trigger"));
     if (!rollo) throw new Error("expected rollo's row");
     await context.userEvent.pointer({ keys: "[MouseRight]", target: rollo });

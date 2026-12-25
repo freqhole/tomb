@@ -6,7 +6,7 @@ import type { CoreContext } from "../context.js";
 import { dialDevice, targets } from "../devices/dial.js";
 import { isFriend } from "../devices/directory.js";
 import { decodeWire, encodeWire, hello } from "../relay/session.js";
-import { agreesOnGroups, signGroup, type GroupBody } from "./wire.js";
+import { agreedGroups, GROUP_FEATURES, groupBodyFor, signGroup, type GroupBody } from "./wire.js";
 
 export async function sendGroup(ctx: CoreContext, to: PeerKey, body: GroupBody): Promise<GroupResult> {
   if (!isFriend(liveEdge(await ctx.readSender(to), to)?.status)) {
@@ -14,7 +14,6 @@ export async function sendGroup(ctx: CoreContext, to: PeerKey, body: GroupBody):
   }
   const unreachable = groupFailure("unreachable", "friend not reachable directly");
   if (ctx.reachability === "nobody") return unreachable;
-  const frame = encodeWire(await signGroup(ctx.options.signer, to, body));
   let unsupported = false;
   for (const device of await targets(ctx, to)) {
     const stream = await dialDevice(ctx, to, device);
@@ -23,11 +22,14 @@ export async function sendGroup(ctx: CoreContext, to: PeerKey, body: GroupBody):
     const frames = stream.frames()[Symbol.asyncIterator]();
     try {
       await ctx.deviceExchange?.announce(to, device, stream);
-      await stream.send(encodeWire(await hello(ctx, "hello", device)));
+      const opening = await hello(ctx, "hello", device);
+      let offered: number = GROUP_FEATURES.groups;
+      await stream.send(encodeWire(opening));
       for (let next = await frames.next(); !next.done; next = await frames.next()) {
         const reply = decodeWire(next.value);
         if (reply?.type !== "hello-ok") continue;
-        if (!agreesOnGroups(reply.capabilities.features)) {
+        const agreed = agreedGroups(reply.capabilities.features);
+        if (agreed === undefined) {
           unsupported = true;
           break;
         }
@@ -36,7 +38,16 @@ export async function sendGroup(ctx: CoreContext, to: PeerKey, body: GroupBody):
           unsupported = true;
           break;
         }
-        await stream.send(frame);
+        const version = Math.min(offered, agreed);
+        // older Rust receivers require an exact feature match on the inbound hello.
+        if (version < offered) {
+          offered = version;
+          await stream.send(encodeWire({
+            ...opening, capabilities: { ...opening.capabilities, features: { ...opening.capabilities.features, groups: version } },
+          }));
+          continue;
+        }
+        await stream.send(encodeWire(await signGroup(ctx.options.signer, to, groupBodyFor(body, version))));
         return { ok: true };
       }
     } catch (error) {

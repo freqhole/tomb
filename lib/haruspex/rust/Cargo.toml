@@ -58,6 +58,16 @@ openssl = { workspace = true, optional = true }
 # could stay agnostic about. version matches skein/reliquary's pin exactly
 # (read-only research, not a shared dependency).
 iroh = { workspace = true, optional = true }
+# the `seal` feature's mls (`src/seal`). the openmls family is pinned exactly: the
+# post-quantum wire has changed between releases.
+openmls = { version = "=0.10.0", features = ["draft-ietf-mls-pq-ciphersuites"], optional = true }
+openmls_rust_crypto = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"], optional = true }
+openmls_basic_credential = { version = "=0.7.0", optional = true }
+openmls_traits = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"], optional = true }
+# the `backup` feature's bundle crypto (`src/backup`), pinned exactly. sha-256 is the crate's
+# existing `sha2` dependency; no default features, so no os randomness is pulled in.
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"], optional = true }
+hkdf = { version = "=0.13.0", optional = true }
 
 [dev-dependencies]
 syn = { version = "2", features = ["full", "visit"] }
@@ -149,8 +159,22 @@ augur = [
 ]
 # in-process fixtures + fake stores for consumer test suites, exported under
 # haruspex::testing (open_in_memory, per-store constructors, knock_pair,
-# evaluator_fixture, fake_challenge_store).
-test-utils = []
+# evaluator_fixture, fake_challenge_store, and serve_bridge over axum).
+test-utils = ["dep:axum"]
+# sealed threads over mls (`src/seal`). off by default: it pulls in openmls and its crypto
+# providers. the browser build is `lib/haruspex/seal-wasm`, which compiles the same module.
+seal = [
+    "dep:openmls",
+    "dep:openmls_rust_crypto",
+    "dep:openmls_basic_credential",
+    "dep:openmls_traits",
+]
+# the encrypted identity backup bundle (`src/backup`): slots, datasets, build and import.
+backup = ["dep:aes-gcm", "dep:hkdf"]
+
+[[example]]
+name = "seal-two-devices"
+required-features = ["seal"]
 
 [[example]]
 name = "knock-exchange"

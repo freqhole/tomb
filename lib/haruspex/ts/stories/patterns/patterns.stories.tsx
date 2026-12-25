@@ -363,8 +363,7 @@ function personStory(tap: boolean): StoryObj {
       return <Stack>
         <PersonRef name={people[0]} avatar={avatar()} onOpenPerson={() => setOpened(true)} card={openPerson =>
           <PersonRefCard name={people[0]} avatar={avatar()} summary={t("primitives-demo-long")}
-            apps={["freqhole", "skein", "playlistz", "midden"]} groups={["listening club"]}
-            actions={[t("patterns-demo-open"), t("patterns-demo-details")]} onOpenPerson={openPerson} />} />
+            apps={["freqhole", "skein", "playlistz", "midden"]} groups={["listening club"]} onOpenPerson={openPerson} />} />
         <output>{opened() ? t("patterns-demo-opened") : ""}</output>
       </Stack>;
     },
@@ -382,7 +381,7 @@ function personStory(tap: boolean): StoryObj {
       await expect(card.getByText("listening club")).toBeVisible();
       await expect(card.getByText("playlistz")).toBeVisible();
       await expect(card.queryByText("midden")).not.toBeInTheDocument();
-      await userEvent.click(card.getByRole("button", { name: "open profile" }));
+      await userEvent.click(body.getByRole("region", { name: "mara" }).querySelector<HTMLElement>("[data-person-summary]")!);
       await expect(canvas.getByRole("status")).toHaveTextContent("profile opened");
     },
   };

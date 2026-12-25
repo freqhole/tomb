@@ -10,6 +10,7 @@ import type { Transport } from "../../transport/ports.js";
 export function createProbe(transport: Transport) {
   let last: { replies: number; closed: number; pullAdvertised: boolean } | undefined;
   let profileReply: unknown;
+  let relayReply: unknown;
   let avatarReply: "picture" | "none" | "silent" | undefined;
   return {
     read: () => last,
@@ -31,7 +32,7 @@ export function createProbe(transport: Transport) {
       }
     },
     async send(to: PeerKey, kind: unknown, frames: unknown) {
-      if (kind !== "hello" && kind !== "relay-put" && kind !== "pull" && kind !== "device-link") {
+      if (kind !== "hello" && kind !== "relay-put" && kind !== "pull" && kind !== "device-link" && kind !== "knock") {
         return { ok: false as const, error: "unknown probe message" };
       }
       const count = frames ?? 1;
@@ -40,6 +41,8 @@ export function createProbe(transport: Transport) {
       }
       const message: WireMessage = kind === "relay-put"
         ? { type: "haruspex:relay-put", v: 1, kind: "app:probe", target: to, payload: "YQ" }
+        : kind === "knock" ? { type: "knock-request", v: 1, nodeId: transport.self, knockId: "fixture-knock",
+          scope: { kind: "browse" }, message: "", ext: {} }
         : {
             type: "hello", v: 1, nodeId: transport.self,
             capabilities: { browse: "knock", features: {
@@ -89,6 +92,28 @@ export function createProbe(transport: Transport) {
       return { ok: true as const };
     },
     readProfile: () => profileReply,
+    /** says hello with relay-items 2 and sends `message` to `to`: the reply, or "silent". */
+    async relay(to: PeerKey, message: unknown) {
+      const dial = await transport.dial(to);
+      if (!dial.ok) return { ok: false as const, error: "could not dial relay probe" };
+      try {
+        const { stream } = dial;
+        const frames = stream.frames()[Symbol.asyncIterator]();
+        await stream.send(encodeWire({ type: "hello", v: 1, nodeId: transport.self,
+          capabilities: { browse: "knock", features: { [RELAY_ITEMS_FEATURE]: 2 } } }));
+        const first = await frames.next();
+        if (first.done || decodeWire(first.value)?.type !== "hello-ok") relayReply = "silent";
+        else {
+          await stream.send(encodeWire(message as WireMessage));
+          const response = await frames.next();
+          relayReply = (response.done ? undefined : decodeWire(response.value)) ?? "silent";
+        }
+      } finally {
+        dial.stream.close();
+      }
+      return { ok: true as const };
+    },
+    readRelay: () => relayReply,
     /** asks `to` for the picture `hash` as `identity`: "picture" when served, "none" when refused, or "silent". */
     async avatar(to: PeerKey, identity: PeerKey, hash: string) {
       const dial = await transport.dial(to);

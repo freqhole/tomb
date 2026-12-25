@@ -21,13 +21,23 @@ pub(super) struct Budget {
 
 impl Budget {
     pub(super) fn allow(&mut self, peer: &PeerKey, now: i64) -> bool {
+        self.allow_with_limits(peer, now, 20, 200)
+    }
+
+    pub(super) fn allow_with_limits(
+        &mut self,
+        peer: &PeerKey,
+        now: i64,
+        per_key: usize,
+        total: usize,
+    ) -> bool {
         if now >= self.resets_at {
             self.senders.clear();
             self.total = 0;
             self.resets_at = now.saturating_add(60_000);
         }
         let used = self.senders.get(peer).copied().unwrap_or_default();
-        if self.total >= 200 || used >= 20 {
+        if self.total >= total || used >= per_key {
             return false;
         }
         self.senders.insert(peer.clone(), used + 1);
@@ -43,6 +53,7 @@ impl Budget {
         (!self.drops.is_empty()).then(|| PeerFinding {
             code: "reachability_dropped",
             detail: serde_json::json!({ "counts": self.drops }).to_string(),
+            count: None,
         })
     }
 }

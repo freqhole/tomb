@@ -1,9 +1,10 @@
 import { createBootstrap, type BootstrapPorts } from "@freqhole/haruspex/peer/bootstrap";
+import { PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES } from "@freqhole/haruspex/social";
 import { createBootstrapTestPorts, createMemoryBootstrapStore } from "@freqhole/haruspex/testing";
 import { FirstRunFlow, SocialPanel, useT } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
 import { setNancyAvatar } from "../../_data/cast";
 import { storyTranslator } from "../../_support/pseudo";
@@ -18,6 +19,7 @@ type FlowBootstrap = Parameters<typeof FirstRunFlow>[0]["bootstrap"];
 type StorySetup = {
   bootstrap: FlowBootstrap;
   generateCalls: () => number;
+  store: TestPorts["ports"]["store"];
 };
 
 function makeEmpty(address: CastAddress): StorySetup {
@@ -28,7 +30,7 @@ function makeEmpty(address: CastAddress): StorySetup {
     return ports.generate();
   };
   const bootstrap = createBootstrap({ ...ports, generate } as unknown as BootstrapPorts<CastAddress>);
-  return { bootstrap: bootstrap as unknown as FlowBootstrap, generateCalls: () => generateCalls };
+  return { bootstrap: bootstrap as unknown as FlowBootstrap, generateCalls: () => generateCalls, store: ports.store };
 }
 
 async function makeExistingIdentityScenario() {
@@ -132,9 +134,9 @@ export const PanelTest: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: /set up your identity/i }));
     await userEvent.click(await canvas.findByRole("button", { name: "create an identity" }));
-    await userEvent.click(canvas.getByRole("button", { name: "continue" }));
     await userEvent.type(canvas.getByRole("textbox", { name: "display name" }), "nancy");
-    await userEvent.click(canvas.getByRole("button", { name: "confirm name" }));
+    await userEvent.click(canvas.getByRole("button", { name: "continue" }));
+    await userEvent.click(canvas.getByRole("button", { name: "create identity" }));
     await expect(await canvas.findByRole("button", { name: /nancy.*panel/i })).toBeVisible();
   },
 };
@@ -149,7 +151,7 @@ export const EmptyApp: Story = {
     await expect(within(canvasElement).getByRole("button", { name: t("first-run-action-create") })).toBeVisible();
     await expect(setup.generateCalls()).toBe(0);
     await userEvent.click(within(canvasElement).getByRole("button", { name: t("first-run-action-create") }));
-    await expect(within(canvasElement).getByRole("heading", { name: t("first-run-presence-title") })).toBeVisible();
+    await expect(within(canvasElement).getByRole("heading", { name: t("first-run-name-title") })).toBeVisible();
     await expect(setup.generateCalls()).toBe(0);
   },
 };
@@ -160,7 +162,7 @@ export const Choosing: Story = {
   play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     await userEvent.click(within(canvasElement).getByRole("button", { name: t("first-run-action-create") }));
-    await expect(within(canvasElement).getByRole("heading", { name: t("first-run-presence-title") })).toBeVisible();
+    await expect(within(canvasElement).getByRole("heading", { name: t("first-run-name-title") })).toBeVisible();
   },
 };
 
@@ -172,18 +174,70 @@ export const CreatingWithValidationError: Story = {
     const setup = loaded as StorySetup;
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-create") }));
-    await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-presence") }));
     const confirm = canvas.getByRole("button", { name: t("first-run-action-confirm-name") });
     await expect(confirm).toBeDisabled();
-    const name = canvas.getByRole("textbox", { name: t("first-run-label-name") });
+    const name = canvas.getByRole("textbox", { name: t("profile-name") });
+    const bio = canvas.getByRole("textbox", { name: t("profile-bio") });
     await userEvent.type(name, "n");
     await userEvent.clear(name);
     await expect(canvas.getByRole("alert")).toHaveTextContent(t("first-run-error-invalid-name"));
     await expect(setup.generateCalls()).toBe(0);
     await userEvent.type(name, "nancy");
-    await userEvent.click(confirm);
+    fireEvent.input(bio, { target: { value: "x".repeat(PROFILE_BIO_MAX_CHARS + 1) } });
+    await expect(canvas.getByRole("alert")).toHaveTextContent(t("profile-error-bio-too-long"));
+    await expect(confirm).toBeDisabled();
+    fireEvent.input(bio, { target: { value: Array(PROFILE_BIO_MAX_LINES + 1).fill("x").join("\n") } });
+    await expect(canvas.getByRole("alert")).toHaveTextContent(t("profile-error-bio-too-many-lines"));
+    fireEvent.input(bio, { target: { value: "collects records" } });
+
+    const file = canvas.getByLabelText(t("profile-avatar-choose"));
+    await userEvent.upload(file, new File([new Uint8Array(PROFILE_AVATAR_MAX_BYTES + 1)], "too-large.png", { type: "image/png" }));
+    await expect(canvas.getByRole("alert")).toHaveTextContent(t("profile-avatar-too-big", { maxKb: PROFILE_AVATAR_MAX_BYTES / 1024 }));
+    await expect(confirm).toBeDisabled();
+    const image = document.createElement("canvas");
+    const png = await new Promise<Blob>(resolve => image.toBlob(blob => resolve(blob!)));
+    await userEvent.upload(file, new File([png], "avatar.png", { type: "image/png" }));
+    const preview = within(canvas.getByRole("group", { name: t("first-run-profile-preview") }));
+    await expect(preview.getByText("nancy")).toBeVisible();
+    await expect(preview.getByText("collects records")).toBeVisible();
+    const avatar = preview.getByText("nancy").closest(".hx-person")?.querySelector<HTMLElement>(".hx-person__avatar");
+    await waitFor(() => expect(avatar?.querySelector("img")?.src).toMatch(/^data:image\/webp;/u));
+    const accent = canvas.getByRole("button", { name: t("profile-accent") });
+    await userEvent.click(accent);
+    await userEvent.click(canvas.getByRole("radio", { name: t("profile-accent-blue") }));
+    const selected = avatar?.style.getPropertyValue("--hx-avatar-accent") ?? "";
+    await expect(selected).toMatch(/^#[\da-f]{6}$/u);
+
+    name.focus();
+    await userEvent.keyboard("{Enter}");
+    const allow = canvas.getByRole("radio", { name: t("first-run-requests-allowed") });
+    await expect(allow).toBeChecked();
+    await expect(canvas.getByRole("radio", { name: t("first-run-audience-friends") })).toBeChecked();
+    await userEvent.tab();
+    await expect(allow).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    const denied = canvas.getByRole("radio", { name: t("first-run-requests-not-allowed") });
+    await expect(denied).toBeChecked();
+    await expect(denied).toHaveFocus();
+    await userEvent.tab();
+    await userEvent.keyboard("{ArrowUp}");
+    await expect(canvas.getByRole("radio", { name: t("first-run-audience-nobody") })).toBeChecked();
+    await expect(setup.generateCalls()).toBe(0);
+    // back leads the action row, so the confirm button is one more tab stop past it.
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: t("first-run-action-back") })).toHaveFocus();
+    await userEvent.tab();
+    await expect(canvas.getByRole("button", { name: t("first-run-action-confirm-presence") })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     await expectPanelReady(canvasElement);
     await expect(setup.generateCalls()).toBe(1);
+    await expect(await setup.store.find()).toMatchObject({ profile: {
+      name: "nancy", bio: "collects records", avatar: expect.stringMatching(/^data:image\/webp;/u), accent: Number.parseInt(selected.slice(1), 16),
+      settings: { presenceAudience: "nobody", requests: "not_allowed" },
+    } });
+    const state = setup.bootstrap.state();
+    if (state.phase !== "ready") throw new Error("expected the created peer");
+    await expect(await state.peer.settings.get()).toMatchObject({ presence: "nobody", requests: "not_allowed", reachability: "friends" });
   },
 };
 
@@ -236,9 +290,9 @@ export const IdentityAlreadyExistsHere: Story = {
     const scenario = loaded as Awaited<ReturnType<typeof makeExistingIdentityScenario>>;
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-create") }));
-    await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-presence") }));
-    await userEvent.type(canvas.getByRole("textbox", { name: t("first-run-label-name") }), "nancy phone");
+    await userEvent.type(canvas.getByRole("textbox", { name: t("profile-name") }), "nancy phone");
     await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-name") }));
+    await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-presence") }));
     await expect(canvas.getByRole("alert")).toHaveTextContent(t("first-run-error-identity-exists"));
     await expect(scenario.generateCalls()).toBe(0);
     await expect(await scenario.store.find()).toEqual(scenario.material);

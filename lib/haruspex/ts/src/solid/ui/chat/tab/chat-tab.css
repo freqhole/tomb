@@ -44,4 +44,4 @@
   border-radius: 0;
   background: transparent;
 }
-.hx-chat-conversation [data-row-side] [data-hx-pattern="hover-trigger"] { padding: 0; border: 0; min-block-size: 0; }
+.hx-chat-conversation [data-row-side] [data-hx-pattern="hover-trigger"] { padding: 0; margin: 0; border: 0; min-block-size: 0; }

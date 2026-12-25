@@ -1,10 +1,11 @@
-import { For, Show, useContext } from "solid-js";
+import { For, Show, useContext, type JSX } from "solid-js";
 import type { FriendRequestAction, FriendRequestView } from "../../../panel/view-models/friend-requests.js";
 import { joinClasses } from "../join-classes.js";
 import { PersonRow, type PersonRowClasses } from "../people/person-row.jsx";
 import { PersonProfiles } from "../people/person-profile-ref.jsx";
+import { Badge, Inline } from "../primitives/index.js";
 import { StatusBadge, type StatusBadgeClasses } from "../people/status-badge.jsx";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 
 export interface RequestCardClasses {
   root?: string;
@@ -26,28 +27,53 @@ export interface RequestCardProps {
   classes?: RequestCardClasses;
 }
 
-const actions: readonly FriendRequestAction[] = ["accept", "decline", "block", "ignore"]; // needs: peer.ignoreRequest
+/** the header's end: an optional status, then when the entry came in. */
+export function RequestCardSide(props: { at?: number; status?: JSX.Element }) {
+  const date = useDateFormatter();
+  return <Show when={props.status || props.at !== undefined}>
+    <span class="hx-request-card__side">
+      {props.status}
+      <Show when={props.at}>{at => <time dateTime={new Date(at()).toISOString()}>{date(at())}</time>}</Show>
+    </span>
+  </Show>;
+}
+
+// the most destructive first (it sits at the start of the row), accept last at the end.
+const actions: readonly FriendRequestAction[] = ["block", "decline", "ignore", "accept"]; // needs: peer.ignoreRequest
 
 export function RequestCard(props: RequestCardProps) {
   const t = useT();
   const profiles = useContext(PersonProfiles);
   const status = () => props.request.status === "queued offline" ? "queued-offline" : props.request.status;
   const mutualFriends = () => props.request.direction === "incoming" ? props.request.mutualFriends : undefined;
+  const relayed = () => props.request.direction === "incoming" ? props.request.relayed : undefined;
+  const sharedApps = () => props.request.direction === "incoming" ? props.request.sharedApps : undefined;
   return (
     <article class={joinClasses("hx-request-card", props.classes?.root, props.class)} aria-label={t(`requests-card-${props.request.direction}`, { name: props.request.person.name })}>
       <header class={joinClasses("hx-request-card__header", props.classes?.header)}>
         <PersonRow person={props.request.person} classes={props.classes?.person} profileRef={props.profileRef ?? Boolean(profiles)} />
-        <StatusBadge text={t(`requests-status-${status()}`)} classes={props.classes?.status} />
+        <RequestCardSide at={props.request.direction === "incoming" ? props.request.receivedAt : props.request.sentAt}
+          status={<StatusBadge text={t(`requests-status-${status()}`)} classes={props.classes?.status} />} />
       </header>
-      <Show when={props.request.introduction}>
-        <blockquote class={joinClasses("hx-request-card__detail", props.classes?.introduction)}>{props.request.introduction}</blockquote>
-      </Show>
-      <Show when={mutualFriends()?.length ? mutualFriends() : undefined}>
-        {names => <p class={joinClasses("hx-request-card__detail", props.classes?.mutualFriends)}>{t("requests-card-mutual-friends", { names: names().join(", ") })}</p>}
-      </Show>
+      <div class="hx-request-card__context" role="note" aria-label={t("requests-card-context")}>
+        <Show when={props.request.introduction}>
+          <blockquote class={joinClasses("hx-quote", props.classes?.introduction)}>{props.request.introduction}</blockquote>
+        </Show>
+        <Show when={relayed() !== undefined}>
+          <p class="hx-request-card__detail">{t(relayed() ? "requests-card-arrived-relay" : "requests-card-arrived-direct")}</p>
+        </Show>
+        <Show when={mutualFriends()?.length ? mutualFriends() : undefined}>
+          {names => <p class={joinClasses("hx-request-card__detail", props.classes?.mutualFriends)}>{t("requests-card-mutual-friends", { names: names().join(", ") })}</p>}
+        </Show>
+        <Show when={sharedApps()}>{shared => <Inline gap="xs">
+          <span>{t("requests-card-apps-unverified")}</span>
+          <For each={shared().apps}>{app => <Badge>{app.name}</Badge>}</For>
+          <Show when={shared().moreCount}>{count => <Badge>{t("requests-card-apps-more", { count: count() })}</Badge>}</Show>
+        </Inline>}</Show>
+      </div>
       <Show when={props.request.direction === "incoming" && props.request.status === "pending"}>
-        <div class={joinClasses("hx-request-card__actions", props.classes?.actions)}>
-          <For each={props.actions ?? actions}>{action => (
+        <div class={joinClasses("hx-actions", props.classes?.actions)}>
+          <For each={actions.filter(action => (props.actions ?? actions).includes(action))}>{action => (
             <button
               type="button"
               class={joinClasses("hx-button", action === "accept" ? "hx-button--primary" : "hx-button--secondary", props.classes?.action)}

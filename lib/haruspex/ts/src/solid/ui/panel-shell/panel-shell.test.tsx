@@ -63,7 +63,7 @@ describe("panel shell", () => {
       expect(avatar.style.getPropertyValue("--hx-avatar-accent")).toBe(accentToHex(0xcfb8ff));
       expect(avatar.style.getPropertyValue("--hx-avatar-accent-text")).toBe("var(--hx-avatar-accent-dark-text)");
       setAccent(null);
-      expect(avatar.hasAttribute("data-accent")).toBe(false);
+      expect(avatar.style.getPropertyValue("--hx-avatar-accent")).toBe("");
     } finally {
       dispose();
     }

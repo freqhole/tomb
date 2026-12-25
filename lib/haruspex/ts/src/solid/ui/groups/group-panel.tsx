@@ -1,14 +1,16 @@
 import { createMemo, createSignal, createUniqueId, For, Show, useContext, type JSX } from "solid-js";
-import { accentFromHex } from "../../../state/accent-color.js";
+import { accentFromHex, accentToHex } from "../../../state/accent-color.js";
 import type { FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
+import type { PeerSnapshot } from "../../../peer/api.js";
 import { parsePeerKey } from "../../../identity/index.js";
-import { CreateGroupSheet } from "./create-group-sheet.jsx";
+import { CreateGroupSheet, GroupAvatarPicker } from "./create-group-sheet.jsx";
 import type { PanelGroup } from "./group-row.jsx";
-import { useT } from "../i18n/context.jsx";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { PersonProfileRef, PersonProfiles } from "../people/person-profile-ref.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
+import { LimitNotice } from "../shared/limit-notice.jsx";
 import { BackButton, Button } from "../primitives/index.js";
 import type { MenuAction } from "../patterns/menu/index.jsx";
 import { Row } from "../patterns/row/index.jsx";
@@ -20,6 +22,7 @@ type Group = OwnedGroup | MemberGroup;
 
 export interface GroupPanelProps {
   snapshot: PeerGroupsSnapshot;
+  limits?: PeerSnapshot["limits"];
   friends: FriendListViewModel;
   groups: PeerGroups;
   selectedId: () => string | undefined;
@@ -38,6 +41,7 @@ export interface GroupPanelProps {
 
 export function GroupPanel(props: GroupPanelProps) {
   const t = useT();
+  const date = useDateFormatter();
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [retryTarget, setRetryTarget] = createSignal<{ groupId: string; friendId: string }>();
@@ -74,6 +78,7 @@ export function GroupPanel(props: GroupPanelProps) {
   ]);
   const selected = () => list().find(({ group }) => group.id === props.selectedId())?.group;
   const owned = (group: Group): group is OwnedGroup => props.snapshot.owned.some(item => item.id === group.id);
+  const memberCount = (group: OwnedGroup) => group.members.length + group.pendingInvites.length;
   const friends = () => {
     const unique = new Map<string, FriendView>();
     for (const { friends: members } of props.friends.groups) {
@@ -178,6 +183,8 @@ export function GroupPanel(props: GroupPanelProps) {
   return (
     <div class="hx-flow" ref={el => { root = el; }}>
       <Show when={errorText()}>{message => <p role="alert">{message()}</p>}</Show>
+      <LimitNotice limit="pendingInvites" limits={props.limits} />
+      <LimitNotice limit="groups" limits={selected() ? undefined : props.limits} />
       <div hidden={Boolean(selected() || creating())}>
           {props.children({
             get list() { return list(); },
@@ -191,11 +198,12 @@ export function GroupPanel(props: GroupPanelProps) {
           })}
       </div>
       <Show when={creating()}>
-          <CreateGroupSheet saving={busy()} onCancel={closeCreate}
+          <CreateGroupSheet saving={busy()} pictures={!!props.groups.setAvatar} onCancel={closeCreate}
             onCreate={draft => {
               const accent = accentFromHex(draft.accent ?? "");
               void run(() => props.groups.create(draft.name, {
                 description: draft.description,
+                ...(draft.avatar === undefined ? {} : { avatar: draft.avatar }),
                 ...(accent === undefined ? {} : { accent }),
               }), closeCreate);
             }} />
@@ -212,6 +220,14 @@ export function GroupPanel(props: GroupPanelProps) {
         <section class="hx-flow hx-group-panel__detail" data-back-layout aria-label={t("groups-detail")}>
           <BackButton label={t("groups-back")} onClick={back} />
           <HxPresentationCard card={group()} heading kindLabel={t("presentation-card-group")} />
+          <Show when={group().createdAt !== undefined ? date(group().createdAt!, "day") : undefined}>
+            {when => <p>{t("groups-created-on", { when: when() })}</p>}
+          </Show>
+          <Show when={owned(group()) && props.groups.setAvatar}>
+            <GroupAvatarPicker name={group().name} picture={group().avatar} busy={busy()}
+              accent={typeof group().accent === "number" ? accentToHex(group().accent as number) : group().accent as string | undefined}
+              onChange={picture => { void run(() => props.groups.setAvatar!(group().id, picture)); }} />
+          </Show>
           <Show when={!owned(group())}>
             <p><PersonProfileRef person={group().owner} label={t("groups-owner", { name: group().owner.name })} /></p>
             <Show when={leaveConfirm()} fallback={
@@ -219,14 +235,15 @@ export function GroupPanel(props: GroupPanelProps) {
                 onClick={() => setLeaveConfirm(true)}>{t("groups-leave")}</button>
             }>
               <p>{t("groups-leave-question", { name: group().name })}</p>
-              <div class="hx-flow__actions">
+              <div class="hx-actions">
+                <button type="button" class="hx-button hx-button--secondary" onClick={() => setLeaveConfirm(false)}>{t("groups-stay")}</button>
                 <button type="button" class="hx-button hx-button--danger" disabled={busy()}
                   onClick={() => { void run(() => props.groups.leave(group().id), closeDetail); }}>{t("groups-confirm-leave")}</button>
-                <button type="button" class="hx-button hx-button--secondary" onClick={() => setLeaveConfirm(false)}>{t("groups-stay")}</button>
               </div>
             </Show>
           </Show>
           <Show when={owned(group())}>
+            <LimitNotice limit="groupMembers" limits={props.limits} current={memberCount(group() as OwnedGroup)} />
             <div class="hx-group-panel__actions" role="group" aria-label={t("groups-actions")}>
               <button type="button" class="hx-button hx-button--secondary" disabled={busy()} aria-expanded={invitePicker()}
                 data-tour={invitePicker() ? undefined : "group-invite-picker"}
@@ -274,19 +291,19 @@ export function GroupPanel(props: GroupPanelProps) {
               }}>
                 <label>{t("groups-name")}<input data-group-action="rename" value={renameValue()}
                   onInput={event => setRenameValue(event.currentTarget.value)} required /></label>
-                <div class="hx-flow__actions">
-                  <button type="submit" class="hx-button hx-button--primary" disabled={busy() || !renameValue().trim()}>{t("groups-rename-save")}</button>
+                <div class="hx-actions">
                   <button type="button" class="hx-button hx-button--secondary" onClick={() => setRenameOpen(false)}>{t("groups-invite-cancel")}</button>
+                  <button type="submit" class="hx-button hx-button--primary" disabled={busy() || !renameValue().trim()}>{t("groups-rename-save")}</button>
                 </div>
               </form>
             </Show>
             <Show when={deleteConfirm()}>
               <section class="hx-flow-notice" aria-label={t("groups-delete")}>
                 <p>{t("groups-delete-question", { name: group().name })}</p>
-                <div class="hx-flow__actions">
+                <div class="hx-actions">
+                  <button type="button" class="hx-button hx-button--secondary" onClick={() => setDeleteConfirm(false)}>{t("groups-delete-cancel")}</button>
                   <button type="button" class="hx-button hx-button--danger" disabled={busy()} data-group-action="delete"
                     onClick={() => { void run(() => props.groups.delete(group().id), closeDetail); }}>{t("groups-delete-confirm")}</button>
-                  <button type="button" class="hx-button hx-button--secondary" onClick={() => setDeleteConfirm(false)}>{t("groups-delete-cancel")}</button>
                 </div>
               </section>
             </Show>

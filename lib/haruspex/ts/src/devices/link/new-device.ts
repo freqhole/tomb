@@ -49,6 +49,7 @@ export function awaitLink(options: NewDeviceOptions): NewDeviceLink {
   const { clock, signer, offer, verify = verifySignature } = options;
   const streams = new Map<string, LinkSender>();
   let counterparty: LinkSender | undefined;
+  let proved = false;
 
   async function install(effect: Extract<LinkEffect, { kind: "install" }>): Promise<LinkEvent> {
     const { identity } = run.state();
@@ -71,28 +72,22 @@ export function awaitLink(options: NewDeviceOptions): NewDeviceLink {
     return { kind: "signed", accepted: await acceptAddKey(identity, by, signer, deps, at, label) };
   }
 
-  async function refuse(to: string, message: LinkWire | undefined): Promise<void> {
-    const stream = streams.get(to);
-    streams.delete(to);
-    if (stream === undefined) return;
-    if (message !== undefined) {
-      void stream.send(linkHello(signer.key, "hello-ok"));
-      void stream.send(message);
-    }
-    await stream.close();
-  }
-
   const run: LinkRun<NewDeviceState> = runLink(newDeviceState(offer), stepNewDevice, clock, (effect) => {
     switch (effect.kind) {
-      case "send": return counterparty?.send(effect.message);
+      // every link message carries the offer nonce. only a valid request proves the peer already has it.
+      case "send": return proved ? counterparty?.send(effect.message) : undefined;
       case "refuse":
-        return refuse(effect.to, { type: "haruspex:link-result", v: 1, nonce: offer.nonce, ok: false, reason: effect.reason });
-      case "turn_away": return refuse(effect.to, undefined);
+      case "turn_away": {
+        const stream = streams.get(effect.to);
+        streams.delete(effect.to);
+        return stream?.close();
+      }
       case "sign_acceptance": return sign(effect);
       case "install": return install(effect);
       case "close": return counterparty?.close();
     }
   });
+  run.subscribe(({ phase }) => { if (phase === "comparing_code") proved = true; });
 
   async function accept(from: PeerKey, stream: Stream, hello: LinkWire, frames: AsyncIterator<Uint8Array>) {
     const sender = linkSender(stream);

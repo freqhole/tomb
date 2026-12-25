@@ -128,9 +128,9 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
           </li>
         )}</For>
       </ul>
-      <div class="hx-flow__actions">
-        <button type="button" class="hx-button hx-button--primary" onClick={props.onLinkDevice}>{t("devices-link-device")}</button>
+      <div class="hx-actions">
         <button type="button" class="hx-button hx-button--secondary" onClick={props.onAddSecurityKey}>{t("devices-add-security-key")}</button>
+        <button type="button" class="hx-button hx-button--primary" onClick={props.onLinkDevice}>{t("devices-link-device")}</button>
       </div>
     </section>
   );

@@ -28,14 +28,21 @@ it("renders a remote bootstrap and hands its ready peer to children", async () =
   try {
     await vi.waitFor(() => expect(button("create an identity")).toBeDefined());
     button("create an identity")!.click();
-    button("continue")!.click();
-    const input = host.querySelector("input")!;
+    const input = host.querySelector<HTMLInputElement>("input[required]")!;
     input.value = "nancy";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    const bio = host.querySelector("textarea")!;
+    bio.value = "collects records";
+    bio.dispatchEvent(new Event("input", { bubbles: true }));
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ method: "bootstrap_create_identity" }));
+    host.querySelector<HTMLButtonElement>('[role="radio"][aria-label="do not allow"]')!.click();
+    host.querySelector<HTMLButtonElement>('[role="radio"][aria-label="nobody"]')!.click();
+    button("create identity")!.click();
     await vi.waitFor(() => expect(host.textContent).toContain("remote ready"));
     expect(call).toHaveBeenCalledWith({
-      method: "bootstrap_create_identity", params: { name: "nancy", settings: { presenceAudience: "friends" } },
+      method: "bootstrap_create_identity",
+      params: { name: "nancy", bio: "collects records", settings: { presenceAudience: "nobody", requests: "not_allowed" } },
     });
   } finally {
     dispose();

@@ -2,7 +2,6 @@
 .hx-friend-detail__back { justify-self: start; }
 .hx-friend-detail__header { gap: var(--hx-space-4); }
 .hx-friend-detail__header .hx-person__avatar { inline-size: 4.5rem; block-size: 4.5rem; font-size: var(--hx-type-heading); }
-.hx-friend-detail__header .hx-avatar-status__dot { inset-block-end: var(--hx-space-1); inset-inline-end: var(--hx-space-1); inline-size: 1rem; block-size: 1rem; border-width: var(--hx-border-indicator); }
 .hx-friend-detail__header h2 { font-size: var(--hx-type-heading); }
 .hx-friend-detail__alias { color: var(--hx-text-muted); font-weight: 400; }
 .hx-friend-detail__rows { display: grid; gap: var(--hx-space-3); margin: 0; }
@@ -34,7 +33,6 @@
 .hx-friend-detail__remove { padding-block-start: var(--hx-inset-md); border-block-start: var(--hx-border-thin) solid var(--hx-border); }
 .hx-friend-detail__confirm { display: grid; gap: var(--hx-gap-sm); padding: var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-danger); border-radius: var(--hx-radius-md); background: color-mix(in srgb, var(--hx-danger) 10%, transparent); }
 .hx-friend-detail__confirm p { margin: 0; }
-.hx-friend-detail__confirm-actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }
 .hx-friend-detail__chip[data-shared] { border-color: var(--hx-accent); color: var(--hx-text); }
 .hx-friend-detail__chip [data-visually-hidden] { position: absolute; inline-size: var(--hx-border-thin); block-size: var(--hx-border-thin); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .hx-friend-detail__apps { margin: 0; min-inline-size: 0; }

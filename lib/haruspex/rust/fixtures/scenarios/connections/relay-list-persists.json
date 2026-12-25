@@ -1,0 +1,26 @@
+{
+  "name": "relay-list-persists",
+  "cast": ["nancy", "nancy.phone", "sluggo", "rollo"],
+  "peers": {
+    "nancy": { "relays": ["rollo"] },
+    "nancy.phone": { "identity": "nancy", "device": "phone" }
+  },
+  "steps": [
+    { "peer": "nancy", "expect": { "connections": { "relays": [{ "key": "rollo", "policy": "use" }], "holding": { "holdFor": "friends" } } } },
+    { "peer": "nancy", "do": "addRelay", "args": { "key": "nancy", "refused": { "reason": "refused" } } },
+    { "peer": "nancy", "do": "setRelayPolicy", "args": { "key": "sluggo", "policy": "off", "refused": { "reason": "refused" } } },
+    { "peer": "nancy", "do": "setRelayPolicy", "args": { "key": "rollo", "policy": "off" } },
+    { "peer": "nancy", "do": "addRelay", "args": { "key": "rollo" } },
+    { "peer": "nancy", "do": "addRelay", "args": { "key": "sluggo" } },
+    { "peer": "nancy", "do": "setRelayHolding", "args": { "holdFor": "nobody" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "connections": { "relays": { "$length": 0 }, "holding": { "holdFor": "nobody" } } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "connections": { "relays": [{ "key": "rollo", "policy": "off" }, { "key": "sluggo", "policy": "use" }], "holding": { "holdFor": "nobody" } } } },
+    { "peer": "nancy", "do": "removeRelay", "args": { "key": "rollo" } },
+    { "peer": "nancy", "do": "removeRelay", "args": { "key": "sluggo" } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "connections": { "relays": { "$length": 0 }, "holding": { "holdFor": "nobody" } } } },
+    { "peer": "nancy", "do": "exportBackup", "args": { "refused": { "reason": "not_available" } } }
+  ]
+}

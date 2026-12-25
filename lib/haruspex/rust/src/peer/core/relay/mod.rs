@@ -9,16 +9,16 @@ use crate::{
     protocol::codec::FriendSignature,
     protocol::{
         encode_with_registry, kinds::avatar, BrowseCapability, Capabilities, CoreMessage,
-        RegisteredMessage, RelayAckReason, RelayAckResult, RelayMessage, RelayWireItem,
-        GROUPS_FEATURE, GROUPS_VERSION, MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES,
-        RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,
+        RegisteredMessage, RelayAckReason, RelayMessage, RelayWireItem, GROUPS_FEATURE,
+        GROUPS_VERSION, MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE,
+        RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,
     },
-    relay::{relay_item_id, RelayHoldFor, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal},
+    relay::{RelayHoldFor, RelayItem, RelayPolicy, RelayRefusal, RelayTarget},
     social::{
         decision_ids_for, Caller, FriendOutcome, FriendOutcomeProfile, FriendRequestOutcomeEvent,
         IncomingFriendRequest, Introduction, OriginProofError, Reachability, RelayDelivery,
-        RelayEvent, RelayOriginBinding, RequestId, RequestSource, SignedOriginVerifier,
-        SocialError, SocialScope, SocialSnapshot, UnixMillis, MAX_UNIX_MILLIS,
+        RelayEvent, RelayOriginBinding, RequestId, RequestSource, SocialError, SocialScope,
+        SocialSnapshot, UnixMillis, MAX_UNIX_MILLIS,
     },
 };
 
@@ -26,6 +26,18 @@ use super::{
     frame::{decode_wire as decode, encode as encode_frame, WireMessage},
     Context, PeerError, PeerRelayOptions,
 };
+
+mod hand_off;
+mod hold;
+mod settings;
+#[cfg(test)]
+mod tickets_tests;
+
+pub use hand_off::PreparedItem;
+pub(super) use hand_off::{hand_off_item, RelayOutbox, RELAY_OUTBOX};
+pub(super) use hold::{hold, serve};
+pub use settings::{RelayConnection, RelayConnections, RelaySettingsError, RelayUse};
+pub(super) use settings::SyncedRelayHolding;
 
 pub(super) const MAX_RELAYS: usize = 3;
 const WATCH_MS: i64 = 60_000;
@@ -37,6 +49,10 @@ const OUTBOX_POLICY: RelayPolicy = RelayPolicy {
     max_per_target: u64::MAX,
     max_payload_bytes: u64::MAX,
     max_ttl_ms: u64::MAX,
+    max_bytes: None,
+    max_bytes_per_peer: None,
+    max_bytes_per_target: None,
+    slot_floor_ms: None,
 };
 
 #[derive(Deserialize)]
@@ -45,6 +61,8 @@ struct FriendPayload {
     signature: FriendSignature,
     #[serde(default)]
     authority: Option<Vec<DeviceOp>>,
+    #[serde(default)]
+    tickets: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +103,9 @@ struct FriendItem {
     binding: RelayOriginBinding,
     signature: FriendSignature,
     authority: Option<Vec<DeviceOp>>,
+    /// the relayed copy's unsigned ticket bundles, for the carrier check (CHAT-1b reads them).
+    #[cfg_attr(not(test), allow(dead_code))]
+    tickets: Option<Value>,
 }
 
 pub(super) fn encode(message: &RelayMessage) -> Result<Vec<u8>, PeerError> {
@@ -125,6 +146,7 @@ fn friend_payload(
     binding: &RelayOriginBinding,
     signature: &FriendSignature,
     authority: Option<&[DeviceOp]>,
+    tickets: &[Value],
 ) -> Result<Vec<u8>, PeerError> {
     let statement = serde_json::from_slice(&crate::social::statement_bytes(binding)?)?;
     let mut payload = Map::from_iter([
@@ -134,6 +156,15 @@ fn friend_payload(
     if let Some(authority) = authority {
         payload.insert("authority".to_owned(), serde_json::to_value(authority)?);
     }
+    let bytes = serde_json::to_vec(&Value::Object(payload.clone()))?;
+    // the optional tickets ride outside the statement, trimmed (in their carried order of
+    // suites) to what still fits the relay cap; the rest follows by the direct exchange.
+    let room = MAX_RELAY_PAYLOAD_BYTES.saturating_sub(bytes.len() + r#","tickets":"#.len());
+    let tickets = crate::social::inline_tickets(tickets, None, room);
+    if tickets.is_empty() {
+        return Ok(bytes);
+    }
+    payload.insert("tickets".to_owned(), Value::Array(tickets));
     Ok(serde_json::to_vec(&Value::Object(payload))?)
 }
 
@@ -205,6 +236,7 @@ fn read_friend_payload(
         binding,
         signature: payload.signature,
         authority: payload.authority,
+        tickets: payload.tickets,
     }))
 }
 
@@ -252,6 +284,10 @@ fn refused(reason: RelayRefusal) -> RelayAckReason {
         RelayRefusal::Full => RelayAckReason::Full,
         RelayRefusal::TooManyFromPeer => RelayAckReason::TooManyFromPeer,
         RelayRefusal::TooManyForTarget => RelayAckReason::TooManyForTarget,
+        RelayRefusal::QuotaBytes => RelayAckReason::QuotaBytes,
+        RelayRefusal::BadProof => RelayAckReason::BadProof,
+        RelayRefusal::SlotConflict => RelayAckReason::SlotConflict,
+        RelayRefusal::RateLimited => RelayAckReason::RateLimited,
     }
 }
 
@@ -274,94 +310,6 @@ fn relay_options(ctx: &Context) -> Option<&PeerRelayOptions> {
     ctx.options.relay.as_ref()
 }
 
-pub(super) async fn hold(
-    ctx: &Context,
-    from: &PeerKey,
-    kind: String,
-    target_text: String,
-    payload_text: String,
-) -> Result<Option<RelayMessage>, PeerError> {
-    let Some(options) = relay_options(ctx) else {
-        return Ok(None);
-    };
-    let payload = base64url_decode(&payload_text)
-        .ok_or(PeerError::Invalid("relay payload is not valid base64url"))?;
-    let id = relay_item_id(&kind, &payload);
-    let target = match PeerKey::parse(&target_text) {
-        Ok(target) => target,
-        Err(_) => {
-            return Ok(Some(RelayMessage::Ack {
-                v: 1,
-                id,
-                result: RelayAckResult::Refused,
-                reason: Some(RelayAckReason::Invalid),
-            }));
-        }
-    };
-    let now = ctx.options.clock.now();
-    let friend_kind = matches!(
-        kind.as_str(),
-        "haruspex:friend-request" | "haruspex:friend-outcome"
-    );
-    let mut author = from.clone();
-    let mut expires_at = UnixMillis::new(
-        now.get()
-            .saturating_add(i64::try_from(options.policy.max_ttl_ms).unwrap_or(i64::MAX))
-            .min(MAX_UNIX_MILLIS),
-    )
-    .map_err(PeerError::Invalid)?;
-    if friend_kind {
-        let Some(item) = read_friend_payload(&kind, &payload, from, &target)? else {
-            ctx.finding(
-                "friend_proof_invalid",
-                "a held friend statement with invalid proof was dropped",
-            );
-            return Ok(None);
-        };
-        let proof = evidence(&item)?;
-        if SignedOriginVerifier
-            .verify_evidence(&proof, &item.binding, None, &[])
-            .is_none()
-        {
-            ctx.finding(
-                "friend_proof_invalid",
-                "a held friend statement with invalid proof was dropped",
-            );
-            return Ok(None);
-        }
-        author = event_peer(&item.binding.event).clone();
-        expires_at = request_deadline(&item.binding.event).unwrap_or(expires_at);
-    }
-    let refuse = |reason| {
-        Some(RelayMessage::Ack {
-            v: 1,
-            id: id.clone(),
-            result: RelayAckResult::Refused,
-            reason: Some(reason),
-        })
-    };
-    if options.policy.hold_for == RelayHoldFor::Nobody {
-        return Ok(refuse(RelayAckReason::PolicyOff));
-    }
-    let sender = ctx.read(peer_scope(ctx, [from])).await?;
-    if !live_friend(&sender, from) {
-        return Ok(refuse(RelayAckReason::NotAFriend));
-    }
-    let item = RelayItem::new(kind, target, author, payload, expires_at, from.clone(), now);
-    let result = options.store.put(&item, &options.policy).await?;
-    let (result, reason) = match result {
-        RelayPutResult::Stored => (RelayAckResult::Stored, None),
-        RelayPutResult::Duplicate => (RelayAckResult::Duplicate, None),
-        RelayPutResult::Refused { reason } => (RelayAckResult::Refused, Some(refused(reason))),
-    };
-    Ok(Some(RelayMessage::Ack {
-        v: 1,
-        id,
-        result,
-        reason,
-    }))
-}
-
 pub(super) async fn receive_items(
     ctx: &std::sync::Arc<Context>,
     from: &PeerKey,
@@ -369,6 +317,13 @@ pub(super) async fn receive_items(
 ) -> Result<Vec<String>, PeerError> {
     let mut taken = Vec::new();
     for item in items {
+        #[cfg(feature = "seal")]
+        if item.kind == crate::seal::MLS_KIND {
+            if super::sealed::receive(ctx, item).await {
+                taken.push(item.id.clone());
+            }
+            continue;
+        }
         if !matches!(
             item.kind.as_str(),
             "haruspex:friend-request" | "haruspex:friend-outcome"
@@ -410,6 +365,7 @@ pub(super) async fn receive_items(
         let evidence = evidence(&parsed)?;
         let delivery = RelayDelivery::new(ctx.key().clone(), &evidence);
         let scope = peer_scope(ctx, [from, &author]);
+        let now = ctx.options.clock.now();
         let result = match &parsed.binding.event {
             RelayEvent::Outcome(outcome) if &outcome.from == from => ctx
                 .social()
@@ -418,27 +374,39 @@ pub(super) async fn receive_items(
                     from,
                     delivery,
                     parsed.binding.event.clone(),
-                    ctx.options.clock.now(),
+                    now,
                     &ids,
                 )
                 .await
                 .map(|(result, _)| result),
             _ => {
+                let core = ctx.clone();
                 crate::social::SocialRelayEngine::new(ctx.options.store.as_ref(), None)
                     .with_executor(ctx.as_ref())
-                    .deliver(
+                    .deliver_filtered(
                         &Caller::new(super::PEER_CORE_APP),
                         &scope,
                         from,
                         &delivery,
                         &parsed.binding.event,
-                        ctx.options.clock.now(),
+                        now,
                         &ids,
+                        move |tx, requester| {
+                            Box::pin(async move {
+                                core.is_ignored_identity(tx, &requester, now)
+                                    .await
+                                    .map_err(super::retention::social_error)
+                            })
+                        },
                     )
                     .await
             }
         };
         match result {
+            Err(SocialError::RequestSuppressed) => {
+                ctx.request_suppressed();
+                taken.push(item.id.clone());
+            }
             Err(SocialError::OriginProof(
                 OriginProofError::Missing | OriginProofError::Invalid,
             )) => {
@@ -451,6 +419,16 @@ pub(super) async fn receive_items(
                 ctx.finding("relay_delivery_failed", error);
             }
             Ok(result) => {
+                if let RelayEvent::Outcome(outcome) = &parsed.binding.event {
+                    if !result.decision.delta.operations.is_empty() {
+                        ctx.outbox_delivered(
+                            outcome.request_id.as_str(),
+                            super::outbound::FRIEND_OUTBOX,
+                            &author,
+                        )
+                        .await?;
+                    }
+                }
                 if result
                     .decision
                     .delta
@@ -478,7 +456,7 @@ pub(super) async fn receive_items(
 fn agreed_relay(features: &BTreeMap<String, u32>) -> bool {
     features
         .get(RELAY_ITEMS_FEATURE)
-        .is_some_and(|version| *version >= RELAY_ITEMS_VERSION)
+        .is_some_and(|version| *version >= 1)
 }
 
 pub(super) async fn serve_target(
@@ -497,12 +475,21 @@ pub(super) async fn serve_target(
             stored.peers.iter().chain(std::iter::once(peer)),
         ))
         .await?;
-    if !live_friend(&snapshot, peer) && !options.relays.contains(peer) {
+    if !live_friend(&snapshot, peer)
+        && !settings::configured(options, stored.relays)
+            .iter()
+            .any(|relay| &relay.key == peer && relay.policy == RelayUse::Use)
+    {
         stream.close();
         return Ok(());
     }
     options.store.expire(ctx.options.clock.now()).await?;
-    let mut held = options.store.for_target(peer, MAX_RELAY_BATCH).await?;
+    // items for the person, then sealed items for the device that pulls.
+    let mut targets = vec![RelayTarget::Peer(peer.clone())];
+    if device != peer {
+        targets.push(RelayTarget::Peer(device.clone()));
+    }
+    let mut held = held_for(options, &targets).await?;
     if held.is_empty() {
         stream.close();
         return Ok(());
@@ -522,6 +509,9 @@ pub(super) async fn serve_target(
                     id: item.id.clone(),
                     kind: item.kind.clone(),
                     payload: encode_base64url(&item.payload),
+                    suite: (item.suite != "none").then(|| item.suite.clone()),
+                    slot: item.slot.clone(),
+                    remaining_ttl_ms: None,
                 })
                 .collect(),
         };
@@ -530,24 +520,48 @@ pub(super) async fn serve_target(
             return Ok(());
         };
         let WireMessage::Relay(RelayMessage::Taken { ids, .. }) = decode(&frame)? else {
-            return Ok(());
+            break;
         };
         let taken: Vec<_> = held
             .iter()
             .filter(|item| ids.contains(&item.id))
-            .map(|item| item.id.clone())
             .collect();
         if taken.is_empty() {
-            return Ok(());
+            break;
         }
-        options.store.remove(&taken).await?;
+        for target in &targets {
+            let ids: Vec<_> = taken
+                .iter()
+                .filter(|item| &item.target == target)
+                .map(|item| item.id.clone())
+                .collect();
+            if !ids.is_empty() {
+                options.store.remove(target, &ids).await?;
+            }
+        }
+        // a partial take (a sealed item the seal still holds) ends this pull; the stream is
+        // closed so the puller does not wait for a batch that is not coming.
         if taken.len() < held.len() {
-            return Ok(());
+            break;
         }
-        held = options.store.for_target(peer, MAX_RELAY_BATCH).await?;
+        held = held_for(options, &targets).await?;
     }
     stream.close();
     Ok(())
+}
+
+async fn held_for(
+    options: &PeerRelayOptions,
+    targets: &[RelayTarget],
+) -> Result<Vec<RelayItem>, PeerError> {
+    let mut held = Vec::new();
+    for target in targets {
+        let room = MAX_RELAY_BATCH - held.len();
+        if room > 0 {
+            held.extend(options.store.for_target(target, room).await?);
+        }
+    }
+    Ok(held)
 }
 
 pub(super) fn push_on_arrival(ctx: &Context, peer: &PeerKey, device: &PeerKey) {
@@ -557,6 +571,7 @@ pub(super) fn push_on_arrival(ctx: &Context, peer: &PeerKey, device: &PeerKey) {
     ctx.tasks.lock().unwrap().spawn_on(
         async move {
             let Some(ctx) = weak.upgrade() else { return };
+            hand_off::retry(&ctx);
             if !ctx.relay_pushes.lock().unwrap().insert(peer.clone()) {
                 return;
             }
@@ -574,7 +589,11 @@ async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<()
     let Some(options) = relay_options(ctx) else {
         return Ok(());
     };
-    if options.store.for_target(peer, 1).await?.is_empty()
+    let targets = [
+        RelayTarget::Peer(peer.clone()),
+        RelayTarget::Peer(device.clone()),
+    ];
+    if held_for(options, &targets).await?.is_empty()
         || !matches!(ctx.resolve_device(device).await?, super::devices::Sender::Friend(ref identity) if identity == peer)
     {
         return Ok(());
@@ -620,33 +639,8 @@ pub(super) async fn hand_off(
     let Some(options) = relay_options(ctx) else {
         return Ok(false);
     };
-    let stored = super::settings::load(ctx.options.store.as_ref()).await?;
-    let snapshot = ctx
-        .read(peer_scope(
-            ctx,
-            stored.peers.iter().chain(std::iter::once(target)),
-        ))
-        .await?;
-    let mut candidates = Vec::new();
-    for peer in &options.relays {
-        if peer != target && peer != ctx.key() && !candidates.contains(peer) {
-            candidates.push(peer.clone());
-        }
-    }
-    for edge in snapshot.edges.iter().filter(|edge| {
-        edge.deleted_at.is_none()
-            && matches!(
-                edge.status,
-                crate::friend::FriendStatus::Accepted | crate::friend::FriendStatus::Allowed
-            )
-    }) {
-        if let Some(peer) = &edge.peer_key {
-            if peer != target && peer != ctx.key() && !candidates.contains(peer) {
-                candidates.push(peer.clone());
-            }
-        }
-    }
-    let payload = friend_payload(binding, signature, authority)?;
+    // assumption (CHAT): the outbound message's tickets reach the relay copy with CHAT-1b.
+    let payload = friend_payload(binding, signature, authority, &[])?;
     if payload.len() > MAX_RELAY_PAYLOAD_BYTES {
         ctx.finding(
             "relay_payload_too_large",
@@ -655,22 +649,14 @@ pub(super) async fn hand_off(
         return Ok(false);
     }
     let kind = friend_kind(binding);
-    let target_text = target
-        .canonical_text()
-        .map_err(|_| PeerError::Invalid("invalid relay target"))?;
-    let put = RelayMessage::Put {
-        v: 1,
-        kind: kind.to_owned(),
-        target: target_text,
-        payload: encode_base64url(&payload),
-    };
+    let now = ctx.options.clock.now();
+    let deadline = request_deadline(&binding.event);
     if matches!(&binding.event, RelayEvent::Outcome(_)) {
-        let now = ctx.options.clock.now();
-        let expires_at = request_deadline(&binding.event)
+        let expires_at = deadline
             .unwrap_or_else(|| UnixMillis::new(MAX_UNIX_MILLIS).expect("valid maximum timestamp"));
         let item = RelayItem::new(
             kind,
-            target.clone(),
+            RelayTarget::Peer(target.clone()),
             ctx.key().clone(),
             payload.clone(),
             expires_at,
@@ -679,108 +665,28 @@ pub(super) async fn hand_off(
         );
         options.store.put(&item, &OUTBOX_POLICY).await?;
     }
-    let mut accepted = 0;
-    for relay in candidates.into_iter().take(MAX_RELAYS) {
-        let avatar = if matches!(
-            stored.reachability.unwrap_or(ctx.options.reachability),
-            Reachability::Nobody
-        ) {
-            None
-        } else {
-            ctx.offered_avatar(&relay, &snapshot).await?
-        };
-        let stream = match ctx.dial_identity(&relay).await {
-            Ok(stream) => stream,
-            Err(PeerError::Dial(_)) => continue,
-            Err(error) => return Err(error),
-        };
-        let result = async {
-            let hello = CoreMessage::Hello {
-                v: 1,
-                node_id: ctx
-                    .key()
-                    .canonical_text()
-                    .map_err(|_| PeerError::Invalid("invalid local key"))?,
-                username: None,
-                avatar_blob_id: avatar,
-                capabilities: local_capabilities(ctx),
-            };
-            stream.send(encode_frame(&hello)?).await?;
-            let Some(frame) = stream.next_frame().await? else {
-                return Ok::<_, PeerError>(None);
-            };
-            let WireMessage::Core(message) = decode(&frame)? else {
-                return Ok(None);
-            };
-            let CoreMessage::HelloOk {
-                capabilities,
-                avatar_blob_id,
-                ..
-            } = *message
-            else {
-                return Ok(None);
-            };
-            ctx.observe_version(&relay, &capabilities);
-            ctx.observe_avatar_reply(&relay, &capabilities, avatar_blob_id);
-            if !agreed_relay(&capabilities.features) {
-                return Ok(None);
-            }
-            stream.send(encode(&put)?).await?;
-            let Some(frame) = stream.next_frame().await? else {
-                return Ok(None);
-            };
-            let WireMessage::Relay(RelayMessage::Ack {
-                id, result, reason, ..
-            }) = decode(&frame)?
-            else {
-                return Ok(None);
-            };
-            let expected_id = relay_item_id(kind, &payload);
-            if id != expected_id {
-                return Ok(None);
-            }
-            if result == RelayAckResult::Refused {
-                ctx.finding(
-                    "relay_refused",
-                    format!(
-                        "a relay refused to hold an item: {}",
-                        reason
-                            .map(|reason| format!("{reason:?}").to_lowercase())
-                            .unwrap_or_else(|| "no reason".to_owned())
-                    ),
-                );
-            } else {
-                accepted += 1;
-            }
-            Ok::<_, PeerError>(Some(()))
-        }
-        .await;
-        stream.close();
-        result?;
-        if accepted >= MAX_RELAYS {
-            break;
-        }
-    }
-    if accepted > 0 {
-        if let RelayEvent::Request(request) = &binding.event {
-            ctx.relay_held
-                .lock()
-                .unwrap()
-                .insert(request.request_id.as_str().to_owned());
-        }
-    }
-    Ok(accepted > 0)
+    let item = PreparedItem {
+        kind: kind.to_owned(),
+        suite: "none".to_owned(),
+        target: RelayTarget::Peer(target.clone()),
+        slot: None,
+        ttl_ms: deadline.map_or(0, |at| u64::try_from(at.get() - now.get()).unwrap_or(0)),
+        app: None,
+        payload,
+        proof: None,
+    };
+    Ok(hand_off_item(ctx, &item).await? > 0)
 }
 
 fn candidates(
-    options: &PeerRelayOptions,
+    configured: &[RelayConnection],
     ctx: &Context,
     snapshot: &SocialSnapshot,
 ) -> Vec<PeerKey> {
     let mut peers = Vec::new();
-    for peer in &options.relays {
-        if peer != ctx.key() && !peers.contains(peer) {
-            peers.push(peer.clone());
+    for relay in configured {
+        if relay.policy == RelayUse::Use && &relay.key != ctx.key() && !peers.contains(&relay.key) {
+            peers.push(relay.key.clone());
         }
     }
     for edge in snapshot.edges.iter().filter(|edge| {
@@ -791,7 +697,12 @@ fn candidates(
             )
     }) {
         if let Some(peer) = &edge.peer_key {
-            if peer != ctx.key() && !peers.contains(peer) {
+            if peer != ctx.key()
+                && !peers.contains(peer)
+                && !configured
+                    .iter()
+                    .any(|relay| &relay.key == peer && relay.policy == RelayUse::Off)
+            {
                 peers.push(peer.clone());
             }
         }
@@ -806,12 +717,19 @@ pub(super) async fn refresh(
     let Some(options) = relay_options(ctx) else {
         return Ok(());
     };
+    hand_off::retry(ctx);
     let snapshot = ctx.read(peer_scope(ctx, known.iter())).await?;
+    let stored = super::settings::load(ctx.options.store.as_ref()).await?;
+    let configured = settings::configured(options, stored.relays);
     let restricted = matches!(ctx.state.lock().await.reachability, Reachability::Nobody);
     let peers = if restricted {
-        options.relays.clone()
+        configured
+            .into_iter()
+            .filter(|relay| relay.policy == RelayUse::Use)
+            .map(|relay| relay.key)
+            .collect()
     } else {
-        candidates(options, ctx, &snapshot)
+        candidates(&configured, ctx, &snapshot)
     };
     for peer in peers.into_iter().take(MAX_RELAYS) {
         let avatar = ctx.advertised_avatar(&peer).await?;
@@ -881,6 +799,13 @@ pub(super) fn local_capabilities(ctx: &Context) -> Capabilities {
         .with_feature(avatar::FEATURE, avatar::VERSION)
         .with_feature(GROUPS_FEATURE, GROUPS_VERSION);
     capabilities.agent = ctx.options.agent.clone();
+    #[cfg(feature = "seal")]
+    if ctx.options.chat.is_some() {
+        capabilities = capabilities.with_feature(
+            crate::protocol::SEAL_TICKETS_FEATURE,
+            crate::protocol::SEAL_TICKETS_VERSION,
+        );
+    }
     if relay_configured(ctx) {
         capabilities.with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
     } else {

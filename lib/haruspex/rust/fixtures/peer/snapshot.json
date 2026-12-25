@@ -1,4 +1,6 @@
 {
+  "appVisibility": true,
+  "relaySettings": true,
   "audience": "everyone",
   "deviceKey": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
   "avatars": {
@@ -13,7 +15,7 @@
       "created_at": 1700000000000,
       "deleted_at": 1700000000000,
       "direction": "inbound",
-      "id": "[\"nancy\",\"edge\",\"13\"]",
+      "id": "[\"nancy\",\"edge\",\"14\"]",
       "iroh_node_id": null,
       "last_seen_at": null,
       "peer_key": "ed25519-v1:fabb9a248c58effa4452d05dec291f01e90e8b565b899026f6ca7a5d14bfffba",
@@ -30,7 +32,7 @@
       "created_at": 1700000000000,
       "deleted_at": null,
       "direction": "inbound",
-      "id": "[\"nancy\",\"edge\",\"15\"]",
+      "id": "[\"nancy\",\"edge\",\"16\"]",
       "iroh_node_id": null,
       "last_seen_at": null,
       "peer_key": "ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
@@ -114,14 +116,29 @@
     "memberOf": [],
     "invites": []
   },
+  "chat": [],
+  "outbox": { "pending": 1, "failed": 0 },
   "limits": {
     "friends": 1000, "groups": 64, "groupMembers": 256, "pendingInvites": 32, "pendingRequests": 100,
-    "tagsPerFriend": 16, "tags": 64, "inboxItems": 500, "shares": 200, "notificationDisplay": 99
+    "tagsPerFriend": 16, "tags": 64, "inboxItems": 500, "shares": 200, "notificationDisplay": 99,
+    "chatText": 4000, "chatPending": 200,     "chatThreads": 1000,
+    "resolvedRequestRetentionDays": 90,
+    "ignoredIdentityRetentionDays": 365,
+    "outboxPending": 500, "outboxPerTarget": 50
   },
   "friendProfileExt": {
     "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d": { "game": 3 }
   },
   "friendStatus": {},
+  "inbox": {
+    "unread": 2,
+    "actionable": 0,
+    "byKind": {
+      "friend-request": { "unread": 0, "actionable": 0 },
+      "request-outcome": { "unread": 2, "actionable": 0 }
+    }
+  },
+  "shares": { "total": 0, "unread": 0 },
   "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
   "connection": "online",
   "name": "nancy",
@@ -170,6 +187,7 @@
       "v": 1
     }
   ],
+  "registeredApps": [{ "app": "pond", "name": "nancy's pond" }],
   "pendingRequests": [
     {
       "deleted_at": null,
@@ -217,7 +235,7 @@
       "deleted_at": null,
       "expires_at": 1705184000000,
       "ext": {},
-      "extra": {},
+      "extra": { "haruspex.request_apps": ["pond"] },
       "from": {
         "card": { "bio": "loves sharing his latest finds with friends.", "display_name": "rollo", "ext": {} },
         "key": "ed25519-v1:a2bf0b0b32e2b8534bff4f13b0a63e333e19c5e8163114527042978b1dd4a161"
@@ -227,8 +245,8 @@
       "received_at": 1700000000000,
       "relayed_by": null,
       "request_id": "[\"rollo\",\"request\",\"1\"]",
-      "rev": 0,
-      "status": "pending",
+      "rev": 1,
+      "status": "ignored",
       "updated_at": 1700000000000,
       "v": 1,
       "via": null,

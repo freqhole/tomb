@@ -405,6 +405,8 @@ mod tests {
                 sent_at: None,
                 expires_at: None,
                 message: None,
+                apps: None,
+                tickets: None,
                 signature: None,
                 authority: None,
             }),

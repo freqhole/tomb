@@ -9,9 +9,15 @@ use serde_json::Value;
 
 use crate::{
     identity::PeerKey,
-    peer::{sign_fixture_message, Cancel, Clock, DialError, Stream, StreamHandler, Transport},
+    peer::{
+        sign_fixture_message, Cancel, Clock, DialError, ReachableHandler, Stream, StreamHandler,
+        Transport,
+    },
     protocol::CoreMessage,
-    relay::{RelayItem, RelayPolicy, RelayPutResult, RelayStore},
+    relay::{
+        PurgeScope, RelayItem, RelayPolicy, RelayPutResult, RelayStore, RelayTarget, SlotBinding,
+        VerifiedProof,
+    },
     social::UnixMillis,
 };
 
@@ -32,6 +38,7 @@ pub(super) struct Faults {
     pub alters: Option<Alters>,
     pub wrong_avatar: bool,
     pub previous: Option<(CastName, ManualClock)>,
+    pub group_version: Option<i64>,
     pub sync_totals: Option<super::sync::SyncTotals>,
 }
 
@@ -77,18 +84,68 @@ impl RelayStore for ExtendingExpiry {
 
     async fn for_target(
         &self,
-        target: &PeerKey,
+        target: &RelayTarget,
         limit: usize,
     ) -> Result<Vec<RelayItem>, crate::error::StoreError> {
         self.0.for_target(target, limit).await
     }
 
-    async fn remove(&self, ids: &[String]) -> Result<(), crate::error::StoreError> {
-        self.0.remove(ids).await
+    async fn get(
+        &self,
+        target: &RelayTarget,
+        ids: &[String],
+    ) -> Result<Vec<RelayItem>, crate::error::StoreError> {
+        self.0.get(target, ids).await
+    }
+
+    async fn list(
+        &self,
+        target: &RelayTarget,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<RelayItem>, crate::error::StoreError> {
+        self.0.list(target, after, limit).await
+    }
+
+    async fn remove(
+        &self,
+        target: &RelayTarget,
+        ids: &[String],
+    ) -> Result<(), crate::error::StoreError> {
+        self.0.remove(target, ids).await
+    }
+
+    async fn retract(
+        &self,
+        handed_by: &PeerKey,
+        ids: &[String],
+    ) -> Result<u64, crate::error::StoreError> {
+        self.0.retract(handed_by, ids).await
+    }
+
+    async fn purge(&self, scope: PurgeScope) -> Result<u64, crate::error::StoreError> {
+        self.0.purge(scope).await
     }
 
     async fn expire(&self, now: UnixMillis) -> Result<u64, crate::error::StoreError> {
         self.0.expire(now).await
+    }
+
+    async fn bind_and_put(
+        &self,
+        item: &RelayItem,
+        proof: &VerifiedProof,
+        policy: &RelayPolicy,
+    ) -> Result<RelayPutResult, crate::error::StoreError> {
+        self.0.bind_and_put(item, proof, policy).await
+    }
+
+    async fn slot(
+        &self,
+        kind: &str,
+        locator: &[u8; 32],
+    ) -> Result<Option<SlotBinding>, crate::error::StoreError> {
+        self.0.slot(kind, locator).await
     }
 }
 
@@ -114,6 +171,7 @@ impl<T: Transport> Transport for Outgoing<T> {
         if !self.faults.active() {
             return self.transport.on_stream(handler);
         }
+
         let faults = self.faults.clone();
         self.transport.on_stream(Arc::new(move |from, inner| {
             handler(
@@ -126,16 +184,26 @@ impl<T: Transport> Transport for Outgoing<T> {
             )
         }))
     }
+
+    fn on_reachable(&self, handler: ReachableHandler) -> Cancel {
+        self.transport.on_reachable(handler)
+    }
 }
 
 impl Faults {
     fn active(&self) -> bool {
         matches!(
             self.sends,
-            Some(Sends::Unsigned | Sends::UnsignedFirstRetry | Sends::TamperedDeadline)
+            Some(
+                Sends::Unsigned
+                    | Sends::UnsignedFirstRetry
+                    | Sends::TamperedDeadline
+                    | Sends::MalformedApps
+            )
         ) || self.alters == Some(Alters::Payload)
             || self.wrong_avatar
             || self.previous.is_some()
+            || self.group_version.is_some()
             || self.sync_totals.is_some()
     }
 }
@@ -167,9 +235,14 @@ impl Stream for AlterFrame {
         if let Some(totals) = &self.faults.sync_totals {
             totals.count(&message);
         }
+        if let Some(version) = self.faults.group_version {
+            if matches!(message["type"].as_str(), Some("hello" | "hello-ok")) {
+                message["capabilities"]["features"]["groups"] = version.into();
+            }
+        }
         if let Some((name, clock)) = &self.faults.previous {
             let fields: Option<&[&str]> = match message["type"].as_str() {
-                Some("friend-request") => Some(&["sentAt", "expiresAt"]),
+                Some("friend-request") => Some(&["sentAt", "expiresAt", "apps"]),
                 Some("friend-accept" | "friend-reject") => Some(&["resolvedAt", "requestDeadline"]),
                 Some("profile-response") => Some(&["status"]),
                 _ => None,
@@ -240,6 +313,13 @@ impl Stream for AlterFrame {
                     }
                 }
                 Sends::VouchedClaim => {}
+                Sends::MalformedApps => {
+                    if body.get("type").and_then(Value::as_str) == Some("friend-request")
+                        && body.contains_key("apps")
+                    {
+                        body.insert("apps".to_owned(), Value::from("a"));
+                    }
+                }
             }
         }
         if self.faults.alters == Some(Alters::Payload)
@@ -265,7 +345,20 @@ impl Stream for AlterFrame {
     }
 
     async fn next_frame(&self) -> io::Result<Option<Vec<u8>>> {
-        self.inner.next_frame().await
+        let frame = self.inner.next_frame().await?;
+        if let Some(frame) = frame
+            .as_ref()
+            .filter(|_| self.faults.group_version == Some(1))
+        {
+            let mut message: Value = serde_json::from_slice(frame)?;
+            if message["type"] == "hello" && message["capabilities"]["features"]["groups"] != 1 {
+                if let Some(features) = message["capabilities"]["features"].as_object_mut() {
+                    features.remove("groups");
+                    return Ok(Some(serde_json::to_vec(&message)?));
+                }
+            }
+        }
+        Ok(frame)
     }
 
     fn close(&self) {

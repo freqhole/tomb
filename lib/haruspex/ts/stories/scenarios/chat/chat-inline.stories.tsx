@@ -220,8 +220,10 @@ export const Profile: Story = {
     const { t, friends, row } = await peopleList(context);
     await context.userEvent.click(row("sluggo"));
     const thread = within(friends.getByRole("region", { name: /sluggo/ }));
-    const person = thread.getByRole("button", { name: "sluggo" });
+    // the header and each message sender are both person triggers; the header carries the avatar.
+    const [person, sender] = thread.getAllByRole("button", { name: "sluggo" });
     await expect(person.querySelector('[data-presence="online"]')).toBeInTheDocument();
+    await expect(sender.querySelector(".hx-avatar")).not.toBeInTheDocument();
     await context.userEvent.hover(person);
     const body = within(context.canvasElement.ownerDocument.body);
     await expect(await body.findByText("collects records")).toBeVisible();
@@ -229,8 +231,8 @@ export const Profile: Story = {
     await waitFor(() => expect(person).toHaveAttribute("aria-expanded", "false"));
     await context.userEvent.pointer([{ target: person, keys: "[TouchA>]" }, { keys: "[/TouchA]" }]);
     await expect(person).toHaveAttribute("aria-expanded", "true");
-    const action = t("friends-open-details-for", { name: "sluggo" });
-    await context.userEvent.click(await body.findByRole("button", { name: action }));
+    // the card itself opens the friend detail.
+    await context.userEvent.click((await body.findByRole("region", { name: "sluggo" })).querySelector<HTMLElement>("[data-person-summary]")!);
     await expect(
       friends.getByRole("button", { name: t("friends-detail-add-alias") }),
     ).toBeVisible();

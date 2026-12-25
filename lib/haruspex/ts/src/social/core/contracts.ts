@@ -42,6 +42,7 @@ import {
   validateSocialPolicy,
 } from "../policy/validate.js";
 import type { DecisionClaim } from "./decision.js";
+import type { OrderedEntry, OrderedPage } from "./ordered.js";
 import type { AppGrantRecord } from "../access/grant.js";
 import { appGrantRecordFromWire } from "../access/grant.js";
 import {
@@ -494,6 +495,10 @@ export interface SocialTransaction {
     next: OpaqueSocialRecord,
     limits: RecordLimits,
   ): Promise<void>;
+  /** adds one entry to a stream; false (and nothing written) when the stream already holds its id. */
+  putOrdered(kind: string, stream: string, entry: OrderedEntry): Promise<boolean>;
+  /** one page of a stream, newest first; see `OrderedPage`. */
+  pageOrdered(kind: string, stream: string, page: OrderedPage): Promise<readonly OrderedEntry[]>;
   loadClaim(id: RecordId): Promise<DecisionClaimState | undefined>;
   claimFirstWins(decision: Decision): Promise<DecisionClaimState>;
   apply(delta: SocialDelta, mode?: "sync"): Promise<void>;
@@ -721,6 +726,7 @@ export type SocialError =
   | { readonly code: "invalid_record"; readonly field: string; readonly reason: string }
   | SocialNotYetImplementedError
   | { readonly code: "origin_proof"; readonly reason: OriginProofFailure }
+  | { readonly code: "request_suppressed" }
   | { readonly code: "store"; readonly error: SocialStoreError };
 
 export type Result<T, E> =

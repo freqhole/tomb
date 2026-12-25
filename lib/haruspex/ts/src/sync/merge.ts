@@ -3,13 +3,13 @@ import { MAX_TAG_CLOCKS } from "../social/friend/labels.js";
 import { MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parseHlc } from "./hlc.js";
 
 export const SYNC_KINDS = [
-  "friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings", "device_activity",
+  "friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings", "device_activity", "chat_read", "ignored_identity", "inbox_entry_state",
 ] as const;
 export type SyncKind = typeof SYNC_KINDS[number];
 
 const FIELDS: Partial<Record<SyncKind, readonly string[]>> = {
   own_profile: ["name", "bio", "accent", "avatar", "status"],
-  peer_settings: ["audience", "relay_policy", "requests"],
+  peer_settings: ["audience", "relay_policy", "requests", "notification_policy", "knocks"],
 };
 
 export interface SyncRecord {
@@ -55,10 +55,17 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
   if (ahead > MAX_CLOCK_SKEW_MS) return { action: "ignore", ahead };
   if (!local) return { action: "take", record: remote };
   const held = local.record;
+  const rev = Math.max(held.rev, incoming.rev);
+  // an expiry advances the HLC, but must not erase a more recent ignore from a sibling.
+  if (remote.kind === "ignored_identity" && incoming.updated_at !== held.updated_at) {
+    const latest = incoming.updated_at > held.updated_at ? remote : local;
+    if (latest === local && incoming.hlc <= held.hlc) return { action: "keep" };
+    return { action: "merge", record: { ...latest, record: { ...latest.record, rev } },
+      ...(latest.record.hlc < (latest === local ? incoming.hlc : held.hlc) ? { restamp: true } : {}) };
+  }
   if (incoming.hlc === held.hlc && incoming.origin === held.origin && !fields) return { action: "keep" };
   const newer = incoming.hlc > held.hlc;
   const winner = newer ? incoming : held;
-  const rev = Math.max(held.rev, incoming.rev);
   const merged = remote.kind === "friend_edge" && incoming.deleted_at === null && held.deleted_at === null
     ? mergeLabels(held, incoming, newer) : undefined;
   if (merged && !sameLabels(winner, merged.labels)) {

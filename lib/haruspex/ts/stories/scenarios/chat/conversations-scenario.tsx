@@ -100,12 +100,17 @@ export function ConversationsScenario(props: { samples: readonly ConversationSam
   const sent: Record<string, number> = {};
   onCleanup(() => { for (const timer of timers) clearTimeout(timer); });
 
+  // messages name their authors by host identity ids, so sender names open the same profile as the header.
+  const castName = (id?: string) => Object.entries(people).find(([, entry]) => entry.id === id)?.[0];
+  const hostName = (id?: string) => Object.entries(props.personIds ?? {}).find(([, host]) => host === id)?.[0];
+  const hosted = (message: ChatMessage): ChatMessage =>
+    ({ ...message, authorId: props.personIds?.[castName(message.authorId) ?? ""] ?? message.authorId });
+  const castId = (id?: string) => people[hostName(id) as CastName]?.id ?? id;
   const update = (id: string, change: (entries: ChatMessage[]) => ChatMessage[]) =>
     setMessages(current => ({ ...current, [id]: change(current[id] ?? []) }));
   const conversations = createMemo(() => samples.map((sample): ChatConversation => {
     const last = messages()[sample.conversation.id]?.at(-1);
     const ids = props.personIds ?? {};
-    const castName = (id: string) => Object.entries(people).find(([, entry]) => entry.id === id)?.[0];
     return {
       ...sample.conversation, lastMessage: last?.text, lastActivityAt: last?.sentAt,
       personId: sample.conversation.kind === "direct" ? ids[sample.conversation.id] : undefined,
@@ -185,7 +190,8 @@ export function ConversationsScenario(props: { samples: readonly ConversationSam
                 ? <p>{sample.blocked}</p>
                 : <ChatComposer draft={draft()} state="ready" onDraftChange={setDraft} onSend={text => send(sample, text)} />}
             >
-              <ReactionThread conversationId={id} groups={byDay(all().slice(-count()))} avatar={avatar}
+              <ReactionThread conversationId={id} groups={byDay(all().slice(-count()).map(hosted))}
+                avatar={message => avatar({ ...message, authorId: castId(message.authorId) })}
                 showReaderNames={sample.conversation.kind === "group"}
                 hasOlder={count() < all().length} loadingOlder={false}
                 onLoadOlder={() => setShown(pages => ({ ...pages, [id]: count() + PAGE }))}

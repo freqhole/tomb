@@ -1,4 +1,5 @@
 import type { PeerKey } from "../../identity/index.js";
+import type { AppEntry, InboxItemDelivery } from "../../inbox/model.js";
 import { createMemoryAvatarStore } from "../../avatar/memory.js";
 import { createAvatarExchange } from "./avatar/index.js";
 import type { SocialSnapshot } from "../../social/core/contracts.js";
@@ -8,28 +9,47 @@ import { DEFAULT_REACHABILITY, parseReachability, type Reachability } from "../.
 import type { TraceFeed } from "../trace.js";
 import type { Stream, TransportStatus } from "../../transport/ports.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
-import type { createDeviceDirectory } from "./devices/directory.js";
 import { handleStream } from "./inbound.js";
-import { runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
+import { registerFriendOutbox, runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
+import { createOutbox } from "./outbox.js";
 import { createPresence } from "./presence/presence.js";
 import { loadSettings, storedRequests } from "./presence/settings.js";
 import { readProfiles } from "./profile/index.js";
 import { readSettings } from "./settings/index.js";
+import { changeRelay, loadRelayList, type RelayChange } from "./settings/connections.js";
 import type { PeerSettings } from "./settings/rules.js";
 import { createLinks, type LinkOfferOptions, type OpenLinkOffer } from "./devices/link.js";
 import { createRelay } from "./relay/relay.js";
+import { createSealed } from "./sealed/service.js";
 import { send } from "./send.js";
 import { createTimers } from "./timers.js";
 import { createTrace } from "./trace.js";
 import type { SyncNotice } from "../../sync/notices.js";
-import type { SenderProfile } from "../../social/request/wire.js";
+import { REQUEST_APPS_KEY, type SenderProfile } from "../../social/request/wire.js";
 import type { RelayPolicy } from "../../relay/ports.js";
 import type { ExistingDeviceLink, LinkApprovalGate } from "../../devices/link/existing.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
-import type { DeviceActivity } from "../../sync/records.js";
 import type { Cancel } from "../ports.js";
+import { createPeerApps, type AppConsent, type PeerApps, type ScopedPeer } from "../apps.js";
+import { createConsent } from "./consent.js";
+import type { PeerAccessSnapshot, PeerResult, RelayConnections } from "../api.js";
+import { PEER_CORE_CALLER } from "./ids.js";
+import { settingsFields } from "../../sync/records.js";
+import { createKnocks } from "./knocks.js";
+import type { KnockResult, PeerAccess } from "../access.js";
 import { groupFailure, type GroupResult, type PeerGroups } from "../groups.js";
 import { createGroups } from "./groups/service.js";
+import { CHAT_CONTENT_TYPE, type PeerChat, type SealedThread, type ThreadSummary } from "../chat.js";
+import { createChat, readThreads } from "./chat/service.js";
+import type { PeerBackup } from "../backup.js";
+import { createBackup } from "./backup/service.js";
+import type { OutboxChanged, OutboxCounts, OutboxKind, PeerOutbox } from "../outbox.js";
+import type { InboxCounts, PeerEvent, PeerInbox, PeerNotifications } from "../../inbox/read-model/contracts.js";
+import { createInboxService, type NotifyOptions } from "./notifications/service.js";
+import { entry } from "./notifications/entry.js";
+import { createShares, receiveShare } from "./shares.js";
+import type { PeerShares, ShareCounts } from "../shares.js";
+import { personView, type DeviceProjectionInput } from "../projections.js";
 
 // how often an open device refreshes its own activity entry, besides at start and at close.
 const ACTIVITY_INTERVAL_MS = 10 * 60_000;
@@ -37,8 +57,16 @@ const ACTIVITY_INTERVAL_MS = 10 * 60_000;
 export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly connection: TransportStatus;
   readonly snapshot: SocialSnapshot;
+  readonly registeredApps: readonly AppEntry[];
+  readonly access: PeerAccessSnapshot;
   readonly avatars: Awaited<ReturnType<CoreContext["avatars"]["read"]>>;
   readonly groups: Awaited<ReturnType<CoreContext["groups"]["read"]>>;
+  readonly chat: readonly ThreadSummary[];
+  /** each friend's sealed thread, when chat is configured. */
+  readonly sealed?: readonly SealedThread[];
+  readonly outbox: OutboxCounts;
+  readonly inbox: InboxCounts;
+  readonly shares: ShareCounts;
   /** the group pictures by hash: the data once held, or pending while it is fetched. */
   readonly groupAvatars: Awaited<ReturnType<CoreContext["avatars"]["readGroups"]>>;
   readonly profiles: Awaited<ReturnType<typeof readProfiles>>;
@@ -52,13 +80,7 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly findings: readonly EmergentItem[];
   /** the version notice for each peer whose reported release needs one, by peer key. */
   readonly versionNotices: ReturnType<CoreContext["versions"]["notices"]>;
-  readonly devices: {
-    readonly currentKey: PeerKey;
-    readonly now: number;
-    readonly history?: Awaited<ReturnType<ReturnType<typeof createDeviceDirectory>["readOwn"]>>;
-    /** each device's own activity entry, by device key, as synced between siblings. */
-    readonly activity?: ReadonlyMap<string, DeviceActivity>;
-  };
+  readonly devices: DeviceProjectionInput;
   readonly sync?: {
     readonly profile: SenderProfile;
     readonly notices: readonly SyncNotice[];
@@ -70,9 +92,25 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
 export interface PeerCore {
   readonly key: PeerKey;
   readonly groups: PeerGroups;
+  readonly chat: PeerChat;
+  readonly backup: PeerBackup;
+  readonly apps: PeerApps & AppConsent;
+  readonly access: PeerAccess;
+  as(app: string): ScopedPeer;
+  readonly outbox: PeerOutbox;
+  readonly inbox: PeerInbox;
+  readonly shares: PeerShares;
+  receiveShare(from: PeerKey, item: InboxItemDelivery): ReturnType<typeof receiveShare>;
+  readonly notifications: PeerNotifications;
+  subscribeEvents(listener: (event: PeerEvent) => void): Cancel;
+  registerOutboxKind(kind: string, handler: OutboxKind): void;
   run(command: CoreCommand): Promise<CommandResult>;
   read(): Promise<CoreSnapshot>;
+  readConnections(): Promise<PeerResult<RelayConnections>>;
+  writeConnections(change: RelayChange): Promise<PeerResult>;
   refresh(): Promise<void>;
+  /** testing: seals chat content the harness wrote and carries it like any item (rust's `send_content`). */
+  sendSealedContent(to: PeerKey, body: Uint8Array): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
   restart(): Promise<void>;
   close(): Promise<void>;
   idle(): Promise<void>;
@@ -88,44 +126,112 @@ export interface PeerCore {
   linkNewDevice(offerText: string, gate?: LinkApprovalGate): Promise<ExistingDeviceLink>;
 }
 
-export function createPeerCore(options: CoreContextOptions): PeerCore {
+export function createPeerCore(options: CoreContextOptions & NotifyOptions): PeerCore {
   const trace = createTrace(options.clock);
   const findings: EmergentItem[] = [];
+  let suppressed = 0;
   const avatarStore = options.avatarStore ?? createMemoryAvatarStore();
   const settings: CoreContextOptions = {
     ...options,
-    onEmergent: (item) => {
-      findings.push(item);
+    onChange() {
+      if (inboxContext) inbox.changed(inboxContext);
       options.onChange?.();
+    },
+    onInboxEntry(row) {
+      if (inboxContext) inbox.add(row, inboxContext);
+    },
+    onEmergent: (item) => {
+      if (item.count !== undefined) suppressed += item.count;
+      else findings.push(item);
+      if (item.code.endsWith("limit_reached")) limitNotice(item.code);
+      settings.onChange?.();
       options.onEmergent?.(item);
     },
   };
   let ctx: CoreContext;
+  let inboxContext: CoreContext | undefined;
   let links: ReturnType<typeof createLinks>;
   let stop: () => void = () => undefined;
   let connection: TransportStatus = "online";
   let commandTail = Promise.resolve();
+  const outboxKinds = new Map<string, OutboxKind>();
+  const outboxListeners = new Set<(event: OutboxChanged) => void>();
+  const chat = createChat(() => ready.then(() => ctx));
+  const backup = createBackup(() => ready.then(() => ctx));
+  const inbox = createInboxService(() => ready.then(() => ctx), () => ({
+    groups: core.groups, outbox: core.outbox, access: core.access,
+    respondToRequest: (requestId, action) => core.run({ kind: "respondToRequest", requestId, action }),
+  }), options);
+
+  function limitNotice(id: string) {
+    if (!inboxContext) return;
+    const now = inboxContext.clock.now();
+    inbox.add(entry(`limit:${id}:${Math.floor(now / 60_000)}`, {
+      kind: "system", createdAt: now, summary: { key: "inbox-notification-system" },
+    }), inboxContext);
+  }
 
   function open(): Promise<void> {
     connection = options.transport.status?.() ?? "online";
     const current = new CoreContext(settings, trace);
     ctx = current;
     current.avatars = createAvatarExchange(current, avatarStore);
+    current.outbox = createOutbox({
+      store: current.store, clock: current.clock, limits: current.limits, track: (work) => current.track(work),
+      changed(event) {
+        chat.outboxChanged(current, event.item);
+        for (const listener of [...outboxListeners]) {
+          try { listener(event); }
+          catch (error) { console.error("outbox change listener failed", error); }
+        }
+        settings.onChange?.();
+      },
+      failed(entry) {
+        try { options.onOutboxFailure?.(entry); }
+        catch (error) { console.error("outbox failure listener failed", error); }
+      },
+      attempted(item) {
+        if (trace.active && item.kind === "friend-request") {
+          trace.emit({ kind: "retried", item: item.id, to: item.target, attempt: item.attempts - 1 });
+        }
+      },
+    });
+    registerFriendOutbox(current);
+    chat.register(current);
     current.groups = createGroups(current);
+    current.knocksAccess = createKnocks(current);
+    current.groups.registerOutbox();
+    for (const [kind, handler] of outboxKinds) current.outbox.register(kind, handler);
     current.send = send.bind(null, current);
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
     current.relay = createRelay(current);
+    current.sealed = createSealed(current, (sealed) => chat.take(current, sealed));
     links = current.links = createLinks(current);
+    const peersLoaded = current.loadPeers();
     const loaded = loadSettings(current).then(async (saved) => {
+      loadRelayList(current, saved.relays);
+      const knocks = settingsFields.shape.knocks.safeParse(saved.knocks);
       current.storeSettings({
         reachability: parseReachability(Object.hasOwn(saved, "reachability")
           ? saved.reachability : options.reachability ?? DEFAULT_REACHABILITY),
         ...(Object.hasOwn(saved, "audience") ? { presence: parsePresenceAudience(saved.audience) } : {}),
         requests: storedRequests(saved) ?? options.settings?.requests,
+        knocks: (knocks.success ? knocks.data : undefined) ?? options.settings?.knocks,
       });
       await current.loadSyncView();
       await current.projectAnswers();
+      await current.timers.retainRequests();
+      await peersLoaded;
+      await inbox.initialize(current).catch(() => undefined);
+      inboxContext = current;
+    });
+    const unsubscribeLinkTrace = trace.subscribe((event) => {
+      if (event.kind !== "device-link") return;
+      inbox.add(entry(`${event.peer}:${event.at}`, {
+        kind: "device-link", from: personView(event.peer, undefined), createdAt: event.at,
+        summary: { key: "inbox-notification-device-link" },
+      }), current);
     });
     const streams = new Set<Stream>();
     let stopped = false;
@@ -140,7 +246,16 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       if (connection === status) return;
       connection = status;
       options.onChange?.();
+      if (status === "online") {
+        current.track(loaded.then(() => current.outbox.reachable()));
+        current.track(loaded.then(() => current.knocksAccess.arrived()));
+      }
     });
+    const unsubscribeReachable = options.transport.subscribeReachable?.((target) =>
+      current.track(loaded.then(async () => {
+        await current.outbox.reachable(target);
+        await current.knocksAccess.arrived(target);
+      })));
     const unsubscribe = options.transport.onStream((from, stream) => {
       streams.add(stream);
       return current.track(loaded.then(() => handleStream(current, from, stream), () => {
@@ -149,13 +264,17 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     });
     stop = () => {
       stopped = true;
+      inboxContext = undefined;
+      unsubscribeLinkTrace();
       unsubscribe();
       unsubscribeStatus?.();
+      unsubscribeReachable?.();
       cancelActivity();
+      backup.stop();
       for (const stream of streams) stream.close();
     };
     const startup = (async () => {
-      await current.loadPeers();
+      await peersLoaded;
       await current.timers.reconcile();
       await loaded;
       current.track(current.avatars.cleanup());
@@ -166,6 +285,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         arm();
       }
       current.deviceExchange?.start(async (identity) => {
+        current.sealed?.startSync(identity);
         if (identity === current.key) {
           current.options.onChange?.();
           if (current.sync) current.track(current.sync.refresh());
@@ -174,6 +294,8 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       });
       current.presence.start();
       current.relay.start();
+      backup.start(current);
+      current.track(current.outbox.start());
       if (current.sync) current.track(current.sync.refresh());
     })();
     void startup.catch((error: unknown) => {
@@ -199,16 +321,67 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     return enqueue(async () => {
       try {
         await ready;
-        return await work(ctx.groups.api);
+        const result = await work(ctx.groups.api);
+        if (!result.ok && result.reason === "limit_reached") limitNotice(result.limit);
+        return result;
       } catch (error) {
         return groupFailure("failed", error instanceof Error ? error.message : String(error));
       }
     });
   }
 
-  return {
+  function accessCommand<T>(work: (access: PeerAccess) => Promise<KnockResult<T>>): Promise<KnockResult<T>> {
+    return enqueue(async () => {
+      try {
+        await ready;
+        return await work(ctx.knocksAccess.api);
+      } catch (error) {
+        return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+      }
+    });
+  }
+
+  const consent = createConsent(() => ready.then(() => ctx), options, enqueue);
+  const core: PeerCore = {
     key: options.identity.key,
     trace: trace.subscribe,
+    inbox: inbox.inbox,
+    shares: createShares(() => ready.then(() => ctx), inbox.inbox, inbox.setShareState, limitNotice),
+    receiveShare(from, item) {
+      return enqueue(async () => {
+        await ready;
+        return receiveShare(ctx, from, item);
+      });
+    },
+    notifications: inbox.notifications,
+    subscribeEvents: inbox.subscribeEvents,
+    apps: { ...createPeerApps(() => ready.then(() => ctx.inbox)), ...consent.api },
+    as: consent.scoped,
+    access: {
+      knock: (...args) => accessCommand<string>((access) => access.knock(...args)),
+      respondToKnock: (...args) => accessCommand<void>((access) => access.respondToKnock(...args)),
+    },
+    chat: chat.api,
+    backup: backup.api,
+    outbox: {
+      list: async (filter) => { await ready; return ctx.outbox.api.list(filter); },
+      enqueue: (draft) => enqueue(async () => {
+        await ready;
+        const result = await ctx.outbox.api.enqueue(draft);
+        if (!result.ok && result.reason === "limit_reached") limitNotice(result.limit);
+        return result;
+      }),
+      retry: (id) => enqueue(async () => { await ready; return ctx.outbox.api.retry(id); }),
+      cancel: (id) => enqueue(async () => { await ready; return ctx.outbox.api.cancel(id); }),
+      subscribe(listener) {
+        outboxListeners.add(listener);
+        return () => { outboxListeners.delete(listener); };
+      },
+    },
+    registerOutboxKind(kind, handler) {
+      ctx.outbox.register(kind, handler);
+      outboxKinds.set(kind, handler);
+    },
     groups: {
       create: (...args) => groupCommand<string>((groups) => groups.create(...args)),
       invite: (...args) => groupCommand<string>((groups) => groups.invite(...args)),
@@ -223,10 +396,22 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       return enqueue(async () => {
         const current = await quiet();
         const result = await runCommand(current, command);
+        if (!result.ok && result.reason === "limit_reached") limitNotice(result.limit);
         if (result.ok && (command.kind === "block" || command.kind === "remove" ||
             (command.kind === "respondToRequest" && command.action === "block"))) await current.avatars.cleanup();
         await current.settled();
         return result;
+      });
+    },
+    async readConnections() {
+      if (!options.relay) return { ok: false, reason: "not_available", detail: "relay support is not configured" };
+      await ready;
+      return { ok: true, value: { relays: ctx.configuredRelays.map(relay => ({ ...relay })), holding: { ...ctx.relayPolicy } } };
+    },
+    writeConnections(change) {
+      return enqueue(async () => {
+        await ready;
+        return changeRelay(ctx, change);
       });
     },
     async read() {
@@ -235,10 +420,25 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       if (current.devices) {
         for (const peer of current.presence.online()) await current.presence.prune(peer);
       }
+      const apps = snapshot.pendingRequests.some(({ extra }) => Object.hasOwn(extra, REQUEST_APPS_KEY))
+        ? await current.inbox.listApps() : undefined;
+      const knocks = await current.knocksAccess.records();
       return {
         connection,
         snapshot, avatars: await current.avatars.read(snapshot), profiles: await readProfiles(current, snapshot),
+        registeredApps: apps?.ok ? apps.value : [],
+        access: {
+          knocksIn: knocks.filter(({ direction }) => direction === "inbound"),
+          knocksOut: knocks.filter(({ direction }) => direction === "outbound"),
+          consent: consent.pending(),
+          appGrants: snapshot.appGrants.filter((row) => row.app !== PEER_CORE_CALLER.app && row.deleted_at === null)
+            .sort((a, b) => b.updated_at - a.updated_at || (a.id < b.id ? -1 : Number(a.id !== b.id))).slice(0, 256),
+        },
         groups: await current.groups.read(), groupAvatars: await current.avatars.readGroups(),
+        chat: await readThreads(current),
+        sealed: await current.options.chat?.seal.threads?.() ?? [],
+        outbox: await current.outbox.counts(),
+        ...await inbox.counts(current),
         identity: options.identity, online: current.presence.online(),
         audience: current.audience, reachability: current.reachability,
         settings: readSettings(current, snapshot.policy),
@@ -247,7 +447,10 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
           currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn(),
           activity: current.sync && await current.syncStore.activity(),
         },
-        findings: [...findings, ...current.inboundBudget.summary()],
+        findings: [...findings, ...current.inboundBudget.summary(), ...suppressed ? [{
+          code: "requests_suppressed" as const, count: suppressed,
+          detail: `${suppressed} request${suppressed === 1 ? "" : "s"} suppressed`,
+        }] : []],
         versionNotices: current.versions.notices(),
         ...(current.sync ? { sync: {
           profile: { ...current.profile }, notices: await current.syncStore.notices(),
@@ -261,6 +464,11 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       await ctx.relay.refresh();
       await ctx.sync?.refresh();
       await ctx.deviceExchange?.refresh();
+      inbox.changed(ctx);
+    },
+    async sendSealedContent(to, body) {
+      await ready;
+      return await ctx.sealed?.send(to, CHAT_CONTENT_TYPE, body) ?? { ok: false, reason: "chat is not configured" };
     },
     async restart() {
       await this.close();
@@ -275,8 +483,10 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
         await ctx.writeActivity().catch(() => undefined);
       } finally {
         stop();
+        consent.clear();
         links.close();
         ctx.timers.close();
+        ctx.outbox.close();
         ctx.presence.close();
         ctx.relay.close();
         ctx.deviceExchange?.close();
@@ -299,7 +509,7 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
     async setSyncRelayPolicy(policy) {
       await ready;
       if (!ctx.sync) throw new Error("device sync is not configured");
-      await ctx.writeSyncFields("peer_settings", { relay_policy: policy });
+      await ctx.writeRelayPolicy(policy);
     },
     async listSyncNotices() {
       await ready;
@@ -325,4 +535,5 @@ export function createPeerCore(options: CoreContextOptions): PeerCore {
       return links.link(offerText, gate);
     },
   };
+  return core;
 }

@@ -1,10 +1,13 @@
 import { Match, onCleanup, onMount, Show, Switch, createSignal, type JSX } from "solid-js";
 import type { Bootstrap, BootstrapError, BootstrapState } from "../../../peer/bootstrap/bootstrap.js";
 import type { RemoteBootstrap } from "../../../peer/bootstrap/remote.js";
-import type { Peer, PresenceAudience } from "../../../peer/api.js";
+import type { Peer, PresenceAudience, RequestsAnswer } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
+import { DEFAULT_PRESENCE_AUDIENCE } from "../../../social/profile/presence.js";
+import { accentFromHex } from "../../../state/accent-color.js";
 import { DeviceLink } from "../devices/device-link.jsx";
 import { useT } from "../i18n/context.jsx";
+import type { ProfileDraft } from "../profile/profile-editor.jsx";
 import { FirstRun, type FirstRunAction, type FirstRunModel } from "./first-run.jsx";
 import { firstRunModelFromBootstrap } from "./bootstrap-model.js";
 
@@ -17,8 +20,11 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
   const t = useT();
   const [state, setState] = createSignal<BootstrapState | { readonly phase: "ready"; readonly peer: RemotePeer }>(props.bootstrap.state());
   const [step, setStep] = createSignal<"welcome" | "choice" | "presence" | "name">("choice");
-  const [audience, setAudience] = createSignal<PresenceAudience>("friends");
-  const [name, setName] = createSignal("");
+  const [privacy, setPrivacy] = createSignal<{ audience: PresenceAudience; requests: RequestsAnswer }>({
+    audience: DEFAULT_PRESENCE_AUDIENCE, requests: "allowed",
+  });
+  const [profile, setProfile] = createSignal<ProfileDraft>({ name: "", bio: "", avatar: "", accent: "" });
+  const changeProfile = (field: keyof ProfileDraft, value: string) => setProfile(draft => ({ ...draft, [field]: value }));
   const [localError, setLocalError] = createSignal<BootstrapError>();
   let linkAttempt = 0;
   const errorMessage = (error: BootstrapError) => {
@@ -42,8 +48,8 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
       return { step: "error", message: errorMessage(error) };
     }
     if (current.phase === "empty") {
-      if (step() === "presence") return { step: "presence", audience: audience() };
-      if (step() === "name") return { step: "name", name: name() };
+      if (step() === "presence") return { step: "presence", ...privacy() };
+      if (step() === "name") return { step: "name", ...profile() };
       return { step: step() === "welcome" ? "welcome" : "choice" };
     }
     return firstRunModelFromBootstrap(current, errorMessage);
@@ -67,9 +73,17 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
   };
   const create = async () => {
     setLocalError(undefined);
-    const result = await props.bootstrap.createIdentity({
-      name: name(), settings: { presenceAudience: audience() },
-    });
+    const { name, bio, avatar, accent } = profile();
+    const { audience: presenceAudience, requests } = privacy();
+    const color = accentFromHex(accent);
+    const input = {
+      name,
+      ...(bio && { bio }),
+      ...(avatar && { avatar }),
+      ...(color !== undefined && { accent: color }),
+      settings: { presenceAudience, requests },
+    };
+    const result = await props.bootstrap.createIdentity(input);
     if (!result.ok) setLocalError(result);
   };
   const connect = async () => {
@@ -87,11 +101,11 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
     setLocalError(undefined);
     switch (selected) {
       case "start": setStep("choice"); break;
-      case "create": setStep("presence"); break;
-      case "confirm-presence": setStep("name"); break;
-      case "confirm-name": void create(); break;
+      case "create": setStep("name"); break;
+      case "confirm-name": setStep("presence"); break;
+      case "confirm-presence": void create(); break;
       case "back":
-        setStep(step() === "name" ? "presence" : step() === "choice" ? "welcome" : "choice");
+        setStep(step() === "presence" ? "name" : step() === "choice" ? "welcome" : "choice");
         if (state().phase === "failed") void openExisting();
         break;
       case "retry": void openExisting(); break;
@@ -118,8 +132,10 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
       <Match when={state().phase !== "ready" && state().phase !== "linking"}>
         <FirstRun
           model={model() ?? { step: "checking" }}
-          onNameChange={setName}
-          onAudienceChange={setAudience}
+          onNameChange={name => changeProfile("name", name)}
+          onProfileChange={changeProfile}
+          onAudienceChange={audience => setPrivacy(current => ({ ...current, audience }))}
+          onRequestsChange={requests => setPrivacy(current => ({ ...current, requests }))}
           onAction={action}
           onLink={props.bootstrap.capabilities().connectExisting ? () => { void connect(); } : undefined}
           onOpenExisting={currentError()?.reason === "identity_exists" ? () => { void openExisting(); } : undefined}

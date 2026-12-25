@@ -17,6 +17,7 @@ import {
   type SocialScope,
   type SocialServiceResult,
   type SocialSnapshot,
+  type SocialTransaction,
 } from "../core/contracts.js";
 import { claimReference } from "../core/decide-shared.js";
 import { listBlocked, type BlockedPage, type BlockedQuery } from "../friend/blocked.js";
@@ -98,7 +99,7 @@ export class SocialService {
     nowInput: UnixMillis,
     idsInput: DecisionIds,
   ): Promise<Result<ResolvedFriendRequest, SocialError>> {
-    return resolveFriendRequest(
+    const result = await resolveFriendRequest(
       this.options,
       this.bounds,
       this.registry,
@@ -107,10 +108,26 @@ export class SocialService {
       nowInput,
       idsInput,
     );
+    if (!result.ok) return result;
+    const { result: decision, outcome } = result.value;
+    if (!outcome) throw new Error("a transmitted request outcome was expected");
+    return { ok: true, value: { result: decision, outcome } };
+  }
+
+  ignoreFriendRequest(
+    event: Omit<ResolveRequestEvent, "outcome">,
+    scope: SocialScope,
+    now: UnixMillis,
+    ids: DecisionIds,
+    writeIgnore: NonNullable<Parameters<typeof resolveFriendRequest>[7]>,
+  ) {
+    return resolveFriendRequest(this.options, this.bounds, this.registry, { ...event, outcome: "ignored" },
+      scope, now, ids, writeIgnore);
   }
 
   /**
-   * creates an outbound request for `event.to` and sends it. replaying the same ids replays the
+   * creates an outbound request for `event.to` and sends it, or stages caller-owned delivery in
+   * the same transaction. replaying the same ids replays the
    * saved claim: no second record and no second send. a peer who is blocked, already a friend,
    * ourselves or already has a live request is refused with a claimed drop decision.
    */
@@ -119,6 +136,7 @@ export class SocialService {
     scopeInput: SocialScope,
     nowInput: UnixMillis,
     idsInput: DecisionIds,
+    stage?: (tx: SocialTransaction, decision: Decision) => Promise<void>,
   ): Promise<Result<SentFriendRequest, SocialError>> {
     let event: SendFriendRequestEvent;
     let scope: SocialScope;
@@ -162,6 +180,9 @@ export class SocialService {
     try {
       const existing = await tx.loadClaim(claim.value.id);
       if (existing !== undefined) {
+        if (stage && existing.state === "pending" && existing.decision.effects.length === 0) {
+          await stage(tx, existing.decision);
+        }
         settled = await settleExisting(
           this.options.store,
           this.options.effects,
@@ -178,11 +199,12 @@ export class SocialService {
         if (decision.value.delta.claim?.id !== claim.value.id) {
           throw new SocialStoreError("claim_mismatch", "decision claim does not match the request");
         }
+        if (stage) await stage(tx, decision.value);
         settled = await settleNew(
           this.options.store,
           this.options.effects,
           tx,
-          decision.value,
+          stage ? { ...decision.value, effects: [] } : decision.value,
           claim.value.id,
         );
       }

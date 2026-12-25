@@ -1,0 +1,87 @@
+{
+  "description": "backup bundles per slot kind (contracts 4.1 to 4.3). for each case: derive the dataset key and slots with the seeded rng, build, and expect the exact bundle text and locators; then import with every unlock and expect `expected.datasets` (the input datasets when absent). binary values are base64url without padding, keys and seeds hex, times unix milliseconds.",
+  "rng": "draw i (from 0) = blake3 keyed_hash(key = seed, message = u64 big-endian i), first n bytes (n <= 32); a uuid from a 16-byte draw sets byte 6 = 0x40 | (b6 & 0x0f) and byte 8 = 0x80 | (b8 & 0x3f)",
+  "draw_order": "dataset key (32); per unlock in order: slot id (16), slot nonce (12); bundle id (16); per dataset kept, in name order (utf-8 byte order): record nonce (12)",
+  "derivation": "prf_salt = sha256('haruspex/backup/v1'); recovery seed = hkdf-sha256(ikm = code, salt = prf_salt, info = 'haruspex/backup/recovery-seed/v1'); passkey seed = prf_output; locator = 'locator:' + hex(hkdf(seed, prf_salt, 'haruspex/backup/locator/v1')); kek = hkdf(seed, prf_salt, 'haruspex/dataset-key/v1/passkey-wrap' or '.../recovery-wrap'); all lengths 32",
+  "aad": "each element as utf-8 preceded by its byte length as u32 big-endian. slot: ('haruspex-key-slot', slot_id, kind, generation, canonical json of wrap_suite); record: ('haruspex-bundle-record', v, bundle_id, dataset, record_id, generation). integers in decimal, uuids lowercase hyphenated",
+  "record": "record_id = dataset; plaintext = canonical json of the dataset value; ciphertext = aes-256-gcm(dataset key, nonce, plaintext, aad) with the 16-byte tag appended; the bundle text is canonical json",
+  "cases": [
+    {
+      "name": "recovery-code",
+      "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+      "identity_id": "6f1c2a4e-1b2c-4d3e-8f40-5a6b7c8d9e0f",
+      "created_at": 1798217000000,
+      "generation": 1,
+      "unlocks": [
+        { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" }
+      ],
+      "datasets": {
+        "identity": [{ "op": "genesis", "seq": 0 }],
+        "profile": { "name": "edward", "accent": "violet" },
+        "settings": { "hubs": ["hub.example"], "presence": "friends" },
+        "friends": [{ "peer": "ed25519-v1:aa", "status": "accepted", "alias": "dee" }],
+        "backup-control": {
+          "v": 1,
+          "write_seed": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+          "last_seq": 4,
+          "targets": [],
+          "enabled": true,
+          "interval_floor_ms": 3600000
+        }
+      },
+      "expected": {
+        "locators": ["locator:16915e099e5bd6fc7db3393e179ec60a8e8593ee52994425dc78210d066a6e41"],
+        "bundle": "{\"bundle_id\":\"24dd9b2e-27c7-4678-8013-e606f4989c07\",\"ciphertext_suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1},\"created_at\":1798217000000,\"ext\":{},\"extra\":{},\"generation\":1,\"identity_id\":\"6f1c2a4e-1b2c-4d3e-8f40-5a6b7c8d9e0f\",\"records\":[{\"ciphertext\":\"eGd_VPh6JMKGFTPEHkaY2A-8HsIy3RcrJXUwKgupXF0PW58OwYN6-40CyXJH7I30fsaMI-8T5GcTss6E2ZKpGdsV08Ij9YukPkioBwETmScg4t_JxPhRFYVbboLWftFvGPMvy2hOS03y-JWtXZ85sW55bCyyr2Fufq4E_F--vyY3y3tHlMuuhC8oiobMK4X7KLxuM2DIug\",\"dataset\":\"backup-control\",\"generation\":1,\"nonce\":\"u7qJrXr5BjSN0TwI\",\"record_id\":\"backup-control\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}},{\"ciphertext\":\"iuEfrO24yVGKgMz-GEjKnWpaY1DcC0fLmHfrZdraHz7eApPdKfhTYIr5rpwKyjkuEuvbY7gDbgaMS7FyGQ-kuZrZ9t3qwIZfpyB6gw\",\"dataset\":\"friends\",\"generation\":1,\"nonce\":\"oWtKJj2cfNMZ3INg\",\"record_id\":\"friends\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}},{\"ciphertext\":\"r6s3IWVD-7pLQ__vvb6MswYqJAwCKCk9OeNHbodkrwtIXprWIDxEsf6p\",\"dataset\":\"identity\",\"generation\":1,\"nonce\":\"bay5AjewfDXCsO9z\",\"record_id\":\"identity\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}},{\"ciphertext\":\"a34A-S3jnZE57ZLeYNvNH12Hnn9MQY5G0IN45yDE8MJr622uHRedv6TKld69FbOGp4RV\",\"dataset\":\"profile\",\"generation\":1,\"nonce\":\"KKxqnnY6dXJ0PSWr\",\"record_id\":\"profile\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}},{\"ciphertext\":\"jIDAvBVJ3X_UaSUrnlNVb6TDRbRCmAJQuMjIse5fsUcMBAakUe8XRYT85Hvb10qyI7LgJ5tt5qkqK_qShQ\",\"dataset\":\"settings\",\"generation\":1,\"nonce\":\"M-mxgRRuq33dhv7v\",\"record_id\":\"settings\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}}],\"slots\":[{\"generation\":1,\"kdf_suite\":{\"id\":\"hkdf-sha256-v1\",\"version\":1},\"kind\":\"recovery_code\",\"nonce\":\"M_IKL1azfxrUP6ZY\",\"salt\":\"KWGvESltDMIwfDTBTXyeC0guTxy2XXAUpqoKY5a6LzY\",\"slot_id\":\"9d746ec1-b255-4e0d-944a-af14fd8b16b2\",\"wrap_suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1},\"wrapped_key\":\"QOSmGaLd3tvqI-LE1bAjMYnlfkOKgSZzO1hfFXAF6qt8sA6O36ud6tGYmude4pvt\"}],\"v\":1}"
+      }
+    },
+    {
+      "name": "passkey",
+      "seed": "0202020202020202020202020202020202020202020202020202020202020202",
+      "identity_id": "6f1c2a4e-1b2c-4d3e-8f40-5a6b7c8d9e0f",
+      "created_at": 1798217100000,
+      "generation": 2,
+      "register": [{ "dataset": "music:playlists", "owner": "music", "max_bytes": 4096, "light": false }],
+      "unlocks": [
+        { "kind": "passkey", "credential_id": "Y3JlZC0x", "rp_id": "freqhole.example", "prf_output": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI" }
+      ],
+      "datasets": {
+        "profile": { "name": "edward" },
+        "apps": [{ "app": "music", "granted": true }],
+        "music:playlists": [{ "id": "p1", "title": "dub" }]
+      },
+      "expected": {
+        "locators": ["locator:136df7dca449a4597c64b19a805d03dcbe6fd5795292164e7b717f29268b41aa"],
+        "bundle": "{\"bundle_id\":\"26e89ffe-8c88-4a90-a6e5-db955c440eef\",\"ciphertext_suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1},\"created_at\":1798217100000,\"ext\":{},\"extra\":{},\"generation\":2,\"identity_id\":\"6f1c2a4e-1b2c-4d3e-8f40-5a6b7c8d9e0f\",\"records\":[{\"ciphertext\":\"RCbx0TH8u2C_LzH_zEoWnThDj0AgdpJxCeidPTtmAxUNbTPx7GrkXdBMO-hRa1-u\",\"dataset\":\"apps\",\"generation\":2,\"nonce\":\"L3UxPXwnpW_NAXPX\",\"record_id\":\"apps\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}},{\"ciphertext\":\"p8TGBYPkfpiJV78zPYTZPoOiEsAUJBgrOC2bREnC0TkC6Xg_urvjgdZTSA\",\"dataset\":\"music:playlists\",\"generation\":2,\"nonce\":\"cmCa6tIjk7Nxq6R8\",\"record_id\":\"music:playlists\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}},{\"ciphertext\":\"eJmK4Yc7pie16N7DJAWvC9DGlfS6jPVN6QR45E1tYDzy\",\"dataset\":\"profile\",\"generation\":2,\"nonce\":\"v5xxm6lzty7pwJDx\",\"record_id\":\"profile\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}}],\"slots\":[{\"credential_id\":\"Y3JlZC0x\",\"generation\":2,\"kind\":\"passkey\",\"nonce\":\"EslfTLcCctIVzcMS\",\"prf_salt\":\"KWGvESltDMIwfDTBTXyeC0guTxy2XXAUpqoKY5a6LzY\",\"prf_suite\":{\"id\":\"hkdf-sha256-v1\",\"version\":1},\"rp_id\":\"freqhole.example\",\"slot_id\":\"384fa0a7-9b90-4a9e-8775-47e132c25051\",\"wrap_suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1},\"wrapped_key\":\"FK-BfyGUtkvdxa1KGsNSBMROVst9Gz6CLqXpl1n_ZinFrbkbMF9pC_Hg-NXSJAq1\"}],\"v\":1}"
+      }
+    },
+    {
+      "name": "two-slots-light",
+      "seed": "0303030303030303030303030303030303030303030303030303030303030303",
+      "identity_id": "0b9f4b6a-6c35-4a43-9d1c-2f3e4a5b6c7d",
+      "created_at": 1798217200000,
+      "generation": 1,
+      "light": true,
+      "unlocks": [
+        { "kind": "passkey", "credential_id": "Y3JlZC0x", "rp_id": "freqhole.example", "prf_output": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI" },
+        { "kind": "recovery_code", "text": "G60D-VK9K-3ZTG-2Z7K-468D-5NFF-ZHEH-E8S5-3B08-71ZF-YJQ5-SQHD-GZ0G-SN5N" }
+      ],
+      "datasets": {
+        "identity": [{ "op": "genesis", "seq": 0 }],
+        "profile": { "name": "dee" },
+        "friends": [{ "peer": "ed25519-v1:bb", "status": "accepted" }],
+        "groups": [{ "id": "g1", "name": "crew" }]
+      },
+      "expected": {
+        "locators": [
+          "locator:136df7dca449a4597c64b19a805d03dcbe6fd5795292164e7b717f29268b41aa",
+          "locator:2cd5af1426d2226703ec3f1bac852ef9168ea96863c94bfc7be19dc5b19c6a51"
+        ],
+        "datasets": {
+          "identity": [{ "op": "genesis", "seq": 0 }],
+          "profile": { "name": "dee" }
+        },
+        "bundle": "{\"bundle_id\":\"632c1fb2-8e4a-4cfb-925c-f4150fb8e546\",\"ciphertext_suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1},\"created_at\":1798217200000,\"ext\":{},\"extra\":{},\"generation\":1,\"identity_id\":\"0b9f4b6a-6c35-4a43-9d1c-2f3e4a5b6c7d\",\"records\":[{\"ciphertext\":\"OLhrfAPr3yPnkaJXGC5RpRy3cC_6NFZidEmNFNPvY1RR9PaujJec1p_G\",\"dataset\":\"identity\",\"generation\":1,\"nonce\":\"APmRRdbHAb1MdRhE\",\"record_id\":\"identity\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}},{\"ciphertext\":\"E02gjbPhWu1tWypSfy36HZLCo5_APRIsGm_Lm7JL\",\"dataset\":\"profile\",\"generation\":1,\"nonce\":\"1csAIRBbSITpMjTN\",\"record_id\":\"profile\",\"suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1}}],\"slots\":[{\"credential_id\":\"Y3JlZC0x\",\"generation\":1,\"kind\":\"passkey\",\"nonce\":\"JNg07l5DB379Pbby\",\"prf_salt\":\"KWGvESltDMIwfDTBTXyeC0guTxy2XXAUpqoKY5a6LzY\",\"prf_suite\":{\"id\":\"hkdf-sha256-v1\",\"version\":1},\"rp_id\":\"freqhole.example\",\"slot_id\":\"5bc5f487-9c7f-4db9-a017-dfacec03e19b\",\"wrap_suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1},\"wrapped_key\":\"rVAJZe0yWIy0gVciAfHBX0907Uh8iR7j4cJtyWIiD2lS5EzjPwRhDhSTwcIX_jkS\"},{\"generation\":1,\"kdf_suite\":{\"id\":\"hkdf-sha256-v1\",\"version\":1},\"kind\":\"recovery_code\",\"nonce\":\"eG_qo7Blk6PkXIdS\",\"salt\":\"KWGvESltDMIwfDTBTXyeC0guTxy2XXAUpqoKY5a6LzY\",\"slot_id\":\"0c7093f7-5285-4c7d-9e1b-fcf9c7cd4f57\",\"wrap_suite\":{\"id\":\"aes-256-gcm-v1\",\"version\":1},\"wrapped_key\":\"zCXGDIb4v9hJo0DPPa5TYwibFwQjzhiaM_qpVnxKxICaZ6HNaZsbuZ1pHKXpK0V4\"}],\"v\":1}"
+      }
+    }
+  ]
+}

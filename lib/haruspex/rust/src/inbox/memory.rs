@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use super::model::{
-    check_app_entry, AppEntry, InboxItem, InboxQuery, InboxState, InboxStore, InboxStoreError,
+    AppChange, AppEntry, AppWrite, InboxItem, InboxQuery, InboxState, InboxStore, InboxStoreError,
     InsertResult, RegistryError, NO_EXPIRY_AT,
 };
 use super::state::{immutable_payload, transition, validate_time};
@@ -167,30 +167,23 @@ impl InboxStore for MemoryInboxStore {
         Ok(set.contains(app))
     }
 
-    async fn register_app(&self, entry: &AppEntry) -> Result<(), RegistryError> {
-        check_app_entry(entry)?;
+    async fn write_app(&self, mut write: AppWrite) -> Result<bool, RegistryError> {
+        write.validate()?;
+        let id = write.id().to_owned();
         let mut apps = self
             .apps
             .lock()
             .map_err(|_| RegistryError::Store(InboxStoreError::Unavailable))?;
-        match apps.get(&entry.app) {
-            None => {
-                apps.insert(entry.app.clone(), entry.clone());
-                Ok(())
+        match write.decide(apps.get(&id).cloned())? {
+            AppChange::Unchanged => return Ok(false),
+            AppChange::Save(entry) => {
+                apps.insert(id, entry);
             }
-            Some(existing) if entry.version < existing.version => Err(RegistryError::StaleVersion),
-            Some(existing) if entry.version == existing.version => {
-                if existing == entry {
-                    Ok(())
-                } else {
-                    Err(RegistryError::VersionConflict)
-                }
-            }
-            Some(_) => {
-                apps.insert(entry.app.clone(), entry.clone());
-                Ok(())
+            AppChange::Remove => {
+                apps.remove(&id);
             }
         }
+        Ok(true)
     }
 
     async fn get_app(&self, app: &str) -> Result<Option<AppEntry>, InboxStoreError> {

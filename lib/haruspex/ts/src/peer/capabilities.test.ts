@@ -43,13 +43,9 @@ it("implements only capabilities that exist", () => {
   expect([...IMPLEMENTED_CAPABILITIES].filter((name) => !known.has(name))).toEqual([]);
 });
 
-it("lists ignoring requests as a gap without marking other responses unavailable", () => {
-  expect(scan.implemented).toContain("respondToRequest");
-  expect(scan.gaps).toContainEqual(expect.objectContaining({
-    capability: "peer.ignoreRequest",
-    files: expect.arrayContaining(["src/solid/ui/requests/request-card.tsx"]),
-  }));
-  expect(scan.gaps).not.toContainEqual(expect.objectContaining({ capability: "peer.respondToRequest" }));
+it.each(["ignoreRequest", "respondToRequest"])("reports %s as implemented, not a gap", (capability) => {
+  expect(scan.implemented).toContain(capability);
+  expect(scan.gaps).not.toContainEqual(expect.objectContaining({ capability: `peer.${capability}` }));
 });
 
 it("keeps no duplicate capability names in the contract", () => {

@@ -530,6 +530,11 @@ async fn retired_release_gets_hello_and_then_update_required() {
         .findings
         .iter()
         .any(|finding| finding.code == "version_refused"));
+    let notifications = peer.notifications().list(None).await.unwrap();
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(notifications[0].urgency, crate::peer::NotificationUrgency::Alert);
+    assert_eq!(notifications[0].body.key, "policy-update-required-detail");
+    assert_eq!(notifications[0].body.values["version"], "1.0.0");
 }
 
 #[tokio::test]
@@ -600,13 +605,19 @@ async fn catchup_retries_once_and_preserves_the_introduction() {
         clock.clone(),
     ))
     .unwrap();
-    clock.advance(60_000).unwrap();
+    clock.advance(300_000).unwrap();
     sender.idle().await.unwrap();
     network.settle().await.unwrap();
     let snapshot = receiver.snapshot().await.unwrap().social;
     assert_eq!(
         snapshot.pending_requests[0].body.message.as_deref(),
         Some("hello again")
+    );
+    let page = sender.outbox().list(Default::default()).await.unwrap();
+    assert_eq!(page.items[0].status, crate::peer::OutboxStatus::Waiting);
+    assert_eq!(
+        page.items[0].last_error.as_deref(),
+        Some("awaiting_outcome")
     );
 
     clock.advance(86_400_000).unwrap();
@@ -617,6 +628,80 @@ async fn catchup_retries_once_and_preserves_the_introduction() {
         .envelope
         .deleted_at
         .is_some());
+}
+
+#[tokio::test]
+async fn outbox_retries_on_schedule_while_another_send_is_stalled() {
+    use std::{future::pending, time::Duration};
+    use tokio::{sync::Notify, time::timeout};
+
+    struct Delivery(Arc<Notify>);
+    #[async_trait::async_trait]
+    impl OutboxKind for Delivery {
+        fn schedule(&self) -> &[i64] {
+            &[2_000]
+        }
+
+        async fn send(&self, item: &OutboxItem) -> OutboxDelivery {
+            match (item.attempts, item.id.as_str()) {
+                (1, _) => OutboxDelivery::Retry("offline".into()),
+                (_, "slow") => {
+                    self.0.notify_one();
+                    pending().await
+                }
+                _ => OutboxDelivery::Accepted,
+            }
+        }
+    }
+
+    let network = LoopbackNetwork::default();
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let store = Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap());
+    let clock = ManualClock::default();
+    let target = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let core = PeerCore::open(options(store, &network, local, clock.clone())).unwrap();
+    core.idle().await.unwrap();
+
+    let stalled = Arc::new(Notify::new());
+    core.register_outbox_kind("test", Arc::new(Delivery(stalled.clone())))
+        .unwrap();
+    core.idle().await.unwrap();
+    let outbox = core.outbox();
+    let delivered = Arc::new(Notify::new());
+    let on_delivered = delivered.clone();
+    let _subscription = outbox.subscribe(Arc::new(move |event| {
+        if event.item.id == "fast" && event.item.status == OutboxStatus::Delivered {
+            on_delivered.notify_one();
+        }
+    }));
+    for id in ["slow", "fast"] {
+        let item = outbox
+            .enqueue(OutboxDraft {
+                id: id.into(),
+                kind: "test".into(),
+                target: target.clone(),
+                payload_ref: id.into(),
+                expires_at: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(item.status, OutboxStatus::Waiting);
+        clock.advance(1_000).unwrap();
+    }
+
+    timeout(Duration::from_secs(2), stalled.notified())
+        .await
+        .expect("slow retry did not start");
+    clock.advance(1_000).unwrap();
+    timeout(Duration::from_secs(2), delivered.notified())
+        .await
+        .expect("fast retry did not finish while the slow retry was stalled");
+    let page = outbox.list(Default::default()).await.unwrap();
+    assert_eq!(page.items[0].status, OutboxStatus::Delivered);
+    assert_eq!(page.items[0].attempts, 2);
+    assert_eq!(page.items[1].status, OutboxStatus::Waiting);
+    assert_eq!(page.items[1].attempts, 2);
+    core.shutdown().await.unwrap();
 }
 
 #[tokio::test]

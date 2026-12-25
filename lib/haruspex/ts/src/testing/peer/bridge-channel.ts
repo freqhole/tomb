@@ -27,3 +27,19 @@ export function createLoopbackChannel(
     },
   };
 }
+
+/** a Channel to a rust peer served by `haruspex::testing::serve_bridge`; development only. */
+export function createHttpChannel(url: string, token: string): Channel {
+  const at = (path: string) => `${url}/${path}?token=${encodeURIComponent(token)}`;
+  return {
+    // a text body keeps this a simple cross-origin request, so no preflight is needed.
+    call: (request) => fetch(at("call"), { method: "POST", body: JSON.stringify(request) })
+      .then(async (response) => response.ok ? await response.json() as BridgeReply : Promise.reject(new Error(response.statusText)))
+      .catch((error: unknown) => ({ ok: false, error: { code: "failed", message: String(error) } })),
+    onEvent(listener) {
+      const socket = new WebSocket(at("events").replace(/^http/, "ws"));
+      socket.onmessage = ({ data }) => listener(JSON.parse(String(data)) as BridgeEvent);
+      return () => socket.close();
+    },
+  };
+}

@@ -7,9 +7,9 @@
   display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .hx-people-row [data-row-side][data-hxp="text"] { max-inline-size: 30%; }
-.hx-people-row [data-hx-pattern="hover-trigger"] { padding: 0; max-inline-size: 100%; }
+.hx-people-row [data-hx-pattern="hover-trigger"] { padding-block: 0; max-inline-size: 100%; }
 .hx-people-row [data-person-trigger], .hx-people-row [data-person-trigger] > :last-child { min-inline-size: 0; }
-.hx-people-row [data-row-side] [data-hx-pattern="hover-trigger"] { border: 0; min-block-size: 0; }
+.hx-people-row [data-row-side] [data-hx-pattern="hover-trigger"] { padding-inline: 0; margin: 0; border: 0; min-block-size: 0; }
 .hx-people-row__trail { display: flex; align-items: center; gap: var(--hx-space-1); }
 .hx-people-row [data-row-detail] { padding-block-start: var(--hx-space-1); min-inline-size: 0; }
 .hx-people-row [data-row-detail] .hx-friend-row__chips { max-inline-size: 100%; }

@@ -225,6 +225,7 @@ pub(in crate::social) fn prune_expired(
     };
     for request in &snapshot.pending_requests {
         if request.envelope.deleted_at.is_none()
+            && request.body.status == FriendRequestStatus::Pending
             && request
                 .body
                 .expires_at
@@ -239,6 +240,7 @@ pub(in crate::social) fn prune_expired(
     }
     for request in &snapshot.outbound_requests {
         if request.envelope.deleted_at.is_none()
+            && request.body.status == FriendRequestStatus::Pending
             && request
                 .body
                 .expires_at

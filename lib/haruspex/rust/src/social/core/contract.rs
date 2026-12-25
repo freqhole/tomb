@@ -12,6 +12,7 @@ use super::super::{
     AppGrantBody, DecisionClaim, OutboundRequest, PendingRequest, PolicyTrace, RateWindow,
     RecordId, RelayedOutcome, RelayedRequest, SocialPolicy, SocialRecordKind, UnixMillis,
 };
+use super::ordered::{OrderedEntry, OrderedPage};
 
 mod store;
 pub(crate) use store::{
@@ -891,6 +892,8 @@ pub enum SocialError {
     Store(#[from] SocialStoreError),
     #[error("friend origin proof: {0}")]
     OriginProof(OriginProofError),
+    #[error("request suppressed")]
+    RequestSuppressed,
 }
 
 /// why a friend request or outcome was dropped before any decision.
@@ -945,6 +948,28 @@ pub trait SocialTransaction: Send {
         })
     }
     async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError>;
+    /// writes one entry to an ordered stream; false when the id is already there (kept as is).
+    async fn put_ordered(
+        &mut self,
+        _kind: &str,
+        _stream: &str,
+        _entry: OrderedEntry,
+    ) -> Result<bool, SocialStoreError> {
+        Err(SocialStoreError::Unavailable {
+            operation: "ordered entries are not supported by this store".to_owned(),
+        })
+    }
+    /// one page of a stream, newest first; see `OrderedPage`.
+    async fn page_ordered(
+        &mut self,
+        _kind: &str,
+        _stream: &str,
+        _page: &OrderedPage,
+    ) -> Result<Vec<OrderedEntry>, SocialStoreError> {
+        Err(SocialStoreError::Unavailable {
+            operation: "ordered entries are not supported by this store".to_owned(),
+        })
+    }
     async fn apply_and_finalize(
         &mut self,
         _claim_id: &RecordId,

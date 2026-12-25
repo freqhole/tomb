@@ -2,6 +2,7 @@ import { createMemo, Show, untrack, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { joinClasses } from "../../join-classes.js";
 import { MemberAvatarStack, memberInitial } from "../../people/member-avatar-stack.jsx";
+import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
 import { useDateFormatter, useT } from "../../i18n/context.jsx";
 import { ChatReactionRow } from "../reactions/reaction-row.jsx";
 import type { ChatMessage, ChatMessageDay, ChatMessageStatus, ChatReactionOption, ChatReader } from "../types.js";
@@ -105,7 +106,10 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
           fallback={<span class="hx-chat-messages__hidden-sender">{name()}</span>}
         >
           <p class="hx-chat-messages__header">
-            <span class="hx-chat-messages__sender">{name()}</span>
+            <Show when={message.direction === "theirs" && message.authorId} fallback={<span class="hx-chat-messages__sender">{name()}</span>}>
+              {authorId => <PersonProfileRef nameOnly person={{ id: authorId(), name: name(), accent: message.accent }}
+                label={<span class="hx-chat-messages__sender">{name()}</span>} />}
+            </Show>
             <time class="hx-chat-messages__time" dateTime={dateTime()} title={exactTime()}>{message.timeLabel}</time>
           </p>
         </Show>
