@@ -42,6 +42,8 @@ export interface ThreadSummary {
   readonly readUpTo?: ChatCursor;
   /** messages from others after the read marker, counted up to `CHAT_UNREAD_SCAN`. */
   readonly unread: number;
+  /** whether this thread suppresses alerts on this identity's devices. */
+  readonly muted: boolean;
 }
 
 /** how many messages after the read marker are looked at to count unread ones. */
@@ -77,6 +79,8 @@ export interface PeerChat {
   messages(thread: string): ChatHistory;
   /** moves the read marker forward to `upTo`; an older cursor changes nothing. */
   markRead(thread: string, upTo: ChatCursor): Promise<ChatResult>;
+  /** changes whether this thread alerts; the setting syncs to sibling devices. */
+  mute(thread: string, on: boolean): Promise<ChatResult>;
   /** the thread with this friend, made if there is none; `unavailable` without a seal port. */
   open(friend: PeerKey): Promise<ChatResult<string>>;
   /**

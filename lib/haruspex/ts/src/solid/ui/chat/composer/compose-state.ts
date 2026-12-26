@@ -7,9 +7,9 @@ export type ChatComposerContext = { kind: "reply"; quote: ChatReplyQuote } | { k
 export interface ChatComposeOptions {
   draft: Accessor<string>;
   setDraft(draft: string): void;
-  // a new message, or a reply when replyTo is set. needs: peer.chat.send({ text, replyTo })
+  // a new message, or a reply when replyTo is set. needs: peer.sendMessage (chat.send with replyTo)
   onSend(text: string, replyTo?: string): void;
-  // needs: peer.chat.edit(thread, message, text)
+  // needs: peer.sendMessage (chat.edit)
   onEdit(message: ChatMessage, text: string): void;
 }
 

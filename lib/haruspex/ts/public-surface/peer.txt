@@ -58,6 +58,7 @@ LocalPeer
 MiddenNodeFactory
 MiddenNodeLike
 Notification
+NotificationContext
 NotificationFilter
 NotificationPolicy
 NotificationSink

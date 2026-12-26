@@ -59,6 +59,20 @@ pub(super) async fn mark_read(core: &PeerCore, value: Value) -> Result<Value, Br
     marked.map(|()| Value::Null).map_err(chat_error)
 }
 
+pub(super) async fn mute(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        thread: String,
+        on: bool,
+    }
+    let Params { thread, on } = params(value)?;
+    core.chat()
+        .mute(&thread, on)
+        .await
+        .map(|()| Value::Null)
+        .map_err(chat_error)
+}
+
 pub(super) async fn open(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
     #[derive(Deserialize)]
     struct Params {

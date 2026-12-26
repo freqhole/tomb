@@ -47,11 +47,14 @@ export async function buildDeviceWorld(
       await ops.put(ref, held);
     }
   }
+  // the host wipe port: counts calls; `eraseDevice` checks the count.
+  const wipes = new Map<CastAddress, number>();
   const world = buildAddressWorld(names, previousPeers(scenario), setups, (name) => {
     const own = addressIdentity(name);
     const siblings = names.filter((peer) => peer !== name && addressIdentity(peer) === own);
     return {
       devices: { identity: castKey(own), ops: stores.get(name)! },
+      wipe: async () => { wipes.set(name, (wipes.get(name) ?? 0) + 1); },
       ...(siblings.length > 0 ? { sync: { siblings: siblings.filter((peer) => setups?.[peer]?.linked !== false).map(key) } } : {}),
       ...(chat && { chat: chat(name) }),
     };
@@ -111,6 +114,20 @@ export async function buildDeviceWorld(
           }
           await ops.put(identity, await stores.get(args.from)!.list(identity));
           return { ok: true as const };
+        }
+        if (command === "eraseDevice") {
+          let progress = 0;
+          const result = await world.peers[name].devices.eraseDevice(() => { progress += 1; });
+          const actual = result.ok ? { report: {
+            notified: Object.fromEntries(result.value.notified.map(({ peer, to, outcome }) => [label(peer), [to, outcome]])),
+            backup: Object.fromEntries(result.value.backup.map(({ hub, outcome }) => [label(hub), outcome])),
+            progress, wiped: result.value.wiped,
+          } } : { refused: result.reason };
+          const sorted = (value: unknown) => JSON.stringify(value, (_, inner: unknown) =>
+            inner && typeof inner === "object" && !Array.isArray(inner) ? Object.fromEntries(Object.entries(inner).sort()) : inner);
+          const count = wipes.get(name) ?? 0;
+          return sorted(actual) === sorted(args) && count === Number(result.ok) ? { ok: true as const }
+            : { ok: false as const, error: `expected ${sorted(args)}, got ${sorted(actual)} after ${count} wipes` };
         }
         if (["linkDevice", "removeDevice", "restoreDevice", "recordStaleRemovals", "recordNewerRules"].includes(command)) {
           const member = args.device;

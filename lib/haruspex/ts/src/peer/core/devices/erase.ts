@@ -1,0 +1,76 @@
+import { DEVICE_OPS_KINDS, DEVICE_OPS_VERSION } from "../../../devices/messages.js";
+import type { PeerKey } from "../../../identity/index.js";
+import { encodeMessageWithRegistry } from "../../../protocol/codec.js";
+import { UnixMillisSchema } from "../../../social/core/primitives.js";
+import type { EraseNotice, EraseOutcome, EraseRecipient } from "../../api.js";
+import type { CoreContext } from "../context.js";
+import { dialIdentity } from "./dial.js";
+import { isFriend } from "./directory.js";
+
+/** how long the final announcement may take; recipients are tried together within it. */
+export const ERASE_WINDOW_MS = 10_000;
+
+/** the recipients of this device's last history: own siblings, relays in use, then live friends. */
+async function recipients(ctx: CoreContext): Promise<[PeerKey, EraseRecipient][]> {
+  const me = ctx.options.transport.self;
+  const found = new Map<PeerKey, EraseRecipient>();
+  const add = (peer: PeerKey, to: EraseRecipient) => {
+    if (peer !== me && !found.has(peer)) found.set(peer, to);
+  };
+  for (const key of await ctx.devices?.active(ctx.key) ?? []) add(key, "device");
+  if (ctx.options.relay) {
+    for (const { key, policy } of ctx.configuredRelays) if (policy === "use") add(key, "relay");
+  }
+  for (const edge of (await ctx.read()).edges) {
+    if (edge.peer_key && edge.deleted_at == null && isFriend(edge.status)) add(edge.peer_key, "friend");
+  }
+  return [...found];
+}
+
+/**
+ * sends the signed history, which now removes this device, to every recipient at once and stops
+ * waiting when the window closes. call after the removal; `sent` means the frame left this device.
+ */
+export async function announceErase(
+  ctx: CoreContext,
+  progress?: (notice: EraseNotice) => void,
+): Promise<EraseNotice[]> {
+  const { ops } = await ctx.devices!.ownHistory();
+  const frame = encodeMessageWithRegistry({
+    kind: "core", message: { type: "haruspex:device-ops", v: DEVICE_OPS_VERSION, identity: ctx.key, ops },
+  }, DEVICE_OPS_KINDS);
+  const targets = await recipients(ctx);
+  const outcomes: (EraseNotice | undefined)[] = targets.map(() => undefined);
+  const settle = (index: number, outcome: EraseOutcome) => {
+    if (outcomes[index] !== undefined) return;
+    const [peer, to] = targets[index]!;
+    outcomes[index] = { peer, to, outcome };
+    progress?.(outcomes[index]);
+  };
+  const send = async (index: number) => {
+    const [peer, to] = targets[index]!;
+    let stream;
+    if (to === "device") {
+      const dialed = await ctx.options.transport.dial(peer);
+      if (dialed.ok) stream = dialed.stream;
+    } else stream = (await dialIdentity(ctx, peer))?.stream;
+    if (stream === undefined) return settle(index, "unreachable");
+    try {
+      await stream.send(frame);
+      settle(index, "sent");
+    } catch {
+      settle(index, "failed");
+    } finally {
+      stream.close();
+    }
+  };
+  let cancel = () => undefined as void;
+  const window = new Promise<void>((resolve) => {
+    cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + ERASE_WINDOW_MS), resolve);
+  });
+  const sends = targets.map((_, index) => send(index).catch(() => settle(index, "failed")));
+  await Promise.race([Promise.all(sends), window]);
+  cancel();
+  targets.forEach((_, index) => settle(index, "timed_out"));
+  return outcomes as EraseNotice[];
+}

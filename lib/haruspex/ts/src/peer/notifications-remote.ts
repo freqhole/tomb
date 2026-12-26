@@ -7,30 +7,32 @@ import {
 } from "../inbox/read-model/contracts.js";
 import { notificationPolicy } from "../inbox/read-model/schema.js";
 import type { LimitReached } from "../social/core/limits.js";
+import { ACCENT_TONES } from "../state/accent-color.js";
 import type { BridgeReply, Channel } from "./ports.js";
 import type { PeerShares } from "./shares.js";
 
 const kind = z.union([
   z.enum([
     "friend-request", "request-outcome", "request-failed", "group-invite", "share", "knock",
-    "knock-outcome", "admin-event", "security", "device-link", "system",
+    "knock-outcome", "admin-event", "security", "device-link", "system", "chat-message",
   ]),
   z.custom<Extract<InboxKind, `app:${string}/${string}`>>((value) => typeof value === "string" && /^app:[^/]+\/.+$/.test(value)),
 ]);
 const messageKeys: ReadonlySet<unknown> = new Set(MESSAGE_KEYS);
 const message = z.union([
   z.object({ key: z.literal("inbox-summary-share"), values: z.object({ title: z.union([z.string(), z.number()]) }) }),
+  z.object({ key: z.literal("inbox-notification-chat-preview"), values: z.object({ text: z.union([z.string(), z.number()]) }) }),
   z.object({ key: z.literal("policy-update-required-detail"), values: z.object({ version: z.union([z.string(), z.number()]) }) }),
   z.object({
-    key: z.custom<Exclude<InboxMessage["key"], "inbox-summary-share" | "policy-update-required-detail">>((value) =>
-      typeof value === "string" && value !== "inbox-summary-share" && messageKeys.has(value) &&
+    key: z.custom<Exclude<InboxMessage["key"], "inbox-summary-share" | "inbox-notification-chat-preview" | "policy-update-required-detail">>((value) =>
+      typeof value === "string" && value !== "inbox-summary-share" && value !== "inbox-notification-chat-preview" && messageKeys.has(value) &&
       /^inbox-(summary|notification)-/.test(value)),
   }).transform(({ key }) => ({ key }) as InboxMessage),
 ]);
 const person = z.object({
   id: z.string().refine((id) => parsePeerKey(id).ok),
   name: z.string(), initials: z.string(), description: z.string(),
-  tone: z.enum(["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"]),
+  tone: z.enum(ACCENT_TONES),
 });
 const target = z.object({ kind, id: z.string() });
 const timestamp = z.int().nonnegative();
@@ -52,6 +54,7 @@ const notification = z.object({
 const event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("inbox.entry"), entry }),
   z.object({ type: z.literal("notification"), notification }),
+  z.object({ type: z.literal("chat.sound"), notification }),
 ]);
 const cursor = z.object({ id: z.string(), at: timestamp });
 const page = z.object({ items: z.array(entry), total: z.int().nonnegative(), next: cursor.nullable() });
@@ -198,6 +201,7 @@ export function createRemoteNotifications(channel: Channel,
       markRead: (entryId) => command("notifications_mark_read", { entryId }),
       policy: async () => notificationPolicy.parse(await read("notifications_policy")),
       setPolicy: (policy) => command("notifications_set_policy", { policy }),
+      setContext: (context) => command("notifications_set_context", { context }),
     },
   };
 }

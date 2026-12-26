@@ -10,8 +10,10 @@ import { ToggleRow } from "../toggle-row.jsx";
 import { BackupSettings } from "../backup-settings.jsx";
 import type { PeerBackup } from "../../../../peer/backup.js";
 import { WorkspaceDetail, WorkspaceLayout } from "../../social-panel/workspace-layout.jsx";
+import { NotificationSettings } from "../notifications/notification-settings.jsx";
+import type { NotificationControls } from "../../../../sounds/sounds.js";
 
-export type SettingsHubScreen = "reachability" | "presence" | "requests" | "connections" | "security" | "backup" | "erase";
+export type SettingsHubScreen = "reachability" | "presence" | "requests" | "connections" | "security" | "backup" | "erase" | "notifications";
 export type SettingsReachability = "everyone" | "friends" | "nobody";
 export type SettingsRequests = "allowed" | "not_allowed";
 
@@ -52,6 +54,7 @@ interface SettingsHubData {
   security?: SecurityDevicesSectionProps;
   backup?: PeerBackup;
   danger?: DangerZoneProps;
+  notifications?: NotificationControls;
 }
 
 export type SettingsHubProps = SettingsHubData & (
@@ -152,6 +155,7 @@ export function SettingsHub(props: SettingsHubProps) {
     if (active === "security") return t("settings-hub-security");
     if (active === "backup") return t("settings-hub-backup");
     if (active === "erase") return t("settings-hub-erase");
+    if (active === "notifications") return t("settings-notifications-title");
     return t("settings-title");
   };
   const rows = (): HubRow[] => [
@@ -183,6 +187,11 @@ export function SettingsHub(props: SettingsHubProps) {
       value: t("settings-hub-relay-count", { count: props.connections.relays.length }),
       scope: t("settings-hub-this-device"),
       lockedReason: props.connections.lockedReason,
+    }] : []),
+    ...(props.notifications ? [{
+      id: "notifications",
+      label: t("settings-notifications-title"),
+      scope: t("settings-hub-this-device"),
     }] : []),
     ...(props.security ? [{
       id: "security",
@@ -223,7 +232,7 @@ export function SettingsHub(props: SettingsHubProps) {
     return ([
       { id: "lead", class: "hx-settings-hub__lead-group", rows: [...props.leadRows ?? []] },
       { id: "privacy", title: t("settings-section-privacy"), rows: withIds("reachability", "presence", "requests") },
-      { id: "device", title: t("settings-hub-device-group"), rows: withIds("connections") },
+      { id: "device", title: t("settings-hub-device-group"), rows: withIds("connections", "notifications") },
       { id: "account", title: t("settings-hub-account"), rows: [...withIds("security", "backup"), ...props.accountRows ?? []] },
       { id: "danger", class: "hx-settings-hub__danger-group", rows: withIds("erase") },
     ] satisfies { id: string; class?: string; title?: string; rows: HubRow[] }[])
@@ -344,6 +353,9 @@ export function SettingsHub(props: SettingsHubProps) {
             <Show when={props.danger}>
               {danger => <DangerZone {...danger()} />}
             </Show>
+          </Show>
+          <Show when={screen() === "notifications"}>
+            <Show when={props.notifications}>{controls => <NotificationSettings controls={controls()} />}</Show>
           </Show>
         </section>
       </WorkspaceDetail></Show>

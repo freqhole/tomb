@@ -29,6 +29,7 @@ const CLOCK: &str = "sync_clock";
 const SETTINGS: &str = "peer_settings";
 const ACTIVITY: &str = "device_activity";
 const CHAT_READ: &str = "chat_read";
+const CHAT_MUTE: &str = "chat_mute";
 const IGNORED: &str = "ignored_identity";
 const INBOX_STATE: &str = "inbox_entry_state";
 const NOTICE_TTL: u64 = 7 * 86_400_000;
@@ -700,6 +701,67 @@ impl Context {
             .collect())
     }
 
+    pub(in crate::peer::core) async fn chat_mutes(
+        &self,
+    ) -> Result<HashMap<String, bool>, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let held = rows(tx.as_mut()).await;
+        tx.rollback().await;
+        Ok(held?
+            .into_values()
+            .filter(|row| row.kind == CHAT_MUTE && row.record.envelope.v == 1)
+            .filter_map(|row| {
+                let muted = row.record.fields.get("muted")?.as_bool()?;
+                Some((row.record.envelope.id, muted))
+            })
+            .collect())
+    }
+
+    pub(in crate::peer::core) async fn write_chat_mute(
+        &self,
+        thread: &str,
+        muted: bool,
+    ) -> Result<(), PeerError> {
+        let _state = self.state.lock().await;
+        let now = self.options.clock.now();
+        let mut tx = self.options.store.begin().await?;
+        let result = async {
+            let base = records::empty(CHAT_MUTE, thread, now.get())?;
+            let key = RecordId::new(records::key(&base)?).map_err(PeerError::Invalid)?;
+            let old: SyncRecord = tx
+                .load_opaque(MARKS, &key, RecordLimits::DEFAULT)
+                .await?
+                .map(|row| serde_json::from_value(row.value))
+                .transpose()?
+                .unwrap_or(base);
+            if old.record.envelope.v != 1 {
+                return Err(PeerError::Invalid("unsupported chat mute version"));
+            }
+            let mut next = old.clone();
+            next.record.fields.insert("muted".to_owned(), json!(muted));
+            let mut clock = sync_clock(tx.as_mut(), self.options.signer.key()).await?;
+            if !update_fields(&mut clock, &old, &mut next, now)? {
+                return Ok(None);
+            }
+            row_save(tx.as_mut(), &next, now).await?;
+            save(tx.as_mut(), CLOCK, CLOCK, now, &encode_hlc(&clock)).await?;
+            Ok(Some(next))
+        }
+        .await;
+        match result {
+            Ok(row) => {
+                tx.commit().await?;
+                self.queue_sync(row.into_iter().collect());
+                self.changed();
+                Ok(())
+            }
+            Err(error) => {
+                tx.rollback().await;
+                Err(error)
+            }
+        }
+    }
+
     pub(super) async fn apply_sync(
         &self,
         peer: &PeerKey,
@@ -1044,7 +1106,7 @@ async fn stage_row(
                 });
             settings::put_values(tx, ctx.options.clock.now(), values).await?;
         }
-        ACTIVITY | CHAT_READ | IGNORED | INBOX_STATE => {}
+        ACTIVITY | CHAT_READ | CHAT_MUTE | IGNORED | INBOX_STATE => {}
         _ => {
             // the store's revision is local concurrency control; the shared winner is the HLC.
             if let Some(local) = local {

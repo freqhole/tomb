@@ -51,7 +51,7 @@ import { createInboundBudget, type InboundBudgetOptions } from "./reachability/b
 import { createSyncHandler, type DeviceSyncOptions, type SyncFinding } from "../../sync/handler.js";
 import { createSyncStore } from "../../sync/store.js";
 import { profileFields, settingsFields } from "../../sync/records.js";
-import type { InboxEntry, NotificationPolicy } from "../../inbox/read-model/contracts.js";
+import type { InboxEntry, NotificationContext, NotificationPolicy } from "../../inbox/read-model/contracts.js";
 import { notificationPolicy } from "../../inbox/read-model/schema.js";
 import { entry } from "./notifications/entry.js";
 import { personView } from "../projections.js";
@@ -94,6 +94,7 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
   readonly onEmergent?: (item: EmergentItem) => void;
   readonly onChange?: () => void;
   readonly onInboxEntry?: (entry: InboxEntry) => void;
+  readonly onChatSound?: (entry: InboxEntry) => void;
   /** receives new failures; the failed row remains readable after restart. */
   readonly onOutboxFailure?: (entry: OutboxFailure) => void;
   /** heartbeat interval, stale timeout and the starting audience. */
@@ -101,6 +102,8 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
   readonly reachability?: Reachability;
   readonly inboundBudget?: InboundBudgetOptions;
   readonly devices?: DeviceOptions;
+  /** the host's deletion of this device's data (idb and caches, or the data directory); without one, erase is refused. */
+  readonly wipe?: () => Promise<void>;
   readonly sync?: DeviceSyncOptions;
   /** picture storage for this peer instance; defaults to memory. */
   readonly avatarStore?: AvatarStore;
@@ -247,6 +250,8 @@ export class CoreContext {
   knocksAccess!: KnockService;
   outbox!: ReturnType<typeof createOutbox>;
   notificationPolicy?: NotificationPolicy;
+  notificationContext: NotificationContext = { focused: false };
+  private viewingTail: Promise<void> = Promise.resolve();
   readonly devices?: ReturnType<typeof createDeviceDirectory>;
   readonly deviceExchange?: ReturnType<typeof createDeviceExchange>;
   readonly versions: ReturnType<typeof createVersionGate>;
@@ -268,6 +273,12 @@ export class CoreContext {
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
   private readonly originProofs = new WeakMap<object, VerifiedSocialOrigin>();
+
+  withNotificationContext<T>(work: () => Promise<T>): Promise<T> {
+    const result = this.viewingTail.then(work);
+    this.viewingTail = result.then(() => undefined, () => undefined);
+    return result;
+  }
 
   constructor(readonly options: CoreContextOptions, readonly trace: ReturnType<typeof createTrace>) {
     if (options.devices) {
@@ -427,7 +438,7 @@ export class CoreContext {
         const knocks = settingsFields.shape.knocks.safeParse(record.knocks);
         this.storeSettings({ presence: audience, requests, ...(knocks.success ? { knocks: knocks.data } : {}) });
         await this.projectAnswers();
-      } else if (kind !== "device_activity" && kind !== "chat_read" && kind !== "inbox_entry_state") {
+      } else if (kind !== "device_activity" && kind !== "chat_read" && kind !== "chat_mute" && kind !== "inbox_entry_state") {
         const party = kind === "friend_edge" ? record.peer_key : kind === "pending_request" ? record.from : record.to;
         const text = typeof party === "object" && party !== null && "key" in party ? party.key : party;
         if (typeof text === "string") {

@@ -9,6 +9,7 @@ import { adminUserOps, type AdminUserSummary } from "../../admin/users.js";
 import { sendKnock } from "../../knock/requester.js";
 import type { KnockScope, KnockStore, KnockTransport } from "../../knock/types.js";
 import type { PersonView } from "../../panel/view-models/add-friend.js";
+import { accentToneFor } from "../../state/accent-color.js";
 import type {
   AppAccess, AppDetailsPatch, AppDirectory, AppKnockDecision, AppKnockView, AppMemberView, AppRole, AppView,
 } from "../ui/apps/app-directory.js";
@@ -72,18 +73,14 @@ const serverInfoSchema = z.object({
 }).passthrough();
 const imageSchema = z.object({ data: z.string() });
 
-const TONES: readonly PersonView["tone"][] = ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"];
-
 /** a person for an app account or requester, with a tone that stays put for the same id. */
 export function appAccountPerson(id: string, username: string): PersonView {
-  let hash = 0x811c9dc5;
-  for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
   const name = username.trim() || id.slice(0, 12);
   return {
     id,
     name,
     initials: name.split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toUpperCase(),
-    tone: TONES[(hash >>> 0) % TONES.length],
+    tone: accentToneFor(id),
     description: "",
   };
 }

@@ -33,6 +33,16 @@
       "wire": { "plaintext": false }
     } } },
     { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
-    { "peer": "nancy", "expect": { "chat": { "page": { "texts": "now with the phone,before the phone" } } } }
+    { "peer": "nancy", "expect": { "chat": { "page": { "texts": "now with the phone,before the phone" } } } },
+    { "peer": "nancy", "do": "muteChat", "args": { "with": "sluggo", "on": true } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "chat": {
+      "threads": [{ "with": ["sluggo"], "muted": true }]
+    } } },
+    { "peer": "nancy.phone", "do": "muteChat", "args": { "with": "sluggo", "on": false } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "chat": {
+      "threads": [{ "with": ["sluggo"], "muted": false }]
+    } } }
   ]
 }

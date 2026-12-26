@@ -36,10 +36,15 @@ pub(super) fn notification_for(
         _ => NotificationUrgency::Normal,
     };
     let title = InboxMessage::key("inbox-notification-open");
-    let hidden = policy.preview == Some(NotificationPreview::Hidden);
-    let actor = (!hidden).then(|| row.from.clone()).flatten();
-    let group_key =
-        serde_json::json!([row.kind, row.app, actor.as_ref().map(|person| &person.id)]).to_string();
+    let chat = row.kind == "chat-message";
+    let hidden = policy.preview == Some(NotificationPreview::Hidden)
+        || (chat && policy.preview != Some(NotificationPreview::Full));
+    let actor = (!hidden || chat).then(|| row.from.clone()).flatten();
+    let group_key = if chat {
+        serde_json::json!([row.kind, row.target.id]).to_string()
+    } else {
+        serde_json::json!([row.kind, row.app, actor.as_ref().map(|person| &person.id)]).to_string()
+    };
     Some(Notification {
         id: row.id.clone(),
         entry_id: row.id.clone(),

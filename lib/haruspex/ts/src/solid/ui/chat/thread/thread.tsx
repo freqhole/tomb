@@ -15,6 +15,7 @@ import {
   DEFAULT_CHAT_UNREAD_DISMISS_MS,
   findUnreadDividerId,
   flattenMessageDays,
+  newestOwnId,
   placeDelivery,
   placeReadReceipts,
 } from "./thread-logic.js";
@@ -91,6 +92,7 @@ function Conversation(props: ChatThreadProps) {
   const dividerId = () => unreadBeforeId() ?? lastDivider();
   const receipts = createMemo(() => placeReadReceipts(messages()));
   const delivery = createMemo(() => placeDelivery(messages()));
+  const newestOwn = createMemo(() => newestOwnId(messages()));
   const loaded = createMemo(() => new Set(messages().map(message => message.id)));
   const reactions = createReactionLayer(props, messages);
   const jump = createFlash();
@@ -202,6 +204,7 @@ function Conversation(props: ChatThreadProps) {
             sameMinute={entry().sameMinute}
             readers={receipts().get(entry().message.id)}
             deliveredTo={delivery()?.id === entry().message.id ? delivery()?.to : undefined}
+            newestOwn={newestOwn() === entry().message.id}
             onOpenReactions={reactions.open()}
             onJumpTo={entry().message.reply && loaded().has(entry().message.reply!.id) ? jumpTo : undefined}
             flash={jump.id() === entry().message.id}

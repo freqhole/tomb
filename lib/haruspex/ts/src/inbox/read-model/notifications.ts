@@ -15,11 +15,12 @@ export function notificationFor(entry: InboxEntry, policy: NotificationPolicy, n
     minute >= quiet.start || minute < quiet.end)) return;
   const urgency = kind === "security" ? "alert" : kind === "system" ? "info" : "normal";
   const title = { key: "inbox-notification-open" } as const;
-  const hidden = policy.preview === "hidden";
+  const chat = kind === "chat-message";
+  const hidden = policy.preview === "hidden" || (chat && policy.preview !== "full");
   return {
     id, entryId: id, kind, urgency, ...(app === undefined ? {} : { app }),
-    ...(!hidden && from ? { actor: from } : {}), title, body: hidden ? title : summary,
-    groupKey: JSON.stringify([kind, app ?? null, hidden ? null : from?.id ?? null]), createdAt,
+    ...((!hidden || chat) && from ? { actor: from } : {}), title, body: hidden ? title : summary,
+    groupKey: JSON.stringify(chat ? [kind, target.id] : [kind, app ?? null, hidden ? null : from?.id ?? null]), createdAt,
     target,
   };
 }

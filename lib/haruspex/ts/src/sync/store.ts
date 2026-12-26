@@ -9,7 +9,7 @@ import { isJsonValue } from "../social/policy/json.js";
 import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
 import { SYNC_KINDS, mergeRecord, stampLabels, type SyncKind, type SyncRecord } from "./merge.js";
 import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
-import { activityFields, chatReadFields, equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord,
+import { activityFields, chatMuteFields, chatReadFields, equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord,
   settingsFields, toSocialSyncRecord, type DeviceActivity } from "./records.js";
 import { itemKey } from "./summary.js";
 import type { SyncItem } from "./messages.js";
@@ -20,9 +20,10 @@ type ChatReadMarker = z.output<typeof chatReadFields>["upTo"];
 
 type SocialSyncRecord = Parameters<typeof projectSocialRecord>[0];
 type FieldsKind = "own_profile" | "peer_settings";
+type MergedKind = FieldsKind | "chat_mute";
 const FIELDS_KINDS = ["own_profile", "peer_settings"] as const;
 const SOCIAL_KINDS = ["friend_edge", "pending_request", "outbound_request"] as const;
-const OPAQUE_KINDS = ["device_activity", "chat_read", "ignored_identity", "inbox_entry_state"] as const;
+const OPAQUE_KINDS = ["device_activity", "chat_read", "chat_mute", "ignored_identity", "inbox_entry_state"] as const;
 const noticeLimits = { ...DEFAULT_RECORD_LIMITS, maxBytes: 512 * 1024 };
 const noticeSchema = z.array(z.strictObject({
   id: z.string(), kind: z.enum(SYNC_KINDS), recordId: z.string(), field: z.string(),
@@ -96,8 +97,8 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     return result;
   }
 
-  async function readFieldRecord(tx: SocialTransaction, kind: FieldsKind): Promise<SyncRecord | undefined> {
-    const row = await tx.loadOpaque(kind, RecordIdSchema.parse(kind), DEFAULT_RECORD_LIMITS);
+  async function readFieldRecord(tx: SocialTransaction, kind: MergedKind, id: string = kind): Promise<SyncRecord | undefined> {
+    const row = await tx.loadOpaque(kind, RecordIdSchema.parse(id), DEFAULT_RECORD_LIMITS);
     if (row === null) return;
     const parsed = parseSyncRecord(row.value);
     if (!parsed || parsed.kind !== kind) throw new Error("invalid stored sync record");
@@ -189,24 +190,38 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
   }
 
   async function updateFields(
-    tx: SocialTransaction, kind: FieldsKind, change: Record<string, unknown>, force = false,
+    tx: SocialTransaction, kind: MergedKind, change: Record<string, unknown>, force = false, id: string = kind,
   ): Promise<SyncRecord | undefined> {
-    const fields = (kind === "own_profile" ? profileFields : settingsFields).parse(change);
-    const held = await readFieldRecord(tx, kind);
+    const fields = (kind === "own_profile" ? profileFields : kind === "peer_settings" ? settingsFields : chatMuteFields).parse(change);
+    const held = await readFieldRecord(tx, kind, id);
     if (held) seed([held]);
     const changed = Object.entries(fields).filter(([key, value]) =>
       value !== undefined && (force || !equalValue(held?.record[key], value)));
     if (!changed.length) return;
     const now = clock.now();
     const next = mark({ kind, record: {
-      id: kind, v: 1, deleted_at: null, hlc: "", origin: null,
+      id, v: 1, deleted_at: null, hlc: "", origin: null,
       ...held?.record, ...Object.fromEntries(changed), rev: (held?.record.rev ?? -1) + 1, updated_at: now,
     } }, now);
     const record = { ...next.record, field_hlc: {
       ...held?.record.field_hlc, ...Object.fromEntries(changed.map(([key]) => [key, next.record.hlc])),
     } };
-    await putOpaque(tx, kind, { kind, record }, now);
+    await putOpaque(tx, kind, { kind, record }, now, undefined, id);
     return { kind, record };
+  }
+
+  async function writeChatRead(tx: SocialTransaction, thread: string, upTo: ChatReadMarker): Promise<SyncRecord | undefined> {
+    const held = (await opaqueRows(tx, "chat_read")).find(({ record }) => record.id === thread);
+    const marker = held && chatReadFields.parse({ upTo: held.record.upTo }).upTo;
+    if (marker && (marker.at > upTo.at || (marker.at === upTo.at && marker.id >= upTo.id))) return;
+    if (held) seed([held]);
+    const now = clock.now();
+    const next = mark({ kind: "chat_read", record: {
+      ...chatReadFields.parse({ upTo }), id: thread, v: 1, rev: (held?.record.rev ?? -1) + 1,
+      updated_at: now, deleted_at: null, hlc: "", origin: null,
+    } }, now);
+    await putOpaque(tx, next.kind, next, now, undefined, thread);
+    return next;
   }
 
   return {
@@ -300,22 +315,15 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         return next;
       }, (next) => next.length > 0),
     /** moves a thread's read marker forward; undefined when it already reads that far. */
-    writeChatRead: (thread: string, upTo: ChatReadMarker) => transact(async (tx): Promise<SyncRecord | undefined> => {
-      const held = (await opaqueRows(tx, "chat_read")).find(({ record }) => record.id === thread);
-      const marker = held && chatReadFields.parse({ upTo: held.record.upTo }).upTo;
-      if (marker && (marker.at > upTo.at || (marker.at === upTo.at && marker.id >= upTo.id))) return;
-      if (held) seed([held]);
-      const now = clock.now();
-      const next = mark({ kind: "chat_read", record: {
-        ...chatReadFields.parse({ upTo }), id: thread, v: 1, rev: (held?.record.rev ?? -1) + 1,
-        updated_at: now, deleted_at: null, hlc: "", origin: null,
-      } }, now);
-      await putOpaque(tx, next.kind, next, now, undefined, thread);
-      return next;
-    }, Boolean),
+    writeChatRead: (thread: string, upTo: ChatReadMarker, tx?: SocialTransaction) =>
+      tx ? writeChatRead(tx, thread, upTo) : transact((held) => writeChatRead(held, thread, upTo), Boolean),
     /** each thread's read marker, by thread id. */
     chatReads: () => transact(async (tx) => new Map((await opaqueRows(tx, "chat_read")).map(({ record }) =>
       [record.id, chatReadFields.parse({ upTo: record.upTo }).upTo]))),
+    chatMutes: () => transact(async (tx) => new Map((await opaqueRows(tx, "chat_mute")).map(({ record }) =>
+      [record.id, chatMuteFields.parse({ muted: record.muted }).muted]))),
+    writeChatMute: (thread: string, muted: boolean) =>
+      transact((tx) => updateFields(tx, "chat_mute", { muted }, false, thread), Boolean),
     apply: (batch: readonly unknown[], sender: PeerKey, kinds: readonly SyncKind[]) => transact(async (tx): Promise<SyncApplyResult> => {
       const { records, social } = await all(tx);
       const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [], notOwn: [], truncated: 0 };

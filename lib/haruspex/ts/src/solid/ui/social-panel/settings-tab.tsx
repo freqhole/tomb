@@ -11,12 +11,11 @@ import { BackButton } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.jsx";
 import { HostBackProvider, useHostBack, type HostBackStep } from "../shared/host-back.jsx";
 import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "../settings/hub/settings-hub.jsx";
-import { ConnectionRow } from "../settings/connection-row.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 
 export function SettingsTab(props: {
-  view: Pick<PeerSnapshot, "settings" | "self" | "connection" | "devices" | "access">;
-  panel: Pick<SettingsHubProps, "onLinkDevice" | "security"> & {
+  view: Pick<PeerSnapshot, "settings" | "self" | "devices" | "access">;
+  panel: Pick<SettingsHubProps, "onLinkDevice" | "security" | "notifications"> & {
     devices?: JSX.Element;
     apps?: ComponentProps<typeof ConnectedApps>;
     peer: Peer | RemotePeer;
@@ -70,7 +69,6 @@ export function SettingsTab(props: {
     const value = privacy().reachability.value;
     return value === "open" ? "everyone" : value;
   };
-  const connectionStatus = () => props.view.connection === "connecting" ? "starting" : props.view.connection;
   let hub: HTMLDivElement | undefined;
   let backButton: HTMLButtonElement | undefined;
   // nested screens (an app or a device) hand their own back step to this one button.
@@ -131,7 +129,6 @@ export function SettingsTab(props: {
     <>
     <Show when={layout?.wide() || !active()}>
       <div ref={element => { hub = element; }}>
-        <ConnectionRow status={connectionStatus()} />
         <SettingsHub
           leadRows={[{ id: "profile", label: t("profile-view-title"), value: props.view.self.name, onOpen: () => open("profile") }]}
           accountRows={sections.filter(item => item.id !== "profile" && item.enabled())
@@ -156,6 +153,7 @@ export function SettingsTab(props: {
           security={props.panel.security}
           backup={props.backup}
           danger={props.danger}
+          notifications={props.panel.notifications}
         />
       </div>
     </Show>

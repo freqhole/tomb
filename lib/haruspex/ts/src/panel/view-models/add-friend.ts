@@ -1,5 +1,6 @@
 import type { ContactProfile } from "../../social/profile/contact-profile.js";
 import type { ProfileStatus } from "../../social/profile/profile.js";
+import type { AccentTone } from "../../state/accent-color.js";
 
 export type AddFriendTab = "link" | "nearby" | "id";
 export type AddFriendState = "composing" | "sending" | "pending" | "accepted" | "declined" | "expired" | "queued offline";
@@ -12,7 +13,7 @@ export interface PresentationCard extends Pick<ContactProfile, "name">, Partial<
 export interface PersonView extends PresentationCard {
   id: string;
   initials: string;
-  tone: "pink" | "violet" | "blue" | "green" | "orange" | "yellow" | "teal" | "rose";
+  tone: AccentTone;
   description: string; // needs: peer.profileDisclosure
   avatar?: string;
   avatarPending?: boolean;

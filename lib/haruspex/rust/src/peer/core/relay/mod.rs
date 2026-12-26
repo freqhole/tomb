@@ -684,6 +684,20 @@ pub(super) async fn hand_off(
     Ok(hand_off_item(ctx, &item).await? > 0)
 }
 
+/// the relays this peer uses, in order and without repeats; the first is the default hub.
+pub(super) async fn relays_in_use(ctx: &Context) -> Result<Vec<PeerKey>, PeerError> {
+    let Some(options) = relay_options(ctx) else {
+        return Ok(Vec::new());
+    };
+    let stored = super::settings::load(ctx.options.store.as_ref()).await?;
+    let mut seen = HashSet::new();
+    Ok(settings::configured(options, stored.relays)
+        .into_iter()
+        .filter(|relay| relay.policy == RelayUse::Use && seen.insert(relay.key.clone()))
+        .map(|relay| relay.key)
+        .collect())
+}
+
 fn candidates(
     configured: &[RelayConnection],
     ctx: &Context,

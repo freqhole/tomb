@@ -90,6 +90,9 @@ pub use chat::{
     SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
     CHAT_UNREAD_SCAN,
 };
+pub use devices::erase::{
+    EraseNotice, EraseOutcome, EraseRecipient, EraseReport, EraseRetract, WipePort, ERASE_WINDOW_MS,
+};
 pub use devices::link::host::{
     LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions,
     LinkRequestHook, NewDeviceLink,
@@ -168,6 +171,8 @@ pub struct PeerOptions {
     pub knock_store: Option<Arc<dyn crate::knock::KnockStore>>,
     /// authority for resources owned by this host; no remote admin fallback.
     pub admin_authority: Option<Arc<dyn crate::peer::admin::LocalAdminAuthority>>,
+    /// the host's deletion of this device's data; without one, `erase_device` is refused.
+    pub wipe: Option<Arc<dyn WipePort>>,
 }
 
 pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
@@ -226,6 +231,7 @@ impl PeerOptions {
             unlisted_apps: crate::social::UnlistedAppPolicy::Prompt,
             knock_store: None,
             admin_authority: None,
+            wipe: None,
         }
     }
 }

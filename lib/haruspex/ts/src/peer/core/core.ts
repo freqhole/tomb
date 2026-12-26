@@ -32,7 +32,7 @@ import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { Cancel } from "../ports.js";
 import { createPeerApps, type AppConsent, type PeerApps, type ScopedPeer } from "../apps.js";
 import { createConsent } from "./consent.js";
-import type { PeerAccessSnapshot, PeerResult, RelayConnections } from "../api.js";
+import type { EraseNotice, EraseReport, PeerAccessSnapshot, PeerResult, RelayConnections } from "../api.js";
 import { PEER_CORE_CALLER } from "./ids.js";
 import { settingsFields } from "../../sync/records.js";
 import { createKnocks } from "./knocks.js";
@@ -43,6 +43,7 @@ import { CHAT_CONTENT_TYPE, type PeerChat, type SealedThread, type ThreadSummary
 import { createChat, readThreads } from "./chat/service.js";
 import type { PeerBackup } from "../backup.js";
 import { createBackup } from "./backup/service.js";
+import { announceErase } from "./devices/erase.js";
 import type { OutboxChanged, OutboxCounts, OutboxKind, PeerOutbox } from "../outbox.js";
 import type { InboxCounts, PeerEvent, PeerInbox, PeerNotifications } from "../../inbox/read-model/contracts.js";
 import { createInboxService, type NotifyOptions } from "./notifications/service.js";
@@ -114,6 +115,8 @@ export interface PeerCore {
   /** testing: seals chat content the harness wrote and carries it like any item (rust's `send_content`). */
   sendSealedContent(to: PeerKey, body: Uint8Array): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
   restart(): Promise<void>;
+  /** removes this device, opts its backup out, announces, closes and wipes; see `PeerDevices`. */
+  eraseDevice(progress?: (notice: EraseNotice) => void): Promise<Exclude<CommandResult, { ok: true }> | { readonly ok: true; readonly value: EraseReport }>;
   close(): Promise<void>;
   idle(): Promise<void>;
   trace: TraceFeed;
@@ -142,6 +145,9 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     onInboxEntry(row) {
       if (inboxContext) inbox.add(row, inboxContext);
     },
+    onChatSound(row) {
+      if (inboxContext) inbox.sound(row, inboxContext);
+    },
     onEmergent: (item) => {
       if (item.count !== undefined) suppressed += item.count;
       else findings.push(item);
@@ -161,7 +167,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
   const chat = createChat(() => ready.then(() => ctx));
   const backup = createBackup(() => ready.then(() => ctx));
   const inbox = createInboxService(() => ready.then(() => ctx), () => ({
-    groups: core.groups, outbox: core.outbox, access: core.access,
+    groups: core.groups, outbox: core.outbox, access: core.access, chat: core.chat,
     respondToRequest: (requestId, action) => core.run({ kind: "respondToRequest", requestId, action }),
   }), options);
 
@@ -478,6 +484,24 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       await this.close();
       ready = open();
       await ready;
+    },
+    async eraseDevice(progress) {
+      const wipe = options.wipe;
+      if (wipe === undefined) return { ok: false, reason: "refused", detail: "no wipe port" };
+      // the removal is the only guard: a second erase finds this device no longer active.
+      const erased = await enqueue(async () => {
+        const current = await quiet();
+        const removed = await runCommand(current, { kind: "removeDevice", key: options.transport.self });
+        if (!removed.ok) return removed;
+        // the store is wiped next; a hub list that cannot be read leaves nothing to report.
+        const retracted = await backup.retractForErase(current).catch(() => []);
+        return { ok: true as const, retracted, notified: await announceErase(current, progress) };
+      });
+      if (!erased.ok) return erased;
+      await this.close().catch(() => undefined);
+      const wiped = await wipe().then(() => true, () => false);
+      const backupResults = erased.retracted.map(([hub, reason]) => ({ hub, outcome: reason?.code ?? "retracted" }));
+      return { ok: true, value: { notified: erased.notified, backup: backupResults, wiped } };
     },
     async close() {
       try {

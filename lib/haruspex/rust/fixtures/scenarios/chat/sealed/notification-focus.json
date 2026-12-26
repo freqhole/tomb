@@ -1,0 +1,32 @@
+{
+  "name": "notification-focus",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "setChatContext", "args": { "focused": true } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "elsewhere" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "chat": {
+      "threads": [{ "with": ["nancy"], "unread": 1, "muted": false }],
+      "alerts": { "sounds": 1, "notifications": 0 }
+    } } },
+    { "peer": "sluggo", "do": "setChatContext", "args": { "focused": true, "with": "nancy" } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "viewed" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "chat": {
+      "threads": [{ "with": ["nancy"], "unread": 0 }],
+      "alerts": { "sounds": 1, "notifications": 0 }
+    } } },
+    { "peer": "sluggo", "do": "setChatContext", "args": { "focused": false, "with": "nancy" } },
+    { "peer": "sluggo", "do": "muteChat", "args": { "with": "nancy", "on": true } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "muted" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "chat": {
+      "threads": [{ "with": ["nancy"], "unread": 1, "muted": true }],
+      "alerts": { "sounds": 1, "notifications": 0 }
+    } } }
+  ]
+}

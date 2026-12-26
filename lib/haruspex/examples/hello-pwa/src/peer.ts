@@ -14,4 +14,14 @@ export const bootstrap = openWebBootstrap({
     options.extra_alpns = ["haruspex/1"];
     return MiddenNode.create_with_options(options);
   },
+  // erase: the peer has closed, so every idb database and cache of this origin goes.
+  async wipe() {
+    const databases = await indexedDB.databases();
+    await Promise.all(databases.flatMap(({ name }) => name ? [new Promise<void>((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(name);
+      request.onsuccess = request.onblocked = () => resolve();
+      request.onerror = () => reject(request.error);
+    })] : []));
+    await Promise.all((await caches.keys()).map(key => caches.delete(key)));
+  },
 });

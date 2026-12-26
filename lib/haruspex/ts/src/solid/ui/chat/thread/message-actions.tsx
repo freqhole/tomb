@@ -47,15 +47,27 @@ export function createChatMessageMenu(): ChatMessageMenuState {
   };
 }
 
-const PASS_THROUGH = "a[href], input, textarea, select, [contenteditable], [data-own-menu]";
+const PASS_THROUGH = "a[href], input, textarea, select, [contenteditable]";
 
 // a right click, a touch long press and the context menu key open the row menu at the press point. links,
 // fields and selected text keep the browser menu.
 export function chatMessageGestures(menu: ChatMessageMenuState, enabled: () => boolean) {
   let point: Point | undefined;
-  const hold = holdHandlers(() => menu.setOpen(true, point), () => {});
+  let held = false;
+  const hold = holdHandlers(() => {
+    held = true;
+    menu.setOpen(true, point);
+  }, () => {});
   return {
+    // the click that ends a hold is swallowed, so holding a reaction chip or a quote only opens the menu.
+    onClickCapture(event: MouseEvent) {
+      if (!held) return;
+      held = false;
+      event.preventDefault();
+      event.stopPropagation();
+    },
     onPointerDown(event: PointerEvent) {
+      held = false;
       if (!enabled() || event.pointerType === "mouse") return;
       if (event.target instanceof Element && event.target.closest(PASS_THROUGH)) return;
       point = { x: event.clientX, y: event.clientY };

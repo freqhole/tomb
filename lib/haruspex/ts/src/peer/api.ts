@@ -71,6 +71,7 @@ export type PeerCapability =
   | "backupExport"
   | "connectionControl"
   | "destroyIdentity"
+  | "wipe"
   | "setProfile"
   | "avatarBlob"
   | "sendMessage"
@@ -136,6 +137,30 @@ export interface PeerDevices {
   removeDevice(key: PeerKey): Promise<PeerResult>;
   /** restores a suspended key, not a permanently removed key. also used to undo a disputed removal. */
   restoreDevice(key: PeerKey): Promise<PeerResult>;
+  /**
+   * removes this device, retracts its backup slot, tells its siblings, relays and friends within
+   * `ERASE_WINDOW_MS`, closes the peer and calls the host's `wipe` once. refuses with no side
+   * effects on the last active device. `progress` sees each recipient's outcome as it is known.
+   */
+  eraseDevice(progress?: (notice: EraseNotice) => void): Promise<PeerResult<EraseReport>>;
+}
+
+export type EraseRecipient = "device" | "relay" | "friend";
+/** `sent` means the frame left this device; device-ops carries no acknowledgement. */
+export type EraseOutcome = "sent" | "unreachable" | "timed_out" | "failed";
+
+export interface EraseNotice {
+  readonly peer: PeerKey;
+  readonly to: EraseRecipient;
+  readonly outcome: EraseOutcome;
+}
+
+export interface EraseReport {
+  readonly notified: readonly EraseNotice[];
+  /** one entry per hub asked to drop this device's backup slot: `retracted` or the backup reason code. */
+  readonly backup: readonly { readonly hub: PeerKey; readonly outcome: string }[];
+  /** false when the host's wipe failed; the device is removed either way. */
+  readonly wiped: boolean;
 }
 
 export interface PeerProfile {

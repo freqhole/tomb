@@ -5,6 +5,7 @@ import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import type { BackupStatus, PeerBackup } from "../../../../peer/backup.js";
 import { SettingsHub, type SettingsHubProps } from "./settings-hub.jsx";
+import { createNotificationControls } from "../../../../sounds/sounds.js";
 
 type SettingsModeProps = Extract<SettingsHubProps, { mode?: "settings" }>;
 
@@ -28,6 +29,17 @@ function settingsProps(overrides: Partial<SettingsModeProps> = {}): SettingsMode
 }
 
 describe("settings hub", () => {
+  it("renders the four notification switches in their own screen, not inside erase", () => {
+    const { host, dispose } = mount(() => <SettingsHub {...settingsProps({
+      screen: "notifications", notifications: createNotificationControls(),
+    })} />);
+    try {
+      expect(host.querySelector("h2")?.textContent).toBe("notifications");
+      expect(host.querySelectorAll('[role="switch"]')).toHaveLength(4);
+      expect(host.querySelector(".hx-danger-zone")).toBeNull();
+    } finally { dispose(); }
+  });
+
   it("uses the backup facade, dismisses the one-time code, and only previews a restored bundle", async () => {
     const off: BackupStatus = { state: "off", hub: null, lastOkAt: null, seq: 0, generation: 0, pending: false, reason: null };
     const on: BackupStatus = { ...off, state: "on", pending: true, generation: 1 };

@@ -13,6 +13,7 @@ const files = (dir: string) => readdirSync(new URL(`${dir}/`, scenarioDir))
   .filter((name) => name.endsWith(".json")).sort().map((name) => `${dir}/${name}`);
 const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
+const backupDevices = "backup/erase-device-retracts-backup.json";
 
 describe("shared access scenarios", () => {
   setupKnockStoreTestEnvironment();
@@ -51,7 +52,7 @@ describe.skipIf(!inject("sealWasm"))("shared sealed chat scenarios through the r
 });
 
 describe("shared scenarios through the peer facade", () => {
-  it.each([...files("."), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("outbox"), ...files("chat"), ...files("backup"), retry])("%s", async (file) => {
+  it.each([...files("."), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
     const scenario = parseScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
     const world = buildWorld(scenario.cast, previousPeers(scenario), scenario.peers);
     try {
@@ -68,7 +69,7 @@ describe("shared scenarios through the peer facade", () => {
     }
   });
 
-  it.each([...files("devices").filter((name) => name !== retry), groupDevices])("%s", async (file) => {
+  it.each([...files("devices").filter((name) => name !== retry), groupDevices, backupDevices])("%s", async (file) => {
     const scenario = parseDeviceScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
     const world = await buildDeviceWorld(scenario);
     try {

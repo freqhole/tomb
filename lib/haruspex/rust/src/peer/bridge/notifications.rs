@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::{
     inbox::read_model::{
         InboxCommandError, InboxEntryState, InboxFilter, InboxListOptions, InboxResult,
-        NotificationPolicy, PeerEventListener,
+        NotificationContext, NotificationPolicy, PeerEventListener,
     },
     peer::{
         bootstrap::{Bootstrap, BootstrapState},
@@ -137,6 +137,16 @@ pub(super) async fn set_policy(core: &PeerCore, input: Value) -> Result<Value, B
     let policy: NotificationPolicy = serde_json::from_value(policy)
         .map_err(|_| command_error(InboxCommandError::InvalidPolicy))?;
     result(core.notifications().set_policy(policy).await)
+}
+
+pub(super) async fn set_context(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Input {
+        context: NotificationContext,
+    }
+    let Input { context } = params(input)?;
+    core.notifications().set_context(context).await?;
+    Ok(json!({ "ok": true }))
 }
 
 #[derive(Default)]

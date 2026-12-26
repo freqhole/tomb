@@ -8,6 +8,8 @@ import { DangerZone } from "./danger-zone.jsx";
 import { SegmentedChoice } from "./segmented-choice.jsx";
 import { SettingsScreen } from "./settings-screen.jsx";
 import { ToggleRow } from "./toggle-row.jsx";
+import { NotificationSettings } from "./notifications/notification-settings.jsx";
+import { createNotificationControls } from "../../../sounds/sounds.js";
 
 function mount(view: () => JSX.Element) {
   const host = document.createElement("div");
@@ -17,6 +19,42 @@ function mount(view: () => JSX.Element) {
 }
 
 describe("settings pieces", () => {
+  it("offers exactly the notification master and three independent sounds, preserving them while disabled", () => {
+    const controls = createNotificationControls();
+    const { host, dispose } = mount(() => <NotificationSettings controls={controls} />);
+    try {
+      const switches = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="switch"]'));
+      expect(switches).toHaveLength(4);
+      expect(host.textContent).toContain("friend came online");
+      expect(host.textContent).toContain("new notification");
+      expect(host.textContent).toContain("new chat message");
+      for (const toggle of switches.slice(1)) {
+        toggle.click();
+        expect(toggle.getAttribute("aria-checked")).toBe("false");
+      }
+      switches[0].click();
+      expect(switches.slice(1).every(toggle => toggle.disabled)).toBe(true);
+      switches[0].click();
+      expect(switches.slice(1).every(toggle => !toggle.disabled && toggle.getAttribute("aria-checked") === "false")).toBe(true);
+      switches[2].click();
+      expect(controls.read()).toEqual({ enabled: true, friendOnline: false, notification: true, chatMessage: false });
+      controls.update({ enabled: false });
+      expect(switches[0].getAttribute("aria-checked")).toBe("false");
+    } finally { dispose(); }
+  });
+
+  it("shows save failures and keeps the old notification preference", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const controls = createNotificationControls({ save: () => { throw new Error("quota"); } });
+    const { host, dispose } = mount(() => <NotificationSettings controls={controls} />);
+    try {
+      host.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(controls.read().enabled).toBe(true);
+      expect(error).toHaveBeenCalledOnce();
+    } finally { dispose(); error.mockRestore(); }
+  });
+
   it("marks the selected segment and reports a new choice", () => {
     const onChange = vi.fn();
     const { host, dispose } = mount(() => (

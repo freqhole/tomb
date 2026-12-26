@@ -28,3 +28,9 @@ button.hx-avatar-stack:focus-visible { outline: var(--hx-border-focus) solid var
 .hx-avatar-stack .hx-avatar { outline-width: var(--hx-border-thin); outline-offset: calc(-1 * var(--hx-border-thin)); }
 .hx-avatar-stack__overflow { font-weight: 400; }
 .hx-avatar-stack [data-glyph]::before { content: attr(data-glyph); }
+/* muted: no fill, a thin ring in the border color and a faded initial */
+.hx-avatar-stack .hx-avatar-stack__member.hx-avatar[data-muted="true"] {
+  outline-color: var(--hx-border);
+  background: var(--hx-surface);
+  color: var(--hx-text-muted);
+}

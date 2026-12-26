@@ -205,6 +205,11 @@ export { RequestList, type RequestListClasses, type RequestListEntry, type Reque
 export { EmptyState, type EmptyStateClasses, type EmptyStateProps } from "./shared/empty-state.jsx";
 export { SegmentedChoice, type SegmentedChoiceClasses, type SegmentedChoiceOption, type SegmentedChoiceProps } from "./settings/segmented-choice.jsx";
 export { ToggleRow, type ToggleRowClasses, type ToggleRowProps } from "./settings/toggle-row.jsx";
+export { NotificationSettings } from "./settings/notifications/notification-settings.jsx";
+export { createNotificationControls, DEFAULT_NOTIFICATION_PREFERENCES, silentSoundPort, type NotificationControls, type NotificationPreferences, type NotificationSound, type SoundNotification, type SoundPort } from "../../sounds/sounds.js";
+export { createWebAudioSoundPort } from "../../sounds/web-audio.js";
+export { notificationPreferenceStorage } from "../../sounds/preferences.js";
+export { useNotificationContext } from "./social-panel/notification-context.js";
 export { ReachabilityChoice, type ReachabilityChoiceProps } from "./settings/reachability-choice.jsx";
 export { PresenceAudienceChoice, type PresenceAudienceChoiceProps } from "./settings/presence-audience-choice.jsx";
 export { RelaySettings, type RelaySettingsProps } from "./settings/relay-settings.jsx";

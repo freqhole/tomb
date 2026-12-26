@@ -1,7 +1,8 @@
-import { createEffect, createMemo, createSignal, on, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { joinClasses } from "../../join-classes.js";
-import { MemberAvatarStack, memberInitial } from "../../people/member-avatar-stack.jsx";
+import { avatarColor } from "../../people/avatar-accent.js";
+import { avatarStackNames, MemberAvatarStack, memberInitial } from "../../people/member-avatar-stack.jsx";
 import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
 import { HxPresentationCard } from "../../presentation/presentation-card.jsx";
 import { useDateFormatter, useT } from "../../i18n/context.jsx";
@@ -16,6 +17,9 @@ import {
   createChatMessageMenu,
 } from "./message-actions.jsx";
 import { ChatQuote } from "./reply-quote.jsx";
+
+// how long the newest message's sent or delivered check stays before it fades.
+export const CHAT_STATUS_FADE_MS = 5000;
 
 // pointer and context menu events on a message row, so a host overlay can anchor to the row element.
 export type ChatMessagePointerEvent = PointerEvent | MouseEvent;
@@ -43,8 +47,10 @@ interface ChatMessageRowProps extends ChatMessageRowOptions {
   // sent in the same minute as the previous message of the run, so its time is not repeated.
   sameMinute?: boolean;
   readers?: readonly ChatReader[];
-  // group threads: who the newest own message reached.
+  // group threads: who the newest own message reached and has not read yet; empty when everyone read it.
   deliveredTo?: readonly ChatReader[];
+  // the newest own message: the only one whose sent or delivered check shows (and then fades).
+  newestOwn?: boolean;
   // the thread's shared reaction overlay; adds "react" to the bar and the menu.
   onOpenReactions?(messageId: string, anchor: HTMLElement, trigger: HTMLElement): void;
   // set when the quoted message is loaded.
@@ -75,6 +81,36 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
   const extras = createMemo(() => {
     const render = props.renderExtras;
     return render && untrack(() => render(message));
+  });
+  // failed (it carries retry) and pending show on any row; sent and delivered only on the newest, then fade.
+  const status = () => {
+    const current = message.direction === "own" ? message.status : undefined;
+    return current === "failed" || current === "pending" || props.newestOwn ? current : undefined;
+  };
+  const [settled, setSettled] = createSignal(false);
+  createEffect(on(status, current => {
+    setSettled(false);
+    if (current !== "sent" && current !== "delivered") return;
+    const timer = setTimeout(() => setSettled(true), CHAT_STATUS_FADE_MS);
+    onCleanup(() => clearTimeout(timer));
+  }));
+  // one receipt row: delivered (muted) first, then read; a read implies delivery.
+  const receipt = createMemo(() => {
+    const read = props.readers ?? [];
+    const delivered = props.deliveredTo ?? [];
+    if (!read.length && !delivered.length) return undefined;
+    const everyone = !!props.deliveredTo && !delivered.length;
+    const readLabel = everyone ? t("chat-read-by-everyone") : read.length ? t("chat-read-by", { name: avatarStackNames(read) }) : "";
+    const deliveredLabel = delivered.length ? t("chat-delivered-to", { name: avatarStackNames(delivered) }) : "";
+    return {
+      kind: read.length ? "read" as const : "delivered" as const,
+      label: everyone ? readLabel : read.length ? names("chat-read-by", read) : names("chat-delivered-to", delivered),
+      title: [readLabel, deliveredLabel].filter(Boolean).join(" · "),
+      members: [
+        ...delivered.map(member => ({ ...member, muted: true, title: t("chat-delivered-to", { name: member.name }) })),
+        ...read.map(member => ({ ...member, title: t("chat-read-by", { name: member.name }) })),
+      ],
+    };
   });
   let element: HTMLElement | undefined;
   const menu = createChatMessageMenu();
@@ -112,7 +148,10 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
   return (
     <Dynamic
       component={props.element}
-      ref={(el: HTMLElement) => (element = el)}
+      ref={(el: HTMLElement) => {
+        element = el;
+        el.addEventListener("click", gestures.onClickCapture, true);
+      }}
       class="hx-chat-messages__message"
       data-message-id={message.id}
       data-direction={message.direction}
@@ -158,7 +197,8 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
             fallback={
               <Show when={message.direction === "own" && props.self} fallback={
                 <Show when={message.direction === "theirs" && message.authorId} fallback={
-                  <span class={joinClasses("hx-avatar", message.accent && `hx-avatar--${message.accent}`)} aria-hidden="true">
+                  <span class={joinClasses("hx-avatar", avatarColor({ id: name(), accent: message.accent }).class)}
+                    style={avatarColor({ id: name(), accent: message.accent }).style} aria-hidden="true">
                     {memberInitial(name())}
                   </span>
                 }>
@@ -175,8 +215,8 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
             }}
           </Show>
         </Show>
-        <Show when={message.direction === "own" && message.status}>
-          {status => <ChatMessageStatusIcon status={status()} />}
+        <Show when={status()}>
+          {current => <ChatMessageStatusIcon status={current()} settled={settled()} />}
         </Show>
       </div>
       <div class="hx-chat-messages__body">
@@ -231,11 +271,15 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
       <Show when={items().length > 0 || reply()}>
         <ChatMessageActionBar message={props.message} items={items()} menu={menu} onReact={react()} onReply={reply()} />
       </Show>
-      <Show when={props.readers?.length ? props.readers : undefined}>
-        {list => <ChatReceiptRow kind="read" label={names("chat-read-by", list())} members={list()} showNames={props.showReaderNames} />}
-      </Show>
-      <Show when={props.deliveredTo?.length ? props.deliveredTo : undefined}>
-        {list => <ChatReceiptRow kind="delivered" label={names("chat-delivered-to", list())} members={list()} showNames={props.showReaderNames} />}
+      <Show when={receipt()}>
+        {row => (
+          <div class="hx-chat-messages__readers" data-receipt={row().kind}>
+            <Show when={props.showReaderNames}>
+              <span>{row().label}</span>
+            </Show>
+            <MemberAvatarStack members={row().members} size="sm" max={5} ring={false} title={row().title} />
+          </div>
+        )}
       </Show>
     </Dynamic>
   );
@@ -254,18 +298,6 @@ function currentMessage(read: () => ChatMessage): ChatMessage {
   });
 }
 
-// the stacked avatars under a message: "read by ..." or "delivered to ...".
-function ChatReceiptRow(props: { kind: "read" | "delivered"; label: string; members: readonly ChatReader[]; showNames?: boolean }) {
-  return (
-    <div class="hx-chat-messages__readers" data-receipt={props.kind}>
-      <Show when={props.showNames}>
-        <span>{props.label}</span>
-      </Show>
-      <MemberAvatarStack members={props.members} size="sm" max={5} ring={false} title={props.showNames ? props.label : undefined} />
-    </div>
-  );
-}
-
 // factories, so each row gets its own nodes.
 const STATUS_ICONS: Record<ChatMessageStatus, () => JSX.Element> = {
   pending: () => <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.2l2 1.3" /></>,
@@ -275,11 +307,11 @@ const STATUS_ICONS: Record<ChatMessageStatus, () => JSX.Element> = {
 };
 
 // the delivery state of an outgoing message, in the gutter lane under the avatar or next to the time.
-function ChatMessageStatusIcon(props: { status: ChatMessageStatus }) {
+function ChatMessageStatusIcon(props: { status: ChatMessageStatus; settled?: boolean }) {
   const t = useT();
   const label = () => t(`chat-${props.status}`);
   return (
-    <span class="hx-chat-messages__status" data-status={props.status} title={label()}>
+    <span class="hx-chat-messages__status" data-status={props.status} data-settled={props.settled ? "true" : undefined} title={label()}>
       <svg class="hx-chat-messages__status-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
         {STATUS_ICONS[props.status]()}
       </svg>

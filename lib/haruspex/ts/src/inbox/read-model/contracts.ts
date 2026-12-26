@@ -7,6 +7,7 @@ export type InboxEntryState = typeof INBOX_STATES[number];
 export type InboxKind =
   | "friend-request" | "request-outcome" | "request-failed" | "group-invite" | "share"
   | "knock" | "knock-outcome" | "admin-event" | "security" | "device-link" | "system"
+  | "chat-message"
   | `app:${string}/${string}`;
 type InboxMessageKey = Extract<MessageKey, `inbox-summary-${string}` | `inbox-notification-${string}` | "policy-update-required-detail">;
 export type InboxMessage = { [K in InboxMessageKey]: { key: K } &
@@ -85,12 +86,18 @@ export interface Notification {
 }
 export type NotificationSink = (notification: Notification) => void;
 export type NotificationFilter = (notification: Notification) => boolean;
+export interface NotificationContext {
+  readonly focused: boolean;
+  readonly thread?: string;
+}
 export type PeerEvent = { readonly type: "inbox.entry"; readonly entry: InboxEntry } |
-  { readonly type: "notification"; readonly notification: Notification };
+  { readonly type: "notification"; readonly notification: Notification } |
+  { readonly type: "chat.sound"; readonly notification: Notification };
 export interface PeerNotifications {
   list(filter?: NotificationFilter): Promise<readonly Notification[]>;
   subscribe(listener: NotificationSink, filter?: NotificationFilter): () => void;
   markRead(entryId: string): Promise<InboxResult>;
   policy(): Promise<NotificationPolicy>;
   setPolicy(policy: NotificationPolicy): Promise<InboxResult>;
+  setContext(context: NotificationContext): Promise<InboxResult>;
 }

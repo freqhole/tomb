@@ -50,6 +50,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
         ],
         "device_activity" => &["lastActiveAt", "app", "platform"],
         "chat_read" => &["upTo"],
+        "chat_mute" => &["muted"],
         _ => &[],
     }
 }
@@ -302,6 +303,12 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
             .fields
             .get("upTo")
             .is_some_and(|value| chat_marker(value).is_some()),
+        SyncKind::ChatMute => {
+            (1..=128).contains(&item.id.chars().count())
+                && envelope.deleted_at.is_none()
+                && body.fields.get("muted").is_some_and(Value::is_boolean)
+                && body.field_hlc.contains_key("muted")
+        }
         SyncKind::InboxEntryState => {
             valid_inbox_id(&item.id)
                 && envelope.deleted_at.is_none()
@@ -344,6 +351,7 @@ pub(super) fn valid_inbox_id(id: &str) -> bool {
                         | "security"
                         | "device-link"
                         | "system"
+                        | "chat-message"
                 )
         })
 }
@@ -357,6 +365,39 @@ pub(super) fn entry_status(row: &SyncRecord) -> Option<crate::inbox::read_model:
 #[cfg(test)]
 mod tests {
     use super::parse;
+
+    #[test]
+    fn chat_mute_rejects_unknown_versions_and_merges_newer_values() {
+        use crate::{
+            identity::Ed25519Signer,
+            sync::merge::{merge_record, MergeResult},
+        };
+        use serde_json::json;
+        let key = Ed25519Signer::from_seed(&[5; 32])
+            .key()
+            .canonical_text()
+            .unwrap();
+        let record = |at: u64, muted: bool| {
+            let hlc = format!("{at:016}:0000000000000000:{key}");
+            json!({ "kind": "chat_mute", "record": {
+                "id": "thread", "v": 1, "rev": 0, "updated_at": at,
+                "deleted_at": null, "origin": key, "hlc": hlc,
+                "field_hlc": { "muted": hlc }, "muted": muted
+            } })
+        };
+        let first = record(1000, true);
+        assert!(parse(first.clone(), 6).is_none());
+        let mut future = first.clone();
+        future["record"]["v"] = json!(2);
+        assert!(parse(future, 7).is_none());
+        let held = parse(first, 7).unwrap();
+        let newer = parse(record(1001, false), 7).unwrap();
+        let merged = merge_record(Some(&held), &newer, 1001);
+        assert!(
+            matches!(merged, MergeResult::Merge(row) | MergeResult::Restamp(row)
+            if row.record.fields["muted"] == false)
+        );
+    }
 
     #[test]
     fn shared_notification_records_keep_policy_and_gate_per_entry_lww() {
@@ -374,8 +415,9 @@ mod tests {
         .unwrap();
         let spec = &fixture["sync"];
         let v = spec["version"].as_u64().unwrap() as u32;
-        assert_eq!(v, DEVICE_SYNC_VERSION);
+        assert!(v <= DEVICE_SYNC_VERSION);
         let old = spec["previousVersion"].as_u64().unwrap() as u32;
+        assert_eq!(v, old + 1);
         let key = Ed25519Signer::from_seed(&[5; 32])
             .key()
             .canonical_text()

@@ -97,6 +97,10 @@
             "types": "./dist/peer/peer.d.ts",
             "import": "./dist/peer/peer.js"
         },
+        "./sounds": {
+            "types": "./dist/sounds/sounds.d.ts",
+            "import": "./dist/sounds/sounds.js"
+        },
         "./peer/bootstrap": {
             "types": "./dist/peer/bootstrap/bootstrap.d.ts",
             "import": "./dist/peer/bootstrap/bootstrap.js"

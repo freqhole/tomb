@@ -80,6 +80,8 @@ pub struct BootstrapOptions {
     pub limits: SocialLimits,
     /// sealed chat is enabled by default when the `seal` feature is compiled.
     pub chat: bool,
+    /// the host's deletion of this device's data for `erase_device`; without one, erase is refused.
+    pub wipe: Option<Arc<dyn crate::peer::WipePort>>,
 }
 
 impl BootstrapOptions {
@@ -99,6 +101,7 @@ impl BootstrapOptions {
             discovery: None,
             limits: SocialLimits::default(),
             chat: true,
+            wipe: None,
         }
     }
 }
@@ -586,6 +589,7 @@ impl BootstrapRuntime for Runtime {
             .unwrap_or(PresenceAudience::Friends);
         options.on_change = self.options.on_change.clone();
         options.limits = self.options.limits;
+        options.wipe = self.options.wipe.clone();
         let peer = PeerCore::open(options).map_err(BootstrapError::failed)?;
         if let Some(status) = self
             .seed

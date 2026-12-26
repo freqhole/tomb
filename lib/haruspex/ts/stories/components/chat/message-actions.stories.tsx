@@ -11,7 +11,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { people } from "../../_data/cast";
 import { storyTranslator } from "../../_support/pseudo";
-import { actionsThread, at, byDay, groupSeenThread, own, quickReactionOptions, seenThread } from "./fixtures";
+import { actionsThread, at, byDay, groupAllSeenThread, groupSeenThread, own, quickReactionOptions, reactionKeys, seenThread } from "./fixtures";
 
 // the events spec caps reaction keys per sender.
 const REACTION_KEYS_PER_SENDER = 16;
@@ -113,7 +113,7 @@ const meta = {
   component: MessageActionsDemo,
   tags: ["autodocs"],
   parameters: {
-    docs: { description: { component: "reply, react, copy, edit and delete on a message. a mouse gets a bar on the row's top edge (react, reply, more); a right click, a long press or the context menu key opens the same menu at the press point. edit and delete for everyone are on your own messages only, edit stops after 10 edits. the composer carries the reply quote or the edit, escape cancels it. under your messages, \"read by\" and \"delivered to\" rows show who it reached. data and events are fake; needs: peer.chat.send({ replyTo }), peer.chat.edit, peer.chat.remove, peer.chat.react, peer.chat.markRead." } },
+    docs: { description: { component: "reply, react, copy, edit and delete on a message. a mouse gets a bar on the row's top edge (react, reply, more); a right click, a long press or the context menu key opens the same menu at the press point. edit and delete for everyone are on your own messages only, edit stops after 10 edits. the composer carries the reply quote or the edit, escape cancels it. under your messages, \"read by\" and \"delivered to\" rows show who it reached. data and events are fake; needs: peer.sendMessage (chat.send with replyTo, chat.edit, chat.remove), needs: peer.reactions, needs: peer.readMarkers, needs: peer.chatDelivery." } },
     haruspex: { flow: "F6", needs: NEEDS },
   },
   args: {
@@ -234,16 +234,38 @@ export const Edit: Story = {
   },
 };
 
+export const ReactFromMenu: Story = {
+  name: "react from the menu",
+  parameters: about("react in the menu (or the bar, or the add chip) opens the same reaction overlay as everywhere else: the quick reactions over the message, then \"more reactions\" for the full emoji picker. escape closes it and focus goes back to the message."),
+  play: async ({ canvasElement, globals, args }) => {
+    const t = storyTranslator(globals.locale);
+    const target = await row(canvasElement, "a4");
+    target.focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await userEvent.click(await menuItem(canvasElement, t("chat-add-reaction")));
+    const quick = await body(canvasElement).findByRole("toolbar", { name: t("chat-pick-reaction") });
+    await waitFor(() => expect(quick.contains(document.activeElement)).toBe(true));
+    await userEvent.click(within(quick).getByRole("button", { name: t("chat-more-reactions") }));
+    await waitFor(() => expect(document.activeElement).toHaveClass("hx-chat-reaction-overlay__full"));
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(canvasElement.ownerDocument.querySelector(".hx-chat-reaction-overlay")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(target));
+    const bar = within(target).getByRole("toolbar", { name: t("chat-message-actions") });
+    await userEvent.click(within(bar).getByRole("button", { name: t("chat-add-reaction") }));
+    const strip = await body(canvasElement).findByRole("toolbar", { name: t("chat-pick-reaction") });
+    await userEvent.click(within(strip).getByRole("button", { name: "fire" }));
+    expect(args.onReact).toHaveBeenCalledWith("a4", reactionKeys.fire);
+  },
+};
+
 export const WhoReacted: Story = {
   name: "who reacted",
-  parameters: about("a chip's name is its emoji and count; its description lists who reacted. a mouse sees them on hover; a long press or right click on the chip writes them out under the row, which also helps on touch."),
+  parameters: about("the reactions component's own flow: a chip's name is its emoji and count, its title lists who reacted (the tooltip on hover, the description for a screen reader)."),
   play: async ({ canvasElement }) => {
     const target = await row(canvasElement, "a4");
     const chip = target.querySelector<HTMLElement>(".hx-chat-reactions__chip")!;
-    chip.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    const who = await within(target).findByRole("status");
-    expect(who.textContent).toBe(chip.title);
-    expect(body(canvasElement).queryByRole("menu")).toBeNull();
+    expect(chip).toHaveAttribute("title", "nancy, irma, fritzi");
+    expect(chip).toHaveAccessibleDescription("nancy, irma, fritzi");
   },
 };
 
@@ -255,25 +277,43 @@ const receipt = (target: HTMLElement, kind: "read" | "delivered") =>
 export const DeliveredAndSeen: Story = {
   name: "delivered and seen in a 1:1",
   args: { seed: seenThread },
-  parameters: about("a chat with sluggo. \"read by sluggo\" sits under the newest message he has read; the next one shows the delivered check in the gutter and the newest only the sent check, since a relay holds it until his device picks it up. needs: peer.chat.markRead (read) and delivery per recipient."),
+  parameters: about("a chat with sluggo. \"read by sluggo\" sits under the newest message he has read. only the newest message shows its check (one check: sent, a relay holds it until his device picks it up), and the check fades after 5 seconds; a failed or pending message keeps its mark. needs: peer.readMarkers (read), needs: peer.chatDelivery (delivery per recipient)."),
   play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     expect(receipt(await row(canvasElement, "s1"), "read")).toBe(t("chat-read-by", { name: people.sluggo.name }));
-    expect((await row(canvasElement, "s2")).querySelector('[data-status="delivered"]')).not.toBeNull();
+    expect((await row(canvasElement, "s2")).querySelector("[data-status]")).toBeNull();
     expect((await row(canvasElement, "s3")).querySelector('[data-status="sent"]')).not.toBeNull();
-    expect(canvasElement.querySelector('[data-receipt="delivered"]')).toBeNull();
   },
 };
+
+const stack = (target: HTMLElement) => target.querySelector<HTMLElement>(".hx-chat-messages__readers .hx-avatar-stack")!;
 
 export const GroupSeen: Story = {
   name: "delivered and seen in a group (preview)",
   args: { seed: groupSeenThread },
-  parameters: about("a preview: the events spec does not send reads in groups yet. under nancy's newest message, irma and sluggo have read it and fritzi and oona only got it, so one row says who read it and the next who it was delivered to. a read implies delivery, so nobody is listed twice."),
+  parameters: about("a preview: the events spec does not send reads in groups yet. under nancy's newest message, one row: fritzi and oona only got it (muted circles, first), irma and sluggo read it (full circles, after). the text names the readers; the tooltip on the row lists both, each circle says \"read by\" or \"delivered to\" its person, and \"+n\" lists the ones it hides the same way."),
   play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const target = await row(canvasElement, "a6");
+    expect(target.querySelectorAll(".hx-chat-messages__readers")).toHaveLength(1);
     expect(receipt(target, "read")).toBe(t("chat-read-by-two", { first: people.irma.name, second: people.sluggo.name }));
-    expect(receipt(target, "delivered")).toBe(t("chat-delivered-to-two", { first: people.fritzi.name, second: people.oona.name }));
+    expect(stack(target).title).toBe(`${t("chat-read-by", { name: `${people.irma.name}, ${people.sluggo.name}` })} · ${t("chat-delivered-to", { name: `${people.fritzi.name}, ${people.oona.name}` })}`);
+    expect(stack(target).querySelectorAll('[data-muted="true"]')).toHaveLength(2);
+    const circles = Array.from(stack(target).querySelectorAll<HTMLElement>(".hx-avatar-stack__member"), circle => circle.title);
+    expect(circles[0]).toBe(t("chat-delivered-to", { name: people.fritzi.name }));
+    expect(circles.at(-1)).toBe(t("chat-read-by", { name: people.sluggo.name }));
+  },
+};
+
+export const GroupAllSeen: Story = {
+  name: "read by everyone in a group (preview)",
+  args: { seed: groupAllSeenThread },
+  parameters: about("everyone in the group read nancy's newest message, so the row says \"read by everyone\" and no circle is muted."),
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const target = await row(canvasElement, "a6");
+    expect(receipt(target, "read")).toBe(t("chat-read-by-everyone"));
+    expect(stack(target).querySelector('[data-muted="true"]')).toBeNull();
   },
 };
 

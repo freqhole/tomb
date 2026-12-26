@@ -69,6 +69,10 @@ export const chatReadFields = z.strictObject({
   upTo: z.strictObject({ at: z.int().nonnegative(), id: z.string().min(1).max(128) }),
 });
 const chatReadBody = chatReadFields.extend(envelope);
+export const chatMuteFields = z.strictObject({ muted: z.boolean() });
+const chatMuteBody = chatMuteFields.extend({
+  ...envelope, id: z.string().min(1).max(128), deleted_at: z.null(), field_hlc: fieldHlc,
+});
 const rawRecord = z.strictObject({ kind: z.enum(SYNC_KINDS), record: z.object(envelope).passthrough() });
 const social = socialRecordSchema();
 
@@ -106,6 +110,7 @@ export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): S
     case "ignored_identity":
     case "inbox_entry_state":
     case "chat_read": return;
+    case "chat_mute": return;
     case "friend_edge": {
       const edge = local?.kind === "friend_edge" ? local.record : undefined;
       // the label clocks come from the synced record alone: an older record without them states its whole list.
@@ -159,6 +164,12 @@ export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
   if (data.kind === "chat_read") {
     const read = chatReadBody.safeParse(data.record);
     return read.success ? { kind: data.kind, record: read.data } : undefined;
+  }
+  if (data.kind === "chat_mute") {
+    const mute = chatMuteBody.safeParse(data.record);
+    return mute.success && Object.values(mute.data.field_hlc).every((stamp) =>
+      peerKeyText.safeParse(parseHlc(stamp)?.[2]).success) && Boolean(mute.data.field_hlc.muted)
+      ? { kind: data.kind, record: mute.data } : undefined;
   }
   if (data.kind === "inbox_entry_state") {
     const state = inboxEntryBody.safeParse(data.record);

@@ -34,6 +34,8 @@ const COMMANDS: &[&str] = &[
     "openChat",
     "markRead",
     "pageMessages",
+    "setChatContext",
+    "muteChat",
 ];
 
 pub(super) fn is_chat_command(command: &str) -> bool {
@@ -45,6 +47,7 @@ pub(super) fn is_chat_command(command: &str) -> bool {
 pub(super) struct ChatWorld {
     tap: Option<Tap>,
     events: SyncMutex<HashMap<PeerKey, Vec<Value>>>,
+    alerts: SyncMutex<HashMap<PeerKey, (usize, usize)>>,
     texts: SyncMutex<Vec<String>>,
 }
 
@@ -53,6 +56,7 @@ impl ChatWorld {
         Self {
             tap: sealed.then(|| network.tap()),
             events: SyncMutex::default(),
+            alerts: SyncMutex::default(),
             texts: SyncMutex::default(),
         }
     }
@@ -70,6 +74,24 @@ impl ChatWorld {
                     .entry(local.clone())
                     .or_default()
                     .push(event);
+            }
+        }));
+        let world = Arc::downgrade(self);
+        let local = key.clone();
+        let _ = core.subscribe_events(Arc::new(move |event| {
+            use crate::inbox::read_model::PeerEvent;
+            if let Some(world) = world.upgrade() {
+                let mut alerts = world.alerts.lock().unwrap();
+                let counts = alerts.entry(local.clone()).or_default();
+                match event {
+                    PeerEvent::ChatSound { .. } => counts.0 += 1,
+                    PeerEvent::Notification { notification }
+                        if notification.kind == "chat-message" =>
+                    {
+                        counts.1 += 1
+                    }
+                    _ => {}
+                }
             }
         }));
     }
@@ -341,6 +363,40 @@ impl CoreScenarioPeer {
                 let up_to = up_to.ok_or("markRead needs a cursor or latest")?;
                 check(chat.mark_read(thread, &up_to).await, args)
             }
+            "setChatContext" | "muteChat" => {
+                let friend = cast(args.get("with"));
+                let thread = if let Some(friend) = &friend {
+                    Some(
+                        chat.threads()
+                            .await
+                            .map_err(display)?
+                            .into_iter()
+                            .find(|summary| summary.members == [friend.clone()])
+                            .map(|summary| summary.id)
+                            .ok_or("no chat thread with that peer")?,
+                    )
+                } else {
+                    args.get("thread")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                };
+                if command == "muteChat" {
+                    let thread = thread.ok_or("muteChat needs a thread")?;
+                    check(
+                        chat.mute(&thread, args.get("on") == Some(&Value::Bool(true)))
+                            .await,
+                        args,
+                    )
+                } else {
+                    core.notifications()
+                        .set_context(crate::inbox::read_model::NotificationContext {
+                            focused: args.get("focused") == Some(&Value::Bool(true)),
+                            thread,
+                        })
+                        .await
+                        .map_err(display)
+                }
+            }
             _ => {
                 let thread = match cast(args.get("with")) {
                     Some(friend) => chat
@@ -384,12 +440,23 @@ impl CoreScenarioPeer {
                     "id": thread.id,
                     "with": thread.members.iter().map(name_of).collect::<Result<Vec<_>, String>>()?,
                     "unread": thread.unread,
+                    "muted": thread.muted,
                     "last": thread.last_message.as_ref().map(|message| &message.text),
                     "lastActivityAt": thread.last_activity_at,
                 }))
             })
             .collect::<Result<Vec<_>, String>>()?;
         let mut view = json!({ "threads": threads, "unreadTotal": chat.unread_total });
+        let (sounds, notifications) = self
+            .options
+            .chat_world
+            .alerts
+            .lock()
+            .unwrap()
+            .get(self.options.signer.key())
+            .copied()
+            .unwrap_or_default();
+        view["alerts"] = json!({ "sounds": sounds, "notifications": notifications });
         if let Some(page) = self.chat_page.lock().await.as_ref() {
             let items = page
                 .items

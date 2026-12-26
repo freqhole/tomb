@@ -1,5 +1,5 @@
 import type { PresentationCard } from "../../../panel/view-models/add-friend.js";
-import type { MemberAvatarItem, MemberAvatarTone } from "../people/member-avatar-stack.jsx";
+import type { MemberAvatarItem } from "../people/member-avatar-stack.jsx";
 import type { AvatarPresence } from "../presentation/avatar-with-status.jsx";
 
 // one conversation in the list: a person ("direct") or a group. `bio` describes a group on its card.
@@ -53,11 +53,11 @@ export const CHAT_EDIT_LIMIT = 10;
 
 // row actions; each one shows only when its callback is given. tombstones get none.
 export interface ChatMessageActions {
-  // needs: peer.chat.send({ replyTo })
+  // needs: peer.sendMessage (chat.send with replyTo)
   onReply?(message: ChatMessage): void;
-  // own messages under CHAT_EDIT_LIMIT. needs: peer.chat.edit
+  // own messages under CHAT_EDIT_LIMIT. needs: peer.sendMessage (chat.edit)
   onEdit?(message: ChatMessage): void;
-  // after the inline confirm. needs: peer.chat.remove
+  // after the inline confirm. needs: peer.sendMessage (chat.remove)
   onDelete?(message: ChatMessage, scope: ChatDeleteScope): void;
   onCopy?(message: ChatMessage): void;
 }
@@ -78,8 +78,8 @@ interface ChatMessageContent {
   // epoch milliseconds; messages without it are never grouped.
   sentAt?: number;
   reactions?: readonly ChatReaction[];
-  // avatar tone for the default initials avatar.
-  accent?: MemberAvatarTone;
+  // the author's chosen accent or a palette tone, for the initials avatar; without one the color comes from the author.
+  accent?: MemberAvatarItem["accent"];
   // people who have read up to this message; each one is shown only on the latest message listing them.
   readers?: readonly ChatReader[];
 }

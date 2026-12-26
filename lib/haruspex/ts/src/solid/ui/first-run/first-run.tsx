@@ -93,7 +93,7 @@ export function FirstRun(props: FirstRunProps) {
           <>
             <Show
               when={props.model.step === "restoring" || props.model.step === "checking" || props.model.step === "creating"}
-              fallback={<p class={joinClasses("hx-first-run__detail", props.classes?.detail)}>{detail()}</p>}
+              fallback={<Show when={props.model.step !== "name"}><p class={joinClasses("hx-first-run__detail", props.classes?.detail)}>{detail()}</p></Show>}
             >
               <p role="status" class={joinClasses("hx-first-run__detail", props.classes?.detail, props.classes?.feedback)}>{detail()}</p>
             </Show>

@@ -615,6 +615,20 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       },
       removeDevice: (key) => command("removeDevice", { key }),
       restoreDevice: (key) => command("restoreDevice", { key }),
+      // the bridge returns the report only; progress replays it.
+      async eraseDevice(progress) {
+        const key = z.string().transform(peerKey);
+        const result = await settingsCall("eraseDevice", {}, z.object({
+          notified: z.array(z.object({
+            peer: key, to: z.enum(["device", "relay", "friend"]),
+            outcome: z.enum(["sent", "unreachable", "timed_out", "failed"]),
+          })),
+          backup: z.array(z.object({ hub: key, outcome: z.string() })),
+          wiped: z.boolean(),
+        }));
+        if (result.ok) result.value.notified.forEach((notice) => progress?.(notice));
+        return result;
+      },
     },
     capabilities: () => new Set([
       "addFriend", "respondToRequest", "ignoreRequest", "requestInbox", "requestOutcomes", "friendDirectory",

@@ -11,7 +11,8 @@ pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
 /// what its merge changed; a session below 3 sends the old shape.
 /// 4 adds chat read markers (`chat_read`, one per thread). 5 adds requester ignore markers.
 /// 6 adds per-entry inbox state; notification policy is an additive settings field.
-pub const DEVICE_SYNC_VERSION: u32 = 6;
+/// 7 adds per-thread chat mute state.
+pub const DEVICE_SYNC_VERSION: u32 = 7;
 pub(crate) const LABEL_CLOCKS_VERSION: u32 = 3;
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_ITEMS: usize = 500;
@@ -29,6 +30,7 @@ pub enum SyncKind {
     PeerSettings,
     DeviceActivity,
     ChatRead,
+    ChatMute,
     IgnoredIdentity,
     InboxEntryState,
 }
@@ -38,6 +40,7 @@ impl SyncKind {
         match self {
             Self::DeviceActivity => version >= 2,
             Self::ChatRead => version >= 4,
+            Self::ChatMute => version >= 7,
             Self::IgnoredIdentity => version >= 5,
             Self::InboxEntryState => version >= 6,
             _ => true,

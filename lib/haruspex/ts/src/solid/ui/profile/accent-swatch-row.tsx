@@ -1,8 +1,9 @@
 import { For, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
+import type { AccentTone } from "../../../state/accent-color.js";
 
-export type AccentSwatchTone = "pink" | "violet" | "blue" | "green" | "orange" | "yellow" | "teal" | "rose";
+export type AccentSwatchTone = AccentTone;
 
 export interface AccentSwatchOption {
   value: string;

@@ -51,14 +51,21 @@ export function placeReadReceipts(messages: readonly ChatMessage[]): Map<string,
 }
 
 // group threads: "delivered to" shows once, under the newest own message that lists recipients. a read of that
-// message or a later one implies delivery, so those readers move to the "read by" row; read by all, no delivery row.
+// message or a later one implies delivery, so those readers are dropped from `to`; an empty `to` means read by all.
 export function placeDelivery(messages: readonly ChatMessage[]): { id: string; to: readonly ChatReader[] } | undefined {
   let index = messages.length - 1;
   while (index >= 0 && !(messages[index].direction === "own" && !messages[index].deleted && messages[index].deliveredTo?.length)) index--;
   if (index < 0) return undefined;
   const read = new Set(messages.slice(index).flatMap(message => message.readers ?? []).map(reader => reader.id));
-  const to = messages[index].deliveredTo!.filter(reader => !read.has(reader.id));
-  return to.length ? { id: messages[index].id, to } : undefined;
+  return { id: messages[index].id, to: messages[index].deliveredTo!.filter(reader => !read.has(reader.id)) };
+}
+
+// the newest own message that is not deleted: the only one whose sent or delivered check shows.
+export function newestOwnId(messages: readonly ChatMessage[]): string | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (messages[index].direction === "own" && !messages[index].deleted) return messages[index].id;
+  }
+  return undefined;
 }
 
 // how many messages were appended after `previousLastId`; prepends and unknown ids count as none.

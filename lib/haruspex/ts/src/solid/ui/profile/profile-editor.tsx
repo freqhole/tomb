@@ -29,6 +29,10 @@ export interface ProfileEditorProps {
   draft: ProfileDraft;
   hideHeading?: boolean;
   nameRequired?: boolean;
+  /** shown as the name field's tooltip. */
+  nameHint?: string;
+  /** shown before the fields, for example a live preview of the draft. */
+  presentation?: JSX.Element;
   submitLabel?: string;
   cancelLabel?: string;
   /** options for the default accent select; unused when accentPicker is given. */
@@ -66,34 +70,47 @@ export function ProfileEditor(props: ProfileEditorProps) {
         if (!disabled()) props.onSave();
       }}>
         <fieldset disabled={props.status === "saving"} class={props.classes?.fields}>
-          <label class={props.classes?.field}>
-            {t("profile-name")}
-            <input
-              class={controlClass()}
-              value={props.draft.name}
-              required={props.nameRequired}
-              onInput={event => props.onFieldChange("name", event.currentTarget.value)}
-              aria-invalid={fieldError("name") ? "true" : undefined}
-              aria-describedby={fieldError("name") ? errorId("name") : undefined}
-            />
-          </label>
-          <Show when={fieldError("name")}>
-            {message => <p role="alert" id={errorId("name")} class={props.classes?.feedback}>{message()}</p>}
+          <Show when={props.presentation}>
+            <div data-profile-field="presentation">{props.presentation}</div>
           </Show>
-          <label class={props.classes?.field}>
-            {t("profile-bio")}
-            <textarea
-              class={controlClass()}
-              rows={3}
-              value={props.draft.bio}
-              onInput={event => props.onFieldChange("bio", event.currentTarget.value)}
-              aria-invalid={fieldError("bio") ? "true" : undefined}
-              aria-describedby={fieldError("bio") ? errorId("bio") : undefined}
-            />
-          </label>
-          <Show when={fieldError("bio")}>
-            {message => <p role="alert" id={errorId("bio")} class={props.classes?.feedback}>{message()}</p>}
-          </Show>
+          <div class="hx-profile-editor__field" data-profile-field="name">
+            <label class={props.classes?.field}>
+              <span>
+                {t("profile-name")}
+                <Show when={props.nameRequired}>
+                  {" "}<span class="hx-profile-editor__required" aria-hidden="true">* {t("field-required")}</span>
+                </Show>
+              </span>
+              <input
+                class={controlClass()}
+                value={props.draft.name}
+                required={props.nameRequired}
+                title={props.nameHint}
+                onInput={event => props.onFieldChange("name", event.currentTarget.value)}
+                aria-invalid={fieldError("name") ? "true" : undefined}
+                aria-describedby={fieldError("name") ? errorId("name") : undefined}
+              />
+            </label>
+            <Show when={fieldError("name")}>
+              {message => <p role="alert" id={errorId("name")} class={props.classes?.feedback}>{message()}</p>}
+            </Show>
+          </div>
+          <div class="hx-profile-editor__field" data-profile-field="bio">
+            <label class={props.classes?.field}>
+              {t("profile-bio")}
+              <textarea
+                class={controlClass()}
+                rows={3}
+                value={props.draft.bio}
+                onInput={event => props.onFieldChange("bio", event.currentTarget.value)}
+                aria-invalid={fieldError("bio") ? "true" : undefined}
+                aria-describedby={fieldError("bio") ? errorId("bio") : undefined}
+              />
+            </label>
+            <Show when={fieldError("bio")}>
+              {message => <p role="alert" id={errorId("bio")} class={props.classes?.feedback}>{message()}</p>}
+            </Show>
+          </div>
           <Show
             when={props.avatarPicker}
             fallback={
@@ -108,7 +125,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
               </>
             }
           >
-            <div class={props.classes?.preview}>{props.avatarPicker}</div>
+            <div class={props.classes?.preview} data-profile-field="avatar">{props.avatarPicker}</div>
           </Show>
           <Show
             when={props.accentPicker}
@@ -131,7 +148,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
               </label>
             }
           >
-            <div class={props.classes?.field}>{props.accentPicker}</div>
+            <div class={props.classes?.field} data-profile-field="accent">{props.accentPicker}</div>
           </Show>
         </fieldset>
         <Show when={props.formError}><p role="alert" class={props.classes?.feedback}>{props.formError}</p></Show>

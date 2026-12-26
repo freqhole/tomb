@@ -3,6 +3,8 @@
 import { render } from "solid-js/web";
 import { describe, expect, it } from "vitest";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import { accentToHex, accentToneFor } from "../../../state/accent-color.js";
+import { MemberAvatarStack } from "./member-avatar-stack.jsx";
 import { PersonRow } from "./person-row.jsx";
 import { ProfileCard } from "./profile-card.jsx";
 import { StatusBadge } from "./status-badge.jsx";
@@ -51,5 +53,28 @@ describe("people ui classes", () => {
     expect(status?.classList.contains("legacy-status")).toBe(true);
     expect(status?.classList.contains("status-root")).toBe(true);
     dispose();
+  });
+});
+
+describe("avatar colors", () => {
+  it("uses a chosen accent, then a palette tone, then a tone that stays put for the same id", () => {
+    const host = document.createElement("div");
+    const dispose = render(() => (
+      <MemberAvatarStack max={4} members={[
+        { id: "irma", name: "irma", accent: 0x123456 },
+        { id: "sluggo", name: "sluggo", accent: "teal" },
+        { id: "fritzi", name: "fritzi" },
+        { id: "fritzi", name: "fritzi again" },
+      ]} />
+    ), host);
+    try {
+      const [chosen, named, derived, again] = Array.from(host.querySelectorAll<HTMLElement>(".hx-avatar-stack__member"));
+      expect(chosen.style.getPropertyValue("--hx-avatar-accent")).toBe(accentToHex(0x123456));
+      expect(named.classList.contains("hx-avatar--teal")).toBe(true);
+      expect(derived.classList.contains(`hx-avatar--${accentToneFor("fritzi")}`)).toBe(true);
+      expect(again.className).toBe(derived.className);
+    } finally {
+      dispose();
+    }
   });
 });

@@ -343,6 +343,11 @@ it("mirrors shared notification entries, caller-side filtering, and one-shot und
       case "notifications_mark_read": return { ok: true, value: {} };
       case "notifications_policy": return { ok: true, value: policy };
       case "notifications_set_policy": return { ok: true, value: {} };
+      case "notifications_set_context": return { ok: true, value: {} };
+      case "chat_mute": return { ok: true, value: null };
+      case "chat_threads": return { ok: true, value: [
+        { id: "thread", members: [], createdAt: 0, lastActivityAt: 0, unread: 2, muted: true },
+      ] };
       default: throw new Error(method);
     }
   });
@@ -359,6 +364,9 @@ it("mirrors shared notification entries, caller-side filtering, and one-shot und
   await expect(remote.notifications.markRead(entry.id)).resolves.toEqual({ ok: true });
   await expect(remote.notifications.policy()).resolves.toEqual(policy);
   await expect(remote.notifications.setPolicy(policy)).resolves.toEqual({ ok: true });
+  await expect(remote.notifications.setContext({ focused: true, thread: "thread" })).resolves.toEqual({ ok: true });
+  await expect(remote.chat.mute("thread", true)).resolves.toEqual({ ok: true });
+  await expect(remote.chat.threads()).resolves.toMatchObject([{ id: "thread", muted: true, unread: 2 }]);
   expect(call.mock.calls.map(([request]) => request)).toEqual([
     { method: "inbox_act", params: { id: entry.id, action: "open" } },
     { method: "inbox_set_state", params: { id: "missing", state: "read" } },
@@ -370,6 +378,9 @@ it("mirrors shared notification entries, caller-side filtering, and one-shot und
     { method: "notifications_mark_read", params: { entryId: entry.id } },
     { method: "notifications_policy", params: {} },
     { method: "notifications_set_policy", params: { policy } },
+    { method: "notifications_set_context", params: { context: { focused: true, thread: "thread" } } },
+    { method: "chat_mute", params: { thread: "thread", on: true } },
+    { method: "chat_threads", params: {} },
   ]);
   const raw = vi.fn(), notifications = vi.fn(), changed = vi.fn();
   const cancelEvents = remote.subscribeEvents(raw);
@@ -379,6 +390,7 @@ it("mirrors shared notification entries, caller-side filtering, and one-shot und
   channel.emit({ type: "inbox.entry", entry });
   channel.emit({ type: "notification", notification: { ...notification, urgency: "malformed" } });
   channel.emit({ type: "notification", notification });
+  channel.emit({ type: "chat.sound", notification: { ...notification, kind: "chat-message" } });
   channel.emit({ type: "notification", notification: { ...notification, app: "other" } });
   cancelEvents();
   cancelNotifications();
@@ -387,6 +399,7 @@ it("mirrors shared notification entries, caller-side filtering, and one-shot und
   expect(raw.mock.calls).toEqual([
     [{ type: "inbox.entry", entry }],
     [{ type: "notification", notification }],
+    [{ type: "chat.sound", notification: { ...notification, kind: "chat-message" } }],
     [{ type: "notification", notification: { ...notification, app: "other" } }],
   ]);
   expect(notifications.mock.calls).toEqual([[notification]]);
@@ -438,6 +451,28 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
       expect(snapshot.devices.rulesTooNew).toBe(false);
       expect(snapshot.devices.entries).toHaveLength(configured ? 2 : 0);
     }
+  });
+
+  it("erases over the bridge: fixture refusals map to results and the report replays as progress", async () => {
+    const devices = fixture("device-calls.json") as Record<"unconfiguredCalls" | "calls", { request: BridgeRequest; reply: BridgeReply }[]>;
+    const erases = [...devices.unconfiguredCalls, ...devices.calls].filter(({ request }) => request.method === "eraseDevice");
+    expect(erases.map(({ reply }) => reply.ok || reply.error.code)).toEqual(["not_implemented", "not_active"]);
+    const report = {
+      notified: [{ peer: KEYS.sluggo, to: "friend", outcome: "sent" }, { peer: KEYS.fritzi, to: "friend", outcome: "unreachable" }],
+      backup: [{ hub: KEYS.irma, outcome: "hub_unreachable" }],
+      wiped: true,
+    };
+    const replies: BridgeReply[] = [...erases.map(({ reply }) => reply), { ok: true, value: report }];
+    const call = vi.fn((request: BridgeRequest): BridgeReply => {
+      expect(request).toEqual({ method: "eraseDevice", params: {} });
+      return replies.shift()!;
+    });
+    const peer = createRemotePeer(createLoopbackChannel(call));
+    expect(await peer.devices.eraseDevice()).toEqual({ ok: false, reason: "not_implemented", capability: "deviceOps" });
+    expect(await peer.devices.eraseDevice()).toEqual({ ok: false, reason: "not_active", detail: "this device or the target is not active" });
+    const progress = vi.fn();
+    expect(await peer.devices.eraseDevice(progress)).toEqual({ ok: true, value: report });
+    expect(progress.mock.calls).toEqual(report.notified.map((notice) => [notice]));
   });
 
   it("projects a frozen history when device rules are too new", async () => {

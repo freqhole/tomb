@@ -30,6 +30,7 @@ export const wireChatThread = z.object({
   lastActivityAt: z.int().nonnegative(),
   readUpTo: OrderedCursorSchema.optional(),
   unread: z.int().nonnegative(),
+  muted: z.boolean(),
 }).transform(({ lastMessage, readUpTo, ...thread }): ThreadSummary =>
   ({ ...thread, ...(lastMessage && { lastMessage }), ...(readUpTo && { readUpTo }) }));
 
@@ -72,6 +73,7 @@ export function createRemoteChat<E extends { readonly code: string; readonly mes
       after: async (after, limit) => wirePage.parse(await read("chat_messages", { thread, after, limit })),
     }),
     markRead: (thread, upTo) => command("chat_mark_read", { thread, upTo }),
+    mute: (thread, on) => command("chat_mute", { thread, on }),
     open: (friend) => command("chat_open", { friend }, z.string()),
     send: (thread, { text }) => command("chat_send", { thread, text }, z.string()),
     // sealed items arrive at the peer that holds the seal, never through the bridge.

@@ -18,7 +18,8 @@ export interface SealedChatWorld {
   view(key: PeerKey): { events: ChatEvent[]; wire: { items: number; plaintext: boolean; ticketsTraded: boolean } };
 }
 
-const commands = ["seedChat", "sendMessage", "sendSealed", "openChat", "markRead", "pageMessages"] as const;
+const commands = ["seedChat", "sendMessage", "sendSealed", "openChat", "markRead", "pageMessages",
+  "setChatContext", "muteChat"] as const;
 type ChatScenarioCommand = typeof commands[number];
 
 export function isChatCommand(command: string): command is ChatScenarioCommand {
@@ -40,6 +41,11 @@ export function createChatScenario(
   device: PeerKey = peer.key, deviceName: (id: string) => string = nameOf,
 ) {
   let page: ChatPage | undefined;
+  const alerts = { sounds: 0, notifications: 0 };
+  peer.subscribeEvents?.((event) => {
+    if (event.type === "chat.sound") alerts.sounds++;
+    if (event.type === "notification" && event.notification.kind === "chat-message") alerts.notifications++;
+  });
   const check = (result: ChatResult | ChatResult<string>, refused: unknown) => isRefusal(refused) ? matchRefusal(result, refused)
     : result.ok ? ok : error(`${result.reason}: ${result.detail}`);
 
@@ -93,6 +99,20 @@ export function createChatScenario(
         const upTo = args.upTo === "latest" ? latest && { at: latest.sentAt, id: latest.id } : cursor(args.upTo);
         return upTo ? check(await peer.chat.markRead(thread, upTo), args.refused) : error("markRead needs a cursor or latest");
       }
+      case "setChatContext":
+      case "muteChat": {
+        const friend = keyOf(args.with);
+        if (friend) {
+          const found = (await peer.chat.threads()).find(({ members }) => members.length === 1 && members[0] === friend);
+          if (!found) return error("no chat thread with that peer");
+          thread = found.id;
+        }
+        if (command === "muteChat") return check(await peer.chat.mute(thread, args.on === true), args.refused);
+        if (!peer.notifications) return error("notifications are unavailable");
+        const context = { focused: args.focused === true, ...(friend || args.thread ? { thread } : {}) };
+        const result = await peer.notifications.setContext(context);
+        return result.ok ? ok : error(`${result.reason}: ${result.detail ?? ""}`);
+      }
       case "pageMessages": {
         const friend = keyOf(args.with);
         if (friend) {
@@ -113,10 +133,11 @@ export function createChatScenario(
   async function view() {
     const { chat } = await peer.snapshot();
     return {
-      threads: chat.threads.map(({ id, members, unread, lastMessage, lastActivityAt }) => ({
-        id, with: members.map(({ id: member }) => nameOf(member)), unread, last: lastMessage?.text ?? null, lastActivityAt,
+      threads: chat.threads.map(({ id, members, unread, muted, lastMessage, lastActivityAt }) => ({
+        id, with: members.map(({ id: member }) => nameOf(member)), unread, muted, last: lastMessage?.text ?? null, lastActivityAt,
       })),
       unreadTotal: chat.unreadTotal,
+      alerts: { ...alerts },
       sealed: chat.sealed.map(({ peer, state, devices, classicalOnly }) => ({
         with: nameOf(peer), state, devices: devices.map(deviceName), classicalOnly,
       })),

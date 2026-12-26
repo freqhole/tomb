@@ -23,9 +23,12 @@ use super::{
     Ciphertext, CiphertextCarrier, PeerChatOptions, StoredChatMessage, CHAT_CONTENT_TYPE,
 };
 use crate::peer::core::{
+    devices::sync::write_chat_read,
+    notifications::{entry, person},
     outbox::{OutboxDelivery, OutboxDraft, OutboxHandler, OutboxItem},
     Context, PeerError,
 };
+use crate::sync::merge::SyncRecord;
 
 pub(crate) const CHAT_OUTBOX: &str = "chat-message";
 /// how far past the receiver's clock a `sentAt` may be before the receive time replaces it.
@@ -157,9 +160,15 @@ pub(super) async fn send(
         message: id.clone(),
     });
     ctx.changed();
-    if let Err(error) = ctx.outbox_committed(item).await {
-        ctx.finding("chat_send_attempt_failed", error);
-    }
+    let task = Arc::clone(ctx);
+    ctx.tasks.lock().unwrap().spawn_on(
+        async move {
+            if let Err(error) = task.outbox_committed(item).await {
+                task.finding("chat_send_attempt_failed", error);
+            }
+        },
+        &ctx.runtime,
+    );
     Ok(id)
 }
 
@@ -364,7 +373,10 @@ async fn store_received(
     } else {
         content.sent_at
     };
-    let stored: Result<Option<String>, ChatError> = in_tx!(ctx, |tx| {
+    let guard = ctx.notification_guard().await;
+    let viewing = ctx.notification_context();
+    let muted = ctx.chat_mutes().await?;
+    let stored: Result<Option<(String, Option<SyncRecord>)>, ChatError> = in_tx!(ctx, |tx| {
         let thread = match load_thread(tx, &content.thread_id).await {
             Ok(Some(thread)) if thread.members.contains(&sender) => thread.thread_id,
             Ok(Some(_)) => return Ok(None),
@@ -400,12 +412,50 @@ async fn store_received(
             &content.text,
         );
         match put_message(tx, &message).await {
-            Ok(true) => Ok(Some(thread)),
+            Ok(true) => {
+                let read = if viewing.focused && viewing.thread.as_deref() == Some(&thread) {
+                    write_chat_read(
+                        tx,
+                        ctx.options.signer.key(),
+                        &thread,
+                        &message.cursor(),
+                        now,
+                    )
+                    .await?
+                } else {
+                    None
+                };
+                Ok(Some((thread, read)))
+            }
             Ok(false) | Err(PeerError::Invalid(_)) => Ok(None),
             Err(error) => Err(error.into()),
         }
     });
-    if let Some(thread) = stored? {
+    drop(guard);
+    if let Some((thread, read)) = stored? {
+        if let Some(read) = read {
+            ctx.queue_sync(vec![read]);
+        }
+        if !(viewing.focused && viewing.thread.as_deref() == Some(&thread))
+            && !muted.get(&thread).copied().unwrap_or(false)
+        {
+            let mut row = entry(
+                "chat-message",
+                &content.message_id,
+                now.get(),
+                Some(person(&sender, None)),
+                "inbox-notification-chat-preview",
+            );
+            row.target.id.clone_from(&thread);
+            row.summary
+                .values
+                .insert("text".to_owned(), serde_json::json!(content.text));
+            if viewing.focused {
+                ctx.chat_sound(&row).await?;
+            } else {
+                ctx.add_inbox_entry(row);
+            }
+        }
         ctx.chat_emit(ChatEvent::Message {
             thread,
             message: content.message_id,

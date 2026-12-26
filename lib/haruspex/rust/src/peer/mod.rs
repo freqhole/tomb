@@ -17,8 +17,9 @@ pub use crate::inbox::read_model::{
     InboxActionResult, InboxActionRole, InboxCommandError, InboxCounts, InboxEntry,
     InboxEntryAction, InboxEntryState, InboxFilter, InboxKind, InboxKindCounts, InboxListOptions,
     InboxMessage, InboxPage, InboxPerson, InboxResolution, InboxResult, InboxSelection,
-    InboxTarget, Notification, NotificationFilter, NotificationPolicy, NotificationPreview,
-    NotificationSink, NotificationUrgency, PeerEvent, PeerEventListener, QuietHours,
+    InboxTarget, Notification, NotificationContext, NotificationFilter, NotificationPolicy,
+    NotificationPreview, NotificationSink, NotificationUrgency, PeerEvent, PeerEventListener,
+    QuietHours,
 };
 pub use crate::lychgate_admin::resource as admin;
 pub use crate::social::Reachability;
@@ -37,14 +38,15 @@ pub(crate) use core::{write_chat_history, ThreadRecord};
 pub use core::{
     AppError, AppExtensions, AppRegistration, AvatarView, ChangeHook, ConsentAccess,
     ConsentRequest, ConsentScopes, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError,
-    DevicePlatform, GroupCreateOptions, GroupError, GroupErrorCode, KnockAnswer,
-    KnockAnswerOptions, KnockAudience, KnockError, KnockErrorCode, LinkBundleImport, LinkHost,
-    LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions, LinkRequestHook,
-    NewDeviceLink, PeerAccess, PeerApps, PeerConsent, PeerCore, PeerDeviceLink, PeerDeviceOptions,
-    PeerError, PeerFinding, PeerGroupsSnapshot, PeerLimits, PeerOptions, PeerProfile,
-    PeerRelayOptions, PeerSettings, PeerSigner, PeerSnapshot, PeerSyncOptions, ProfilePatch,
-    ProfileUpdateError, RequestsAnswer, ScopedError, ScopedPeer, SettingLock, SettingLocks,
-    SettingName, SettingsPatch, VersionNotice, PEER_CORE_APP,
+    DevicePlatform, EraseNotice, EraseOutcome, EraseRecipient, EraseReport, EraseRetract,
+    GroupCreateOptions, GroupError, GroupErrorCode, KnockAnswer, KnockAnswerOptions, KnockAudience,
+    KnockError, KnockErrorCode, LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions,
+    LinkHostResult, LinkOfferOptions, LinkRequestHook, NewDeviceLink, PeerAccess, PeerApps,
+    PeerConsent, PeerCore, PeerDeviceLink, PeerDeviceOptions, PeerError, PeerFinding,
+    PeerGroupsSnapshot, PeerLimits, PeerOptions, PeerProfile, PeerRelayOptions, PeerSettings,
+    PeerSigner, PeerSnapshot, PeerSyncOptions, ProfilePatch, ProfileUpdateError, RequestsAnswer,
+    ScopedError, ScopedPeer, SettingLock, SettingLocks, SettingName, SettingsPatch, VersionNotice,
+    WipePort, ERASE_WINDOW_MS, PEER_CORE_APP,
 };
 #[cfg(feature = "backup")]
 pub use core::{

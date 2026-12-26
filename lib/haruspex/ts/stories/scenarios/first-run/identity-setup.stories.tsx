@@ -1,7 +1,7 @@
 import { createBootstrap, type BootstrapPorts } from "@freqhole/haruspex/peer/bootstrap";
 import { PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES } from "@freqhole/haruspex/social";
 import { createBootstrapTestPorts, createMemoryBootstrapStore } from "@freqhole/haruspex/testing";
-import { FirstRunFlow, SocialPanel, useT } from "@freqhole/haruspex/solid/ui";
+import { FirstRunFlow, SocialPanel, useT, Workspace } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
@@ -316,3 +316,83 @@ export const ReadyPanel: Story = {
     await expectPanelReady(canvasElement);
   },
 };
+
+// the flow as an app mounts it: filling a window of the given size.
+function WindowFlow(props: { bootstrap: FlowBootstrap; width: number; height: number }) {
+  onCleanup(() => {
+    const state = props.bootstrap.state();
+    if (state.phase === "ready" && "close" in state.peer && typeof state.peer.close === "function") void state.peer.close();
+  });
+  return (
+    <div data-first-run-window style={{ "inline-size": `${props.width}px`, "block-size": `${props.height}px`, overflow: "hidden", background: "var(--hx-background)" }}>
+      <FirstRunFlow bootstrap={props.bootstrap}>{peer => <Workspace peer={peer} />}</FirstRunFlow>
+    </div>
+  );
+}
+
+// walks choice, link, profile and privacy; narrow windows keep the plain screen, wide ones a centered card.
+async function playWindow({ canvasElement, globals }: Parameters<NonNullable<Story["play"]>>[0], width: number) {
+  const t = storyTranslator(globals.locale);
+  const canvas = within(canvasElement);
+  const host = canvasElement.querySelector<HTMLElement>("[data-first-run-window]")!;
+  const wide = width >= 720;
+  const expectLayout = async (maxWidth: number) => {
+    // focus may scroll a window wider than the test viewport, so both rects are read together.
+    const outer = host.getBoundingClientRect();
+    const screen = host.querySelector<HTMLElement>(".hx-first-run")!.getBoundingClientRect();
+    await expect(host.scrollWidth).toBe(host.clientWidth);
+    if (!wide) {
+      await expect(screen.width).toBe(outer.width);
+      await expect(screen.top).toBe(outer.top);
+      return;
+    }
+    await expect(screen.width).toBeLessThanOrEqual(maxWidth);
+    await expect(screen.left - outer.left).toBeCloseTo(outer.right - screen.right, 0);
+    if (screen.height < outer.height - 64) await expect(screen.top - outer.top).toBeCloseTo(outer.bottom - screen.bottom, 0);
+  };
+  await expect(host.getBoundingClientRect().width).toBe(width);
+  await expectLayout(544);
+  await userEvent.click(canvas.getByRole("button", { name: t("first-run-link-existing") }));
+  await canvas.findByRole("button", { name: t("devices-link-cancel") });
+  await expect(host.querySelector(".hx-first-run-frame")).toHaveAttribute("data-step", "linking");
+  await expectLayout(544);
+  await userEvent.click(canvas.getByRole("button", { name: t("devices-link-cancel") }));
+  await userEvent.click(await canvas.findByRole("button", { name: t("first-run-action-create") }));
+  const name = canvas.getByRole("textbox", { name: t("profile-name") });
+  // the empty preview is a visible card with a "?" avatar, not a blank box.
+  const emptyPreview = canvas.getByRole("group", { name: t("first-run-profile-preview") });
+  await expect(emptyPreview).toBeVisible();
+  await expect(emptyPreview.querySelector(".hx-person__avatar")).toHaveAttribute("data-glyph", "?");
+  await expect(canvas.queryByText(t("first-run-name-detail"))).not.toBeInTheDocument();
+  await expect(name).toHaveAttribute("title", t("first-run-name-detail"));
+  await expect(name).toBeRequired();
+  await expectLayout(736);
+  const avatar = canvas.getByRole("group", { name: t("profile-avatar-label") }).getBoundingClientRect();
+  const field = name.getBoundingClientRect();
+  // wide: the avatar sits beside the name field; narrow: below the fields.
+  if (wide) await expect(avatar.left).toBeGreaterThan(field.right);
+  else await expect(avatar.top).toBeGreaterThan(field.bottom);
+  const before = name.getBoundingClientRect().top;
+  await userEvent.type(name, "nancy");
+  const preview = canvas.getByRole("group", { name: t("first-run-profile-preview") }).getBoundingClientRect();
+  await expect(preview.bottom).toBeLessThanOrEqual(name.getBoundingClientRect().top);
+  await expect(emptyPreview.querySelector(".hx-person__avatar")).toHaveAttribute("data-glyph", "N");
+  // the "?" card is as tall as the filled one, so the form does not shift when it fills in.
+  await expect(name.getBoundingClientRect().top).toBe(before);
+  await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-name") }));
+  await canvas.findByRole("radio", { name: t("first-run-audience-friends") });
+  await expectLayout(544);
+}
+
+const windowStory = (width: number, height = 720): Story => ({
+  name: `window / ${width}px`,
+  loaders: [() => makeEmpty("nancy.phone")],
+  render: (_args, { loaded }) => <WindowFlow bootstrap={(loaded as StorySetup).bootstrap} width={width} height={height} />,
+  parameters: { haruspex: { flow: "F1", edgeToEdge: true } },
+  play: context => playWindow(context, width),
+});
+
+export const Window360 = windowStory(360, 640);
+export const Window720 = windowStory(720);
+export const Window1280 = windowStory(1280, 800);
+export const Window1920 = windowStory(1920, 1080);

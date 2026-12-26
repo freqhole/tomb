@@ -56,14 +56,18 @@ export function FirstRunProfile(props: {
     }
   };
 
-  return <>
-    <div class={joinClasses("hx-first-run__preview", props.classes?.preview)} aria-label={t("first-run-profile-preview")} role="group">
-      <HxPresentationCard card={draft()} />
-    </div>
+  return (
     <ProfileEditor
       draft={draft()}
       hideHeading
       nameRequired
+      nameHint={t("first-run-name-detail")}
+      presentation={
+        // before a name, the card shows a "?" avatar, so it reads as a preview rather than an empty input.
+        <div class={joinClasses("hx-first-run__preview", props.classes?.preview)} aria-label={t("first-run-profile-preview")} role="group">
+          <HxPresentationCard card={{ ...draft(), initials: draft().name.trim() ? undefined : "?" }} />
+        </div>
+      }
       submitLabel={t("first-run-action-confirm-name")}
       cancelLabel={t("first-run-action-back")}
       errors={errors()}
@@ -96,5 +100,5 @@ export function FirstRunProfile(props: {
         }}
       />}
     />
-  </>;
+  );
 }

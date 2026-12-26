@@ -201,20 +201,42 @@ async function put(ctx: CoreContext, stored: Stored): Promise<void> {
   stored.reason = reason;
 }
 
-/** asks every hub of every target to drop the slot; consumes one `seq`. */
-async function retract(ctx: CoreContext, control: ControlRecord): Promise<BackupReason | undefined> {
+type Retracted = readonly (readonly [PeerKey, BackupReason | undefined])[];
+
+/** asks every hub of every target to drop the slot; consumes one `seq`. one entry per hub. */
+async function retract(ctx: CoreContext, control: ControlRecord): Promise<Retracted> {
   const seq = control.last_seq + 1;
-  let reason: BackupReason | undefined;
+  const results: [PeerKey, BackupReason | undefined][] = [];
   for (const target of control.targets) {
     for (const hub of target.hubs) {
       const proof = await retractProof(control, hub, target.locator, seq);
-      await exchange(ctx, hub, {
+      const failed = await exchange(ctx, hub, {
         type: "haruspex:relay-retract", v: 2, kind: RELAY_LOCATOR_KIND, slot: SLOT, target: target.locator, proof,
-      }).catch((error: unknown) => { reason = reasonOf(error); });
+      }).then(() => undefined, reasonOf);
+      results.push([hub, failed]);
     }
   }
   control.last_seq = seq;
-  return reason;
+  return results;
+}
+
+const failure = (results: Retracted) =>
+  results.reduce<BackupReason | undefined>((last, [, reason]) => reason ?? last, undefined);
+
+/** the opt-out: retracts the bundle from its hubs and stops maintenance; kept across restarts. */
+async function optOut(ctx: CoreContext): Promise<{ stored: Stored; retracted: Retracted }> {
+  const { stored, revision } = await load(ctx);
+  let retracted: Retracted = [];
+  if (stored.control !== undefined) {
+    if (stored.control.enabled) retracted = await retract(ctx, stored.control);
+    stored.control.enabled = false;
+  }
+  stored.opted_out = true;
+  stored.armed_at = undefined;
+  stored.reason = failure(retracted);
+  await save(ctx, stored, revision);
+  ctx.options.onChange?.();
+  return { stored, retracted };
 }
 
 /** a fresh code, dataset key, write key and slot for `hub` at `generation`. */
@@ -325,18 +347,8 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
       return { recoveryCode: code, status: await status(current, stored) };
     }),
     disable: () => step(async (current) => {
-      const { stored, revision } = await load(current);
-      let reason: BackupReason | undefined;
-      if (stored.control !== undefined) {
-        if (stored.control.enabled) reason = await retract(current, stored.control);
-        stored.control.enabled = false;
-      }
-      stored.opted_out = true;
-      stored.armed_at = undefined;
-      stored.reason = reason;
-      await save(current, stored, revision);
+      const { stored } = await optOut(current);
       cancel();
-      current.options.onChange?.();
       return status(current, stored);
     }),
     rotate: () => step(async (current): Promise<BackupEnabled> => {
@@ -345,7 +357,7 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
       if (control === undefined) throw new Refused({ code: "failed" });
       const hub = control.targets[0]?.hubs[0];
       if (hub === undefined) throw new Refused({ code: "no_hub" });
-      const retracted = await retract(current, control);
+      const retracted = failure(await retract(current, control));
       const code = await fresh(stored, hub, stored.generation + 1);
       await put(current, stored);
       stored.reason ??= retracted;
@@ -390,6 +402,12 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
 
   return {
     api,
+    /** erase: opts this device's backup out; one entry per hub, with the reason it did not answer. */
+    retractForErase: (current: CoreContext) => serial(async () => {
+      const { retracted } = await optOut(current);
+      cancel();
+      return retracted;
+    }),
     /** arms maintenance when backup is on; called once as the peer opens. */
     start(current: CoreContext) {
       stopped = false;

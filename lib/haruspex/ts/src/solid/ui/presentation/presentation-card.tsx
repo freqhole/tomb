@@ -9,7 +9,7 @@ import {
   PROFILE_DISPLAY_NAME_MAX_CHARS,
 } from "../../../social/profile/values.js";
 import { joinClasses } from "../join-classes.js";
-import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
+import { avatarColor } from "../people/avatar-accent.js";
 import { avatarPicture } from "../people/avatar-picture.js";
 import { memberInitial } from "../people/member-avatar-stack.jsx";
 import { useDateFormatter, useNow, useT } from "../i18n/context.jsx";
@@ -61,7 +61,7 @@ export function HxPersonAbout(props: { person: Pick<PersonView, "status" | "bio"
 }
 
 export function HxPresentationCard(props: {
-  card: Partial<PresentationCard & Pick<PersonView, "initials" | "tone" | "description" | "status"> & Pick<ContactProfile, "avatar">>;
+  card: Partial<PresentationCard & Pick<PersonView, "id" | "initials" | "tone" | "description" | "status"> & Pick<ContactProfile, "avatar">>;
   kindLabel?: string;
   heading?: boolean;
   avatarOnly?: boolean;
@@ -80,11 +80,7 @@ export function HxPresentationCard(props: {
   const bio = createMemo(() => props.summary === false ? "" : boundedText(statusLineText(props.card) ?? props.card.bio ?? props.card.description, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES));
   const picture = createMemo(() => avatarPicture(props.card));
   const shownPicture = () => picture() !== failedPicture() && picture();
-  const accent = () => avatarAccent(props.card.accent);
-  const tone = () => {
-    const value = props.card.accent;
-    return typeof value === "string" && /^(pink|violet|blue|green|orange|yellow|teal|rose)$/u.test(value) ? value : props.card.tone;
-  };
+  const color = () => avatarColor(props.card);
 
   return (
     <Dynamic component={props.heading ? "div" : "span"} class={joinClasses("hx-person", props.classes?.root, props.class)}>
@@ -92,8 +88,8 @@ export function HxPresentationCard(props: {
         <AvatarWithStatus presence={props.presence} classes={{ dot: props.classes?.presence }}>
           <span class="hx-person__avatar-wrap" aria-hidden="true">
             {/* initials come from css so they never count as the visible text of a labelled trigger. */}
-            <span class={joinClasses("hx-avatar", "hx-person__avatar", tone() && `hx-avatar--${tone()}`, props.classes?.avatar)}
-              style={avatarAccentStyle(accent())} data-glyph={shownPicture() ? undefined : props.card.initials ?? memberInitial(name())}>
+            <span class={joinClasses("hx-avatar", "hx-person__avatar", color().class, props.classes?.avatar)}
+              style={color().style} data-glyph={shownPicture() ? undefined : props.card.initials ?? memberInitial(name())}>
               <Show keyed when={shownPicture()}>
                 {src => <img src={src} alt="" width={48} height={48} onError={() => setFailedPicture(src)} />}
               </Show>

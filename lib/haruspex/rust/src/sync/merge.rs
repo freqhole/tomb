@@ -52,6 +52,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
             "requests",
             "notification_policy",
         ],
+        "chat_mute" => &["muted"],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity"
         | "chat_read" | "ignored_identity" | "inbox_entry_state" => &[],
         _ => return invalid,

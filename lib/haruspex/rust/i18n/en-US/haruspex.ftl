@@ -314,6 +314,7 @@ people-presence-unknown = unknown
 peer-server-p2p = P2P
 profile-editor-title = edit your profile
 profile-name = display name
+field-required = required
 profile-bio = bio
 profile-avatar-reference = avatar reference
 profile-accent = accent
@@ -467,6 +468,7 @@ inbox-menu = inbox actions
 inbox-review-request = review request
 inbox-target-unavailable = this notification is no longer available.
 inbox-notification-open = open notification
+inbox-notification-chat-preview = { $text }
 inbox-notification-permission = get notifications while the app is in the background?
 inbox-notification-permission-allow = allow notifications
 inbox-notification-permission-later = not now
@@ -543,6 +545,7 @@ chat-jump-to-latest =
 chat-read-by = read by { $name }
 chat-read-by-two = read by { $first } and { $second }
 chat-read-by-more = read by { $first }, { $second } and { $more } more
+chat-read-by-everyone = read by everyone
 chat-reactions = reactions
 chat-add-reaction = add reaction
 chat-pick-reaction = pick a reaction
@@ -554,7 +557,6 @@ chat-reaction-count =
         [one] { $reaction }, { $count } reaction
        *[other] { $reaction }, { $count } reactions
     }
-chat-reacted-by = { $reaction } from { $names }
 chat-delivered-to = delivered to { $name }
 chat-delivered-to-two = delivered to { $first } and { $second }
 chat-delivered-to-more = delivered to { $first }, { $second } and { $more } more
@@ -620,6 +622,12 @@ list-search-clear = clear search
 combobox-show-all = show all
 
 settings-title = settings
+settings-notifications-title = notifications
+settings-notifications-enabled = enable notifications
+settings-notifications-sounds = sounds
+settings-notifications-friend-online = friend came online
+settings-notifications-new-notification = new notification
+settings-notifications-new-chat-message = new chat message
 settings-section-connection = connection
 settings-section-privacy = privacy
 settings-section-relays = relays

@@ -19,6 +19,10 @@ import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 import { Loading } from "../primitives/loading/index.jsx";
 import { BadgeCount, Button, IconButton } from "../primitives/index.js";
 import { statusLineText } from "../presentation/presentation-card.jsx";
+import { createNotificationControls, type NotificationControls } from "../../../sounds/sounds.js";
+import { createWebAudioSoundPort } from "../../../sounds/web-audio.js";
+import { notificationPreferenceStorage } from "../../../sounds/preferences.js";
+import { useNotificationContext } from "./notification-context.js";
 
 
 // PROFILE_PRESENTATION_NAMESPACE, written out so the core UI chunk stays free of zod.
@@ -112,6 +116,10 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
   Flyout?: (props: SocialPanelFlyoutRenderProps) => JSX.Element;
   /** host-provided sections; ids must be unique, nonempty, and contain no whitespace. */
   extraTabs?: readonly { id: string; label: string; content: JSX.Element }[];
+  /** share these controls with the host notification sink to honor the master switch. */
+  notifications?: NotificationControls;
+  /** host-owned or inline thread, where the panel does not own the conversation route. */
+  viewingThread?: string;
 }
 
 /**
@@ -256,6 +264,36 @@ function ConnectedPanel(props: SocialPanelProps & {
     };
     const directThread = (id: string) => view.snapshot.chat.threads
       .find(thread => thread.members.length === 1 && thread.members[0].id === id);
+    const focused = useNotificationContext(peer.notifications, () => {
+      if (!layout?.wide() && !open() || props.chat === "off") return undefined;
+      if (props.viewingThread) return props.viewingThread;
+      if (route().tab !== "conversations") return undefined;
+      const selection = activeConversation();
+      return selection?.friend ? directThread(selection.id)?.id : selection?.id;
+    });
+    const audio = props.notifications ? undefined : createWebAudioSoundPort();
+    let storage: ReturnType<typeof notificationPreferenceStorage> | undefined;
+    let initial;
+    if (!props.notifications && typeof window !== "undefined") {
+      try {
+        storage = notificationPreferenceStorage(window.localStorage, view.snapshot.self.id);
+        initial = storage.load();
+      } catch (error) { console.error("could not load notification preferences", error); }
+    }
+    const notifications = props.notifications ?? createNotificationControls({ initial, save: storage?.save, sound: audio, focused });
+    createEffect(() => notifications.presence([...friends().values()]));
+    if (peer.notifications) onCleanup(peer.notifications.subscribe(notifications.notify));
+    onMount(() => {
+      if (!audio) return;
+      const remove = () => {
+        window.removeEventListener("pointerdown", unlock);
+        window.removeEventListener("keydown", unlock);
+      };
+      const unlock = () => { remove(); void audio.unlock(); };
+      window.addEventListener("pointerdown", unlock);
+      window.addEventListener("keydown", unlock);
+      onCleanup(() => { remove(); void audio.dispose(); });
+    });
     const hosted = props.conversations;
     // a function is created once here, under the panel's owner and profile context, and kept across tab switches.
     const conversations = typeof hosted === "function"
@@ -275,7 +313,7 @@ function ConnectedPanel(props: SocialPanelProps & {
           if (item.target) select(navigate({ kind: item.target.kind ?? item.kind, id: item.target.id }));
           else return props.inbox?.onOpen(item);
         }} /> : entry.component({
-          panel: props,
+          panel: { ...props, notifications },
           get conversations() { return conversations ?? (typeof props.conversations === "function" ? undefined : props.conversations); },
           get conversation() { return activeConversation(); },
           onConversation: openConversation,

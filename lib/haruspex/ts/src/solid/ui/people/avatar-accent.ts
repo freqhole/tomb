@@ -1,4 +1,4 @@
-import { accentToHex } from "../../../state/accent-color.js";
+import { accentToHex, accentToneFor, isAccentTone, type AccentTone } from "../../../state/accent-color.js";
 
 export function avatarAccent(value: number | string | null | undefined): string | undefined {
   if (typeof value === "number") return value && Number.isSafeInteger(value) ? accentToHex(value) : undefined;
@@ -20,4 +20,14 @@ export function avatarAccentStyle(accent: string | undefined): Record<string, st
       ? "var(--hx-avatar-accent-dark-text)"
       : "var(--hx-avatar-accent-light-text)",
   };
+}
+
+// the one color rule for avatar circles: a chosen accent (#rrggbb or rgb integer) wins; otherwise a
+// palette tone name given as the accent, then the given tone, then the tone derived from the id.
+export function avatarColor(person: { id?: string; accent?: number | string | null; tone?: AccentTone }): {
+  class: string | undefined;
+  style: Record<string, string>;
+} {
+  const tone = isAccentTone(person.accent) ? person.accent : person.tone ?? (person.id ? accentToneFor(person.id) : undefined);
+  return { class: tone && `hx-avatar--${tone}`, style: avatarAccentStyle(avatarAccent(person.accent)) };
 }

@@ -35,7 +35,7 @@ describe("chat previews", () => {
           date: "2026-02-13", label: "second day", messages: [
             { id: "3", direction: "own", text: "how are you?", timeLabel: "10:00", status: "failed" },
             { id: "4", direction: "own", text: "can you hear me?", timeLabel: "10:01", status: "pending" },
-            { id: "5", direction: "own", text: "anyone there?", timeLabel: "10:02", status: "sent" },
+            { id: "5", direction: "own", text: "anyone there?", timeLabel: "10:02", status: "delivered" },
           ],
         },
       ]);
@@ -49,7 +49,7 @@ describe("chat previews", () => {
       expect(delivered?.querySelector(".hx-chat-messages__status-label")?.textContent).toBe("delivered");
       expect(delivered?.getAttribute("title")).toBe("delivered");
       expect(Array.from(host.querySelectorAll('[data-direction="own"] [data-status]'), status => status.textContent)).toEqual([
-        "delivered", "could not send", "queued", "sent",
+        "could not send", "queued", "delivered",
       ]);
       const ownTimes = Array.from(host.querySelectorAll<HTMLTimeElement>('[data-direction="own"] time'), time => time.textContent);
       expect(ownTimes).toEqual(["10:01", "10:00", "10:01", "10:02"]);

@@ -61,7 +61,7 @@ export const FullConversation: Story = {
   name: "full conversation",
   args: { conversationId: "record-club-full", hasOlder: true, lastReadId: conversationTailLastRead, unreadDismissMs: KEEP_UNREAD_MS, onReact: fn(), onUnreact: fn() },
   parameters: {
-    ...about("everything at once: a 10,000 message history that pages in as you scroll up, day separators, runs that share an avatar, bursts within one minute that share a time, the \"new\" line, reactions with the shared overlay, read receipts, pictures that finish loading late, a long name, url and unbroken word, and every outgoing status in the lane under the avatar. hover a row for its time; the time's title has the exact day. send a message and, a moment later, someone may reply, react or stay quiet."),
+    ...about("everything at once: a 10,000 message history that pages in as you scroll up, day separators, runs that share an avatar, bursts within one minute that share a time, the \"new\" line, reactions with the shared overlay, read receipts, pictures that finish loading late, a long name, url and unbroken word, failed and pending marks in the lane under the avatar, and the newest own message's check, which fades after 5 seconds. hover a row for its time; the time's title has the exact day. send a message and, a moment later, someone may reply, react or stay quiet."),
     haruspex: { needs: ["peer.sendMessage", "peer.chatHistory", "peer.chatDelivery", "peer.readMarkers", "peer.reactions"] },
   },
   render: args => <EndlessThread {...args} tail={conversationTail} pictures reactions live />,
@@ -71,7 +71,7 @@ export const Grouped: Story = {
   name: "grouped thread",
   args: { onReact: fn(), onUnreact: fn() },
   parameters: {
-    ...about("several senders over two days. runs from one author within five minutes share one avatar and name; fritzi's later message starts a new run. covers a long display name, a long unbroken word, a url and every outgoing status. the add chip or a long press opens the reaction overlay, and \"more reactions\" opens the full emoji picker."),
+    ...about("several senders over two days. runs from one author within five minutes share one avatar and name; fritzi's later message starts a new run. covers a long display name, a long unbroken word, a url, failed and pending marks, and the newest own message's check (it fades after 5 seconds). the add chip or a long press opens the reaction overlay, and \"more reactions\" opens the full emoji picker."),
     haruspex: { needs: ["peer.sendMessage", "peer.chatDelivery", "peer.reactions"] },
   },
   render: args => <ReactionThread {...args} />,

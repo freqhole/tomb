@@ -86,6 +86,19 @@ struct CoreOptions {
     chat_world: Arc<chat::ChatWorld>,
     app_extensions: Arc<access::FixtureExtensions>,
     knock_store: Arc<crate::knock::MemoryKnockStore>,
+    wipes: Arc<CountWipes>,
+}
+
+/// the host wipe port: counts calls; the scenario reads the count after `eraseDevice`.
+#[derive(Default)]
+struct CountWipes(std::sync::atomic::AtomicUsize);
+
+#[async_trait]
+impl crate::peer::WipePort for CountWipes {
+    async fn wipe(&self) -> std::io::Result<()> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
 }
 
 struct ScenarioOutbox {
@@ -118,6 +131,7 @@ impl CoreOptions {
         options.chat = self.chat.clone();
         options.app_extensions = Some(self.app_extensions.clone());
         options.knock_store = Some(self.knock_store.clone());
+        options.wipe = Some(self.wipes.clone());
         self.configure(&mut options);
         let core = PeerCore::open(options)?;
         if self.chat.is_some() {
@@ -346,6 +360,7 @@ async fn build_world(
             chat_world: chat_world.clone(),
             app_extensions: Arc::default(),
             knock_store: Arc::default(),
+            wipes: Arc::default(),
         };
         if setup.is_some_and(|setup| setup.linked == Some(false)) && options.devices.is_some() {
             link_world.insert(name, Mutex::default());

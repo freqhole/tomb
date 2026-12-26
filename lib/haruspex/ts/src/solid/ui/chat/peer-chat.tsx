@@ -180,7 +180,7 @@ export function PeerChatThread(props: PeerChatBinding & {
         hasOlder={!!history.latest?.next} loadingOlder={history.loading}
         onLoadOlder={() => setPages(value => value + 1)}
         lastReadId={props.thread?.readUpTo?.id} onReadUpTo={read}
-        // reply, edit, delete and reactions wait for the facade. needs: peer.chat.send({ replyTo }), peer.chat.edit, peer.chat.remove, peer.chat.react
+        // reply, edit, delete and reactions wait for the facade. needs: peer.sendMessage (chat.send with replyTo, chat.edit, chat.remove), needs: peer.reactions (chat.react)
         actions={{ onCopy: message => void globalThis.navigator?.clipboard?.writeText(message.text).catch(() => {}) }}
         renderExtras={message => <Show when={props.peer.outbox && message.direction === "own" && message.status === "failed"}>
           <Button variant="ghost" disabled={!!retrying() || blocked()} onClick={() => void retry(message.id)}>

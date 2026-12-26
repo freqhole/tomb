@@ -277,6 +277,25 @@ impl PeerInbox<'_> {
 }
 
 impl PeerNotifications<'_> {
+    pub async fn set_context(&self, context: NotificationContext) -> Result<(), PeerError> {
+        let _guard = self.0.inner.notification_guard().await;
+        *self.0.inner.inbox_events.viewing.lock().unwrap() = context.clone();
+        if context.focused {
+            if let Some(thread) = context.thread {
+                self.0.inner.mark_viewed_thread(&thread).await?;
+                let mut entries = self.0.inner.inbox_events.ephemeral.lock().unwrap();
+                let before = entries.len();
+                entries.retain(|row| row.kind != "chat-message" || row.target.id != thread);
+                let changed = entries.len() != before;
+                drop(entries);
+                if changed {
+                    self.0.inner.changed();
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub async fn list(
         &self,
         filter: Option<NotificationFilter>,
@@ -411,8 +430,11 @@ pub(super) struct Events {
     seen: Mutex<HashMap<String, u64>>,
     sequence: AtomicU64,
     window: Mutex<DeliveryWindow>,
+    sound_window: Mutex<DeliveryWindow>,
     scheduled: Mutex<bool>,
     dirty: AtomicBool,
+    viewing: Mutex<NotificationContext>,
+    viewing_gate: tokio::sync::Mutex<()>,
 }
 
 impl Events {
@@ -452,6 +474,33 @@ impl Events {
 }
 
 impl Context {
+    pub(super) async fn notification_guard(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inbox_events.viewing_gate.lock().await
+    }
+
+    pub(super) fn notification_context(&self) -> NotificationContext {
+        self.inbox_events.viewing.lock().unwrap().clone()
+    }
+
+    pub(super) async fn chat_sound(&self, row: &InboxEntry) -> Result<(), PeerError> {
+        let now = self.options.clock.now().get();
+        if let Some(notification) =
+            policy::notification_for(row, &self.notification_policy().await?, now)
+        {
+            if self
+                .inbox_events
+                .sound_window
+                .lock()
+                .unwrap()
+                .admits(&notification, now)
+            {
+                self.inbox_events
+                    .emit(PeerEvent::ChatSound { notification });
+            }
+        }
+        Ok(())
+    }
+
     async fn notification_policy(&self) -> Result<NotificationPolicy, PeerError> {
         let mut tx = self.options.store.begin().await?;
         let values = settings::load_values(tx.as_mut()).await;

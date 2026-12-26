@@ -15,7 +15,7 @@ import type { PeerOutbox } from "../../outbox.js";
 import type { Peer } from "../../api.js";
 import type { PeerAccess } from "../../access.js";
 
-type InboxCommands = Pick<Peer, "respondToRequest"> & { groups: PeerGroups; outbox: PeerOutbox; access: PeerAccess };
+type InboxCommands = Pick<Peer, "respondToRequest" | "chat"> & { groups: PeerGroups; outbox: PeerOutbox; access: PeerAccess };
 const OK = { ok: true } as const;
 const failure = (reason: string): InboxResult => ({ ok: false, reason });
 const handled = (state: InboxEntryState) => state !== "unread" && state !== "read";
@@ -49,6 +49,7 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
   const ephemeral = new Map<string, InboxEntry>();
   const seen = new Set<string>();
   const deliver = notificationWindow();
+  const deliverSound = notificationWindow();
   let pending: Promise<void> | undefined;
   let dirty = false;
 
@@ -182,6 +183,28 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
         return OK;
       } catch { return failure("failed"); }
     },
+    async setContext(viewing) {
+      const ctx = await context();
+      return ctx.withNotificationContext(async () => {
+        ctx.notificationContext = { ...viewing };
+        if (viewing.focused && viewing.thread) {
+          const [message] = (await commands().chat.messages(viewing.thread).before(undefined, 1)).items;
+          if (message) {
+            const result = await commands().chat.markRead(viewing.thread, { at: message.sentAt, id: message.id });
+            if (!result.ok) throw new Error(result.detail);
+          }
+          let changed = false;
+          for (const [id, row] of ephemeral) {
+            if (row.kind === "chat-message" && row.target.id === viewing.thread) {
+              ephemeral.delete(id);
+              changed = true;
+            }
+          }
+          if (changed) ctx.options.onChange?.();
+        }
+        return OK;
+      });
+    },
   };
 
   return {
@@ -197,6 +220,11 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
       if (!ephemeral.has(row.id)) ephemeral.set(row.id, row);
       while (ephemeral.size > ctx.limits.inboxItems) ephemeral.delete(ephemeral.keys().next().value!);
       ctx.options.onChange?.();
+    },
+    sound(row: InboxEntry, ctx: CoreContext) {
+      const now = ctx.clock.now();
+      const notification = notificationFor(row, policy(ctx), now);
+      if (notification && deliverSound(notification, now)) emit({ type: "chat.sound", notification });
     },
     changed(ctx: CoreContext) {
       dirty = true;

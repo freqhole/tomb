@@ -1,9 +1,7 @@
 import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
-import { accentToHex } from "../../../state/accent-color.js";
+import { ACCENT_TONES, accentToHex } from "../../../state/accent-color.js";
 import { useT } from "../i18n/context.jsx";
-import { AccentSwatchRow, type AccentSwatchOption, type AccentSwatchTone } from "./accent-swatch-row.jsx";
-
-const tones: readonly AccentSwatchTone[] = ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"];
+import { AccentSwatchRow, type AccentSwatchOption } from "./accent-swatch-row.jsx";
 
 function colorToHex(value: string): string | undefined {
   if (/^#[\da-f]{6}$/iu.test(value)) return value.toLowerCase();
@@ -34,11 +32,11 @@ export function AccentPicker(props: {
     if (!root) return;
     const style = getComputedStyle(root);
     const choices: AccentSwatchOption[] = [];
-    for (const tone of tones) {
+    for (const tone of ACCENT_TONES) {
       const value = colorToHex(style.getPropertyValue(`--hx-avatar-${tone}`).trim());
       if (value) choices.push({ value, tone, label: t(`profile-accent-${tone}`) });
     }
-    if (choices.length !== tones.length) {
+    if (choices.length !== ACCENT_TONES.length) {
       console.error("profile accent palette contains an invalid or transparent color");
       setPaletteError(true);
       return;

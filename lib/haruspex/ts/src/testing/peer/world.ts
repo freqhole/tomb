@@ -64,7 +64,7 @@ export function buildAddressWorld<Name extends CastAddress>(
   names: readonly Name[],
   wrap?: (transport: Transport, name: Name) => Transport,
   setups?: Readonly<Partial<Record<Name, PeerSetup>>>,
-  peerOptions?: (name: Name) => Pick<PeerOptions, "devices" | "sync" | "profileDisclosure" | "versionPolicy" | "notify" | "notifyPolicy" | "knockStore" | "extensions" | "unlisted" | "adminAuthority" | "chat">,
+  peerOptions?: (name: Name) => Pick<PeerOptions, "devices" | "sync" | "profileDisclosure" | "versionPolicy" | "notify" | "notifyPolicy" | "knockStore" | "extensions" | "unlisted" | "adminAuthority" | "chat" | "wipe">,
   chatWorld?: SealedChatWorld,
   createStore: (snapshot: SocialSnapshot) => SocialStore = createMemorySocialStore,
 ) {

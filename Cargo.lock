@@ -4077,6 +4077,7 @@ dependencies = [
 name = "hello-tauri"
 version = "0.3.32"
 dependencies = [
+ "async-trait",
  "getrandom 0.4.4",
  "haruspex",
  "iroh",

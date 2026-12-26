@@ -23,6 +23,7 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   peer_settings: ["audience", "relay_policy", "requests"],
   device_activity: [],
   chat_read: [],
+  chat_mute: [],
   ignored_identity: [],
   inbox_entry_state: [],
 };

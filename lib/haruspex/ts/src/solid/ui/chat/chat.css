@@ -117,7 +117,9 @@
   white-space: nowrap;
 }
 .hx-chat-messages__text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.hx-chat-messages__status { display: inline-flex; flex: none; color: var(--hx-text-muted); }
+.hx-chat-messages__status { display: inline-flex; flex: none; color: var(--hx-text-muted); transition: opacity var(--hx-motion-slow); }
+/* the newest message's check fades after a few seconds; its label stays for screen readers */
+.hx-chat-messages__status[data-settled="true"] { opacity: 0; }
 .hx-chat-messages__status[data-status="delivered"] { color: var(--hx-accent); }
 .hx-chat-messages__status[data-status="failed"] { color: var(--hx-danger); }
 .hx-chat-messages__status-icon { inline-size: var(--hx-chat-status); block-size: var(--hx-chat-status); }

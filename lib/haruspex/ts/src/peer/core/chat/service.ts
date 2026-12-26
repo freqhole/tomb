@@ -18,8 +18,10 @@ import {
   type StoredChatMessage, type ThreadSummary,
 } from "../../chat.js";
 import type { OutboxDelivery, OutboxItem } from "../../outbox.js";
+import { personView } from "../../projections.js";
 import type { CoreContext } from "../context.js";
 import { isFriend } from "../devices/directory.js";
+import { entry } from "../notifications/entry.js";
 import {
   cursorOf, findMessage, listThreads, loadSealed, loadThread, pageMessages, putMessage, putSealed, putStatus, putThread,
   textLength, type ThreadRecord,
@@ -65,6 +67,7 @@ async function writing<T>(store: SocialStore, work: (tx: SocialTransaction) => P
 /** every thread, the most recent activity first, at most `chatThreads` of them. */
 export async function readThreads(ctx: CoreContext): Promise<ThreadSummary[]> {
   const reads = await ctx.syncStore.chatReads();
+  const mutes = await ctx.syncStore.chatMutes();
   const threads = await reading(ctx.store, async (tx) => Promise.all((await listThreads(tx)).map(async ({ body }) => {
     const { threadId: id, createdAt } = body;
     const [lastMessage] = await pageMessages(tx, id, { limit: 1 });
@@ -74,6 +77,7 @@ export async function readThreads(ctx: CoreContext): Promise<ThreadSummary[]> {
       id, createdAt, members: body.members.filter((key) => key !== ctx.key) as PeerKey[],
       lastActivityAt: lastMessage?.sentAt ?? createdAt,
       unread: after.filter(({ author }) => author !== ctx.key).length,
+      muted: mutes.get(id) === true,
       ...(lastMessage && { lastMessage }), ...(readUpTo && { readUpTo }),
     };
     return summary;
@@ -300,43 +304,62 @@ export function createChat(ctx: () => Promise<CoreContext>) {
     if (content.text.trim() === "" || textLength(content.text) > current.limits.chatText) return { ok: true };
     // the sender's clock orders the thread, but never from the future.
     const sentAt = content.sentAt < 0 || content.sentAt > now + CHAT_CLOCK_SKEW_MS ? now : content.sentAt;
-    const stored = await writing(current.store, async (tx): Promise<ChatResult<string | undefined>> => {
-      let thread: string;
-      const known = await loadThread(tx, content.threadId);
-      if (known) {
-        if (!known.members.includes(sender)) return { ok: true, value: undefined };
-        thread = known.threadId;
-      } else {
-        const threads = (await listThreads(tx)).map(({ body }) => body);
-        // assumption (CHAT): both sides opened at once; the first thread with this friend keeps
-        // the history (re-addressing by the smaller id is CHAT-1 work).
-        const existing = threads.find((each) => pair(each, me, sender));
-        if (existing) thread = existing.threadId;
-        else {
-          const limited = checkLimit(current.limits, "chatThreads", threads.length);
-          if (limited) return limited;
-          try {
-            await putThread(tx, { threadId: content.threadId, members: [me, sender], createdAt: sentAt });
-          } catch (error) {
-            // an id that is not a valid thread id is not a thread.
-            if (error instanceof z.ZodError) return { ok: true, value: undefined };
-            throw error;
+    const stored = await current.withNotificationContext(async () => {
+      const mutes = await current.syncStore.chatMutes();
+      return writing(current.store, async (tx) => {
+        let thread: string;
+        const known = await loadThread(tx, content.threadId);
+        if (known) {
+          if (!known.members.includes(sender)) return { ok: true as const, value: undefined };
+          thread = known.threadId;
+        } else {
+          const threads = (await listThreads(tx)).map(({ body }) => body);
+          // assumption (CHAT): both sides opened at once; the first thread with this friend keeps
+          // the history (re-addressing by the smaller id is CHAT-1 work).
+          const existing = threads.find((each) => pair(each, me, sender));
+          if (existing) thread = existing.threadId;
+          else {
+            const limited = checkLimit(current.limits, "chatThreads", threads.length);
+            if (limited) return limited;
+            try {
+              await putThread(tx, { threadId: content.threadId, members: [me, sender], createdAt: sentAt });
+            } catch (error) {
+              // an id that is not a valid thread id is not a thread.
+              if (error instanceof z.ZodError) return { ok: true as const, value: undefined };
+              throw error;
+            }
+            thread = content.threadId;
           }
-          thread = content.threadId;
         }
-      }
-      try {
-        const message: StoredChatMessage = {
-          id: content.messageId, threadId: thread, author: sender, sentAt, text: content.text, contentType: CHAT_CONTENT_TYPE,
-        };
-        return { ok: true, value: await putMessage(tx, message) ? thread : undefined };
-      } catch (error) {
-        if (error instanceof z.ZodError) return { ok: true, value: undefined };
-        throw error;
-      }
+        try {
+          const message: StoredChatMessage = {
+            id: content.messageId, threadId: thread, author: sender, sentAt, text: content.text, contentType: CHAT_CONTENT_TYPE,
+          };
+          if (!await putMessage(tx, message)) return { ok: true as const, value: undefined };
+          const viewing = current.notificationContext;
+          const read = viewing.focused && viewing.thread === thread
+            ? await current.syncStore.writeChatRead(thread, cursorOf(message), tx) : undefined;
+          return { ok: true as const, value: { thread, read, viewing, muted: mutes.get(thread) === true } };
+        } catch (error) {
+          if (error instanceof z.ZodError) return { ok: true as const, value: undefined };
+          throw error;
+        }
+      });
     });
     if (!stored.ok) return stored;
-    if (stored.value !== undefined) emit(current, { type: "chat.message", thread: stored.value, message: content.messageId });
+    if (stored.value !== undefined) {
+      const { thread, read, viewing, muted } = stored.value;
+      if (read && current.sync) current.track(current.sync.push([read]));
+      if (!(viewing.focused && viewing.thread === thread) && !muted) {
+        const row = entry(content.messageId, {
+          kind: "chat-message", createdAt: now, from: personView(sender, undefined),
+          summary: { key: "inbox-notification-chat-preview", values: { text: content.text } },
+        }, "chat-message", thread);
+        if (viewing.focused) current.options.onChatSound?.(row);
+        else current.options.onInboxEntry?.(row);
+      }
+      emit(current, { type: "chat.message", thread, message: content.messageId });
+    }
     return { ok: true };
   }
 
@@ -350,6 +373,14 @@ export function createChat(ctx: () => Promise<CoreContext>) {
       const marker = OrderedCursorSchema.safeParse(upTo);
       if (!marker.success) return chatFailure("not_found", "the read marker is not a message cursor");
       const next = await current.syncStore.writeChatRead(thread, marker.data);
+      if (next) {
+        current.options.onChange?.();
+        if (current.sync) current.track(current.sync.push([next]));
+      }
+      return { ok: true };
+    }),
+    mute: (thread, on) => withThread(thread, async (current) => {
+      const next = await current.syncStore.writeChatMute(thread, on);
       if (next) {
         current.options.onChange?.();
         if (current.sync) current.track(current.sync.push([next]));

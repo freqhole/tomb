@@ -6,7 +6,7 @@ import type { ChatConversation, ChatMessage, ChatReader } from "../../solid/ui/c
 import type { PersonView } from "./add-friend.js";
 import type { FriendPresence } from "./friend-list.js";
 
-const reader = ({ id, name, tone }: PersonView): ChatReader => ({ id, name, accent: tone });
+const reader = ({ id, name, tone, accent }: PersonView): ChatReader => ({ id, name, accent: accent ?? tone });
 
 /** one member besides this identity is a direct conversation, any other count a group. */
 export function chatConversation(thread: ChatThreadView, presence: (id: string) => FriendPresence | undefined): ChatConversation {
@@ -53,5 +53,5 @@ export function chatMessage(message: StoredChatMessage, context: ChatMessageCont
     return { ...content, direction: "own", ...(message.status && { status: message.status }) };
   }
   const sender = context.members.find(({ id }) => id === message.author);
-  return { ...content, direction: "theirs", sender: sender?.name ?? message.author, ...(sender && { accent: sender.tone }) };
+  return { ...content, direction: "theirs", sender: sender?.name ?? message.author, ...(sender && { accent: sender.accent ?? sender.tone }) };
 }

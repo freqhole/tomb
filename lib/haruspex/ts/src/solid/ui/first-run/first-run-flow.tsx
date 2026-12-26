@@ -1,4 +1,4 @@
-import { Match, onCleanup, onMount, Show, Switch, createSignal, type JSX } from "solid-js";
+import { onCleanup, onMount, Show, createSignal, type JSX } from "solid-js";
 import type { Bootstrap, BootstrapError, BootstrapState } from "../../../peer/bootstrap/bootstrap.js";
 import type { RemoteBootstrap } from "../../../peer/bootstrap/remote.js";
 import type { Peer, PresenceAudience, RequestsAnswer } from "../../../peer/api.js";
@@ -121,39 +121,39 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
   };
 
   return (
-    <Switch>
-      <Match when={state().phase === "ready"}>
-        <Show when={readyPeer()}>{peer => props.children(peer())}</Show>
-      </Match>
-      <Match when={state().phase === "linking"}>
-        <Screen class="hx-first-run" title={t("first-run-choice-title")}>
-          <p>{t("first-run-link-profile")}</p>
-          <Show when={linkOffer()} fallback={
-            <div class="hx-flow">
-              <p role="status">{t("first-run-linking-detail")}</p>
-              <button type="button" class="hx-button hx-button--secondary" onClick={cancelLink}>{t("devices-link-cancel")}</button>
-            </div>
-          }>
-            {offer => <DeviceLink
-              offer={offer()}
-              onConfirm={accepted => { void props.bootstrap.confirmLink(accepted); }}
-              onCancel={cancelLink}
-            />}
-          </Show>
-        </Screen>
-      </Match>
-      <Match when={state().phase !== "ready" && state().phase !== "linking"}>
-        <FirstRun
-          model={model() ?? { step: "checking" }}
-          onNameChange={name => changeProfile("name", name)}
-          onProfileChange={changeProfile}
-          onAudienceChange={audience => setPrivacy(current => ({ ...current, audience }))}
-          onRequestsChange={requests => setPrivacy(current => ({ ...current, requests }))}
-          onAction={action}
-          onLink={props.bootstrap.capabilities().connectExisting ? () => { void connect(); } : undefined}
-          onOpenExisting={currentError()?.reason === "identity_exists" ? () => { void openExisting(); } : undefined}
-        />
-      </Match>
-    </Switch>
+    <Show when={readyPeer()} fallback={
+      <div class="hx-first-run-frame" data-step={state().phase === "linking" ? "linking" : model()?.step ?? "checking"}>
+        <Show when={state().phase === "linking"} fallback={
+          <FirstRun
+            model={model() ?? { step: "checking" }}
+            onNameChange={name => changeProfile("name", name)}
+            onProfileChange={changeProfile}
+            onAudienceChange={audience => setPrivacy(current => ({ ...current, audience }))}
+            onRequestsChange={requests => setPrivacy(current => ({ ...current, requests }))}
+            onAction={action}
+            onLink={props.bootstrap.capabilities().connectExisting ? () => { void connect(); } : undefined}
+            onOpenExisting={currentError()?.reason === "identity_exists" ? () => { void openExisting(); } : undefined}
+          />
+        }>
+          <Screen class="hx-first-run" title={t("first-run-choice-title")}>
+            <p>{t("first-run-link-profile")}</p>
+            <Show when={linkOffer()} fallback={
+              <div class="hx-flow">
+                <p role="status">{t("first-run-linking-detail")}</p>
+                <button type="button" class="hx-button hx-button--secondary" onClick={cancelLink}>{t("devices-link-cancel")}</button>
+              </div>
+            }>
+              {offer => <DeviceLink
+                offer={offer()}
+                onConfirm={accepted => { void props.bootstrap.confirmLink(accepted); }}
+                onCancel={cancelLink}
+              />}
+            </Show>
+          </Screen>
+        </Show>
+      </div>
+    }>
+      {peer => props.children(peer())}
+    </Show>
   );
 }

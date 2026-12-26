@@ -6,7 +6,7 @@ import { createReactionLayer, type ChatReactionLayerOptions } from "../reactions
 import type { ChatMessageDay } from "../types.js";
 import { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages } from "./group-messages.js";
 import { ChatDayLabel, ChatMessageRow, type ChatMessageRowOptions } from "./message-row.jsx";
-import { createFlash, flattenMessageDays, placeDelivery, placeReadReceipts } from "./thread-logic.js";
+import { createFlash, flattenMessageDays, newestOwnId, placeDelivery, placeReadReceipts } from "./thread-logic.js";
 
 export type { ChatMessage, ChatMessageDay, ChatMessageStatus } from "../types.js";
 export type { ChatMessagePointerEvent } from "./message-row.jsx";
@@ -26,6 +26,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
   const messages = createMemo(() => flattenMessageDays(props.groups));
   const receipts = createMemo(() => placeReadReceipts(messages()));
   const delivery = createMemo(() => placeDelivery(messages()));
+  const newestOwn = createMemo(() => newestOwnId(messages()));
   const loaded = createMemo(() => new Set(messages().map(message => message.id)));
   const reactions = createReactionLayer(props, messages);
   const jump = createFlash();
@@ -52,6 +53,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
                         sameMinute={(grouped()[index()]?.sameMinute ?? false) && props.unreadBeforeId !== message.id}
                         readers={receipts().get(message.id)}
                         deliveredTo={delivery()?.id === message.id ? delivery()?.to : undefined}
+                        newestOwn={newestOwn() === message.id}
                         onOpenReactions={reactions.open()}
                         onJumpTo={message.reply && loaded().has(message.reply.id) ? jump.flash : undefined}
                         flash={jump.id() === message.id}

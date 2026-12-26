@@ -10,7 +10,8 @@
 .hx-profile-editor :is(h2, p), .hx-profile-view :is(h2, p), .hx-profile-tab :is(h2, p) { margin: 0; }
 .hx-profile-editor h2, .hx-profile-view h2 { font-size: var(--hx-type-heading); }
 .hx-profile-editor :is(form, fieldset, label) { display: grid; gap: var(--hx-space-2); }
-.hx-profile-editor :is(form, fieldset) { gap: var(--hx-space-4); }
+.hx-profile-editor :is(form, fieldset, .hx-profile-editor__field) { gap: var(--hx-space-4); }
+.hx-profile-editor__field { display: grid; }
 .hx-profile-editor fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 .hx-profile-tab__view { display: grid; gap: var(--hx-space-4); min-width: 0; }
 .hx-profile-tab__header { display: flex; align-items: center; justify-content: space-between; gap: var(--hx-space-3); }
@@ -71,6 +72,7 @@
   font: inherit;
 }
 .hx-profile-editor textarea { resize: vertical; }
+.hx-profile-editor__required { color: var(--hx-text-muted); font-weight: normal; }
 .hx-profile-editor__submit { justify-self: start; }
 .hx-profile-editor :disabled { cursor: not-allowed; }
 .hx-profile-editor :is(.hx-profile-editor__control, .hx-profile-editor__submit):disabled { opacity: 0.6; }

@@ -1,3 +1,4 @@
 body { margin: 0; background: var(--hx-background); color: var(--hx-text); font-family: var(--hx-font); }
-.app-shell { block-size: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+#root { block-size: 100dvh; overflow: hidden; }
+.app-shell { block-size: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .app-shell > .hx-workspace { grid-row: 2; }

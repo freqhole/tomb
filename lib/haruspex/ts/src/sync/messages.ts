@@ -13,8 +13,9 @@ export const DEVICE_SYNC_FEATURE = "device-sync";
  * version 4 adds `chat_read`; a session below 4 neither sends nor accepts it.
  * version 5 adds `ignored_identity` under the same rule.
  * version 6 adds `inbox_entry_state` under the same rule.
+ * version 7 adds `chat_mute` under the same rule.
  */
-export const DEVICE_SYNC_VERSION = 6;
+export const DEVICE_SYNC_VERSION = 7;
 const IGNORED_IDENTITY_VERSION = 5;
 /** the first version whose friend edges carry label clocks. */
 export const LABEL_CLOCKS_VERSION = 3;
@@ -24,12 +25,13 @@ export const MAX_SUMMARY_ITEMS = 500;
 export const MAX_SYNC_RECORDS = 200;
 export const MAX_SYNC_BYTES = 256 * 1024;
 
-const V5_KINDS = SYNC_KINDS.filter((kind) => kind !== "inbox_entry_state");
+const V6_KINDS = SYNC_KINDS.filter((kind) => kind !== "chat_mute");
+const V5_KINDS = V6_KINDS.filter((kind) => kind !== "inbox_entry_state");
 const V4_KINDS = V5_KINDS.filter((kind) => kind !== "ignored_identity");
 const V2_KINDS = V4_KINDS.filter((kind) => kind !== "chat_read");
 const V1_KINDS = V2_KINDS.filter((kind) => kind !== "device_activity");
 export const syncKinds = (version: number): readonly SyncKind[] =>
-  version >= DEVICE_SYNC_VERSION ? SYNC_KINDS : version >= IGNORED_IDENTITY_VERSION ? V5_KINDS :
+  version >= DEVICE_SYNC_VERSION ? SYNC_KINDS : version >= 6 ? V6_KINDS : version >= IGNORED_IDENTITY_VERSION ? V5_KINDS :
     version >= CHAT_READ_VERSION ? V4_KINDS : version >= 2 ? V2_KINDS : V1_KINDS;
 
 const itemOf = (kinds: readonly SyncKind[]) =>

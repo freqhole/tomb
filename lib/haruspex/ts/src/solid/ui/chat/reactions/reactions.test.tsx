@@ -185,7 +185,7 @@ describe("chat reaction overlay", () => {
     }
   });
 
-  it("hands the message row and the add chip to the host, and lists who reacted on a right click or hold", () => {
+  it("hands the message row and the add chip to the host, and titles chips with who reacted", () => {
     const onOpen = vi.fn();
     const onReact = vi.fn();
     const onUnreact = vi.fn();
@@ -208,22 +208,13 @@ describe("chat reaction overlay", () => {
       expect(host.querySelector(".hx-chat-reaction-picker")).toBeNull();
 
       const chips = host.querySelectorAll<HTMLButtonElement>(".hx-chat-reactions__chip");
-      expect(chips[0].title).toBe("\u2068+1\u2069 from \u2068nancy, sluggo\u2069");
+      expect(chips[0].title).toBe("nancy, sluggo");
       expect(chips[0].getAttribute("aria-label")).toBe("\u2068+1\u2069, \u20682\u2069 reactions");
       chips[0].click();
       chips[1].click();
       expect(onUnreact).toHaveBeenCalledWith("m2", "+1");
       expect(onReact).toHaveBeenCalledWith("m2", "ha");
 
-      const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-      chips[0].dispatchEvent(menu);
-      expect(menu.defaultPrevented).toBe(true);
-      expect(host.querySelector('[role="status"]')?.textContent).toBe(chips[0].title);
-      chips[0].click();
-      expect(onUnreact).toHaveBeenCalledTimes(1);
-      chips[0].click();
-      expect(host.querySelector('[role="status"]')).toBeNull();
-      expect(onUnreact).toHaveBeenCalledTimes(2);
     } finally {
       dispose();
     }

@@ -102,6 +102,11 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
       linkNewDevice: (text, gate) => startLink(() => core.linkNewDevice(text, gate)),
       removeDevice: (key) => changeDevice("removeDevice", key),
       restoreDevice: (key) => changeDevice("restoreDevice", key),
+      eraseDevice: async (progress) => {
+        if (!options.devices) return { ok: false, reason: "not_implemented", capability: "deviceOps" };
+        if (!options.wipe) return { ok: false, reason: "not_implemented", capability: "wipe" };
+        return core.eraseDevice(progress).catch(failed);
+      },
     },
     profile: {
       get: async () => (await core.read()).profiles.own,

@@ -191,9 +191,12 @@ export const seenThread: readonly ChatMessage[] = [
 ];
 
 // a preview of group "seen" (the events spec does not send reads in groups yet): irma and sluggo read nancy's newest
-// message, fritzi and oona only got it, so the row splits into "read by" and "delivered to".
-export const groupSeenThread: readonly ChatMessage[] = actionsThread.map(message => message.id !== "a6" ? message
-  : { ...message, readers: [reader(people.irma), reader(people.sluggo)] });
+// message, fritzi and oona only got it. one row: the delivered avatars muted first, then the readers.
+const readA6 = (...readers: Person[]): readonly ChatMessage[] => actionsThread.map(message => message.id !== "a6" ? message
+  : { ...message, readers: readers.map(reader) });
+export const groupSeenThread = readA6(people.irma, people.sluggo);
+// everyone in the group read it.
+export const groupAllSeenThread = readA6(people.irma, people.sluggo, people.fritzi, people.oona);
 
 const options = (...labels: (keyof typeof reactionKeys)[]): readonly ChatReactionOption[] =>
   labels.map(label => ({ key: reactionKeys[label], label }));

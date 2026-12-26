@@ -119,6 +119,8 @@ pub struct ThreadSummary {
     pub read_up_to: Option<ChatCursor>,
     /// messages from others after the read marker, counted up to `CHAT_UNREAD_SCAN`.
     pub unread: usize,
+    /// whether this thread suppresses alerts on this identity's devices.
+    pub muted: bool,
 }
 
 /// a page of history, newest first; `next` continues in the same direction and is absent at the end.
@@ -442,6 +444,7 @@ async fn summaries(
     ctx: &Context,
     tx: &mut dyn SocialTransaction,
     reads: &HashMap<String, OrderedCursor>,
+    mutes: &HashMap<String, bool>,
 ) -> Result<Vec<ThreadSummary>, PeerError> {
     let mut threads = Vec::new();
     for body in list_threads(tx).await? {
@@ -472,6 +475,7 @@ async fn summaries(
             created_at: body.created_at,
             last_activity_at: last_message.as_ref().map_or(body.created_at, |m| m.sent_at),
             unread: unread.iter().filter(|m| m.author != *ctx.key()).count(),
+            muted: mutes.get(&id).copied().unwrap_or(false),
             last_message,
             read_up_to,
             id,
@@ -506,13 +510,33 @@ async fn known_thread(ctx: &Context, thread: &str) -> Result<(), ChatError> {
     }
 }
 
+impl Context {
+    pub(super) async fn mark_viewed_thread(&self, thread: &str) -> Result<(), PeerError> {
+        let page = OrderedPage::Before {
+            cursor: None,
+            limit: 1,
+        };
+        if let Some(message) = read_page(self, thread, Some(&page))
+            .await?
+            .and_then(|items| items.into_iter().next())
+        {
+            if let Some(row) = self.write_chat_read(thread, &message.cursor()).await? {
+                self.queue_sync(vec![row]);
+                self.changed();
+            }
+        }
+        Ok(())
+    }
+}
+
 impl PeerChat<'_> {
     /// every thread, the most recent activity first, at most `chatThreads` of them.
     pub async fn threads(&self) -> Result<Vec<ThreadSummary>, ChatError> {
         let ctx = self.0;
         let reads = ctx.chat_reads().await?;
+        let mutes = ctx.chat_mutes().await?;
         let mut tx = ctx.options.store.begin().await.map_err(PeerError::from)?;
-        let found = summaries(ctx, tx.as_mut(), &reads).await;
+        let found = summaries(ctx, tx.as_mut(), &reads, &mutes).await;
         tx.rollback().await;
         let mut threads = found?;
         threads.sort_by(|a, b| (b.last_activity_at, &a.id).cmp(&(a.last_activity_at, &b.id)));
@@ -569,6 +593,13 @@ impl PeerChat<'_> {
         Ok(())
     }
 
+    /// changes whether this thread alerts; the setting syncs to sibling devices.
+    pub async fn mute(&self, thread: &str, on: bool) -> Result<(), ChatError> {
+        known_thread(self.0, thread).await?;
+        self.0.write_chat_mute(thread, on).await?;
+        Ok(())
+    }
+
     /// the thread with this friend, made if there is none; `unavailable` without a seal.
     pub async fn open(&self, friend: &PeerKey) -> Result<String, ChatError> {
         let ctx = self.0;
@@ -579,8 +610,8 @@ impl PeerChat<'_> {
         send::thread_with(ctx, friend).await
     }
 
-    /// stores the message as pending and hands it to the outbox, which seals it and gives the
-    /// ciphertext to the carrier; an unreachable friend is not an error. answers the message id.
+    /// stores the message as pending and answers its id without waiting for delivery. the outbox
+    /// seals it and gives it to the carrier; an unreachable friend is not an error.
     pub async fn send(&self, thread: &str, text: &str) -> Result<String, ChatError> {
         known_thread(self.0, thread).await?;
         if text.trim().is_empty() {

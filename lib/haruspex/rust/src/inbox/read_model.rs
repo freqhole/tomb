@@ -286,6 +286,13 @@ pub type NotificationSink = Arc<dyn Fn(Notification) + Send + Sync>;
 pub type NotificationFilter = Arc<dyn Fn(&Notification) -> bool + Send + Sync>;
 pub type PeerEventListener = Arc<dyn Fn(PeerEvent) + Send + Sync>;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationContext {
+    pub focused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum PeerEvent {
@@ -293,4 +300,6 @@ pub enum PeerEvent {
     InboxEntry { entry: InboxEntry },
     #[serde(rename = "notification")]
     Notification { notification: Notification },
+    #[serde(rename = "chat.sound")]
+    ChatSound { notification: Notification },
 }

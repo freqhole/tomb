@@ -32,7 +32,7 @@ export {
 } from "./backup.js";
 export type {
   InboxCounts, InboxEntry, InboxEntryState, InboxFilter, InboxKind, InboxListOptions, InboxListSource, InboxMessage,
-  InboxResult, Notification, NotificationFilter, NotificationPolicy, NotificationSink, PeerEvent, PeerInbox, PeerNotifications,
+  InboxResult, Notification, NotificationContext, NotificationFilter, NotificationPolicy, NotificationSink, PeerEvent, PeerInbox, PeerNotifications,
 } from "../inbox/read-model/contracts.js";
 export type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "./groups.js";
 export type {

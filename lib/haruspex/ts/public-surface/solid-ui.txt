@@ -118,6 +118,7 @@ CreateGroupSheet
 CreateGroupSheetProps
 DEFAULT_CHAT_GROUP_WINDOW_MS
 DEFAULT_CUSTOM_REACTION_MAX_LENGTH
+DEFAULT_NOTIFICATION_PREFERENCES
 DangerZone
 DangerZoneClasses
 DangerZoneProps
@@ -258,6 +259,10 @@ NetworkMap
 NetworkPlayer
 NetworkTraceEntry
 NetworkTraceView
+NotificationControls
+NotificationPreferences
+NotificationSettings
+NotificationSound
 OutgoingFriendRequestView
 PanelConnection
 PanelPopover
@@ -366,6 +371,8 @@ SocialPanelRoute
 SocialPanelTarget
 SocialPanelTrigger
 SocialPanelTriggerProps
+SoundNotification
+SoundPort
 Stack
 StackProps
 StatusBadge
@@ -405,12 +412,17 @@ canvasResize
 checkAvatarFile
 createChatCompose
 createMessageReaction
+createNotificationControls
+createWebAudioSoundPort
 findUnreadDividerId
 firstRunModelFromBootstrap
 groupMessages
 memorySource
 navigate
+notificationPreferenceStorage
 placeDelivery
 placeReactionOverlay
 placeReadReceipts
+silentSoundPort
+useNotificationContext
 useT

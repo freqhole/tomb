@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { stubListLayout, type ListLayout } from "../../list/test-layout.js";
 import { ChatMessageList } from "./message-list.jsx";
 import { ChatThread } from "./thread.jsx";
-import type { ChatMessage, ChatMessageDay } from "../types.js";
+import type { ChatMessage, ChatMessageDay, ChatMessageStatus } from "../types.js";
 
 const at = (minutes: number) => Date.UTC(2026, 1, 13, 18, minutes);
 const from = (id: string, minutes: number, readers?: ChatMessage["readers"]): ChatMessage => ({
@@ -85,7 +85,7 @@ describe("chat thread", () => {
         expect(row.querySelector(".hx-chat-messages__gutter-time") !== null).toBe(!first);
         expect(row.querySelector(`[data-extra-for="${row.dataset.messageId}"]`)).not.toBeNull();
       }
-      expect(rows[0].querySelector(".hx-chat-messages__readers [aria-label]")?.getAttribute("aria-label")).toBe("nancy");
+      expect(rows[0].querySelector(".hx-chat-messages__readers [aria-label]")?.getAttribute("aria-label")).toBe("read by \u2068nancy\u2069");
       rows[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
       expect(onMessagePointer).toHaveBeenCalledWith(expect.objectContaining({ id: "b" }), rows[1], expect.any(MouseEvent));
     } finally {
@@ -306,6 +306,48 @@ describe("chat message actions", () => {
     expect(buttons(confirm).map(button => button.textContent)).toEqual(["cancel", "delete for me"]);
     buttons(confirm)[1].click();
     expect(handlers.onDelete).toHaveBeenLastCalledWith(groups[0].messages[1], "me");
+  });
+
+  it("opens the menu on a touch hold over a reaction chip without toggling the reaction", async () => {
+    const onReact = vi.fn();
+    const onUnreact = vi.fn();
+    const groups = day([{ ...from("a", 0), reactions: [{ key: "+1", count: 1, mine: true, senders: ["nancy"] }] }]);
+    const { host } = mount(() => <ChatMessageList groups={groups} actions={actions()} showReactions onReact={onReact} onUnreact={onUnreact} />);
+    const chip = host.querySelector<HTMLButtonElement>(".hx-chat-reactions__chip")!;
+    const touch = (type: string) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: 20 });
+      Object.defineProperty(event, "pointerType", { value: "touch" });
+      chip.dispatchEvent(event);
+    };
+    touch("pointerdown");
+    await new Promise(resolve => setTimeout(resolve, 550));
+    touch("pointerup");
+    chip.click();
+    await settle();
+    expect(menuLabels()).toEqual(["reply", "copy text", "delete"]);
+    expect(onUnreact).not.toHaveBeenCalled();
+    closeMenu();
+    await settle();
+    chip.click();
+    expect(onUnreact).toHaveBeenCalledWith("a", "+1");
+  });
+
+  it("shows the sent or delivered check only on the newest own message and fades it, keeping failed and pending", () => {
+    vi.useFakeTimers();
+    try {
+      const status = (id: string, value: ChatMessageStatus): ChatMessage => ({ id, direction: "own", authorId: "nancy", sentAt: at(0), text: `text ${id}`, timeLabel: "6:00 pm", status: value });
+      const { host } = mount(() => <ChatMessageList groups={day([status("a", "failed"), status("b", "delivered"), status("c", "pending"), status("d", "sent")])} />);
+      const mark = (id: string) => host.querySelector<HTMLElement>(`[data-message-id="${id}"] [data-status]`);
+      expect(mark("a")?.dataset.status).toBe("failed");
+      expect(mark("b")).toBeNull();
+      expect(mark("c")?.dataset.status).toBe("pending");
+      expect(mark("d")?.dataset.settled).toBeUndefined();
+      vi.advanceTimersByTime(5000);
+      expect(mark("d")?.dataset.settled).toBe("true");
+      expect(mark("a")?.dataset.settled).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("jumps from a loaded quote to the quoted message, and shows missing quotes as text", async () => {

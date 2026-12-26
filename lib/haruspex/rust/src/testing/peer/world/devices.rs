@@ -194,6 +194,44 @@ impl CoreScenarioPeer {
             "deviceHeartbeat" | "deviceStatement" | "deviceOps" => {
                 self.device_probe(command, args, held).await
             }
+            "eraseDevice" => {
+                let progress = std::sync::atomic::AtomicUsize::new(0);
+                let count = |_: &crate::peer::EraseNotice| {
+                    progress.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                };
+                let actual = match core.erase_device(Some(&count)).await {
+                    Ok(report) => {
+                        let mut notified = serde_json::Map::new();
+                        for notice in &report.notified {
+                            notified
+                                .insert(name_of(&notice.peer)?, json!([notice.to, notice.outcome]));
+                        }
+                        let mut backup = serde_json::Map::new();
+                        for retract in &report.backup {
+                            backup.insert(name_of(&retract.hub)?, json!(retract.outcome));
+                        }
+                        json!({ "report": {
+                            "notified": notified, "backup": backup,
+                            "progress": progress.into_inner(), "wiped": report.wiped,
+                        } })
+                    }
+                    Err(PeerError::DeviceChange(reason)) => json!({ "refused": reason }),
+                    Err(error) => return Err(display(error)),
+                };
+                let wipes = self
+                    .options
+                    .wipes
+                    .0
+                    .load(std::sync::atomic::Ordering::SeqCst);
+                let expected = Value::Object(args.clone());
+                if actual == expected && wipes == usize::from(actual.get("report").is_some()) {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "expected {expected}, got {actual} after {wipes} wipes"
+                    ))
+                }
+            }
             "restoreDevice" | "removeDevice" if args.get("stale") != Some(&Value::Bool(true)) => {
                 let device = cast_key(member("device")?);
                 let actual = match if command == "removeDevice" {

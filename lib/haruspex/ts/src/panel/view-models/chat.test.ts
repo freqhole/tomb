@@ -8,7 +8,7 @@ const message = (id: string, author: string, sentAt: number) =>
   ({ id, threadId: "t", author: author as PeerKey, sentAt, text: id, contentType: "haruspex:chat" as const });
 
 it("derives the conversation kind from the member count only", () => {
-  const base = { id: "t", createdAt: 1, lastActivityAt: 5, unread: 2, lastMessage: message("m", "sluggo", 5) as never };
+  const base = { id: "t", createdAt: 1, lastActivityAt: 5, unread: 2, muted: false, lastMessage: message("m", "sluggo", 5) as never };
   expect(chatConversation({ ...base, members: [person("sluggo")] }, () => "online"))
     .toMatchObject({ kind: "direct", personId: "sluggo", presence: "online", lastMessage: "m", unread: 2, lastActivityAt: 5 });
   expect(chatConversation({ ...base, members: [person("sluggo"), person("rollo")] }, () => "online"))

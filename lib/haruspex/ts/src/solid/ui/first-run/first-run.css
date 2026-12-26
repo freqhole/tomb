@@ -2,6 +2,8 @@
 .hx-first-run__preview {
   display: grid;
   gap: var(--hx-space-3);
+  /* one avatar-high row, so the "?" card matches a filled one and the form does not shift. */
+  min-block-size: 3rem;
   padding: var(--hx-space-4);
   border: var(--hx-border-thin) solid var(--hx-border);
   border-radius: var(--hx-radius-sm);
@@ -15,6 +17,12 @@
   text-align: start;
 }
 .hx-first-run__presence .hx-segmented__option:first-child { border-block-start: 0; }
+/* a muted accent tint with an accent edge, like a selected filter chip, rather than the full accent fill. */
+.hx-first-run__presence .hx-segmented__option[aria-checked="true"] {
+  background: color-mix(in srgb, var(--hx-accent) 14%, transparent);
+  box-shadow: inset var(--hx-border-emphasis) 0 0 var(--hx-accent);
+  color: var(--hx-text);
+}
 .hx-first-run__presence .hx-segmented__option-detail {
   display: block;
   font-size: var(--hx-type-small);
@@ -33,3 +41,41 @@
 .hx-first-run__action { cursor: pointer; font-weight: 700; }
 .hx-first-run__action[data-primary] { border-color: var(--hx-accent); background: var(--hx-accent); color: var(--hx-accent-contrast); }
 .hx-first-run__action:disabled { cursor: not-allowed; opacity: 0.6; }
+
+/* first run fills its host. a narrow host keeps the plain screen; a wide one (720px at the default root size,
+   the workspace breakpoint) shows it as a centered card that scrolls inside the window. */
+.hx-first-run-frame {
+  container: hx-first-run / inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+}
+@container hx-first-run (min-width: 45rem) {
+  .hx-first-run-frame > .hx-first-run {
+    --hx-first-run-width: 34rem;
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: min(var(--hx-first-run-width), 100% - 2 * var(--hx-section-lg));
+    max-block-size: calc(100% - 2 * var(--hx-section-lg));
+    margin: auto;
+    overflow: hidden;
+    border: var(--hx-border-thin) solid var(--hx-border);
+    border-radius: var(--hx-radius-md);
+  }
+  .hx-first-run-frame[data-step="name"] > .hx-first-run { --hx-first-run-width: 46rem; }
+  .hx-first-run-frame > .hx-first-run :is([data-screen-header], [data-screen-body]) { padding: var(--hx-section-md); }
+  .hx-first-run-frame .hx-flow, .hx-first-run-frame .hx-profile-editor { width: 100%; }
+  /* the profile step: name and bio on the left, the avatar and its accent beside them. */
+  .hx-first-run-frame .hx-profile-editor fieldset {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 15rem);
+    grid-auto-flow: row dense;
+    column-gap: var(--hx-section-md);
+    align-items: start;
+  }
+  .hx-first-run-frame .hx-profile-editor fieldset > * { grid-column: 1; }
+  .hx-first-run-frame .hx-profile-editor fieldset > [data-profile-field="presentation"] { grid-column: 1 / -1; }
+  .hx-first-run-frame .hx-profile-editor fieldset > [data-profile-field="bio"] { grid-row: span 2; }
+  .hx-first-run-frame .hx-profile-editor fieldset > :is([data-profile-field="avatar"], [data-profile-field="accent"]) { grid-column: 2; }
+}

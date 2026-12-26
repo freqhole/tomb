@@ -69,6 +69,8 @@ export interface WebBootstrapOptions {
   readonly limits?: PeerOptions["limits"];
   /** opt-in relay support for a normal bootstrap, using the app's relay store. */
   readonly relay?: PeerOptions["relay"];
+  /** the host's deletion of this device's data for `devices.eraseDevice`; without one, erase is refused. */
+  readonly wipe?: PeerOptions["wipe"];
   readonly middenFactory?: MiddenNodeFactory;
   /** optional alias for middenFactory. */
   readonly midden?: MiddenNodeFactory;
@@ -412,6 +414,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
       settings: answers?.requests ? { requests: answers.requests } : undefined,
       limits: options.limits,
       relay: options.relay,
+      wipe: options.wipe,
       chat: chatOptions(material),
     }).peer;
   }
@@ -457,6 +460,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
           avatarStore: avatars(material.identity),
           limits: options.limits,
           relay: options.relay,
+          wipe: options.wipe,
           chat: chatOptions(material),
         };
       },

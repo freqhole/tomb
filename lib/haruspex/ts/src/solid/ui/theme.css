@@ -92,6 +92,10 @@
   --hx-avatar-teal: #a7e6df;
   --hx-avatar-rose: #ffb6c4;
   --hx-avatar-text: #101010;
+  /* a palette avatar (no chosen accent) fills with its tone mixed toward this base; the initial takes the tone. */
+  --hx-avatar-shade-base: #000000;
+  --hx-avatar-shade: 32%;
+  --hx-avatar-shade-ink: 100%;
   --hx-avatar-accent-dark-text: #000000;
   --hx-avatar-accent-light-text: #ffffff;
   --hx-space-half: 0.125rem;
@@ -177,6 +181,9 @@
   --hx-focus: var(--hx-accent);
   --hx-danger-on-fill: var(--hx-accent-contrast);
   --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.15);
+  --hx-avatar-shade-base: #ffffff;
+  --hx-avatar-shade: 45%;
+  --hx-avatar-shade-ink: 0%;
 }
 
 :root, [data-theme] {

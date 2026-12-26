@@ -28,7 +28,7 @@ use crate::{
 
 use super::{
     frame::{decode_wire as decode, encode as encode_frame, WireMessage},
-    relay::{RelayConnection, RelayUse},
+    relay::relays_in_use as hubs,
     Context, PeerCore, PeerError,
 };
 
@@ -265,30 +265,6 @@ async fn save(ctx: &Context, stored: &Stored, revision: Option<u64>) -> Result<u
     Ok(next)
 }
 
-/// the relays this peer uses, in order; the first is the default hub.
-async fn hubs(ctx: &Context) -> Result<Vec<PeerKey>, PeerError> {
-    let Some(options) = ctx.options.relay.as_ref() else {
-        return Ok(Vec::new());
-    };
-    let stored = super::settings::load(ctx.options.store.as_ref()).await?;
-    let mut seen = std::collections::HashSet::new();
-    let relays = stored.relays.unwrap_or_else(|| {
-        options
-            .relays
-            .iter()
-            .map(|key| RelayConnection {
-                key: key.clone(),
-                policy: RelayUse::Use,
-            })
-            .collect()
-    });
-    Ok(relays
-        .into_iter()
-        .filter(|relay| relay.policy == RelayUse::Use && seen.insert(relay.key.clone()))
-        .map(|relay| relay.key)
-        .collect())
-}
-
 /// the datasets this peer backs up, without the control record.
 // assumption (CHAT): `identity` carries the identity key only until the device log is exported
 // (SEC-1); `friends` is the live accepted edges.
@@ -518,10 +494,14 @@ async fn put(ctx: &Context, stored: &mut Stored) -> Result<(), PeerError> {
     Ok(())
 }
 
-/// asks every hub of every target to drop the slot; consumes one `seq`.
-async fn retract(ctx: &Context, control: &mut ControlRecord) -> Option<BackupReason> {
+/// asks every hub of every target to drop the slot; consumes one `seq`. one entry per hub, with
+/// the reason it did not answer.
+async fn retract(
+    ctx: &Context,
+    control: &mut ControlRecord,
+) -> Vec<(PeerKey, Option<BackupReason>)> {
     let seq = control.last_seq + 1;
-    let mut reason = None;
+    let mut results = Vec::new();
     for target in &control.targets {
         for hub in &target.hubs {
             let Some(proof) = control.retract_proof(hub, &target.locator, seq) else {
@@ -535,13 +515,47 @@ async fn retract(ctx: &Context, control: &mut ControlRecord) -> Option<BackupRea
                 target: Some(target.locator.clone()),
                 proof: Some(proof),
             };
-            if let Err(failed) = exchange(ctx, hub, &message).await {
-                reason = Some(failed);
-            }
+            let failed = exchange(ctx, hub, &message).await.err();
+            results.push((hub.clone(), failed));
         }
     }
     control.last_seq = seq;
-    reason
+    results
+}
+
+fn failure(results: Vec<(PeerKey, Option<BackupReason>)>) -> Option<BackupReason> {
+    results
+        .into_iter()
+        .filter_map(|(_, reason)| reason)
+        .next_back()
+}
+
+/// the opt-out: retracts the bundle from its hubs and stops maintenance; kept across restarts.
+async fn opt_out(
+    ctx: &Context,
+) -> Result<(Stored, Vec<(PeerKey, Option<BackupReason>)>), PeerError> {
+    let (mut stored, revision) = load(ctx).await?;
+    let mut results = Vec::new();
+    if let Some(mut control) = stored.control.take() {
+        if control.enabled {
+            results = retract(ctx, &mut control).await;
+        }
+        control.enabled = false;
+        stored.control = Some(control);
+    }
+    stored.opted_out = true;
+    stored.armed_at = None;
+    stored.reason = failure(results.clone());
+    save(ctx, &stored, revision).await?;
+    ctx.changed();
+    Ok((stored, results))
+}
+
+/// erase: opts this device's backup out; one entry per hub, with the reason it did not answer.
+pub(super) async fn retract_for_erase(
+    ctx: &Context,
+) -> Result<Vec<(PeerKey, Option<BackupReason>)>, PeerError> {
+    Ok(opt_out(ctx).await?.1)
 }
 
 /// a fresh code, dataset key, write key and slot for `hub` at `generation`.
@@ -759,22 +773,8 @@ impl PeerBackup<'_> {
 
     /// the opt-out: retracts the bundle from its hubs and stops maintenance; kept across restarts.
     pub async fn disable(&self) -> Result<BackupStatus, PeerError> {
-        let ctx = self.ctx();
-        let (mut stored, revision) = load(ctx).await?;
-        let mut reason = None;
-        if let Some(mut control) = stored.control.take() {
-            if control.enabled {
-                reason = retract(ctx, &mut control).await;
-            }
-            control.enabled = false;
-            stored.control = Some(control);
-        }
-        stored.opted_out = true;
-        stored.armed_at = None;
-        stored.reason = reason;
-        save(ctx, &stored, revision).await?;
-        ctx.changed();
-        status(ctx, &stored).await
+        let (stored, _) = opt_out(self.ctx()).await?;
+        status(self.ctx(), &stored).await
     }
 
     /// a new recovery code, dataset key and write key (generation + 1); the old slot is retracted.
@@ -789,7 +789,7 @@ impl PeerBackup<'_> {
             .first()
             .and_then(|target| target.hubs.first().cloned())
             .ok_or(BackupReason::NoHub)?;
-        let retracted = retract(ctx, &mut control).await;
+        let retracted = failure(retract(ctx, &mut control).await);
         stored.control = Some(control);
         let generation = stored.generation + 1;
         let code = fresh(&mut stored, hub, generation, &mut BackupRng::Os);

@@ -80,7 +80,8 @@ it("uses the shared record contract, gates by sync version, and keeps the newer 
   const [read] = await write(owner, sync.entryWrite);
   expect(read).toMatchObject(sync.entryWrite);
   expect(policy).toMatchObject(sync.policyWrite);
-  expect(sync.version).toBe(DEVICE_SYNC_VERSION);
+  expect(sync.version).toBe(sync.previousVersion + 1);
+  expect(sync.version).toBeLessThanOrEqual(DEVICE_SYNC_VERSION);
   expect((await sibling.apply([policy, read], identity, syncKinds(sync.previousVersion))).accepted).toEqual([policy]);
   expect((await sibling.apply([read], identity, syncKinds(sync.version))).accepted).toEqual([read]);
   expect(await sibling.fieldRecord("peer_settings")).toMatchObject(sync.policyWrite);
@@ -98,6 +99,26 @@ it("uses the shared record contract, gates by sync version, and keeps the newer 
   expect(skipped).toBeUndefined();
   const [restored] = await owner.writeInboxStates([{ id, status: { state: "unread" }, expected: dismissed.record.hlc }]);
   expect(restored.record).not.toHaveProperty("resolution");
+});
+
+it("syncs independent thread mutes and ignores unsupported record and protocol versions", async () => {
+  const clock = createManualClock();
+  const identity = cast.nancy.key;
+  const store = (device: typeof identity) =>
+    createSyncStore(createMemorySocialStore(peerCoreSnapshot(identity)), clock, identity, device);
+  const first = store(identity), second = store(cast.sluggo.key);
+  const a = (await first.writeChatMute("thread-a", true))!;
+  const b = (await second.writeChatMute("thread-b", true))!;
+  expect((await second.apply([a], identity, syncKinds(6))).ignored).toBe(1);
+  expect((await second.apply([{ ...a, record: { ...a.record, v: 2 } }], identity, syncKinds(7))).ignored).toBe(1);
+  await second.apply([a], identity, syncKinds(7));
+  await first.apply([b], cast.sluggo.key, syncKinds(7));
+  expect([...await first.chatMutes()].sort()).toEqual([["thread-a", true], ["thread-b", true]]);
+  expect([...await second.chatMutes()].sort()).toEqual([["thread-a", true], ["thread-b", true]]);
+  clock.advance(1);
+  const unmuted = (await second.writeChatMute("thread-a", false))!;
+  await first.apply([unmuted], cast.sluggo.key, syncKinds(7));
+  expect((await first.chatMutes()).get("thread-a")).toBe(false);
 });
 
 async function rows(source: InboxListSource) {

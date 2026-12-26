@@ -2,6 +2,7 @@
 //! stranger evidence without persisting it. it uses the device and transport ports, not adapters.
 //! remove it by composing peers without device options.
 
+pub(super) mod erase;
 pub(in crate::peer) mod link;
 pub(super) mod sync;
 

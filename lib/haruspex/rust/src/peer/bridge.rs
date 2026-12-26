@@ -187,6 +187,9 @@ const METHODS: &[(&str, Method)] = &[
     ("notifications_set_policy", |core, input| {
         Box::pin(notifications::set_policy(core, input))
     }),
+    ("notifications_set_context", |core, input| {
+        Box::pin(notifications::set_context(core, input))
+    }),
     ("outboxList", |core, value| {
         Box::pin(async move {
             let filter = if value.is_null() {
@@ -335,6 +338,7 @@ const METHODS: &[(&str, Method)] = &[
     ("removeDevice", |core, params| {
         Box::pin(change_device(core, params, false))
     }),
+    ("eraseDevice", |core, _| Box::pin(erase_device(core))),
     ("restoreDevice", |core, params| {
         Box::pin(change_device(core, params, true))
     }),
@@ -344,6 +348,9 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("chat_mark_read", |core, params| {
         Box::pin(chat::mark_read(core, params))
+    }),
+    ("chat_mute", |core, params| {
+        Box::pin(chat::mute(core, params))
     }),
     ("chat_open", |core, params| {
         Box::pin(chat::open(core, params))
@@ -850,6 +857,18 @@ async fn change_device(core: &PeerCore, value: Value, restore: bool) -> Result<V
     } else {
         core.remove_device(&key).await
     })
+}
+
+/// the report only; progress stays in process.
+async fn erase_device(core: &PeerCore) -> Result<Value, BridgeError> {
+    if !core.devices_configured() {
+        return Err(BridgeError::not_implemented("deviceOps"));
+    }
+    if !core.wipe_configured() {
+        return Err(BridgeError::not_implemented("wipe"));
+    }
+    serde_json::to_value(core.erase_device(None).await?)
+        .map_err(|error| BridgeError::new("failed", error))
 }
 
 async fn link_new_device(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {

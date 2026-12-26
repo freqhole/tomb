@@ -5,6 +5,8 @@ function translate(message: InboxMessage): string {
   switch (message.key) {
     case "inbox-summary-share":
       return defaultUiTranslator(message.key, message.values);
+    case "inbox-notification-chat-preview":
+      return defaultUiTranslator(message.key, message.values);
     case "policy-update-required-detail":
       return defaultUiTranslator(message.key, message.values);
     default:

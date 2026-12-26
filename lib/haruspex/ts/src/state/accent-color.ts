@@ -22,3 +22,18 @@ export function accentFromHex(hex: string): number | undefined {
   const number = Number(value);
   return BigInt(number) === value ? number : undefined;
 }
+
+/** the palette an avatar falls back to when its person has no chosen accent. */
+export const ACCENT_TONES = ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"] as const;
+export type AccentTone = (typeof ACCENT_TONES)[number];
+
+export function isAccentTone(value: unknown): value is AccentTone {
+  return typeof value === "string" && (ACCENT_TONES as readonly string[]).includes(value);
+}
+
+/** a default accent for someone without a chosen one: the same id always gets the same tone (fnv-1a). */
+export function accentToneFor(id: string): AccentTone {
+  let hash = 0x811c9dc5;
+  for (const char of id) hash = Math.imul(hash ^ char.charCodeAt(0), 0x01000193);
+  return ACCENT_TONES[(hash >>> 0) % ACCENT_TONES.length];
+}

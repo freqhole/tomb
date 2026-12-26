@@ -3,7 +3,7 @@ import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { DEFAULT_SOCIAL_LIMITS } from "../../../social/core/limits.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
-import { avatarAccent, avatarAccentStyle } from "../people/avatar-accent.js";
+import { avatarColor } from "../people/avatar-accent.js";
 import { avatarPicture } from "../people/avatar-picture.js";
 import { AvatarWithStatus } from "../presentation/index.js";
 import { BadgeCount } from "../primitives/badge-count/index.jsx";
@@ -64,9 +64,9 @@ export function PanelToolbar(props: PanelToolbarProps) {
   };
   const avatar = () => (
     <AvatarWithStatus presence={props.presence} announce={false} classes={{ dot: joinClasses("hx-panel-toolbar__presence", props.classes?.presence) }}>
-      <span class={joinClasses("hx-avatar", `hx-avatar--${props.me.tone}`, "hx-panel-toolbar__avatar", props.classes?.avatar)}
+      <span class={joinClasses("hx-avatar", avatarColor(props.me).class, "hx-panel-toolbar__avatar", props.classes?.avatar)}
         aria-hidden="true" data-glyph={visiblePicture() ? undefined : props.me.initials}
-        style={avatarAccentStyle(avatarAccent(props.me.accent))}>
+        style={avatarColor(props.me).style}>
         <Show keyed when={visiblePicture()}>{src => <img src={src} alt="" onError={() => setFailedPicture(src)} />}</Show>
       </span>
     </AvatarWithStatus>

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { splitAvatarStack } from "../../people/member-avatar-stack.jsx";
 import type { ChatMessage } from "../types.js";
-import { countAppended, findUnreadDividerId, placeDelivery, placeReadReceipts } from "./thread-logic.js";
+import { countAppended, findUnreadDividerId, newestOwnId, placeDelivery, placeReadReceipts } from "./thread-logic.js";
 
 const theirs = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "theirs", sender: "sluggo", text: id, timeLabel: "6:00 pm", readers });
 const own = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "own", text: id, timeLabel: "6:00 pm", readers });
@@ -40,7 +40,13 @@ describe("thread logic", () => {
     const oona = { id: "oona", name: "oona" };
     const sent: ChatMessage = { ...own("a"), deliveredTo: [irma, sluggo, oona] };
     expect(placeDelivery([theirs("z", [oona]), sent, theirs("b", [irma])])).toEqual({ id: "a", to: [sluggo, oona] });
-    expect(placeDelivery([{ ...sent, readers: [irma, sluggo, oona] }])).toBeUndefined();
+    expect(placeDelivery([{ ...sent, readers: [irma, sluggo, oona] }])).toEqual({ id: "a", to: [] });
+  });
+
+  it("finds the newest own message that is not deleted", () => {
+    expect(newestOwnId([own("a"), own("b"), theirs("c")])).toBe("b");
+    expect(newestOwnId([own("a"), { ...own("b"), deleted: true }])).toBe("a");
+    expect(newestOwnId([theirs("a")])).toBeUndefined();
   });
 
   it("counts only appended messages", () => {
