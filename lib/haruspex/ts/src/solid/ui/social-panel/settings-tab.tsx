@@ -1,19 +1,27 @@
-import { createEffect, createMemo, createSignal, Show, untrack, useContext, type ComponentProps, type JSX } from "solid-js";
-import type { PeerSnapshot, SettingsPatch } from "../../../peer/api.js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show, untrack, useContext, type ComponentProps, type JSX } from "solid-js";
+import type { Peer, PeerDeviceLink, PeerResult, PeerSnapshot, SettingsPatch } from "../../../peer/api.js";
+import type { RemotePeer } from "../../../peer/remote.js";
+import { deviceViews } from "../../../panel/view-models/devices.js";
 import { privacySettingsView } from "../../../panel/view-models/settings.js";
-import { ConnectedApps } from "../consent/app-consent.jsx";
-import { useT } from "../i18n/context.jsx";
+import { AppConsent, ConnectedApps } from "../consent/app-consent.jsx";
+import { DeviceLink } from "../devices/device-link.jsx";
+import { DeviceList } from "../devices/device-list.jsx";
+import { useNow, useT } from "../i18n/context.jsx";
 import { BackButton } from "../primitives/index.js";
-import { HostBackProvider, type HostBackStep } from "../shared/host-back.jsx";
+import { Loading } from "../primitives/loading/index.jsx";
+import { HostBackProvider, useHostBack, type HostBackStep } from "../shared/host-back.jsx";
 import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "../settings/hub/settings-hub.jsx";
+import { ConnectionRow } from "../settings/connection-row.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 
 export function SettingsTab(props: {
-  view: Pick<PeerSnapshot, "settings" | "self">;
+  view: Pick<PeerSnapshot, "settings" | "self" | "connection" | "devices" | "access">;
   panel: Pick<SettingsHubProps, "onLinkDevice" | "security"> & {
     devices?: JSX.Element;
     apps?: ComponentProps<typeof ConnectedApps>;
+    peer: Peer | RemotePeer;
   };
+  run: (command: () => Promise<PeerResult>) => Promise<boolean>;
   profile: (options?: { statusRequest?: () => number }) => JSX.Element;
   connections?: SettingsHubProps["connections"];
   danger?: SettingsHubProps["danger"];
@@ -24,12 +32,45 @@ export function SettingsTab(props: {
   const [section, setSection] = createSignal<string>();
   const [statusRequest, setStatusRequest] = createSignal(0);
   const t = useT();
+  const now = useNow();
   const layout = useContext(WorkspaceLayout);
+  const peer = props.panel.peer;
+  const consent = "revoke" in peer.apps ? peer.apps : undefined;
+  const [registrations] = createResource(
+    () => consent && section() === "apps" && props.view.access,
+    async () => {
+      try {
+        return await peer.apps.list();
+      } catch (error) {
+        console.error("could not load registered apps", error);
+        return { ok: false as const, reason: "failed" as const, detail: String(error) };
+      }
+    },
+  );
+  const connectedApps = () => (props.view.access?.appGrants ?? [])
+    .filter(grant => grant.deleted_at === null && (grant.expires_at === null || grant.expires_at > now()))
+    .map(grant => {
+      const registered = registrations();
+      const app = registered?.ok ? registered.value.find(item => item.id === grant.app) : undefined;
+      return {
+        id: grant.app, app: app?.name ?? grant.app, description: app?.description, icon: app?.icon,
+        read: grant.scopes.filter(item => item.verb === "read").map(({ scope }) => scope.kind === "dataset" ? scope.name : scope.namespace),
+        write: grant.scopes.filter(item => item.verb === "write").map(({ scope }) => scope.kind === "dataset" ? scope.name : scope.namespace),
+        expires: grant.expires_at === null ? t("consent-never") : new Date(grant.expires_at).toJSON() ?? String(grant.expires_at),
+      };
+    });
+  const appCommand = (command: () => ReturnType<NonNullable<typeof consent>["revoke"]>) => {
+    void props.run(async () => {
+      const result = await command();
+      return result.ok ? result : { ok: false, reason: "failed", detail: result.detail };
+    });
+  };
   const privacy = createMemo(() => privacySettingsView(props.view.settings, props.update));
   const reach = () => {
     const value = privacy().reachability.value;
     return value === "open" ? "everyone" : value;
   };
+  const connectionStatus = () => props.view.connection === "connecting" ? "starting" : props.view.connection;
   let hub: HTMLDivElement | undefined;
   let backButton: HTMLButtonElement | undefined;
   // nested screens (an app or a device) hand their own back step to this one button.
@@ -43,8 +84,18 @@ export function SettingsTab(props: {
   };
   const sections = [
     { id: "profile", label: "profile-view-title", content: () => props.profile({ statusRequest }), enabled: () => true },
-    { id: "devices", label: "devices-my-devices", content: () => props.panel.devices, enabled: () => !!props.panel.devices },
-    { id: "apps", label: "consent-connected-apps", content: () => <ConnectedApps {...props.panel.apps!} />, enabled: () => !!props.panel.apps },
+    { id: "devices", label: "devices-my-devices", content: () => props.panel.devices ?? <PeerDevices view={props.view.devices} peer={peer} run={props.run} />,
+      enabled: () => !!props.panel.devices || !!props.view.devices?.entries.length && peer.capabilities().has("deviceOps") && peer.capabilities().has("deviceLink") },
+    { id: "apps", label: "consent-connected-apps", content: () => props.panel.apps ? <ConnectedApps {...props.panel.apps} /> : <>
+      <Show when={registrations()?.ok === false}><p role="alert">{t("panel-load-failed")}</p></Show>
+      <Show when={registrations.loading}><Loading variant="skeleton" /></Show>
+      <Show when={registrations()?.ok}>
+        <For each={props.view.access?.consent}>{request => <AppConsent request={{ ...request, expires: request.expires || t("consent-never") }}
+          onDecision={decision => appCommand(() => decision === "declined" ? consent!.decline(request.id)
+            : consent!.grant(request.id, { access: decision === "read-only" ? "read-only" : "full" }))} />}</For>
+        <ConnectedApps apps={connectedApps()} onRevoke={id => appCommand(() => consent!.revoke(id))} />
+      </Show>
+    </>, enabled: () => !!props.panel.apps || !!consent && !!props.view.access },
   ] as const;
   const active = () => sections.find(tab => tab.id === section() && tab.enabled());
   const open = (id: string) => {
@@ -80,6 +131,7 @@ export function SettingsTab(props: {
     <>
     <Show when={layout?.wide() || !active()}>
       <div ref={element => { hub = element; }}>
+        <ConnectionRow status={connectionStatus()} />
         <SettingsHub
           leadRows={[{ id: "profile", label: t("profile-view-title"), value: props.view.self.name, onOpen: () => open("profile") }]}
           accountRows={sections.filter(item => item.id !== "profile" && item.enabled())
@@ -113,4 +165,71 @@ export function SettingsTab(props: {
     </div></WorkspaceDetail>}</Show>
     </>
   );
+}
+
+function PeerDevices(props: {
+  view: PeerSnapshot["devices"];
+  peer: Peer | RemotePeer;
+  run: (command: () => Promise<PeerResult>) => Promise<boolean>;
+}) {
+  const t = useT();
+  const [removingId, setRemovingId] = createSignal<string>();
+  const [linking, setLinking] = createSignal(false);
+  const [offer, setOffer] = createSignal("");
+  const [link, setLink] = createSignal<PeerDeviceLink>();
+  const [revision, setRevision] = createSignal(0);
+  const [starting, setStarting] = createSignal(false);
+  let disposed = false;
+  let attempt = 0;
+  const reset = () => {
+    attempt++;
+    link()?.cancel();
+    setLink(undefined);
+    setStarting(false);
+    setLinking(false);
+  };
+  useHostBack(linking, () => ({ label: t("devices-back"), run: reset }));
+  createEffect(() => {
+    const current = link();
+    if (current) onCleanup(current.subscribe(() => setRevision(value => value + 1)));
+  });
+  onCleanup(() => { disposed = true; link()?.cancel(); });
+  const state = () => { revision(); return link()?.state(); };
+  createEffect(() => {
+    const current = state();
+    if (current?.phase === "failed") console.error("device link failed", current.reason);
+  });
+  const start = () => {
+    const currentAttempt = ++attempt;
+    setStarting(true);
+    void props.run(async () => {
+      const result = await props.peer.devices.linkNewDevice(offer().trim());
+      if (!result.ok) return result;
+      if (disposed || currentAttempt !== attempt) result.value.cancel();
+      else setLink(result.value);
+      return { ok: true };
+    }).finally(() => { if (currentAttempt === attempt) setStarting(false); });
+  };
+  const model = () => ({ ...deviceViews(props.view).list, removingId: removingId() });
+  return <Show when={linking()} fallback={<DeviceList model={model()} onLink={() => setLinking(true)}
+    onRemove={(action, id) => {
+      if (action !== "confirm") { setRemovingId(action === "ask" ? id : undefined); return; }
+      const device = props.view.entries.find(entry => entry.key === id);
+      void props.run(() => device ? props.peer.devices.removeDevice(device.key)
+        : Promise.resolve({ ok: false, reason: "failed", detail: "device no longer exists" }))
+        .then(ok => { if (ok) setRemovingId(undefined); });
+    }} />}>
+    <Show when={link()} fallback={<form class="hx-flow" onSubmit={event => { event.preventDefault(); start(); }}>
+      <label>{t("devices-link-offer")} <input required value={offer()} onInput={event => setOffer(event.currentTarget.value)} /></label>
+      <button type="submit" class="hx-button hx-button--primary" disabled={starting()}>{t("devices-link-device")}</button>
+    </form>}>
+      <Show when={state()?.phase === "comparing_code" && state()?.local === undefined && link()?.words()} fallback={
+        <Show when={state()?.phase === "done" || state()?.phase === "failed"} fallback={<p role="status">{t("devices-link-waiting")}</p>}>
+          <DeviceLink model={state()?.phase === "done" ? { status: "approved" } : { status: "failed", detail: t("panel-command-failed") }}
+            onRetry={reset} />
+        </Show>
+      }>{words => <DeviceLink model={{ status: "compare", words: words() }} onRetry={reset}
+        onConfirm={accepted => link()?.confirm(accepted)} />}</Show>
+    </Show>
+  </Show>;
 }

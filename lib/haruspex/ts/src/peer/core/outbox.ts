@@ -163,6 +163,7 @@ export function createOutbox(options: {
     publish(ok(started.body).value);
     if (body.attempts > 0) options.attempted(ok(item).value);
     const sent = await send(handler, ok(item).value);
+    if (!running) return ok(started.body);
     const expired = clock.now() >= body.expiresAt;
     const exhausted = body.status === "failed" || (handler.maxAttempts !== undefined && automatic >= body.maxAttempts);
     const status = sent.status === "accepted" ? "delivered" : sent.status === "cancelled" ? "cancelled"
@@ -176,6 +177,7 @@ export function createOutbox(options: {
   }
 
   async function send(handler: Handler, item: OutboxItem): Promise<OutboxDelivery> {
+    if (!running) return { status: "retry", reason: "closed" };
     if (clock.now() >= item.expiresAt) return { status: "retry", reason: "expired" };
     let stop: () => void = () => undefined;
     let expiry: Cancel | undefined;

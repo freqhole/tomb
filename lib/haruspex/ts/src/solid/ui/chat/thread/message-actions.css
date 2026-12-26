@@ -1,0 +1,106 @@
+/* one reveal rule for every row action (the hover bar and the add-reaction chip): shown on hover where
+   hover exists, on keyboard focus or a tap inside the row, and while a menu or picker it opened is up. */
+[data-message-id] :is(.hx-chat-messages__actions, .hx-chat-reactions__add) {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--hx-motion-fast) ease-out;
+}
+[data-message-id]:focus-within :is(.hx-chat-messages__actions, .hx-chat-reactions__add),
+[data-message-id] :is(.hx-chat-messages__actions[data-open="true"], .hx-chat-reactions__add[aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: hover) {
+  [data-message-id]:hover :is(.hx-chat-messages__actions, .hx-chat-reactions__add) { opacity: 1; pointer-events: auto; }
+}
+/* a long press opens the row menu, not the system callout */
+[data-actions="true"] { -webkit-touch-callout: none; }
+
+.hx-chat-messages__actions {
+  position: absolute;
+  inset-block-start: calc(-1 * var(--hx-space-3));
+  inset-inline-end: var(--hx-space-2);
+  z-index: var(--hx-layer-sticky);
+  display: flex;
+  gap: var(--hx-space-half);
+  padding: var(--hx-space-half);
+  border: var(--hx-border-thin) solid color-mix(in srgb, var(--hx-border) 40%, transparent);
+  border-radius: var(--hx-radius-md);
+  background: var(--hx-surface-raised);
+  box-shadow: var(--hx-shadow-overlay);
+}
+/* the first row of the list has no room above it */
+.hx-chat-messages__message:first-child .hx-chat-messages__actions,
+.hx-chat-thread__entry:first-child .hx-chat-messages__actions { inset-block-start: var(--hx-space-1); }
+
+.hx-chat-quote {
+  display: grid;
+  gap: 0.125rem;
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 36rem;
+  min-inline-size: 0;
+  margin: 0 0 var(--hx-space-1);
+  padding: var(--hx-space-1) var(--hx-space-2);
+  border: 0;
+  border-inline-start: var(--hx-border-focus) solid var(--hx-accent);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface);
+  color: var(--hx-text-muted);
+  font: inherit;
+  font-size: var(--hx-type-small);
+  text-align: start;
+}
+button.hx-chat-quote { cursor: pointer; }
+button.hx-chat-quote:hover { color: var(--hx-text); }
+.hx-chat-quote[data-state] { border-inline-start-color: var(--hx-border); font-style: italic; }
+.hx-chat-quote__sender { color: var(--hx-text); font-weight: 700; }
+.hx-chat-quote :is(.hx-chat-quote__sender, .hx-chat-quote__text) { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.hx-chat-messages__edited { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-chat-messages__message[data-deleted="true"] .hx-chat-messages__text { color: var(--hx-text-muted); font-style: italic; }
+
+/* the quoted message after a jump */
+.hx-chat-messages__message[data-flash="true"] {
+  background: color-mix(in srgb, var(--hx-accent) 18%, transparent);
+  transition: background-color var(--hx-motion-slow) ease-out;
+}
+
+.hx-chat-messages__confirm {
+  grid-column: 2;
+  display: grid;
+  gap: var(--hx-space-2);
+  margin-block-start: var(--hx-space-1);
+  padding: var(--hx-space-2) var(--hx-space-3);
+  border: var(--hx-border-thin) solid color-mix(in srgb, var(--hx-danger) 40%, transparent);
+  border-radius: var(--hx-radius-md);
+  background: var(--hx-surface);
+}
+.hx-chat-messages__confirm p { margin: 0; font-size: var(--hx-type-small); }
+
+.hx-chat-composer__context {
+  display: flex;
+  align-items: center;
+  gap: var(--hx-space-2);
+  min-inline-size: 0;
+  margin-block-end: var(--hx-space-2);
+}
+.hx-chat-composer__context-label { flex: none; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-chat-composer__context-quote { flex: 1; min-inline-size: 0; }
+.hx-chat-composer__context-quote .hx-chat-quote { margin: 0; max-inline-size: none; }
+.hx-chat-composer__context > :last-child { margin-inline-start: auto; }
+
+:is(.hx-chat-messages__actions, .hx-chat-quote, .hx-chat-messages__confirm) :is(button, [tabindex]):focus-visible,
+button.hx-chat-quote:focus-visible,
+.hx-chat-messages__message:focus-visible {
+  outline: var(--hx-border-focus) solid var(--hx-accent);
+  outline-offset: calc(-1 * var(--hx-border-focus));
+}
+
+@media (pointer: coarse), (max-width: 47.99rem) {
+  .hx-chat-messages__actions :is(button) { min-inline-size: 2.75rem; min-block-size: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-message-id] :is(.hx-chat-messages__actions, .hx-chat-reactions__add),
+  .hx-chat-messages__message[data-flash="true"] { transition: none; }
+}

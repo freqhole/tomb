@@ -43,6 +43,12 @@
   color: var(--hx-text-muted);
 }
 .hx-chat-reactions__add:hover { color: var(--hx-text); }
+.hx-chat-reactions__who {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--hx-text-muted);
+  font-size: var(--hx-type-small);
+}
 .hx-chat-reactions__picker {
   position: absolute;
   inset-block-start: 100%;
@@ -158,37 +164,6 @@
 }
 .hx-chat-reaction-overlay__full:focus { outline: none; }
 
-.hx-chat-reaction-trigger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  inline-size: 1.75rem;
-  block-size: 1.75rem;
-  padding: 0;
-  border: 0;
-  border-radius: var(--hx-radius-full);
-  background: transparent;
-  color: var(--hx-text-muted);
-  cursor: pointer;
-  transition: opacity var(--hx-motion-fast) ease-out, background-color var(--hx-motion-fast) ease-out;
-}
-.hx-chat-reaction-trigger:hover, .hx-chat-reaction-trigger[aria-expanded="true"] { background: var(--hx-surface); color: var(--hx-accent); }
-@media (hover: hover) {
-  .hx-chat-reaction-trigger { opacity: 0; }
-  :is([data-message-id]:hover, [data-message-id]:focus-within) .hx-chat-reaction-trigger,
-  .hx-chat-reaction-trigger:is(:focus-visible, [aria-expanded="true"]) { opacity: 1; }
-}
-/* touch readers long-press the message; the button stays reachable for screen readers and keyboards */
-@media (hover: none) {
-  .hx-chat-reaction-trigger:not(:focus-visible, [aria-expanded="true"]) {
-    position: absolute;
-    inline-size: var(--hx-visually-hidden-size);
-    block-size: var(--hx-visually-hidden-size);
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-}
-
 /* touch screens and narrow windows get 44px targets */
 @media (pointer: coarse), (max-width: 47.99rem) {
   .hx-chat-reactions__chip, .hx-chat-reactions__add { min-block-size: 2.75rem; }
@@ -199,8 +174,7 @@
   .hx-chat-reaction-picker__option:active { transform: none; }
 }
 
-:is(.hx-chat-reactions, .hx-chat-reaction-picker) :is(button, [tabindex]):focus-visible,
-.hx-chat-reaction-trigger:focus-visible {
+:is(.hx-chat-reactions, .hx-chat-reaction-picker) :is(button, [tabindex]):focus-visible {
   outline: var(--hx-border-focus) solid var(--hx-accent);
   outline-offset: var(--hx-border-focus);
 }

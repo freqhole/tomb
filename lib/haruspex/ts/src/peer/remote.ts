@@ -4,6 +4,7 @@
 
 import { z } from "zod";
 import { isAvatarData, isAvatarHash } from "../avatar/value.js";
+import { DeviceOpWireSchema } from "../devices/wire.js";
 import type { ExistingDeviceState } from "../devices/link/machine.js";
 import { parsePeerKey, type PeerKey } from "../identity/index.js";
 import { ProfileExtSchema } from "../protocol/shared.js";
@@ -11,6 +12,7 @@ import { friendEdgeSchema } from "../record/friend-edge.js";
 import { outboundRequestFromWire, pendingRequestFromWire } from "../social/core/model/codec.js";
 import { DEFAULT_SOCIAL_LIMITS, resolveLimits, type LimitReached, type SocialLimitName } from "../social/core/limits.js";
 import { ContactProfileSchema } from "../social/profile/contact-profile.js";
+import { UnixMillisSchema } from "../social/core/primitives.js";
 import { validateStatus, type ProfileStatus } from "../social/profile/profile.js";
 import { parsePresenceAudience } from "../social/profile/presence.js";
 import { parseReachability } from "../social/profile/reachability.js";
@@ -142,6 +144,40 @@ const wireRelayConnections = z.object({
   }),
 });
 const wireBackup = z.array(z.int().min(0).max(255)).transform(bytes => Uint8Array.from(bytes));
+const wireDeviceSet = z.object({
+  identity: z.string().transform(peerKey),
+  rules: z.number().int().nonnegative(),
+  devices: z.array(z.object({
+    key: z.string().transform(peerKey),
+    status: z.enum(["active", "suspended", "removed"]),
+    label: z.string().nullable(),
+    addedBy: z.string().transform(peerKey).nullable(),
+    addedAt: UnixMillisSchema,
+    removedBy: z.string().transform(peerKey).nullable(),
+    removedAt: UnixMillisSchema.nullable(),
+    conflict: z.boolean().optional(),
+    reason: z.enum(["dispute", "unvouched_add"]).optional(),
+  })),
+  heads: z.array(z.string()),
+  rejected: z.array(z.object({
+    id: z.string(), reason: z.enum([
+      "bad_signature", "bad_acceptance", "unknown_dependency", "signer_not_active",
+      "wrong_identity", "key_already_known", "would_leave_no_devices", "malformed",
+    ]),
+  })),
+  degraded: z.array(z.string()),
+});
+const wireDeviceHistory = z.object({
+  set: wireDeviceSet.nullable().optional(),
+  ops: z.array(DeviceOpWireSchema),
+  frozen: z.boolean(),
+  rulesTooNew: z.boolean(),
+}).transform(({ set, ...history }) => ({ ...history, set: set ?? undefined }));
+const wireDevices = z.object({
+  currentKey: z.string().transform(peerKey),
+  now: z.number().int().nonnegative(),
+  history: wireDeviceHistory.optional(),
+});
 
 const baseSnapshot = z.object({
   key: z.string(),
@@ -204,6 +240,9 @@ const baseSnapshot = z.object({
   ])).optional(),
   appVisibility: z.boolean().optional(),
   relaySettings: z.boolean().optional(),
+  deviceOps: z.boolean().optional(),
+  deviceLink: z.boolean().optional(),
+  devices: wireDevices.optional(),
   registeredApps: z.array(z.object({
     app: z.string(), name: z.string(), icon: z.string().optional(), visibility: wireAppVisibility,
   })).optional(),
@@ -234,6 +273,14 @@ const wireSnapshot = z.union([
     versionNotices: z.never().optional(),
   }),
 ]);
+
+function snapshotIssue(issue: z.core.$ZodIssue, parent: readonly PropertyKey[] = []): string {
+  const path = [...parent, ...issue.path];
+  if (issue.code === "invalid_union" && issue.errors[0]?.[0]) {
+    return snapshotIssue(issue.errors[0][0], path);
+  }
+  return `${path.map(String).join(".") || "snapshot"}: ${issue.message}`;
+}
 
 function peerKey(text: string): PeerKey {
   const parsed = parsePeerKey(text);
@@ -330,6 +377,9 @@ export function createRemotePeer(channel: Channel): RemotePeer {
   let supportsOutbox = false;
   let supportsAppVisibility: boolean | undefined;
   let supportsRelaySettings = false;
+  let supportsDeviceOps = false;
+  let supportsDeviceLink = false;
+  let supportsAppAccess = false;
 
   async function read(method: "snapshot" | "profileGet" | "settings_get" | "outboxList", params = {}): Promise<unknown> {
     const reply = await channel.call({ method, params });
@@ -436,9 +486,14 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     ...createRemoteNotifications(channel, limitReached),
     access,
     async snapshot() {
-      const wire = wireSnapshot.parse(await read("snapshot"));
+      const parsed = wireSnapshot.safeParse(await read("snapshot"));
+      if (!parsed.success) throw new Error(`invalid peer snapshot at ${snapshotIssue(parsed.error.issues[0])}`);
+      const wire = parsed.data;
       supportsAppVisibility = wire.appVisibility === true;
       supportsRelaySettings = wire.relaySettings === true;
+      supportsDeviceOps = wire.deviceOps === true;
+      supportsDeviceLink = wire.deviceLink === true;
+      supportsAppAccess = wire.access !== undefined && wire.registeredApps !== undefined;
       const key = peerKey(wire.key);
       const edge = friendEdgeSchema();
       const snapshot = projectSnapshot({
@@ -471,7 +526,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         limits: resolveLimits(wire.limits),
         findings: wire.findings,
         versionNotices: wire.versionNotices ?? {},
-        devices: { currentKey: wire.deviceKey === undefined ? key : peerKey(wire.deviceKey), now: 0 },
+        devices: wire.devices ?? { currentKey: wire.deviceKey === undefined ? key : peerKey(wire.deviceKey), now: 0 },
       });
       supportsProfiles = wire.profile !== undefined;
       supportsOutbox = wire.outbox !== undefined;
@@ -565,6 +620,9 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       "addFriend", "respondToRequest", "ignoreRequest", "requestInbox", "requestOutcomes", "friendDirectory",
       "friendManagement", "friendTags", "presence", "lastSeen", "profileDisclosure",
       "settings", "groups",
+      ...(supportsDeviceOps ? ["devices", "deviceOps"] as const : []),
+      ...(supportsDeviceLink ? ["deviceLink"] as const : []),
+      ...(supportsAppAccess ? ["appConsent", "accessRequests"] as const : []),
       ...(supportsRelaySettings ? ["relayList", "relayPolicy"] as const : []),
       ...(supportsOutbox ? ["retry"] as const : []),
       ...(supportsProfiles ? ["avatarBlob", "setProfile", "versionPolicy"] as const : []),

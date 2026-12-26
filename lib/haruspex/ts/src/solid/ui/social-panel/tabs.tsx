@@ -236,6 +236,7 @@ export const panelTabs = [
       ? Number(!snapshot.protection.hasSecondDevice) + Number(!snapshot.protection.hasSecurityKey) : 0,
     component: props => <SettingsTab view={props.snapshot} panel={props.panel} profile={props.profile}
       backup={props.panel.peer.backup}
+      run={props.run}
       update={patch => { void props.run(() => props.panel.peer.settings.update(patch)); }} />,
     enabled: () => true,
   },

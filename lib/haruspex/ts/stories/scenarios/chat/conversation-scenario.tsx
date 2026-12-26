@@ -128,6 +128,7 @@ function ChatPane(props: { viewer: Viewer; conversation: FakeConversation; args?
       <ChatConversationHeader name={other().name} presence="online" />
       <ReactionThread
         conversationId={`${props.viewer}-${other().id}`}
+        self={people[props.viewer]}
         groups={props.conversation.view(props.viewer)}
         showReaderNames
         hasOlder={false}

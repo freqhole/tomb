@@ -1,5 +1,8 @@
 //! local, durable dispatch over the peer's social store and injected clock.
 
+#[cfg(test)]
+mod tests;
+
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{

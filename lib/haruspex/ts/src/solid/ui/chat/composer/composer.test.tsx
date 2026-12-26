@@ -4,6 +4,8 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import { ChatComposer, type ChatComposerProps, type ChatComposerState } from "./composer.jsx";
+import { createChatCompose } from "./compose-state.js";
+import type { ChatMessage } from "../types.js";
 
 function mount(view: Parameters<typeof render>[0]) {
   const host = document.createElement("div");
@@ -142,6 +144,56 @@ describe("chat composer slots", () => {
       Object.defineProperty(textarea, "scrollHeight", { configurable: true, get: () => 88 });
       setDraft("one\ntwo\nthree");
       expect(parseFloat(textarea.style.height)).toBe(88);
+    } finally {
+      dispose();
+    }
+  });
+});
+
+describe("chat composer reply and edit", () => {
+  const message = (id: string, text: string): ChatMessage => ({ id, direction: "own", text, timeLabel: "6:00 pm" });
+
+  it("quotes the reply target, edits with the draft borrowed and given back, and cancels with escape", () => {
+    const [draft, setDraft] = createSignal("half typed");
+    const onSend = vi.fn();
+    const onEdit = vi.fn();
+    let compose!: ReturnType<typeof createChatCompose>;
+    const { host, dispose } = mount(() => {
+      compose = createChatCompose({ draft, setDraft, onSend, onEdit });
+      return (
+        <ChatComposer draft={draft()} state="ready" onDraftChange={setDraft} context={compose.context()}
+          onCancelContext={compose.cancel} onSend={compose.submit} />
+      );
+    });
+    try {
+      const textarea = host.querySelector("textarea")!;
+      const sendLabel = () => host.querySelector(".hx-chat-composer__send")!.textContent;
+      compose.reply({ ...message("a", "the original"), direction: "theirs", sender: "sluggo" });
+      expect(host.querySelector(".hx-chat-composer__context .hx-chat-quote__text")?.textContent).toBe("the original");
+      expect(document.activeElement).toBe(textarea);
+      enter(textarea);
+      expect(onSend).toHaveBeenCalledWith("half typed", "a");
+      expect(host.querySelector(".hx-chat-composer__context")).toBeNull();
+      expect(textarea.value).toBe("");
+      setDraft("half typed");
+
+      compose.edit(message("b", "before"));
+      expect(textarea.value).toBe("before");
+      expect(sendLabel()).toContain("save");
+      setDraft("before");
+      enter(textarea);
+      expect(onEdit).not.toHaveBeenCalled();
+      expect(textarea.value).toBe("half typed");
+
+      compose.edit(message("b", "before"));
+      setDraft("after");
+      enter(textarea);
+      expect(onEdit).toHaveBeenCalledWith(message("b", "before"), "after");
+
+      compose.edit(message("b", "before"));
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(host.querySelector(".hx-chat-composer__context")).toBeNull();
+      expect(textarea.value).toBe("half typed");
     } finally {
       dispose();
     }

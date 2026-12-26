@@ -1,4 +1,24 @@
+import { createSignal, onCleanup } from "solid-js";
 import type { ChatMessage, ChatMessageDay, ChatReader } from "../types.js";
+
+// how long a jumped-to message stays highlighted.
+const FLASH_MS = 1600;
+
+// the message a quote jumped to; jumping to it again highlights it again.
+export function createFlash() {
+  const [id, setId] = createSignal<string>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  onCleanup(() => clearTimeout(timer));
+  return {
+    id,
+    flash(next: string) {
+      clearTimeout(timer);
+      setId(undefined);
+      setId(next);
+      timer = setTimeout(() => setId(undefined), FLASH_MS);
+    },
+  };
+}
 
 // how long the reader has to stay at the bottom before the "new" line collapses.
 export const DEFAULT_CHAT_UNREAD_DISMISS_MS = 5000;
@@ -28,6 +48,17 @@ export function placeReadReceipts(messages: readonly ChatMessage[]): Map<string,
     placed.set(id, [...(placed.get(id) ?? []), reader]);
   }
   return placed;
+}
+
+// group threads: "delivered to" shows once, under the newest own message that lists recipients. a read of that
+// message or a later one implies delivery, so those readers move to the "read by" row; read by all, no delivery row.
+export function placeDelivery(messages: readonly ChatMessage[]): { id: string; to: readonly ChatReader[] } | undefined {
+  let index = messages.length - 1;
+  while (index >= 0 && !(messages[index].direction === "own" && !messages[index].deleted && messages[index].deliveredTo?.length)) index--;
+  if (index < 0) return undefined;
+  const read = new Set(messages.slice(index).flatMap(message => message.readers ?? []).map(reader => reader.id));
+  const to = messages[index].deliveredTo!.filter(reader => !read.has(reader.id));
+  return to.length ? { id: messages[index].id, to } : undefined;
 }
 
 // how many messages were appended after `previousLastId`; prepends and unknown ids count as none.

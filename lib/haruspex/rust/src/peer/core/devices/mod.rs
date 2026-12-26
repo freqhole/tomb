@@ -60,6 +60,23 @@ pub(super) enum Sender {
     Unknown,
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::peer) struct BridgeDeviceSnapshot {
+    current_key: PeerKey,
+    now: UnixMillis,
+    history: BridgeDeviceHistory,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BridgeDeviceHistory {
+    set: Option<DeviceSet>,
+    ops: Vec<DeviceOp>,
+    frozen: bool,
+    rules_too_new: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -75,6 +92,37 @@ pub enum DeviceChangeRefusal {
 impl PeerCore {
     pub(in crate::peer) fn devices_configured(&self) -> bool {
         self.inner.options.devices.is_some()
+    }
+
+    pub(in crate::peer) async fn bridge_device_snapshot(
+        &self,
+    ) -> Result<Option<BridgeDeviceSnapshot>, PeerError> {
+        if self.inner.options.devices.is_none() {
+            return Ok(None);
+        }
+        let (set, ops, rules_too_new) = match self.inner.own_device_history_with_set().await {
+            Ok((set, ops)) => (set, ops, false),
+            Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew { .. })) => {
+                (None, Vec::new(), true)
+            }
+            Err(error) => return Err(error),
+        };
+        let frozen = rules_too_new
+            || set.as_ref().is_some_and(|set| {
+                !set.devices
+                    .iter()
+                    .any(|entry| entry.status == DeviceStatus::Active)
+            });
+        Ok(Some(BridgeDeviceSnapshot {
+            current_key: self.inner.options.signer.key().clone(),
+            now: self.inner.options.clock.now(),
+            history: BridgeDeviceHistory {
+                set,
+                ops,
+                frozen,
+                rules_too_new,
+            },
+        }))
     }
 
     pub async fn remove_device(&self, device: &PeerKey) -> Result<(), PeerError> {
@@ -268,19 +316,25 @@ impl Context {
     }
 
     pub(super) async fn own_device_history(&self) -> Result<Vec<DeviceOp>, PeerError> {
+        self.own_device_history_with_set().await.map(|(_, ops)| ops)
+    }
+
+    pub(super) async fn own_device_history_with_set(
+        &self,
+    ) -> Result<(Option<DeviceSet>, Vec<DeviceOp>), PeerError> {
         let Some(options) = &self.options.devices else {
-            return Ok(Vec::new());
+            return Ok((None, Vec::new()));
         };
         let mut ops = options.ops.list(self.key()).await?;
         if ops.is_empty() && self.key() == self.options.signer.key() {
-            return Ok(ops);
+            return Ok((None, ops));
         }
         let set = replay(self.key(), &ops)?;
         if status(&set, self.options.signer.key()) != Some(DeviceStatus::Active) {
             return Err(PeerError::Invalid("this device is not active"));
         }
         ops.retain(|op| !set.rejected.iter().any(|entry| entry.id == op.id));
-        Ok(ops)
+        Ok((Some(set), ops))
     }
 
     pub(super) async fn held_authority(

@@ -36,9 +36,42 @@ export interface ChatReactionOption {
   label?: string;
 }
 
+// the message a reply quotes (events spec 13). "held": the quote is here and can be jumped to; "missing": it has
+// not arrived; "deleted": its author deleted it. `text` is a snippet the sender trimmed.
+export interface ChatReplyQuote {
+  id: string;
+  sender?: string;
+  text?: string;
+  state?: "held" | "missing" | "deleted";
+}
+
+// "me" never leaves the device; "everyone" is offered on own messages only.
+export type ChatDeleteScope = "everyone" | "me";
+
+// an author may edit a message this many times (events spec 7, CHAT_EDIT_MAX); the edit action hides after it.
+export const CHAT_EDIT_LIMIT = 10;
+
+// row actions; each one shows only when its callback is given. tombstones get none.
+export interface ChatMessageActions {
+  // needs: peer.chat.send({ replyTo })
+  onReply?(message: ChatMessage): void;
+  // own messages under CHAT_EDIT_LIMIT. needs: peer.chat.edit
+  onEdit?(message: ChatMessage): void;
+  // after the inline confirm. needs: peer.chat.remove
+  onDelete?(message: ChatMessage, scope: ChatDeleteScope): void;
+  onCopy?(message: ChatMessage): void;
+}
+
 interface ChatMessageContent {
   id: string;
   text: string;
+  reply?: ChatReplyQuote;
+  // set once the author edited it; no history is kept, only the count.
+  edited?: { count: number };
+  // deleted for everyone: shown as a tombstone without text, reactions or actions.
+  deleted?: boolean;
+  // group threads: who it reached; one row under the newest own message carrying it.
+  deliveredTo?: readonly ChatReader[];
   timeLabel: string;
   // stable author id for grouping; falls back to the sender name for messages from others.
   authorId?: string;

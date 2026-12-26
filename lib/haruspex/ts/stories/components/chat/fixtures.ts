@@ -166,6 +166,35 @@ export const reactionThread = byDay([
   }),
 ]);
 
+// the record club group with every message action rendering: replies (one quoting a message that is not loaded,
+// one quoting a deleted one), an edited message, a message deleted for everyone, and "delivered to" under nancy's
+// newest message. groups show delivery, not "seen" (no receipts in group threads yet).
+export const actionsThread: readonly ChatMessage[] = [
+  theirs("a0", people.irma, at(16, 18, 0), "who has the key to the shed?"),
+  { ...theirs("a1", people.sluggo, at(16, 18, 1), "not me"), reply: { id: "a-old", state: "missing" } },
+  { ...own("a2", at(16, 18, 2), "i do, i'll bring it saturday"), reply: { id: "a0", sender: "irma", text: "who has the key to the shed?" } },
+  { ...theirs("a3", people.fritzi, at(16, 18, 4), ""), deleted: true },
+  { ...theirs("a4", people.oona, at(16, 18, 6), "can someone grab the folding table too"), edited: { count: 2 },
+    reactions: [{ key: reactionKeys["thumbs up"], count: 3, mine: true, senders: ["nancy", "irma", "fritzi"] }] },
+  { ...own("a5", at(16, 18, 7), "on it"), reply: { id: "a3", state: "deleted" } },
+  { ...own("a6", at(16, 18, 9), "table and key are in the car"), edited: { count: 1 },
+    deliveredTo: [reader(people.irma), reader(people.sluggo), reader(people.fritzi), reader(people.oona)] },
+];
+
+// a 1:1 with sluggo: "read by" sits under the newest message he has read, the next one is delivered (the check in
+// the gutter) and the newest is only sent (a relay holds it until his device picks it up).
+export const seenThread: readonly ChatMessage[] = [
+  theirs("s0", people.sluggo, at(16, 17, 50), "are you bringing the tapes?"),
+  own("s1", at(16, 17, 52), "yes, both boxes", { readers: [reader(people.sluggo)] }),
+  own("s2", at(16, 17, 58), "and the label maker", { status: "delivered" }),
+  own("s3", at(16, 18, 3), "leaving now", { status: "sent" }),
+];
+
+// a preview of group "seen" (the events spec does not send reads in groups yet): irma and sluggo read nancy's newest
+// message, fritzi and oona only got it, so the row splits into "read by" and "delivered to".
+export const groupSeenThread: readonly ChatMessage[] = actionsThread.map(message => message.id !== "a6" ? message
+  : { ...message, readers: [reader(people.irma), reader(people.sluggo)] });
+
 const options = (...labels: (keyof typeof reactionKeys)[]): readonly ChatReactionOption[] =>
   labels.map(label => ({ key: reactionKeys[label], label }));
 // the prototype's quick-react bar and its small picker grid.

@@ -522,21 +522,28 @@ impl PeerCore {
                 detail: format!("{count} {noun} suppressed"),
             });
         }
-        if self
-            .inner
-            .device_set(self.inner.key())
-            .await?
-            .is_some_and(|set| {
-                !set.devices
+        match self.inner.device_set(self.inner.key()).await {
+            Ok(Some(set))
+                if !set
+                    .devices
                     .iter()
-                    .any(|entry| entry.status == crate::devices::DeviceStatus::Active)
-            })
-        {
-            findings.push(PeerFinding {
-                code: "device_conflict",
-                detail: "a device conflict suspended all active devices".to_owned(),
-                count: None,
-            });
+                    .any(|entry| entry.status == crate::devices::DeviceStatus::Active) =>
+            {
+                findings.push(PeerFinding {
+                    code: "device_conflict",
+                    detail: "a device conflict suspended all active devices".to_owned(),
+                    count: None,
+                });
+            }
+            Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew { .. })) => {
+                findings.push(PeerFinding {
+                    code: "device_rules_too_new",
+                    detail: "device history requires newer rules".to_owned(),
+                    count: None,
+                });
+            }
+            Ok(_) => {}
+            Err(error) => return Err(error),
         }
         let social = self
             .inner

@@ -32,8 +32,6 @@
 .hx-settings-hub__options:disabled { opacity: 0.65; }
 .hx-settings-hub__reason { color: var(--hx-warning); font-size: var(--hx-type-small); }
 .hx-settings-hub__relay-list li { padding: var(--hx-space-3); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); }
-.hx-settings-hub__unavailable { display: grid; justify-items: start; gap: var(--hx-space-3); }
-.hx-settings-hub__unavailable p { margin: 0; }
 .hx-settings-hub__first-run-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--hx-space-3); margin-block-start: auto; }
 .hx-settings-hub__first-run-actions > span { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 .hx-settings-hub__first-run .hx-settings-hub__summary { margin-block-end: var(--hx-space-2); }

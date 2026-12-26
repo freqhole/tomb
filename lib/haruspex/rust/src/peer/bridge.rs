@@ -20,8 +20,9 @@
 //! - `access_knock {to, scope, message?}` and `access_answer {id, decision, options?}`.
 //!   `consent_request {app, scopes, reason}`, `consent_grant {id, access, expiresAt?}`,
 //!   `consent_decline {id}`, `consent_revoke {app}` are for the trusted peer shell.
-//!   `snapshot.access` contains the local requests and grants. scoped app data is not on this
-//!   bridge: it requires a host-bound app principal.
+//!   `snapshot.access` and `snapshot.registeredApps` are always present, including when empty, so
+//!   callers can distinguish supported empty app/access state from an older bridge. scoped app
+//!   data is not on this bridge: it requires a host-bound app principal.
 //! - `outboxList {kind?, status?, target?, limit?, after?}` returns `{ items, next }`;
 //!   `outboxEnqueue {id, kind, target, payloadRef, expiresAt?}`, `outboxRetry {id}` and
 //!   `outboxCancel {id}` return the item. an `outbox.changed` event includes the changed `item`.
@@ -38,8 +39,11 @@
 //!   to `PeerCore::link_request_hook()`; a first-run bootstrap has no active inbox yet.
 //! - `settings_connections`, `settings_add_relay {key}`, `settings_remove_relay {key}`,
 //!   `settings_set_relay_policy {key, policy}`, `settings_set_relay_holding {holdFor}`.
-//!   `snapshot.relaySettings` indicates support; absent support and `settings_export_backup`
-//!   return `not_available` until their respective providers are configured.
+//!   `snapshot.relaySettings` indicates support; `snapshot.deviceOps` and `snapshot.deviceLink`
+//!   indicate device support, with `snapshot.devices` carrying the device history when configured.
+//!   history includes `set`, `ops`, `frozen` and `rulesTooNew`; newer rules freeze the view.
+//!   absent relay support and `settings_export_backup` return `not_available` until their
+//!   respective providers are configured.
 //! - methods: `snapshot`, `addFriend {to, introduction?}`, `respondToRequest {requestId, action}`,
 //!   `manageFriend {personId, action, value?}`, `unblock {personId}`,
 //!   `setReachability {reachability}`, `setPresenceAudience {audience}`, `profileGet`,
@@ -51,9 +55,10 @@
 //!   `chat.status` carry `{ thread, message, status? }` in `item`.
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
 //!   outboundRequests, online, connection, audience, reachability, settings, findings, profile, avatars,
-//!   friendProfileExt, versionNotices, groups, chat, outbox, inbox, limits }`, records in their wire format; `limits` is
-//!   the effective limit per camelCase name, and the projector counts `current` from the records.
-//!   the typescript projector builds the view-models, so they are written once.
+//!   friendProfileExt, versionNotices, groups, chat, devices, deviceOps, deviceLink, outbox, inbox,
+//!   access, registeredApps, limits }`, records in their wire format; `limits` is the effective
+//!   limit per camelCase name, and the projector counts `current` from the records. the typescript
+//!   projector builds the view-models, so they are written once.
 //!   the `"ignore"` action resolves locally without a reply. a `requests_suppressed` finding
 //!   includes the count of subsequent requests dropped since the peer opened.
 //!
@@ -755,6 +760,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
     let social = &snapshot.social;
     let mut online: Vec<_> = snapshot.online.iter().collect();
     online.sort_by_key(|key| key.canonical_text().ok());
+    let device_snapshot = core.bridge_device_snapshot().await?;
     let mut value = json!({
         "key": social.local_peer,
         "deviceKey": snapshot.device_key,
@@ -775,6 +781,8 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "outbox": snapshot.outbox,
         "inbox": snapshot.inbox,
         "shares": snapshot.shares,
+        "deviceOps": core.devices_configured(),
+        "deviceLink": core.devices_configured(),
         "settings": snapshot.settings,
         "appVisibility": true,
         "relaySettings": core.has_relay_settings(),
@@ -802,34 +810,29 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
     grants
         .sort_unstable_by_key(|row| (std::cmp::Reverse(row.envelope.updated_at), &row.envelope.id));
     grants.truncate(256);
-    if !snapshot.knocks_in.is_empty()
-        || !snapshot.knocks_out.is_empty()
-        || !snapshot.consent.is_empty()
-        || !grants.is_empty()
-    {
-        value["access"] = json!({
-            "knocksIn": snapshot.knocks_in.iter().map(access::knock_record).collect::<Vec<_>>(),
-            "knocksOut": snapshot.knocks_out.iter().map(access::knock_record).collect::<Vec<_>>(),
-            "consent": snapshot.consent,
-            "appGrants": grants,
-        });
+    value["access"] = json!({
+        "knocksIn": snapshot.knocks_in.iter().map(access::knock_record).collect::<Vec<_>>(),
+        "knocksOut": snapshot.knocks_out.iter().map(access::knock_record).collect::<Vec<_>>(),
+        "consent": snapshot.consent,
+        "appGrants": grants,
+    });
+    if let Some(device_snapshot) = device_snapshot {
+        value["devices"] = json!(device_snapshot);
     }
-    if !snapshot.registered_apps.is_empty() {
-        value["registeredApps"] = json!(snapshot
-            .registered_apps
-            .iter()
-            .map(|entry| {
-                let mut display = json!({ "app": entry.app, "name": entry.name });
-                if let Some(icon) = &entry.icon {
-                    display["icon"] = json!(icon);
-                }
-                if let Some(visibility) = entry.visibility {
-                    display["visibility"] = json!(visibility);
-                }
-                display
-            })
-            .collect::<Vec<_>>());
-    }
+    value["registeredApps"] = json!(snapshot
+        .registered_apps
+        .iter()
+        .map(|entry| {
+            let mut display = json!({ "app": entry.app, "name": entry.name });
+            if let Some(icon) = &entry.icon {
+                display["icon"] = json!(icon);
+            }
+            if let Some(visibility) = entry.visibility {
+                display["visibility"] = json!(visibility);
+            }
+            display
+        })
+        .collect::<Vec<_>>());
     Ok(value)
 }
 

@@ -17,6 +17,7 @@
 @import "./chat/chat-extras.css";
 @import "./chat/reactions/reactions.css";
 @import "./chat/thread/thread.css";
+@import "./chat/thread/message-actions.css";
 @import "./chat/tab/chat-tab.css";
 @import "./emoji-picker/emoji-picker.css";
 @import "./people/member-avatar-stack.css";

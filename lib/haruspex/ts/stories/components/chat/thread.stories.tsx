@@ -4,6 +4,7 @@ import { createMemo, createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import {
+  at,
   byDay,
   conversationTail,
   conversationTailLastRead,
@@ -21,7 +22,7 @@ import {
 } from "./fixtures";
 import { createLiveChat } from "./live-chat";
 import { PlaceholderPicture } from "./placeholder-picture";
-import { castAvatar, ReactionThread } from "./reaction-thread";
+import { ReactionThread } from "./reaction-thread";
 import { people } from "../../_data/cast";
 
 const PAGE = 20;
@@ -44,7 +45,7 @@ const meta = {
     conversationId: "record-club",
     groups: groupedThread,
     showReaderNames: true,
-    avatar: castAvatar,
+    self: people.nancy,
     hasOlder: false,
     loadingOlder: false,
     onLoadOlder: fn(),
@@ -253,6 +254,42 @@ export const UnreadLastMessage: Story = {
   parameters: unreadParameters("only the latest message is new."),
 };
 
+export const UnreadDismissal: Story = {
+  name: "unread fades without moving messages",
+  args: {
+    conversationId: "unread-dismissal",
+    groups: byDay([...unreadThread.flatMap(day => day.messages), theirs("u16", people.sluggo, at(14, 15, 31), "can you let me in?")]),
+    lastReadId: "u15",
+    unreadDismissMs: 1200,
+  },
+  parameters: unreadParameters("the new line fades in place after reaching the bottom, without moving messages."),
+  play: async ({ canvasElement }) => {
+    const viewport = canvasElement.querySelector<HTMLElement>("[data-list-viewport]")!;
+    const divider = await waitFor(() => {
+      const element = viewport.querySelector<HTMLElement>(".hx-chat-messages__unread");
+      if (!element) throw new Error("unread divider missing");
+      return element;
+    });
+    expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
+    viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight - 80;
+    await waitFor(() => expect(divider.getBoundingClientRect().bottom).toBeGreaterThan(viewport.getBoundingClientRect().top));
+    viewport.scrollTop = viewport.scrollHeight;
+    await waitFor(() => expect(viewport.querySelector('[data-message-id="u16"]')).not.toBeNull());
+    expect(divider.getBoundingClientRect().top).toBeLessThan(viewport.getBoundingClientRect().bottom);
+    expect(divider.getBoundingClientRect().bottom).toBeGreaterThan(viewport.getBoundingClientRect().top);
+    const rows = Array.from(viewport.querySelectorAll<HTMLElement>("[data-message-id]"))
+      .filter(row => row.getBoundingClientRect().top >= viewport.getBoundingClientRect().top);
+    const positions = rows.map(row => row.getBoundingClientRect().top);
+    expect(rows.length).toBeGreaterThan(0);
+    const scrollTop = viewport.scrollTop;
+    await waitFor(() => expect(divider).toHaveAttribute("data-dismissed", "true"), { timeout: 3000 });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(viewport.scrollTop).toBe(scrollTop);
+    expect(rows.map(row => row.getBoundingClientRect().top)).toEqual(positions);
+    expect(getComputedStyle(divider).opacity).toBe("0");
+  },
+};
+
 export const NoUnread: Story = {
   name: "nothing unread",
   args: { conversationId: "unread-none", groups: unreadThread, lastReadId: "u15" },
@@ -281,13 +318,36 @@ export const ReactionOverlayOpen: Story = {
   },
 };
 
+export const ReactionVisibility: Story = {
+  name: "reaction button visibility",
+  args: { conversationId: "reaction-visibility", groups: reactionThread, onReact: fn(), onUnreact: fn() },
+  render: args => <ReactionThread {...args} />,
+  play: async ({ canvasElement }) => {
+    const row = await waitFor(() => {
+      const element = canvasElement.querySelector<HTMLElement>('[data-message-id="x3"]');
+      if (!element) throw new Error("message row missing");
+      return element;
+    });
+    const add = row.querySelector<HTMLElement>(".hx-chat-reactions__add")!;
+    expect(getComputedStyle(add).opacity).toBe("0");
+    row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+    await waitFor(() => expect(getComputedStyle(add).opacity).toBe("1"));
+    expect(document.activeElement).toBe(row);
+    add.focus();
+    expect(getComputedStyle(add).opacity).toBe("1");
+    add.blur();
+    await waitFor(() => expect(getComputedStyle(add).opacity).toBe("0"));
+  },
+};
+
 async function openReactionOverlay(canvasElement: HTMLElement, t: ReturnType<typeof storyTranslator>) {
   const row = await waitFor(() => {
     const found = canvasElement.querySelector<HTMLElement>('[data-message-id="x3"]');
     if (!found) throw new Error("message row missing");
     return found;
   });
-  await userEvent.click(within(row).getByRole("button", { name: t("chat-add-reaction") }));
+  row.focus();
+  await userEvent.click(row.querySelector<HTMLElement>(".hx-chat-reactions__add")!);
   await expect(await within(canvasElement.ownerDocument.body).findByRole("toolbar", { name: t("chat-pick-reaction") })).toBeInTheDocument();
 }
 

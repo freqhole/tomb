@@ -467,6 +467,9 @@ inbox-menu = inbox actions
 inbox-review-request = review request
 inbox-target-unavailable = this notification is no longer available.
 inbox-notification-open = open notification
+inbox-notification-permission = get notifications while the app is in the background?
+inbox-notification-permission-allow = allow notifications
+inbox-notification-permission-later = not now
 inbox-notification-request-outcome = your friend request was decided
 inbox-notification-access-request = someone requested access to your app
 inbox-notification-access-outcome = your access request was decided
@@ -551,6 +554,37 @@ chat-reaction-count =
         [one] { $reaction }, { $count } reaction
        *[other] { $reaction }, { $count } reactions
     }
+chat-reacted-by = { $reaction } from { $names }
+chat-delivered-to = delivered to { $name }
+chat-delivered-to-two = delivered to { $first } and { $second }
+chat-delivered-to-more = delivered to { $first }, { $second } and { $more } more
+chat-message-actions = message actions
+chat-more-actions = more actions
+chat-reply = reply
+chat-copy = copy text
+chat-edit = edit
+chat-delete = delete
+chat-cancel = cancel
+chat-replying-to = replying to { $name }
+chat-editing = editing message
+chat-cancel-reply = cancel reply
+chat-cancel-edit = cancel editing
+chat-save-edit = save edit
+chat-edited = edited
+chat-edited-count =
+    { $count ->
+        [one] edited once
+       *[other] edited { $count } times
+    }
+chat-deleted = message deleted
+chat-quote-missing = original message not here yet
+chat-quote-deleted = original message deleted
+chat-jump-to-quote = go to the message from { $name }
+chat-delete-question = delete this message?
+chat-delete-everyone = delete for everyone
+chat-delete-me = delete for me
+chat-delete-everyone-note = deletes it for everyone in this chat. copies saved elsewhere may remain.
+chat-delete-me-note = removes it from this device only.
 chat-friend-menu = friend actions
 chat-friend-dm = message
 chat-friend-alias = set alias
@@ -676,8 +710,6 @@ settings-hub-friends = friends
 settings-hub-nobody = nobody
 settings-hub-allowed = allowed
 settings-hub-not-allowed = not allowed
-settings-hub-not-set = not set up
-settings-hub-preview = preview
 settings-hub-relay-count = { $count ->
     [one] { $count } connection
    *[other] { $count } connections
@@ -705,11 +737,8 @@ settings-hub-summary-requests-allowed = people you have not added can send a req
 settings-hub-summary-requests-not-allowed = requests from people you have not added are dropped without a notice.
 settings-hub-locked = locked
 settings-hub-locked-reason = locked by this app: { $reason }
-settings-hub-not-configured = this setting is not connected here yet.
 settings-hub-relay-delivery = may deliver friend requests from people i have not added.
 settings-hub-connections-detail = relay deliveries are separate from the direct reach setting above.
-settings-hub-backup-detail = backup settings are not available over this connection.
-settings-hub-erase-detail = erase this device is a preview until the erase flow is connected.
 settings-hub-nobody-banner = this device is not answering anyone; your own devices still sync.
 settings-hub-step-one = question 1 of 2
 settings-hub-step-two = question 2 of 2
@@ -758,6 +787,7 @@ consent-read = read: { $scopes }
 consent-change = change: { $scopes }
 consent-nothing = nothing
 consent-expires = expires { $when }
+consent-never = never
 consent-outcome-granted = access granted
 consent-outcome-read-only = read-only access granted
 consent-outcome-declined = request declined

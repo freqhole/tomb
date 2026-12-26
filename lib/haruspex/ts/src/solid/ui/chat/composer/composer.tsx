@@ -1,6 +1,9 @@
 import { createEffect, createUniqueId, For, on, Show, type JSX } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
 import { useT } from "../../i18n/context.jsx";
+import { IconButton } from "../../primitives/index.js";
+import { ChatQuote } from "../thread/reply-quote.jsx";
+import type { ChatComposerContext } from "./compose-state.js";
 import { ChatSealIndicator, isChatSealBlocked, type ChatSealStatus } from "./seal-status.jsx";
 
 export type ChatComposerState = "ready" | "sending" | "offline";
@@ -31,6 +34,9 @@ export interface ChatComposerProps {
   panel?: JSX.Element;
   // app controls before the text field; the hx-chat-composer__tool class gives buttons the bar look.
   leading?: JSX.Element;
+  // replying to or editing a message: a bar above the field with cancel; escape cancels too.
+  context?: ChatComposerContext;
+  onCancelContext?(): void;
   class?: string;
 }
 
@@ -63,6 +69,13 @@ export function ChatComposer(props: ChatComposerProps) {
     textarea.style.height = `${textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight}px`;
   };
   createEffect(on(() => props.draft, resize));
+  // choosing reply or edit hands the field focus, as the other chat apps do.
+  createEffect(on(() => props.context, context => {
+    if (context) textarea?.focus({ preventScroll: true });
+  }, { defer: true }));
+  const editing = () => props.context?.kind === "edit";
+  const replyQuote = () => (props.context?.kind === "reply" ? props.context.quote : undefined);
+  const sendLabel = () => t(editing() ? "chat-save-edit" : offline() ? "chat-queue" : "chat-send");
 
   return (
     <form
@@ -76,6 +89,27 @@ export function ChatComposer(props: ChatComposerProps) {
     >
       <Show when={props.panel}>
         <div class="hx-chat-composer__panel">{props.panel}</div>
+      </Show>
+      <Show when={props.context}>
+        {context => (
+          <div class="hx-chat-composer__context" data-kind={context().kind}>
+            <Show when={replyQuote()} fallback={<span class="hx-chat-composer__context-label">{t("chat-editing")}</span>}>
+              {quote => (
+                <div class="hx-chat-composer__context-quote">
+                  <span class="hx-chat-composer__context-label">{t("chat-replying-to", { name: quote().sender ?? t("chat-you") })}</span>
+                  <ChatQuote quote={{ ...quote(), sender: undefined }} />
+                </div>
+              )}
+            </Show>
+            <Show when={props.onCancelContext}>
+              {cancel => <IconButton icon="close" label={t(editing() ? "chat-cancel-edit" : "chat-cancel-reply")}
+                title={t(editing() ? "chat-cancel-edit" : "chat-cancel-reply")} onClick={() => {
+                  cancel()();
+                  textarea?.focus({ preventScroll: true });
+                }} />}
+            </Show>
+          </div>
+        )}
       </Show>
       <Show when={attachments().length > 0}>
         <ul class="hx-chat-composer__attachments" role="list" aria-label={t("chat-attachments")}>
@@ -121,6 +155,11 @@ export function ChatComposer(props: ChatComposerProps) {
           onCompositionStart={() => (composing = true)}
           onCompositionEnd={() => (composing = false)}
           onKeyDown={event => {
+            if (event.key === "Escape" && props.context && props.onCancelContext) {
+              event.preventDefault();
+              props.onCancelContext();
+              return;
+            }
             if (event.key !== "Enter" || event.shiftKey || props.sendOnEnter === false) return;
             if (composing || event.isComposing || event.keyCode === IME_KEY_CODE) return;
             event.preventDefault();
@@ -130,13 +169,13 @@ export function ChatComposer(props: ChatComposerProps) {
         <button
           type="submit"
           class="hx-chat-composer__send"
-          title={t(offline() ? "chat-queue" : "chat-send")}
+          title={sendLabel()}
           disabled={!canSend()}
         >
           <svg class="hx-chat-composer__send-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
             <path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          <span class="hx-chat-composer__send-label">{t(offline() ? "chat-queue" : "chat-send")}</span>
+          <span class="hx-chat-composer__send-label">{sendLabel()}</span>
         </button>
       </div>
       <div role="status" class="hx-chat-composer__status">

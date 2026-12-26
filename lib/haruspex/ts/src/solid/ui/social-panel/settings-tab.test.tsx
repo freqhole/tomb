@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { buildDeviceWorld } from "../../../testing/peer/device-world.js";
+import { buildWorld } from "../../../testing/peer/world.js";
+import { castAddressSigner } from "../../../testing/peer/cast.js";
+import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import { createRemotePeer } from "../../../peer/remote.js";
+import { stubListLayout } from "../list/test-layout.js";
+import { SocialPanel } from "./social-panel.jsx";
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+const button = (host: HTMLElement, text: string) => {
+  const found = Array.from(host.querySelectorAll<HTMLButtonElement>("button"))
+    .find(element => element.textContent?.trim() === text);
+  expect(found, text).toBeDefined();
+  return found!;
+};
+
+it("lists devices, confirms removal, and accepts a link offer", async () => {
+  const world = await buildDeviceWorld({
+    name: "settings devices", cast: ["nancy", "nancy.phone", "nancy.tablet"],
+    peers: {
+      "nancy.phone": { identity: "nancy", device: "phone" },
+      "nancy.tablet": { identity: "nancy", device: "tablet", linked: false },
+    },
+    steps: [],
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={world.peers.nancy} open route={{ tab: "settings" }} />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>('[data-settings-row="devices"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    row.click();
+    const phone = castAddressSigner("nancy.phone").key;
+    await vi.waitFor(() => expect(host.textContent).toContain(phone));
+    Array.from(host.querySelectorAll<HTMLButtonElement>("[data-row-trigger]"))
+      .find(element => element.closest("li")?.textContent?.includes(phone))!.click();
+    button(host, "remove").click();
+    button(host, "confirm removal").click();
+    await vi.waitFor(async () => expect((await world.peers.nancy.snapshot()).devices.entries.find(entry => entry.key === phone)?.status).toBe("removed"));
+    await vi.waitFor(() => expect(button(host, "link a device")).not.toBeNull());
+    button(host, "link a device").click();
+    const input = host.querySelector<HTMLInputElement>("form input")!;
+    input.value = "invalid offer";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not apply the change"));
+    expect(host.querySelector("form")).not.toBeNull();
+    const opened = await world.peers["nancy.tablet"].devices.openLinkOffer();
+    if (!opened.ok) throw new Error(opened.reason);
+    input.value = opened.value.text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(host.textContent).toContain("the words match"));
+    expect(host.textContent).toContain(opened.value.link.words()!.join(" "));
+    opened.value.link.confirm(true);
+    button(host, "the words match").click();
+    await vi.waitFor(async () => expect((await world.peers.nancy.snapshot()).devices.entries
+      .find(entry => entry.key === castAddressSigner("nancy.tablet").key)?.status).toBe("active"));
+    await vi.waitFor(() => expect(host.textContent).toContain("device linked"));
+  } finally {
+    dispose();
+    host.remove();
+    await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+  }
+});
+
+it("shows consent requests and revokes actual connected app grants", async () => {
+  const layout = stubListLayout({ viewportHeight: 300, rowHeight: () => 48 });
+  const { peers: { nancy } } = buildWorld(["nancy"]);
+  const host = document.body.appendChild(document.createElement("div"));
+  try {
+    expect(await nancy.apps.register({ id: "studio", name: "record studio" })).toEqual({ ok: true });
+    expect((await nancy.apps.request("studio", { read: [{ kind: "dataset", name: "profile" }], write: [] }, "show profile")).ok).toBe(true);
+    const dispose = render(() => <SocialPanel peer={nancy} open route={{ tab: "settings" }} />, host);
+    try {
+      const row = await vi.waitFor(() => {
+        const found = host.querySelector<HTMLButtonElement>('[data-settings-row="apps"]');
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      row.click();
+      await vi.waitFor(() => expect(host.textContent).toContain("show profile"));
+      button(host, "grant access").click();
+      await vi.waitFor(() => expect(host.textContent).toContain("record studio"));
+      expect(host.textContent).toMatch(/expires\s*\u2068?never/);
+      const app = await vi.waitFor(() => {
+        const found = host.querySelector<HTMLButtonElement>("[data-row-trigger]");
+        expect(found).not.toBeNull();
+        return found!;
+      });
+      app.click();
+      vi.spyOn(nancy.apps, "revoke").mockResolvedValueOnce({ ok: false, reason: "failed", detail: "store failed" });
+      button(host, "revoke").click();
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not apply the change"));
+      expect((await nancy.snapshot()).access?.appGrants).toHaveLength(1);
+      host.querySelector<HTMLButtonElement>("[data-row-trigger]")!.click();
+      button(host, "revoke").click();
+      await vi.waitFor(async () => expect((await nancy.snapshot()).access?.appGrants).toHaveLength(0));
+      await vi.waitFor(() => expect(host.textContent).toContain("no connected apps"));
+    } finally {
+      dispose();
+    }
+  } finally {
+    host.remove();
+    layout.restore();
+    await nancy.close();
+  }
+});
+
+it("reports an app registry failure instead of showing an empty list", async () => {
+  const { peers: { nancy } } = buildWorld(["nancy"]);
+  vi.spyOn(nancy.apps, "list").mockResolvedValue({ ok: false, reason: "failed", detail: "store failed" });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={nancy} open route={{ tab: "settings" }} />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>('[data-settings-row="apps"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    row.click();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not load peer state"));
+    expect(host.textContent).not.toContain("no connected apps");
+  } finally {
+    dispose();
+    host.remove();
+    await nancy.close();
+  }
+});
+
+it("uses remote consent when access is reported and hides missing device data", async () => {
+  const call = vi.fn(({ method }: { method: string }) => {
+    if (method === "snapshot") return { ok: true as const, value: {
+      key: castAddressSigner("nancy").key, name: "nancy", edges: [], pendingRequests: [], outboundRequests: [],
+      online: [], audience: "friends", reachability: "friends", findings: [],
+      access: { knocksIn: [], knocksOut: [], appGrants: [], consent: [{
+        id: "request", app: "studio", reason: "show profile", read: ["profile"], write: [], expires: "", status: "pending",
+      }] },
+    } };
+    if (method === "listApps") return { ok: true as const, value: { ok: true, value: [{ id: "studio", name: "record studio" }] } };
+    if (method === "consent_grant") return { ok: true as const, value: { ok: true } };
+    throw new Error(`unexpected method ${method}`);
+  });
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open route={{ tab: "settings" }} />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>('[data-settings-row="apps"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(host.querySelector('[data-settings-row="devices"]')).toBeNull();
+    expect(host.querySelector('[data-settings-row="security"]')).toBeNull();
+    row.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("show profile"));
+    button(host, "grant access").click();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith(expect.objectContaining({
+      method: "consent_grant", params: { id: "request", access: "full" },
+    })));
+  } finally {
+    dispose();
+    host.remove();
+  }
+});

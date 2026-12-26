@@ -480,9 +480,10 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       await ready;
     },
     async close() {
-      await commandTail;
       try {
         await ready;
+        ctx.outbox.close();
+        await commandTail;
         // the last activity write is best effort: a sibling that is away learns it on the next sync.
         await ctx.writeActivity().catch(() => undefined);
       } finally {

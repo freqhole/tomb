@@ -169,39 +169,37 @@ export function SettingsHub(props: SettingsHubProps) {
       scope: t("settings-hub-all-devices"),
       lockedReason: props.presence.lockedReason,
     },
-    {
+    ...(props.requests ? [{
       id: "requests",
       label: t("settings-hub-requests"),
-      value: props.requests ? t(`settings-hub-${props.requests.value === "not_allowed" ? "not-allowed" : "allowed"}`) : t("settings-hub-not-set"),
+      value: t(`settings-hub-${props.requests.value === "not_allowed" ? "not-allowed" : "allowed"}`),
       scope: t("settings-hub-all-devices"),
-      lockedReason: props.requests?.lockedReason,
+      lockedReason: props.requests.lockedReason,
       disabledReason: props.reachability.value === "nobody" ? t("settings-hub-requests-disabled") : undefined,
-    },
-    {
+    }] : []),
+    ...(props.connections ? [{
       id: "connections",
       label: t("settings-hub-connections"),
-      value: props.connections ? t("settings-hub-relay-count", { count: props.connections.relays.length }) : t("settings-hub-preview"),
+      value: t("settings-hub-relay-count", { count: props.connections.relays.length }),
       scope: t("settings-hub-this-device"),
-      lockedReason: props.connections?.lockedReason,
-    },
-    {
+      lockedReason: props.connections.lockedReason,
+    }] : []),
+    ...(props.security ? [{
       id: "security",
       label: t("settings-hub-security"),
-      value: props.security ? t("settings-hub-device-count", { count: props.security.devices.length }) : t("settings-hub-not-set"),
+      value: t("settings-hub-device-count", { count: props.security.devices.length }),
       scope: t("settings-hub-all-devices"),
-    },
-    {
+    }] : []),
+    ...(props.backup ? [{
       id: "backup",
       label: t("settings-hub-backup"),
-      value: props.backup ? undefined : t("settings-hub-preview"),
       scope: t("settings-hub-all-devices"),
-    },
-    {
+    }] : []),
+    ...(props.danger ? [{
       id: "erase",
       label: t("settings-hub-erase"),
-      value: t("settings-hub-preview"),
       scope: t("settings-hub-this-device"),
-    },
+    }] : []),
   ];
 
   const back = () => {
@@ -221,12 +219,13 @@ export function SettingsHub(props: SettingsHubProps) {
   // the home groups, narrowed by the search; a group with no matching rows is left out.
   const groups = () => {
     const all = rows();
+    const withIds = (...ids: string[]) => all.filter(row => ids.includes(row.id));
     return ([
       { id: "lead", class: "hx-settings-hub__lead-group", rows: [...props.leadRows ?? []] },
-      { id: "privacy", title: t("settings-section-privacy"), rows: all.slice(0, 3) },
-      { id: "device", title: t("settings-hub-device-group"), rows: all.slice(3, 4) },
-      { id: "account", title: t("settings-hub-account"), rows: [...all.slice(4, 6), ...props.accountRows ?? []] },
-      { id: "danger", class: "hx-settings-hub__danger-group", rows: all.slice(6, 7) },
+      { id: "privacy", title: t("settings-section-privacy"), rows: withIds("reachability", "presence", "requests") },
+      { id: "device", title: t("settings-hub-device-group"), rows: withIds("connections") },
+      { id: "account", title: t("settings-hub-account"), rows: [...withIds("security", "backup"), ...props.accountRows ?? []] },
+      { id: "danger", class: "hx-settings-hub__danger-group", rows: withIds("erase") },
     ] satisfies { id: string; class?: string; title?: string; rows: HubRow[] }[])
       .map(group => ({ ...group, rows: group.rows.filter(matches) }))
       .filter(group => group.rows.length > 0);
@@ -293,7 +292,7 @@ export function SettingsHub(props: SettingsHubProps) {
             />
           </Show>
           <Show when={screen() === "requests"}>
-            <Show when={props.requests} fallback={<p class="hx-settings-hub__summary">{t("settings-hub-not-configured")}</p>}>
+            <Show when={props.requests}>
               {requests => (
                 <ChoiceList
                   title={t("settings-hub-requests")}
@@ -307,48 +306,42 @@ export function SettingsHub(props: SettingsHubProps) {
             </Show>
           </Show>
           <Show when={screen() === "connections"}>
-            <p class="hx-settings-hub__summary">{t("settings-hub-connections-detail")}</p>
-            <Show when={props.connections?.lockedReason}>
-              {reason => <p role="note" class="hx-settings-hub__reason">{t("settings-hub-locked-reason", { reason: reason() })}</p>}
-            </Show>
-            <Show when={props.connections} fallback={<p>{t("settings-hub-not-configured")}</p>}>
+            <Show when={props.connections}>
               {connections => (
-                <ul class="hx-settings-hub__relay-list">
-                  <For each={connections().relays}>{relay => (
-                    <li>
-                      <ToggleRow
-                        label={relay.label}
-                        description={t("settings-hub-relay-delivery")}
-                        checked={relay.mayDeliverRequests}
-                        disabled={connections().lockedReason !== undefined}
-                        onChange={checked => connections().onRelayChange(relay.id, checked)}
-                      />
-                    </li>
-                  )}</For>
-                </ul>
+                <>
+                  <p class="hx-settings-hub__summary">{t("settings-hub-connections-detail")}</p>
+                  <Show when={connections().lockedReason}>
+                    {reason => <p role="note" class="hx-settings-hub__reason">{t("settings-hub-locked-reason", { reason: reason() })}</p>}
+                  </Show>
+                  <ul class="hx-settings-hub__relay-list">
+                    <For each={connections().relays}>{relay => (
+                      <li>
+                        <ToggleRow
+                          label={relay.label}
+                          description={t("settings-hub-relay-delivery")}
+                          checked={relay.mayDeliverRequests}
+                          disabled={connections().lockedReason !== undefined}
+                          onChange={checked => connections().onRelayChange(relay.id, checked)}
+                        />
+                      </li>
+                    )}</For>
+                  </ul>
+                </>
               )}
             </Show>
           </Show>
           <Show when={screen() === "security"}>
-            <Show when={props.security} fallback={
-              <div class="hx-settings-hub__unavailable">
-                <p class="hx-settings-hub__summary">{t("settings-hub-not-configured")}</p>
-                <Show when={props.onLinkDevice}>
-                  {onLinkDevice => <button type="button" class="hx-button hx-button--secondary" onClick={onLinkDevice()}>{t("devices-link-device")}</button>}
-                </Show>
-              </div>
-            }>
+            <Show when={props.security}>
               {security => <SecurityDevicesSection {...security()} />}
             </Show>
           </Show>
           <Show when={screen() === "backup"}>
-            <Show when={props.backup} fallback={<p class="hx-settings-hub__summary">{t("settings-hub-backup-detail")}</p>}>
+            <Show when={props.backup}>
               {backup => <BackupSettings backup={backup()} hubName={id => props.connections?.relays.find(relay => relay.id === id)?.label} />}
             </Show>
           </Show>
           <Show when={screen() === "erase"}>
-            <p class="hx-settings-hub__summary">{t("settings-hub-erase-detail")}</p>
-            <Show when={props.danger} fallback={<p>{t("settings-hub-not-configured")}</p>}>
+            <Show when={props.danger}>
               {danger => <DangerZone {...danger()} />}
             </Show>
           </Show>
@@ -390,7 +383,7 @@ export function SettingsHub(props: SettingsHubProps) {
                 <BackButton class="hx-settings-hub__back" label={t("first-run-action-back")} onClick={props.mode === "first-run" ? props.onBack : undefined} />
                 <h2 id="settings-hub-first-run-title">{t("settings-hub-requests")}</h2>
               </div>
-              <Show when={props.requests} fallback={<p>{t("settings-hub-not-configured")}</p>}>
+              <Show when={props.requests}>
                 {requests => (
                   <ChoiceList
                     title={t("settings-hub-requests")}

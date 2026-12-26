@@ -67,6 +67,16 @@ describe("settings pieces", () => {
     }
   });
 
+  it("shows connection status without dead controls when the host cannot control it", () => {
+    const { host, dispose } = mount(() => <ConnectionRow status="offline" />);
+    try {
+      expect(host.textContent).toContain("offline");
+      expect(host.querySelector("button")).toBeNull();
+    } finally {
+      dispose();
+    }
+  });
+
   it("keeps destroy disabled until the confirmation word is typed", () => {
     const onConfirmDestroy = vi.fn();
     const onTypedChange = vi.fn();

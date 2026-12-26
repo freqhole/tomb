@@ -8,7 +8,7 @@ INSTANCE_NAME = $(if $(NAME),$(NAME),default)
 CLI_COMMAND ?= help
 TAURI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-tauri/.data/$(INSTANCE_NAME))
 CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_NAME))
-RUST_LOG ?= debug
+RUST_LOG ?= info
 export RUST_LOG
 
 .PHONY: help install seal-wasm pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-rust necropolis-help check-necropolis-name
@@ -37,7 +37,7 @@ seal-wasm:
 	cd ../ts && npm run build:seal-wasm
 
 pwa: seal-wasm
-	npm --prefix hello-pwa run dev -- --port $(PWA_PORT)
+	npm --prefix hello-pwa run dev -- --port $(PWA_PORT) --bypass-lock
 
 check-data:
 	@case "$(INSTANCE_NAME)" in ''|*[!A-Za-z0-9_-]*) echo "use a safe NAME directory label" >&2; exit 2;; esac
@@ -70,7 +70,7 @@ necropolis-cli: check-necropolis-name
 necropolis-rust: check-necropolis-name seal-wasm
 	cargo build --manifest-path necropolis/cli/Cargo.toml
 	@token=$$(openssl rand -hex 16); \
-	necropolis/cli/target/debug/necropolis-cli "$(NAME)" --serve-bridge "$(BRIDGE_PORT)" --token "$$token" & cli=$$!; \
+	cargo run --manifest-path necropolis/cli/Cargo.toml -- "$(NAME)" --serve-bridge "$(BRIDGE_PORT)" --token "$$token" & cli=$$!; \
 	trap 'kill $$cli' EXIT INT TERM; \
 	printf 'open http://127.0.0.1:%s/?bridge=http://127.0.0.1:%s&token=%s\n' "$(NECROPOLIS_PORT)" "$(BRIDGE_PORT)" "$$token"; \
 	npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock

@@ -190,7 +190,7 @@ export function ConversationsScenario(props: { samples: readonly ConversationSam
                 ? <p>{sample.blocked}</p>
                 : <ChatComposer draft={draft()} state="ready" sealStatus="ready" onDraftChange={setDraft} onSend={text => send(sample, text)} />}
             >
-              <ReactionThread conversationId={id} groups={byDay(all().slice(-count()).map(hosted))}
+              <ReactionThread conversationId={id} groups={byDay(all().slice(-count()).map(hosted))} self={people.nancy}
                 avatar={message => avatar({ ...message, authorId: castId(message.authorId) })}
                 showReaderNames={sample.conversation.kind === "group"}
                 hasOlder={count() < all().length} loadingOlder={false}

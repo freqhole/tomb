@@ -36,7 +36,14 @@ export interface ThreadListProps<T> {
   endThreshold?: number;
   onEndChange?(atEnd: boolean): void;
   onOffsetChange?(offset: number): void;
+  // called once with imperative controls, for example to jump to a quoted message.
+  controls?(controls: ThreadListControls): void;
   class?: string;
+}
+
+export interface ThreadListControls {
+  // scrolls a loaded item to the middle of the view; false when it is not loaded.
+  scrollToKey(key: string): boolean;
 }
 
 /*
@@ -96,7 +103,14 @@ export function ThreadList<T>(props: ThreadListProps<T>) {
     setUnseen(0);
     list.virtualizer.scrollToEnd();
   };
-
+  props.controls?.({
+    scrollToKey: key => {
+      const index = items().findIndex(item => props.key(item) === key);
+      if (index < 0) return false;
+      list.virtualizer.scrollToIndex(index, { align: "center" });
+      return true;
+    },
+  });
   createEffect(() => {
     if (positioned() || !viewport() || items().length === 0 || !list.measured()) return;
     untrack(() => {

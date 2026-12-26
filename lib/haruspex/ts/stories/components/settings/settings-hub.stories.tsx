@@ -192,7 +192,7 @@ export const FriendRequestsNotAllowed: Story = {
   },
 };
 
-export const ConnectionsPreview: Story = {
+export const Connections: Story = {
   render: () => <SettingsDemo initialScreen="connections" />,
   parameters: { haruspex: { flow: "settings", needs: ["peer.relayList", "peer.relayPolicy"] } },
 };
@@ -204,11 +204,6 @@ export const SecurityAndDevices: Story = {
     await expect(canvas.getByText("nancy's laptop")).toBeVisible();
     await expect(canvas.getByText("nancy's phone")).toBeVisible();
   },
-};
-
-export const BackupPreview: Story = {
-  render: () => <SettingsDemo initialScreen="backup" />,
-  parameters: { haruspex: { flow: "settings", needs: ["peer.backupExport"] } },
 };
 
 export const EraseThisDevice: Story = {

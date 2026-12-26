@@ -8,7 +8,9 @@ function offlineShell(base: string): Plugin {
     name: "haruspex-offline-shell",
     generateBundle(_options, bundle) {
       const files = [
-        ...new Set(["index.html", "manifest.webmanifest", "icon.svg", ...Object.keys(bundle)]),
+        ...new Set(["index.html", "manifest.webmanifest", "favicon.ico", "favicon-16.png",
+          "favicon-32.png", "favicon-48.png", "apple-touch-icon.png", "icon-192.png",
+          "icon-512.png", "icon-maskable-512.png", ...Object.keys(bundle)]),
       ];
       const urls = files.map((file) => `${base}${file}`);
       const prefix = `haruspex-shell:${base}:`;

@@ -3,16 +3,19 @@ import { joinClasses } from "../../join-classes.js";
 import { useT } from "../../i18n/context.jsx";
 import { EmptyState } from "../../shared/empty-state.jsx";
 import type { ListSource } from "../../list/source.js";
-import { ThreadList, type ThreadStart } from "../../list/thread-list.jsx";
+import { ThreadList, type ThreadListControls, type ThreadStart } from "../../list/thread-list.jsx";
+import { createReactionLayer } from "../reactions/reaction-layer.jsx";
 import type { ChatMessage } from "../types.js";
 import { DEFAULT_CHAT_GROUP_WINDOW_MS, groupMessages } from "./group-messages.js";
 import type { ChatMessageListProps } from "./message-list.jsx";
 import { ChatDayLabel, ChatMessageRow } from "./message-row.jsx";
 import {
   countAppended,
+  createFlash,
   DEFAULT_CHAT_UNREAD_DISMISS_MS,
   findUnreadDividerId,
   flattenMessageDays,
+  placeDelivery,
   placeReadReceipts,
 } from "./thread-logic.js";
 
@@ -32,7 +35,7 @@ export interface ChatThreadProps extends Omit<ChatMessageListProps, "unreadBefor
   onScrollPositionChange?(conversationId: string, scrollTop: number): void;
   topThreshold?: number;
   bottomThreshold?: number;
-  // how long the reader stays at the bottom before the "new" line collapses.
+  // how long the reader stays at the bottom before the "new" line fades.
   unreadDismissMs?: number;
   class?: string;
 }
@@ -55,7 +58,7 @@ interface ChatThreadEntry {
  * the latest message.
  *
  * reading: once the reader reaches the bottom, onReadUpTo gets the latest id and, after `unreadDismissMs` at the
- * bottom, the "new" line collapses (the marker moves to the latest message). scrolling away cancels the collapse.
+ * bottom, the "new" line fades in place (the marker moves to the latest message). scrolling away cancels the fade.
  *
  * new messages while reading: at the bottom, the thread follows them, reports them read and collapses the line
  * at once. scrolled up, the view stays put, the "new" line stays (or appears before the first arrival from
@@ -80,10 +83,24 @@ function Conversation(props: ChatThreadProps) {
   const [marker, setMarker] = createSignal<string | undefined>(untrack(() => props.lastReadId));
   const [atEnd, setAtEnd] = createSignal(false);
   const unreadBeforeId = createMemo(() => findUnreadDividerId(messages(), marker()));
+  const [lastDivider, setLastDivider] = createSignal<string | undefined>(unreadBeforeId());
+  createEffect(() => {
+    const unread = unreadBeforeId();
+    if (unread !== undefined) setLastDivider(unread);
+  });
+  const dividerId = () => unreadBeforeId() ?? lastDivider();
   const receipts = createMemo(() => placeReadReceipts(messages()));
+  const delivery = createMemo(() => placeDelivery(messages()));
+  const loaded = createMemo(() => new Set(messages().map(message => message.id)));
+  const reactions = createReactionLayer(props, messages);
+  const jump = createFlash();
+  let controls: ThreadListControls | undefined;
+  const jumpTo = (id: string) => {
+    if (controls?.scrollToKey(id)) jump.flash(id);
+  };
 
   const entries = createMemo(() => {
-    const unread = unreadBeforeId();
+    const unread = dividerId();
     const window = props.groupWindowMs ?? DEFAULT_CHAT_GROUP_WINDOW_MS;
     return props.groups.flatMap((group, groupIndex) => groupMessages(group.messages, window).map(({ message, continued, sameMinute }, index): ChatThreadEntry => {
       const first = index === 0;
@@ -153,7 +170,7 @@ function Conversation(props: ChatThreadProps) {
     return unread === undefined ? undefined : { key: unread };
   });
 
-  return (
+  return (<>
     <ThreadList
       class={joinClasses("hx-chat-thread", props.class)}
       source={source}
@@ -168,12 +185,14 @@ function Conversation(props: ChatThreadProps) {
       endThreshold={props.bottomThreshold}
       onEndChange={setAtEnd}
       onOffsetChange={offset => props.onScrollPositionChange?.(props.conversationId, offset)}
+      controls={value => (controls = value)}
     >
       {entry => (
         <div class="hx-chat-thread__entry" data-gap={entry().gap}>
           <Show when={entry().day}>{day => <ChatDayLabel day={day()} />}</Show>
           <Show when={entry().unread}>
-            <div class="hx-chat-messages__unread">{t("chat-unread")}</div>
+            <div class="hx-chat-messages__unread" data-dismissed={unreadBeforeId() !== entry().message.id ? "true" : undefined}
+              aria-hidden={unreadBeforeId() !== entry().message.id ? "true" : undefined}>{t("chat-unread")}</div>
           </Show>
           <ChatMessageRow
             {...props}
@@ -182,9 +201,14 @@ function Conversation(props: ChatThreadProps) {
             continued={entry().continued}
             sameMinute={entry().sameMinute}
             readers={receipts().get(entry().message.id)}
+            deliveredTo={delivery()?.id === entry().message.id ? delivery()?.to : undefined}
+            onOpenReactions={reactions.open()}
+            onJumpTo={entry().message.reply && loaded().has(entry().message.reply!.id) ? jumpTo : undefined}
+            flash={jump.id() === entry().message.id}
           />
         </div>
       )}
     </ThreadList>
-  );
+    {reactions.layer()}
+  </>);
 }

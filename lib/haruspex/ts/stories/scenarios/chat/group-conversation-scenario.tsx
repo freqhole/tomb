@@ -37,6 +37,7 @@ export function GroupConversationScenario(props: {
           <ChatConversationHeader name="record club" presence="online" />
           <ReactionThread
             conversationId="record-club-live"
+            self={people.nancy}
             groups={byDay(messages())}
             showReaderNames
             hasOlder={false}

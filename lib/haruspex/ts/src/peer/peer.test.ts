@@ -8,6 +8,7 @@ import { createPeerCoreStore } from "./core/ids.js";
 import { createMemorySocialStore } from "../social/store/memory.js";
 import { createIndexedDbSocialStore } from "../social/store/idb.js";
 import { filterFriendRequests, ignoreFriendRequests } from "../panel/view-models/friend-requests.js";
+import { ciphertextFromSealed } from "./chat.js";
 import type { AppRegistration } from "./apps.js";
 
 it("seeds an app-owned social store for the peer core", async () => {
@@ -53,6 +54,115 @@ it("persists the friend request and its retry together in IndexedDB, and cancels
     expect((await reopened.snapshot()).requests.outgoing).toEqual([]);
   } finally {
     await reopened.close();
+  }
+});
+
+it("reopens interrupted and offline IndexedDB outbox sends and retains failures in the inbox", async () => {
+  const { clock, network, peers } = buildWorld(["sluggo"]);
+  const { key, card } = cast.nancy;
+  const options = {
+    identity: { key, card }, clock, ids: createSeqIds("idb-restart"),
+    transport: network.transportFor(key), signer: castSigner("nancy"),
+  };
+  const open = () => createPeer({
+    ...options, store: createIndexedDbSocialStore("peer-outbox-restart", createPeerSocialSnapshot(key)),
+  });
+  let started = () => {};
+  const sending = new Promise<void>((resolve) => { started = resolve; });
+  const peer = open();
+  peer.registerOutboxKind("app", { send: () => { started(); return new Promise(() => {}); }, maxAttempts: 1 });
+  const pending = peer.outbox.enqueue({ id: "interrupted", kind: "app", target: cast.sluggo.key, payloadRef: "payload" });
+  await sending;
+  await peer.close();
+  expect(await pending).toMatchObject({ ok: true, value: { status: "pending", attempts: 1 } });
+
+  const offline = open();
+  try {
+    await offline.idle();
+    expect(await offline.outbox.list()).toMatchObject({ items: [{ id: "interrupted", status: "pending", attempts: 1 }] });
+    offline.registerOutboxKind("app", { send: () => ({ status: "retry", reason: "offline" }) });
+    await offline.idle();
+    expect(await offline.outbox.list()).toMatchObject({ items: [{ id: "interrupted", status: "waiting", attempts: 2 }] });
+  } finally { await offline.close(); }
+
+  const reopened = open();
+  try {
+    reopened.registerOutboxKind("app", { send: () => ({ status: "accepted" }) });
+    await reopened.idle();
+    expect(await reopened.outbox.list()).toMatchObject({ items: [{ id: "interrupted", status: "delivered" }] });
+    reopened.registerOutboxKind("failure", { maxAttempts: 1, send: () => ({ status: "retry", reason: "offline" }) });
+    expect(await reopened.outbox.enqueue({ id: "failed", kind: "failure", target: cast.sluggo.key, payloadRef: "payload" }))
+      .toMatchObject({ ok: true, value: { status: "failed" } });
+  } finally { await reopened.close(); }
+
+  const last = open();
+  try {
+    const failures = last.inbox.list({ kind: "request-failed" });
+    await vi.waitFor(() => expect(failures.status()).toBe("idle"));
+    expect(failures.items()).toMatchObject([{ id: "request-failed:failed" }]);
+  } finally {
+    await last.close();
+    await peers.sluggo.close();
+  }
+});
+
+it("resumes offline friend requests, group invites and sealed chat from IndexedDB", async () => {
+  const { clock, network, peers } = buildWorld(["sluggo", "fritzi"]);
+  const { key, card } = cast.nancy;
+  const seal = {
+    seal: vi.fn(async (to: typeof key) => [{ to, device: "device", out: 1, sealed: ciphertextFromSealed(new Uint8Array([42])) }]),
+    acked: async () => [], open: async () => ({ chats: [], carry: [], taken: true }),
+  };
+  const carrier = {
+    deliver: vi.fn(async () => network.isOnline(cast.sluggo.key)
+      ? { ok: true, receipt: "delivered" } as const : { ok: false, reason: "offline" } as const),
+  };
+  const options = {
+    identity: { key, card }, clock, reachability: "open" as const, ids: createSeqIds("idb-builtins"),
+    transport: network.transportFor(key), signer: castSigner("nancy"), chat: { seal, carrier },
+  };
+  const open = () => createPeer({
+    ...options, store: createIndexedDbSocialStore("peer-outbox-builtins", createPeerSocialSnapshot(key)),
+  });
+  let peer = open();
+  try {
+    expect(await peer.addFriend(peers.sluggo.key)).toEqual({ ok: true });
+    await network.settle();
+    const request = (await peers.sluggo.snapshot()).requests.incoming[0];
+    expect(await peers.sluggo.respondToRequest(request.id, "accept")).toEqual({ ok: true });
+    await network.settle();
+    await peer.idle();
+    const group = await peer.groups.create("garden");
+    const thread = await peer.chat.open(peers.sluggo.key);
+    if (!group.ok || !thread.ok) throw new Error("could not create group or chat");
+    network.setOnline(peers.sluggo.key, false);
+    network.setOnline(peers.fritzi.key, false);
+    expect(await peer.addFriend(peers.fritzi.key)).toEqual({ ok: true });
+    expect(await peer.groups.invite(group.value, peers.sluggo.key)).toMatchObject({ ok: true, queued: true });
+    expect(await peer.chat.send(thread.value, { text: "hello" })).toMatchObject({ ok: true });
+    await peer.idle();
+    expect((await peer.outbox.list({ status: "waiting" })).items.map((item) => item.kind).sort())
+      .toEqual(["chat-message", "friend-request", "group-invite"]);
+    await peer.close();
+
+    peer = open();
+    await peer.idle();
+    expect((await peer.outbox.list({ status: "waiting" })).items).toHaveLength(3);
+    network.setOnline(peers.sluggo.key, true);
+    network.setOnline(peers.fritzi.key, true);
+    await network.settle();
+    await peer.idle();
+    await network.settle();
+    await vi.waitFor(async () => {
+      expect((await peer.outbox.list({ kind: "group-invite" })).items[0].status).toBe("delivered");
+      expect((await peer.outbox.list({ kind: "chat-message" })).items[0].status).toBe("delivered");
+      expect((await peers.fritzi.snapshot()).requests.pendingCount).toBe(1);
+    });
+    expect(seal.seal).toHaveBeenCalledTimes(1);
+    expect(carrier.deliver.mock.calls.length).toBeGreaterThan(1);
+  } finally {
+    await peer.close();
+    await Promise.all(Object.values(peers).map((other) => other.close()));
   }
 });
 

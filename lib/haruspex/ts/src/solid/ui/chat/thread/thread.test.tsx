@@ -40,6 +40,28 @@ function mount(view: () => ReturnType<typeof ChatThread>) {
 }
 
 describe("chat thread", () => {
+  it("uses the current self name and avatar in both message list and thread", async () => {
+    const [self, setSelf] = createSignal({
+      id: "nancy", name: "nancy", initials: "N", tone: "pink" as const, description: "",
+      picture: "data:image/png;base64,AAAA",
+    });
+    const groups = day([mine("a", 0), mine("b", 1)]);
+    const { host } = mount(() => (
+      <>
+        <ChatMessageList groups={groups} self={self()} />
+        <ChatThread conversationId="self" groups={groups} self={self()} hasOlder={false} loadingOlder={false} onLoadOlder={() => {}} />
+      </>
+    ));
+    await settle();
+    expect(Array.from(host.querySelectorAll(".hx-chat-messages__sender"), node => node.textContent)).toEqual(["nancy", "nancy"]);
+    expect(host.querySelectorAll('.hx-chat-messages__gutter img[src="data:image/png;base64,AAAA"]')).toHaveLength(2);
+    setSelf({ ...self(), name: "renamed", initials: "R", picture: "" });
+    expect(Array.from(host.querySelectorAll(".hx-chat-messages__sender"), node => node.textContent)).toEqual(["renamed", "renamed"]);
+    expect(host.querySelectorAll('.hx-chat-messages__hidden-sender')).toHaveLength(2);
+    expect(Array.from(host.querySelectorAll(".hx-chat-messages__hidden-sender"), node => node.textContent)).toEqual(["renamed", "renamed"]);
+    expect(host.querySelectorAll('.hx-chat-messages__gutter [data-glyph="R"]')).toHaveLength(2);
+  });
+
   it("shows the avatar and name only on the first message of a run and hands rows to the host", () => {
     const onMessagePointer = vi.fn();
     const host = document.createElement("div");
@@ -97,7 +119,7 @@ describe("chat thread", () => {
     expect(onReadUpTo).toHaveBeenCalledExactlyOnceWith("d");
     expect(onLoadOlder).not.toHaveBeenCalled();
     await settle();
-    expect(host.querySelector(".hx-chat-messages__unread")).toBeNull();
+    expect(host.querySelector(".hx-chat-messages__unread")?.getAttribute("data-dismissed")).toBe("true");
   });
 
   it("opens a long thread with the new line at the top, or at the saved position", async () => {
@@ -208,5 +230,98 @@ describe("chat thread", () => {
     expect(thread.host.querySelectorAll("[data-message-id]").length).toBeLessThan(40);
     expect(thread.host.querySelector('[data-message-id="m9999"]')).not.toBeNull();
     expect(performance.now() - started).toBeLessThan(3000);
+  });
+});
+
+describe("chat message actions", () => {
+  const rightClick = (target: Element) => {
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 20 });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const menuLabels = () => Array.from(document.querySelectorAll('[role="menuitem"]'), item => item.textContent?.trim());
+  const select = (item: Element) => item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  const closeMenu = () => document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  const actions = () => ({ onReply: vi.fn(), onCopy: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() });
+
+  it("opens one menu per row on right click: edit and delete for everyone on own messages, none on tombstones or past the edit cap", async () => {
+    const handlers = actions();
+    const groups = day([
+      mine("own", 0),
+      from("theirs", 1),
+      { ...mine("capped", 2), edited: { count: 10 } },
+      { ...mine("gone", 3), deleted: true },
+    ]);
+    const { host } = mount(() => <ChatMessageList groups={groups} actions={handlers} />);
+    const row = (id: string) => host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
+    expect(row("gone").dataset.actions).toBeUndefined();
+    expect(row("gone").textContent).toContain("deleted");
+    expect(rightClick(row("gone")).defaultPrevented).toBe(false);
+    expect(row("capped").querySelector(".hx-chat-messages__edited")).not.toBeNull();
+
+    expect(rightClick(row("own")).defaultPrevented).toBe(true);
+    await settle();
+    expect(menuLabels()).toEqual(["reply", "copy text", "edit", "delete"]);
+    closeMenu();
+    await settle();
+    rightClick(row("theirs"));
+    await settle();
+    expect(menuLabels()).toEqual(["reply", "copy text", "delete"]);
+    closeMenu();
+    await settle();
+    rightClick(row("capped"));
+    await settle();
+    expect(menuLabels()).toEqual(["reply", "copy text", "delete"]);
+    select(document.querySelectorAll('[role="menuitem"]')[1]);
+    expect(handlers.onCopy).toHaveBeenCalledWith(groups[0].messages[2]);
+  });
+
+  it("asks before deleting, with for everyone only on own messages, and returns focus on cancel", async () => {
+    const handlers = actions();
+    const groups = day([mine("own", 0), from("theirs", 1)]);
+    const { host } = mount(() => <ChatMessageList groups={groups} actions={handlers} />);
+    const row = (id: string) => host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
+    const remove = async (id: string) => {
+      rightClick(row(id));
+      await settle();
+      select(Array.from(document.querySelectorAll('[role="menuitem"]')).at(-1)!);
+      await settle();
+      return row(id).querySelector<HTMLElement>(".hx-chat-messages__confirm")!;
+    };
+    const buttons = (confirm: HTMLElement) => Array.from(confirm.querySelectorAll("button"));
+
+    let confirm = await remove("own");
+    expect(confirm.querySelectorAll("p")).toHaveLength(1);
+    expect(buttons(confirm).map(button => button.textContent)).toEqual(["cancel", "delete for everyone", "delete for me"]);
+    expect(document.activeElement).toBe(buttons(confirm)[0]);
+    confirm.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(row("own").querySelector(".hx-chat-messages__confirm")).toBeNull();
+    expect(document.activeElement).toBe(row("own"));
+
+    confirm = await remove("own");
+    buttons(confirm)[1].click();
+    expect(handlers.onDelete).toHaveBeenLastCalledWith(groups[0].messages[0], "everyone");
+
+    confirm = await remove("theirs");
+    expect(buttons(confirm).map(button => button.textContent)).toEqual(["cancel", "delete for me"]);
+    buttons(confirm)[1].click();
+    expect(handlers.onDelete).toHaveBeenLastCalledWith(groups[0].messages[1], "me");
+  });
+
+  it("jumps from a loaded quote to the quoted message, and shows missing quotes as text", async () => {
+    const groups = day([
+      from("a", 0),
+      { ...mine("b", 1), reply: { id: "a", sender: "sluggo", text: "text a" } },
+      { ...mine("c", 2), reply: { id: "old", state: "missing" } },
+    ]);
+    const { host } = mount(() => <ChatMessageList groups={groups} />);
+    const jump = host.querySelector<HTMLButtonElement>('[data-message-id="b"] button.hx-chat-quote')!;
+    jump.click();
+    await settle();
+    const target = host.querySelector<HTMLElement>('[data-message-id="a"]')!;
+    expect(target.dataset.flash).toBe("true");
+    expect(document.activeElement).toBe(target);
+    expect(host.querySelector('[data-message-id="c"] button.hx-chat-quote')).toBeNull();
+    expect(host.querySelector('[data-message-id="c"] .hx-chat-quote')?.getAttribute("data-state")).toBe("missing");
   });
 });

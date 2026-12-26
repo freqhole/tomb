@@ -17,6 +17,10 @@ const paths = {
   bell: "M4 17h16l-2-3V9a6 6 0 0 0-12 0v5l-2 3Zm6 3a2 2 0 0 0 4 0",
   send: "M12 19.5v-15M5.25 11.25 12 4.5l6.75 6.75",
   "check-all": "m2 12.5 4.5 4.5L17 6.5M11.5 16.5l.5.5L22.5 6.5",
+  reply: "M9 14 4 9l5-5M4 9h10a6 6 0 0 1 6 6v5",
+  edit: "M4 20h4L19 9l-4-4L4 16v4ZM13.5 6.5l4 4",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  smile: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01",
 };
 
 export type IconName = keyof typeof paths;

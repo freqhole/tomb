@@ -209,8 +209,13 @@ pub(super) async fn device_security(ctx: &Context, now: i64) -> Result<Vec<Inbox
     let Some(options) = &ctx.options.devices else {
         return Ok(Vec::new());
     };
-    let Some(set) = ctx.device_set(ctx.key()).await? else {
-        return Ok(Vec::new());
+    let set = match ctx.device_set(ctx.key()).await {
+        Ok(Some(set)) => set,
+        Ok(None)
+        | Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew { .. })) => {
+            return Ok(Vec::new());
+        }
+        Err(error) => return Err(error),
     };
     let mut rows = Vec::new();
     for op in options.ops.list(ctx.key()).await? {

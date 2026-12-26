@@ -65,6 +65,7 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let on_change: ChangeHook =
@@ -89,6 +90,15 @@ pub fn run() {
             app.manage(StartupError::default());
             match tauri::async_runtime::block_on(runtime::open(data_dir, on_change)) {
                 Ok(bridge) => {
+                    let handle = app.handle().clone();
+                    let subscription = tauri::async_runtime::block_on(async {
+                        bridge.subscribe_events(move |event| {
+                            if let Err(error) = handle.emit("haruspex_event", event) {
+                                tracing::error!(%error, "failed to emit peer event");
+                            }
+                        })
+                    })?;
+                    app.manage(subscription);
                     app.manage(bridge);
                 }
                 Err(error) => {

@@ -71,6 +71,69 @@ it("advertises bridge relay support and projects settings results", async () => 
   expect(await settings.exportBackup()).toMatchObject({ ok: false, reason: "not_available" });
 });
 
+it("projects bridge device state and exposes empty apps/access support", async () => {
+  const wire = {
+    ...(fixture("snapshot.json") as Record<string, unknown>),
+    deviceKey: KEYS.sluggo,
+    deviceOps: true,
+    deviceLink: true,
+    devices: {
+      currentKey: KEYS.sluggo,
+      now: 100,
+      history: {
+        set: {
+          identity: KEYS.nancy,
+          rules: 2,
+          devices: [
+            {
+              key: KEYS.nancy, status: "active", label: "laptop", addedBy: null, addedAt: 1,
+              removedBy: null, removedAt: null, conflict: false,
+            },
+            {
+              key: KEYS.sluggo, status: "active", label: "phone", addedBy: KEYS.nancy, addedAt: 2,
+              removedBy: null, removedAt: null, conflict: false,
+            },
+          ],
+          heads: ["add-phone"],
+          rejected: [],
+          degraded: [],
+        },
+        ops: [],
+        frozen: false,
+        rulesTooNew: false,
+      },
+    },
+    access: { knocksIn: [], knocksOut: [], consent: [], appGrants: [] },
+    registeredApps: [],
+  };
+  const peer = createRemotePeer(createLoopbackChannel(({ method }) => {
+    if (method === "snapshot") return { ok: true, value: wire };
+    throw new Error(method);
+  }));
+  const snapshot = await peer.snapshot();
+
+  expect(snapshot.devices.currentKey).toBe(KEYS.sluggo);
+  expect(snapshot.devices.entries).toMatchObject([
+    { key: KEYS.nancy, label: "laptop", isCurrent: false },
+    { key: KEYS.sluggo, label: "phone", isCurrent: true },
+  ]);
+  expect(snapshot.access).toEqual({ knocksIn: [], knocksOut: [], consent: [], appGrants: [] });
+  for (const capability of ["devices", "deviceOps", "deviceLink", "appConsent", "accessRequests"] as const) {
+    expect(peer.capabilities().has(capability)).toBe(true);
+  }
+});
+
+it("reports the failing snapshot path instead of a union error dump", async () => {
+  const wire = {
+    ...(fixture("snapshot.json") as Record<string, unknown>),
+    devices: { currentKey: KEYS.nancy, now: 100, history: { set: null, ops: [], frozen: false } },
+  };
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+  await expect(peer.snapshot()).rejects.toThrow(
+    "invalid peer snapshot at devices.history.rulesTooNew: Invalid input: expected boolean, received undefined",
+  );
+});
+
 it("projects access state and preserves a privileged knock refusal over the bridge", async () => {
   const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
     switch (method) {
@@ -367,6 +430,25 @@ it("pages an inbox by cursor and refreshes the loaded range on changed", async (
 });
 
 describe("createRemotePeer over the shared bridge fixtures", () => {
+  it("parses configured and unconfigured Rust bridge snapshots", async () => {
+    for (const [file, configured] of [["device-snapshot.json", true], ["snapshot.json", false]] as const) {
+      const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: fixture(file) })));
+      const snapshot = await peer.snapshot();
+      expect(peer.capabilities().has("devices")).toBe(configured);
+      expect(snapshot.devices.rulesTooNew).toBe(false);
+      expect(snapshot.devices.entries).toHaveLength(configured ? 2 : 0);
+    }
+  });
+
+  it("projects a frozen history when device rules are too new", async () => {
+    const wire = fixture("device-snapshot.json") as {
+      devices: { history: unknown };
+    };
+    wire.devices.history = { set: null, ops: [], frozen: true, rulesTooNew: true };
+    const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+    expect((await peer.snapshot()).devices).toMatchObject({ frozen: true, rulesTooNew: true, entries: [] });
+  });
+
   it("sends each fixture request and maps its reply to a peer result", async () => {
     let expected: { request: BridgeRequest; reply: BridgeReply } | undefined;
     const peer = createRemotePeer(createLoopbackChannel((request) => {
@@ -509,7 +591,8 @@ describe("createRemotePeer", () => {
   it("keeps an older bridge read-only without accepting a malformed profile", async () => {
     const {
       profile: own, avatars: _avatars, friendProfileExt: _friendExt, friendStatus: _friendStatus,
-      versionNotices: _notices, registeredApps: _apps, ...base
+      versionNotices: _notices, registeredApps: _apps, access: _access,
+      deviceOps: _deviceOps, deviceLink: _deviceLink, ...base
     } = fixture("snapshot.json") as Record<string, unknown>;
     let snapshot: unknown = base;
     const call = vi.fn(() => ({ ok: true as const, value: snapshot }));

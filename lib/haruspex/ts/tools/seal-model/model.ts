@@ -37,6 +37,12 @@ export interface Rules {
   readonly deepWins: boolean;
   /** items for a thread this device cannot join, waiting past the timeout, ask to be re-added. */
   readonly askUnjoined: boolean;
+  /** a commit that removes a device the receiver still allows waits (no member evicts at will). */
+  readonly justifiedRemoves: boolean;
+  /** a commit of a sender no longer allowed applies once an allowed sender's item builds on it. */
+  readonly vouched: boolean;
+  /** nothing is sealed in a tree that holds a device the sender no longer allows. */
+  readonly holdSend: boolean;
 }
 
 /** contracts 6.6 as written and implemented (rust/src/seal/manager). */
@@ -44,12 +50,14 @@ export const CURRENT: Rules = {
   hold: true, revert: false, ownUnacked: false, welcome: "ack", foreignAdd: false,
   keepRefused: false, stateIds: false, resend: false, replaceWelcome: false,
   implicitAck: false, deepWins: false, askUnjoined: false,
+  justifiedRemoves: false, vouched: false, holdSend: false,
 };
 
 export const PROPOSED: Rules = {
   hold: false, revert: true, ownUnacked: true, welcome: "ack", foreignAdd: true,
   keepRefused: true, stateIds: true, resend: true, replaceWelcome: true,
   implicitAck: true, deepWins: true, askUnjoined: true,
+  justifiedRemoves: true, vouched: true, holdSend: true,
 };
 
 export interface Scenario {
@@ -123,6 +131,8 @@ interface Dev {
 }
 
 interface Msg {
+  /** sealed by a sender that knew of the change, in a tree still holding a removed device. */
+  exposed?: boolean;
   readonly by: string;
   readonly knew: boolean;
   /** the node it was last sealed in; "" while it waits to be sealed again. */
@@ -226,6 +236,8 @@ export class Model {
       const node = s.nodes[o.n];
       const h = dev.t[node.t];
       if (!h || h.removed || o.k === "w") return false;
+      // what a sender no longer allowed puts out must never make anyone catch up
+      if (this.rules.vouched && !this.allowed(s, d).includes(o.f)) return false;
       // a commit waits for its parent, a message for the state it was sealed in
       const state = o.k === "c" ? node.parent! : o.n;
       if (!this.rules.stateIds) return s.nodes[state].epoch > s.nodes[h.at].epoch;
@@ -363,10 +375,14 @@ export class Model {
 
   private seal(s: State, d: string, t: string, m: number, moved: boolean) {
     const msg = s.msgs[m];
-    msg.n = s.dev[d].t[t].at;
-    const members = s.nodes[msg.n].members;
+    const at = s.dev[d].t[t].at;
+    const members = s.nodes[at].members;
+    const allowed = this.allowed(s, d);
+    if (this.rules.holdSend && members.some((x) => !allowed.includes(x))) return void (msg.n = "");
+    msg.n = at;
+    if (s.dev[d].knows && members.some((x) => !this.sc.after.includes(x))) msg.exposed = true;
     msg.to = moved ? [...new Set([...msg.to, ...members])].sort() : [...members];
-    for (const to of members) if (to !== d && this.allowed(s, d).includes(to)) this.put(s, { to, k: "m", n: msg.n, f: d, m });
+    for (const to of members) if (to !== d && allowed.includes(to)) this.put(s, { to, k: "m", n: msg.n, f: d, m });
   }
 
   private orphan(s: State, d: string, item: Item) {
@@ -375,15 +391,25 @@ export class Model {
     sortItems(dev.orphans);
   }
 
-  /** whom the item needs this device to know: its sender, and what it brings in. */
+  /** whom the item needs this device to know: its sender, and what it brings in or puts out. */
   private refused(s: State, d: string, item: Item): boolean {
     const allowed = this.allowed(s, d);
     const node = s.nodes[item.n];
-    if (!allowed.includes(item.f)) return true;
+    if (!allowed.includes(item.f) && !(this.rules.vouched && item.k === "c" && this.vouchedFor(s, d, item.n))) return true;
     if (item.k === "w") return node.members.some((x) => !allowed.includes(x));
     if (item.k !== "c") return false;
     const before = s.nodes[node.parent!].members;
+    if (this.rules.justifiedRemoves && before.some((x) => !node.members.includes(x) && allowed.includes(x))) return true;
     return [...node.members.filter((x) => !before.includes(x)), ...node.again].some((x) => !allowed.includes(x));
+  }
+
+  /** whether something waiting here, from an allowed sender, was built on or sealed in `n`. */
+  private vouchedFor(s: State, d: string, n: string): boolean {
+    const allowed = this.allowed(s, d);
+    return s.dev[d].orphans.some((o) => {
+      if (!allowed.includes(o.f) || (o.k !== "c" && o.k !== "m")) return false;
+      return this.chain(s, o.k === "c" ? s.nodes[o.n].parent! : o.n).includes(n);
+    });
   }
 
   private receive(s: State, d: string, item: Item) {
@@ -555,13 +581,13 @@ export class Model {
     const readd = members.filter((x) => x !== d && s.dev[d].readd.includes(ask(t, x)));
     const committers = (id: string) => this.sc.devices.filter((x) =>
       identity(x) === id && allowed.includes(x) && members.includes(x) && !readd.includes(x));
-    /** -1: never this device's to commit. */
+    /** -1: never this device's to commit. the owner identity's devices, then everyone else's. */
     const rankFor = (target: string, isAdd: boolean): number => {
       const owner = identity(target);
       const owners = committers(owner);
       if (identity(d) === owner) return owners.indexOf(d);
       if (isAdd && !this.rules.foreignAdd) return -1;
-      const at = committers(identity(d)).indexOf(d);
+      const at = this.sc.devices.filter((x) => identity(x) !== owner && committers(identity(x)).includes(x)).indexOf(d);
       return at < 0 ? -1 : owners.length + at;
     };
     const missing = allowed.filter((x) => !members.includes(x) && rankFor(x, true) >= 0);
@@ -656,7 +682,7 @@ export class Model {
     }
     // an item for a thread this device does not hold and cannot join (a refused or lost welcome)
     // waits past the timeout too: the thread goes into the bundle like a lost one
-    for (const t of new Set(dev.orphans.filter((o) => o.k !== "r").map((o) => s.nodes[o.n].t))) {
+    for (const t of new Set(dev.orphans.filter((o) => o.k !== "r" && (!this.rules.vouched || this.allowed(s, d).includes(o.f))).map((o) => s.nodes[o.n].t))) {
       if (this.rules.askUnjoined && !dev.t[t] && !dev.lost.includes(t)) one(`${d} cannot join ${t} and asks to be added again`, false, (n) => {
         add(n.dev[d].lost, t);
         this.ask(n, d, t);
@@ -758,7 +784,9 @@ export class Model {
     for (const [m, msg] of s.msgs.entries()) {
       const leaked = this.sc.devices.filter((d) => msg.knew && !this.sc.after.includes(d) && s.dev[d].got.includes(m));
       if (leaked.length) return `leak: removed ${leaked.join(",")} read message #${m}`;
+      if (msg.exposed) return `exposed: message #${m} was sealed where a removed device can read it`;
       if (!this.sc.after.includes(msg.by) || !this.alive(s, msg.by)) continue;
+      if (msg.n === "" && this.primary(s, msg.by) !== undefined) return `unsent: message #${m} from ${msg.by} never sealed`;
       const lost = live.filter((d) => d !== msg.by && msg.to.includes(d) && !s.dev[d].got.includes(m));
       if (lost.length) return `unread: message #${m} from ${msg.by} never readable by ${lost.join(",")}`;
     }

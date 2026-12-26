@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { splitAvatarStack } from "../../people/member-avatar-stack.jsx";
 import type { ChatMessage } from "../types.js";
-import { countAppended, findUnreadDividerId, placeReadReceipts } from "./thread-logic.js";
+import { countAppended, findUnreadDividerId, placeDelivery, placeReadReceipts } from "./thread-logic.js";
 
 const theirs = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "theirs", sender: "sluggo", text: id, timeLabel: "6:00 pm", readers });
 const own = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "own", text: id, timeLabel: "6:00 pm", readers });
@@ -23,6 +23,24 @@ describe("thread logic", () => {
     const sluggo = { id: "sluggo", name: "sluggo", accent: "pink" as const };
     const placed = placeReadReceipts([theirs("a", [nancy, sluggo]), own("b", [nancy]), theirs("c")]);
     expect(Object.fromEntries(placed)).toEqual({ a: [sluggo], b: [nancy] });
+  });
+
+  it("shows delivery only under the newest own message that is not deleted", () => {
+    const nancy = { id: "nancy", name: "nancy" };
+    const sluggo = { id: "sluggo", name: "sluggo" };
+    const sent = (id: string, deliveredTo?: ChatMessage["deliveredTo"], deleted?: boolean): ChatMessage => ({ ...own(id), deliveredTo, deleted });
+    expect(placeDelivery([sent("a", [nancy]), sent("b", [nancy, sluggo]), theirs("c"), sent("d")])).toEqual({ id: "b", to: [nancy, sluggo] });
+    expect(placeDelivery([sent("a", [nancy]), sent("b", [sluggo], true)])).toEqual({ id: "a", to: [nancy] });
+    expect(placeDelivery([theirs("a")])).toBeUndefined();
+  });
+
+  it("drops readers of that message or a later one from delivery, since a read implies delivery", () => {
+    const irma = { id: "irma", name: "irma" };
+    const sluggo = { id: "sluggo", name: "sluggo" };
+    const oona = { id: "oona", name: "oona" };
+    const sent: ChatMessage = { ...own("a"), deliveredTo: [irma, sluggo, oona] };
+    expect(placeDelivery([theirs("z", [oona]), sent, theirs("b", [irma])])).toEqual({ id: "a", to: [sluggo, oona] });
+    expect(placeDelivery([{ ...sent, readers: [irma, sluggo, oona] }])).toBeUndefined();
   });
 
   it("counts only appended messages", () => {

@@ -60,6 +60,26 @@ async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
 }
 
 #[tokio::test]
+async fn empty_access_and_app_snapshots_still_signal_bridge_support() {
+    let scenario =
+        parse_scenario(r#"{"name":"empty-app-access-bridge","cast":["nancy"],"steps":[]}"#)
+            .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    let value = &snapshot["value"];
+
+    assert_eq!(
+        value["access"],
+        json!({"knocksIn": [], "knocksOut": [], "consent": [], "appGrants": []}),
+    );
+    assert_eq!(value["registeredApps"], json!([]));
+    assert_eq!(value["deviceOps"], false);
+    assert_eq!(value["deviceLink"], false);
+    assert!(value.get("devices").is_none());
+}
+
+#[tokio::test]
 async fn app_bridge_commands_notify_only_on_committed_writes() {
     use haruspex::{
         identity::Ed25519Signer,
@@ -794,6 +814,26 @@ async fn configured_device_calls_use_the_device_directory() {
     let world = build_peer_world(&scenario).await.unwrap();
     world.settle().await.unwrap();
     let peer = world.peer(CastName::Nancy).unwrap();
+    let snapshot = peer.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    let value = &snapshot["value"];
+    assert_eq!(*value, fixture("device-snapshot.json"));
+    assert_eq!(value["deviceOps"], true);
+    assert_eq!(value["deviceLink"], true);
+    assert_eq!(value["devices"]["currentKey"], value["deviceKey"]);
+    assert_eq!(value["devices"]["history"]["set"]["identity"], value["key"]);
+    assert_eq!(
+        value["devices"]["history"]["set"]["devices"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        value["devices"]["history"]["ops"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(value["devices"]["history"]["rulesTooNew"], false);
+    assert_eq!(value["devices"]["history"]["frozen"], false);
     for call in suite["calls"].as_array().unwrap() {
         assert_eq!(
             peer.bridge(call["request"].clone()).await.unwrap(),
@@ -802,6 +842,65 @@ async fn configured_device_calls_use_the_device_directory() {
             call["request"]
         );
     }
+}
+
+#[tokio::test]
+async fn bridge_snapshot_reports_newer_device_rules() {
+    use haruspex::{
+        devices::{
+            create_genesis, create_remove_key, device_op_id, device_op_statement_bytes,
+            DeviceOpStore, MemoryDeviceOpStore, DEVICE_RULES,
+        },
+        identity::Ed25519Signer,
+        peer::{PeerCore, PeerDeviceOptions, PeerOptions},
+        social::{MemorySocialStore, SenderProfile, UnixMillis},
+        testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    };
+    use std::sync::Arc;
+
+    let signer = Arc::new(Ed25519Signer::from_seed(&[4; 32]));
+    let key = signer.key().clone();
+    let genesis = create_genesis(&signer).unwrap();
+    let mut newer = create_remove_key(
+        &key,
+        &signer,
+        &key,
+        vec![genesis.id.clone()],
+        UnixMillis::new(1).unwrap(),
+    )
+    .unwrap();
+    newer.statement.rules = Some(DEVICE_RULES + 1);
+    let bytes = device_op_statement_bytes(&newer.statement).unwrap();
+    newer.id = device_op_id(&bytes);
+    newer.signature = signer.sign(&bytes);
+    let devices = Arc::new(MemoryDeviceOpStore::default());
+    devices.put(&key, &[genesis, newer]).await.unwrap();
+    let mut options = PeerOptions::new(
+        SenderProfile {
+            name: "garden".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+        Arc::new(LoopbackNetwork::default().transport_for(key.clone())),
+        signer,
+        Arc::new(ManualClock::default()),
+        Arc::new(SeqIds::new("new-rules")),
+    );
+    options.devices = Some(PeerDeviceOptions::new(key, devices));
+    let bridge = PeerBridge::new(PeerCore::open(options).unwrap());
+    let snapshot = bridge.snapshot().await.unwrap();
+    assert_eq!(
+        snapshot["devices"]["history"],
+        json!({ "set": null, "ops": [], "frozen": true, "rulesTooNew": true })
+    );
+    assert!(snapshot["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|finding| finding["code"] == "device_rules_too_new"));
+    assert!(bridge.call("notifications_list", Value::Null).await.is_ok());
 }
 
 #[tokio::test]

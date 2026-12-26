@@ -22,6 +22,11 @@ export interface MenuProps {
   disabled?: boolean;
   tourId?: string;
   variant?: ButtonProps["variant"];
+  // controlled open state, for hosts that also open the menu from a right click or a long press.
+  open?: boolean;
+  onOpenChange?(open: boolean): void;
+  // where the menu opens while set (a right click or a press point); otherwise under the button.
+  anchor?: { x: number; y: number };
 }
 
 export interface ContextMenuProps {
@@ -43,8 +48,10 @@ function MenuItems(props: { items: readonly MenuAction[] }) {
 
 export function Menu(props: MenuProps) {
   const [trigger, setTrigger] = createSignal<HTMLButtonElement>();
-  return <DropdownMenu modal={false} placement="bottom-start">
+  return <DropdownMenu modal={false} placement="bottom-start" open={props.open} onOpenChange={props.onOpenChange}
+    getAnchorRect={element => props.anchor ? { ...props.anchor, width: 0, height: 0 } : element?.getBoundingClientRect()}>
     <DropdownMenu.Trigger as={Button} ref={setTrigger} variant={props.variant ?? "ghost"} aria-label={props.label}
+      title={props.icon ? props.label : undefined}
       disabled={props.disabled || !props.items.length} data-icon-only={props.icon ? "" : undefined} data-tour={props.tourId}>
       <Show when={props.icon} fallback={props.label}>{icon => <Icon name={icon()} />}</Show>
     </DropdownMenu.Trigger>

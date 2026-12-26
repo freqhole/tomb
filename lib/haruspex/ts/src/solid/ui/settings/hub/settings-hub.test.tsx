@@ -70,13 +70,18 @@ describe("settings hub", () => {
   it("shows a grouped list with current values, scope tags and tour ids", () => {
     const { host, dispose } = mount(() => <SettingsHub {...settingsProps()} />);
     try {
-      expect(host.querySelectorAll("[data-settings-row]")).toHaveLength(7);
-      expect(host.querySelectorAll("[data-tour^='settings-']")).toHaveLength(7);
+      expect(host.querySelectorAll("[data-settings-row]")).toHaveLength(3);
+      expect(host.querySelectorAll("[data-tour^='settings-']")).toHaveLength(3);
       expect(host.textContent).toContain("who can reach this device");
       expect(host.textContent).toContain("this device only");
       expect(host.textContent).toContain("all your devices");
       expect(host.textContent).toContain("allowed");
-      expect(host.querySelector(".hx-settings-hub__danger-group")).not.toBeNull();
+      expect(host.querySelector('[data-settings-row="connections"]')).toBeNull();
+      expect(host.querySelector('[data-settings-row="security"]')).toBeNull();
+      expect(host.querySelector('[data-settings-row="backup"]')).toBeNull();
+      expect(host.querySelector('[data-settings-row="erase"]')).toBeNull();
+      expect(host.textContent).not.toContain("preview");
+      expect(host.textContent).not.toContain("not connected here yet");
     } finally {
       dispose();
     }
@@ -207,7 +212,7 @@ describe("settings hub", () => {
     const { host, dispose } = mount(() => <SettingsHub {...props} />);
     try {
       expect(host.querySelector('[role="alertdialog"]')).not.toBeNull();
-      expect(host.textContent).toContain("erase this device is a preview");
+      expect(host.textContent).not.toContain("preview");
     } finally {
       dispose();
     }

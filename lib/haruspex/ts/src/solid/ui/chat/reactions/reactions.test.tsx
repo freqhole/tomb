@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 
-import { createRoot, createSignal, Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMessageReaction, type MessageReactionController } from "./message-reaction.js";
-import { ChatReactionOverlay, ChatReactionTrigger, placeReactionOverlay } from "./reaction-overlay.jsx";
+import { placeReactionOverlay, ChatReactionOverlay } from "./reaction-overlay.jsx";
 import { ChatReactionRow } from "./reaction-row.jsx";
 
 
@@ -14,81 +13,6 @@ function mount(view: Parameters<typeof render>[0]) {
   const dispose = render(view, host);
   return { host, dispose: () => { dispose(); host.remove(); } };
 }
-
-const touch = (target: Element, x = 0, y = 0, currentTarget: Element = target) => ({
-  target,
-  currentTarget,
-  touches: [{ clientX: x, clientY: y }],
-  cancelable: true,
-  preventDefault: vi.fn(),
-}) as unknown as TouchEvent;
-
-describe("createMessageReaction", () => {
-  afterEach(() => vi.useRealTimers());
-
-  const withController = (run: (controller: MessageReactionController) => void) =>
-    createRoot(dispose => {
-      try {
-        run(createMessageReaction({ longPressMs: 400, moveTolerancePx: 10 }));
-      } finally {
-        dispose();
-      }
-    });
-
-  it("opens after a held press on the row and cancels on movement, lift or typing targets", () => {
-    vi.useFakeTimers();
-    withController(reactions => {
-      const row = document.createElement("div");
-      const own = reactions.handlers("m1");
-
-      own.onTouchStart(touch(row, 5, 5));
-      vi.advanceTimersByTime(399);
-      expect(reactions.active()).toBeNull();
-      vi.advanceTimersByTime(1);
-      expect(reactions.active()).toEqual({ messageId: "m1", anchor: row, trigger: undefined });
-      const lift = touch(row);
-      own.onTouchEnd(lift);
-      expect(lift.preventDefault).toHaveBeenCalled();
-      const menu = new Event("contextmenu", { cancelable: true });
-      own.onContextMenu(menu);
-      expect(menu.defaultPrevented).toBe(true);
-      reactions.close();
-
-      own.onTouchStart(touch(row, 5, 5));
-      own.onTouchMove(touch(row, 5, 16));
-      vi.advanceTimersByTime(1000);
-      own.onTouchStart(touch(row, 5, 5));
-      vi.advanceTimersByTime(300);
-      const early = touch(row);
-      own.onTouchEnd(early);
-      vi.advanceTimersByTime(1000);
-      expect(early.preventDefault).not.toHaveBeenCalled();
-      expect(reactions.active()).toBeNull();
-
-      const field = document.createElement("textarea");
-      row.appendChild(field);
-      own.onTouchStart(touch(field, 0, 0, row));
-      vi.advanceTimersByTime(1000);
-      expect(reactions.active()).toBeNull();
-    });
-  });
-
-  it("finds the pressed row through data-message-id when spread on the thread", () => {
-    vi.useFakeTimers();
-    withController(reactions => {
-      const thread = document.createElement("div");
-      thread.innerHTML = `<p>day</p><div data-message-id="m7"><span>hello</span></div>`;
-      const threadHandlers = reactions.handlers();
-      threadHandlers.onTouchStart(touch(thread.querySelector("p")!, 0, 0, thread));
-      vi.advanceTimersByTime(1000);
-      expect(reactions.active()).toBeNull();
-      threadHandlers.onTouchStart(touch(thread.querySelector("span")!, 0, 0, thread));
-      vi.advanceTimersByTime(400);
-      expect(reactions.activeMessageId()).toBe("m7");
-      expect(reactions.active()?.anchor).toBe(thread.querySelector("[data-message-id]"));
-    });
-  });
-});
 
 describe("placeReactionOverlay", () => {
   const bounds = { top: 0, left: 0, right: 400, bottom: 600 };
@@ -261,13 +185,12 @@ describe("chat reaction overlay", () => {
     }
   });
 
-  it("hands the message row and the button to the host from the trigger and the chip row", () => {
+  it("hands the message row and the add chip to the host, and lists who reacted on a right click or hold", () => {
     const onOpen = vi.fn();
     const onReact = vi.fn();
     const onUnreact = vi.fn();
     const { host, dispose } = mount(() => (
       <div data-message-id="m2">
-        <ChatReactionTrigger messageId="m2" onOpen={onOpen} />
         <ChatReactionRow
           messageId="m2"
           reactions={[{ key: "+1", count: 2, mine: true, senders: ["nancy", "sluggo"] }, { key: "ha", count: 1, mine: false }]}
@@ -279,20 +202,28 @@ describe("chat reaction overlay", () => {
     ));
     try {
       const row = host.querySelector<HTMLElement>("[data-message-id]")!;
-      const trigger = host.querySelector<HTMLButtonElement>(".hx-chat-reaction-trigger")!;
-      trigger.click();
-      expect(onOpen).toHaveBeenLastCalledWith("m2", row, trigger);
       const add = host.querySelector<HTMLButtonElement>(".hx-chat-reactions__add")!;
       add.click();
       expect(onOpen).toHaveBeenLastCalledWith("m2", row, add);
       expect(host.querySelector(".hx-chat-reaction-picker")).toBeNull();
 
       const chips = host.querySelectorAll<HTMLButtonElement>(".hx-chat-reactions__chip");
-      expect(chips[0].title).toBe("nancy, sluggo");
+      expect(chips[0].title).toBe("\u2068+1\u2069 from \u2068nancy, sluggo\u2069");
+      expect(chips[0].getAttribute("aria-label")).toBe("\u2068+1\u2069, \u20682\u2069 reactions");
       chips[0].click();
       chips[1].click();
       expect(onUnreact).toHaveBeenCalledWith("m2", "+1");
       expect(onReact).toHaveBeenCalledWith("m2", "ha");
+
+      const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      chips[0].dispatchEvent(menu);
+      expect(menu.defaultPrevented).toBe(true);
+      expect(host.querySelector('[role="status"]')?.textContent).toBe(chips[0].title);
+      chips[0].click();
+      expect(onUnreact).toHaveBeenCalledTimes(1);
+      chips[0].click();
+      expect(host.querySelector('[role="status"]')).toBeNull();
+      expect(onUnreact).toHaveBeenCalledTimes(2);
     } finally {
       dispose();
     }

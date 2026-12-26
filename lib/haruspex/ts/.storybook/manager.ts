@@ -2,7 +2,10 @@ import { addons } from "storybook/manager-api";
 import { themes } from "storybook/theming";
 
 addons.setConfig({
-  theme: themes.dark,
+  theme: {
+    ...themes.dark,
+    brandTitle: '<img src="./haruspex-icons/favicon-48.png" alt="" width="24" height="24" style="margin-right: 8px" /><strong>haruspex storybook</strong>',
+  },
   sidebar: {
     showRoots: false,
     renderLabel: (item) => {

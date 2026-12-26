@@ -8,3 +8,8 @@
 .hx-chat-thread__entry[data-gap="run"] { padding-block-start: var(--hx-space-3); }
 .hx-chat-thread__entry[data-gap="day"] { padding-block-start: var(--hx-space-4); }
 .hx-chat-thread .hx-chat-thread__entry > .hx-chat-messages__message { margin-block-start: 0; }
+.hx-chat-thread .hx-chat-messages__unread { transition: opacity var(--hx-motion-fast) ease-out; }
+.hx-chat-thread .hx-chat-messages__unread[data-dismissed="true"] { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .hx-chat-thread .hx-chat-messages__unread { transition: none; }
+}

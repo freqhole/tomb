@@ -62,7 +62,7 @@
   row-gap: var(--hx-space-half);
   min-inline-size: 0;
 }
-.hx-chat-messages__gutter > :is(.hx-avatar, .hx-avatar-status, [data-hx-pattern="hover-trigger"]) { grid-column: 1 / -1; justify-self: center; }
+.hx-chat-messages__gutter > :is(.hx-avatar, .hx-avatar-status, .hx-person, [data-hx-pattern="hover-trigger"]) { grid-column: 1 / -1; justify-self: center; }
 .hx-chat-messages__gutter > .hx-chat-messages__status { grid-column: 2; }
 .hx-chat-messages__message[data-continued="true"] .hx-chat-messages__gutter { block-size: 1.5rem; }
 .hx-chat-messages__gutter .hx-avatar {

@@ -11,6 +11,7 @@ export default defineMain({
     "@storybook/addon-vitest",
   ],
   stories: ["../stories/**/*.mdx", "../stories/**/*.stories.@(ts|tsx)"],
+  staticDirs: [{ from: "../www/public", to: "/haruspex-icons" }],
   viteFinal(config) {
     config.resolve ??= {};
     const aliases = [

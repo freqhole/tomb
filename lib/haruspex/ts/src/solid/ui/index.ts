@@ -95,29 +95,33 @@ export {
 } from "./chat/reactions/reaction-picker.jsx";
 export {
   ChatReactionOverlay,
-  ChatReactionTrigger,
   placeReactionOverlay,
   type ChatReactionOverlayPlacement,
   type ChatReactionOverlayProps,
   type ChatReactionOverlayRect,
-  type ChatReactionTriggerProps,
 } from "./chat/reactions/reaction-overlay.jsx";
 export {
   createMessageReaction,
-  DEFAULT_LONG_PRESS_MOVE_TOLERANCE_PX,
-  DEFAULT_LONG_PRESS_MS,
   type MessageReactionController,
-  type MessageReactionHandlers,
-  type MessageReactionOptions,
   type MessageReactionTarget,
 } from "./chat/reactions/message-reaction.js";
+export type { ChatReactionLayerOptions } from "./chat/reactions/reaction-layer.jsx";
 export { ChatReactionRow, type ChatReactionRowProps } from "./chat/reactions/reaction-row.jsx";
 export { ChatThread, type ChatThreadProps } from "./chat/thread/thread.jsx";
-export { findUnreadDividerId, placeReadReceipts } from "./chat/thread/thread-logic.js";
-export type { ChatConversation, ChatReaction, ChatReactionOption, ChatReader } from "./chat/types.js";
+export { findUnreadDividerId, placeDelivery, placeReadReceipts } from "./chat/thread/thread-logic.js";
+export { createChatCompose, type ChatComposeOptions, type ChatComposerContext } from "./chat/composer/compose-state.js";
+export type {
+  ChatConversation,
+  ChatDeleteScope,
+  ChatMessageActions,
+  ChatReaction,
+  ChatReactionOption,
+  ChatReader,
+  ChatReplyQuote,
+} from "./chat/types.js";
 export { memorySource, type ListDirection, type ListSource, type ListStatus, type MemorySourceOptions } from "./list/source.js";
 export { VirtualList, type VirtualListProps } from "./list/virtual-list.jsx";
-export { ThreadList, type ThreadListProps, type ThreadStart } from "./list/thread-list.jsx";
+export { ThreadList, type ThreadListControls, type ThreadListProps, type ThreadStart } from "./list/thread-list.jsx";
 export { FilterChips, type FilterChipOption, type FilterChipsProps } from "./list-tools/filter-chips.jsx";
 export { ListSearch, type ListSearchProps } from "./list-tools/list-search.jsx";
 export {

@@ -56,6 +56,138 @@ async fn memory_bootstrap_opens_with_a_real_sealed_chat_port() {
     assert_eq!(snapshot.chat.seal_status, crate::peer::SealStatus::Ready);
 }
 
+#[tokio::test]
+async fn test_transport_requires_a_matching_memory_cast() {
+    use crate::testing::peer::{cast_key, open_bootstrap_with_transport, CastName};
+
+    let network = LoopbackNetwork::default();
+    let transport = Arc::new(network.transport_for(cast_key(CastName::Sluggo).clone()));
+    let mut options = BootstrapOptions::new("unused-seed-data");
+    options.memory = true;
+    assert!(matches!(
+        open_bootstrap_with_transport(options, transport.clone()).await,
+        Err(BootstrapError::Failed { .. })
+    ));
+
+    let mut options = BootstrapOptions::new("unused-seed-data");
+    options.memory = true;
+    options.seed = Some("nancy".into());
+    assert!(matches!(
+        open_bootstrap_with_transport(options, transport).await,
+        Err(BootstrapError::Failed { .. })
+    ));
+}
+
+#[cfg(feature = "seal")]
+#[tokio::test]
+async fn seeded_bootstraps_exchange_sealed_chat_through_loopback() {
+    use crate::{
+        peer::PeerBridge,
+        testing::peer::{cast_key, open_bootstrap_with_transport, CastName},
+    };
+    use serde_json::json;
+    use std::time::Duration;
+
+    let network = LoopbackNetwork::default();
+    let frames = network.tap();
+    let clock = Arc::new(ManualClock::default());
+    let mut peers = Vec::new();
+    for name in [CastName::Nancy, CastName::Sluggo] {
+        let mut options = BootstrapOptions::new("unused-seed-data");
+        options.memory = true;
+        options.seed = Some(name.as_str().to_owned());
+        options.clock = Some(clock.clone());
+        options.ids = Some(Arc::new(SeqIds::new(name.as_str())));
+        let transport = Arc::new(network.transport_for(cast_key(name).clone()));
+        peers.push(
+            open_bootstrap_with_transport(options, transport)
+                .await
+                .unwrap(),
+        );
+    }
+    let [nancy, sluggo] = <[_; 2]>::try_from(peers).ok().unwrap();
+    let BootstrapState::Ready { peer: nancy_peer } = nancy.state() else {
+        panic!("nancy did not reach ready");
+    };
+    let BootstrapState::Ready { peer: sluggo_peer } = sluggo.state() else {
+        panic!("sluggo did not reach ready");
+    };
+    let sender = PeerBridge::from_bootstrap(nancy.clone());
+    let receiver = PeerBridge::from_bootstrap(sluggo.clone());
+    let text = "a sealed message across seeded bootstraps";
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        nancy_peer.idle().await.unwrap();
+        sluggo_peer.idle().await.unwrap();
+        clock.advance(30_000).unwrap();
+        network.settle().await.unwrap();
+        let open = |friend: CastName| {
+            json!({"method": "chat_open", "params": {
+                "friend": cast_key(friend).canonical_text().unwrap()
+            }})
+        };
+        let sent_thread = sender.handle(open(CastName::Sluggo)).await;
+        let received_thread = receiver.handle(open(CastName::Nancy)).await;
+        assert_eq!(sent_thread["ok"], true, "{sent_thread}");
+        assert_eq!(received_thread["ok"], true, "{received_thread}");
+        let sent = sender
+            .handle(json!({"method": "chat_send", "params": {
+                "thread": sent_thread["value"], "text": text
+            }}))
+            .await;
+        assert_eq!(sent["ok"], true, "{sent}");
+        loop {
+            nancy_peer.idle().await.unwrap();
+            sluggo_peer.idle().await.unwrap();
+            network.settle().await.unwrap();
+            let received = receiver
+                .handle(json!({"method": "chat_messages", "params": {
+                    "thread": received_thread["value"], "limit": 50
+                }}))
+                .await;
+            assert_eq!(received["ok"], true, "{received}");
+            if received["value"]["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|message| {
+                    message["id"] == sent["value"]
+                        && message["author"] == json!(cast_key(CastName::Nancy))
+                        && message["text"] == text
+                })
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("sealed chat did not arrive");
+    {
+        let frames = frames.lock().unwrap();
+        let items = frames
+            .iter()
+            .filter_map(|frame| serde_json::from_slice::<serde_json::Value>(frame).ok())
+            .flat_map(|value| value["items"].as_array().cloned().unwrap_or_default())
+            .filter(|item| item["kind"] == "haruspex:mls")
+            .collect::<Vec<_>>();
+        assert!(!items.is_empty(), "no sealed item crossed the loopback");
+        for item in items {
+            let payload =
+                crate::identity::signing::base64url_decode(item["payload"].as_str().unwrap())
+                    .expect("sealed payload is not base64url");
+            assert!(!payload
+                .windows(text.len())
+                .any(|part| part == text.as_bytes()));
+        }
+        assert!(frames.iter().all(|frame| !frame
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())));
+    }
+    nancy.shutdown().await.unwrap();
+    sluggo.shutdown().await.unwrap();
+}
+
 struct NeverStartingTransport {
     key: PeerKey,
     started: Arc<std::sync::atomic::AtomicBool>,

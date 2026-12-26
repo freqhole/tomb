@@ -2,13 +2,20 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use haruspex::{
     peer::{
-        bootstrap::{open_bootstrap, BootstrapOptions},
-        changed_event, PeerBridge,
+        bootstrap::{open_bootstrap, BootstrapOptions, BootstrapState},
+        changed_event, PeerBridge, PeerCore,
     },
-    testing::serve_bridge,
+    social::OrderedPage,
+    testing::{
+        peer::{cast_key, CastName},
+        serve_bridge,
+    },
 };
 use serde_json::Value;
-use tokio::{sync::broadcast, time::sleep};
+use tokio::{
+    sync::broadcast,
+    time::{sleep, timeout},
+};
 
 #[tokio::main]
 async fn main() {
@@ -20,12 +27,19 @@ async fn main() {
         .init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.as_slice() == ["--chat-scenario"] {
+        if let Err(error) = chat_scenario().await {
+            eprintln!("chat scenario failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let flag = |name: &str| {
         let at = args.iter().position(|arg| arg == name)?;
         args.get(at + 1).cloned()
     };
     let Some(name) = args.first().cloned() else {
-        eprintln!("usage: necropolis-cli <cast-name> [--serve-bridge <port> --token <token>]");
+        eprintln!("usage: necropolis-cli <cast-name> [--serve-bridge <port> --token <token>] | --chat-scenario");
         std::process::exit(2);
     };
     let (events, _) = broadcast::channel(64);
@@ -66,6 +80,99 @@ async fn main() {
             _ = sleep(Duration::from_secs(3)) => {}
         }
     }
+}
+
+async fn chat_scenario() -> Result<(), Box<dyn std::error::Error>> {
+    let mut nancy_options = BootstrapOptions::new(".");
+    nancy_options.memory = true;
+    nancy_options.seed = Some("nancy".into());
+    let mut sluggo_options = BootstrapOptions::new(".");
+    sluggo_options.memory = true;
+    sluggo_options.seed = Some("sluggo".into());
+    let nancy = open_bootstrap(nancy_options).await?;
+    let sluggo = open_bootstrap(sluggo_options).await?;
+    let result = async {
+        let BootstrapState::Ready { peer: nancy } = nancy.state() else {
+            return Err("nancy was not ready".into());
+        };
+        let BootstrapState::Ready { peer: sluggo } = sluggo.state() else {
+            return Err("sluggo was not ready".into());
+        };
+        timeout(Duration::from_secs(90), async {
+            loop {
+                let nancy_snapshot = nancy.snapshot().await?;
+                let sluggo_snapshot = sluggo.snapshot().await?;
+                if nancy_snapshot.online.contains(cast_key(CastName::Sluggo))
+                    && sluggo_snapshot.online.contains(cast_key(CastName::Nancy))
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(250)).await;
+            }
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })
+        .await
+        .map_err(|_| "timed out waiting for both peers to come online")??;
+        println!("nancy and sluggo are online over iroh");
+        exchange(
+            &nancy,
+            &sluggo,
+            CastName::Nancy,
+            CastName::Sluggo,
+            "hello from nancy",
+        )
+        .await?;
+        exchange(
+            &sluggo,
+            &nancy,
+            CastName::Sluggo,
+            CastName::Nancy,
+            "hello from sluggo",
+        )
+        .await?;
+        println!("sealed chat scenario passed in both directions");
+        Ok::<_, Box<dyn std::error::Error>>(())
+    }
+    .await;
+    nancy.shutdown().await?;
+    sluggo.shutdown().await?;
+    result
+}
+
+async fn exchange(
+    sender: &PeerCore,
+    receiver: &PeerCore,
+    from: CastName,
+    to: CastName,
+    text: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let outgoing = sender.chat().open(cast_key(to)).await?;
+    let incoming = receiver.chat().open(cast_key(from)).await?;
+    let id = sender.chat().send(&outgoing, text).await?;
+    timeout(Duration::from_secs(60), async {
+        loop {
+            let page = receiver
+                .chat()
+                .messages(
+                    &incoming,
+                    OrderedPage::Before {
+                        cursor: None,
+                        limit: 50,
+                    },
+                )
+                .await?;
+            if page.items.iter().any(|message| {
+                message.id == id && message.author == *cast_key(from) && message.text == text
+            }) {
+                return Ok::<_, Box<dyn std::error::Error>>(());
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .map_err(|_| format!("timed out waiting for {text:?}"))??;
+    println!("{text}: received");
+    Ok(())
 }
 
 fn print_friends(snapshot: &Value) {

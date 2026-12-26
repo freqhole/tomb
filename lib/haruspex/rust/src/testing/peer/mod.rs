@@ -30,3 +30,18 @@ pub use runner::{
 #[cfg(feature = "seal")]
 pub use world::build_sealed_peer_world;
 pub use world::{build_peer_world, CoreScenarioPeer};
+
+/// opens a seeded memory bootstrap on a test transport instead of iroh.
+#[cfg(feature = "iroh")]
+pub async fn open_bootstrap_with_transport(
+    mut options: crate::peer::bootstrap::BootstrapOptions,
+    transport: std::sync::Arc<dyn crate::peer::Transport>,
+) -> Result<crate::peer::bootstrap::Bootstrap, crate::peer::bootstrap::BootstrapError> {
+    if options.seed.is_none() {
+        return Err(crate::peer::bootstrap::BootstrapError::failed(
+            "a test transport requires a cast seed",
+        ));
+    }
+    options.test_transport = Some(transport);
+    crate::peer::bootstrap::open_bootstrap(options).await
+}

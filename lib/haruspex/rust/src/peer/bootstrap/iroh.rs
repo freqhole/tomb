@@ -67,6 +67,8 @@ pub struct BootstrapOptions {
     pub clock: Option<Arc<dyn Clock>>,
     pub ids: Option<Arc<dyn IdSource>>,
     pub configure: Option<ConfigurePorts>,
+    #[cfg(feature = "test-utils")]
+    pub(crate) test_transport: Option<Arc<dyn Transport>>,
     /// endpoint networking options: `None` uses the public n0 relays and
     /// pkarr discovery. custom relays replace that relay list; a discovery
     /// callback replaces the n0 pkarr publisher and resolver. public relays
@@ -91,6 +93,8 @@ impl BootstrapOptions {
             clock: None,
             ids: None,
             configure: None,
+            #[cfg(feature = "test-utils")]
+            test_transport: None,
             relays: None,
             discovery: None,
             limits: SocialLimits::default(),
@@ -523,6 +527,8 @@ impl BootstrapRuntime for Runtime {
             )
             .await?;
         }
+        #[cfg(feature = "test-utils")]
+        let linked_transport = linked_transport.or_else(|| self.options.test_transport.clone());
         let transport = linked_transport.unwrap_or_else(|| {
             Arc::new(DeferredIrohTransport::new(
                 material.key,
