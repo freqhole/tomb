@@ -97,46 +97,6 @@ impl std::fmt::Display for Role {
     }
 }
 
-#[cfg(test)]
-mod role_tests {
-    use super::Role;
-
-    #[test]
-    fn roles_order_from_viewer_up_to_root() {
-        assert!(
-            Role::Root > Role::Admin && Role::Admin > Role::Member && Role::Member > Role::Viewer
-        );
-        assert!(Role::Root.is_admin() && Role::Admin.is_admin());
-        assert!(!Role::Member.is_admin() && !Role::Viewer.is_admin());
-        assert!(Role::Member.has_privilege(Role::Viewer));
-        assert!(!Role::Viewer.has_privilege(Role::Member));
-    }
-
-    #[test]
-    fn display_and_case_insensitive_parsing() {
-        assert_eq!(Role::Admin.to_string(), "admin");
-        assert_eq!("ADMIN".parse::<Role>(), Ok(Role::Admin));
-        assert_eq!("Viewer".parse::<Role>(), Ok(Role::Viewer));
-        assert!("unknown".parse::<Role>().is_err());
-        assert!(Role::ALL
-            .iter()
-            .all(|role| *role >= Role::least_privileged()));
-    }
-
-    /// a new variant makes this match non-exhaustive, pointing at `Role::ALL`.
-    #[test]
-    fn every_role_is_listed() {
-        for role in Role::ALL {
-            match role {
-                Role::Viewer | Role::Member | Role::Admin | Role::Root => {}
-            }
-        }
-        let mut sorted = Role::ALL;
-        sorted.sort();
-        assert_eq!(sorted, Role::ALL, "ALL is ordered least to most privileged");
-    }
-}
-
 /// who a grant applies to: a single identity, every live member of a group,
 /// or every caller (`Everyone`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
@@ -220,4 +180,44 @@ pub trait GrantStore: Send + Sync {
     async fn revoke(&self, subject: Subject, resource: Resource) -> Result<(), StoreError>;
     async fn grants_for(&self, subject: Subject) -> Result<Vec<RoleGrant>, StoreError>;
     async fn grants_on(&self, resource: Resource) -> Result<Vec<RoleGrant>, StoreError>;
+}
+
+#[cfg(test)]
+mod role_tests {
+    use super::Role;
+
+    #[test]
+    fn roles_order_from_viewer_up_to_root() {
+        assert!(
+            Role::Root > Role::Admin && Role::Admin > Role::Member && Role::Member > Role::Viewer
+        );
+        assert!(Role::Root.is_admin() && Role::Admin.is_admin());
+        assert!(!Role::Member.is_admin() && !Role::Viewer.is_admin());
+        assert!(Role::Member.has_privilege(Role::Viewer));
+        assert!(!Role::Viewer.has_privilege(Role::Member));
+    }
+
+    #[test]
+    fn display_and_case_insensitive_parsing() {
+        assert_eq!(Role::Admin.to_string(), "admin");
+        assert_eq!("ADMIN".parse::<Role>(), Ok(Role::Admin));
+        assert_eq!("Viewer".parse::<Role>(), Ok(Role::Viewer));
+        assert!("unknown".parse::<Role>().is_err());
+        assert!(Role::ALL
+            .iter()
+            .all(|role| *role >= Role::least_privileged()));
+    }
+
+    /// a new variant makes this match non-exhaustive, pointing at `Role::ALL`.
+    #[test]
+    fn every_role_is_listed() {
+        for role in Role::ALL {
+            match role {
+                Role::Viewer | Role::Member | Role::Admin | Role::Root => {}
+            }
+        }
+        let mut sorted = Role::ALL;
+        sorted.sort();
+        assert_eq!(sorted, Role::ALL, "ALL is ordered least to most privileged");
+    }
 }

@@ -13,7 +13,6 @@ const VIEWPORT = 400;
 const settle = async () => {
   for (let frame = 0; frame < 5; frame++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 };
-const scrolled = () => new Promise<void>(resolve => setTimeout(resolve, 200));
 // newest first, like a thread source.
 const messages = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => `m${to - 1 - index}`);
 
@@ -98,9 +97,11 @@ describe("thread list", () => {
   it("does not move the view when a row above it grows after measuring", async () => {
     const thread = mount(messages(0, 200));
     await settle();
+    let lastScroll = performance.now();
+    thread.viewport.addEventListener("scroll", () => { lastScroll = performance.now(); });
     thread.layout.scrollTo(thread.viewport, 4000);
     // while the reader is still scrolling up, the virtualizer leaves re-measured rows alone.
-    await scrolled();
+    await vi.waitFor(() => expect(performance.now() - lastScroll).toBeGreaterThan(200));
     const before = thread.firstVisible();
     const above = thread.rows()[thread.rows().findIndex(row => row.textContent === before.text) - 2];
     thread.heights.set(above.textContent!, 240);

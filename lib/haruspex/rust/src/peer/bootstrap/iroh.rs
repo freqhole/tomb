@@ -43,6 +43,8 @@ use crate::{
 
 use super::*;
 
+type ConfigurePorts = Box<dyn FnOnce(&mut BootstrapPorts) + Send + Sync>;
+
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct BootstrapPaths {
@@ -64,7 +66,7 @@ pub struct BootstrapOptions {
     pub on_change: Option<ChangeHook>,
     pub clock: Option<Arc<dyn Clock>>,
     pub ids: Option<Arc<dyn IdSource>>,
-    pub configure: Option<Box<dyn FnOnce(&mut BootstrapPorts) + Send + Sync>>,
+    pub configure: Option<ConfigurePorts>,
     /// endpoint networking options: `None` uses the public n0 relays and
     /// pkarr discovery. custom relays replace that relay list; a discovery
     /// callback replaces the n0 pkarr publisher and resolver. public relays

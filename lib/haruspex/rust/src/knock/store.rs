@@ -89,25 +89,6 @@ impl KnockStatus {
     }
 }
 
-#[cfg(test)]
-mod requester_status_tests {
-    use super::KnockStatus;
-
-    #[test]
-    fn status_projection_matches_shared_fixture() {
-        let cases: Vec<serde_json::Value> =
-            serde_json::from_str(include_str!("../../fixtures/knock/requester-status.json"))
-                .unwrap();
-        for case in cases {
-            let status: KnockStatus = serde_json::from_value(case["stored"].clone()).unwrap();
-            assert_eq!(
-                status.requester_status(),
-                case["requester"].as_str().unwrap()
-            );
-        }
-    }
-}
-
 /// one responder's decision on a knock, kept in an append-only log rather
 /// than a single mutable status field. the first responder to claim a
 /// pending knock is the sole responder allowed to finalize it.
@@ -208,4 +189,23 @@ pub trait KnockStore: Send + Sync {
     /// soft-delete a knock record. the id remains reserved, while a fresh id
     /// can create a new request for the same node and scope.
     async fn delete_knock(&self, knock_id: Uuid) -> Result<(), StoreError>;
+}
+
+#[cfg(test)]
+mod requester_status_tests {
+    use super::KnockStatus;
+
+    #[test]
+    fn status_projection_matches_shared_fixture() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../fixtures/knock/requester-status.json"))
+                .unwrap();
+        for case in cases {
+            let status: KnockStatus = serde_json::from_value(case["stored"].clone()).unwrap();
+            assert_eq!(
+                status.requester_status(),
+                case["requester"].as_str().unwrap()
+            );
+        }
+    }
 }

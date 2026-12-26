@@ -46,7 +46,7 @@ describe("settings hub", () => {
     };
     try {
       await vi.waitFor(() => expect(host.textContent).toContain("backup is not set up yet"));
-      click("create sealed backup");
+      click("create encrypted backup");
       await vi.waitFor(() => expect(host.querySelector("code")?.textContent).toBe("sample-only"));
       click("i saved it");
       expect(host.querySelector("code")).toBeNull();

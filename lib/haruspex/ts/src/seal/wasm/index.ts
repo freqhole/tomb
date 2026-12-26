@@ -1,4 +1,4 @@
-// the seal manager of the rust crate, compiled to wasm (`npm run build:seal-wasm`, not committed)
+// the seal manager of the rust crate, compiled to wasm (`npm run build:seal-wasm`)
 // and loaded lazily on first use: fetched by url in browsers (vite resolves the url without a
 // plugin), read from disk in node and vitest. the types below are hand-written from the rust serde
 // types in rust/src/seal/manager/types.rs (schema-codegen does not see that module: it compiles
@@ -193,7 +193,6 @@ let loading: Promise<SealWasm> | undefined;
 /** loads and instantiates the wasm once; a failed load is retried on the next call. */
 export function loadSealWasm(): Promise<SealWasm> {
   loading ??= (async () => {
-    // @ts-ignore the glue exists only after `npm run build:seal-wasm`
     const glue: SealWasm = await import("./pkg/seal.js");
     const url = new URL("./pkg/seal_bg.wasm", import.meta.url);
     const fs = globalThis.process?.getBuiltinModule?.("node:fs");

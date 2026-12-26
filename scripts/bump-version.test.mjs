@@ -17,6 +17,8 @@ const npmFiles = execFileSync("git", ["ls-files", "*package.json", "*package-loc
 const unversionedExamples = new Set([
   "lib/haruspex/examples/hello-pwa",
   "lib/haruspex/examples/hello-tauri",
+  "lib/haruspex/examples/necropolis/shell",
+  "lib/haruspex/examples/necropolis/web",
 ]);
 const files = [
   "Makefile",

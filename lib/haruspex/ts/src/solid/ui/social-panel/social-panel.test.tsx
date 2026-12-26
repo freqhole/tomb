@@ -55,7 +55,7 @@ it("reads remote group history in the same thread view without offering group se
     row.click();
     await vi.waitFor(() => expect(host.querySelector(".hx-chat-thread")?.textContent).toContain("sealed history"));
     expect(host.querySelector("textarea")?.disabled).toBe(true);
-    expect(host.textContent).toContain("group sealing is not available yet");
+    expect(host.textContent).toContain("group encrypting is not available yet");
     host.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
     expect(call.mock.calls.map(([request]) => request.method)).not.toContain("chat_send");
   } finally {
