@@ -1,0 +1,18 @@
+{
+  "name": "both-request-kinds-sync",
+  "cast": ["nancy", "sluggo", "fritzi", "irma"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"], "siblings": ["sluggo"], "idb": true } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"] } },
+    "fritzi": { "sync": { "identity": "fritzi", "members": ["irma"], "siblings": ["irma"], "idb": true } },
+    "irma": { "sync": { "identity": "fritzi", "members": ["irma"] } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "sync" },
+    { "peer": "fritzi", "do": "sync" },
+    { "peer": "nancy", "do": "addFriend", "args": { "peer": "fritzi" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "outgoing": [{ "to": "fritzi", "status": "pending" }] } } },
+    { "peer": "irma", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } }
+  ]
+}

@@ -1,0 +1,33 @@
+.hx-group-panel { box-sizing: border-box; width: min(100%, 32rem); color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-group-panel *, .hx-group-panel *::before, .hx-group-panel *::after { box-sizing: border-box; }
+/* inset like the friend detail, so both detail views put the back button in the same corner. */
+.hx-group-panel__detail { padding: var(--hx-space-4); --hx-back-inset: var(--hx-space-4); }
+.hx-group-panel__section { display: grid; gap: var(--hx-gap-lg); }
+.hx-group-panel__title { margin: 0; font-size: var(--hx-type-heading); line-height: 1.2; }
+.hx-group-panel__error { margin: 0; color: var(--hx-danger); font-size: var(--hx-type-small); }
+.hx-group-panel__members-title { margin: 0; font-size: var(--hx-type-body); }
+.hx-group-panel__member-count { margin: 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-group-panel__form { display: flex; align-items: end; flex-wrap: wrap; gap: var(--hx-space-3); }
+.hx-group-panel__label { display: grid; flex: 1 1 12rem; gap: var(--hx-space-2); font-weight: 600; }
+.hx-group-panel__input { width: 100%; padding: var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; font-weight: 400; }
+.hx-group-panel__submit, .hx-group-panel__action { padding: var(--hx-inset-sm) var(--hx-inset-lg); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; font-weight: 700; cursor: pointer; transition: opacity var(--hx-motion-fast); }
+.hx-group-panel__submit { border-color: var(--hx-accent); background: var(--hx-accent); color: var(--hx-accent-contrast); }
+.hx-group-panel__submit:disabled, .hx-group-panel__action:disabled { opacity: 0.6; cursor: not-allowed; }
+.hx-group-panel__list { display: grid; margin: 0; padding: 0; list-style: none; }
+.hx-group-panel__list:empty { display: none; }
+.hx-group-panel__row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--hx-space-2); padding: var(--hx-space-3); }
+.hx-group-panel__row + .hx-group-panel__row { border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-group-panel__name { flex: 1; font-weight: 600; }
+.hx-group-panel__status { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-group-panel__action { font-size: var(--hx-type-small); }
+.hx-group-panel__members { display: grid; gap: var(--hx-gap-md); padding-top: var(--hx-inset-lg); border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-group-panel__submit:focus-visible, .hx-group-panel__action:focus-visible, .hx-group-panel__input:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }
+.hx-group-panel__actions { display: flex; flex-wrap: wrap; gap: var(--hx-gap-sm); }
+.hx-group-panel__members-title { display: flex; align-items: baseline; gap: var(--hx-gap-sm); }
+.hx-group-panel__member { display: grid; gap: var(--hx-gap-sm); min-inline-size: 0; }
+.hx-group-panel__member + .hx-group-panel__member { border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-group-panel__empty, .hx-group-panel__pending { margin: 0; padding: var(--hx-inset-sm) var(--hx-inset-md); color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-group-panel__invite { display: grid; gap: var(--hx-gap-sm); padding-top: var(--hx-inset-lg); border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-group-panel__invite > .hx-button { justify-self: start; }
+.hx-group-panel__invite .hx-people-row [data-row-text] [data-hxp="text"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-group-panel__invite-button { flex-shrink: 0; white-space: nowrap; }

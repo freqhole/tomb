@@ -1,0 +1,32 @@
+{
+  "name": "reach-is-per-device",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": {
+    "nancy": { "reachability": "default" },
+    "nancy.phone": { "identity": "nancy", "device": "phone", "reachability": "default" }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "do": "updateSettings", "args": { "patch": { "reachability": "nobody" } } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "reachability": "nobody", "settings": { "reachability": "nobody" } } },
+    { "peer": "nancy", "expect": { "reachability": "friends", "settings": { "reachability": "friends" } } },
+    { "peer": "sluggo", "do": "probe", "args": { "to": "nancy.phone", "message": "hello" } },
+    { "peer": "sluggo", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "sluggo", "do": "probe", "args": { "to": "nancy", "message": "hello" } },
+    { "peer": "sluggo", "expect": { "probe": { "replies": 1, "closed": 0 } } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "presence": "everyone" } } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "settings": { "presence": "everyone", "reachability": "nobody" } } },
+    { "peer": "nancy.phone", "do": "updateSettings", "args": { "patch": { "requests": "not_allowed" } } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "settings": { "requests": "not_allowed", "reachability": "friends" } } },
+    { "restart": "nancy.phone" },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "reachability": "nobody", "settings": { "presence": "everyone", "requests": "not_allowed" } } },
+    { "peer": "nancy", "expect": { "reachability": "friends" } }
+  ]
+}

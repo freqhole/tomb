@@ -1,0 +1,215 @@
+import "fake-indexeddb/auto";
+import { readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+
+import { UnixMillisSchema } from "../../social/core/primitives.js";
+import { castKey } from "./cast.js";
+import { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./scenario.js";
+import { buildScenarioWorld } from "./scenario-world.js";
+import { buildAddressWorld } from "./world.js";
+import { previousPeers } from "./declared.js";
+import { createIndexedDbSocialStore } from "../../social/store/idb.js";
+import type { SocialTransaction } from "../../social/core/contracts.js";
+import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "./types.js";
+
+function fakeEnv(friends: ScenarioView["friends"] = []) {
+  const events: unknown[] = [];
+  const view: ScenarioView = { friends, requests: { incoming: [], outgoing: [] }, audience: "friends", findings: [] };
+  const peer = (name: CastName): ScenarioPeer => ({
+    name,
+    async run(command, args) {
+      await Promise.resolve();
+      events.push([name, command, args]);
+      if (command === "crash") throw new Error("unexpected peer error");
+      return command === "deny" ? { ok: false, error: "command denied" } : { ok: true };
+    },
+    async view() {
+      await Promise.resolve();
+      events.push([name, "view"]);
+      return view;
+    },
+    async restart() {
+      await Promise.resolve();
+      events.push([name, "restart"]);
+    },
+  });
+  const env: ScenarioEnv = {
+    peers: {
+      nancy: peer("nancy"), sluggo: peer("sluggo"), fritzi: peer("fritzi"), rollo: peer("rollo"),
+      butch: peer("butch"), irma: peer("irma"), oona: peer("oona"), phil: peer("phil"), agnes: peer("agnes"),
+    },
+    clock: {
+      now: () => UnixMillisSchema.parse(0),
+      advance: (ms) => { events.push(["advance", ms]); },
+      advanceTo: () => { throw new Error("unexpected advanceTo"); },
+      schedule: () => { throw new Error("unexpected schedule"); },
+      pendingCount: () => 0,
+    },
+    network: {
+      transportFor: () => { throw new Error("unexpected transportFor"); },
+      setOnline: (key, online) => { events.push(["setOnline", key, online]); },
+      setConnectionStatus: () => { throw new Error("unexpected setConnectionStatus"); },
+      isOnline: () => { throw new Error("unexpected isOnline"); },
+      tap: () => { throw new Error("unexpected tap"); },
+      async settle() {
+        await Promise.resolve();
+        events.push("settle");
+      },
+    },
+  };
+  return { env, events, view };
+}
+
+it("loads and passes the connect fixture after settlement", async () => {
+  const fixture = new URL("../../../../rust/fixtures/scenarios/connect.json", import.meta.url);
+  const scenario = parseScenario(JSON.parse(readFileSync(fixture, "utf8")));
+  const { env, events } = fakeEnv();
+  expectScenarioPasses(await runScenario(scenario, env));
+  expect(events).toEqual(["settle", ["nancy", "view"]]);
+});
+
+it.each(["memory", "indexeddb"] as const)("runs the shared friend request scenario with %s peers", async (adapter) => {
+  const fixture = new URL("../../../../rust/fixtures/scenarios/friend-request.json", import.meta.url);
+  const scenario = parseScenario(JSON.parse(readFileSync(fixture, "utf8")));
+  let finalizationsWithOpaqueWrites = 0;
+  const world = adapter === "memory" ? buildScenarioWorld(scenario) : buildAddressWorld(
+    scenario.cast, previousPeers(scenario), scenario.peers, undefined, undefined,
+    (snapshot) => {
+      const store = createIndexedDbSocialStore("scenario-friend-request", snapshot);
+      return {
+        async begin() {
+          const tx = await store.begin();
+          let opaqueDirty = false;
+          return {
+            ...tx,
+            async compareExchangeOpaque(...args: Parameters<SocialTransaction["compareExchangeOpaque"]>) {
+              await tx.compareExchangeOpaque(...args);
+              opaqueDirty = true;
+            },
+            async applyAndFinalize(...args: Parameters<SocialTransaction["applyAndFinalize"]>) {
+              if (opaqueDirty) finalizationsWithOpaqueWrites++;
+              return tx.applyAndFinalize(...args);
+            },
+          };
+        },
+      };
+    },
+  );
+  try {
+    expectScenarioPasses(await runScenario(scenario, world.env));
+    if (adapter === "indexeddb") expect(finalizationsWithOpaqueWrites).toBeGreaterThan(0);
+    expect((await world.adapters.nancy.view()).friends).toEqual(
+      expect.arrayContaining([expect.objectContaining({ peer: "sluggo", status: "accepted" })]),
+    );
+  } finally {
+    await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+  }
+});
+
+it("rejects unknown cast names, extra fields, and mixed or malformed steps", () => {
+  const valid = { name: "parser", cast: ["nancy"], steps: [] };
+  expect(() => parseScenario({ ...valid, extra: true })).toThrow();
+  expect(() => parseScenario({ ...valid, cast: ["unknown"] })).toThrow();
+  for (const step of [
+    { peer: "unknown", expect: {} },
+    { restart: "unknown" },
+    { settle: true, offline: "nancy" },
+    { settle: false },
+    { peer: "nancy", do: "test", args: [] },
+    { peer: "nancy", expect: {}, extra: true },
+  ]) {
+    expect(() => parseScenario({ ...valid, steps: [step] })).toThrow();
+  }
+});
+
+it("accepts shorthand units but rejects malformed and overflowing durations", () => {
+  const scenario = (advance: string) => parseScenario({ name: "time", cast: [], steps: [{ advance }] });
+  for (const [duration, millis] of Object.entries({ "30s": 30_000, "5m": 300_000, "1h": 3_600_000, "60d": 5_184_000_000 })) {
+    expect(scenario(duration).steps).toEqual([{ advance: duration }]);
+    expect(parseDuration(duration)).toBe(millis);
+  }
+  for (const duration of ["0s", "-2s", "1.5m", "7ms", " 2s", "1s\n", "9007199254741s"]) {
+    expect(() => scenario(duration)).toThrow();
+    expect(() => parseDuration(duration)).toThrow("invalid scenario duration");
+  }
+});
+
+it("runs every step in order and reports command and expectation failures", async () => {
+  const { env, events, view } = fakeEnv([{ peer: "sluggo", status: "accepted" }]);
+  const expected = { friends: { $length: 0 } };
+  const scenario = parseScenario({
+    name: "failed steps", cast: ["nancy", "sluggo"], steps: [
+      { peer: "nancy", do: "deny" },
+      { offline: "sluggo" },
+      { advance: "5m" },
+      { restart: "nancy" },
+      { peer: "nancy", expect: expected },
+      { online: "sluggo" },
+      { peer: "sluggo", do: "addFriend", args: { to: "nancy" } },
+    ],
+  });
+  const report = await runScenario(scenario, env);
+  expect(events).toEqual([
+    ["nancy", "deny", {}],
+    ["setOnline", castKey("sluggo"), false],
+    ["advance", 300_000],
+    "settle",
+    ["nancy", "restart"],
+    ["nancy", "view"],
+    ["setOnline", castKey("sluggo"), true],
+    ["sluggo", "addFriend", { to: "nancy" }],
+  ]);
+  expect(report.ok).toBe(false);
+  expect(report.steps.map(({ ok }) => ok)).toEqual([false, true, true, true, false, true, true]);
+  expect(report.steps[0]).toMatchObject({ index: 0, message: "command denied" });
+  expect(report.steps[4]).toMatchObject({
+    index: 4, expected: JSON.stringify(expected), actual: JSON.stringify(view),
+  });
+  expect(() => expectScenarioPasses(report)).toThrow(/failed steps[\s\S]*command denied[\s\S]*expected .* but got/);
+});
+
+it("matches recursive unordered array subsets without implying a count", async () => {
+  const { env } = fakeEnv([
+    { peer: "sluggo", status: "accepted" },
+    { peer: "rollo", status: "accepted" },
+    { peer: "butch", status: "pending" },
+  ]);
+  const report = await runScenario(parseScenario({
+    name: "partial match", cast: ["nancy"], steps: [
+      { peer: "nancy", expect: { friends: [{ peer: "rollo" }, { peer: "sluggo" }], requests: { incoming: [] } } },
+      { peer: "nancy", expect: { friends: [] } },
+      { peer: "nancy", expect: { friends: [{ peer: "sluggo" }, { peer: "sluggo" }, { peer: "sluggo" }, { peer: "sluggo" }] } },
+      { peer: "nancy", expect: { friends: [{ peer: "phil" }] } },
+    ],
+  }), env);
+  expect(report.steps.map(({ ok }) => ok)).toEqual([true, true, true, false]);
+});
+
+it("does not swallow unexpected adapter errors", async () => {
+  const { env } = fakeEnv();
+  const scenario = parseScenario({
+    name: "crash", cast: ["nancy"], steps: [{ peer: "nancy", do: "crash" }],
+  });
+  await expect(runScenario(scenario, env)).rejects.toThrow("unexpected peer error");
+});
+
+it("steps on demand, preserves failed results, and rewinds without mutating the environment", async () => {
+  const { env, events } = fakeEnv();
+  const scenario = parseScenario({
+    name: "stepper", cast: ["nancy"], steps: [{ peer: "nancy", do: "deny" }, { advance: "1m" }],
+  });
+  const cursor = createScenarioStepper(scenario, env);
+  const first = cursor.next();
+  expect(() => cursor.reset()).toThrow("already running");
+  await expect(cursor.next()).rejects.toThrow("already running");
+  await expect(first).resolves.toMatchObject({ index: 0, ok: false, message: "command denied" });
+  expect(cursor.index).toBe(1);
+  expect(events).toEqual([["nancy", "deny", {}]]);
+  await expect(cursor.next()).resolves.toMatchObject({ index: 1, ok: true });
+  expect(cursor.done).toBe(true);
+  await expect(cursor.next()).resolves.toBeUndefined();
+  cursor.reset();
+  expect(cursor.index).toBe(0);
+  expect(cursor.done).toBe(false);
+  expect(events).toEqual([["nancy", "deny", {}], ["advance", 60_000], "settle"]);
+});

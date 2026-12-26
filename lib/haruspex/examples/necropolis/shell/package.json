@@ -1,0 +1,12 @@
+{
+  "name": "@freqhole/necropolis-shell",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix ../web run dev -- --host 127.0.0.1",
+    "build": "npm --prefix ../web run build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0"
+  }
+}

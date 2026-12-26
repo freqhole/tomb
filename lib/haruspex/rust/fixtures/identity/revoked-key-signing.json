@@ -1,0 +1,7 @@
+{
+  "name": "revoked key signing",
+  "rev": 2,
+  "signer_status": "revoked",
+  "signer": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "expected": "key_inactive"
+}

@@ -1,0 +1,19 @@
+{
+  "name": "profile-catches-up-on-connect",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "name": "old name", "bio": "old bio", "status": { "text": "away" } } } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "name": "new name", "bio": null, "accent": 3, "status": null } } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "name": "old name", "bio": "old bio", "status": { "text": "away" } } } } },
+    { "online": "sluggo" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "name": "new name", "bio": null, "accent": 3, "status": null } } } }
+  ]
+}

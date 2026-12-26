@@ -1,0 +1,9 @@
+.hx-knock-fields { box-sizing: border-box; display: grid; gap: var(--hx-gap-lg); width: min(100%, 30rem); color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-knock-fields *, .hx-knock-fields *::before, .hx-knock-fields *::after { box-sizing: border-box; }
+.hx-knock-fields > div { display: grid; gap: var(--hx-space-2); }
+.hx-knock-fields__description { margin: 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-knock-fields__label { font-weight: 600; }
+.hx-knock-fields__input, .hx-knock-fields__message { width: 100%; padding: var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; }
+.hx-knock-fields__input::placeholder, .hx-knock-fields__message::placeholder { color: var(--hx-text-muted); }
+.hx-knock-fields__message { min-height: 5rem; resize: vertical; }
+.hx-knock-fields__input:focus-visible, .hx-knock-fields__message:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }

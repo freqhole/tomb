@@ -1,0 +1,24 @@
+{
+  "seeds": { "genesis": 1, "phone": 2, "outsider": 3, "target": 4, "relay": 5 },
+  "cases": [
+    { "name": "active device", "signer": "phone", "by": "phone", "device": "phone", "authority": ["genesis", "phone"], "valid": true, "proved": 2 },
+    { "name": "legacy genesis", "signer": "genesis", "device": "genesis", "valid": true },
+    { "name": "removed genesis implicit", "signer": "genesis", "device": "genesis", "stored": ["genesis", "phone", "remove-genesis"], "valid": false },
+    { "name": "removed genesis explicit", "signer": "genesis", "by": "genesis", "device": "genesis", "stored": ["genesis", "phone", "remove-genesis"], "valid": false },
+    { "name": "not a member", "signer": "outsider", "by": "outsider", "device": "outsider", "stored": ["genesis", "phone"], "valid": false },
+    { "name": "revoked member", "signer": "phone", "by": "phone", "device": "phone", "stored": ["genesis", "phone", "remove-phone"], "valid": false },
+    { "name": "no authority", "signer": "phone", "by": "phone", "device": "phone", "valid": false },
+    { "name": "bad op witness", "signer": "phone", "by": "phone", "authority": ["genesis", "bad-phone"], "valid": false },
+    { "name": "same op id cannot hide bad witness", "signer": "phone", "by": "phone", "stored": ["genesis", "phone"], "authority": ["bad-phone"], "valid": false },
+    { "name": "wrong identity", "signer": "phone", "by": "phone", "authority": ["other-genesis"], "valid": false },
+    { "name": "omitted revocation", "signer": "phone", "by": "phone", "stored": ["genesis", "phone", "remove-phone"], "authority": ["genesis", "phone"], "valid": false },
+    { "name": "explicit genesis", "signer": "genesis", "by": "genesis", "device": "genesis", "valid": true },
+    { "name": "unknown suite", "signer": "genesis", "suite": "unregistered-v1", "valid": false },
+    { "name": "oversized authority", "signer": "genesis", "repeatGenesis": 33, "valid": false },
+    { "name": "relayed item", "signer": "phone", "by": "phone", "authority": ["genesis", "phone"], "valid": true, "proved": 2 },
+    { "name": "stream is a different device", "signer": "phone", "by": "phone", "device": "outsider", "authority": ["genesis", "phone"], "valid": false },
+    { "name": "merge new device into known set", "signer": "phone", "by": "phone", "device": "phone", "stored": ["genesis"], "authority": ["phone"], "valid": true, "proved": 1 },
+    { "name": "suspended device cannot use carried authority", "signer": "phone", "by": "phone", "device": "phone", "stored": ["genesis", "phone", "remove-genesis"], "authority": ["remove-phone"], "valid": false },
+    { "name": "suspended genesis cannot rely on its implicit authority", "signer": "genesis", "device": "genesis", "stored": ["genesis", "phone", "remove-genesis", "remove-phone"], "valid": false }
+  ]
+}

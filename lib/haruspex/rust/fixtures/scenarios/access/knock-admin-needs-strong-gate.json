@@ -1,0 +1,12 @@
+{
+  "name": "knock-admin-needs-strong-gate",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+    {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"nancy","do":"knock","args":{"to":"sluggo","scope":{"kind":"resource","resourceId":"notes","requestedRole":"admin"}}},
+    {"peer":"sluggo","do":"answerKnock","args":{"decision":"accept","refused":{"reason":"strong_required"}}},
+    {"peer":"sluggo","expect":{"access":{"knocksIn":["pending"]}}},
+    {"peer":"nancy","expect":{"access":{"knocksOut":["pending"]}}}
+  ]
+}

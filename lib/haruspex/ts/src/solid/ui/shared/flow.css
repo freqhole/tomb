@@ -1,0 +1,69 @@
+.hx-flow {
+  box-sizing: border-box;
+  width: min(100%, 32rem);
+  display: grid;
+  gap: var(--hx-space-3);
+  color: var(--hx-text);
+  font: var(--hx-type-body)/1.5 var(--hx-font);
+  overflow-wrap: anywhere;
+}
+.hx-flow :is(h2, h3, p, ul, dl), .hx-flow-notice p { margin: 0; }
+.hx-flow h2 { font-size: var(--hx-type-heading); }
+.hx-flow h3 { font-size: var(--hx-type-body); }
+.hx-flow :is(ol, ul):not([class]) { padding-inline-start: var(--hx-space-6); }
+.hx-flow :is(form, label) { display: grid; gap: var(--hx-space-2); }
+.hx-flow label { font-weight: 600; }
+.hx-flow :is(input, select) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  padding: var(--hx-space-2) var(--hx-space-3);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: inherit;
+}
+.hx-flow :is(input, select, textarea, button):focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }
+.hx-flow [role="alert"] { color: var(--hx-danger); }
+.hx-flow__actions, .hx-flow__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); }
+.hx-flow__row { justify-content: space-between; padding-block: var(--hx-space-2); }
+/* a decision row: the cancel or most destructive action comes first and sits at the start; the rest sit at
+   the end with the primary action last. a lone action sits at the end. */
+.hx-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--hx-space-2); }
+.hx-actions > :first-child:not(:only-child) { margin-inline-end: auto; }
+/* text someone else wrote (a request note, a knock message), set apart so it never reads as the app's own words. */
+.hx-quote { margin: 0; padding: var(--hx-space-2) var(--hx-space-3); border-inline-start: var(--hx-border-indicator) solid var(--hx-text-muted); background: var(--hx-surface-raised); color: var(--hx-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hx-flow ul.hx-flow__list { padding: 0; list-style: none; }
+.hx-flow__row + .hx-flow__row { border-block-start: var(--hx-border-thin) solid var(--hx-border); }
+.hx-flow__stack { display: grid; gap: var(--hx-space-2); padding-block: var(--hx-space-2); }
+.hx-flow__stack + .hx-flow__stack { border-block-start: var(--hx-border-thin) solid var(--hx-border); }
+.hx-flow__facts { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: var(--hx-space-1) var(--hx-space-3); }
+.hx-flow__facts dt { color: var(--hx-text-muted); }
+.hx-flow__facts dd { margin: 0; }
+.hx-flow__detail { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-flow-notice {
+  display: grid;
+  gap: var(--hx-space-1);
+  padding: var(--hx-space-2) var(--hx-space-3);
+  border-inline-start: var(--hx-border-indicator) solid var(--hx-warning);
+  background: color-mix(in srgb, var(--hx-warning) 8%, var(--hx-surface));
+  color: var(--hx-text);
+  font: var(--hx-type-small)/1.5 var(--hx-font);
+}
+.hx-flow-notice .hx-button { justify-self: start; }
+.hx-flow .hx-segmented__option { padding-inline: var(--hx-space-2); }
+/* the back button floats in the top corner and the first block sits beside it, so it never takes a row of its own. */
+[data-back-layout="host"] { display: grid; grid-template-columns: minmax(0, 1fr); }
+/* padded views set --hx-back-inset to their padding so the button sits up in the corner, lined up with the tab toolbars. */
+[data-back-layout] > [data-back]:first-child {
+  grid-area: 1 / 1; justify-self: start; align-self: start; position: relative; z-index: 1;
+  margin-block-start: calc(-1 * var(--hx-back-inset, 0rem)); margin-inline-start: calc(-1 * var(--hx-back-inset, 0rem));
+}
+:is([data-back-layout]:not([data-back-layout="host"]) > [data-back]:first-child + *, [data-back-layout="host"] > [data-back]:first-child + * > :first-child) {
+  box-sizing: border-box;
+  min-block-size: var(--hx-control-size);
+  padding-inline-start: calc(var(--hx-control-size) + var(--hx-space-2) - var(--hx-back-inset, 0rem));
+}
+[data-back-layout]:not([data-back-layout="host"]) > [data-back]:first-child + *,
+[data-back-layout="host"] > [data-back]:first-child + * { grid-area: 1 / 1; }

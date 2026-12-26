@@ -1,0 +1,72 @@
+[
+    {
+        "name": "sorted-keys",
+        "input": "{\"b\":1,\"a\":2,\"c\":3}",
+        "canonical": "{\"a\":2,\"b\":1,\"c\":3}"
+    },
+    {
+        "name": "nested-sort",
+        "input": "{\"z\":{\"y\":1,\"x\":2},\"a\":{\"d\":[{\"b\":1,\"a\":2}]}}",
+        "canonical": "{\"a\":{\"d\":[{\"a\":2,\"b\":1}]},\"z\":{\"x\":2,\"y\":1}}"
+    },
+    {
+        "name": "no-whitespace",
+        "input": "{\"a\": [1, 2, {\"b\": null}], \"c\": \"d e\"}",
+        "canonical": "{\"a\":[1,2,{\"b\":null}],\"c\":\"d e\"}"
+    },
+    {
+        "name": "array-order",
+        "input": "[3,1,2,\"b\",\"a\"]",
+        "canonical": "[3,1,2,\"b\",\"a\"]"
+    },
+    {
+        "name": "empty-containers",
+        "input": "{\"a\":{},\"b\":[],\"c\":[[],{}]}",
+        "canonical": "{\"a\":{},\"b\":[],\"c\":[[],{}]}"
+    },
+    {
+        "name": "literals",
+        "input": "{\"t\":true,\"f\":false,\"n\":null}",
+        "canonical": "{\"f\":false,\"n\":null,\"t\":true}"
+    },
+    {
+        "name": "integers",
+        "input": "[0,-0,1,-1,42,9007199254740991,-9007199254740991]",
+        "canonical": "[0,0,1,-1,42,9007199254740991,-9007199254740991]"
+    },
+    {
+        "name": "fractions",
+        "input": "[0.5,1.5,0.1,0.25,-2.75,123.456]",
+        "canonical": "[0.5,1.5,0.1,0.25,-2.75,123.456]"
+    },
+    {
+        "name": "large-exponent",
+        "input": "1e21",
+        "canonical": "1e+21"
+    },
+    {
+        "name": "small-exponent",
+        "input": "1e-7",
+        "canonical": "1e-7"
+    },
+    {
+        "name": "exponent-boundaries",
+        "input": "[1e20,1e21,1e-6,1e-7,1.5e300,-1e-7]",
+        "canonical": "[100000000000000000000,1e+21,0.000001,1e-7,1.5e+300,-1e-7]"
+    },
+    {
+        "name": "string-escapes",
+        "input": "{\"s\":\"a\\\"b\\\\c\\b\\f\\n\\r\\t\\u0001\\u001f\"}",
+        "canonical": "{\"s\":\"a\\\"b\\\\c\\b\\f\\n\\r\\t\\u0001\\u001f\"}"
+    },
+    {
+        "name": "unicode-raw",
+        "input": "{\"k\":\"héllo ☃ 日本\"}",
+        "canonical": "{\"k\":\"héllo ☃ 日本\"}"
+    },
+    {
+        "name": "utf16-key-order",
+        "input": "{\"\\uffff\":1,\"\\ud83d\\ude00\":2}",
+        "canonical": "{\"😀\":2,\"￿\":1}"
+    }
+]

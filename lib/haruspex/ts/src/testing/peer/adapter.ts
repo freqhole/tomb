@@ -1,0 +1,270 @@
+import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import type { LocalPeer, PeerResult, PresenceAudience, ProfilePatch, RelayUse, SettingsPatch } from "../../peer/api.js";
+import type { AppRegistration, AppResult, PeerApps } from "../../peer/apps.js";
+import type { OutboxFailure, OutboxResult } from "../../peer/outbox.js";
+import { sharedGroups } from "../../panel/view-models/friend-detail.js";
+import { filterFriendRequests } from "../../panel/view-models/friend-requests.js";
+import { parseReachability } from "../../social/profile/reachability.js";
+import { addressIdentity, cast, castAddressSigner, castByKey, isCastAddress } from "./cast.js";
+import { groupScenarioView, isGroupCommand, runGroupScenario } from "./groups/adapter.js";
+import { createChatScenario, isChatCommand, type SealedChatWorld } from "./chat/adapter.js";
+import { createBackupScenario, isBackupCommand } from "./backup/adapter.js";
+import type { ChatHistorySeed } from "../../peer/core/chat/records.js";
+import type { createProbe } from "./probe.js";
+import { isRefusal, matchRefusal } from "./refusal.js";
+import type { CastAddress, ScenarioPeer, ScenarioView } from "./types.js";
+import type { AppConsent } from "../../peer/apps.js";
+import type { KnockScope } from "../../knock/types.js";
+
+function keyOf(value: unknown, device = false): PeerKey | undefined {
+  if (typeof value !== "string") return undefined;
+  if (isCastAddress(value)) return device ? castAddressSigner(value).key : cast[addressIdentity(value)].key;
+  const parsed = parsePeerKey(value);
+  return parsed.ok ? parsed.peer_key : undefined;
+}
+
+function nameOf(id: string): string {
+  const parsed = parsePeerKey(id);
+  return (parsed.ok ? castByKey(parsed.peer_key)?.name : undefined) ?? id;
+}
+
+type AccessResult = Awaited<ReturnType<LocalPeer["access"]["knock" | "respondToKnock"]>>;
+function commandResult(result: PeerResult | AppResult | OutboxResult | AccessResult, refused?: unknown) {
+  if (isRefusal(refused)) return matchRefusal(result, refused);
+  if (result.ok) return result;
+  return { ok: false as const, error: result.reason === "not_implemented" ? result.capability : result.detail };
+}
+
+const scenarioStatus = (status: string) => status === "declined" ? "rejected" : status;
+
+export function createScenarioPeer<Name extends CastAddress>(
+  name: Name, peer: LocalPeer, dials: readonly string[] = [], probe?: ReturnType<typeof createProbe>,
+  deviceName: (key: string) => string = nameOf,
+  outboxFixture?: { failures: readonly OutboxFailure[]; now(): number },
+  seedChat?: (history: ChatHistorySeed) => Promise<void>,
+  sealedChat?: SealedChatWorld,
+): ScenarioPeer<Name> {
+  const chat = createChatScenario(peer, keyOf, nameOf, seedChat, sealedChat, castAddressSigner(name).key, deviceName);
+  const backup = createBackupScenario(name, peer, keyOf, nameOf);
+  return {
+    name,
+    async run(command, args) {
+      if (isGroupCommand(command)) return runGroupScenario(command, args, peer, keyOf, castAddressSigner(name), probe);
+      if (isChatCommand(command)) return chat.run(command, args);
+      if (isBackupCommand(command)) return backup.run(command, args);
+      switch (command) {
+        case "knock": {
+          const to = keyOf(args.to);
+          if (!to) return { ok: false, error: "unknown knock recipient" };
+          return commandResult(await peer.access.knock(to, args.scope as KnockScope, args.message as string | undefined), args.refused);
+        }
+        case "probeKnock": {
+          const to = keyOf(args.to, true);
+          if (!to || !probe) return { ok: false, error: "expected probe recipient" };
+          return probe.send(to, "knock", undefined);
+        }
+        case "answerKnock": {
+          const knock = (await peer.snapshot()).access.knocksIn.find(({ status }) => status === "pending");
+          if (!knock) return { ok: false, error: "no pending knock" };
+          return commandResult(await peer.access.respondToKnock(knock.id, args.decision as "accept" | "deny" | "ignore"), args.refused);
+        }
+        case "requestConsent":
+          return commandResult(await peer.apps.request(String(args.app), args.scopes as Parameters<AppConsent["request"]>[1], "fixture"));
+        case "answerConsent": {
+          const request = (await peer.snapshot()).access.consent.find(({ app }) => app === args.app);
+          if (!request) return { ok: false, error: "no pending consent request" };
+          return commandResult(args.decision === "decline" ? await peer.apps.decline(request.id)
+            : await peer.apps.grant(request.id, { access: args.decision as "full" | "read-only",
+              ...(typeof args.ttlMs === "number" && outboxFixture ? { expiresAt: outboxFixture.now() + args.ttlMs } : {}) }));
+        }
+        case "revokeConsent":
+          return commandResult(await peer.apps.revoke(String(args.app)));
+        case "readDataset":
+        case "readExt":
+        case "writeExt": {
+          const scoped = peer.as(String(args.app));
+          const result = command === "readDataset" ? await scoped.readDataset(String(args.name))
+            : command === "readExt" ? await scoped.readExt(String(args.namespace))
+            : await scoped.writeExt(String(args.namespace), args.value);
+          const actual = result.ok ? "allow" : "decision" in result ? result.decision : result.reason;
+          if (command === "readExt" && result.ok && Object.hasOwn(args, "value") &&
+              (!("value" in result) || result.value !== args.value)) return { ok: false, error: "unexpected extension data" };
+          return actual === args.decision ? { ok: true } : { ok: false, error: `expected ${String(args.decision)}, got ${actual}` };
+        }
+        case "enqueueOutbox": {
+          const to = keyOf(args.to);
+          if (!to || typeof args.id !== "string" || !outboxFixture) return { ok: false, error: "expected outbox id and target" };
+          return commandResult(await peer.outbox.enqueue({
+            id: args.id, kind: "test-request", target: to, payloadRef: args.id,
+            ...(typeof args.ttlMs === "number" ? { expiresAt: outboxFixture.now() + args.ttlMs } : {}),
+          }), args.refused);
+        }
+        case "retryOutbox":
+        case "cancelOutbox":
+          if (typeof args.id !== "string") return { ok: false, error: "expected outbox id" };
+          return commandResult(await peer.outbox[command === "retryOutbox" ? "retry" : "cancel"](args.id), args.refused);
+        case "registerApp":
+          return commandResult(await peer.apps.register(args.app as AppRegistration), args.refused);
+        case "updateApp":
+          return commandResult(await peer.apps.update(args.id as string, args.patch as Parameters<PeerApps["update"]>[1]), args.refused);
+        case "removeApp":
+          return commandResult(await peer.apps.remove(args.id as string), args.refused);
+        case "probe": {
+          const to = keyOf(args.to, true);
+          if (probe === undefined || to === undefined) return { ok: false, error: "probe requires a known target" };
+          return probe.send(to, args.message, args.frames);
+        }
+        case "addFriend": {
+          const to = keyOf(args.to);
+          if (to === undefined) return { ok: false, error: "unknown peer for to" };
+          return commandResult(await peer.addFriend(to, typeof args.introduction === "string" ? args.introduction : undefined), args.refused);
+        }
+        case "acceptRequest":
+        case "declineRequest":
+        case "ignoreRequest": {
+          const from = keyOf(args.from);
+          const request = (await peer.snapshot()).requests.incoming.find(
+            (item) => item.person.id === from && item.status === "pending",
+          );
+          if (!request) return { ok: false, error: "no pending request from that peer" };
+          const action = command === "acceptRequest" ? "accept" : command === "declineRequest" ? "decline" : "ignore";
+          return commandResult(await peer.respondToRequest(request.id, action), args.refused);
+        }
+        case "block":
+        case "removeFriend":
+        case "unblock": {
+          const target = keyOf(args.peer);
+          if (target === undefined) return { ok: false, error: "unknown peer for peer" };
+          if (command === "unblock") return commandResult(await peer.unblock(target));
+          return commandResult(await peer.manageFriend(target, command === "block" ? "block" : "remove"));
+        }
+        case "setAlias":
+        case "addTag":
+        case "removeTag": {
+          const target = keyOf(args.peer);
+          if (target === undefined) return { ok: false, error: "unknown peer for peer" };
+          const value = command === "setAlias" ? args.alias : args.tag;
+          if (value !== undefined && value !== null && typeof value !== "string") return { ok: false, error: "expected text" };
+          const action = command === "setAlias" ? "alias" : command === "addTag" ? "tag" : "untag";
+          return commandResult(await peer.manageFriend(target, action, value ?? undefined), args.refused);
+        }
+        case "setPresenceAudience":
+          return commandResult(await peer.setPresenceAudience(args.audience as PresenceAudience));
+        case "setReachability":
+          return commandResult(await peer.setReachability(parseReachability(args.reachability)));
+        case "addRelay":
+        case "removeRelay":
+        case "setRelayPolicy": {
+          const key = keyOf(args.key);
+          if (!key) return { ok: false, error: "invalid relay key in fixture" };
+          const result = command === "setRelayPolicy" ? await peer.settings.setRelayPolicy(key, args.policy as RelayUse)
+            : await peer.settings[command](key);
+          return commandResult(result, args.refused);
+        }
+        case "setRelayHolding":
+          return commandResult(await peer.settings.setRelayHolding(args.holdFor as "friends" | "nobody"), args.refused);
+        case "exportBackup":
+          return commandResult(await peer.settings.exportBackup(), args.refused);
+        case "updateSettings": {
+          const result = await peer.settings.update(args.patch as SettingsPatch);
+          const reason = result.ok ? undefined : result.reason;
+          return reason === args.refused ? { ok: true } : { ok: false, error: `expected ${String(args.refused)}, got ${String(reason)}` };
+        }
+        case "setProfile": {
+          const result = await peer.profile.update(args.patch as ProfilePatch);
+          const error = result.ok ? undefined : result.reason === "invalid_profile" ? result.error : result.reason;
+          return error === args.refused ? { ok: true } : { ok: false, error: `expected ${String(args.refused)}, got ${String(error)}` };
+        }
+        case "probeProfile": {
+          const to = keyOf(args.to, true);
+          if (probe === undefined || to === undefined) return { ok: false, error: "probeProfile requires a known target" };
+          return probe.profile(to);
+        }
+        case "probeRelay": {
+          const to = keyOf(args.to, true);
+          if (probe === undefined || to === undefined) return { ok: false, error: "probeRelay requires a known target" };
+          const target = args.target === undefined ? undefined : keyOf(args.target, true);
+          if (args.target !== undefined && target === undefined) return { ok: false, error: "unknown relay target" };
+          return probe.relay(to, target === undefined ? args.message : { ...(args.message as object), target });
+        }
+        default: return { ok: false, error: `unknown command: ${command}` };
+      }
+    },
+    async view() {
+      const { friends, blocked, requests, presence, reachability, settings, limits, findings, versionNotices, groups, outbox, access, inbox } = await peer.snapshot();
+      const connections = await peer.settings.connections();
+      const page = outboxFixture && await peer.outbox.list();
+      const apps = await peer.apps.list();
+      const incoming = (model: typeof requests) => model.incoming.map((request) => ({
+        from: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,
+        relayed: request.relayed === true, sharedApps: request.sharedApps ?? null,
+      })).sort((a, b) => a.from.localeCompare(b.from));
+      const edges: ScenarioView["friends"][number][] = [
+        ...friends.groups.flatMap((group) => group.friends.map(
+          (friend) => ({
+            peer: nameOf(friend.person.id),
+            status: "accepted" as const,
+            name: friend.person.name,
+            alias: friend.alias ?? null,
+            tags: friend.tags ?? [],
+            presence: friend.presence,
+            lastSeen: friend.lastSeenAt ?? null,
+            sharedGroups: sharedGroups(groups, friend.person.id).map((group) => group.name),
+          }),
+        )),
+        ...blocked.map((person) => ({ peer: nameOf(person.id), status: "blocked" as const })),
+      ];
+      return {
+        access: {
+          knocksIn: access.knocksIn.map(({ status }) => status),
+          knocksOut: access.knocksOut.map(({ status }) => status),
+          pendingApps: access.consent.map(({ app }) => app),
+          grantedApps: access.appGrants.map(({ app }) => app),
+          inboxKnocks: inbox.byKind.knock?.unread ?? 0,
+          inboxOutcomes: inbox.byKind["knock-outcome"]?.unread ?? 0,
+        },
+        apps: apps.ok ? apps.value : undefined,
+        friends: edges.sort((a, b) => a.peer.localeCompare(b.peer)),
+        groups: groupScenarioView(groups, nameOf, probe?.readAvatar()),
+        chat: await chat.view(),
+        backup: await backup.view(),
+        outbox: outboxFixture && page && {
+          ...outbox, items: page.items.map(({ id, kind, status, target, attempts, nextAttemptAt, lastError }) => ({
+            id, kind, status, target: nameOf(target), attempts, lastError,
+            nextInMs: nextAttemptAt === null ? null : nextAttemptAt - outboxFixture.now(),
+          })),
+          failures: outboxFixture.failures.map(({ kind, action, item }) => ({ kind, action, id: item.id })),
+        },
+        requests: {
+          incoming: incoming(requests),
+          open: incoming(filterFriendRequests(requests)),
+          handled: incoming(filterFriendRequests(requests, true)),
+          outgoing: requests.outgoing.map((request) => ({
+            to: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,
+          })).sort((a, b) => a.to.localeCompare(b.to)),
+        },
+        audience: presence.audience,
+        reachability,
+        settings,
+        ...(connections.ok && { connections: {
+          ...connections.value,
+          relays: connections.value.relays.map(({ key, policy }) => ({ key: nameOf(key), policy })),
+        } }),
+        limits,
+        probe: probe?.read(),
+        profileReply: probe?.readProfile(),
+        relayReply: probe?.readRelay(),
+        findings: findings.map((item) => item.code),
+        requestsSuppressed: findings.find((item) => item.code === "requests_suppressed")?.count ?? 0,
+        versionNotices: Object.entries(versionNotices).map(([id, notice]) => ({ peer: nameOf(id), ...notice })),
+        dials: dials.reduce<Record<string, number>>((counts, to) => {
+          const target = deviceName(to);
+          counts[target] = (counts[target] ?? 0) + 1;
+          return counts;
+        }, {}),
+      };
+    },
+    restart: () => peer.restart(),
+    idle: () => peer.idle(),
+  };
+}

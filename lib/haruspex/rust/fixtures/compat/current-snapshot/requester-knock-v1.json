@@ -1,0 +1,18 @@
+[
+  {
+    "name": "requester-decline-v1-wire",
+    "category": "wire",
+    "input": {"type": "knock-outcome", "v": 1, "knockId": "knock-1", "status": "denied"},
+    "expect": {
+      "kind": "core",
+      "rust": {"type": "knock-outcome", "v": 1, "knockId": "knock-1", "status": "denied"},
+      "ts": {
+        "type": "knock-outcome",
+        "v": 1,
+        "knockId": "knock-1",
+        "status": "denied",
+        "grantedResourceIds": []
+      }
+    }
+  }
+]

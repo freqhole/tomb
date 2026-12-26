@@ -1,0 +1,18 @@
+[package]
+name = "hello-tauri"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+getrandom = { workspace = true }
+haruspex = { path = "../../../rust", features = ["augur", "seal"] }
+iroh = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite"] }
+tauri = { version = "2.13.0", features = [] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tokio = { workspace = true }

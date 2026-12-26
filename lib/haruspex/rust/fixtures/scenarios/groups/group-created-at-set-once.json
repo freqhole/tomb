@@ -1,0 +1,27 @@
+{
+  "name": "group-created-at-set-once",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "garden club", "createdAt": 1700000000000 }] } } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": [{ "name": "garden club", "createdAt": 1700000000000 }] } } },
+    { "peer": "sluggo", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "settle": true },
+    { "advance": "1h" },
+    { "peer": "nancy", "do": "renameGroup", "args": { "name": "garden club", "newName": "gardeners" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "gardeners", "createdAt": 1700000000000 }] } } },
+    { "peer": "sluggo", "expect": { "groups": { "memberOf": [{ "name": "gardeners", "createdAt": 1700000000000 }] } } },
+    { "peer": "nancy", "do": "probeGroup", "args": { "to": "sluggo", "message": "updated", "name": "gardeners", "newName": "weeders", "createdAt": 1600000000000 } },
+    { "settle": true },
+    { "restart": "sluggo" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "memberOf": [{ "name": "gardeners", "owner": "nancy", "createdAt": 1700000000000 }] } } }
+  ]
+}

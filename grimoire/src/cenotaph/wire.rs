@@ -17,7 +17,7 @@
 //!
 //! this module only holds portable data + pure functions - the actual
 //! iroh/tokio accept-loop lives in `super::endpoint`, and the durable
-//! trust/invite-code store is `crate::users::UserService` (not
+//! trust/invite-code store lives in the haruspex-backed `crate::users` modules (not
 //! reinvented here).
 
 use serde::{Deserialize, Serialize};

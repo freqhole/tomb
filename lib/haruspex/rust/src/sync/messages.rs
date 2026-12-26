@@ -1,0 +1,247 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS};
+use crate::devices::DeviceOp;
+use crate::identity::PeerKey;
+use crate::protocol::{KindEntry, RegisteredKind};
+
+pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
+/// 3 adds per-label clocks on friend edges (`alias_hlc`, `tag_hlc`) and the answer side sending back
+/// what its merge changed; a session below 3 sends the old shape.
+/// 4 adds chat read markers (`chat_read`, one per thread). 5 adds requester ignore markers.
+/// 6 adds per-entry inbox state; notification policy is an additive settings field.
+pub const DEVICE_SYNC_VERSION: u32 = 6;
+pub(crate) const LABEL_CLOCKS_VERSION: u32 = 3;
+pub(crate) const MAX_BYTES: usize = 256 * 1024;
+pub(crate) const MAX_ITEMS: usize = 500;
+pub(crate) const MAX_RECORDS: usize = 200;
+const MAX_OPS: usize = 1000;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SyncKind {
+    FriendEdge,
+    PendingRequest,
+    OutboundRequest,
+    OwnProfile,
+    PeerSettings,
+    DeviceActivity,
+    ChatRead,
+    IgnoredIdentity,
+    InboxEntryState,
+}
+
+impl SyncKind {
+    pub(crate) fn supports(&self, version: u32) -> bool {
+        match self {
+            Self::DeviceActivity => version >= 2,
+            Self::ChatRead => version >= 4,
+            Self::IgnoredIdentity => version >= 5,
+            Self::InboxEntryState => version >= 6,
+            _ => true,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SyncItem {
+    pub kind: SyncKind,
+    pub id: String,
+}
+
+impl SyncItem {
+    fn bounded(&self) -> bool {
+        !self.id.is_empty() && self.id.encode_utf16().count() <= 256
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SummaryItem {
+    #[serde(flatten)]
+    pub item: SyncItem,
+    pub hlc: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SkewItem {
+    #[serde(flatten)]
+    pub item: SyncItem,
+    pub ahead: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SyncMessage {
+    #[serde(default = "one")]
+    pub v: u8,
+    #[serde(flatten)]
+    pub body: SyncMessageBody,
+}
+
+fn one() -> u8 {
+    1
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum SyncMessageBody {
+    #[serde(rename = "haruspex:sync-summary")]
+    Summary {
+        identity: PeerKey,
+        items: Vec<SummaryItem>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        more: Option<bool>,
+        page: u64,
+    },
+    #[serde(rename = "haruspex:sync-want")]
+    Want { items: Vec<SyncItem> },
+    #[serde(rename = "haruspex:sync-records")]
+    Records {
+        records: Vec<Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        more: Option<bool>,
+    },
+    #[serde(rename = "haruspex:sync-ops")]
+    Ops { ops: Vec<DeviceOp> },
+    #[serde(rename = "haruspex:sync-skew")]
+    Skew { items: Vec<SkewItem> },
+}
+
+impl RegisteredKind for SyncMessage {
+    fn message_type(&self) -> &str {
+        match self.body {
+            SyncMessageBody::Summary { .. } => "haruspex:sync-summary",
+            SyncMessageBody::Want { .. } => "haruspex:sync-want",
+            SyncMessageBody::Records { .. } => "haruspex:sync-records",
+            SyncMessageBody::Ops { .. } => "haruspex:sync-ops",
+            SyncMessageBody::Skew { .. } => "haruspex:sync-skew",
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+fn within_bounds(message: &SyncMessage) -> bool {
+    let fits_frame = || serde_json::to_vec(message).is_ok_and(|bytes| bytes.len() <= MAX_BYTES);
+    message.v == 1
+        && match &message.body {
+            SyncMessageBody::Summary { items, page, .. } => {
+                *page < (1 << 53)
+                    && items.len() <= MAX_ITEMS
+                    && items.iter().all(|row| {
+                        row.item.bounded() && (row.hlc.is_empty() || parse_hlc(&row.hlc).is_some())
+                    })
+            }
+            SyncMessageBody::Want { items } => {
+                items.len() <= MAX_ITEMS && items.iter().all(SyncItem::bounded)
+            }
+            SyncMessageBody::Records { records, .. } => {
+                records.len() <= MAX_RECORDS && fits_frame()
+            }
+            SyncMessageBody::Ops { ops } => {
+                ops.len() <= MAX_OPS
+                    && ops.iter().all(|op| {
+                        let id =
+                            |text: &str| !text.is_empty() && text.encode_utf16().count() <= 128;
+                        let signature = |signature: &crate::identity::Signature| {
+                            (1..=32).contains(&signature.suite.len())
+                                && signature.value.encode_utf16().count() <= 16 * 1024
+                        };
+                        id(&op.id)
+                            && op.statement.deps.len() <= 64
+                            && op.statement.deps.iter().all(|dep| id(dep))
+                            && op
+                                .statement
+                                .label
+                                .as_ref()
+                                .is_none_or(|label| label.chars().count() <= 64)
+                            && signature(&op.signature)
+                            && op.accepted.as_ref().is_none_or(signature)
+                    })
+                    && fits_frame()
+            }
+            SyncMessageBody::Skew { items } => {
+                items.len() <= MAX_RECORDS
+                    && items.iter().all(|row| {
+                        row.item.bounded() && row.ahead > MAX_CLOCK_SKEW_MS && row.ahead < (1 << 53)
+                    })
+            }
+        }
+}
+
+fn checked(message: &SyncMessage, version: u32) -> Result<(), serde_json::Error> {
+    let supports = match &message.body {
+        SyncMessageBody::Summary { items, .. } => {
+            items.iter().all(|row| row.item.kind.supports(version))
+        }
+        SyncMessageBody::Want { items } => items.iter().all(|row| row.kind.supports(version)),
+        SyncMessageBody::Skew { items } => items.iter().all(|row| row.item.kind.supports(version)),
+        _ => true,
+    };
+    if supports && within_bounds(message) {
+        Ok(())
+    } else {
+        Err(<serde_json::Error as serde::de::Error>::custom(
+            "sync message is outside its bounds",
+        ))
+    }
+}
+
+fn decode<const VERSION: u32>(value: Value) -> Result<SyncMessage, serde_json::Error> {
+    let message = serde_json::from_value(value)?;
+    checked(&message, VERSION)?;
+    Ok(message)
+}
+
+fn encode<const VERSION: u32>(message: &SyncMessage) -> Result<Value, serde_json::Error> {
+    checked(message, VERSION)?;
+    serde_json::to_value(message)
+}
+
+const fn registry<const VERSION: u32>() -> [KindEntry<SyncMessage>; 5] {
+    [
+        KindEntry::haruspex(
+            "haruspex:sync-summary",
+            false,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+        KindEntry::haruspex(
+            "haruspex:sync-want",
+            true,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+        KindEntry::haruspex(
+            "haruspex:sync-records",
+            false,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+        KindEntry::haruspex(
+            "haruspex:sync-ops",
+            false,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+        KindEntry::haruspex(
+            "haruspex:sync-skew",
+            false,
+            1,
+            decode::<VERSION>,
+            encode::<VERSION>,
+        ),
+    ]
+}
+
+pub static SYNC_MESSAGE_KINDS: &[KindEntry<SyncMessage>] = &registry::<1>();
+pub(crate) static SYNC_MESSAGE_KINDS_V2: &[KindEntry<SyncMessage>] = &registry::<2>();
+pub(crate) static SYNC_MESSAGE_KINDS_V4: &[KindEntry<SyncMessage>] = &registry::<4>();
+pub(crate) static SYNC_MESSAGE_KINDS_V5: &[KindEntry<SyncMessage>] = &registry::<5>();
+pub(crate) static SYNC_MESSAGE_KINDS_V6: &[KindEntry<SyncMessage>] = &registry::<6>();

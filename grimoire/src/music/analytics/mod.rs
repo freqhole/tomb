@@ -21,7 +21,7 @@
 //! use grimoire::music::analytics::{create_play_event, record_play_event};
 //! use serde_json::json;
 //!
-//! # async fn example() -> grimoire::GrimoireResult<()> {
+//! # async fn example() {
 //! // Create a play event
 //! let (media_event, play_event) = create_play_event(
 //!     "media_blob_id".to_string(),
@@ -32,8 +32,8 @@
 //! );
 //!
 //! // Record the event
-//! let (media_id, play_event_id) = record_play_event(&media_event, &play_event).await?;
-//! # Ok(())
+//! let response = record_play_event(&media_event, &play_event).await;
+//! let (media_id, play_event_id) = response.data.expect("play event recorded");
 //! # }
 //! ```
 

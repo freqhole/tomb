@@ -126,7 +126,6 @@ import {
   isCharnelMode,
   onConfigChanged,
   onEvent,
-  takePendingDeepLinks,
   fetchLocalNodeId,
   setLocalNodeIdValue,
   getTargetOs,
@@ -170,6 +169,7 @@ import { setDisableBackdropBlur } from "./services/backdropBlur";
 import { setDesktopBackgroundImagesEnabled } from "./services/desktopBackgroundImages";
 import { setDesktopEdgeSwipeNavigationEnabled } from "./services/desktopEdgeSwipeNavigation";
 import { recordSharedItemFromToken } from "./services/storage/sharedItems";
+import { startShareDeepLinks } from "./services/charnel/shareDeepLinks";
 import { isP2PRemote } from "./services/storage/types";
 import { checkPendingKnocks, showKnockCreatedToast } from "./services/toastNotices";
 import { useFetchPrecheckEnabledQuery } from "../music/hooks/useFetchPrecheckEnabled";
@@ -557,7 +557,7 @@ export function App() {
         extractShareTokenFromSearch(window.location.search) ??
         extractShareTokenFromHash(window.location.hash);
       if (token && token !== shareToken()) {
-        debug("App", `found share token: ${token.slice(0, 16)}...`);
+        debug("App", "found share link");
         void recordSharedItemFromToken(token);
         setShareToken(token);
       }
@@ -567,23 +567,13 @@ export function App() {
     onCleanup(() => window.removeEventListener("hashchange", handle));
   });
 
-  // tauri cold-start: drain any deep-link urls received before the spume
-  // event listener was wired up. step 16 of SEND_TO_REMOTE_PLAN.
   onMount(() => {
     if (!isCharnelMode()) return;
-    void (async () => {
-      const urls = await takePendingDeepLinks();
-      for (const url of urls) {
-        const token = extractDeepLinkShareToken(url);
-        if (token) {
-          debug("App", `cold-start deep link token: ${token.slice(0, 16)}...`);
-          void recordSharedItemFromToken(token);
-          setShareToken(token);
-          // only one resolver modal at a time; subsequent urls are dropped.
-          break;
-        }
-      }
-    })();
+    const stop = startShareDeepLinks({
+      open: setShareToken,
+      record: (token) => { void recordSharedItemFromToken(token); },
+    });
+    onCleanup(stop);
   });
 
   // tauri: cache the local iroh node id so share links + send-to-remote
@@ -916,20 +906,6 @@ export function App() {
           await swapPlayerBackend();
         })();
         break;
-
-      case "share-link-received": {
-        // os handed off a `freqhole://o/<token>` url. extract token and
-        // route through the same ResolveShareModal flow used for web urls.
-        const token = extractDeepLinkShareToken(event.data.url);
-        if (token) {
-          debug("App", `deep link share token: ${token.slice(0, 16)}...`);
-          void recordSharedItemFromToken(token);
-          setShareToken(token);
-        } else {
-          debug("App", `deep link without share token: ${event.data.url}`);
-        }
-        break;
-      }
 
       case "update-check-result": {
         // result of the desktop "check for updates" menu action.
@@ -2340,18 +2316,4 @@ async function expandPathsToVideoFiles(paths: string[]): Promise<string[]> {
     await collectVideoFiles(path);
   }
   return videoFilePaths;
-}
-
-/**
- * extract a share token from a `freqhole://` deep-link url.
- * accepts both `freqhole://o/<token>` and `freqhole://share/<token>` shapes
- * for forward-compat. returns null if the url isn't recognized.
- */
-function extractDeepLinkShareToken(url: string): string | null {
-  if (!url) return null;
-  // strip scheme — `URL` parsing on custom schemes is inconsistent across
-  // platforms, so do it by hand.
-  const stripped = url.replace(/^freqhole:\/\//i, "");
-  const m = stripped.match(/^(?:o|share)\/([^?#/]+)/i);
-  return m ? m[1] : null;
 }

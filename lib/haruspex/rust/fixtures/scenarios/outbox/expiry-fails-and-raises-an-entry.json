@@ -1,0 +1,18 @@
+{
+  "name": "expiry-fails-and-raises-an-entry",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo", "ttlMs": 20000 } },
+    { "advance": "19s" },
+    { "peer": "nancy", "expect": { "outbox": { "pending": 1, "failed": 0, "failures": [] } } },
+    { "advance": "1s" },
+    { "peer": "nancy", "do": "retryOutbox", "args": { "id": "one", "refused": { "reason": "expired" } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "outbox": {
+      "pending": 0, "failed": 1,
+      "items": [{ "id": "one", "status": "failed", "attempts": 1, "lastError": "expired", "nextInMs": null }],
+      "failures": [{ "id": "one", "kind": "request-failed", "action": "retry" }]
+    } } }
+  ]
+}

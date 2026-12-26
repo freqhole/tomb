@@ -64,8 +64,14 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use haruspex::acl::AclEvaluator;
+use haruspex::acl::GrantStore;
+use haruspex::acl::Resource;
+use haruspex::acl::Role;
+use haruspex::acl::RoleGrant;
+use haruspex::acl::Subject;
+use haruspex::group::GroupStore;
 use haruspex::identity::Identity;
-use haruspex::stores::{GrantStore, GroupStore, IdentityStore, Resource, Role, RoleGrant, Subject};
+use haruspex::identity::IdentityStore;
 use haruspex::testing::{grant_store, group_store, identity_store, open_in_memory};
 
 /// backfill one instance-scope grant per `(identity_id, role)` legacy

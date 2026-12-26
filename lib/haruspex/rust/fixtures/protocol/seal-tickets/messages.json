@@ -1,0 +1,225 @@
+{
+  "comment": "seal tickets (plan 2.3), read by rust and ts. valid, invalid and passthrough cases are the haruspex:seal-tickets kinds through the additional-kinds registry: a valid case decodes and re-encodes to `expect`, an invalid case is rejected, a passthrough case is a namespaced type nobody registered. friend lists friend-request and friend-accept bodies carrying the optional `tickets` field (outside the signed statement); each decodes as a core message and re-encodes with `tickets` unchanged, malformed tickets included. inline runs the inline rule over `bundles` with `current_suite` and `room` bytes of serialized json; bundle and ticket keys are written sorted so both languages serialize them alike. check runs the carrier check of `tickets` from `sender` with the `proven` device set: `accepted` lists the indexes handed on, `refused` the refusals.",
+  "valid": [
+    {
+      "name": "an offer",
+      "input": {
+        "type": "haruspex:seal-tickets",
+        "v": 1,
+        "bundles": [
+          { "device": "d1", "identity": "alice", "tickets": [{ "bytes": "PN1", "kind": "normal", "suite": "mls-pq-1" }], "v": 1 }
+        ]
+      },
+      "expect": {
+        "type": "haruspex:seal-tickets",
+        "v": 1,
+        "bundles": [
+          { "device": "d1", "identity": "alice", "tickets": [{ "bytes": "PN1", "kind": "normal", "suite": "mls-pq-1" }], "v": 1 }
+        ]
+      }
+    },
+    {
+      "name": "an empty offer",
+      "input": { "type": "haruspex:seal-tickets", "v": 1, "bundles": [] },
+      "expect": { "type": "haruspex:seal-tickets", "v": 1, "bundles": [] }
+    },
+    {
+      "name": "a request naming devices",
+      "input": { "type": "haruspex:seal-tickets-request", "v": 1, "devices": ["d1", "d2"] },
+      "expect": { "type": "haruspex:seal-tickets-request", "v": 1, "devices": ["d1", "d2"] }
+    },
+    {
+      "name": "a request for every device",
+      "input": { "type": "haruspex:seal-tickets-request", "v": 1, "devices": [] },
+      "expect": { "type": "haruspex:seal-tickets-request", "v": 1, "devices": [] }
+    }
+  ],
+  "invalid": [
+    { "name": "an offer without a version", "input": { "type": "haruspex:seal-tickets", "bundles": [] } },
+    { "name": "an offer of version 0", "input": { "type": "haruspex:seal-tickets", "v": 0, "bundles": [] } },
+    { "name": "an offer whose bundle is not an object", "input": { "type": "haruspex:seal-tickets", "v": 1, "bundles": ["d1"] } },
+    {
+      "name": "an offer of seventeen bundles",
+      "input": { "type": "haruspex:seal-tickets", "v": 1, "bundles": [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}] }
+    },
+    { "name": "a request without devices", "input": { "type": "haruspex:seal-tickets-request", "v": 1 } },
+    { "name": "a request naming an empty device", "input": { "type": "haruspex:seal-tickets-request", "v": 1, "devices": [""] } },
+    {
+      "name": "a request naming a device of 129 characters",
+      "input": {
+        "type": "haruspex:seal-tickets-request",
+        "v": 1,
+        "devices": ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
+      }
+    },
+    {
+      "name": "a request naming seventeen devices",
+      "input": {
+        "type": "haruspex:seal-tickets-request",
+        "v": 1,
+        "devices": ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q"]
+      }
+    }
+  ],
+  "passthrough": [
+    {
+      "name": "an unregistered haruspex kind",
+      "input": { "type": "haruspex:seal-tickets-later", "v": 1 }
+    }
+  ],
+  "friend": [
+    {
+      "name": "a friend request with tickets",
+      "input": {
+        "v": 1,
+        "type": "friend-request",
+        "fromNodeId": "node-abc123",
+        "fromUsername": "alice",
+        "tickets": [
+          { "device": "d1", "identity": "alice", "tickets": [{ "bytes": "PN1", "kind": "normal", "suite": "mls-pq-1" }], "v": 1 }
+        ]
+      }
+    },
+    {
+      "name": "a friend accept with tickets",
+      "input": {
+        "v": 1,
+        "type": "friend-accept",
+        "fromNodeId": "node-abc123",
+        "fromUsername": "bob",
+        "tickets": [
+          { "device": "d3", "identity": "bob", "tickets": [{ "bytes": "CN3", "kind": "normal", "suite": "mls-1" }], "v": 1 }
+        ]
+      }
+    },
+    {
+      "name": "a friend request with malformed tickets still reads",
+      "input": { "v": 1, "type": "friend-request", "fromNodeId": "node-abc123", "fromUsername": "alice", "tickets": "nope" }
+    }
+  ],
+  "bundles": [
+    {
+      "device": "d1",
+      "identity": "alice",
+      "tickets": [
+        { "bytes": "PL1", "kind": "last_resort", "suite": "mls-pq-1" },
+        { "bytes": "PN1", "kind": "normal", "suite": "mls-pq-1" },
+        { "bytes": "CN1", "kind": "normal", "suite": "mls-1" }
+      ],
+      "v": 1
+    },
+    {
+      "device": "d2",
+      "identity": "alice",
+      "tickets": [
+        { "bytes": "PL2", "kind": "last_resort", "suite": "mls-pq-1" },
+        { "bytes": "PN2", "kind": "normal", "suite": "mls-pq-1" },
+        { "bytes": "CN2", "kind": "normal", "suite": "mls-1" }
+      ],
+      "v": 1
+    }
+  ],
+  "inline": [
+    {
+      "name": "everything fits, the current suite first, normal before the last resort",
+      "current_suite": "mls-pq-1",
+      "room": 16384,
+      "expect": { "d1": ["PN1", "PL1", "CN1"], "d2": ["PN2", "PL2", "CN2"] }
+    },
+    {
+      "name": "the current suite leads even when carried second",
+      "current_suite": "mls-1",
+      "room": 16384,
+      "expect": { "d1": ["CN1", "PN1", "PL1"], "d2": ["CN2", "PN2", "PL2"] }
+    },
+    {
+      "name": "one current-suite ticket per device before a second",
+      "current_suite": "mls-pq-1",
+      "room": 240,
+      "expect": { "d1": ["PN1"], "d2": ["PN2"] }
+    },
+    {
+      "name": "a ticket that does not fit is skipped, a later smaller one still rides",
+      "current_suite": "mls-pq-1",
+      "room": 260,
+      "expect": { "d1": ["PN1", "CN1"], "d2": ["PN2"] }
+    },
+    {
+      "name": "without a current suite the suites keep their carried order",
+      "current_suite": null,
+      "room": 16384,
+      "expect": { "d1": ["PN1", "PL1", "CN1"], "d2": ["PN2", "PL2", "CN2"] }
+    },
+    {
+      "name": "a room too small for one ticket inlines nothing",
+      "current_suite": "mls-pq-1",
+      "room": 50,
+      "expect": {}
+    }
+  ],
+  "check": [
+    {
+      "name": "a bundle of a proven device is handed on",
+      "sender": "alice",
+      "proven": ["d1"],
+      "tickets": [
+        { "device": "d1", "identity": "alice", "tickets": [{ "bytes": "PN1", "kind": "normal", "suite": "mls-pq-1" }], "v": 1 }
+      ],
+      "accepted": [0],
+      "refused": []
+    },
+    {
+      "name": "a bundle claiming another identity is refused",
+      "sender": "alice",
+      "proven": ["d1"],
+      "tickets": [
+        { "device": "d1", "identity": "mallory", "tickets": [{ "bytes": "PN1", "kind": "normal", "suite": "mls-pq-1" }], "v": 1 }
+      ],
+      "accepted": [],
+      "refused": [{ "index": 0, "device": "d1", "reason": "wrong_identity" }]
+    },
+    {
+      "name": "a bundle of a device the sender has not proven is refused",
+      "sender": "alice",
+      "proven": ["d1"],
+      "tickets": [
+        { "device": "d1", "identity": "alice", "tickets": [], "v": 1 },
+        { "device": "d2", "identity": "alice", "tickets": [{ "bytes": "PN2", "kind": "normal", "suite": "mls-pq-1" }], "v": 1 }
+      ],
+      "accepted": [0],
+      "refused": [{ "index": 1, "device": "d2", "reason": "device_not_proven" }]
+    },
+    {
+      "name": "tickets that are not a list are malformed",
+      "sender": "alice",
+      "proven": ["d1"],
+      "tickets": "nope",
+      "accepted": [],
+      "refused": [{ "index": 0, "reason": "malformed" }]
+    },
+    {
+      "name": "a bundle of another version or with a bad ticket entry is malformed",
+      "sender": "alice",
+      "proven": ["d1"],
+      "tickets": [
+        { "device": "d1", "identity": "alice", "tickets": [], "v": 2 },
+        { "device": "d1", "identity": "alice", "tickets": [{ "bytes": "PN1", "kind": "spare", "suite": "mls-pq-1" }], "v": 1 },
+        5
+      ],
+      "accepted": [],
+      "refused": [
+        { "index": 0, "reason": "malformed" },
+        { "index": 1, "reason": "malformed" },
+        { "index": 2, "reason": "malformed" }
+      ]
+    },
+    {
+      "name": "absent tickets are nothing to check",
+      "sender": "alice",
+      "proven": ["d1"],
+      "tickets": null,
+      "accepted": [],
+      "refused": []
+    }
+  ]
+}

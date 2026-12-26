@@ -1,0 +1,7 @@
+{
+  "version": 6,
+  "shares": [
+    { "id": "record-swap", "from": "sluggo", "to": "nancy", "app": "radio", "title": "record swap playlist", "payloadRef": { "target": "app", "url": "radio://playlist/record-swap" } },
+    { "id": "flea-market", "from": "rollo", "to": "nancy", "app": "maps", "title": "flea market map", "payloadRef": { "target": "web", "url": "https://example.com/maps/flea-market" } }
+  ]
+}

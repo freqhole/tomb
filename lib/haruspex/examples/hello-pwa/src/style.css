@@ -1,0 +1,2 @@
+body { margin: 0; background: var(--hx-background); color: var(--hx-text); font-family: var(--hx-font); }
+#root { block-size: 100dvh; overflow: hidden; }

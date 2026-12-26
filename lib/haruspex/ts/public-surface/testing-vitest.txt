@@ -1,0 +1,11 @@
+FAKE_AUTHENTICATION_CHALLENGE
+FAKE_CEREMONY_DEPS
+FAKE_CREDENTIAL
+FAKE_REGISTRATION_CHALLENGE
+createFakeEndpointAdapter
+createFakeWebauthnTransport
+loadProtocolFixture
+loadProtocolFixtures
+resetFakeCeremonyDeps
+setupFakeIndexedDB
+teardownFakeIndexedDB

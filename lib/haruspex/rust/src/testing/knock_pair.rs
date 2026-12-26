@@ -17,14 +17,13 @@ use std::collections::HashMap;
 
 use uuid::Uuid;
 
+use crate::acl::Role;
+use crate::knock::sqlite::SqliteKnockStore;
+use crate::knock::{
+    KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore,
+};
 use crate::protocol::codec::{read_message, write_message, CodecError};
 use crate::protocol::messages::{CoreMessage, FriendzMessage, WireKnockScope};
-use crate::sqlite::SqliteKnockStore;
-use crate::stores::grant_store::Role;
-use crate::stores::knock_store::{
-    KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus,
-};
-use crate::stores::KnockStore;
 
 use super::open_in_memory;
 
@@ -89,6 +88,7 @@ impl KnockPeer {
             username: None,
             message,
             scope: WireKnockScope::from_store(scope),
+            ext: None,
         });
         write_message(&mut self.stream, &msg).await?;
         Ok(record)
@@ -155,7 +155,46 @@ impl KnockPeer {
             granted_role: granted_role.map(|r| r.as_str().to_string()),
             at: now,
         };
-        let mut record = self.store.record_decision(local_id, decision).await?;
+        let current = self
+            .store
+            .get_knock(local_id)
+            .await?
+            .ok_or(crate::error::StoreError::NotFound)?;
+        let mut record = match current.direction {
+            KnockDirection::Outbound => self.store.record_decision(local_id, decision).await?,
+            KnockDirection::Inbound if outcome == KnockStatus::Accepted => {
+                let claim = KnockDecision {
+                    granted_role: None,
+                    ..decision
+                };
+                let claim_id = self
+                    .store
+                    .claim_decision(local_id, claim)
+                    .await?
+                    .ok_or(crate::error::StoreError::KnockDecisionUnavailable)?;
+                if !self.store.start_accept_effect(local_id, claim_id).await? {
+                    return Err(crate::error::StoreError::KnockDecisionUnavailable.into());
+                }
+                self.store
+                    .complete_decision(
+                        local_id,
+                        claim_id,
+                        granted_role.map(|r| r.as_str().to_string()),
+                    )
+                    .await?
+            }
+            KnockDirection::Inbound if outcome == KnockStatus::Denied => self
+                .store
+                .reject_decision(local_id, decision)
+                .await?
+                .ok_or(crate::error::StoreError::KnockDecisionUnavailable)?,
+            KnockDirection::Inbound => {
+                return Err(crate::error::StoreError::Conflict(
+                    "scripted inbound decisions must be accepted or denied".to_string(),
+                )
+                .into());
+            }
+        };
         record.id = knock_id;
 
         let msg = FriendzMessage::Core(CoreMessage::KnockOutcome {

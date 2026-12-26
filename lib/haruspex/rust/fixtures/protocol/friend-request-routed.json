@@ -1,0 +1,11 @@
+{
+    "v": 1,
+    "type": "friend-request",
+    "fromNodeId": "node-abc123",
+    "fromUsername": "alice",
+    "bio": "hello",
+    "requestId": "request-1",
+    "sentAt": 1000,
+    "expiresAt": 86401000,
+    "message": "we met at the show"
+}

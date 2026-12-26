@@ -1,0 +1,25 @@
+{
+  "name": "unknown-agent-allowed-by-default",
+  "cast": ["nancy", "rollo"],
+  "policy": {
+    "onUnknown": "allow",
+    "rules": [{ "agent": "skein", "min": "1.0.0" }]
+  },
+  "peers": {
+    "nancy": { "agent": { "name": "skein", "version": "1.3.0" }, "notice": { "kind": "ok" } },
+    "rollo": { "relays": ["nancy"], "notice": { "kind": "ok" } }
+  },
+  "steps": [
+    { "settle": true },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    {
+      "peer": "nancy",
+      "expect": { "requests": { "incoming": [{ "from": "rollo", "status": "pending" }] }, "versionNotices": { "$length": 0 } }
+    },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "rollo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "rollo", "status": "accepted" }], "versionNotices": { "$length": 0 } } }
+  ]
+}

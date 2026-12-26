@@ -1,0 +1,240 @@
+use std::{collections::BTreeMap, future::poll_fn, io, task::Poll};
+
+use serde::Serialize;
+use serde_json::Value;
+
+use super::{
+    cast_key, CastName, Fields, LoopbackNetwork, ManualClock, Scenario, ScenarioPeer, ScenarioStep,
+};
+
+/// the host-built world; the runner does not interpret declared peer setup.
+pub struct ScenarioEnv<P> {
+    peers: BTreeMap<CastName, P>,
+    pub clock: ManualClock,
+    pub network: LoopbackNetwork,
+}
+
+impl<P: ScenarioPeer> ScenarioEnv<P> {
+    pub fn new(
+        peers: impl IntoIterator<Item = P>,
+        clock: ManualClock,
+        network: LoopbackNetwork,
+    ) -> Self {
+        Self {
+            peers: peers.into_iter().map(|peer| (peer.name(), peer)).collect(),
+            clock,
+            network,
+        }
+    }
+
+    pub fn peer(&self, name: CastName) -> Result<&P, ScenarioError> {
+        self.peers
+            .get(&name)
+            .ok_or(ScenarioError::MissingPeer(name.as_str()))
+    }
+
+    pub async fn settle(&self) -> Result<(), ScenarioError> {
+        self.network.settle().await?;
+        for _ in 0..3 {
+            let mut waiting: Vec<_> = self.peers.values().map(ScenarioPeer::idle).collect();
+            let mut failure = None;
+            poll_fn(|cx| {
+                waiting.retain_mut(|idle| match idle.as_mut().poll(cx) {
+                    Poll::Pending => true,
+                    Poll::Ready(result) => {
+                        if let Err(error) = result {
+                            failure.get_or_insert(error);
+                        }
+                        false
+                    }
+                });
+                if waiting.is_empty() {
+                    Poll::Ready(())
+                } else {
+                    Poll::Pending
+                }
+            })
+            .await;
+            if let Some(error) = failure {
+                return Err(ScenarioError::Adapter(error));
+            }
+            self.network.settle().await?;
+        }
+        Ok(())
+    }
+}
+
+/// an infrastructure failure, as distinct from a failed command or expectation.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum ScenarioError {
+    #[error("no scenario adapter for {0}")]
+    MissingPeer(&'static str),
+    #[error("scenario adapter failed: {0}")]
+    Adapter(String),
+    #[error("scenario network failed: {0}")]
+    Network(#[from] io::Error),
+    #[error("cannot advance scenario clock: {0}")]
+    Clock(&'static str),
+    #[error("cannot serialize scenario view: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// a failed expectation carries the expected and actual snapshots as compact JSON text.
+#[derive(Debug, Serialize)]
+#[non_exhaustive]
+pub struct ScenarioStepResult {
+    pub index: usize,
+    pub step: ScenarioStep,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actual: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[non_exhaustive]
+pub struct ScenarioReport {
+    pub name: String,
+    pub ok: bool,
+    pub steps: Vec<ScenarioStepResult>,
+}
+
+/// a scenario cursor; taking `&mut self` prevents overlapping steps and resets.
+pub struct ScenarioStepper<'a, P> {
+    scenario: &'a Scenario,
+    env: &'a ScenarioEnv<P>,
+    index: usize,
+}
+
+impl<'a, P: ScenarioPeer> ScenarioStepper<'a, P> {
+    pub fn new(scenario: &'a Scenario, env: &'a ScenarioEnv<P>) -> Self {
+        Self {
+            scenario,
+            env,
+            index: 0,
+        }
+    }
+
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    pub fn done(&self) -> bool {
+        self.index >= self.scenario.steps.len()
+    }
+
+    /// rewinds only the cursor; build a fresh environment to replay side effects.
+    pub fn reset(&mut self) {
+        self.index = 0;
+    }
+
+    pub async fn next(&mut self) -> Result<Option<ScenarioStepResult>, ScenarioError> {
+        let Some(step) = self.scenario.steps.get(self.index) else {
+            return Ok(None);
+        };
+        let mut result = ScenarioStepResult {
+            index: self.index,
+            step: step.clone(),
+            ok: true,
+            message: None,
+            expected: None,
+            actual: None,
+        };
+        let env = self.env;
+        match step {
+            ScenarioStep::Do {
+                peer,
+                command,
+                args,
+            } => {
+                let empty = Fields::new();
+                result.message = env
+                    .peer(*peer)?
+                    .run(command, args.as_ref().unwrap_or(&empty))
+                    .await
+                    .err();
+            }
+            ScenarioStep::Expect { peer, expect } => {
+                let view = env
+                    .peer(*peer)?
+                    .view()
+                    .await
+                    .map_err(ScenarioError::Adapter)?;
+                let actual = serde_json::to_value(&view)?;
+                if !object_matches(expect, &actual) {
+                    let expected = serde_json::to_string(expect)?;
+                    let actual = serde_json::to_string(&view)?;
+                    result.message = Some(format!("expected {expected} but got {actual}"));
+                    result.expected = Some(expected);
+                    result.actual = Some(actual);
+                }
+            }
+            ScenarioStep::Settle { .. } => env.settle().await?,
+            ScenarioStep::Advance { advance } => {
+                env.network.settle().await?;
+                env.clock
+                    .advance(advance.millis())
+                    .map_err(ScenarioError::Clock)?;
+                env.settle().await?;
+            }
+            ScenarioStep::Offline { offline } => env.network.set_online(cast_key(*offline), false),
+            ScenarioStep::Online { online } => env.network.set_online(cast_key(*online), true),
+            ScenarioStep::Restart { restart } => {
+                env.peer(*restart)?
+                    .restart()
+                    .await
+                    .map_err(ScenarioError::Adapter)?;
+            }
+        }
+        result.ok = result.message.is_none();
+        self.index += 1;
+        Ok(Some(result))
+    }
+}
+
+/// runs every step even after failed assertions or commands; infrastructure errors stop the run.
+pub async fn run_scenario<P: ScenarioPeer>(
+    scenario: &Scenario,
+    env: &ScenarioEnv<P>,
+) -> Result<ScenarioReport, ScenarioError> {
+    let mut stepper = ScenarioStepper::new(scenario, env);
+    let mut steps = Vec::with_capacity(scenario.steps.len());
+    while let Some(result) = stepper.next().await? {
+        steps.push(result);
+    }
+    Ok(ScenarioReport {
+        name: scenario.name.clone(),
+        ok: steps.iter().all(|step| step.ok),
+        steps,
+    })
+}
+
+pub(super) fn object_matches(expected: &Fields, actual: &Value) -> bool {
+    match actual {
+        Value::Array(values) => {
+            expected.len() == 1
+                && expected.get("$length").and_then(Value::as_f64) == Some(values.len() as f64)
+        }
+        Value::Object(actual) => expected
+            .iter()
+            .all(|(key, value)| actual.get(key).is_some_and(|actual| matches(value, actual))),
+        _ => false,
+    }
+}
+
+pub(super) fn matches(expected: &Value, actual: &Value) -> bool {
+    match expected {
+        Value::Array(expected) => actual.as_array().is_some_and(|actual| {
+            expected
+                .iter()
+                .all(|item| actual.iter().any(|value| matches(item, value)))
+        }),
+        Value::Object(expected) => object_matches(expected, actual),
+        Value::Number(expected) => expected.as_f64() == actual.as_f64(),
+        _ => expected == actual,
+    }
+}

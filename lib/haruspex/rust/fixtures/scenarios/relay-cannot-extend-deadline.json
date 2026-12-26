@@ -1,0 +1,23 @@
+{
+  "name": "relay-cannot-extend-deadline",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "rollo": { "alters": "expiry" }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "advance": "61d" },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } }, "friends": [{ "peer": "rollo", "status": "accepted" }], "findings": ["friend_statement_expired"] } },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": { "$length": 0 } } } }
+  ]
+}

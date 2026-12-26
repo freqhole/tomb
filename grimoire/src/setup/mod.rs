@@ -6,6 +6,7 @@
 mod checks;
 mod defaults;
 mod embedded_assets;
+mod inspect;
 mod service;
 
 pub use checks::{check_dependencies, smoke_test_ffmpeg, DependencyStatus};
@@ -14,4 +15,7 @@ pub use embedded_assets::{
     extract_spume_to, has_embedded_spume, update_spume_to, ExtractResult, UpdateSpumeError,
     UpdateSpumeResult, SPUME_DIST,
 };
-pub use service::{ScanDir, SetupConfig, SetupResult, SetupService, SYSTEM_ROOT_USERNAME};
+pub use inspect::{inspect_data_dir, inspect_root_user, DataDirReport, DatabaseReport};
+pub use service::{
+    ScanDir, SetupConfig, SetupError, SetupResult, SetupService, SYSTEM_ROOT_USERNAME,
+};

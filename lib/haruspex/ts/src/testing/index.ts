@@ -1,32 +1,42 @@
-// exported test utilities: doubles and fixtures consuming apps use in
-// their own suites instead of re-rolling mocks. no restriction on what
-// this subpath imports at runtime (it is only ever imported by test
-// files), but its exports stay framework-free - none of these doubles
-// need solid-js.
-
-export { makeIdentity, makeIdentities } from "./identity-fixtures.js";
-export {
-  createFakeWebauthnTransport,
-  FAKE_CEREMONY_DEPS,
-  FAKE_CREDENTIAL,
-  FAKE_REGISTRATION_CHALLENGE,
-  FAKE_AUTHENTICATION_CHALLENGE,
-  resetFakeCeremonyDeps,
-} from "./webauthn-mocks.js";
+// browser-safe testing fixtures. helpers that need vitest, node builtins or
+// fake-indexeddb are exported from `./vitest.ts` (`@freqhole/haruspex/testing/vitest`).
+export { makeIdentity, makeIdentities } from "./fixtures/identity-fixtures.js";
 export {
   makeKnockScope,
   makeKnockRecord,
   makeKnockDecision,
   makeKnockRecords,
-} from "./knock-fixtures.js";
+} from "./fixtures/knock-fixtures.js";
 export {
   makeFriendDirectoryEntry,
   makeFriendDirectoryEntries,
   makeSavedRemote,
   makePendingRemote,
-  createFakeEndpointAdapter,
   type SavedRemote,
   type PendingRemote,
-} from "./state-fixtures.js";
-export { loadProtocolFixtures, loadProtocolFixture } from "./protocol-fixtures.js";
-export { setupFakeIndexedDB, teardownFakeIndexedDB } from "./idb-harness.js";
+} from "./fixtures/state-data-fixtures.js";
+export { MemoryGrantPreview, MemoryStrongAuthorizer } from "./doubles/knock-authorizer.js";
+export {
+  makeGroupSummary,
+  makeGroupMember,
+  makeLychgateAccountState,
+  type LychgateAccountStateData,
+  type LychgateAccountStateCommands,
+} from "./doubles/group-doubles.js";
+export {
+  createLychgateClientDouble,
+  createLychgateSelectionDouble,
+  type LychgateClientDoubleOptions,
+  type LychgateSelectionDoubleOptions,
+} from "./doubles/lychgate-doubles.js";
+export { storyPeople, addFriendStage, addFriendStateFixtures } from "./fixtures/view-model-fixtures.js";
+export { friendListStage, friendRequestsStage } from "./fixtures/friends-requests-fixtures.js";
+export { createManualClock } from "./peer/clock.js";
+export { createLoopbackNetwork } from "./peer/loopback.js";
+export { createHttpChannel } from "./peer/bridge-channel.js";
+export { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario, settleScenario } from "./peer/scenario.js";
+export { buildAddressWorld, buildWorld, countingTransport, castDirectory } from "./peer/world.js";
+export { buildScenarioWorld } from "./peer/scenario-world.js";
+export { expectDeclaredNotices, previousPeers, type DeclaredScenario } from "./peer/declared.js";
+export { cast, castByKey, castKey, castSigner, createSeqIds } from "./peer/cast.js";
+export { createBootstrapTestPorts, createMemoryBootstrapStore } from "./bootstrap/ports.js";

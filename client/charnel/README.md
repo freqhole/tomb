@@ -22,7 +22,9 @@ the tauri app embeds grimoire directly for wizard operations (config creation, u
 ## development
 
 ```bash
-# from client/tauri/
+# from the workspace root, build the shared UI dependencies first
+make build-libs
+cd client/charnel
 npm install
 npm run tauri dev
 ```

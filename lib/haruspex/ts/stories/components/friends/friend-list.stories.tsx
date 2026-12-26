@@ -1,0 +1,143 @@
+import { FriendList, FriendsMixed, type FriendListViewModel, type FriendView, type PersonView } from "@freqhole/haruspex/solid/ui";
+import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { storyTranslator } from "../../_support/pseudo";
+
+// made-up people, generated so the same count always gives the same list.
+const names = ["ada", "bea", "cal", "dot", "eli", "fay", "gus", "hal", "ida", "jo", "kit", "lou", "mae", "ned", "ole", "pia", "quin", "rae", "sol", "tess"];
+const tones: PersonView["tone"][] = ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"];
+const tagPool = ["neighbors", "record club", "family", "swap meet"];
+const bios = ["", "tapes, zines and long walks", "here for the record swaps and the gossip about pressings, which goes on and on", "", "mostly offline"];
+const presences: FriendView["presence"][] = ["online", "offline", "offline", "nearby", "offline", "unknown", "online"];
+const MINUTE = 60_000;
+const group = { id: "tape-exchange", name: "tape exchange", description: "weekly tape swaps", role: "admin" as const };
+
+function generated(count: number): FriendListViewModel {
+  const friends = Array.from({ length: count }, (_, index): FriendView => {
+    const name = index < names.length ? names[index]! : `${names[index % names.length]} ${Math.floor(index / names.length) + 1}`;
+    const tags = index === 0 ? ["neighbors", "record club"] : index % 3 === 0 ? [tagPool[index % tagPool.length]!] : [];
+    return {
+      person: {
+        id: `generated-${index}`,
+        name,
+        initials: name[0]!.toUpperCase(),
+        tone: tones[index % tones.length]!,
+        description: "",
+        bio: bios[index % bios.length],
+        ext: index % 4 === 0 ? { chat: 1 } : undefined,
+      },
+      presence: presences[index % presences.length]!,
+      alias: index === 2 ? "cal from upstairs" : undefined,
+      lastSeenAt: Date.now() - (index + 1) * 37 * MINUTE,
+      tags,
+    };
+  });
+  return { groups: [{ id: "all", heading: "friends", friends }] };
+}
+
+const meta = {
+  title: "Components/Friends/Friend list",
+  component: FriendList,
+  tags: ["autodocs"],
+  args: { model: generated(7), onOpen: fn(), ariaLabel: "friends" },
+  parameters: {
+    docs: { description: { component: "online and nearby friends appear once under their first matching tag, or in the untagged section. offline friends have a separate accordion. holding a filter pill keeps only that pill on. search matches names and aliases; a row opens the friend's detail." } },
+    haruspex: { flow: "F4", matrix: [6, 9] },
+  },
+  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args}
+    groupList={args.model.groups.length ? [{ group, owned: true }] : undefined}
+    statusOf={friend => friend.person.id === "generated-0" ? "listening to a new record" : undefined} /></div>,
+} satisfies Meta<typeof FriendList>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Seven: Story = {
+  name: "seven people",
+  parameters: { docs: { description: { story: "a small list with presence on each avatar, an offline accordion that starts collapsed, and a friend with two tags." } } },
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const list = within(await canvas.findByRole("list", { name: "friends" }));
+    const offline = list.getByRole("button", { name: new RegExp(`^${t("friends-list-offline")}`) });
+    await expect(offline).toHaveAttribute("aria-expanded", "false");
+    await expect(list.queryByText("bea")).toBeNull();
+    await userEvent.click(offline);
+    await expect(await list.findByText("bea")).toBeVisible();
+    await userEvent.click(list.getByRole("button", { name: /^ada online$/ }));
+    await expect(args.onOpen).toHaveBeenCalledWith("generated-0");
+    await expect(list.getByText("listening to a new record")).toBeVisible();
+    const filters = within(canvas.getByRole("group", { name: t("friends-list-filters") }));
+    await expect(filters.queryByRole("button", { name: t("friends-list-offline") })).not.toBeInTheDocument();
+    await userEvent.click(filters.getByRole("button", { name: "record club" }));
+    await expect(list.getByRole("button", { name: /^record club/ })).toBeVisible();
+    await expect(list.getAllByText("ada")).toHaveLength(1);
+    await userEvent.click(filters.getByRole("button", { name: "neighbors" }));
+    await expect(list.getByRole("button", { name: /^neighbors/ })).toBeVisible();
+    await expect(list.getAllByText("ada")).toHaveLength(1);
+    // holding a pill, or opening its context menu, keeps only that pill on.
+    const pill = (name: string) => filters.getByRole("button", { name });
+    await expect(pill(t("groups-list"))).toHaveAttribute("aria-pressed", "true");
+    await userEvent.pointer({ keys: "[MouseLeft>]", target: pill("record club") });
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await userEvent.pointer({ keys: "[/MouseLeft]", target: pill("record club") });
+    for (const [name, pressed] of [["record club", "true"], ["neighbors", "false"], [t("groups-list"), "false"]]) {
+      await expect(pill(name)).toHaveAttribute("aria-pressed", pressed);
+    }
+    await userEvent.pointer({ keys: "[MouseRight]", target: pill("neighbors") });
+    await expect(pill("neighbors")).toHaveAttribute("aria-pressed", "true");
+    await expect(pill("record club")).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(pill(t("groups-list")));
+    await expect(pill(t("groups-list"))).toHaveAttribute("aria-pressed", "true");
+  },
+};
+
+export const Sixty: Story = {
+  name: "sixty people",
+  args: { model: generated(60) },
+  parameters: { docs: { description: { story: "search by name or alias; the clear button empties the field and every friend comes back." } } },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const search = canvas.getByRole("searchbox", { name: t("friends-list-search") });
+    const rows = () => canvasElement.querySelectorAll('[role="listitem"]').length;
+    await waitFor(() => expect(rows()).toBeGreaterThan(2));
+    await userEvent.type(search, "upstairs");
+    // the matching friend is offline, so the offline header shows above them, open while searching.
+    await waitFor(() => expect(rows()).toBe(2));
+    await expect(canvas.getByText("cal")).toBeVisible();
+    await userEvent.clear(search);
+    await userEvent.type(search, "zzz");
+    await expect(await canvas.findByText(t("friends-list-no-match"))).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: t("list-search-clear") }));
+    await waitFor(() => expect(rows()).toBeGreaterThan(2));
+  },
+};
+
+export const TenThousand: Story = {
+  name: "ten thousand people",
+  args: { model: generated(10_000) },
+  parameters: { docs: { description: { story: "a long list renders only the rows in view; tag pills narrow it, and arrow keys move between rows." } } },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const chips = within(canvas.getByRole("group", { name: t("friends-list-filters") }));
+    const list = await canvas.findByRole("list", { name: "friends" });
+    await waitFor(() => expect(list).toHaveAttribute("data-windowed", "true"));
+    await expect(list.querySelectorAll("[data-index]").length).toBeLessThan(60);
+    const family = chips.getByRole("button", { name: /^family/ });
+    await userEvent.click(family);
+    await expect(family).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(within(list).getByRole("button", { name: /^family/ })).toBeVisible());
+    const first = list.querySelector<HTMLElement>("[data-index]")!;
+    first.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => expect(canvasElement.ownerDocument.activeElement?.getAttribute("data-index")).toBe("1"));
+  },
+};
+
+export const Empty: Story = {
+  name: "empty",
+  args: { model: { groups: [] } },
+  parameters: { docs: { description: { story: "the list explains where accepted requests will appear." } } },
+};

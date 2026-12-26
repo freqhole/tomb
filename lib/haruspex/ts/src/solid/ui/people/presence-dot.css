@@ -1,0 +1,4 @@
+.hx-presence { display: inline-flex; align-items: center; gap: var(--hx-space-2); color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-presence__dot { inline-size: var(--hx-space-2); block-size: var(--hx-space-2); flex: none; border-radius: var(--hx-radius-full); background: var(--hx-text-muted); }
+.hx-presence[data-presence="online"] .hx-presence__dot { background: var(--hx-success); }
+.hx-presence[data-presence="nearby"] .hx-presence__dot { background: var(--hx-accent); }

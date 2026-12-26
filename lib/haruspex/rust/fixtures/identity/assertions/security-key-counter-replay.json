@@ -1,0 +1,7 @@
+{
+  "name": "security key counter replay",
+  "credential_kind": "fido_security_key",
+  "stored_counter": 41,
+  "assertion_counter": 41,
+  "expected": "security_key_counter_replay"
+}

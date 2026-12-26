@@ -1,0 +1,18 @@
+{
+  "name": "pending-requests-limit-drops-oldest",
+  "cast": ["nancy", "sluggo", "fritzi", "rollo"],
+  "peers": { "nancy": { "limits": { "pendingRequests": 2 } } },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "advance": "1s" },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "advance": "1s" },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "incoming": { "$length": 2 } }, "findings": ["pending_requests_full"] } },
+    { "peer": "nancy", "expect": { "requests": { "incoming": [{ "from": "fritzi" }, { "from": "rollo" }] } } },
+    { "peer": "nancy", "expect": { "limits": { "effective": { "pendingRequests": 2 }, "current": { "pendingRequests": 2 } } } }
+  ]
+}

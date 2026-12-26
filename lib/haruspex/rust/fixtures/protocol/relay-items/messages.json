@@ -1,0 +1,192 @@
+{
+  "comment": "the four relay messages, read by rust and ts through the additional-kinds registry. a valid case decodes and re-encodes to `expect`. an invalid case is a registered kind whose body is rejected. a passthrough case is a namespaced type nobody registered, handed to the app unchanged. reserved lists types an app may not register. payload_repeat_a replaces the payload (of the put, or of every item) with that many 'A' characters, in input and expect; repeat_items repeats the first item that many times, in input and expect.",
+  "valid": [
+    {
+      "name": "a put",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "haruspex:friend-request",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "eyJhIjoxfQ"
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "haruspex:friend-request",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "eyJhIjoxfQ"
+      }
+    },
+    {
+      "name": "a put without a version reads as version one",
+      "input": {
+        "type": "haruspex:relay-put",
+        "kind": "app:note",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": ""
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "app:note",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": ""
+      }
+    },
+    {
+      "name": "a put of exactly 16 KiB",
+      "payload_repeat_a": 21846,
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "haruspex:friend-request",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": ""
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "haruspex:friend-request",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": ""
+      }
+    },
+    {
+      "name": "an ack that stored",
+      "input": { "type": "haruspex:relay-ack", "v": 1, "id": "a1b2", "result": "stored" },
+      "expect": { "type": "haruspex:relay-ack", "v": 1, "id": "a1b2", "result": "stored" }
+    },
+    {
+      "name": "an ack refusing a forged statement",
+      "input": { "type": "haruspex:relay-ack", "v": 1, "id": "a1b2", "result": "refused", "reason": "invalid" },
+      "expect": { "type": "haruspex:relay-ack", "v": 1, "id": "a1b2", "result": "refused", "reason": "invalid" }
+    },
+    {
+      "name": "a batch of two items",
+      "input": {
+        "type": "haruspex:relay-items",
+        "v": 1,
+        "items": [
+          { "id": "a1", "kind": "haruspex:friend-request", "payload": "eyJhIjoxfQ" },
+          { "id": "b2", "kind": "haruspex:friend-outcome", "payload": "e30" }
+        ]
+      },
+      "expect": {
+        "type": "haruspex:relay-items",
+        "v": 1,
+        "items": [
+          { "id": "a1", "kind": "haruspex:friend-request", "payload": "eyJhIjoxfQ" },
+          { "id": "b2", "kind": "haruspex:friend-outcome", "payload": "e30" }
+        ]
+      }
+    },
+    {
+      "name": "a batch of twenty items",
+      "repeat_items": 20,
+      "input": {
+        "type": "haruspex:relay-items",
+        "v": 1,
+        "items": [{ "id": "a1", "kind": "haruspex:friend-request", "payload": "e30" }]
+      },
+      "expect": {
+        "type": "haruspex:relay-items",
+        "v": 1,
+        "items": [{ "id": "a1", "kind": "haruspex:friend-request", "payload": "e30" }]
+      }
+    },
+    {
+      "name": "the ids taken",
+      "input": { "type": "haruspex:relay-taken", "v": 1, "ids": ["a1", "b2"] },
+      "expect": { "type": "haruspex:relay-taken", "v": 1, "ids": ["a1", "b2"] }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "a payload over 16 KiB",
+      "payload_repeat_a": 21848,
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "haruspex:friend-request",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": ""
+      }
+    },
+    {
+      "name": "an item payload over 16 KiB",
+      "payload_repeat_a": 21848,
+      "input": {
+        "type": "haruspex:relay-items",
+        "v": 1,
+        "items": [{ "id": "a1", "kind": "haruspex:friend-request", "payload": "" }]
+      }
+    },
+    {
+      "name": "twenty-one items",
+      "repeat_items": 21,
+      "input": {
+        "type": "haruspex:relay-items",
+        "v": 1,
+        "items": [{ "id": "a1", "kind": "haruspex:friend-request", "payload": "e30" }]
+      }
+    },
+    {
+      "name": "a padded payload",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "haruspex:friend-request",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "eyJhIjoxfQ=="
+      }
+    },
+    {
+      "name": "a payload outside the url-safe alphabet",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "haruspex:friend-request",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "ey+/"
+      }
+    },
+    {
+      "name": "a put without a target",
+      "input": { "type": "haruspex:relay-put", "v": 1, "kind": "haruspex:friend-request", "payload": "e30" }
+    },
+    {
+      "name": "an empty kind",
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 1,
+        "kind": "",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "payload": "e30"
+      }
+    },
+    {
+      "name": "an unknown ack result",
+      "input": { "type": "haruspex:relay-ack", "v": 1, "id": "a1b2", "result": "lost" }
+    },
+    {
+      "name": "an unknown refusal reason",
+      "input": { "type": "haruspex:relay-ack", "v": 1, "id": "a1b2", "result": "refused", "reason": "busy" }
+    },
+    {
+      "name": "taken ids that are not text",
+      "input": { "type": "haruspex:relay-taken", "v": 1, "ids": [1] }
+    }
+  ],
+  "passthrough": [
+    {
+      "name": "an unregistered app kind",
+      "input": { "type": "app:relay-put", "kind": "anything" }
+    },
+    {
+      "name": "an unregistered haruspex kind",
+      "input": { "type": "haruspex:inbox-item", "v": 1 }
+    }
+  ],
+  "reserved": ["haruspex:relay-put", "haruspex:anything"]
+}

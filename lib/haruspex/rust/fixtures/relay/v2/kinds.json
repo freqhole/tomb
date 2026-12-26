@@ -1,0 +1,75 @@
+{
+  "about": "the relay kinds registry, one row per kind a relay holds, read by rust (relay/kinds.rs) and ts (seal/kinds.ts). caps are defaults an operator or app overrides through its relay policy, never protocol constants. a kind with no row is refused kind_not_allowed. an absent cap leaves only the relay-wide caps; an absent defaultTtlMs means the deadline signed inside the payload.",
+  "kinds": [
+    {
+      "kind": "haruspex:friend-request",
+      "suites": ["none"],
+      "delivery": "queue",
+      "target": "identity",
+      "handOver": "friends",
+      "caps": {
+        "maxPayloadBytes": 16384,
+        "maxTtlMs": 5184000000,
+        "maxItemsPerTarget": 20,
+        "maxItemsPerPeer": 50
+      }
+    },
+    {
+      "kind": "haruspex:friend-outcome",
+      "suites": ["none"],
+      "delivery": "queue",
+      "target": "identity",
+      "handOver": "friends",
+      "caps": {
+        "maxPayloadBytes": 16384,
+        "maxTtlMs": 5184000000,
+        "maxItemsPerTarget": 20,
+        "maxItemsPerPeer": 50
+      }
+    },
+    {
+      "kind": "haruspex:mls",
+      "suites": ["mls-1", "mls-pq-1"],
+      "delivery": "queue",
+      "target": "device",
+      "handOver": "friends",
+      "caps": {
+        "maxPayloadBytes": 65536,
+        "defaultTtlMs": 2592000000,
+        "maxTtlMs": 5184000000,
+        "maxItemsPerTarget": 500,
+        "maxBytesPerTarget": 8388608,
+        "maxItemsPerPeer": 1000,
+        "poolBytes": 67108864
+      }
+    },
+    {
+      "kind": "haruspex:app",
+      "suites": ["hpke-1", "hpke-pq-1"],
+      "delivery": "queue_or_slot",
+      "target": "device",
+      "handOver": "friends",
+      "caps": {
+        "maxPayloadBytes": 65536,
+        "defaultTtlMs": 1209600000,
+        "maxTtlMs": 5184000000,
+        "maxItemsPerTarget": 100,
+        "maxBytesPerTarget": 4194304
+      }
+    },
+    {
+      "kind": "haruspex:backup",
+      "suites": ["key-1"],
+      "delivery": "slot",
+      "target": "locator",
+      "handOver": "write_key_on_hub",
+      "caps": {
+        "maxPayloadBytes": 1048576,
+        "defaultTtlMs": 7776000000,
+        "maxTtlMs": 31536000000,
+        "maxItemsPerTarget": 1,
+        "poolBytes": 268435456
+      }
+    }
+  ]
+}

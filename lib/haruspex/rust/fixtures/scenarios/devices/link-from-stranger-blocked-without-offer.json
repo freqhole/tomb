@@ -1,0 +1,13 @@
+{
+  "name": "link-from-stranger-blocked-without-offer",
+  "cast": ["nancy.phone", "nancy", "fritzi"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone", "reachability": "friends" }
+  },
+  "steps": [
+    { "peer": "fritzi", "do": "probe", "args": { "to": "nancy.phone", "message": "device-link" } },
+    { "settle": true },
+    { "peer": "fritzi", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "nancy.phone", "expect": { "findings": ["reachability_dropped"], "friends": { "$length": 0 } } }
+  ]
+}

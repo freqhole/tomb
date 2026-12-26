@@ -283,9 +283,7 @@ impl RemoteRepository {
     }
 
     /// delete a remote by id. returns true if a row was removed. never
-    /// matches a pending row, even on an id collision (defensive - the id
-    /// namespaces don't actually overlap in practice, see pending_remotez's
-    /// own doc comment).
+    /// matches a pending row, even on an id collision.
     pub async fn remove(&self, remote_id: &str) -> GrimoireResult<bool> {
         let pool = database::connect().await?;
 

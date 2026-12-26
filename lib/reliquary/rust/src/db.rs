@@ -66,10 +66,15 @@ pub async fn open_at(db_path: &Path) -> Result<SqlitePool, DbError> {
         .connect_with(options)
         .await?;
 
-    sqlx::migrate!("./migrations").run(&pool).await?;
+    MIGRATOR.run(&pool).await?;
 
     Ok(pool)
 }
+
+/// reliquary's embedded migrations, exposed so a host can check how far a
+/// database file is (for example before taking a backup) without opening it,
+/// which would apply them.
+pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 #[cfg(test)]
 pub(crate) async fn open_in_memory() -> SqlitePool {

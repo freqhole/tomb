@@ -245,8 +245,8 @@ pub async fn delete_image_handler(
     Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<DeleteImageRequest>,
 ) -> Result<Json<GrimoireResponse<()>>, ApiError> {
-    // check user role - only member (20) or lower can delete
-    if user.role.level() > grimoire::users::UserRole::Member.level() {
+    // viewers are read-only; members and above may delete
+    if !user.role.has_privilege(grimoire::users::UserRole::Member) {
         return Err(ApiError::Forbidden);
     }
 
@@ -293,8 +293,8 @@ pub async fn set_primary_image_handler(
     Extension(user): Extension<AuthenticatedUser>,
     Json(req): Json<SetPrimaryImageRequest>,
 ) -> Result<Json<GrimoireResponse<()>>, ApiError> {
-    // check user role - only member (20) or lower can modify images
-    if user.role.level() > grimoire::users::UserRole::Member.level() {
+    // viewers are read-only; members and above may modify images
+    if !user.role.has_privilege(grimoire::users::UserRole::Member) {
         return Err(ApiError::Forbidden);
     }
 

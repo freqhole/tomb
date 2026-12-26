@@ -1,0 +1,21 @@
+{
+  "allowed_request_modes": [],
+  "allowed_relayed_requests": [],
+  "allowed_gossip_invites": [],
+  "allowed_share_audiences": [],
+  "accept_minimum_action": "accept",
+  "allowed_accept_conditions": [],
+  "allowed_profile_fields": [],
+  "profile_rules": {"display_name_max_chars":64,"bio_max_chars":500,"bio_max_lines":8,"avatar_max_bytes":1474560},
+  "relay_scope": {"friends":false,"groups":{"mode":"only","ids":[]}},
+  "allowed_namespaces": {"default_rule":"drop","overrides":{}},
+  "allowed_kinds": {"default_rule":"drop","overrides":[]},
+  "max_item_bytes": 1,
+  "max_batch_bytes": 1,
+  "max_ttl_days": 1,
+  "max_outcome_retention_days": 1,
+  "max_requests_per_peer_per_hour": 1,
+  "min_tombstone_retain_days": null,
+  "allowed_knock_accept_from": [],
+  "max_knock_retry_after_hours": 1
+}

@@ -1,0 +1,24 @@
+{
+  "name": "profile-ext-namespaces-independent",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "ext": { "game": { "v": 1, "level": 3 } } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "ext": { "notes": { "v": 1, "text": "private" } } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "ext": { "game": { "v": 2, "level": 4 } } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "ext": { "game": { "level": 5 } } }, "refused": "ext_invalid" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "profile": { "ext": "game:2,notes:1" } } },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "ext": "game:2" } } } },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "ext": "game:2" } } },
+    { "peer": "fritzi", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "expect": { "profileReply": { "ext": "" } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "ext": { "notes": null } } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "profile": { "ext": "game:2" } } }
+  ]
+}

@@ -60,7 +60,7 @@ impl PeerRole {
 // `PairingCode` below is just a thin, portable mirror of grimoire's
 // `InviteCode` (code string + granted role) for rendering the
 // qr/pin - `tty::pairing` is what actually creates/validates codes via
-// `grimoire::users::UserService`.
+// `grimoire::users` provisioning functions.
 // ---------------------------------------------------------------------
 
 /// the invite code this player is currently displaying for pairing -

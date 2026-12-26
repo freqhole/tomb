@@ -1,0 +1,163 @@
+import type { PeerKey } from "../identity/foundation/types.js";
+import { acceptMiddenStream, openMiddenStream } from "./midden-stream.js";
+import type { MiddenNodeLike, MiddenStream } from "./midden-stream.js";
+import { nodeIdFromPeerKey, peerKeyFromNodeId } from "./node-key.js";
+import type { DialError, Stream, Transport, TransportStatus } from "./ports.js";
+
+export interface MiddenTransport extends Transport {
+  /** incoming streams rejected because their node id has no unambiguous mapping. */
+  readonly unmappableNodeIds: number;
+}
+
+export interface MiddenTransportOptions {
+  node: MiddenNodeLike & { node_id(): string };
+  self: PeerKey;
+  book?: { lookup(peer: PeerKey): string | undefined };
+  alpn?: string;
+  maxMessageBytes?: number;
+}
+
+function asStream(stream: MiddenStream): Stream {
+  return {
+    send: frame => stream.send(frame),
+    async *frames() {
+      for (;;) {
+        const frame = await stream.receive();
+        if (frame === null) return;
+        yield frame;
+      }
+    },
+    close: () => stream.close(),
+  };
+}
+
+function dialError(error: unknown): DialError {
+  const detail = error instanceof Error ? error.message : String(error);
+  const kind = /timed?\s*out|timeout/i.test(detail) ? "timeout"
+    : /refused/i.test(detail) ? "refused" : "unreachable";
+  return { kind, detail };
+}
+
+/**
+ * the transport proves the remote holds the node key; the device key is that key, so
+ * `from` needs no further proof. other schemes are refused until the table or signed
+ * bind strategy supports them. register the ALPN in `extra_alpns` and give this transport
+ * exclusive use of `accept()`. after cancel, a pending accept closes its stream unless
+ * a replacement handler has been registered.
+ */
+export function createMiddenTransport(options: MiddenTransportOptions): MiddenTransport {
+  const { node, self, book, maxMessageBytes } = options;
+  const alpn = options.alpn ?? "haruspex/1";
+  const selfNodeId = nodeIdFromPeerKey(self);
+  if (selfNodeId === undefined) throw new Error("unsupported device key");
+  if (node.node_id() !== selfNodeId) throw new Error("device key does not match node key");
+  if (maxMessageBytes !== undefined && (!Number.isSafeInteger(maxMessageBytes) || maxMessageBytes < 0)) {
+    throw new Error("invalid maximum message size");
+  }
+
+  let unmappableNodeIds = 0;
+  let registration: { handler: Parameters<Transport["onStream"]>[0] } | undefined;
+  let accepting = false;
+  let ended = false;
+  let nodeFreed = false;
+  let status: TransportStatus = "connecting";
+  const statusListeners = new Set<(status: TransportStatus) => void>();
+
+  function setStatus(next: TransportStatus): void {
+    if (status === next) return;
+    status = next;
+    for (const listener of statusListeners) listener(next);
+  }
+
+  async function acceptLoop(): Promise<void> {
+    try {
+      while (registration && !ended) {
+        const stream = await acceptMiddenStream(node, options);
+        if (stream === null) {
+          ended = true;
+          break;
+        }
+        const registered = registration;
+        if (!registered || stream.alpn !== alpn) {
+          stream.close();
+          continue;
+        }
+        const from = peerKeyFromNodeId(stream.peerNodeId);
+        if (from === undefined) {
+          unmappableNodeIds++;
+          stream.close();
+          continue;
+        }
+        void Promise.resolve().then(() => {
+          if (registration !== registered) {
+            stream.close();
+            return;
+          }
+          return registered.handler(from, asStream(stream));
+        }).catch(error => {
+          stream.close();
+          console.error("midden stream handler failed", error);
+        });
+      }
+    } catch (error) {
+      if (!ended) console.error("midden accept failed", error);
+      ended = true;
+    } finally {
+      accepting = false;
+      setStatus(ended || !registration ? "offline" : "connecting");
+    }
+  }
+
+  function startAccepting(): void {
+    if (accepting || ended) return;
+    accepting = true;
+    setStatus("online");
+    void acceptLoop();
+  }
+
+  return {
+    self,
+    get unmappableNodeIds() { return unmappableNodeIds; },
+    status: () => status,
+    subscribeStatus(listener) {
+      statusListeners.add(listener);
+      return () => { statusListeners.delete(listener); };
+    },
+    async dial(to) {
+      const nodeId = nodeIdFromPeerKey(to);
+      if (nodeId === undefined) return { ok: false, error: { kind: "refused", detail: "unsupported peer key" } };
+      try {
+        const stream = await openMiddenStream(node, book?.lookup(to) ?? nodeId, alpn, options);
+        if (stream.alpn !== alpn || peerKeyFromNodeId(stream.peerNodeId) !== to) {
+          stream.close();
+          return { ok: false, error: { kind: "refused", detail: "remote node key or ALPN does not match" } };
+        }
+        return { ok: true, stream: asStream(stream) };
+      } catch (error) {
+        return { ok: false, error: dialError(error) };
+      }
+    },
+    onStream(next) {
+      if (registration) throw new Error("midden transport already has a stream handler");
+      if (ended) throw new Error("midden accept loop has ended");
+      const current = { handler: next };
+      registration = current;
+      startAccepting();
+      if (accepting) setStatus("online");
+      return () => {
+        if (registration === current) {
+          registration = undefined;
+          setStatus("offline");
+        }
+      };
+    },
+    async shutdown() {
+      if (nodeFreed) return;
+      nodeFreed = true;
+      ended = true;
+      registration = undefined;
+      setStatus("offline");
+      node.free?.();
+    },
+  };
+}

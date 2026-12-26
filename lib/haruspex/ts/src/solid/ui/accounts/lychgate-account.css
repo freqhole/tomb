@@ -1,0 +1,72 @@
+.hx-lychgate-account {
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--hx-space-4);
+  width: min(100%, 32rem);
+  color: var(--hx-text);
+  font: var(--hx-type-body)/1.5 var(--hx-font);
+}
+.hx-lychgate-account *, .hx-lychgate-account *::before, .hx-lychgate-account *::after { box-sizing: border-box; }
+.hx-lychgate-account h2, .hx-lychgate-account h3, .hx-lychgate-account p { margin: 0; }
+.hx-lychgate-account h2 { font-size: var(--hx-type-heading); line-height: 1.2; }
+.hx-lychgate-account h3 { font-size: var(--hx-type-body); }
+.hx-lychgate-account p { color: var(--hx-text-muted); }
+.hx-lychgate-account code { color: var(--hx-text); font-size: var(--hx-type-small); overflow-wrap: anywhere; }
+.hx-lychgate-account :is(form, section, div:not(.hx-person, .hx-person__copy)) { display: grid; gap: var(--hx-space-4); }
+.hx-lychgate-account section section { padding-top: var(--hx-space-4); border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-lychgate-account label { display: grid; gap: var(--hx-space-2); font-weight: 600; }
+.hx-lychgate-account label small { color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 400; }
+.hx-lychgate-account input {
+  width: 100%;
+  padding: var(--hx-space-3);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: inherit;
+  font-weight: 400;
+}
+.hx-lychgate-account input::placeholder { color: var(--hx-text-muted); }
+.hx-lychgate-account input:disabled { opacity: 0.6; }
+.hx-lychgate-account [role="alert"] {
+  padding: var(--hx-space-3);
+  border: var(--hx-border-thin) solid var(--hx-danger);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-danger);
+}
+.hx-lychgate-account button {
+  justify-self: start;
+  padding: var(--hx-space-2) var(--hx-space-4);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity var(--hx-motion-fast);
+}
+.hx-lychgate-account form > button:not(.hx-button--secondary), .hx-lychgate-account .hx-button--primary {
+  border-color: var(--hx-accent);
+  background: var(--hx-accent);
+  color: var(--hx-accent-contrast);
+}
+.hx-lychgate-account .hx-button { width: 100%; padding: var(--hx-space-3) var(--hx-space-4); }
+.hx-lychgate-account p > button { padding: 0; border: 0; background: none; color: var(--hx-accent); }
+.hx-lychgate-account ul { display: grid; gap: var(--hx-space-2); margin: 0; padding: 0; list-style: none; }
+.hx-lychgate-account li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hx-space-2);
+  padding: var(--hx-space-3);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+}
+.hx-lychgate-account li > span:first-child { flex: 1 1 auto; }
+.hx-lychgate-account li > span + span { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-lychgate-account li button { padding: var(--hx-space-1) var(--hx-space-3); background: var(--hx-surface); font-size: var(--hx-type-small); }
+.hx-lychgate-account button:disabled { opacity: 0.6; cursor: not-allowed; }
+.hx-lychgate-account button:focus-visible, .hx-lychgate-account input:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }

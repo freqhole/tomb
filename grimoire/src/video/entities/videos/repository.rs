@@ -368,8 +368,6 @@ pub async fn get_video_with_metadata(
         blob_width: Option<i64>,
         blob_height: Option<i64>,
         blob_metadata: String,
-        created_by_username: Option<String>,
-        updated_by_username: Option<String>,
         images: String,
         renditions: String,
         play_count: Option<i64>,
@@ -403,8 +401,6 @@ pub async fn get_video_with_metadata(
             b.width as blob_width,
             b.height as blob_height,
             COALESCE(b.metadata, '{}') as blob_metadata,
-            cu.username as created_by_username,
-            uu.username as updated_by_username,
             COALESCE((SELECT json_group_array(json_object('blob_id', media_blob_id, 'is_primary', is_primary, 'blob_type', blob_type))
              FROM (SELECT media_blob_id, is_primary, blob_type FROM entity_imagez
                    WHERE entity_type = 'video' AND entity_id = v.id
@@ -422,8 +418,6 @@ pub async fn get_video_with_metadata(
             EXISTS (SELECT 1 FROM library_offline_blob_view o WHERE o.blob_id = v.media_blob_id) as is_offline
          FROM videoz v
          LEFT JOIN media_blobz b ON v.media_blob_id = b.id
-         LEFT JOIN user_accountz cu ON v.created_by = cu.id
-         LEFT JOIN user_accountz uu ON v.updated_by = uu.id
          WHERE v.id = ? AND v.deleted_at IS NULL"#,
     )
     .bind(id)
@@ -486,10 +480,25 @@ pub async fn get_video_with_metadata(
         is_offline: row.is_offline,
     };
 
+    let usernames = crate::users::directory::usernames_for(
+        [video.created_by.clone(), video.updated_by.clone()]
+            .into_iter()
+            .flatten()
+            .collect(),
+    )
+    .await
+    .unwrap_or_default();
+
     let video_with_metadata = crate::video::VideoWithMetadata {
+        created_by_username: video
+            .created_by
+            .as_ref()
+            .and_then(|id| usernames.get(id).cloned()),
+        updated_by_username: video
+            .updated_by
+            .as_ref()
+            .and_then(|id| usernames.get(id).cloned()),
         video,
-        created_by_username: row.created_by_username,
-        updated_by_username: row.updated_by_username,
         blob_size: row.blob_size,
         blob_width: row.blob_width,
         blob_height: row.blob_height,

@@ -370,6 +370,7 @@ async fn mobile_auto_init(
 
     // run the same setup service the desktop wizard uses
     let setup_config = grimoire::setup::SetupConfig {
+        existing_data_confirmation: None,
         control_socket_enabled: false,
         config_path: config_path.clone(),
         data_dir: data_dir.clone(),
@@ -418,13 +419,15 @@ async fn mobile_auto_init(
         );
 
         // create a default admin user for mobile
-        let user_service = grimoire::users::UserService::new();
         let admin_request = grimoire::users::CreateUserRequest {
             username: "admin".to_string(),
             role: Some(grimoire::users::UserRole::Admin),
             invite_code: None,
         };
-        match user_service.register_user(&admin_request).await.data {
+        match grimoire::users::provision::register_user(&admin_request)
+            .await
+            .data
+        {
             Some(user) => {
                 if let Err(e) = app_config::save_admin_user(app_handle, &user.id, &user.username) {
                     tracing::warn!(error = %e, "failed to save admin user to app config");
@@ -1146,7 +1149,7 @@ pub fn run() {
             if let Ok(Some(urls)) = app.deep_link().get_current() {
                 let pending = app.state::<PendingDeepLinks>().inner().clone();
                 for url in urls {
-                    tracing::info!(url = %url, "deep link cold start");
+                    tracing::info!("deep link cold start");
                     pending.push(url.to_string());
                 }
             }
@@ -1156,7 +1159,7 @@ pub fn run() {
                 let pending = url_handle.state::<PendingDeepLinks>().inner().clone();
                 for url in event.urls() {
                     let url_string = url.to_string();
-                    tracing::info!(url = %url_string, "deep link received");
+                    tracing::info!("deep link received");
                     // always queue so a slow main-window startup still picks it up.
                     pending.push(url_string.clone());
                     // emit immediately too — the listener may already be live.
@@ -1649,6 +1652,7 @@ pub fn run() {
             commands::validate_and_set_ffmpeg_path,
             commands::validate_and_set_ytdlp_path,
             commands::get_setup_defaults,
+            commands::inspect_setup_dir,
             commands::run_setup_core,
             commands::create_admin_user,
             commands::get_default_data_dir,

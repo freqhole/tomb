@@ -1,0 +1,55 @@
+.sb-cast-frame {
+  position: relative;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: calc(var(--hx-space-6) + var(--hx-space-1)) var(--hx-space-3) var(--hx-space-3);
+  background: var(--hx-surface);
+  color: var(--hx-text);
+  border: 1px solid var(--hx-border);
+  border-radius: var(--hx-radius-md);
+  font-family: var(--hx-font);
+}
+.sb-stage-pane { flex: 0 0 min(100%, 24rem); margin-block-start: var(--hx-space-4); }
+.sb-stage-pane .hx-social-panel-root:has(> .sb-stage-flyout) { display: grid; width: 100%; min-width: 0; }
+.hx-social-panel-root > .sb-stage-flyout[id] { position: static; width: 100%; min-inline-size: 0; }
+.sb-stage-flyout > .hx-panel-popover { width: 100%; }
+.sb-cast-frame--person {
+  --sb-cast-mix: 12%;
+  background: color-mix(in srgb, var(--sb-cast-accent) var(--sb-cast-mix), var(--hx-surface));
+}
+[data-theme="light"] .sb-cast-frame--person { --sb-cast-mix: 9%; }
+.sb-cast-frame__heading {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: var(--hx-space-3);
+  display: flex;
+  transform: translateY(-50%);
+  flex-wrap: wrap;
+  align-items: center;
+  width: fit-content;
+  max-width: calc(100% - var(--hx-space-6));
+  gap: var(--hx-space-2);
+  margin: 0;
+  padding: 0 var(--hx-space-2);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface);
+  color: var(--hx-text-muted);
+  font-size: var(--hx-type-small);
+  font-weight: 700;
+  font-variant-caps: all-small-caps;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.sb-cast-frame--person > .sb-cast-frame__heading {
+  background: color-mix(in srgb, var(--sb-cast-accent) var(--sb-cast-mix), var(--hx-surface));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sb-cast-accent) 55%, var(--hx-surface));
+  color: color-mix(in srgb, var(--sb-cast-accent) 35%, var(--hx-text));
+}
+.sb-cast-frame__device {
+  padding-inline: var(--hx-space-2);
+  background: var(--hx-surface-raised);
+  border: 1px solid var(--hx-border);
+  border-radius: var(--hx-radius-md);
+  color: var(--hx-text-muted);
+}

@@ -1,20 +1,24 @@
 //! in-process fixtures and fake stores for consumer test suites, behind the
 //! `test-utils` feature.
 //!
-//! per PHASE_4_HARUSPEX_RUST.md's "examples + testing exports" section, this
-//! module ships exactly five things: [`open_in_memory`] (an in-memory
-//! `SqlitePool` with haruspex's full migration set applied), plain
-//! constructor functions wrapping every sqlite store impl over a
-//! caller-supplied pool (so a test can share one in-memory db across
-//! several stores - the evaluator, for instance, needs `GrantStore` and
-//! `GroupStore` over the same db), [`fake_challenge_store`] (a scripted,
-//! non-sqlite `ChallengeStore`), [`knock_pair`] (two knock stores wired over
-//! an in-memory duplex channel simulating the transport), and
-//! [`evaluator_fixture`] (a pre-seeded `AclEvaluator` for acl tests).
+//! [`open_in_memory`] applies the migrations to one pool that store fixtures can share.
+//! the peer module adds deterministic time, transport and scenario execution.
 
 mod evaluator_fixture;
 mod fake_challenge_store;
 mod knock_pair;
+
+#[cfg(feature = "test-utils")]
+pub mod peer;
+#[cfg(feature = "test-utils")]
+mod serve_bridge;
+#[cfg(feature = "test-utils")]
+pub use serve_bridge::serve_bridge;
+
+#[cfg(test)]
+pub(crate) mod conformance;
+#[cfg(test)]
+mod memory_friend_store;
 
 pub use evaluator_fixture::{evaluator_fixture, EvaluatorFixture};
 pub use fake_challenge_store::{fake_challenge_store, FakeChallengeStore};
@@ -22,10 +26,14 @@ pub use knock_pair::{knock_pair, KnockExchangeError, KnockPair, KnockPeer};
 
 use sqlx::SqlitePool;
 
-use crate::sqlite::{
-    SqliteCredentialStore, SqliteFriendStore, SqliteGrantStore, SqliteGroupStore,
-    SqliteIdentityStore, SqliteInviteStore, SqliteKnockStore, SqlitePeerDirectory,
-};
+use crate::acl::sqlite::SqliteGrantStore;
+use crate::credential::sqlite::SqliteCredentialStore;
+use crate::friend::sqlite::SqliteFriendStore;
+use crate::group::sqlite::SqliteGroupStore;
+use crate::identity::sqlite::SqliteIdentityStore;
+use crate::invite::sqlite::SqliteInviteStore;
+use crate::knock::sqlite::SqliteKnockStore;
+use crate::profile::sqlite::SqlitePeerDirectory;
 
 /// an in-memory sqlite pool with haruspex's full migration set applied -
 /// the base every constructor in this module builds on. each call opens a
@@ -108,9 +116,12 @@ mod tests {
 
         // exercised together against the SAME db - this is the whole point
         // of taking `&SqlitePool` rather than opening a fresh pool per call.
+        use crate::acl::GrantStore;
+        use crate::acl::Role;
+        use crate::acl::{Resource, RoleGrant, Subject};
+        use crate::group::GroupStore;
         use crate::identity::Identity;
-        use crate::stores::grant_store::{Resource, RoleGrant, Subject};
-        use crate::stores::{GrantStore, GroupStore, IdentityStore, Role};
+        use crate::identity::IdentityStore;
         use uuid::Uuid;
 
         let identity = Identity {

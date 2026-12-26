@@ -1147,8 +1147,7 @@ pub(crate) async fn query_songs_with_pool(
         .collect();
 
     if let Err(err) =
-        usernames::enrich_song_usernames(&pool, songs.iter_mut().map(|s| &mut s.song).collect())
-            .await
+        usernames::enrich_song_usernames(songs.iter_mut().map(|s| &mut s.song).collect()).await
     {
         return GrimoireResponse::failure("Failed to resolve usernames", vec![err.into()]);
     }
@@ -1419,8 +1418,7 @@ pub(crate) async fn query_albums_with_pool(
         .collect();
 
     if let Err(err) =
-        usernames::enrich_album_usernames(&pool, albums.iter_mut().map(|a| &mut a.album).collect())
-            .await
+        usernames::enrich_album_usernames(albums.iter_mut().map(|a| &mut a.album).collect()).await
     {
         return GrimoireResponse::failure("Failed to resolve usernames", vec![err.into()]);
     }

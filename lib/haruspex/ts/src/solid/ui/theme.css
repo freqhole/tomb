@@ -1,0 +1,242 @@
+@import "./people/person-row.css";
+@import "./presentation/presentation-card.css";
+@import "./people/profile-card.css";
+@import "./people/status-badge.css";
+@import "./friends/add-friend-sheet.css";
+@import "./access/group-panel.css";
+@import "./access/knock-request-fields.css";
+@import "./connections/pending-connections.css";
+@import "./connections/peer-server-summary.css";
+@import "./accounts/auth-form.css";
+@import "./accounts/lychgate-selector.css";
+@import "./accounts/lychgate-account.css";
+@import "./list/list.css";
+@import "./list-tools/list-tools.css";
+@import "./chat/chat.css";
+@import "./chat/inline/chat-inline.css";
+@import "./chat/chat-extras.css";
+@import "./chat/reactions/reactions.css";
+@import "./chat/thread/thread.css";
+@import "./chat/tab/chat-tab.css";
+@import "./emoji-picker/emoji-picker.css";
+@import "./people/member-avatar-stack.css";
+@import "./first-run/first-run.css";
+@import "./inbox/app-card.css";
+@import "./inbox/inbox-panel.css";
+@import "./inbox/share-list.css";
+@import "./consent/app-consent.css";
+@import "./apps/apps.css";
+@import "./people/presence-dot.css";
+@import "./friends/friend-list.css";
+@import "./friends/friend-row.css";
+@import "./friends/friend-detail.css";
+@import "./panel-shell/panel-shell.css";
+@import "./social-panel/workspace.css";
+@import "./profile/accent-swatch-row.css";
+@import "./profile/profile.css";
+@import "./profile/avatar-picker.css";
+@import "./requests/request-card.css";
+@import "./requests/request-list.css";
+@import "./shared/empty-state.css";
+@import "./shared/flow.css";
+@import "./network/network.css";
+@import "./devices/devices.css";
+@import "./settings/settings.css";
+@import "./settings/hub/settings-hub.css";
+@import "./primitives/primitives.css";
+@import "./patterns/patterns.css";
+
+.hx-inbox-panel nav {
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hx-border) transparent;
+  background:
+    linear-gradient(to right, var(--hx-surface) 30%, transparent) left / 1.5rem 100% local,
+    linear-gradient(to left, var(--hx-surface) 30%, transparent) right / 1.5rem 100% local,
+    linear-gradient(to right, color-mix(in srgb, var(--hx-text) 18%, transparent), transparent) left / 0.6rem 100% scroll,
+    linear-gradient(to left, color-mix(in srgb, var(--hx-text) 18%, transparent), transparent) right / 0.6rem 100% scroll;
+  background-repeat: no-repeat;
+}
+.hx-inbox-panel nav button {
+  flex: none;
+  white-space: nowrap;
+}
+.hx-inbox-panel nav button:focus-visible { outline-offset: var(--hx-border-focus-inset); }
+
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --hx-background: #000000;
+  --hx-surface: #141414;
+  --hx-surface-raised: #1a1a1a;
+  --hx-border: #383838;
+  --hx-text: #ffffff;
+  --hx-text-muted: #b7b7b7;
+  --hx-accent: #b00082;
+  --hx-accent-text: #ec59bc;
+  --hx-accent-contrast: #ffffff;
+  --hx-danger: #ff667f;
+  --hx-danger-fill: #d33d57;
+  --hx-success: #00ff88;
+  --hx-warning: #ffaa00;
+  --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.5);
+  /* profile accent swatches use these colors as opaque RGB values. */
+  --hx-avatar-pink: #ff8fe0;
+  --hx-avatar-violet: #cfb8ff;
+  --hx-avatar-blue: #a7d6ff;
+  --hx-avatar-green: #a9e5bf;
+  --hx-avatar-orange: #ffc696;
+  --hx-avatar-yellow: #f5e59d;
+  --hx-avatar-teal: #a7e6df;
+  --hx-avatar-rose: #ffb6c4;
+  --hx-avatar-text: #101010;
+  --hx-avatar-accent-dark-text: #000000;
+  --hx-avatar-accent-light-text: #ffffff;
+  --hx-space-half: 0.125rem;
+  --hx-space-1: 0.25rem;
+  --hx-space-1-half: 0.375rem;
+  --hx-space-2: 0.5rem;
+  --hx-space-3: 0.75rem;
+  --hx-space-4: 1rem;
+  --hx-space-6: 1.5rem;
+  --hx-space-8: 2rem;
+  --hx-social-panel-width: 28rem;
+  --hx-compact-preview-width: 20rem;
+  --hx-radius-sm: 0.375rem;
+  --hx-radius-md: 0.75rem;
+  --hx-radius-full: 999px;
+  --hx-font: system-ui, sans-serif;
+  --hx-type-small: 0.8rem;
+  --hx-type-body: 0.95rem;
+  --hx-type-heading: 1.5rem;
+  --hx-motion-fast: 120ms;
+
+  --hx-font-caption: 0.75rem;
+  --hx-font-label: 0.875rem;
+  --hx-font-body: 1rem;
+  --hx-font-title: 1.25rem;
+  --hx-font-heading: 1.5rem;
+  --hx-font-display: 2rem;
+  --hx-line-tight: 1.25;
+  --hx-line-body: 1.5;
+  --hx-gap-xs: var(--hx-space-1);
+  --hx-gap-sm: var(--hx-space-2);
+  --hx-gap-md: var(--hx-space-3);
+  --hx-gap-lg: var(--hx-space-4);
+  --hx-inset-sm: var(--hx-space-2);
+  --hx-inset-md: var(--hx-space-3);
+  --hx-inset-lg: var(--hx-space-4);
+  --hx-section-sm: var(--hx-space-4);
+  --hx-section-md: var(--hx-space-6);
+  --hx-section-lg: var(--hx-space-8);
+  --hx-control-size: 2.5rem;
+  --hx-people-row-size: 3.25rem;
+  --hx-icon-size: 1.25rem;
+  /* flush surfaces are square; controls and rows use sm, floating cards use lg.
+     the full radius is reserved for circular indicators and pill shapes. */
+  --hx-radius-none: 0;
+  --hx-radius-lg: var(--hx-radius-md);
+  --hx-border-thin: 1px;
+  --hx-border-focus: 2px;
+  --hx-border-focus-inset: calc(-1 * var(--hx-border-focus));
+  --hx-border-indicator: 3px;
+  --hx-border-emphasis: 4px;
+  --hx-visually-hidden-size: 1px;
+  /* local decoration and sticky controls, then page-level floating surfaces */
+  --hx-layer-behind: -1;
+  --hx-layer-decoration: 1;
+  --hx-layer-sticky: 2;
+  --hx-layer-panel: 20;
+  --hx-layer-overlay: 100;
+  --hx-layer-overlay-content: 101;
+  --hx-layer-flyout: 110;
+  --hx-focus: var(--hx-accent-text);
+  --hx-danger-on-fill: var(--hx-background);
+  --hx-motion-none: 0ms;
+  --hx-motion-normal: 200ms;
+  --hx-motion-slow: 320ms;
+  --hx-motion-loading: 1.2s;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --hx-background: #ffffff;
+  --hx-surface: #f4f4f4;
+  --hx-surface-raised: #ffffff;
+  --hx-border: #b8b8b8;
+  --hx-text: #171717;
+  --hx-text-muted: #555555;
+  /* the accent is magenta, 5.5:1 on white and 5.0:1 on the surface; tints mix from var(--hx-accent). */
+  --hx-accent: #c0139a;
+  --hx-accent-contrast: #ffffff;
+  --hx-danger: #ad1230;
+  --hx-success: #006d37;
+  --hx-warning: #805100;
+  --hx-focus: var(--hx-accent);
+  --hx-danger-on-fill: var(--hx-accent-contrast);
+  --hx-shadow-overlay: 0 10px 25px rgb(0 0 0 / 0.15);
+}
+
+:root, [data-theme] {
+  --hx-surface-panel: var(--hx-surface);
+  --hx-surface-inset: var(--hx-background);
+  --hx-control-border: var(--hx-text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root, [data-theme] {
+    --hx-motion-fast: var(--hx-motion-none);
+    --hx-motion-normal: var(--hx-motion-none);
+    --hx-motion-slow: var(--hx-motion-none);
+    --hx-motion-loading: var(--hx-motion-none);
+  }
+}
+
+.hx-button { padding: var(--hx-inset-sm) var(--hx-inset-lg); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); font: inherit; font-weight: 700; transition: opacity var(--hx-motion-fast); }
+.hx-button--primary { border-color: var(--hx-accent); background: var(--hx-accent); color: var(--hx-accent-contrast); }
+.hx-button--secondary { background: var(--hx-surface-raised); color: var(--hx-text); justify-self: start; }
+.hx-button:disabled { opacity: 0.6; }
+
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]) {
+  cursor: pointer;
+  transition: background var(--hx-motion-fast), border-color var(--hx-motion-fast), color var(--hx-motion-fast), filter var(--hx-motion-fast);
+}
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]):not(:disabled):not([aria-disabled="true"]):hover {
+  filter: brightness(1.08);
+}
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]):disabled,
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"])[aria-disabled="true"] {
+  cursor: not-allowed;
+  filter: none;
+}
+:where(button, [role="button"], [role="tab"], [role="option"], [role="radio"], [role="switch"], summary, a, label[for], input[type="file"]):focus-visible {
+  outline: var(--hx-border-focus) solid var(--hx-accent);
+  outline-offset: var(--hx-border-focus);
+}
+
+[data-theme="dark"] :is(
+  .hx-status,
+  .hx-eyebrow,
+  .hx-device-code,
+  .hx-auth-view__toggle,
+  .hx-chat-messages__unread,
+  .hx-friend-detail__back,
+  .hx-lychgate-account p > button,
+  .hx-chat-messages__message[data-direction="own"] .hx-chat-messages__sender,
+  .hx-chat-composer__tool:hover,
+  .hx-chat-composer__tool[data-active="true"],
+  .hx-chat-reaction-trigger:hover,
+  .hx-chat-reaction-trigger[aria-expanded="true"]
+) {
+  color: var(--hx-accent-text);
+}
+
+[data-theme="dark"] .hx-auth-view__toggle {
+  color: var(--hx-accent-text) !important;
+}
+
+[data-theme="dark"] .hx-friend-detail__button--danger {
+  background: var(--hx-danger-fill);
+  color: var(--hx-accent-contrast);
+}

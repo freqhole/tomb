@@ -7,6 +7,21 @@
 //! an in-memory duplex pair used in tests) works unchanged.
 
 use super::messages::FriendzMessage;
+use super::{
+    decode_with_registry, encode_with_registry, KindEntry, RegisteredKind, RegisteredMessage,
+};
+
+mod devices;
+mod gossip;
+mod resolve_sender;
+pub(super) use devices::authority;
+pub use devices::{
+    DeviceOpsMessage, FriendSignature, DEVICE_OPS_FEATURE, DEVICE_OPS_KINDS, DEVICE_OPS_VERSION,
+    MAX_DEVICE_OPS, MAX_DEVICE_OP_DEPS, MAX_FRIEND_AUTHORITY,
+};
+pub(crate) use gossip::decode_message_with_gossip;
+pub use gossip::{encode_gossip_digest, write_gossip_digest, GossipDigestSidecar};
+pub use resolve_sender::{resolve_sender, SenderResolution};
 
 /// maximum message size: 16 MB (generous for json text).
 const MAX_MESSAGE_SIZE: usize = 16 * 1024 * 1024;
@@ -30,6 +45,10 @@ pub enum CodecError {
 /// prefix.
 pub fn encode_message(msg: &FriendzMessage) -> Result<Vec<u8>, CodecError> {
     let json = serde_json::to_vec(msg)?;
+    frame_json(json)
+}
+
+fn frame_json(json: Vec<u8>) -> Result<Vec<u8>, CodecError> {
     if json.len() > MAX_MESSAGE_SIZE {
         return Err(CodecError::MessageTooLarge {
             size: json.len(),
@@ -41,6 +60,31 @@ pub fn encode_message(msg: &FriendzMessage) -> Result<Vec<u8>, CodecError> {
     buf.extend_from_slice(&len.to_be_bytes());
     buf.extend_from_slice(&json);
     Ok(buf)
+}
+
+/// serialize a message using shipped and additional registered kinds.
+pub fn encode_message_with_registry<M: RegisteredKind>(
+    msg: &RegisteredMessage<M>,
+    additional: &[KindEntry<M>],
+) -> Result<Vec<u8>, CodecError> {
+    frame_json(serde_json::to_vec(&encode_with_registry(msg, additional)?)?)
+}
+
+/// write a length-prefixed message using shipped and additional kinds.
+pub async fn write_message_with_registry<W, M>(
+    writer: &mut W,
+    msg: &RegisteredMessage<M>,
+    additional: &[KindEntry<M>],
+) -> Result<(), CodecError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    M: RegisteredKind,
+{
+    use tokio::io::AsyncWriteExt;
+    writer
+        .write_all(&encode_message_with_registry(msg, additional)?)
+        .await?;
+    Ok(())
 }
 
 /// write a length-prefixed message to an `AsyncWrite`.
@@ -104,10 +148,181 @@ pub async fn read_message<R: tokio::io::AsyncRead + Unpin>(
     Ok(msg)
 }
 
+/// read a length-prefixed message using shipped and additional kinds.
+pub async fn read_message_with_registry<R, M>(
+    reader: &mut R,
+    additional: &[KindEntry<M>],
+) -> Result<RegisteredMessage<M>, CodecError>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    M: RegisteredKind,
+{
+    let buf = read_raw_payload(reader).await?;
+    let value = serde_json::from_slice(&buf)?;
+    Ok(decode_with_registry(value, additional)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::protocol::messages::CoreMessage;
+    use crate::protocol::messages::{CoreMessage, UnsupportedReason};
+    use crate::record::{Ext, MAX_EXTRA_BYTES, MAX_EXTRA_DEPTH};
+    use serde_json::{json, Value};
+
+    fn profile_messages() -> Vec<Value> {
+        vec![
+            json!({"type": "profile-response", "username": "alice", "bio": "", "avatarDataUrl": ""}),
+            json!({"type": "identity-update", "nodeId": "alice"}),
+            json!({"type": "friend-request", "fromNodeId": "alice", "fromUsername": "alice"}),
+            json!({"type": "friend-accept", "fromNodeId": "alice", "fromUsername": "alice"}),
+            json!({"type": "knock-request", "knockId": "knock-1", "nodeId": "alice", "username": "alice", "message": "hello", "scope": {"kind": "resource", "resourceId": "doc-1"}}),
+        ]
+    }
+
+    fn framed(value: &Value) -> Vec<u8> {
+        let payload = serde_json::to_vec(value).unwrap();
+        let mut frame = (payload.len() as u32).to_be_bytes().to_vec();
+        frame.extend(payload);
+        frame
+    }
+
+    fn set_ext(message: &mut FriendzMessage, ext: Option<Ext>) {
+        match message {
+            FriendzMessage::Core(CoreMessage::ProfileResponse { ext: field, .. })
+            | FriendzMessage::Core(CoreMessage::IdentityUpdate { ext: field, .. })
+            | FriendzMessage::Core(CoreMessage::FriendRequest { ext: field, .. })
+            | FriendzMessage::Core(CoreMessage::FriendAccept { ext: field, .. })
+            | FriendzMessage::Core(CoreMessage::KnockRequest { ext: field, .. }) => *field = ext,
+            other => panic!("expected profile message, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn profile_ext_round_trips_and_null_or_missing_is_omitted() {
+        for mut wire in profile_messages() {
+            let absent: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            assert!(serde_json::to_value(&absent).unwrap().get("ext").is_none());
+            wire["ext"] = Value::Null;
+            let null: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            assert_eq!(null, absent);
+            assert!(serde_json::to_value(&null).unwrap().get("ext").is_none());
+
+            wire["ext"] = json!({"skein": {"items": [1, {"name": "x"}]}, "other": true});
+            let message: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            let bytes = encode_message(&message).unwrap();
+            let result: Value = serde_json::from_slice(&bytes[4..]).unwrap();
+            assert_eq!(result["ext"], wire["ext"]);
+            assert_eq!(
+                serde_json::from_slice::<FriendzMessage>(&bytes[4..]).unwrap(),
+                message
+            );
+
+            wire["ext"] = json!({});
+            let empty: FriendzMessage = serde_json::from_value(wire).unwrap();
+            assert_eq!(serde_json::to_value(empty).unwrap()["ext"], json!({}));
+        }
+    }
+
+    #[test]
+    fn profile_ext_accepts_exact_byte_and_depth_bounds() {
+        let mut deep = json!(0);
+        for _ in 1..MAX_EXTRA_DEPTH {
+            deep = json!([deep]);
+        }
+        for mut wire in profile_messages() {
+            for ext in [
+                json!({"pad": format!("{}é", "x".repeat(MAX_EXTRA_BYTES - 12))}),
+                json!({"pad": deep.clone()}),
+            ] {
+                wire["ext"] = ext.clone();
+                let message: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+                let encoded = encode_message(&message).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&encoded[4..]).unwrap()["ext"],
+                    ext
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn profile_ext_preserves_safe_numbers_and_proto_namespace() {
+        for mut wire in profile_messages() {
+            wire["ext"] = serde_json::from_str(
+                r#"{"large":9007199254740991,"negative":-9007199254740991,"finite":0.125,"__proto__":{"value":true}}"#,
+            )
+            .unwrap();
+            let message: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            let encoded = encode_message(&message).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&encoded[4..]).unwrap()["ext"],
+                wire["ext"]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn profile_ext_rejects_malformed_and_over_limit_input_and_output() {
+        let mut deep = json!("x");
+        for _ in 0..MAX_EXTRA_DEPTH {
+            deep = json!([deep]);
+        }
+        let bad_values = vec![
+            json!([]),
+            json!("invalid"),
+            json!(42),
+            json!({"pad": "x".repeat(MAX_EXTRA_BYTES)}),
+            json!({"deep": deep}),
+            json!({"nested": [9007199254740992_u64]}),
+            json!({"nested": [-9007199254740992_i64]}),
+            json!({"nested": [1e30]}),
+        ];
+        for mut wire in profile_messages() {
+            for bad in &bad_values {
+                wire["ext"] = bad.clone();
+                assert!(serde_json::from_value::<CoreMessage>(wire.clone()).is_err());
+                assert!(serde_json::from_value::<FriendzMessage>(wire.clone()).is_err());
+                let frame = framed(&wire);
+                assert!(matches!(
+                    read_message(&mut frame.as_slice()).await,
+                    Err(CodecError::Json(_))
+                ));
+                wire["v"] = json!(2);
+                let future: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+                assert!(matches!(
+                    &future,
+                    FriendzMessage::Unsupported(unsupported) if matches!(unsupported.reason, UnsupportedReason::Version { v: 2 })
+                ));
+                assert_eq!(serde_json::to_value(future).unwrap(), wire);
+                wire.as_object_mut().unwrap().remove("v");
+            }
+
+            wire.as_object_mut().unwrap().remove("ext");
+            let mut message: FriendzMessage = serde_json::from_value(wire.clone()).unwrap();
+            let mut huge = Ext::new();
+            huge.set("pad", json!("x".repeat(MAX_EXTRA_BYTES)));
+            let mut too_deep = Ext::new();
+            too_deep.set("deep", deep.clone());
+            let dropped: Ext = serde_json::from_value(json!([])).unwrap();
+            let mut unsafe_integer = Ext::new();
+            unsafe_integer.set("nested", json!([9007199254740992_u64]));
+            for ext in [huge, too_deep, dropped, unsafe_integer] {
+                set_ext(&mut message, Some(ext));
+                assert!(matches!(encode_message(&message), Err(CodecError::Json(_))));
+                let (mut writer, _reader) = tokio::io::duplex(1);
+                assert!(matches!(
+                    write_message(&mut writer, &message).await,
+                    Err(CodecError::Json(_))
+                ));
+            }
+
+            wire["v"] = json!(2);
+            assert!(matches!(
+                serde_json::from_value::<FriendzMessage>(wire).unwrap(),
+                FriendzMessage::Unsupported(unsupported) if matches!(unsupported.reason, UnsupportedReason::Version { v: 2 })
+            ));
+        }
+    }
 
     fn make_heartbeat() -> FriendzMessage {
         FriendzMessage::Core(CoreMessage::Heartbeat {
@@ -174,6 +389,8 @@ mod tests {
                 profile_doc_id: None,
                 profile_updated_at: None,
                 is_hub: None,
+                ext: None,
+                status: None,
             }),
             FriendzMessage::Core(CoreMessage::FriendRequest {
                 v: 1,
@@ -183,6 +400,15 @@ mod tests {
                 avatar_data_url: None,
                 accent_color: None,
                 is_hub: None,
+                ext: None,
+                request_id: None,
+                sent_at: None,
+                expires_at: None,
+                message: None,
+                apps: None,
+                tickets: None,
+                signature: None,
+                authority: None,
             }),
         ];
 
@@ -215,6 +441,8 @@ mod tests {
             profile_doc_id: None,
             profile_updated_at: None,
             is_hub: None,
+            ext: None,
+            status: None,
         });
 
         let result = encode_message(&msg);

@@ -1,0 +1,18 @@
+{
+  "name": "group-reply-not-authorized",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "probeGroup", "args": { "to": "nancy", "message": "accept", "name": "garden club" } },
+    { "peer": "sluggo", "do": "probeGroup", "args": { "to": "nancy", "message": "decline", "name": "garden club" } },
+    { "peer": "sluggo", "do": "probeGroup", "args": { "to": "nancy", "message": "leave", "name": "garden club" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "garden club", "members": { "$length": 0 }, "pendingInvites": [{ "peer": "sluggo" }] }] } } }
+  ]
+}

@@ -118,15 +118,11 @@ pub enum Commands {
     /// blob has a blake3 hash (see `blobz backfill-blake3`).
     MigrateToReliquary,
 
-    /// one-shot migration of grimoire's pre-haruspex auth tables
-    /// (user_accountz, user_credentialz, user_peer_nodez, knock_requestz,
-    /// invite_codez, webauthn_challenges) into haruspex's own database.
-    /// safe to run repeatedly.
-    MigrateToHaruspex,
-
-    /// one-shot backfill of instance-scope haruspex RoleGrant rows from
-    /// grimoire's legacy user_accountz.role column. safe to run repeatedly.
-    BackfillInstanceGrants,
+    /// back up and restore the databases, config and node identity key
+    Backup {
+        #[command(subcommand)]
+        action: plumbing::BackupAction,
+    },
 
     /// Sync operations (send-to-remote: album/song/playlist receive routes)
     Sync {
@@ -273,6 +269,7 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
     let needs_init = !matches!(
         cli.command,
         Commands::Setup(_)
+            | Commands::Backup { .. }
             | Commands::Config {
                 action: plumbing::ConfigAction::Storage { .. },
                 ..
@@ -416,11 +413,10 @@ pub async fn run_with(mut cli: Cli) -> Result<()> {
         Commands::MigrateToReliquary => {
             plumbing::handle_migrate_to_reliquary(json_output).await?;
         }
-        Commands::MigrateToHaruspex => {
-            plumbing::handle_migrate_to_haruspex(json_output).await?;
-        }
-        Commands::BackfillInstanceGrants => {
-            plumbing::handle_backfill_instance_grants(json_output).await?;
+        Commands::Backup { action } => {
+            // no config or database init: init takes a shared data lease that
+            // would block a restore, and a restore must precede any migration.
+            plumbing::handle_backup(action, cli.config.clone(), json_output).await?;
         }
         Commands::Sync { action } => {
             plumbing::handle_sync(action, json_output).await?;

@@ -1,0 +1,12 @@
+{
+  "name": "avatar-syncs-to-sibling",
+  "cast": ["nancy", "nancy.laptop"],
+  "peers": { "nancy.laptop": { "identity": "nancy", "device": "laptop" } },
+  "steps": [
+    { "settle": true },
+    { "peer": "nancy", "do": "hideAvatarFromFriends" },
+    { "peer": "nancy", "do": "writeOwnAvatar" },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "selfAvatarBytes": 26 } }
+  ]
+}

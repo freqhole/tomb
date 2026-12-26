@@ -1,0 +1,20 @@
+{
+  "name": "blocked-then-unblocked",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "sluggo", "do": "block", "args": { "peer": "nancy" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } }, "friends": [{ "peer": "nancy", "status": "blocked" }] } },
+    { "peer": "sluggo", "do": "unblock", "args": { "peer": "nancy" } },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 0 } } },
+    { "peer": "sluggo", "do": "unblock", "args": { "peer": "nancy" } },
+    { "advance": "1m" },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }] } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } }
+  ]
+}

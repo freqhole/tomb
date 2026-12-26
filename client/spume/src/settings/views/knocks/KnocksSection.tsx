@@ -1,25 +1,20 @@
 // extracted from RemoteAdminView so the cross-remote PendingKnocksView
 // can reuse the same UI per admin remote without circular deps.
 
-import { createSignal, createResource, Show, For } from "solid-js";
-import { AdminClient, AdminCommandError } from "@freqhole/api-client";
+import { createSignal, Show, For } from "solid-js";
+import { AdminClient } from "@freqhole/api-client";
+import { createKnockInbox, type UserSelection } from "@freqhole/haruspex/solid";
+import { adminKnockInboxDeps, type KnockRow } from "@freqhole/haruspex/admin";
 import type { Remote } from "../../../app/services/storage/schemas/remote";
 import { toast } from "../../../components/feedback/Toast";
 import { CopyButton } from "../../../components/buttons/CopyButton";
 import { formatDate } from "../../../utils/dateTime";
 import { truncateMiddle } from "../../../utils/truncate";
-import { UserAutocomplete, type UserSelection } from "../UserAutocomplete";
+import { UserAutocomplete } from "../UserAutocomplete";
 
-export interface KnockRow {
-  id: string;
-  node_id: string;
-  username: string;
-  message: string;
-  status: string;
-  created_at: number;
-  processed_at?: number | null;
-  processed_by?: string | null;
-}
+export type { KnockRow };
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function KnocksSection(props: {
   client: AdminClient;
@@ -28,131 +23,46 @@ export function KnocksSection(props: {
    *  can refresh aggregate counts (e.g. the cross-remote toast). */
   onChanged?: () => void;
 }) {
-  const [includeAll, setIncludeAll] = createSignal(false);
-  // note: createResource skips the fetcher when the source returns a falsy
-  // value (false/null/undefined). wrap in an object so initial `false` still
-  // triggers the fetch.
-  const [knocks, { refetch }] = createResource(
-    () => ({ all: includeAll() }),
-    async ({ all }) => {
-      try {
-        const cmd = all ? "knocks_list_all" : "knocks_list";
-        const data = await props.client.dispatchOrThrow(cmd, undefined);
-        return (data as KnockRow[]) ?? [];
-      } catch (e) {
-        if (e instanceof AdminCommandError) {
-          toast.error(`knocks list failed: ${e.message}`);
-        } else {
-          toast.error(`knocks list failed: ${e instanceof Error ? e.message : String(e)}`);
+  const inbox = createKnockInbox(
+    adminKnockInboxDeps(props.client, {
+      onChanged: () => props.onChanged?.(),
+      onActionSuccess: (action, knock, result) => {
+        if (action === "accept") toast.success(`accepted knock from ${knock?.username}`);
+        else if (action === "reject") toast.success("knock rejected");
+        else if (action === "delete") toast.success("knock deleted");
+        else if (action === "rejectAll") {
+          toast.success(`rejected ${(result as { rejected?: number })?.rejected ?? 0} knocks`);
         }
-        return [];
-      }
-    }
+      },
+      onActionError: (action, _knock, error) => {
+        const label =
+          action === "list" ? "knocks list" : action === "rejectAll" ? "reject all" : action;
+        toast.error(`${label} failed: ${errorText(error)}`);
+      },
+    })
   );
+  const { knocks, includeAll, setIncludeAll, accepting, rejecting, deleting, rowErrors } = inbox;
+  const { clearRowError, refetch } = inbox;
 
-  const [accepting, setAccepting] = createSignal<string | null>(null);
-  const [rejecting, setRejecting] = createSignal<string | null>(null);
-  const [deleting, setDeleting] = createSignal<string | null>(null);
   const [acceptRole, setAcceptRole] = createSignal<Record<string, string>>({});
   const [acceptSelection, setAcceptSelection] = createSignal<Record<string, UserSelection | null>>(
     {}
   );
 
-  type KnockErr = { action: string; title?: string; detail: string; error_type?: string };
-  const [rowErrors, setRowErrors] = createSignal<Record<string, KnockErr[]>>({});
-  const setRowError = (id: string, action: string, e: unknown) => {
-    const errs: KnockErr[] =
-      e instanceof AdminCommandError && e.response.errors && e.response.errors.length > 0
-        ? e.response.errors.map((err) => ({
-            action,
-            title: err.title,
-            detail: err.detail,
-            error_type: err.error_type,
-          }))
-        : [{ action, detail: e instanceof Error ? e.message : String(e) }];
-    setRowErrors({ ...rowErrors(), [id]: errs });
+  const handleAccept = (knock: KnockRow) => {
+    const selection = acceptSelection()[knock.id] ?? null;
+    const role = selection?.isExisting
+      ? selection.role
+      : (selection?.role ?? acceptRole()[knock.id] ?? "viewer");
+    return inbox.accept(knock, {
+      role,
+      username: selection?.username?.trim() || knock.username || null,
+      userId: selection?.isExisting ? (selection.id ?? null) : null,
+    });
   };
-  const clearRowError = (id: string) => {
-    const { [id]: _, ...rest } = rowErrors();
-    setRowErrors(rest);
-  };
-
-  const notifyChanged = async () => {
-    await refetch();
-    props.onChanged?.();
-  };
-
-  const handleAccept = async (knock: KnockRow) => {
-    setAccepting(knock.id);
-    clearRowError(knock.id);
-    try {
-      const selection = acceptSelection()[knock.id] ?? null;
-      const role = selection?.isExisting
-        ? selection.role
-        : (selection?.role ?? acceptRole()[knock.id] ?? "viewer");
-      const username = selection?.username?.trim() || knock.username || null;
-      const userId = selection?.isExisting ? (selection.id ?? null) : null;
-      await props.client.dispatchOrThrow("knocks_accept", {
-        knock_id: knock.id,
-        role,
-        username,
-        user_id: userId,
-      });
-      toast.success(`accepted knock from ${username ?? knock.username} as ${role}`);
-      await notifyChanged();
-    } catch (e) {
-      setRowError(knock.id, "accept", e);
-      const msg = e instanceof AdminCommandError ? e.message : String(e);
-      toast.error(`accept failed: ${msg}`);
-    } finally {
-      setAccepting(null);
-    }
-  };
-
-  const handleReject = async (knock: KnockRow) => {
-    setRejecting(knock.id);
-    clearRowError(knock.id);
-    try {
-      await props.client.dispatchOrThrow("knocks_reject", { knock_id: knock.id });
-      toast.success("knock rejected");
-      await notifyChanged();
-    } catch (e) {
-      setRowError(knock.id, "reject", e);
-      const msg = e instanceof AdminCommandError ? e.message : String(e);
-      toast.error(`reject failed: ${msg}`);
-    } finally {
-      setRejecting(null);
-    }
-  };
-
-  const handleDelete = async (knock: KnockRow) => {
-    setDeleting(knock.id);
-    clearRowError(knock.id);
-    try {
-      await props.client.dispatchOrThrow("knocks_delete", { knock_id: knock.id });
-      toast.success("knock deleted");
-      await notifyChanged();
-    } catch (e) {
-      setRowError(knock.id, "delete", e);
-      const msg = e instanceof AdminCommandError ? e.message : String(e);
-      toast.error(`delete failed: ${msg}`);
-    } finally {
-      setDeleting(null);
-    }
-  };
-
-  const handleRejectAll = async () => {
-    try {
-      const data = (await props.client.dispatchOrThrow("knocks_reject_all", undefined)) as {
-        rejected: number;
-      };
-      toast.success(`rejected ${data?.rejected ?? 0} knocks`);
-      await notifyChanged();
-    } catch (e) {
-      const msg = e instanceof AdminCommandError ? e.message : String(e);
-      toast.error(`reject all failed: ${msg}`);
-    }
-  };
+  const handleReject = (knock: KnockRow) => inbox.reject(knock);
+  const handleDelete = (knock: KnockRow) => inbox.remove(knock);
+  const handleRejectAll = () => inbox.rejectAll();
 
   return (
     <section class="rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-elevated)] p-5">
@@ -314,8 +224,8 @@ export function KnocksSection(props: {
                       <For each={rowErrors()[knock.id]}>
                         {(err) => (
                           <div class="text-red-300">
-                            <Show when={err.error_type}>
-                              <code class="mr-1 text-red-400/80">{err.error_type}</code>
+                            <Show when={err.errorType}>
+                              <code class="mr-1 text-red-400/80">{err.errorType}</code>
                             </Show>
                             <span>{err.detail}</span>
                           </div>

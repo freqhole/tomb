@@ -1,0 +1,26 @@
+/* keep the people list's compact avatar and two-line layout in the row pattern. */
+.hx-friend-row { container-type: inline-size; --hx-row-min-size: var(--hx-people-row-size); --hx-row-inset-block: 0; }
+.hx-friend-row__card { align-items: center; gap: var(--hx-gap-sm); min-inline-size: 0; }
+.hx-friend-row__card .hx-person__avatar { inline-size: 2.25rem; block-size: 2.25rem; }
+.hx-friend-row__card .hx-person__copy { gap: 0; min-inline-size: 0; }
+.hx-friend-row__card .hx-person__title { display: flex; align-items: baseline; gap: var(--hx-space-1); min-inline-size: 0; white-space: nowrap; }
+.hx-friend-row__card .hx-person__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-friend-row__alias { overflow: hidden; color: var(--hx-text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.hx-friend-row__card .hx-person__bio { display: block; overflow: hidden; color: var(--hx-text-muted); font-size: var(--hx-type-small); text-overflow: ellipsis; white-space: nowrap; }
+.hx-friend-row__chips { display: flex; flex: none; align-items: center; gap: var(--hx-space-1); max-inline-size: 45%; overflow: hidden; }
+.hx-friend-row__chip, .hx-friend-row__more { display: none; max-inline-size: 7rem; padding: 0 var(--hx-inset-sm); overflow: hidden; border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-full); color: var(--hx-text-muted); font-size: var(--hx-type-small); line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
+.hx-friend-row__chip[data-kind="group"] { border-style: dashed; }
+.hx-friend-row__chip[data-kind="app"] { border-color: transparent; background: var(--hx-surface-raised); }
+.hx-friend-row__more[data-after="0"] { display: inline-block; }
+@container (min-width: 18rem) {
+  .hx-friend-row__chip[data-slot="0"], .hx-friend-row__more[data-after="1"] { display: inline-block; }
+  .hx-friend-row__more[data-after="0"] { display: none; }
+}
+@container (min-width: 26rem) {
+  .hx-friend-row__chip[data-slot], .hx-friend-row__more[data-after="3"] { display: inline-block; }
+  .hx-friend-row__more[data-after="1"] { display: none; }
+}
+.hx-friend-row__summary { position: absolute; inline-size: var(--hx-visually-hidden-size); block-size: var(--hx-visually-hidden-size); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hx-friend-row__marker { flex: none; padding: 0 var(--hx-inset-sm); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-full); color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-friend-row__marker[data-marker="hub"] { border-color: var(--hx-warning); color: var(--hx-warning); }
+.hx-friend-row__chevron { flex: none; inline-size: 1rem; block-size: 1rem; color: var(--hx-text-muted); }

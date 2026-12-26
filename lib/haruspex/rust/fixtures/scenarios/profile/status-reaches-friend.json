@@ -1,0 +1,25 @@
+{
+  "name": "status-reaches-friend",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "  at the record store ", "emoji": "\ud83c\udfb5" } } } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "profile": { "status": { "text": "at the record store", "emoji": "\ud83c\udfb5" } } } },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "bio": "always has a plan and a spare snack to share.", "status": { "text": "at the record store", "emoji": "\ud83c\udfb5" } } } } },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "status": { "text": "at the record store", "emoji": "\ud83c\udfb5" } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "bio": "draws comics" } } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "bio": "draws comics", "status": { "text": "at the record store" } } } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": null } } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "profile": { "status": null } } },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "bio": "draws comics", "status": null } } } },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "bio": "draws comics", "status": null } } }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "name": "presence-union",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setPresenceAudience", "args": { "audience": "nobody" } },
+    { "peer": "sluggo", "do": "setPresenceAudience", "args": { "audience": "nobody" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "deviceHeartbeat", "args": { "to": "sluggo" } },
+    { "advance": "60s" },
+    { "peer": "nancy.phone", "do": "deviceHeartbeat", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "advance": "31s" },
+    { "peer": "sluggo", "expect": {
+      "friends": [{ "peer": "nancy", "presence": "online" }],
+      "presenceTransitions": { "$length": 1 }
+    } },
+    { "advance": "60s" },
+    { "peer": "sluggo", "expect": {
+      "friends": [{ "peer": "nancy", "presence": "offline" }],
+      "presenceTransitions": [{ "peer": "nancy", "online": true }, { "peer": "nancy", "online": false }]
+    } },
+    { "peer": "sluggo", "expect": { "presenceTransitions": { "$length": 2 } } }
+  ]
+}

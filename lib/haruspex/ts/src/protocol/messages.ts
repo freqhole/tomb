@@ -1,9 +1,7 @@
 // the unified friendz protocol message set - the normative wire-message
 // shapes for peer-to-peer presence, friend requests, knocks, and identity
-// updates. every message is validated against the same 20 fixture files
-// the rust crate's message enum was generated from
-// (haruspex/rust/fixtures/protocol/), so a message accepted here parses
-// identically on both sides of the wire.
+// updates. shared fixtures exercise Rust and TypeScript wire behavior;
+// JavaScript number precision and JSON lexical forms leave some differences.
 //
 // normalization:
 //   - the wire discriminant is a `type` field, kebab-case values.
@@ -17,247 +15,70 @@
 //   - knock outcome status is `pending | accepted | denied`.
 
 import { z } from "zod";
+import {
+  AclChangeSchema,
+  BlobOfferSchema,
+  BlobSeekSchema,
+  ErrorMessageSchema,
+  FriendAcceptSchema,
+  FriendAcceptAckSchema,
+  FriendRejectSchema,
+  FriendRequestSchema,
+  GossipDigestSchema,
+  GossipDigestFriendRequestOutcomeSchema,
+  GossipDigestPendingFriendRequestSchema,
+  GossipDigestProfileEntrySchema,
+  HeartbeatSchema,
+  HelloSchema,
+  HelloOkSchema,
+  IdentityUpdateSchema,
+  KnockAckSchema,
+  KnockOutcomeSchema,
+  KnockRequestSchema,
+  OfflineAnnouncementSchema,
+  ProfileRequestSchema,
+  ProfileResponseSchema,
+} from "./codegen/schema.js";
+import { ACL_KINDS } from "./kinds/acl.js";
+import { BLOB_KINDS } from "./kinds/blob.js";
+import { CORE_KINDS, ERROR_KIND } from "./kinds/core.js";
+import { FRIEND_KINDS } from "./kinds/friend.js";
+import { GOSSIP_KINDS } from "./kinds/gossip.js";
+import { KNOCK_KINDS } from "./kinds/knock.js";
+import { IDENTITY_KIND, PROFILE_KINDS } from "./kinds/profile.js";
+import type { KindDefinition } from "./kinds/types.js";
 
-const wireVersion = z.number().int().nonnegative().default(1);
-
-// ---------------------------------------------------------------------------
-// shared enums
-// ---------------------------------------------------------------------------
-
-/** the grantable role vocabulary carried on the wire (knock-outcome, acl-change). */
-export const WireRoleSchema = z.enum(["viewer", "member", "admin", "root"]);
-export type WireRole = z.infer<typeof WireRoleSchema>;
-
-/** resolution of a knock request. */
-export const WireKnockStatusSchema = z.enum(["pending", "accepted", "denied"]);
-export type WireKnockStatus = z.infer<typeof WireKnockStatusSchema>;
-
-/** whether a peer may browse without knocking first, or must knock. */
-export const BrowseCapabilitySchema = z.enum(["public", "knock"]);
-export type BrowseCapability = z.infer<typeof BrowseCapabilitySchema>;
-
-/** capability bag carried on the hello/hello-ok handshake. */
-export const CapabilitiesSchema = z.object({
-  browse: BrowseCapabilitySchema,
-});
-export type Capabilities = z.infer<typeof CapabilitiesSchema>;
-
-// ---------------------------------------------------------------------------
-// knock scope
-// ---------------------------------------------------------------------------
-
-/**
- * the wire shape of a knock's scope: what access is being requested.
- *   - account: acceptance creates or links a user identity
- *   - browse: list access, no specific resource named
- *   - resource: access to one named resource, with an optional requested role
- */
-export const WireKnockScopeSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("account"),
-    requestedUsername: z.string().optional(),
-  }),
-  z.object({
-    kind: z.literal("browse"),
-  }),
-  z.object({
-    kind: z.literal("resource"),
-    resourceId: z.string(),
-    requestedRole: WireRoleSchema.optional(),
-  }),
-]);
-export type WireKnockScope = z.infer<typeof WireKnockScopeSchema>;
-
-// ---------------------------------------------------------------------------
-// gossip digest sub-shapes
-// ---------------------------------------------------------------------------
-
-/** a pending-knock entry gossiped in a gossip-digest message. */
-export const GossipDigestPendingKnockSchema = z.object({
-  knockId: z.string(),
-  nodeId: z.string(),
-  username: z.string().optional(),
-  message: z.string(),
-  scope: WireKnockScopeSchema,
-  knockedAt: z.string(),
-});
-export type GossipDigestPendingKnock = z.infer<typeof GossipDigestPendingKnockSchema>;
+export {
+  GossipDigestFriendRequestOutcomeSchema,
+  GossipDigestPendingFriendRequestSchema,
+  GossipDigestProfileEntrySchema,
+};
+export {
+  BrowseCapabilitySchema,
+  CapabilitiesSchema,
+  GossipDigestPendingKnockSchema,
+  ProfileExtSchema,
+  WireKnockScopeSchema,
+  WireKnockStatusSchema,
+  WireRoleSchema,
+} from "./shared.js";
+export type {
+  BrowseCapability,
+  Capabilities,
+  GossipDigestPendingKnock,
+  WireKnockScope,
+  WireKnockStatus,
+  WireRole,
+} from "./shared.js";
 
 /** a profile-doc pointer entry in a gossip digest. */
-export const GossipDigestProfileEntrySchema = z.object({
-  peerNodeId: z.string(),
-  profileDocId: z.string(),
-  updatedAt: z.string(),
-});
 export type GossipDigestProfileEntry = z.infer<typeof GossipDigestProfileEntrySchema>;
 
-// ---------------------------------------------------------------------------
-// core message variants
-// ---------------------------------------------------------------------------
+/** a friend request being relayed toward `toNodeId` through mutual friends or hubs. */
+export type GossipDigestPendingFriendRequest = z.infer<typeof GossipDigestPendingFriendRequestSchema>;
 
-const ProfileRequestSchema = z.object({
-  type: z.literal("profile-request"),
-  v: wireVersion,
-});
-
-const ProfileResponseSchema = z.object({
-  type: z.literal("profile-response"),
-  v: wireVersion,
-  username: z.string(),
-  bio: z.string(),
-  avatarDataUrl: z.string(),
-  accentColor: z.number().optional(),
-  profileDocId: z.string().optional(),
-  profileUpdatedAt: z.string().optional(),
-  isHub: z.boolean().optional(),
-});
-
-const FriendRequestSchema = z.object({
-  type: z.literal("friend-request"),
-  v: wireVersion,
-  fromNodeId: z.string(),
-  fromUsername: z.string(),
-  // identity info sent alongside a friend request regardless of the
-  // sender's own profile visibility setting - the recipient hasn't
-  // agreed to anything yet, but seeing a name/avatar/bio rather than a
-  // bare node id is expected for a request the sender is actively
-  // initiating themselves.
-  bio: z.string().optional(),
-  avatarDataUrl: z.string().optional(),
-  accentColor: z.number().optional(),
-  isHub: z.boolean().optional(),
-});
-
-const FriendAcceptSchema = z.object({
-  type: z.literal("friend-accept"),
-  v: wireVersion,
-  fromNodeId: z.string(),
-  fromUsername: z.string(),
-  bio: z.string().optional(),
-  avatarDataUrl: z.string().optional(),
-  accentColor: z.number().optional(),
-  isHub: z.boolean().optional(),
-});
-
-const FriendAcceptAckSchema = z.object({
-  type: z.literal("friend-accept-ack"),
-  v: wireVersion,
-  fromNodeId: z.string(),
-});
-
-const FriendRejectSchema = z.object({
-  type: z.literal("friend-reject"),
-  v: wireVersion,
-  fromNodeId: z.string(),
-});
-
-const HeartbeatSchema = z.object({
-  type: z.literal("heartbeat"),
-  v: wireVersion,
-  nodeId: z.string(),
-  username: z.string(),
-  appPayload: z.unknown().optional(),
-});
-
-const OfflineAnnouncementSchema = z.object({
-  type: z.literal("offline-announcement"),
-  v: wireVersion,
-  nodeId: z.string(),
-});
-
-const HelloSchema = z.object({
-  type: z.literal("hello"),
-  v: wireVersion,
-  nodeId: z.string(),
-  username: z.string().optional(),
-  avatarBlobId: z.string().optional(),
-  capabilities: CapabilitiesSchema,
-});
-
-const HelloOkSchema = z.object({
-  type: z.literal("hello-ok"),
-  v: wireVersion,
-  nodeId: z.string(),
-  username: z.string().optional(),
-  avatarBlobId: z.string().optional(),
-  capabilities: CapabilitiesSchema,
-});
-
-const KnockRequestSchema = z.object({
-  type: z.literal("knock-request"),
-  v: wireVersion,
-  knockId: z.string(),
-  nodeId: z.string(),
-  username: z.string().optional(),
-  message: z.string(),
-  scope: WireKnockScopeSchema,
-});
-
-const KnockAckSchema = z.object({
-  type: z.literal("knock-ack"),
-  v: wireVersion,
-  knockId: z.string(),
-  ackerNodeId: z.string(),
-  resourceId: z.string().optional(),
-});
-
-const KnockOutcomeSchema = z.object({
-  type: z.literal("knock-outcome"),
-  v: wireVersion,
-  knockId: z.string().optional(),
-  status: WireKnockStatusSchema,
-  grantedRole: WireRoleSchema.optional(),
-  grantedResourceIds: z.array(z.string()).default([]),
-  byNodeId: z.string().optional(),
-});
-
-const IdentityUpdateSchema = z.object({
-  type: z.literal("identity-update"),
-  v: wireVersion,
-  nodeId: z.string(),
-  username: z.string().optional(),
-  avatarDataUrl: z.string().optional(),
-  bio: z.string().optional(),
-  accentColor: z.number().optional(),
-});
-
-const AclChangeSchema = z.object({
-  type: z.literal("acl-change"),
-  v: wireVersion,
-  resourceId: z.string(),
-  resourceTitle: z.string().optional(),
-  targetNodeId: z.string(),
-  newRole: WireRoleSchema.optional(),
-  changedBy: z.string(),
-  changedByUsername: z.string(),
-});
-
-const GossipDigestSchema = z.object({
-  type: z.literal("gossip-digest"),
-  v: wireVersion,
-  pendingKnocks: z.array(GossipDigestPendingKnockSchema).default([]),
-  profiles: z.array(GossipDigestProfileEntrySchema).default([]),
-  appPayload: z.unknown().optional(),
-});
-
-const BlobSeekSchema = z.object({
-  type: z.literal("blob-seek"),
-  v: wireVersion,
-  needed: z.array(z.string()).default([]),
-});
-
-const BlobOfferSchema = z.object({
-  type: z.literal("blob-offer"),
-  v: wireVersion,
-  available: z.array(z.string()).default([]),
-});
-
-const ErrorMessageSchema = z.object({
-  type: z.literal("error"),
-  v: wireVersion,
-  code: z.string(),
-  message: z.string(),
-});
+/** the accept or reject of a friend request, relayed back to the original requester `fromNodeId`. */
+export type GossipDigestFriendRequestOutcome = z.infer<typeof GossipDigestFriendRequestOutcomeSchema>;
 
 /** the discriminated union of every core (non-namespaced) friendz message. */
 export const CoreMessageSchema = z.discriminatedUnion("type", [
@@ -304,30 +125,63 @@ export type BlobSeekMessage = z.infer<typeof BlobSeekSchema>;
 export type BlobOfferMessage = z.infer<typeof BlobOfferSchema>;
 export type ErrorMessage = z.infer<typeof ErrorMessageSchema>;
 
-/** every core message's wire `type` discriminant, in enum-declaration order. */
-export const CORE_MESSAGE_TYPES = [
-  "profile-request",
-  "profile-response",
-  "friend-request",
-  "friend-accept",
-  "friend-accept-ack",
-  "friend-reject",
-  "heartbeat",
-  "offline-announcement",
-  "hello",
-  "hello-ok",
-  "knock-request",
-  "knock-ack",
-  "knock-outcome",
-  "identity-update",
-  "acl-change",
-  "gossip-digest",
-  "blob-seek",
-  "blob-offer",
-  "error",
+export type KindEntry<M extends { type: string } = CoreMessage> = KindDefinition & {
+  decode(value: unknown): M;
+  encode(message: M): M;
+  handle?(message: M, fromNodeId: string): void | Promise<void>;
+};
+
+const KIND_DEFINITIONS = [
+  ...PROFILE_KINDS,
+  ...FRIEND_KINDS,
+  ...CORE_KINDS,
+  ...KNOCK_KINDS,
+  ...IDENTITY_KIND,
+  ...ACL_KINDS,
+  ...GOSSIP_KINDS,
+  ...BLOB_KINDS,
+  ...ERROR_KIND,
 ] as const;
 
-/** is `type` one of the core (non-namespaced) message types above? */
+export type CoreMessageType = (typeof KIND_DEFINITIONS)[number]["ty"];
+
+function kindEntry<T extends (typeof KIND_DEFINITIONS)[number]>(definition: T) {
+  return {
+    ...definition,
+    decode(value: unknown): CoreMessage {
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        !("type" in value) ||
+        value.type !== definition.ty
+      ) {
+        throw new Error(`expected ${definition.ty} message`);
+      }
+      return CoreMessageSchema.parse(value);
+    },
+    encode(message: CoreMessage): CoreMessage {
+      if (message.type !== definition.ty) {
+        throw new Error(`expected ${definition.ty} message`);
+      }
+      return CoreMessageSchema.parse(message);
+    },
+  } as const;
+}
+
+export const KINDS = KIND_DEFINITIONS.map(kindEntry);
+export const CORE_MESSAGE_TYPES = KINDS.map((kind) => kind.ty);
+export const MAX_V = Object.fromEntries(
+  KINDS.map(({ ty, max_v }) => [ty, max_v]),
+) as Record<CoreMessageType, number>;
+
+export function getKindEntry(type: string): (typeof KINDS)[number] | undefined {
+  return KINDS.find((kind) => kind.ty === type);
+}
+
 export function isCoreMessageType(type: string): boolean {
-  return (CORE_MESSAGE_TYPES as readonly string[]).includes(type);
+  return getKindEntry(type) !== undefined;
+}
+
+export function isRequestType(type: string): boolean {
+  return getKindEntry(type)?.request ?? (type === "hello" || type.endsWith("-request"));
 }

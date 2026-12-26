@@ -1,0 +1,30 @@
+{
+  "name": "concurrent-tag-edits-both-survive",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"], "siblings": ["sluggo"], "edges": 1 } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"], "edges": 1 } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "fritzi", "tag": "family" } },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "fritzi", "tag": "old band" } },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "fritzi", "tags": ["family", "old band"] }] } },
+    { "offline": "sluggo" },
+    { "peer": "sluggo", "do": "addTag", "args": { "peer": "fritzi", "tag": "work" } },
+    { "advance": "1s" },
+    { "peer": "nancy", "do": "addTag", "args": { "peer": "fritzi", "tag": "school" } },
+    { "peer": "nancy", "do": "removeTag", "args": { "peer": "fritzi", "tag": "old band" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "fritzi", "tags": { "$length": 2 } }] } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "fritzi", "tags": { "$length": 3 } }] } },
+    { "online": "sluggo" },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [
+      { "peer": "fritzi", "tags": ["family", "school", "work"] }, { "peer": "fritzi", "tags": { "$length": 3 } }] } },
+    { "peer": "sluggo", "expect": { "friends": [
+      { "peer": "fritzi", "tags": ["family", "school", "work"] }, { "peer": "fritzi", "tags": { "$length": 3 } }] } }
+  ]
+}

@@ -1,0 +1,43 @@
+[
+  {
+    "name": "removed signer's stale operations use only its own quota",
+    "steps": [
+      { "kind": "genesis", "by": 0, "key": 0, "accepted": 1 },
+      { "kind": "add", "by": 0, "key": 1, "deps": [0], "accepted": 1 },
+      { "kind": "remove", "by": 0, "key": 1, "deps": [1], "accepted": 1 },
+      { "kind": "remove", "by": 1, "key": 0, "deps": [1], "repeat": 65, "accepted": 64, "refused": "opsPerSigner" },
+      { "kind": "remove", "by": 1, "key": 0, "deps": [1], "again": 3, "accepted": 1 },
+      { "kind": "add", "by": 0, "key": 2, "deps": [2], "accepted": 1 }
+    ]
+  },
+  {
+    "name": "new signing keys cannot increase one signer's add budget",
+    "steps": [
+      { "kind": "genesis", "by": 0, "key": 0, "accepted": 1 },
+      { "kind": "add", "by": 0, "key": 1, "deps": [0], "accepted": 1 },
+      { "kind": "add", "by": 1, "key": 2, "deps": [1], "repeat": 17, "varyKey": true, "accepted": 16, "refused": "addsPerSigner" },
+      { "kind": "add", "by": 0, "key": 20, "deps": [1], "accepted": 1 }
+    ]
+  },
+  {
+    "name": "global cap is first come and duplicates are free",
+    "limits": { "opsPerSigner": 64, "addsPerSigner": 16, "opsPerIdentity": 3, "keysPerIdentity": 128 },
+    "steps": [
+      { "kind": "genesis", "by": 0, "key": 0, "accepted": 1 },
+      { "kind": "add", "by": 0, "key": 1, "deps": [0], "accepted": 1 },
+      { "kind": "remove", "by": 1, "key": 0, "deps": [1], "repeat": 2, "accepted": 1, "refused": "opsPerIdentity" },
+      { "kind": "remove", "by": 1, "key": 0, "deps": [1], "again": 2, "accepted": 1 }
+    ]
+  },
+  {
+    "name": "invalid proof does not count and the key cap counts distinct keys",
+    "limits": { "opsPerSigner": 64, "addsPerSigner": 16, "opsPerIdentity": 512, "keysPerIdentity": 1 },
+    "steps": [
+      { "kind": "genesis", "by": 0, "key": 0, "accepted": 1 },
+      { "kind": "add", "by": 0, "key": 1, "deps": [0], "invalid": true, "accepted": 0 },
+      { "kind": "add", "by": 0, "key": 2, "deps": [0], "accepted": 1 },
+      { "kind": "add", "by": 0, "key": 2, "deps": [0], "accepted": 1 },
+      { "kind": "add", "by": 0, "key": 1, "deps": [0], "accepted": 0, "refused": "keysPerIdentity" }
+    ]
+  }
+]

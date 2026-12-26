@@ -1,0 +1,34 @@
+import { FriendContextMenu } from "@freqhole/haruspex/solid/ui";
+import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { fn } from "storybook/test";
+import { people } from "../../_data/cast";
+
+const meta = {
+  title: "Components/Chat/Friend menu",
+  component: FriendContextMenu,
+  tags: ["autodocs"],
+  parameters: {
+    docs: { description: { component: "opened by the host through `open`. arrow keys move, escape and tab close. each action only logs; nothing changes in the preview." } },
+    haruspex: { flow: "F6" },
+  },
+  args: {
+    open: true,
+    friendId: people.sluggo.id,
+    onDm: fn(),
+    onAlias: fn(),
+    onBlock: fn(),
+    onRemove: fn(),
+    onClose: fn(),
+  },
+} satisfies Meta<typeof FriendContextMenu>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Open: Story = { name: "open" };
+export const Blocked: Story = { name: "blocked", args: { blocked: true } };
+export const WithoutBlockAndRemove: Story = {
+  name: "without block and remove",
+  args: { actions: ["dm", "alias"] },
+};
+export const Closed: Story = { name: "closed", args: { open: false } };

@@ -1,0 +1,105 @@
+.DEFAULT_GOAL := help
+
+PWA_PORT ?= $(if $(PORT),$(PORT),5173)
+NECROPOLIS_PORT ?= $(if $(PORT),$(PORT),5173)
+BRIDGE_PORT ?= 7357
+NAME ?=
+INSTANCE_NAME = $(if $(NAME),$(NAME),default)
+CLI_COMMAND ?= help
+TAURI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-tauri/.data/$(INSTANCE_NAME))
+CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_NAME))
+RUST_LOG ?= debug
+export RUST_LOG
+
+.PHONY: help install seal-wasm pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-rust necropolis-help check-necropolis-name
+
+help:
+	@printf '%s\n' \
+		'hello haruspex examples:' \
+		'  make install                 install the two frontend dependency sets' \
+		'  make pwa [PORT=5173]         start hello-pwa (use another port for a second identity)' \
+		'  make tauri [NAME=default] [DATA=dir]  start hello-tauri' \
+		'  make cli [CLI_COMMAND=whoami]         run one hello-cli command' \
+		'  make necropolis NAME=sluggo           start a seeded in-memory web cast member' \
+		'  make necropolis-tauri NAME=nancy      start the seeded desktop cast member' \
+		'  make necropolis-cli NAME=rollo        start the seeded terminal cast member' \
+		'  make necropolis-help                  show necropolis run modes' \
+		'  make tauri-bin               build the Tauri release app' \
+		'  make clean-data [NAME=name]  remove new Tauri/CLI instance data'
+
+install:
+	npm --prefix hello-pwa install
+	npm --prefix hello-tauri install
+	npm --prefix necropolis/web install
+	npm --prefix necropolis/shell install
+
+seal-wasm:
+	cd ../ts && npm run build:seal-wasm
+
+pwa: seal-wasm
+	npm --prefix hello-pwa run dev -- --port $(PWA_PORT)
+
+check-data:
+	@case "$(INSTANCE_NAME)" in ''|*[!A-Za-z0-9_-]*) echo "use a safe NAME directory label" >&2; exit 2;; esac
+	@if [ -n "$(DATA)" ] && { [ -L "$(abspath $(DATA))" ] || { [ -e "$(abspath $(DATA))" ] && [ ! -d "$(abspath $(DATA))" ]; }; }; then \
+		echo "DATA must be a non-symlink directory path" >&2; exit 2; \
+	fi
+
+tauri: check-data seal-wasm
+	@printf 'RUST_LOG=%s\n' "$(RUST_LOG)"
+	cd hello-tauri && cargo tauri dev -- -- --name "$(INSTANCE_NAME)" --data-dir "$(TAURI_DATA)"
+
+cli: check-data
+	@printf 'RUST_LOG=%s\n' "$(RUST_LOG)"
+	cd hello-cli && cargo run -- --instance "$(INSTANCE_NAME)" --data-dir "$(CLI_DATA)" $(CLI_COMMAND)
+
+check-necropolis-name:
+	@if [ -z "$(NAME)" ]; then echo "NAME is required (choose a cast member)" >&2; exit 2; fi
+	@case "$(NAME)" in [a-z]*) ;; *) echo "NAME must start with a lowercase letter" >&2; exit 2;; esac
+	@case "$(NAME)" in *[!a-z0-9-]*) echo "NAME may contain only lowercase letters, digits, and hyphens" >&2; exit 2;; esac
+
+necropolis: check-necropolis-name seal-wasm
+	VITE_NECROPOLIS_NAME="$(NAME)" npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock
+
+necropolis-tauri: check-necropolis-name seal-wasm
+	cd necropolis/shell && cargo tauri dev -- -- --name "$(NAME)"
+
+necropolis-cli: check-necropolis-name
+	cargo run --manifest-path necropolis/cli/Cargo.toml -- "$(NAME)"
+
+necropolis-rust: check-necropolis-name seal-wasm
+	cargo build --manifest-path necropolis/cli/Cargo.toml
+	@token=$$(openssl rand -hex 16); \
+	necropolis/cli/target/debug/necropolis-cli "$(NAME)" --serve-bridge "$(BRIDGE_PORT)" --token "$$token" & cli=$$!; \
+	trap 'kill $$cli' EXIT INT TERM; \
+	printf 'open http://127.0.0.1:%s/?bridge=http://127.0.0.1:%s&token=%s\n' "$(NECROPOLIS_PORT)" "$(BRIDGE_PORT)" "$$token"; \
+	npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock
+
+necropolis-help:
+	@printf '%s\n' \
+		'necropolis cast examples:' \
+		'  make necropolis NAME=sluggo [PORT=5173]   start the web app' \
+		'  make necropolis-tauri NAME=nancy          start the desktop app' \
+		'  make necropolis-cli NAME=rollo            start the terminal app' \
+		'  make necropolis-rust NAME=nancy           start the web app on the rust peer [BRIDGE_PORT=7357]' \
+		'  NAME is required and selects a seeded cast member; all state is in memory'
+
+tauri-bin:
+	cd hello-tauri && cargo tauri build --no-bundle
+
+clean-data:
+	@set -eu; \
+	if [ -n "$(DATA)" ]; then \
+		if [ -L "$(abspath $(DATA))" ] || { [ -e "$(abspath $(DATA))" ] && [ ! -d "$(abspath $(DATA))" ]; }; then echo "DATA must be a non-symlink directory path" >&2; exit 2; fi; \
+		rm -rf "$(abspath $(DATA))"; \
+	elif [ -z "$(NAME)" ]; then \
+		rm -rf hello-tauri/.data hello-cli/.data; \
+	else \
+		case "$(NAME)" in *[!A-Za-z0-9_-]*) echo "use a single safe name component" >&2; exit 2;; esac; \
+		for app in hello-tauri hello-cli; do \
+			root="$$app/.data"; \
+			instance="$$root/$(NAME)"; \
+			if [ -L "$$instance" ] || { [ -e "$$instance" ] && [ ! -d "$$instance" ]; }; then echo "refusing to remove an unsafe instance path: $$instance" >&2; exit 2; fi; \
+			rm -rf "$$instance"; \
+		done; \
+	fi

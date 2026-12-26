@@ -1,0 +1,22 @@
+{
+  "name": "vouchedby-claim-is-display-only",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "nancy": { "relays": ["rollo"], "sends": "vouched-claim" },
+    "sluggo": { "acceptsVouchedBy": "rollo" }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] }, "friends": { "$length": 1 } } }
+  ]
+}

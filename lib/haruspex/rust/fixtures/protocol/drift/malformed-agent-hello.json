@@ -1,0 +1,32 @@
+{
+  "description": "a malformed agent decodes as absent; the hello and its other capabilities are kept",
+  "input": {
+    "type": "hello",
+    "v": 1,
+    "nodeId": "node-abc",
+    "capabilities": {
+      "browse": "public",
+      "features": {
+        "relay": 1
+      },
+      "agent": {
+        "name": "skein",
+        "version": "1.2"
+      }
+    }
+  },
+  "expect": {
+    "kind": "core",
+    "message": {
+      "type": "hello",
+      "v": 1,
+      "nodeId": "node-abc",
+      "capabilities": {
+        "browse": "public",
+        "features": {
+          "relay": 1
+        }
+      }
+    }
+  }
+}

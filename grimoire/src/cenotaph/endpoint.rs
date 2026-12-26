@@ -5,7 +5,7 @@
 //!
 //! deliberately consumer-agnostic: this module never touches an actual
 //! playback backend (libmpv, mpv, tauri events, ...) - it only knows how
-//! to authenticate/authorize a peer (via `crate::users::UserService`)
+//! to authenticate/authorize a peer (via `crate::users`)
 //! and frame the wire protocol. an authorized `PlayerCommand` is handed
 //! to whichever consumer owns the other end of `PairingDispatchTx`
 //! (rathole's own libmpv/mpv dispatch, or charnel's tauri-event dispatch),
@@ -313,16 +313,14 @@ async fn handle_stream(
     // anything else requires already being trusted - a live grimoire
     // query every time (matches `federation::resolver::is_known_peer`'s
     // own "fresh query every connection, no cache" precedent).
-    let user_resp = crate::users::UserService::new()
-        .get_user_by_peer_node_id(&peer_id)
-        .await;
+    let user_resp = crate::users::lookup::get_user_by_node_id(&peer_id).await;
     debug!(
         target: "cenotaph",
         peer = %peer_id,
         kind = %kind,
         success = user_resp.success,
         user = ?user_resp.data.as_ref().map(|u| (&u.id, &u.username, &u.role)),
-        "get_user_by_peer_node_id"
+        "get_user_by_node_id"
     );
     let Some(user) = user_resp.data.filter(|_| user_resp.success) else {
         warn!(
@@ -419,45 +417,8 @@ async fn handle_stream(
     result
 }
 
-/// resolves who `peer_id` should be treated as for this redemption: if
-/// this exact node id already has a linked user (it paired before, under
-/// this or any other display name), reuse that user directly and skip
-/// `register_user`'s username-uniqueness check entirely - re-redeeming a
-/// still-valid pin is re-authentication for an already-trusted peer, not
-/// a fresh registration, and its previously-chosen display name should
-/// never collide with itself. only a genuinely new peer_id goes through
-/// `register_user`. see docs/cenotaph-queue-ux-hardening-plan.md issue 6 -
-/// previously EVERY redemption called `register_user`, so a peer that
-/// paired once and later re-paired (new session, forgotten pin, admin
-/// pairing code rotated, etc.) got rejected as `username_taken` against
-/// its own prior registration.
-async fn resolve_pairing_user(
-    service: &crate::users::UserService,
-    peer_id: &str,
-    create_request: &crate::users::CreateUserRequest,
-) -> Result<crate::users::User, PairResponseReason> {
-    let existing = service.get_user_by_peer_node_id(peer_id).await;
-    if let Some(user) = existing.data.filter(|_| existing.success) {
-        debug!(
-            target: "cenotaph",
-            peer_id = %peer_id,
-            user_id = %user.id,
-            username = %user.username,
-            "pair_request: peer already linked to a user, re-authenticating under existing name"
-        );
-        return Ok(user);
-    }
-    let user_resp = service.register_user(create_request).await;
-    user_resp
-        .data
-        .filter(|_| user_resp.success)
-        .ok_or(PairResponseReason::UsernameTaken)
-}
-
-/// validates `raw` as a real grimoire invite code (mirrors
-/// `server/src/auth/handlers.rs`'s `redeem_invite` regular-invite branch
-/// almost exactly: check the code, register/find the user, link the
-/// peer's node_id) instead of matching against a locally generated pin.
+/// hands the pairing policy to haruspex and only joins the ephemeral session
+/// and maps the wire response in this endpoint.
 async fn handle_pair_request(
     peer_id: &str,
     raw: &str,
@@ -478,46 +439,30 @@ async fn handle_pair_request(
         }
     };
 
-    let service = crate::users::UserService::new();
-    let code_resp = service.check_invite_code(&req.code).await;
-    let invite = match code_resp.data.filter(|_| code_resp.success) {
-        Some(invite) if invite.code_type == crate::users::InviteCodeType::Invite => invite,
-        _ => {
-            warn!(
-                target: "cenotaph",
-                peer_id = %peer_id,
-                submitted_code = %req.code,
-                check_message = %code_resp.message,
-                "pair_request: code did not match a live invite code, rejecting as invalid_code - \
-                 the pin shown to the pairing device must match this player's CURRENT code \
-                 (see player_pairing_get_snapshot/current_code); a stale/rotated/mistyped pin \
-                 lands here"
-            );
-            let resp = PairResponse::err(PairResponseReason::InvalidCode);
-            return write_line(send, &serde_json::to_string(&resp).unwrap()).await;
-        }
-    };
-
-    let create_request = crate::users::CreateUserRequest {
-        username: req.display_name.clone(),
-        role: None, // let the invite code's grants_role apply
-        invite_code: Some(req.code.clone()),
-    };
-    let user = match resolve_pairing_user(&service, peer_id, &create_request).await {
-        Ok(user) => user,
-        Err(reason) => {
-            warn!(
-                target: "cenotaph",
-                peer_id = %peer_id,
-                display_name = %req.display_name,
-                "pair_request: valid code, but resolve_pairing_user failed ({reason:?})"
-            );
-            let resp = PairResponse::err(reason);
-            return write_line(send, &serde_json::to_string(&resp).unwrap()).await;
-        }
-    };
-
-    let _ = service.add_peer_node(&user.id, peer_id, None).await;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let (_user, grants_role, spent_admin_bootstrap) =
+        match crate::users::pairing::pair(peer_id, &req.code, &req.display_name, now).await {
+            Ok(paired) => paired,
+            Err(haruspex::invite::PairRefusal::UsernameTaken) => {
+                let resp = PairResponse::err(PairResponseReason::UsernameTaken);
+                return write_line(send, &serde_json::to_string(&resp).unwrap()).await;
+            }
+            Err(haruspex::invite::PairRefusal::InvalidCode) => {
+                let resp = PairResponse::err(PairResponseReason::InvalidCode);
+                return write_line(send, &serde_json::to_string(&resp).unwrap()).await;
+            }
+            Err(haruspex::invite::PairRefusal::Store(error)) => {
+                warn!(
+                    target: "cenotaph",
+                    peer_id = %peer_id,
+                    display_name = %req.display_name,
+                    error = %error,
+                    "pair_request: store failure while pairing"
+                );
+                let resp = PairResponse::err(PairResponseReason::InvalidCode);
+                return write_line(send, &serde_json::to_string(&resp).unwrap()).await;
+            }
+        };
 
     {
         let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
@@ -530,14 +475,11 @@ async fn handle_pair_request(
         target: "cenotaph",
         peer_id = %peer_id,
         display_name = %req.display_name,
-        grants_role = ?invite.grants_role,
+        grants_role = ?grants_role,
         "pair_request: accepted, peer joined session"
     );
 
-    // the code that was just redeemed may have been the one-time admin
-    // bootstrap code (max_uses=1) - if so it's now exhausted, so line up
-    // a fresh member-granting code for the next device to pair with.
-    if invite.grants_role == crate::users::UserRole::Admin && invite.max_uses == 1 {
+    if spent_admin_bootstrap {
         state::ensure_current_pairing_code(state, None).await;
     }
 
@@ -682,98 +624,5 @@ mod tests {
             r#"{"type":"control","command":"stop"}"#
         ));
         assert!(!is_get_status_line("not json"));
-    }
-
-    // resolve_pairing_user touches the real db pool singleton (via
-    // UserService) - same convention as offal/dispatch.rs's role-check
-    // tests: #[ignore]'d so normal `cargo test` runs stay fast/isolated,
-    // run explicitly with `cargo test -- --ignored` when touching this
-    // path.
-    #[tokio::test]
-    #[ignore = "needs its own process: touches the real db pool singletons"]
-    async fn resolve_pairing_user_reuses_existing_peer_instead_of_registering_again() {
-        crate::config::init_config_for_tests();
-        // init_config_for_tests() points at a real (persistent, on-disk)
-        // sqlite file - `database::connect()` refuses to create it lazily
-        // (mirrors production's "run `grimoire config init` first"
-        // safety check), so an ignored test touching this singleton pool
-        // for the first time in a process must create the empty file and
-        // run real migrations itself.
-        let db_dir = std::path::Path::new("/tmp/grimoire-test");
-        std::fs::create_dir_all(db_dir).expect("create test db dir");
-        let db_path = db_dir.join("test.db");
-        if !db_path.exists() {
-            std::fs::File::create(&db_path).expect("create empty test db file");
-        }
-        crate::database::run_migrations()
-            .await
-            .expect("run migrations against test db");
-        let service = crate::users::UserService::new();
-
-        // unique per run - the test db above is persistent across runs of
-        // this ignored test, so a fixed peer_id/username would collide.
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let peer_id = format!("test-peer-resolve-pairing-user-{nonce}");
-        let other_peer_id = format!("test-peer-resolve-pairing-user-{nonce}-other");
-        let username = format!("eddie-{nonce}");
-
-        // unlimited-use member-granting code, mirrors create_player_pairing_code's
-        // own shape (see its doc comment for why max_uses <= 0 means unlimited).
-        let invite = service
-            .create_player_pairing_code(crate::users::UserRole::Member, 0, 6)
-            .await
-            .data
-            .expect("create invite code");
-
-        let first_request = crate::users::CreateUserRequest {
-            username: username.clone(),
-            role: None,
-            invite_code: Some(invite.code.clone()),
-        };
-        let first = resolve_pairing_user(&service, &peer_id, &first_request)
-            .await
-            .expect("first redemption registers a new user");
-        assert_eq!(first.username, username);
-        // mirrors handle_pair_request's own follow-up call - the peer-node
-        // link is what a SECOND redemption's short-circuit depends on.
-        service
-            .add_peer_node(&first.id, &peer_id, None)
-            .await
-            .data
-            .expect("link peer node to first user");
-
-        // re-pairing supplies the SAME node id and the SAME (now-taken)
-        // display name - previously this failed as `username_taken`
-        // against the peer's own prior registration.
-        let second_request = crate::users::CreateUserRequest {
-            username: username.clone(),
-            role: None,
-            invite_code: Some(invite.code.clone()),
-        };
-        let second = resolve_pairing_user(&service, &peer_id, &second_request)
-            .await
-            .expect("re-redemption by the same peer_id must succeed, not username_taken");
-        assert_eq!(
-            second.id, first.id,
-            "must resolve to the SAME user, not a new one"
-        );
-
-        // a genuinely different peer_id trying to register the same
-        // display name must still be rejected - the short-circuit is
-        // keyed on peer_id, not username.
-        let other_peer_request = crate::users::CreateUserRequest {
-            username: username.clone(),
-            role: None,
-            invite_code: Some(invite.code.clone()),
-        };
-        let other_peer_result =
-            resolve_pairing_user(&service, &other_peer_id, &other_peer_request).await;
-        assert!(matches!(
-            other_peer_result,
-            Err(PairResponseReason::UsernameTaken)
-        ));
     }
 }

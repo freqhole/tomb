@@ -1,7 +1,7 @@
 //! action types + portable admin command/response shapes.
 //!
 //! these are the data the core needs from a shell. shells convert
-//! their domain types (e.g. `grimoire::admin_dispatch::registry::AdminCommandInfo`,
+//! their domain types (e.g. `haruspex::api::AdminCommandInfo`,
 //! `grimoire::response::GrimoireResponse`) into these on the seam.
 
 use serde_json::Value as JsonValue;

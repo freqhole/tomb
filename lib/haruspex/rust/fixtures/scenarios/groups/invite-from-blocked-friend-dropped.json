@@ -1,0 +1,14 @@
+{
+  "name": "invite-from-blocked-friend-dropped",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "block", "args": { "peer": "nancy" } },
+    { "peer": "nancy", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": { "$length": 0 } } } }
+  ]
+}

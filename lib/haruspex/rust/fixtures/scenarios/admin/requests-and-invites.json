@@ -1,0 +1,24 @@
+{
+  "name": "requests-and-invites",
+  "resource": { "kind": "app", "id": "host" },
+  "members": [{ "id": "agnes", "role": "admin" }],
+  "requests": [
+    { "id": "candidate", "status": "pending", "createdAt": 1000 },
+    { "id": "later", "status": "pending", "createdAt": 3000 },
+    { "id": "resolved", "status": "rejected", "createdAt": 1000 }
+  ],
+  "invites": [
+    { "code": "moss-ink-lamp", "type": "invite" },
+    { "code": "private-account-link", "type": "account-link" },
+    { "code": "already-expired", "type": "invite", "expiresAt": 1000 }
+  ],
+  "expected": {
+    "bulkBefore": 3000,
+    "bulkRequests": ["candidate"],
+    "visibleInvites": ["moss-ink-lamp", "already-expired"],
+    "activeInvites": ["moss-ink-lamp"],
+    "persistentIgnore": "not_implemented",
+    "grantExpiry": "not_implemented",
+    "adminInvite": "strong_required"
+  }
+}

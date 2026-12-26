@@ -1,0 +1,21 @@
+{
+  "name": "suspended-device-does-not-sync",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"] } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "removeDevice", "args": { "peer": "sluggo" } },
+    { "peer": "nancy", "do": "removeDevice", "args": { "peer": "nancy", "by": "sluggo", "stale": true } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "activeDevices": { "$length": 0 }, "storedOps": 4 } } },
+    { "peer": "nancy", "do": "setSyncProfile", "args": { "bio": "while suspended" } },
+    { "peer": "nancy", "do": "sync" },
+    { "peer": "sluggo", "do": "setSyncProfile", "args": { "bio": "from the suspended device" } },
+    { "peer": "sluggo", "do": "sync", "args": { "refused": true } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "profile": { "bio": "while suspended" } } } },
+    { "peer": "sluggo", "expect": { "sync": { "profile": { "bio": "from the suspended device" }, "storedOps": 2 } } }
+  ]
+}

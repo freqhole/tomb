@@ -13,6 +13,22 @@
         "dist"
     ],
     "exports": {
+        "./api": {
+            "types": "./dist/api/index.d.ts",
+            "import": "./dist/api/index.js"
+        },
+        "./admin": {
+            "types": "./dist/admin/index.d.ts",
+            "import": "./dist/admin/index.js"
+        },
+        "./i18n": {
+            "types": "./dist/i18n/index.d.ts",
+            "import": "./dist/i18n/index.js"
+        },
+        "./lychgate": {
+            "types": "./dist/lychgate/index.d.ts",
+            "import": "./dist/lychgate/index.js"
+        },
         ".": {
             "types": "./dist/index.d.ts",
             "import": "./dist/index.js"
@@ -45,6 +61,18 @@
             "types": "./dist/protocol/index.d.ts",
             "import": "./dist/protocol/index.js"
         },
+        "./record": {
+            "types": "./dist/record/index.d.ts",
+            "import": "./dist/record/index.js"
+        },
+        "./version": {
+            "types": "./dist/version/index.d.ts",
+            "import": "./dist/version/index.js"
+        },
+        "./seal": {
+            "types": "./dist/seal/index.d.ts",
+            "import": "./dist/seal/index.js"
+        },
         "./state": {
             "types": "./dist/state/index.d.ts",
             "import": "./dist/state/index.js"
@@ -53,30 +81,133 @@
             "types": "./dist/solid/index.d.ts",
             "import": "./dist/solid/index.js"
         },
+        "./social": {
+            "types": "./dist/social/index.d.ts",
+            "import": "./dist/social/index.js"
+        },
+        "./inbox": {
+            "types": "./dist/inbox/index.d.ts",
+            "import": "./dist/inbox/index.js"
+        },
+        "./panel": {
+            "types": "./dist/panel/index.d.ts",
+            "import": "./dist/panel/index.js"
+        },
+        "./peer": {
+            "types": "./dist/peer/peer.d.ts",
+            "import": "./dist/peer/peer.js"
+        },
+        "./peer/bootstrap": {
+            "types": "./dist/peer/bootstrap/bootstrap.d.ts",
+            "import": "./dist/peer/bootstrap/bootstrap.js"
+        },
+        "./transport": {
+            "types": "./dist/transport/index.d.ts",
+            "import": "./dist/transport/index.js"
+        },
+        "./solid/panel": {
+            "types": "./dist/solid/panel/index.d.ts",
+            "browser": "./dist/solid/panel/index.js",
+            "import": "./dist/solid/panel/index.server.js"
+        },
+        "./solid/views": {
+            "types": "./dist/solid/views.d.ts",
+            "import": "./dist/solid/views.js"
+        },
+        "./solid/ui": {
+            "types": "./dist/solid/ui/index.d.ts",
+            "import": "./dist/solid/ui/index.js"
+        },
+        "./solid/ui/accounts": {
+            "types": "./dist/solid/ui/accounts/index.d.ts",
+            "import": "./dist/solid/ui/accounts/index.js"
+        },
+        "./solid/ui/emoji-picker": {
+            "types": "./dist/solid/ui/emoji-picker/index.d.ts",
+            "import": "./dist/solid/ui/emoji-picker/index.js"
+        },
+        "./theme.css": "./dist/solid/ui/theme.css",
         "./testing": {
             "types": "./dist/testing/index.d.ts",
             "import": "./dist/testing/index.js"
+        },
+        "./testing/vitest": {
+            "types": "./dist/testing/vitest.d.ts",
+            "import": "./dist/testing/vitest.js"
         }
     },
     "scripts": {
-        "build": "node -e \"require('fs').copyFileSync('../README.md','README.md')\" && tsc -p tsconfig.json",
-        "typecheck": "tsc --noEmit",
-        "test": "vitest run"
+        "generate:i18n": "node scripts/generate-i18n.mjs",
+        "generate:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- generate",
+        "check:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- check",
+        "build:seal-wasm": "wasm-pack build ../seal-wasm --target web --release --no-pack --no-typescript --out-name seal --out-dir ../ts/src/seal/wasm/pkg",
+        "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md')\" && node node_modules/typescript/bin/tsc -p tsconfig.json && node scripts/build-panel.mjs && node scripts/build-ui.mjs",
+        "lint": "eslint .",
+        "lint:circular": "madge --circular --extensions ts,tsx src/ stories/ .storybook/ && npm run lint:layers",
+        "lint:layers": "node scripts/check-layers.mjs",
+        "lint:colors": "node scripts/check-ui-colors.mjs",
+        "check-ui-colors": "npm run lint:colors",
+        "check-ui-tokens": "node scripts/check-ui-tokens.mjs",
+        "storybook": "storybook dev -p 6006",
+        "build-storybook": "storybook build",
+        "test-storybook": "vitest run --config vitest.storybook.config.ts",
+        "capabilities": "node scripts/capabilities.mjs",
+        "typecheck": "node node_modules/typescript/bin/tsc --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.storybook.json && node node_modules/typescript/bin/tsc -p www/tsconfig.json",
+        "test": "vitest run && npm run test:panel-package",
+        "test:panel-package": "npm run build && node --test tests/panel-consumer.server.test.mjs && node --conditions=browser --test tests/panel-consumer.browser.test.mjs",
+        "test:coverage": "vitest run --coverage",
+        "dev:www": "npm run generate:i18n && vite --config www/vite.config.ts",
+        "preview:www": "vite preview --config www/vite.config.ts --host localhost --port 4176 --strictPort",
+        "build:www": "npm run generate:i18n && node node_modules/typescript/bin/tsc -p www/tsconfig.json && vite build --config www/vite.config.ts"
+    },
+    "dependencies": {
+        "@fluent/bundle": "^0.19.1",
+        "@fluent/syntax": "^0.19.0",
+        "@kobalte/core": "^0.13.15",
+        "@noble/curves": "^1.9.7",
+        "@noble/hashes": "^1.8.2",
+        "@tanstack/solid-virtual": "^3.14.4",
+        "qr-scanner": "^1.4.2",
+        "qrcode": "^1.5.4"
     },
     "peerDependencies": {
+        "emoji-picker-element": "^1.30.2",
         "solid-js": "^1.9.20",
         "zod": "^4.6.7"
     },
     "peerDependenciesMeta": {
+        "emoji-picker-element": {
+            "optional": true
+        },
         "solid-js": {
             "optional": true
         }
     },
     "devDependencies": {
+        "@eslint/js": "^10.0.1",
+        "@freqhole/midden": "file:../../midden/pkg",
+        "@storybook/addon-a11y": "10.6.10",
+        "@storybook/addon-docs": "10.6.10",
+        "@storybook/addon-links": "10.6.10",
+        "@storybook/addon-vitest": "10.6.10",
         "@types/node": "^26.6.12",
+        "@types/qrcode": "^1.5.6",
+        "@typescript-eslint/eslint-plugin": "^8.76.0",
+        "@typescript-eslint/parser": "^8.76.0",
+        "@vitest/browser-playwright": "^5.1.2",
+        "@vitest/coverage-v8": "^5.1.2",
+        "emoji-picker-element": "^1.30.2",
+        "eslint": "^10.17.0",
         "fake-indexeddb": "^6.2.9",
+        "globals": "^17.15.0",
+        "jsdom": "^31.2.0",
+        "madge": "^8.0.0",
         "solid-js": "^1.9.20",
+        "storybook": "10.6.10",
+        "storybook-solidjs-vite": "10.7.1",
         "typescript": "^5.9.3",
+        "vite": "^8.4.2",
+        "vite-plugin-solid": "^2.11.17",
         "vitest": "^5.1.2",
         "zod": "^4.6.7"
     }

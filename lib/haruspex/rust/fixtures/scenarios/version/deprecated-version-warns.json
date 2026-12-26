@@ -1,0 +1,38 @@
+{
+  "name": "deprecated-version-warns",
+  "cast": ["nancy", "sluggo"],
+  "policy": {
+    "onUnknown": "allow",
+    "rules": [
+      {
+        "agent": "skein",
+        "min": "1.0.0",
+        "deprecated": [{ "from": "1.0.0", "to": "1.2.0", "reason": "update before the next release" }]
+      }
+    ]
+  },
+  "peers": {
+    "nancy": { "agent": { "name": "skein", "version": "1.3.0" }, "notice": { "kind": "ok" } },
+    "sluggo": {
+      "agent": { "name": "skein", "version": "1.1.0" },
+      "relays": ["nancy"],
+      "notice": { "kind": "deprecated" }
+    }
+  },
+  "steps": [
+    { "settle": true },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    {
+      "peer": "nancy",
+      "expect": {
+        "requests": { "incoming": [{ "from": "sluggo", "status": "pending" }] },
+        "versionNotices": [{ "peer": "sluggo", "kind": "deprecated" }]
+      }
+    },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }], "versionNotices": { "$length": 1 } } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }], "versionNotices": { "$length": 0 } } }
+  ]
+}

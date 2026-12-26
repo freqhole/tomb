@@ -1,0 +1,20 @@
+{
+  "identity": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+  "signature": { "suite": "ed25519-v1", "value": "AA" },
+  "op": {
+    "id": "genesis",
+    "statement": {
+      "identity": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+      "kind": "genesis",
+      "key": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+      "by": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+      "deps": [],
+      "at": 0
+    },
+    "signature": { "suite": "ed25519-v1", "value": "AA" }
+  },
+  "friendTypes": ["friend-request", "friend-accept", "friend-reject"],
+  "extra": { "future": true },
+  "authorityMax": 32,
+  "deviceOpsMax": 64
+}

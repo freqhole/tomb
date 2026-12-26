@@ -1,0 +1,8 @@
+/* one row inside an overflow bar; the padding keeps focus rings clear of the scroll clip. */
+.hx-filter-chips { display: flex; gap: var(--hx-space-1); inline-size: max-content; min-inline-size: 100%; padding: calc(var(--hx-border-focus) + var(--hx-border-thin)); box-sizing: border-box; }
+.hx-filter-chips__chip { flex: none; white-space: nowrap; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.hx-filter-chips__chip { display: inline-flex; align-items: center; gap: var(--hx-gap-xs); min-block-size: 1.75rem; padding: 0 var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-full); background: transparent; color: var(--hx-text); font: inherit; font-family: var(--hx-font); font-size: var(--hx-type-small); cursor: pointer; transition: background var(--hx-motion-fast), border-color var(--hx-motion-fast); }
+.hx-filter-chips__chip:hover { background: var(--hx-surface-raised); }
+.hx-filter-chips__chip:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-thin); }
+.hx-filter-chips__chip[aria-pressed="true"] { border-color: var(--hx-accent); background: color-mix(in srgb, var(--hx-accent) 14%, transparent); }
+.hx-filter-chips__count { color: var(--hx-text-muted); }

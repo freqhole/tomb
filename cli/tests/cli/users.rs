@@ -333,11 +333,9 @@ fn test_users_invite_redemption_grants_role() {
         .find(|i| i["code"] == invite_code)
         .expect("used invite code should still be listed");
     // `is_active` tracks admin enable/disable, not usage - a redeemed code
-    // stays active; `used_by_id` is what flips to record redemption (see
-    // `InviteCode::is_valid_for_use`, which checks `used_at.is_none()`
-    // separately from `is_active`).
+    // stays active; `used_by` and `used_at` record redemption separately.
     assert_eq!(used_invite["is_active"], true);
-    assert_eq!(used_invite["used_by_id"], user_id);
+    assert_eq!(used_invite["used_by"], user_id);
 
     // clean up: this suite shares one db file across every test run
     let _ = ctx.run_json(&["users", "delete", "--user-id", &user_id]);
@@ -383,28 +381,18 @@ fn test_users_api_key_lifecycle() {
         .unwrap()
         .is_empty());
 
-    // known, pre-existing quirk (not introduced by this test): both
-    // `show-status` and `revoke` read `user.api_key` off a plain, separate
-    // `get_user_by_username` fetch, but that field is only ever populated
-    // in the response returned by the SAME request that generated the key
-    // (see `UserService::ensure_api_key`'s own comment, "only ever
-    // populated right after a fresh [generation]") - any later, separate
-    // CLI invocation always sees it empty. this means `show-status` always
-    // reports `has_api_key: false` after generation, and `revoke` always
-    // fails with "User does not have an API key", even though a real key
-    // was generated and is presumably stored (hashed) server-side. pinning
-    // the actual current behavior here rather than what the command names
-    // imply; see CUTOVER_BACKLOG.md for the follow-up to fix both commands
-    // to check `UserRepository::has_api_key` instead of `user.api_key`.
+    let status_result = ctx.run_json(&["users", "api-key", "show-status", &username]);
+    assert!(status_result["success"].as_bool().unwrap());
+    assert_eq!(status_result["data"]["has_api_key"], true);
+    assert!(status_result["data"]["api_key_preview"].is_null());
+
+    let revoke_result = ctx.run_json(&["users", "api-key", "revoke", &username]);
+    assert!(revoke_result["success"].as_bool().unwrap());
     let status_result = ctx.run_json(&["users", "api-key", "show-status", &username]);
     assert!(status_result["success"].as_bool().unwrap());
     assert_eq!(status_result["data"]["has_api_key"], false);
-
-    // revoke currently always fails here too, for the same reason - pinning
-    // that reality rather than assuming revoke actually works end-to-end.
-    let revoke_result = ctx.run_json(&["users", "api-key", "revoke", &username]);
-    assert!(!revoke_result["success"].as_bool().unwrap());
-    assert_eq!(revoke_result["message"], "User does not have an API key");
+    let second_revoke = ctx.run_json(&["users", "api-key", "revoke", &username]);
+    assert!(!second_revoke["success"].as_bool().unwrap());
 
     // clean up: this suite shares one db file across every test run
     let _ = ctx.run_json(&["users", "delete", "--user-id", &user_id]);

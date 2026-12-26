@@ -1,0 +1,14 @@
+[
+  {
+    "name": "requester-declined-is-not-a-v1-wire-status",
+    "category": "wire",
+    "input": {"type": "knock-outcome", "v": 1, "knockId": "knock-1", "status": "declined"},
+    "expect": {
+      "kind": "unsupported",
+      "messageType": "knock-outcome",
+      "reason": "authorizing-value",
+      "field": "status",
+      "reply": "none"
+    }
+  }
+]

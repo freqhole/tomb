@@ -1,0 +1,658 @@
+//! the peer's profile and the exchange of referenced avatar pictures.
+
+mod avatar;
+mod rules;
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
+
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    friend::{FriendEdge, FriendStatus},
+    identity::PeerKey,
+    peer::Stream,
+    protocol::{messages::ProfileStatusWire, Capabilities, CoreMessage},
+    record::{canonical_json, Ext, RecordLimits},
+    social::{
+        evaluate_profile_disclosure, validate_status, Admission, ContactCardEvent, ContactProfile,
+        ProfileAudience, ProfileAudienceFacts, ProfileField, ProfileStatus, Reachability, RecordId,
+        SocialSnapshot, SocialTransaction, PROFILE_PRESENTATION_NAMESPACE,
+    },
+};
+
+use super::{devices::Sender, frame, settings, Context, PeerCore, PeerError};
+
+pub use avatar::AvatarView;
+pub(super) use avatar::{
+    agrees as agrees_on_avatar, is_avatar_data, reference as avatar_reference, AvatarExchange,
+};
+pub use rules::{PeerProfile, ProfilePatch, ProfileUpdateError};
+
+pub(super) const OWN_PROFILE_KIND: &str = "own_profile";
+const OWN_EXT: &str = "peer_core_own_ext";
+const FRIEND_EXT: &str = "peer_core_friend_ext";
+const FRIEND_STATUS: &str = "peer_core_friend_status";
+type ExtVersions = BTreeMap<String, u64>;
+
+/// the stored own profile: the card, with the status beside it so a contact card never carries one.
+#[derive(Serialize, Deserialize)]
+pub(super) struct OwnRecord {
+    #[serde(flatten)]
+    pub(super) card: ContactProfile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<ProfileStatus>,
+}
+
+impl From<&crate::social::SenderProfile> for OwnRecord {
+    fn from(profile: &crate::social::SenderProfile) -> Self {
+        Self {
+            card: ContactProfile {
+                name: profile.name.clone(),
+                bio: profile.bio.clone(),
+                avatar: avatar_reference(profile.avatar.as_deref()),
+                accent: profile.accent,
+            },
+            status: None,
+        }
+    }
+}
+
+/// a status whose `clearAt` has passed is already gone, even before its clear is written.
+fn current(status: Option<ProfileStatus>, now: i64) -> Option<ProfileStatus> {
+    status.filter(|status| status.clear_at.is_none_or(|at| at > now))
+}
+
+fn friends(snapshot: &SocialSnapshot) -> impl Iterator<Item = &FriendEdge> {
+    snapshot.edges.iter().filter(|edge| {
+        edge.deleted_at.is_none()
+            && matches!(edge.status, FriendStatus::Accepted | FriendStatus::Allowed)
+    })
+}
+
+fn revision(message: &CoreMessage) -> Result<String, PeerError> {
+    let json = canonical_json(&serde_json::to_value(message)?)?;
+    Ok(blake3::hash(json.as_bytes()).to_hex().to_string())
+}
+
+impl PeerCore {
+    #[cfg(feature = "iroh")]
+    pub(in crate::peer) async fn seed_linked_status(
+        store: &dyn crate::social::SocialStore,
+        profile: &crate::social::SenderProfile,
+        status: &ProfileStatus,
+        now: crate::social::UnixMillis,
+    ) -> Result<(), PeerError> {
+        let status = validate_status(&serde_json::to_value(status)?, None)
+            .map_err(ProfileUpdateError::from)?;
+        let mut tx = store.begin().await?;
+        if load_record::<OwnRecord>(tx.as_mut(), OWN_PROFILE_KIND)
+            .await?
+            .is_some()
+        {
+            tx.rollback().await;
+            return Ok(());
+        }
+        let own = OwnRecord {
+            status: Some(status),
+            ..OwnRecord::from(profile)
+        };
+        settings::put(
+            tx.as_mut(),
+            OWN_PROFILE_KIND,
+            &RecordId::new(OWN_PROFILE_KIND).map_err(PeerError::Invalid)?,
+            now,
+            serde_json::to_value(own)?,
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn profile_get(&self) -> Result<PeerProfile, PeerError> {
+        self.inner.ensure_hydrated().await?;
+        let _state = self.inner.state.lock().await;
+        self.inner.own_profile().await
+    }
+
+    pub async fn profile_update(&self, patch: ProfilePatch) -> Result<(), PeerError> {
+        self.inner.update_profile(patch).await
+    }
+}
+
+impl Context {
+    /// a status clear from the clock is an edit like any other, so friends and siblings hear of it.
+    pub(super) async fn update_profile(
+        self: &Arc<Self>,
+        patch: ProfilePatch,
+    ) -> Result<(), PeerError> {
+        let ctx = self;
+        let _changed = ctx.changed_on_return();
+        ctx.ensure_hydrated().await?;
+        let mut state = ctx.state.lock().await;
+        let snapshot = ctx.read(ctx.scope(state.known.iter())).await?;
+        let mut profile = ctx.own_profile().await?;
+        let rules = snapshot
+            .policy
+            .profile_rules
+            .intersect(&snapshot.policy.app_bounds.profile_rules);
+        let changed_ext = patch.ext.is_some();
+        let old_avatar = profile.card.avatar.clone();
+        if let Some(picture) = patch.apply(&mut profile, rules, ctx.options.clock.now().get())? {
+            // an interrupted profile write can leave an orphan, never a reference to a missing picture.
+            profile.card.avatar = Some(ctx.put_avatar(&picture).await?);
+        }
+        let message = serde_json::to_value(ctx.profile_response(&profile, &snapshot, true)?)?;
+        let mut tx = ctx.options.store.begin().await?;
+        ctx.write_profile_record(
+            tx.as_mut(),
+            OWN_PROFILE_KIND,
+            OWN_PROFILE_KIND,
+            &OwnRecord {
+                card: profile.card.clone(),
+                status: profile.status.clone(),
+            },
+        )
+        .await?;
+        if changed_ext {
+            ctx.write_profile_record(tx.as_mut(), OWN_EXT, OWN_EXT, &profile.ext)
+                .await?;
+        }
+        tx.commit().await?;
+        ctx.arm_status(&mut state, profile.status.as_ref());
+        ctx.capture_local_change(&state).await;
+        ctx.sweep_avatars(&mut state).await?;
+        let peers: Vec<_> = friends(&snapshot)
+            .filter_map(|edge| edge.peer_key.clone())
+            .collect();
+        if old_avatar != profile.card.avatar {
+            for peer in &peers {
+                ctx.start_avatar_exchange(peer, AvatarExchange::Publish);
+            }
+        }
+        let weak = ctx.weak.clone();
+        ctx.tasks.lock().unwrap().spawn_on(
+            async move {
+                let Some(ctx) = weak.upgrade() else { return };
+                for peer in peers {
+                    match ctx.send(&peer, message.clone()).await {
+                        Err(PeerError::Dial(error)) => {
+                            tracing::debug!(%error, "profile peer unavailable")
+                        }
+                        Err(error) => ctx.finding("profile_push_failed", error),
+                        Ok(()) => {}
+                    }
+                }
+            },
+            &ctx.runtime,
+        );
+        Ok(())
+    }
+}
+
+async fn load_record<T: DeserializeOwned>(
+    tx: &mut dyn SocialTransaction,
+    kind: &str,
+) -> Result<Option<T>, PeerError> {
+    let id = RecordId::new(kind).map_err(PeerError::Invalid)?;
+    tx.load_opaque(kind, &id, RecordLimits::DEFAULT)
+        .await?
+        .filter(|record| record.deleted_at.is_none())
+        .map(|record| serde_json::from_value(record.value).map_err(PeerError::from))
+        .transpose()
+}
+
+impl Context {
+    pub(super) async fn read_own(
+        &self,
+        tx: &mut dyn SocialTransaction,
+    ) -> Result<OwnRecord, PeerError> {
+        Ok(load_record(tx, OWN_PROFILE_KIND)
+            .await?
+            .unwrap_or_else(|| OwnRecord::from(&self.options.identity)))
+    }
+
+    pub(super) async fn own_record(&self) -> Result<OwnRecord, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let result = self.read_own(tx.as_mut()).await;
+        tx.rollback().await;
+        result
+    }
+
+    async fn own_contact(&self) -> Result<ContactProfile, PeerError> {
+        Ok(self.own_record().await?.card)
+    }
+
+    pub(super) async fn own_profile(&self) -> Result<PeerProfile, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let profile = async {
+            let own = self.read_own(tx.as_mut()).await?;
+            Ok(PeerProfile {
+                card: own.card,
+                ext: load_record(tx.as_mut(), OWN_EXT).await?.unwrap_or_default(),
+                status: current(own.status, self.options.clock.now().get()),
+            })
+        }
+        .await;
+        tx.rollback().await;
+        profile
+    }
+
+    pub(super) async fn write_profile_record(
+        &self,
+        tx: &mut dyn SocialTransaction,
+        kind: &str,
+        id: &str,
+        value: &impl Serialize,
+    ) -> Result<(), PeerError> {
+        settings::put(
+            tx,
+            kind,
+            &RecordId::new(id).map_err(PeerError::Invalid)?,
+            self.options.clock.now(),
+            serde_json::to_value(value)?,
+        )
+        .await
+    }
+
+    /// what each current friend has shown us of one kind, as stored.
+    async fn friend_rows(
+        &self,
+        kind: &str,
+        snapshot: &SocialSnapshot,
+    ) -> Result<Vec<(PeerKey, Value)>, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let rows = tx.list_opaque(kind, RecordLimits::DEFAULT).await;
+        tx.rollback().await;
+        let mut found = Vec::new();
+        for record in rows?
+            .into_iter()
+            .filter(|record| record.deleted_at.is_none())
+        {
+            let peer = PeerKey::parse(record.id.as_str())
+                .map_err(|_| PeerError::Invalid("invalid friend profile key"))?;
+            if friends(snapshot).any(|edge| edge.peer_key.as_ref() == Some(&peer)) {
+                found.push((peer, record.value));
+            }
+        }
+        Ok(found)
+    }
+
+    pub(super) async fn friend_ext_versions(
+        &self,
+        snapshot: &SocialSnapshot,
+    ) -> Result<HashMap<PeerKey, ExtVersions>, PeerError> {
+        let mut ext = HashMap::new();
+        for (peer, value) in self.friend_rows(FRIEND_EXT, snapshot).await? {
+            let ext_values: BTreeMap<String, Value> = serde_json::from_value(value)?;
+            ext.insert(
+                peer,
+                ext_values
+                    .into_iter()
+                    .filter_map(|(namespace, value)| {
+                        rules::ext_version(&value).map(|v| (namespace, v))
+                    })
+                    .collect(),
+            );
+        }
+        Ok(ext)
+    }
+
+    /// each current friend's status while it has not passed its `clearAt`.
+    pub(super) async fn friend_statuses(
+        &self,
+        snapshot: &SocialSnapshot,
+    ) -> Result<HashMap<PeerKey, ProfileStatus>, PeerError> {
+        let now = self.options.clock.now().get();
+        Ok(self
+            .friend_rows(FRIEND_STATUS, snapshot)
+            .await?
+            .into_iter()
+            .filter_map(|(peer, value)| {
+                Some((peer, current(validate_status(&value, None).ok(), now)?))
+            })
+            .collect())
+    }
+
+    fn disclosed_fields(
+        &self,
+        snapshot: &SocialSnapshot,
+        friend: bool,
+    ) -> Result<Vec<ProfileField>, PeerError> {
+        use ProfileField::{Apps, Ext};
+        let facts = ProfileAudienceFacts {
+            audiences: vec![if friend {
+                ProfileAudience::Friend
+            } else {
+                ProfileAudience::Stranger
+            }],
+            groups: vec![],
+        };
+        let policy = &snapshot.policy;
+        let mut fields = evaluate_profile_disclosure(
+            Some(&policy.profile),
+            Some(&facts),
+            Some(&policy.app_bounds.allowed_profile_fields),
+        )?
+        .fields;
+        let app_namespace = |field: &ProfileField| matches!(field, Ext(namespace) if namespace != PROFILE_PRESENTATION_NAMESPACE);
+        fields.retain(|field| !app_namespace(field));
+        if let Some(app) = self
+            .options
+            .profile_disclosure
+            .as_ref()
+            .filter(|_| fields.contains(&Apps))
+        {
+            let registered = app
+                .disclosure
+                .iter()
+                .flat_map(|rule| &rule.fields)
+                .filter(|field| app_namespace(field))
+                .cloned()
+                .collect::<Vec<_>>();
+            fields.extend(
+                evaluate_profile_disclosure(Some(app), Some(&facts), Some(&registered))?.fields,
+            );
+        }
+        Ok(fields)
+    }
+
+    fn profile_response(
+        &self,
+        profile: &PeerProfile,
+        snapshot: &SocialSnapshot,
+        friend: bool,
+    ) -> Result<CoreMessage, PeerError> {
+        use ProfileField::{Accent, Avatar, Bio, Name};
+        let fields = self.disclosed_fields(snapshot, friend)?;
+        let card = &profile.card;
+        let mut ext = Ext::new();
+        for field in &fields {
+            if let ProfileField::Ext(namespace) = field {
+                if let Some(value) = profile.ext.get(namespace) {
+                    ext.set(namespace, value.clone());
+                }
+            }
+        }
+        let has_accent = fields.contains(&Accent)
+            || fields.contains(&ProfileField::Ext(PROFILE_PRESENTATION_NAMESPACE.into()));
+        let has_ext = ext.namespaces().next().is_some();
+        Ok(CoreMessage::ProfileResponse {
+            v: 1,
+            username: if fields.contains(&Name) {
+                card.name.clone()
+            } else {
+                String::new()
+            },
+            bio: if fields.contains(&Bio) {
+                card.bio.clone().unwrap_or_default()
+            } else {
+                String::new()
+            },
+            avatar_data_url: if fields.contains(&Avatar) {
+                card.avatar.clone().unwrap_or_default()
+            } else {
+                String::new()
+            },
+            accent_color: card.accent.filter(|_| has_accent),
+            profile_doc_id: None,
+            profile_updated_at: None,
+            is_hub: None,
+            ext: has_ext.then_some(ext),
+            // the status goes out with the bio, to whoever may see the bio.
+            status: profile
+                .status
+                .clone()
+                .filter(|_| fields.contains(&Bio))
+                .map(|status| ProfileStatusWire {
+                    text: status.text,
+                    emoji: status.emoji,
+                    clear_at: status.clear_at,
+                }),
+        })
+    }
+
+    pub(super) async fn reply_profile(
+        &self,
+        peer: &PeerKey,
+        stream: &dyn Stream,
+    ) -> Result<(), PeerError> {
+        let state = self.state.lock().await;
+        let snapshot = self.read(self.scope([peer])).await?;
+        if !avatar::can_exchange(&state, &snapshot, peer) {
+            return Ok(());
+        }
+        let friend = friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer));
+        let reply = self.profile_response(&self.own_profile().await?, &snapshot, friend)?;
+        stream.send(frame::encode(&reply)?).await?;
+        Ok(())
+    }
+
+    pub(super) async fn profile_capabilities(
+        &self,
+        mut local: Capabilities,
+        peer: Option<&PeerKey>,
+    ) -> Result<Capabilities, PeerError> {
+        if let Some(peer) = peer.filter(|peer| *peer != self.key()) {
+            // relay hand-offs can run under the state lock.
+            let stored = settings::load(self.options.store.as_ref()).await?;
+            let reachability = self.options.setting_locks.reachability.as_ref().map_or(
+                stored.reachability.unwrap_or(self.options.reachability),
+                |lock| lock.value,
+            );
+            let snapshot = self.read(self.scope([peer])).await?;
+            if reachability != Reachability::Nobody
+                && friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer))
+            {
+                let reply = self.profile_response(&self.own_profile().await?, &snapshot, true)?;
+                local.profile_revision = Some(revision(&reply)?);
+            }
+        }
+        Ok(local)
+    }
+
+    pub(super) fn observe_profile_revision(
+        &self,
+        peer: &PeerKey,
+        device: &PeerKey,
+        remote: &Capabilities,
+    ) {
+        let Some(revision) = remote.profile_revision.clone() else {
+            return;
+        };
+        if peer == self.key() {
+            return;
+        }
+        let peer = peer.clone();
+        let device = device.clone();
+        let weak = self.weak.clone();
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                let Some(ctx) = weak.upgrade() else { return };
+                if !ctx.profile_fetches.lock().unwrap().insert(peer.clone()) {
+                    return;
+                }
+                let _changed = ctx.changed_on_return();
+                let result = ctx.fetch_profile(&peer, &device, &revision).await;
+                ctx.profile_fetches.lock().unwrap().remove(&peer);
+                if let Err(error) = result {
+                    ctx.finding("profile_fetch_failed", error);
+                }
+            },
+            &self.runtime,
+        );
+    }
+
+    async fn fetch_profile(
+        &self,
+        peer: &PeerKey,
+        device: &PeerKey,
+        revision: &str,
+    ) -> Result<(), PeerError> {
+        if !matches!(self.resolve_device(device).await?, Sender::Friend(ref identity) if identity == peer)
+        {
+            return Ok(());
+        }
+        let known = {
+            let state = self.state.lock().await;
+            let known = state.received_profile_revisions.get(peer);
+            if known.is_some_and(|v| v == revision) {
+                return Ok(());
+            }
+            let snapshot = self.read(self.scope([peer])).await?;
+            if !avatar::can_exchange(&state, &snapshot, peer)
+                || !friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer))
+            {
+                return Ok(());
+            }
+            known.cloned()
+        };
+        let Ok(stream) = self.options.transport.dial(device).await else {
+            return Ok(());
+        };
+        let result = self
+            .within_exchange_deadline(async {
+                {
+                    let state = self.state.lock().await;
+                    self.announce_devices(&state, peer, stream.as_ref()).await?;
+                }
+                stream
+                    .send(frame::encode(&CoreMessage::ProfileRequest { v: 1 })?)
+                    .await?;
+                Ok(stream.next_frame().await?)
+            })
+            .await;
+        stream.close();
+        let Some(payload) = result? else {
+            return Ok(());
+        };
+        if self.budget_frame(device, &payload).await
+            && matches!(self.admit(peer, &payload).await?, Admission::Answer)
+            && !self
+                .refuses_version(peer, "profile-response", stream.as_ref(), true)
+                .await
+        {
+            if let frame::WireMessage::Core(message) = frame::decode_wire(&payload)? {
+                self.receive_profile(peer, device, *message, Some(known.as_deref()))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// keeps what a friend showed us: the card, the app namespaces and the status. a reply
+    /// without a status, or with one that breaks the profile rules, clears the status kept.
+    pub(super) async fn receive_profile(
+        &self,
+        peer: &PeerKey,
+        device: &PeerKey,
+        message: CoreMessage,
+        before_fetch: Option<Option<&str>>,
+    ) -> Result<(), PeerError> {
+        if !matches!(message, CoreMessage::ProfileResponse { .. }) {
+            return Ok(());
+        }
+        let actual_revision = revision(&message)?;
+        let CoreMessage::ProfileResponse {
+            username,
+            bio,
+            avatar_data_url,
+            accent_color,
+            ext,
+            status,
+            ..
+        } = message
+        else {
+            unreachable!()
+        };
+        let mut state = self.state.lock().await;
+        // a push may have already updated the card while this request was in flight.
+        if before_fetch.is_some_and(|known| {
+            state
+                .received_profile_revisions
+                .get(peer)
+                .map(String::as_str)
+                != known
+        }) || !matches!(self.resolve_device(device).await?, Sender::Friend(ref identity) if identity == peer)
+        {
+            return Ok(());
+        }
+
+        let scope = self.scope([peer]);
+        let snapshot = self.read(scope.clone()).await?;
+        let Some(edge) = friends(&snapshot).find(|edge| edge.peer_key.as_ref() == Some(peer))
+        else {
+            return Ok(());
+        };
+        if !avatar::can_exchange(&state, &snapshot, peer) {
+            return Ok(());
+        }
+        let id = peer
+            .canonical_text()
+            .map_err(|_| PeerError::Invalid("invalid friend key"))?;
+        let previous = edge.card.as_ref();
+        let avatar = if avatar_data_url.is_empty() {
+            None
+        } else {
+            avatar_reference(Some(&avatar_data_url)).or_else(|| previous?.avatar.clone())
+        };
+        let name = if username.is_empty() {
+            previous.map_or_else(|| id.clone(), |card| card.name.clone())
+        } else {
+            username
+        };
+        let avatar_changed = previous.and_then(|card| card.avatar.as_ref()) != avatar.as_ref();
+        self.social()
+            .store_contact_card(
+                &ContactCardEvent {
+                    peer: peer.clone(),
+                    card: ContactProfile {
+                        name,
+                        bio: Some(bio),
+                        avatar,
+                        accent: accent_color,
+                    },
+                    authenticated: true,
+                },
+                &scope,
+                self.options.clock.now(),
+            )
+            .await?;
+        let mut tx = self.options.store.begin().await?;
+        self.write_profile_record(tx.as_mut(), FRIEND_EXT, &id, &ext.unwrap_or_default())
+            .await?;
+        let status = status
+            .map(serde_json::to_value)
+            .transpose()?
+            .and_then(|value| validate_status(&value, None).ok());
+        self.write_profile_record(tx.as_mut(), FRIEND_STATUS, &id, &status)
+            .await?;
+        tx.commit().await?;
+        self.sweep_avatars(&mut state).await?;
+        state
+            .received_profile_revisions
+            .insert(peer.clone(), actual_revision);
+        drop(state);
+        if avatar_changed {
+            self.start_avatar_exchange(peer, AvatarExchange::Profile);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn profile_revision_matches_canonical_wire_vector() {
+    let message = serde_json::from_value(serde_json::json!({
+        "type": "profile-response", "v": 1, "username": "old name", "bio": "old bio",
+        "avatarDataUrl": "", "status": { "text": "away" },
+    }))
+    .unwrap();
+    assert_eq!(
+        revision(&message).unwrap(),
+        "a5014d1fb21a1859bc88e817e550b35bd9d59802e9ef29ae627611300d6f5013",
+    );
+}

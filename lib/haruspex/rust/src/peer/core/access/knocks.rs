@@ -1,0 +1,633 @@
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{
+    acl::Role,
+    error::StoreError,
+    friend::FriendStatus,
+    identity::PeerKey,
+    knock::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore},
+    peer::Stream,
+    protocol::{
+        decode_requester_knock_outcome_v1, encode_requester_knock_outcome_v1,
+        kinds::knock::WireKnockScope, CoreMessage, FriendzMessage,
+    },
+    social::{Reachability, UnixMillis},
+};
+
+use super::super::{
+    devices::sync, frame, Context, KnockAudience, PeerCore, PeerError, PeerFinding,
+};
+
+const MAX_PENDING: usize = 256;
+const MAX_PER_FRIEND: usize = 8;
+const MAX_MESSAGE: usize = 280;
+
+enum Exchange {
+    Ack,
+    Outcome(KnockStatus),
+}
+
+#[derive(Debug, Serialize, thiserror::Error)]
+#[error("{detail}")]
+pub struct KnockError {
+    pub reason: KnockErrorCode,
+    pub detail: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum KnockErrorCode {
+    Refused,
+    Unreachable,
+    NotFound,
+    AlreadyPending,
+    Unavailable,
+    StrongRequired,
+    Failed,
+}
+
+use KnockErrorCode::*;
+
+impl KnockError {
+    fn new(reason: KnockErrorCode, detail: &'static str) -> Self {
+        Self { reason, detail }
+    }
+}
+
+impl From<PeerError> for KnockError {
+    fn from(_: PeerError) -> Self {
+        Self::new(Failed, "knock operation failed")
+    }
+}
+
+impl From<StoreError> for KnockError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Conflict(_) => {
+                Self::new(AlreadyPending, "a knock for this scope is pending")
+            }
+            _ => PeerError::from(error).into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KnockAnswer {
+    Accept,
+    Deny,
+    Ignore,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KnockAnswerOptions {
+    pub role: Option<Role>,
+    pub expires_at: Option<i64>,
+}
+
+pub struct PeerAccess<'a>(&'a Context);
+
+impl PeerCore {
+    pub fn access(&self) -> PeerAccess<'_> {
+        PeerAccess(&self.inner)
+    }
+}
+
+impl PeerAccess<'_> {
+    pub async fn knock(
+        &self,
+        to: &PeerKey,
+        scope: KnockScope,
+        message: String,
+    ) -> Result<Uuid, KnockError> {
+        let ctx = self.0;
+        let _changed = ctx.changed_on_return();
+        let store = ctx.knock_store()?;
+        ctx.ensure_hydrated().await?;
+        if to == ctx.key() || !valid_scope(&scope) || message.chars().count() > MAX_MESSAGE {
+            return Err(KnockError::new(Refused, "invalid knock"));
+        }
+        let row = {
+            let _knocks = ctx.knock_lock.lock().await;
+            if !ctx.knock_admitted(to, false).await? {
+                return Err(KnockError::new(
+                    Unreachable,
+                    "direct friend transport is unavailable",
+                ));
+            }
+            let node = text(to)?;
+            let pending: Vec<_> = store
+                .list_pending()
+                .await?
+                .into_iter()
+                .filter(|row| row.direction == KnockDirection::Outbound)
+                .collect();
+            if pending.len() >= MAX_PENDING
+                || pending.iter().filter(|row| row.node_id == node).count() >= MAX_PER_FRIEND
+            {
+                return Err(KnockError::new(Refused, "outbound knock limit reached"));
+            }
+            let id = Uuid::new_v5(
+                &Uuid::NAMESPACE_OID,
+                ctx.options.ids.next("knock").as_bytes(),
+            );
+            store
+                .create_knock_with_id(
+                    id,
+                    &node,
+                    KnockDirection::Outbound,
+                    scope,
+                    message,
+                    ctx.options.clock.now().get() / 1000,
+                    0,
+                    None,
+                )
+                .await?
+        };
+        match ctx.exchange_knock(to, &row).await {
+            Ok(Some(Exchange::Ack)) => Ok(row.id),
+            _ => Err(KnockError::new(
+                Unreachable,
+                "knock pending without acknowledgement",
+            )),
+        }
+    }
+
+    pub async fn respond_to_knock(
+        &self,
+        id: Uuid,
+        answer: KnockAnswer,
+        options: KnockAnswerOptions,
+    ) -> Result<(), KnockError> {
+        let ctx = self.0;
+        let _changed = ctx.changed_on_return();
+        let store = ctx.knock_store()?;
+        ctx.ensure_hydrated().await?;
+        let (to, outcome) = {
+            let _knocks = ctx.knock_lock.lock().await;
+            let row = store
+                .get_knock(id)
+                .await?
+                .filter(|row| {
+                    row.direction == KnockDirection::Inbound && row.status == KnockStatus::Pending
+                })
+                .ok_or(KnockError::new(NotFound, "pending knock not found"))?;
+            let to = PeerKey::parse(&row.node_id)
+                .map_err(|_| KnockError::new(Refused, "invalid requester"))?;
+            let now = ctx.options.clock.now();
+            let accepted = match answer {
+                KnockAnswer::Ignore => {
+                    let mut tx = ctx.options.store.begin().await.map_err(PeerError::from)?;
+                    let marker = match sync::write_ignored_identity(
+                        tx.as_mut(),
+                        &to,
+                        ctx.options.signer.key(),
+                        now,
+                    )
+                    .await
+                    {
+                        Ok(marker) => marker,
+                        Err(error) => {
+                            tx.rollback().await;
+                            return Err(error.into());
+                        }
+                    };
+                    tx.commit().await.map_err(PeerError::from)?;
+                    ctx.queue_sync(vec![marker]);
+                    store.delete_knock(id).await?;
+                    return Ok(());
+                }
+                KnockAnswer::Accept => {
+                    let requested = match &row.scope {
+                        KnockScope::Resource { requested_role, .. } => *requested_role,
+                        _ => None,
+                    };
+                    if matches!(options.role.or(requested), Some(Role::Admin | Role::Root)) {
+                        return Err(KnockError::new(
+                            StrongRequired,
+                            "privileged grants require strong authorization",
+                        ));
+                    }
+                    if options.role.is_some()
+                        || options.expires_at.is_some()
+                        || matches!(row.scope, KnockScope::Resource { .. })
+                    {
+                        return Err(KnockError::new(
+                            Unavailable,
+                            "no resource grant store configured",
+                        ));
+                    }
+                    true
+                }
+                KnockAnswer::Deny => false,
+            };
+            let decision = KnockDecision {
+                outcome: if accepted {
+                    KnockStatus::Accepted
+                } else {
+                    KnockStatus::Denied
+                },
+                by_node_id: text(ctx.key())?,
+                granted_role: None,
+                at: now.get() / 1000,
+            };
+            let resolved = if accepted {
+                let claim = store
+                    .claim_decision(id, decision)
+                    .await?
+                    .ok_or(KnockError::new(NotFound, "pending knock not found"))?;
+                if !store.start_accept_effect(id, claim).await? {
+                    return Err(KnockError::new(NotFound, "pending knock not found"));
+                }
+                store.complete_decision(id, claim, None).await?
+            } else {
+                store
+                    .reject_decision(id, decision)
+                    .await?
+                    .ok_or(KnockError::new(NotFound, "pending knock not found"))?
+            };
+            (to, outcome(&resolved))
+        };
+        if let Some(outcome) = outcome {
+            if let (Ok(true), Ok(body)) = (
+                ctx.knock_admitted(&to, false).await,
+                serde_json::to_value(outcome),
+            ) {
+                // knock outcomes have no relay proof and are retried by the requester.
+                let _ = ctx.send(&to, body).await;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_scope(scope: &KnockScope) -> bool {
+    match scope {
+        KnockScope::Resource { resource_id, .. } => {
+            !resource_id.is_empty() && resource_id.len() <= 256
+        }
+        KnockScope::Account { requested_username } => requested_username
+            .as_ref()
+            .is_none_or(|name| name.len() <= 256),
+        KnockScope::Browse => true,
+    }
+}
+
+fn text(key: &PeerKey) -> Result<String, PeerError> {
+    key.canonical_text()
+        .map_err(|_| PeerError::Invalid("invalid peer key"))
+}
+
+fn inbound_id(peer: &str, wire_id: &str) -> Uuid {
+    // wire ids are strings; separate inbound ids by authenticated sender without changing the KnockStore.
+    Uuid::new_v5(
+        &Uuid::NAMESPACE_OID,
+        format!("haruspex.knock:{peer}:{wire_id}").as_bytes(),
+    )
+}
+
+fn wire_id(row: &KnockRecord) -> Option<&str> {
+    row.metadata.as_ref()?.get("peerWireId")?.as_str()
+}
+
+fn outcome(row: &KnockRecord) -> Option<CoreMessage> {
+    encode_requester_knock_outcome_v1(wire_id(row)?, row.status.requester_status())
+}
+
+impl Context {
+    fn knock_store(&self) -> Result<&dyn KnockStore, KnockError> {
+        self.options
+            .knock_store
+            .as_deref()
+            .ok_or(KnockError::new(Unavailable, "no knock store configured"))
+    }
+
+    pub(in crate::peer::core) async fn knock_records(
+        &self,
+    ) -> Result<(Vec<KnockRecord>, Vec<KnockRecord>), PeerError> {
+        let Some(store) = self.options.knock_store.as_deref() else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let (mut inbound, mut outbound): (Vec<_>, Vec<_>) = store
+            .list_all()
+            .await?
+            .into_iter()
+            .partition(|row| row.direction == KnockDirection::Inbound);
+        inbound.truncate(MAX_PENDING);
+        outbound.truncate(MAX_PENDING);
+        Ok((inbound, outbound))
+    }
+
+    pub(in crate::peer::core) async fn knock_admitted(
+        &self,
+        peer: &PeerKey,
+        request: bool,
+    ) -> Result<bool, PeerError> {
+        if self.options.knock_store.is_none() || peer == self.key() {
+            return Ok(false);
+        }
+        let state = self.state.lock().await;
+        if state.reachability == Reachability::Nobody
+            || (request && state.knocks == KnockAudience::Off)
+        {
+            return Ok(false);
+        }
+        let mut tx = self.options.store.begin().await?;
+        let result = async {
+            let snapshot = tx.load(&self.scope([peer])).await?;
+            if !snapshot.edges.iter().any(|edge| {
+                edge.deleted_at.is_none()
+                    && edge.peer_key.as_ref() == Some(peer)
+                    && matches!(edge.status, FriendStatus::Accepted | FriendStatus::Allowed)
+            }) {
+                return Ok(false);
+            }
+            if request
+                && self
+                    .is_ignored_identity(tx.as_mut(), peer, self.options.clock.now())
+                    .await?
+            {
+                self.request_suppressed();
+                return Ok(false);
+            }
+            Ok::<_, PeerError>(true)
+        }
+        .await;
+        tx.rollback().await;
+        result
+    }
+
+    /// called only for the device authenticated by the direct transport and resolved to a friend.
+    pub(in crate::peer::core) async fn receive_knock(
+        &self,
+        from: &PeerKey,
+        message: CoreMessage,
+        stream: &dyn Stream,
+    ) -> Result<bool, PeerError> {
+        let Some(store) = self.options.knock_store.as_deref() else {
+            return Ok(false);
+        };
+        let _knocks = self.knock_lock.lock().await;
+        if !self
+            .knock_admitted(from, matches!(message, CoreMessage::KnockRequest { .. }))
+            .await?
+        {
+            return Ok(false);
+        }
+        match message {
+            CoreMessage::KnockRequest {
+                v: 1,
+                node_id,
+                knock_id,
+                scope,
+                message,
+                ..
+            } => {
+                let scope = scope.to_store();
+                if text(from)? != node_id
+                    || knock_id.is_empty()
+                    || knock_id.encode_utf16().count() > 256
+                    || message.chars().count() > MAX_MESSAGE
+                    || !valid_scope(&scope)
+                {
+                    return Ok(false);
+                }
+                let id = inbound_id(&node_id, &knock_id);
+                let existing = store.get_knock(id).await?;
+                if let Some(row) = &existing {
+                    if row.direction != KnockDirection::Inbound
+                        || row.node_id != node_id
+                        || wire_id(row) != Some(&knock_id)
+                        || row.scope != scope
+                        || row.message != message
+                    {
+                        return Ok(false);
+                    }
+                } else {
+                    let now = self.options.clock.now().get() / 1000;
+                    let inserted = store
+                        .merge_knock(KnockRecord {
+                            id,
+                            node_id: node_id.clone(),
+                            direction: KnockDirection::Inbound,
+                            scope,
+                            message,
+                            status: KnockStatus::Pending,
+                            created_at: now,
+                            processed_at: None,
+                            processed_by: None,
+                            decisions: Vec::new(),
+                            metadata: Some(json!({ "peerWireId": knock_id })),
+                        })
+                        .await;
+                    match inserted {
+                        Ok(true) => {}
+                        Ok(false) | Err(StoreError::DeletedKnockId | StoreError::Conflict(_)) => {
+                            return Ok(false)
+                        }
+                        Err(error) => return Err(error.into()),
+                    }
+                    let mut pending: Vec<_> = store
+                        .list_pending()
+                        .await?
+                        .into_iter()
+                        .filter(|row| row.direction == KnockDirection::Inbound)
+                        .collect();
+                    pending.sort_by_key(|row| (std::cmp::Reverse(row.created_at), row.id != id));
+                    let (mut total, mut sender, mut overflow) = (0, 0, 0);
+                    for row in pending {
+                        let same = row.node_id == node_id;
+                        if total >= MAX_PENDING || (same && sender >= MAX_PER_FRIEND) {
+                            store.delete_knock(row.id).await?;
+                            overflow += 1;
+                        } else {
+                            total += 1;
+                            sender += usize::from(same);
+                        }
+                    }
+                    if overflow > 0 {
+                        self.knock_overflow(overflow);
+                    }
+                }
+                if !self.knock_admitted(from, true).await? {
+                    return Ok(false);
+                }
+                let reply = existing
+                    .filter(|row| row.status != KnockStatus::Pending)
+                    .as_ref()
+                    .and_then(outcome)
+                    .unwrap_or(CoreMessage::KnockAck {
+                        v: 1,
+                        knock_id,
+                        acker_node_id: text(self.key())?,
+                        resource_id: None,
+                    });
+                stream
+                    .send(frame::encode(&FriendzMessage::Core(reply))?)
+                    .await?;
+            }
+            reply @ CoreMessage::KnockOutcome { .. } => {
+                self.apply_knock_outcome(from, &reply).await?
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn knock_overflow(&self, count: usize) {
+        const CODE: &str = "pending_knocks_full";
+        let mut findings = self.findings.lock().unwrap();
+        if let Some(finding) = findings.iter_mut().find(|finding| finding.code == CODE) {
+            finding.count = Some(finding.count.unwrap_or_default().saturating_add(count));
+        } else {
+            findings.push(PeerFinding {
+                code: CODE,
+                detail: "the pending knock list is full; the oldest knocks were ignored".into(),
+                count: Some(count),
+            });
+        }
+    }
+
+    async fn apply_knock_outcome(
+        &self,
+        from: &PeerKey,
+        reply: &CoreMessage,
+    ) -> Result<(), PeerError> {
+        let Some((id, status)) = decode_requester_knock_outcome_v1(reply) else {
+            return Ok(());
+        };
+        let Ok(id) = Uuid::parse_str(id) else {
+            return Ok(());
+        };
+        let outcome = match status {
+            "accepted" => KnockStatus::Accepted,
+            "declined" => KnockStatus::Denied,
+            _ => return Ok(()),
+        };
+        let Some(store) = self.options.knock_store.as_deref() else {
+            return Ok(());
+        };
+        let actor = text(from)?;
+        if store.get_knock(id).await?.is_some_and(|row| {
+            row.direction == KnockDirection::Outbound
+                && row.status == KnockStatus::Pending
+                && row.node_id == actor
+        }) {
+            store
+                .record_decision(
+                    id,
+                    KnockDecision {
+                        by_node_id: actor,
+                        outcome,
+                        granted_role: None,
+                        at: self.options.clock.now().get() / 1000,
+                    },
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn exchange_knock(
+        &self,
+        to: &PeerKey,
+        row: &KnockRecord,
+    ) -> Result<Option<Exchange>, PeerError> {
+        if !self.knock_admitted(to, false).await?
+            || !self
+                .active_devices(self.key())
+                .await?
+                .contains(self.options.signer.key())
+        {
+            return Ok(None);
+        }
+        let stream = self.dial_identity(to).await?;
+        let (expired, timeout) = tokio::sync::oneshot::channel();
+        let at =
+            UnixMillis::new(self.options.clock.now().get() + 5_000).map_err(PeerError::Invalid)?;
+        let cancel = self.options.clock.schedule(
+            at,
+            Box::new(move || {
+                let _ = expired.send(());
+            }),
+        );
+        let request_id = row.id.to_string();
+        let result = tokio::select! {
+            result = async {
+                {
+                    let state = self.state.lock().await;
+                    self.announce_devices(&state, to, stream.as_ref()).await?;
+                }
+                if !self.knock_admitted(to, false).await? {
+                    return Ok(None);
+                }
+                let request = CoreMessage::KnockRequest {
+                    v: 1, knock_id: request_id.clone(), node_id: text(self.key())?, username: None,
+                    message: row.message.clone(), scope: WireKnockScope::from_store(row.scope.clone()), ext: None,
+                };
+                stream.send(frame::encode(&FriendzMessage::Core(request))?).await?;
+                let to_text = text(to)?;
+                while let Some(bytes) = stream.next_frame().await? {
+                    if !self.knock_admitted(to, false).await? || !self.budget_frame(to, &bytes).await {
+                        break;
+                    }
+                    let Ok(frame::WireMessage::Core(reply)) = frame::decode_wire(&bytes) else { continue };
+                    match reply.as_ref() {
+                        CoreMessage::KnockAck { v: 1, knock_id, acker_node_id, .. }
+                            if knock_id == &request_id && acker_node_id == &to_text => return Ok(Some(Exchange::Ack)),
+                        CoreMessage::KnockOutcome { status, .. }
+                            if decode_requester_knock_outcome_v1(&reply).is_some_and(|(id, _)| id == request_id) => {
+                                let _knocks = self.knock_lock.lock().await;
+                                self.apply_knock_outcome(to, &reply).await?;
+                                return Ok(Some(Exchange::Outcome(*status)));
+                            }
+                        _ => {}
+                    }
+                }
+                Ok(None)
+            } => result,
+            _ = timeout => Ok(None),
+        };
+        cancel.cancel();
+        stream.close();
+        result
+    }
+
+    pub(in crate::peer::core) async fn refresh_knocks(
+        &self,
+        from: &PeerKey,
+    ) -> Result<(), PeerError> {
+        let Some(store) = self.options.knock_store.as_deref() else {
+            return Ok(());
+        };
+        if !self.knock_admitted(from, false).await? {
+            return Ok(());
+        }
+        let from_text = text(from)?;
+        for row in store
+            .list_pending()
+            .await?
+            .into_iter()
+            .filter(|row| row.direction == KnockDirection::Outbound && row.node_id == from_text)
+            .take(MAX_PER_FRIEND)
+        {
+            if !self.knock_checking.lock().unwrap().insert(row.id) {
+                continue;
+            }
+            let result = self.exchange_knock(from, &row).await;
+            self.knock_checking.lock().unwrap().remove(&row.id);
+            if matches!(
+                result,
+                Ok(Some(Exchange::Outcome(
+                    KnockStatus::Accepted | KnockStatus::Denied
+                )))
+            ) {
+                self.changed();
+            }
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,5 @@
+.sb-welcome { block-size: 75dvh; min-block-size: 24rem; }
+
+.sb-welcome .sb-scenario-surface { border: 0; padding: var(--hx-space-3); }
+.sb-welcome .hx-inbox-panel nav { display: none; }
+.sb-welcome__status { margin: 0; padding: var(--hx-space-2) var(--hx-space-3); }

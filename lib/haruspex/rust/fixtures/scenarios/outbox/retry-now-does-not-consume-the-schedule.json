@@ -1,0 +1,13 @@
+{
+  "name": "retry-now-does-not-consume-the-schedule",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
+    { "advance": "10s" },
+    { "peer": "nancy", "do": "retryOutbox", "args": { "id": "one" } },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 2, "nextInMs": 50000 }] } } },
+    { "advance": "50s" },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 3, "nextInMs": 300000 }] } } }
+  ]
+}

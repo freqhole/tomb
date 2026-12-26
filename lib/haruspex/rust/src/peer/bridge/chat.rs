@@ -1,0 +1,88 @@
+//! the `chat_*` bridge methods: `peer.chat` over json. `chat_open` and `chat_send` answer
+//! `unavailable` until a seal port is configured. remove with the `chat` lines in `bridge.rs`.
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::{
+    peer::{ChatCursor, ChatError, PeerCore},
+    social::OrderedPage,
+};
+
+use super::{params, person, BridgeError};
+
+fn chat_error(error: ChatError) -> BridgeError {
+    match error.limit {
+        Some(limited) => BridgeError::limit_reached(limited),
+        None => BridgeError::new(error.code.as_str(), error.detail),
+    }
+}
+
+pub(super) async fn threads(core: &PeerCore) -> Result<Value, BridgeError> {
+    Ok(json!(core.chat().threads().await.map_err(chat_error)?))
+}
+
+pub(super) async fn messages(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        thread: String,
+        before: Option<ChatCursor>,
+        after: Option<ChatCursor>,
+        limit: usize,
+    }
+    let Params {
+        thread,
+        before,
+        after,
+        limit,
+    } = params(value)?;
+    let page = match after {
+        Some(cursor) => OrderedPage::After { cursor, limit },
+        None => OrderedPage::Before {
+            cursor: before,
+            limit,
+        },
+    };
+    let page = core.chat().messages(&thread, page).await;
+    Ok(json!(page.map_err(chat_error)?))
+}
+
+pub(super) async fn mark_read(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        thread: String,
+        up_to: ChatCursor,
+    }
+    let Params { thread, up_to } = params(value)?;
+    let marked = core.chat().mark_read(&thread, &up_to).await;
+    marked.map(|()| Value::Null).map_err(chat_error)
+}
+
+pub(super) async fn open(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        friend: String,
+    }
+    let Params { friend } = params(value)?;
+    let friend = person(&friend)?;
+    Ok(json!(core
+        .chat()
+        .open(&friend)
+        .await
+        .map_err(chat_error)?))
+}
+
+pub(super) async fn send(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        thread: String,
+        text: String,
+    }
+    let Params { thread, text } = params(value)?;
+    Ok(json!(core
+        .chat()
+        .send(&thread, &text)
+        .await
+        .map_err(chat_error)?))
+}

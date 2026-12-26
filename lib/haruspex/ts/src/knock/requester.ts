@@ -1,14 +1,38 @@
 // requester-side operations: sending a knock and re-checking its status.
 
 import type {
+  KnockDeliveryAck,
   KnockRecord,
   KnockRequest,
+  KnockStatus,
   KnockStatusReply,
   KnockStore,
   KnockTransport,
+  SendKnockResult,
 } from "./types.js";
+import { FREQHOLE_ROLE_HIERARCHY } from "../permissions/role-table.js";
+
+/** project internal status to the requester-visible status. */
+export function requesterStatus(status: KnockStatus): Exclude<KnockStatusReply["status"], "denied"> {
+  switch (status) {
+    case "pending": return "pending";
+    case "accepted": return "accepted";
+    case "denied": return "declined";
+    default: throw new TypeError("invalid knock status");
+  }
+}
+
+/** build a status reply without exposing local decisions, actor, or metadata. */
+export function requesterStatusReply(record: KnockRecord) {
+  if (record.direction !== "inbound") {
+    throw new Error("cannot build a requester status reply for an outbound knock");
+  }
+  return { knockId: record.id, status: requesterStatus(record.status) };
+}
 
 export interface CheckKnockStatusOptions {
+  /** clock for a decision recorded from a status reply. */
+  now?: () => number;
   /** additional attempts after the first, each with exponential backoff.
    *  default 0 (a single attempt, no retry). */
   retries?: number;
@@ -21,30 +45,38 @@ export interface CheckKnockStatusOptions {
 /**
  * send a fresh knock: creates the outbound record (enforcing the dedup
  * rule - throws KnockConflictError if one is already pending for this node
- * id + scope) and calls the transport once. if the transport call itself
- * fails (peer offline, network error), the record is left pending for a
- * later checkKnockStatus retry rather than surfacing the network error to
- * the caller - only the initial dedup conflict is worth failing loudly on.
+ * id + scope) and calls the transport once. the result keeps its delivery
+ * acknowledgement separate from any later accepted/denied status. if the
+ * transport call fails, the record remains pending for a later status check.
  */
 export async function sendKnock(
   store: KnockStore,
   transport: KnockTransport,
   nodeId: string,
   request: KnockRequest,
-): Promise<KnockRecord> {
+  createdAt?: number,
+): Promise<SendKnockResult> {
   const record = await store.createKnock({
+    id: request.knockId,
     nodeId,
     direction: "outbound",
     scope: request.scope,
     message: request.message,
+    ...(createdAt === undefined ? {} : { createdAt }),
+    metadata:
+      request.requesterName !== undefined ? { requesterName: request.requesterName } : undefined,
   });
 
+  let deliveryAck: KnockDeliveryAck | null = null;
   try {
-    const reply = await transport.sendKnock(nodeId, request);
-    return await applyStatusReply(store, record, reply);
+    const acknowledgement = await transport.sendKnock(nodeId, request);
+    if (acknowledgement.knockId === request.knockId) {
+      deliveryAck = acknowledgement;
+    }
   } catch {
-    return record;
+    // a missing or uncorrelated acknowledgement leaves the request pending for polling
   }
+  return { record, deliveryAck };
 }
 
 function defaultSleep(ms: number): Promise<void> {
@@ -66,6 +98,9 @@ export async function checkKnockStatus(
   if (!record) {
     throw new Error(`knock ${knockId} not found`);
   }
+  if (record.direction !== "outbound") {
+    throw new Error("cannot check requester status for an inbound knock");
+  }
 
   const retries = options.retries ?? 0;
   const backoffMs = options.backoffMs ?? 1000;
@@ -73,18 +108,24 @@ export async function checkKnockStatus(
 
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
+    let reply: KnockStatusReply;
     try {
-      const reply = await transport.checkKnockStatus(record.nodeId, {
+      reply = await transport.checkKnockStatus(record.nodeId, {
+        knockId: record.id,
         scope: record.scope,
         message: record.message,
+        ...(typeof record.metadata?.requesterName === "string"
+          ? { requesterName: record.metadata.requesterName }
+          : {}),
       });
-      return await applyStatusReply(store, record, reply);
     } catch (err) {
       lastError = err;
       if (attempt < retries) {
         await sleep(backoffMs * 2 ** attempt);
       }
+      continue;
     }
+    return applyStatusReply(store, record, reply, options.now ?? Date.now);
   }
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
@@ -98,15 +139,29 @@ async function applyStatusReply(
   store: KnockStore,
   record: KnockRecord,
   reply: KnockStatusReply,
+  now: () => number,
 ): Promise<KnockRecord> {
+  if (reply.knockId !== record.id) {
+    throw new Error(`status reply for knock ${reply.knockId} does not match ${record.id}`);
+  }
   if (reply.status === "pending") return record;
+  if (reply.status !== "accepted" && reply.status !== "declined" && reply.status !== "denied") {
+    throw new TypeError("invalid requester knock status");
+  }
+  if (reply.status === "accepted" && reply.grantedRole != null &&
+      (typeof reply.grantedRole !== "string" ||
+       !Object.hasOwn(FREQHOLE_ROLE_HIERARCHY, reply.grantedRole))) {
+    throw new TypeError("invalid granted knock role");
+  }
   return store.recordDecision(
     record.id,
     {
       byNodeId: record.nodeId,
-      outcome: reply.status,
-      at: Date.now(),
+      outcome: reply.status === "accepted" ? "accepted" : "denied",
+      ...(reply.status === "accepted" && reply.grantedRole != null
+        ? { grantedRole: reply.grantedRole }
+        : {}),
+      at: now(),
     },
-    { grantedResourceIds: reply.grantedResourceIds },
   );
 }

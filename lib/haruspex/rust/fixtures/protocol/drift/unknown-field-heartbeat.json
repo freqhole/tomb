@@ -1,0 +1,19 @@
+{
+  "description": "unknown future fields are ignored",
+  "input": {
+    "type": "heartbeat",
+    "v": 1,
+    "nodeId": "node-abc",
+    "username": "alice",
+    "future": 1
+  },
+  "expect": {
+    "kind": "core",
+    "message": {
+      "type": "heartbeat",
+      "v": 1,
+      "nodeId": "node-abc",
+      "username": "alice"
+    }
+  }
+}

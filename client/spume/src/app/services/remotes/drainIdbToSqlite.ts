@@ -4,8 +4,8 @@
  *
  * - non-destructive: IDB rows are NOT deleted; they remain as a backup
  *   until we're confident in the sqlite source-of-truth path
- * - idempotent: a `remotes_drained_to_sqlite_at` flag in STORE_APP_STATE
- *   prevents repeat drains
+ * - retries skip rows already in sqlite; the completion flag is written
+ *   only after all rows have been handled
  * - dedup: skips any row whose remote_id OR peer_addr already exists in
  *   sqlite
  *
@@ -15,10 +15,10 @@
 import { isCharnelMode } from "../charnel/mode";
 import { initAppDB } from "../storage/db";
 import { STORE_APP_STATE, STORE_PENDING_REMOTES, STORE_REMOTES } from "../storage/types";
-import { parseRemotes, type PendingRemote } from "../storage/types";
+import { parseRemote, type PendingRemote } from "../storage/types";
 import { debug, error as errorLog } from "../../../utils/logger";
 import { listRemotes, upsertRemote, type UpsertRemoteRequest } from "./sqliteRemotes";
-import { createPendingRemoteSqlite } from "./sqlitePendingRemotes";
+import { createPendingRemoteWithIdSqlite } from "./sqlitePendingRemotes";
 
 const DRAIN_FLAG_KEY = "remotes_drained_to_sqlite_at";
 
@@ -49,7 +49,7 @@ export async function drainIdbRemotesToSqlite(): Promise<void> {
   try {
     const db = await initAppDB();
     const rawIdbRemotes = await db.getAll(STORE_REMOTES);
-    const idbRemotes = parseRemotes(rawIdbRemotes);
+    const idbRemotes = rawIdbRemotes.map(parseRemote);
 
     if (idbRemotes.length === 0) {
       debug("[remotes-drain] no IDB remotes to drain");
@@ -102,9 +102,11 @@ export async function drainIdbRemotesToSqlite(): Promise<void> {
 
       try {
         await upsertRemote(req);
+        existingIds.add(r.remote_id);
+        if (peerAddr) existingPeerAddrs.add(peerAddr);
         drained++;
       } catch (e) {
-        errorLog(`[remotes-drain] failed to upsert ${r.remote_id}:`, e);
+        throw new Error(`failed to import remote ${r.remote_id}`, { cause: e });
       }
     }
 
@@ -142,12 +144,8 @@ async function setPendingDrainFlag(timestamp: number): Promise<void> {
  * bookkeeping even though it runs in the same boot step).
  *
  * - non-destructive: IDB rows are NOT deleted; they remain as a backup
- * - idempotent: a `pending_remotes_drained_to_sqlite_at` flag in
- *   STORE_APP_STATE prevents repeat drains - the only safety net needed
- *   here (unlike established remotes, a pending row has no id/peer_addr
- *   uniqueness to dedup against even if this somehow ran twice - sqlite
- *   always assigns a fresh id on create, so an id-based dedup check
- *   against the drained rows would never actually match anything)
+ * - retries use the original IDB id in a separate SQLite id namespace;
+ *   the completion flag is written only after every row succeeds
  *
  * safe to call on every boot; only runs once. no-op outside tauri context.
  */
@@ -173,11 +171,7 @@ export async function drainIdbPendingRemotesToSqlite(): Promise<void> {
 
     for (const p of idbPending) {
       try {
-        // sqlite assigns its own fresh id on create (same as the IDB
-        // store always has, via generateUUID() at creation time) - the
-        // original IDB id isn't preserved, since nothing else references
-        // a pending remote by id across a drain boundary like this.
-        await createPendingRemoteSqlite({
+        await createPendingRemoteWithIdSqlite(`idb-pending:${p.id}`, {
           peer_addr: p.peer_addr,
           transport: p.transport,
           stage: p.stage,
@@ -192,7 +186,7 @@ export async function drainIdbPendingRemotesToSqlite(): Promise<void> {
         });
         drained++;
       } catch (e) {
-        errorLog(`[pending-remotes-drain] failed to create ${p.id}:`, e);
+        throw new Error(`failed to import pending remote ${p.id}`, { cause: e });
       }
     }
 

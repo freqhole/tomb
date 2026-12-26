@@ -1,0 +1,27 @@
+{
+  "name": "duplicate-copies-deduped",
+  "cast": ["nancy", "sluggo", "rollo", "fritzi"],
+  "peers": {
+    "nancy": { "relays": ["rollo", "fritzi"] }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "rollo" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "offline": "nancy" },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 1 } } } },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } }
+  ]
+}

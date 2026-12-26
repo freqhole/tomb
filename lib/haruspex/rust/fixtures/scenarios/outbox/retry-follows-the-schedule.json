@@ -1,0 +1,23 @@
+{
+  "name": "retry-follows-the-schedule",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 1, "nextInMs": 60000 }] } } },
+    { "advance": "59s" },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 1, "nextInMs": 1000 }] } } },
+    { "advance": "1s" },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 2, "nextInMs": 300000 }] } } },
+    { "advance": "5m" },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 3, "nextInMs": 1800000 }] } } },
+    { "advance": "30m" },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 4, "nextInMs": 7200000 }] } } },
+    { "advance": "2h" },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 5, "nextInMs": 43200000 }] } } },
+    { "advance": "12h" },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 6, "nextInMs": 86400000 }] } } },
+    { "advance": "1d" },
+    { "peer": "nancy", "expect": { "outbox": { "pending": 1, "items": [{ "attempts": 7, "nextInMs": 86400000 }] } } }
+  ]
+}

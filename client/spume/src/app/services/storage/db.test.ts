@@ -10,8 +10,8 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { openDB } from "idb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addWaveformToQueuedMedia, appState, applyHistoryArtwork, closeAppDB, loadAppState, migrateLegacyCurrentItemKey, setQueue, updateQueueAvailability } from "./db";
-import { APP_DB_NAME, STORE_APP_STATE, type AppState } from "./types";
+import { addWaveformToQueuedMedia, appState, applyHistoryArtwork, closeAppDB, createPendingRemote, deletePendingRemote, deletePendingRemoteByPeerAddr, getAllPendingRemotes, getPendingRemoteById, getPendingRemoteByPeerAddr, loadAppState, migrateLegacyCurrentItemKey, setQueue, updatePendingRemote, updateQueueAvailability } from "./db";
+import { APP_DB_NAME, STORE_APP_STATE, STORE_PENDING_REMOTES, type AppState, type PendingRemote } from "./types";
 import { refreshQueuedAvailability } from "../../../music/services/queue/refreshAvailability";
 
 const api = vi.hoisted(() => ({ songs: vi.fn(), video: vi.fn() }));
@@ -33,6 +33,56 @@ function baseState(overrides: Partial<AppState> = {}): AppState {
     ...overrides,
   };
 }
+
+describe("existing pending connections", () => {
+  beforeEach(() => {
+    closeAppDB();
+    indexedDB = new IDBFactory();
+  });
+
+  afterEach(() => closeAppDB());
+
+  it("keeps existing records accessible through the shared store after upgrade", async () => {
+    const existing: PendingRemote = {
+      id: "old", peer_addr: "peer", transport: "wasm", stage: "knock_pending",
+      created_at: 10, updated_at: 11, server_name: "server", server_description: null,
+      server_version: null, server_image_data: null, server_image_type: null,
+      knock_username: "alice", knock_message: null, error_message: null,
+    };
+    const db = await openDB(APP_DB_NAME, 13, {
+      upgrade(db) {
+        db.createObjectStore(STORE_APP_STATE, { keyPath: "id" });
+        const store = db.createObjectStore(STORE_PENDING_REMOTES, { keyPath: "id" });
+        store.createIndex("by_peer_addr", "peer_addr");
+      },
+    });
+    await db.put(STORE_PENDING_REMOTES, existing);
+    db.close();
+
+    expect(await getPendingRemoteByPeerAddr("peer")).toEqual(existing);
+    expect(await updatePendingRemote("old", { stage: "knock_accepted" })).toMatchObject({
+      id: existing.id, peer_addr: existing.peer_addr, created_at: existing.created_at,
+      knock_username: existing.knock_username, stage: "knock_accepted",
+    });
+    const { id: _id, created_at: _created, updated_at: _updated, ...input } = existing;
+    const created = await createPendingRemote({ ...input, peer_addr: "second" });
+    expect(await getPendingRemoteById(created.id)).toEqual(created);
+    expect(await getAllPendingRemotes()).toHaveLength(2);
+    await deletePendingRemoteByPeerAddr("peer");
+    await deletePendingRemote(created.id);
+    expect(await getAllPendingRemotes()).toEqual([]);
+  });
+
+  it("creates a usable pending store for a new installation", async () => {
+    const created = await createPendingRemote({
+      peer_addr: "new-peer", transport: "http", stage: "connected",
+      server_name: null, server_description: null, server_version: null,
+      server_image_data: null, server_image_type: null, knock_username: null,
+      knock_message: null, error_message: null,
+    });
+    expect(await getPendingRemoteByPeerAddr("new-peer")).toEqual(created);
+  });
+});
 
 describe("migrateLegacyCurrentItemKey", () => {
   it("carries over a legacy current_sha256 value when current_item_key is unset", () => {

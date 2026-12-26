@@ -1,0 +1,7 @@
+[
+  {"name":"next version","value":{"v":2,"future":true},"valid":true},
+  {"name":"above u32","value":{"v":4294967296,"future":true},"valid":true},
+  {"name":"largest safe version","value":{"v":9007199254740991,"future":true},"valid":true},
+  {"name":"unsafe version","value":{"v":9007199254740992,"future":true},"valid":false},
+  {"name":"zero version","value":{"v":0,"future":true},"valid":false}
+]

@@ -24,7 +24,7 @@ interface P2pStatus {
 interface SetupStatus {
   needs_setup: boolean;
   config_exists: boolean;
-  has_root_user: boolean;
+  has_root_user: boolean | null;
   config_path: string | null;
   data_dir: string | null;
 }

@@ -1,0 +1,38 @@
+{
+  "name": "relay-item-reaches-new-device-after-link",
+  "cast": ["nancy", "nancy.phone", "sluggo.phone", "rollo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false },
+    "sluggo.phone": { "identity": "sluggo", "device": "phone", "relays": ["rollo"] }
+  },
+  "steps": [
+    { "offline": "nancy.phone" },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "sluggo.phone", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "offline": "rollo" },
+    { "peer": "nancy", "do": "linkDevice", "args": { "device": "nancy.phone" } },
+    { "online": "nancy.phone" },
+    { "restart": "nancy.phone" },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "friends": [{ "peer": "rollo", "status": "accepted" }] } },
+    { "offline": "nancy.phone" },
+    { "offline": "nancy" },
+    { "online": "rollo" },
+    { "peer": "sluggo.phone", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "rollo", "expect": { "relayHeldFor": ["nancy"] } },
+    { "peer": "nancy.phone", "expect": { "requests": { "incoming": { "$length": 1 } } } },
+    { "online": "nancy.phone" },
+    { "peer": "nancy.phone", "do": "deviceOps", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "rollo", "expect": { "deviceSets": { "nancy": { "active": ["nancy.phone"] } } } },
+    { "peer": "nancy.phone", "do": "probe", "args": { "to": "rollo", "message": "hello" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "requests": { "incoming": [{ "from": "sluggo", "status": "pending" }] } } },
+    { "peer": "rollo", "expect": { "relayHeldFor": { "$length": 0 } } }
+  ]
+}

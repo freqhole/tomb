@@ -1,0 +1,35 @@
+{
+  "name": "ticket-exchange-on-connect",
+  "comment": "seal tickets between friends (plan 2.3): read by rust tests/seal_tickets.rs and ts src/seal/tickets.test.ts, each driving its own seal manager (rust directly, ts through the seal wasm). a device name stands for its device key, taken from its first publish. a friend request inlines what fits of the sender's bundles (current suite first) and the session's haruspex:seal-tickets exchange sends the rest; every received bundle passes the carrier check (sender identity, proven device set) and then the manager's on_tickets. the refusal steps prove a forged ticket, a swapped ticket, a wrong identity and an unproven device are refused with a typed reason. the mls randomness comes from the crypto provider, so ticket bytes are never compared, only counts, suites and outcomes.",
+  "now": 1700000001000,
+  "features": {
+    "current": { "relay": 1, "seal-tickets": 1 },
+    "old": { "relay": 1 }
+  },
+  "devices": {
+    "a1": { "me": { "identity": "alice", "seed": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI" }, "rng_seed": "g4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4M" },
+    "a2": { "me": { "identity": "alice", "seed": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE" }, "rng_seed": "hISEhISEhISEhISEhISEhISEhISEhISEhISEhISEhIQ" },
+    "b1": { "me": { "identity": "bob", "seed": "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU" }, "rng_seed": "h4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4c" }
+  },
+  "steps": [
+    { "op": "negotiate", "local": "current", "remote": "current", "offer": true },
+    { "op": "negotiate", "local": "current", "remote": "old", "offer": false },
+    { "op": "publish", "device": "a1", "tickets": { "mls-pq-1": 5, "mls-1": 5 } },
+    { "op": "publish", "device": "a2", "tickets": { "mls-pq-1": 5, "mls-1": 5 } },
+    { "op": "publish", "device": "b1", "tickets": { "mls-pq-1": 5, "mls-1": 5 } },
+    { "op": "devices", "device": "a1", "identity": "alice", "active": ["a1", "a2"] },
+    { "op": "devices", "device": "a1", "identity": "bob", "active": ["b1"] },
+    { "op": "devices", "device": "b1", "identity": "alice", "active": ["a1", "a2"] },
+    { "op": "devices", "device": "b1", "identity": "bob", "active": ["b1"] },
+    { "op": "friend_request", "from": "a1", "to": "b1", "bundles": ["a1", "a2"], "current_suite": "mls-pq-1", "inlined": { "mls-pq-1": 4, "mls-1": 2 }, "left": 14 },
+    { "op": "friend_accept", "from": "b1", "to": "a1", "bundles": ["b1"], "current_suite": "mls-pq-1", "inlined": { "mls-pq-1": 4, "mls-1": 2 }, "left": 4 },
+    { "op": "offer", "from": "b1", "to": "a1", "bundles": ["b1"] },
+    { "op": "offer", "from": "a2", "to": "a1", "bundles": ["a2"] },
+    { "op": "send", "device": "a1", "to": "bob", "emit": "thread_ready" },
+    { "op": "offer", "from": "a1", "to": "b1", "bundles": ["a1", "a2"] },
+    { "op": "offer", "from": "a1", "to": "b1", "bundles": ["a1"], "forge": true, "errors": ["tampered"] },
+    { "op": "offer", "from": "a1", "to": "b1", "bundles": ["a1"], "swap": "a2", "errors": ["not_allowed"] },
+    { "op": "offer", "from": "a1", "to": "b1", "bundles": ["a1"], "identity": "mallory", "refused": ["wrong_identity"] },
+    { "op": "offer", "from": "a1", "to": "b1", "bundles": ["a2"], "proven": ["a1"], "refused": ["device_not_proven"] }
+  ]
+}

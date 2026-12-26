@@ -1,0 +1,154 @@
+//! backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup` and
+//! `restoreBackup`. the recovery code an enable shows once is kept by cast name, so another peer
+//! can restore with `codeFrom`; the view reports the status and the last restore.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex as SyncMutex, OnceLock},
+};
+
+use serde_json::{json, Value};
+
+use crate::{
+    identity::PeerKey,
+    peer::{BackupState, PeerBackupError, PeerCore},
+    testing::peer::{cast_key, CastName, Fields},
+};
+
+use super::{display, match_refusal, name_of};
+
+const COMMANDS: &[&str] = &[
+    "enableBackup",
+    "disableBackup",
+    "rotateBackup",
+    "restoreBackup",
+];
+
+pub(super) fn is_backup_command(command: &str) -> bool {
+    COMMANDS.contains(&command)
+}
+
+/// the codes enables showed, by cast name, and each peer's last restore.
+// assumption (CHAT): a process-wide stash; the backup scenarios run one at a time.
+#[derive(Default)]
+struct Stash {
+    codes: BTreeMap<CastName, String>,
+    restored: BTreeMap<CastName, Value>,
+}
+
+fn stash() -> &'static SyncMutex<Stash> {
+    static STASH: OnceLock<SyncMutex<Stash>> = OnceLock::new();
+    STASH.get_or_init(SyncMutex::default)
+}
+
+fn refusal(error: &PeerBackupError) -> Value {
+    match error.reason() {
+        Some(reason) => {
+            json!({ "ok": false, "reason": reason.code(), "detail": reason.to_string() })
+        }
+        None => json!({ "ok": false, "reason": "failed", "detail": error.to_string() }),
+    }
+}
+
+fn check<T>(result: Result<T, PeerBackupError>, args: &Fields) -> Result<Option<T>, String> {
+    let Some(refused) = args.get("refused") else {
+        return result.map(Some).map_err(display);
+    };
+    let actual = match &result {
+        Ok(_) => json!({ "ok": true }),
+        Err(error) => refusal(error),
+    };
+    match_refusal(refused, &actual).map(|()| None)
+}
+
+fn cast(text: &str) -> Result<CastName, String> {
+    CastName::ADDRESSES
+        .into_iter()
+        .find(|name| name.as_str() == text)
+        .ok_or_else(|| format!("unknown cast name {text}"))
+}
+
+pub(super) async fn command(
+    name: CastName,
+    core: &PeerCore,
+    command: &str,
+    args: &Fields,
+) -> Result<(), String> {
+    let backup = core.backup();
+    match command {
+        "enableBackup" | "rotateBackup" => {
+            let result = if command == "enableBackup" {
+                let hub = args
+                    .get("hub")
+                    .and_then(Value::as_str)
+                    .map(|hub| cast(hub).map(|hub| cast_key(hub).clone()))
+                    .transpose()?;
+                backup.enable(hub).await
+            } else {
+                backup.rotate().await
+            };
+            if let Some(code) = check(result, args)?.and_then(|enabled| enabled.recovery_code) {
+                stash().lock().unwrap().codes.insert(name, code);
+            }
+            Ok(())
+        }
+        "disableBackup" => backup.disable().await.map(|_| ()).map_err(display),
+        "restoreBackup" => {
+            let code = match (args.get("code"), args.get("codeFrom")) {
+                (Some(code), _) => code.as_str().ok_or("code is text")?.to_owned(),
+                (None, Some(from)) => stash()
+                    .lock()
+                    .unwrap()
+                    .codes
+                    .get(&cast(from.as_str().ok_or("codeFrom is a cast name")?)?)
+                    .cloned()
+                    .ok_or("no recovery code shown for that peer")?,
+                (None, None) => return Err("restoreBackup needs code or codeFrom".into()),
+            };
+            stash().lock().unwrap().restored.remove(&name);
+            if let Some(restored) = check(backup.restore(&code).await, args)? {
+                let identity = restored
+                    .datasets
+                    .get("identity")
+                    .and_then(|identity| identity.get("key")?.as_str())
+                    .and_then(|key| PeerKey::parse(key).ok())
+                    .map(|key| name_of(&key))
+                    .transpose()?;
+                stash().lock().unwrap().restored.insert(
+                    name,
+                    json!({
+                        "identity": identity,
+                        "friends": restored.friends,
+                        "generation": restored.generation,
+                        "datasets": restored.datasets.keys().collect::<Vec<_>>(),
+                    }),
+                );
+            }
+            Ok(())
+        }
+        _ => Err(format!("unknown backup command {command}")),
+    }
+}
+
+pub(super) async fn view(name: CastName, core: &PeerCore) -> Result<Value, String> {
+    let status = core.backup().status().await.map_err(display)?;
+    let mut view = json!({
+        "state": match status.state {
+            BackupState::On => "on",
+            BackupState::Off => "off",
+            BackupState::OptedOut => "opted_out",
+            BackupState::NoHub => "no_hub",
+        },
+        "hub": status.hub.as_ref().map(name_of).transpose()?,
+        "seq": status.seq,
+        "generation": status.generation,
+        "pending": status.pending,
+    });
+    if let Some(reason) = &status.reason {
+        view["reason"] = Value::from(reason.code());
+    }
+    if let Some(restored) = stash().lock().unwrap().restored.get(&name) {
+        view["restored"] = restored.clone();
+    }
+    Ok(view)
+}

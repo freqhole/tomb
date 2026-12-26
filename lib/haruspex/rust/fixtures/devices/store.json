@@ -1,0 +1,16 @@
+{
+  "steps": [
+    { "identities": [] },
+    { "list": "a", "expect": [] },
+    { "put": "c", "ops": [] },
+    { "identities": [] },
+    { "put": "a", "ops": ["g", "b", "b"] },
+    { "put": "d", "ops": ["other"] },
+    { "put": "a", "ops": ["remove_b", "bad_sig", "g"] },
+    { "put": "a", "ops": ["child", "other"], "reject": true },
+    { "list": "a", "expect": ["b", "g", "remove_b"] },
+    { "list": "c", "expect": [] },
+    { "list": "d", "expect": ["other"] },
+    { "identities": ["a", "d"] }
+  ]
+}

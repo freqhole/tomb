@@ -1,0 +1,65 @@
+{
+  "request_mode": "everyone",
+  "accept": {
+    "rules": [
+      {"when":{"type":"is_friend"},"then":"accept"},
+      {"when":{"type":"has_outbound_request"},"then":"accept"}
+    ],
+    "digests_from": "friends",
+    "relayed_requests": "same_as_direct",
+    "gossip_invites": "same_as_direct",
+    "shares_from": "friends"
+  },
+  "profile": {
+    "disclosure": [
+      {"audience":"requester","fields":["name","avatar","bio","accent","apps","ext:presentation"]},
+      {"audience":"group:*","fields":["name","avatar","bio","accent","apps","ext:presentation"]},
+      {"audience":"friend","fields":["name","avatar","bio","accent","apps","ext:presentation"]},
+      {"audience":"relay","fields":["name","avatar","bio","accent","apps","ext:presentation"]},
+      {"audience":"stranger","fields":[]}
+    ]
+  },
+  "profile_rules": {"display_name_max_chars":64,"bio_max_chars":500,"bio_max_lines":8,"avatar_max_bytes":1474560},
+  "relay": {
+    "scope": "friends",
+    "carries": ["name","avatar","bio","accent","apps","ext:presentation"],
+    "ttl_days": 60,
+    "outcome_retention_days": 60,
+    "kinds": [
+      {"namespace":null,"kind":"friend-request","rule":"pass_through"},
+      {"namespace":null,"kind":"friend-outcome","rule":"pass_through"}
+    ],
+    "namespaces": {"default":"pass_through","overrides":{}},
+    "max_item_bytes": 65536,
+    "max_batch_bytes": 262144
+  },
+  "limits": {"max_pending_per_peer":1,"requests_per_peer_per_hour":5},
+  "blocked": {"mode":"drop_and_withdraw"},
+  "tombstones": {"retain_days":null},
+  "knock": {"accept_from":"anyone","retry_after_hours":24,"expire_after_hours":null},
+  "apps": {"family_apps":[],"unlisted":"prompt"},
+  "app_bounds": {
+    "allowed_request_modes": ["everyone","nobody"],
+    "allowed_relayed_requests": ["same_as_direct","drop"],
+    "allowed_gossip_invites": ["same_as_direct","drop"],
+    "allowed_share_audiences": ["friends","groups","nobody"],
+    "accept_minimum_action": "accept",
+    "allowed_accept_conditions": ["is_friend","has_outbound_request","friend_status_is","vouched_by","known_identity","has_access_elsewhere","relayed_by","valid_invite_code"],
+    "allowed_profile_fields": ["name","avatar","bio","accent","apps","ext:presentation"],
+    "profile_rules": {"display_name_max_chars":64,"bio_max_chars":500,"bio_max_lines":8,"avatar_max_bytes":1474560},
+    "relay_scope": {"friends":true,"groups":{"mode":"any"}},
+    "allowed_namespaces": {"default_rule":"drop","overrides":{}},
+    "allowed_kinds": {"default_rule":"drop","overrides":[
+      {"namespace":null,"kind":"friend-request","rule":"pass_through"},
+      {"namespace":null,"kind":"friend-outcome","rule":"pass_through"}
+    ]},
+    "max_item_bytes": 65536,
+    "max_batch_bytes": 262144,
+    "max_ttl_days": 60,
+    "max_outcome_retention_days": 60,
+    "max_requests_per_peer_per_hour": 5,
+    "min_tombstone_retain_days": null,
+    "allowed_knock_accept_from": ["friends"],
+    "max_knock_retry_after_hours": 720
+  }
+}

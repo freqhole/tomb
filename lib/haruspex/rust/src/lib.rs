@@ -4,15 +4,15 @@
 //! knock access-request protocol, and the friendz peer protocol. see the
 //! repo README for the full design.
 //!
-//! this crate ships: the identity module (`identity`), the store traits
-//! (`stores`) every app-facing api sits behind, sqlite implementations of
-//! all of them (`sqlite`), the acl evaluator (`acl`) - `effective_role`,
+//! capabilities own their store traits and sqlite implementations, including
+//! identity (`identity`), credentials (`credential`), and the acl evaluator
+//! (`acl`) - `effective_role`,
 //! the `RoleResolver` seam, `Caller`, and the `on_access_changed` revocation
 //! hook - the knock accept side-effect seam (`knock`) - `KnockOutcome` and
 //! the `KnockPolicy` trait - the friendz wire protocol (`protocol`),
 //! which covers message types, codec, the transport-agnostic
 //! `FriendzService`, and gossip digest computation/merge logic - and the
-//! auth-flavored subset of the hub admin protocol (`hub_admin`) - friend
+//! auth-flavored subset of the lychgate admin protocol (`lychgate_admin`) - friend
 //! crud, admin promote/demote, and profile get/set over the stores above -
 //! and, feature-gated off by default like `webauthn`, lan discovery over
 //! mdns/dns-sd (`augur`) for finding/resolving nearby freqhole iroh
@@ -24,18 +24,47 @@
 // the macro itself, not a real issue in any of this crate's traits.
 #![allow(clippy::double_must_use)]
 
+pub mod account;
 pub mod acl;
+pub mod api;
+pub mod auth;
+#[cfg(feature = "backup")]
+pub mod backup;
+pub mod challenge;
+pub mod credential;
+pub mod device;
+pub mod devices;
 pub mod error;
-pub mod hub_admin;
+pub mod friend;
+pub mod group;
+pub mod i18n;
 pub mod identity;
+pub mod inbox;
+pub mod invite;
 pub mod knock;
+pub mod lychgate_admin;
+#[cfg(feature = "webauthn")]
+pub mod lychgate_host;
+pub mod peer;
+pub mod pending_remote;
+pub mod profile;
 pub mod protocol;
+pub mod record;
+pub mod registration;
+pub mod relay;
+#[cfg(feature = "seal")]
+pub mod seal;
+pub mod social;
 pub mod sqlite;
-pub mod stores;
+pub mod sync;
+pub mod version;
+pub mod wordlist;
 
-/// webauthn ceremony handlers (register/login start+finish) + the
-/// `PasskeyRp` relying-party wrapper. wraps `webauthn-rs`; off by default,
-/// see `Cargo.toml`'s `webauthn` feature.
+#[cfg(feature = "iroh")]
+pub use peer::bootstrap::open_bootstrap;
+
+/// webauthn ceremony handlers and provider boundary. wraps `webauthn-rs`;
+/// off by default, see `Cargo.toml`'s `webauthn` feature.
 #[cfg(feature = "webauthn")]
 pub mod webauthn;
 
@@ -45,5 +74,5 @@ pub mod webauthn;
 #[cfg(feature = "augur")]
 pub mod augur;
 
-#[cfg(feature = "test-utils")]
+#[cfg(any(test, feature = "test-utils"))]
 pub mod testing;

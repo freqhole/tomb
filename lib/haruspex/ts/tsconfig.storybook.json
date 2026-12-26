@@ -1,0 +1,25 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "noEmit": true,
+    "types": ["node", "vite/client"],
+    "paths": {
+      "@freqhole/haruspex/solid/ui/accounts": ["./src/solid/ui/accounts/index.ts"],
+      "@freqhole/haruspex/solid/ui/emoji-picker": ["./src/solid/ui/emoji-picker/index.ts"],
+      "@freqhole/haruspex/solid/ui": ["./src/solid/ui/index.ts"],
+      "@freqhole/haruspex/i18n": ["./src/i18n/index.ts"],
+      "@freqhole/haruspex/solid": ["./src/solid/index.ts"],
+      "@freqhole/haruspex/admin": ["./src/admin/index.ts"],
+      "@freqhole/haruspex/knock": ["./src/knock/index.ts"],
+      "@freqhole/haruspex/identity": ["./src/identity/index.ts"],
+      "@freqhole/haruspex/peer": ["./src/peer/peer.ts"],
+      "@freqhole/haruspex/peer/bootstrap": ["./src/peer/bootstrap/bootstrap.ts"],
+      "@freqhole/haruspex/seal": ["./src/seal/index.ts"],
+      "@freqhole/haruspex/social": ["./src/social/index.ts"],
+      "@freqhole/haruspex/testing": ["./src/testing/index.ts"],
+      "@freqhole/haruspex/transport": ["./src/transport/index.ts"]
+    }
+  },
+  "include": [".storybook/**/*.ts", ".storybook/**/*.tsx", "stories/**/*.ts", "stories/**/*.tsx", "vitest.storybook.config.ts"]
+}

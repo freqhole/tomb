@@ -1,0 +1,20 @@
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vite";
+import solid from "vite-plugin-solid";
+import wasm from "vite-plugin-wasm";
+import { haruspexSource, haruspexWasmAssets } from "../../haruspex-source";
+
+const repoRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
+
+export default defineConfig(({ command }) => ({
+  base: "./",
+  plugins: [wasm(), solid()],
+  resolve: { dedupe: ["solid-js"], alias: command === "serve" ? haruspexSource : [] },
+  server: {
+    host: "127.0.0.1",
+    port: 5173,
+    strictPort: true,
+    fs: { allow: [repoRoot] },
+  },
+  build: { target: "esnext", outDir: "dist", emptyOutDir: true, assetsInclude: haruspexWasmAssets },
+}));

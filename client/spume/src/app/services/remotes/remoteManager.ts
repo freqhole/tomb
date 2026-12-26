@@ -500,6 +500,13 @@ export async function createRemote(data: {
   return remote;
 }
 
+// restore a complete record through the selected backend
+export async function restoreRemote(remote: Remote): Promise<void> {
+  await getBackend().put(remote);
+  invalidateRemoteCache(remote.remote_id);
+  bumpRemoteDataVersion();
+}
+
 // update an existing remote
 export async function updateRemote(
   remoteId: string,

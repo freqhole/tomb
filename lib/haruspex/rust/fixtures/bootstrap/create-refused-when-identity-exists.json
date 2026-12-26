@@ -1,0 +1,11 @@
+{
+  "name": "create-refused-when-identity-exists",
+  "setup": { "externalWriteOnGenerate": true },
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "create", "input": { "name": "sluggo" }, "result": "identity_exists" },
+    { "expect": { "phase": "failed", "generates": 1, "writes": 1, "starts": 0, "stored": true, "unchanged": true } },
+    { "do": "open", "result": "ok" },
+    { "expect": { "phase": "ready", "generates": 1, "writes": 1, "starts": 1, "unchanged": true, "name": "nancy" } }
+  ]
+}

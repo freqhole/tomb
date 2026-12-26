@@ -1,0 +1,62 @@
+{
+  "comment": "the six device link messages, read by rust and ts through the additional-kinds registry. a valid case decodes and re-encodes to `expect` (unknown fields are dropped, a missing version reads as one). an invalid case is a registered kind whose body is rejected. a future case names a later version and reads as unsupported. a passthrough case is a namespaced type nobody registered, handed to the app unchanged. reserved lists types an app may not register.",
+  "valid": [
+    {
+      "name": "a request",
+      "input": { "type": "haruspex:link-request", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "existingKey": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c" },
+      "expect": { "type": "haruspex:link-request", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "existingKey": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c" }
+    },
+    {
+      "name": "a confirm without a version reads as version one and drops unknown fields",
+      "input": { "type": "haruspex:link-confirm", "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": false, "later": true },
+      "expect": { "type": "haruspex:link-confirm", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": false }
+    },
+    {
+      "name": "an add with a label",
+      "input": { "type": "haruspex:link-add", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "statement": { "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "kind": "add_key", "key": "ed25519-v1:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", "by": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "deps": ["op-genesis"], "at": 1700000000000, "label": "kitchen tablet" } },
+      "expect": { "type": "haruspex:link-add", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "statement": { "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "kind": "add_key", "key": "ed25519-v1:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", "by": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "deps": ["op-genesis"], "at": 1700000000000, "label": "kitchen tablet" } }
+    },
+    {
+      "name": "an acceptance",
+      "input": { "type": "haruspex:link-accepted", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "accepted": { "suite": "ed25519-v1", "value": "AAAA" } },
+      "expect": { "type": "haruspex:link-accepted", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "accepted": { "suite": "ed25519-v1", "value": "AAAA" } }
+    },
+    {
+      "name": "a done with operations and a bundle",
+      "input": { "type": "haruspex:link-done", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ops": [{ "id": "op-genesis", "statement": { "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "kind": "genesis", "key": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "by": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "deps": [], "at": 0 }, "signature": { "suite": "ed25519-v1", "value": "AAAA" } }], "bundle": { "profile": { "name": "ada" }, "friendEdges": [{ "id": "edge-1", "rev": 2 }], "settings": null } },
+      "expect": { "type": "haruspex:link-done", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ops": [{ "id": "op-genesis", "statement": { "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "kind": "genesis", "key": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "by": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "deps": [], "at": 0 }, "signature": { "suite": "ed25519-v1", "value": "AAAA" } }], "bundle": { "profile": { "name": "ada" }, "friendEdges": [{ "id": "edge-1", "rev": 2 }], "settings": null } }
+    },
+    {
+      "name": "a result with a reason",
+      "input": { "type": "haruspex:link-result", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": false, "reason": "too_large" },
+      "expect": { "type": "haruspex:link-result", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": false, "reason": "too_large" }
+    },
+    {
+      "name": "a result without a reason",
+      "input": { "type": "haruspex:link-result", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": true },
+      "expect": { "type": "haruspex:link-result", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": true }
+    }
+  ],
+  "invalid": [
+    { "name": "a nonce of fifteen bytes", "input": { "type": "haruspex:link-confirm", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJ", "ok": true } },
+    { "name": "a nonce that is not base64url", "input": { "type": "haruspex:link-confirm", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJC+", "ok": true } },
+    { "name": "a missing nonce", "input": { "type": "haruspex:link-confirm", "v": 1, "ok": true } },
+    { "name": "an ok that is not a boolean", "input": { "type": "haruspex:link-confirm", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": "yes" } },
+    { "name": "a request with a key that does not parse", "input": { "type": "haruspex:link-request", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "identity": "not a key", "existingKey": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c" } },
+    { "name": "an add that removes a key", "input": { "type": "haruspex:link-add", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "statement": { "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "kind": "remove_key", "key": "ed25519-v1:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", "by": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "deps": ["op-genesis"], "at": 1 } } },
+    { "name": "an add without deps", "input": { "type": "haruspex:link-add", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "statement": { "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "kind": "add_key", "key": "ed25519-v1:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", "by": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "deps": [], "at": 1 } } },
+    { "name": "an add with a label over 64 characters", "input": { "type": "haruspex:link-add", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "statement": { "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "kind": "add_key", "key": "ed25519-v1:8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394", "by": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "deps": ["op-genesis"], "at": 1, "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } },
+    { "name": "an acceptance with an empty suite", "input": { "type": "haruspex:link-accepted", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "accepted": { "suite": "", "value": "AAAA" } } },
+    { "name": "a done whose bundle has no edge list", "input": { "type": "haruspex:link-done", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ops": [], "bundle": { "profile": null, "settings": null } } },
+    { "name": "a done whose edge is not a record", "input": { "type": "haruspex:link-done", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ops": [], "bundle": { "profile": null, "friendEdges": ["edge-1"], "settings": null } } },
+    { "name": "a result with an unknown reason", "input": { "type": "haruspex:link-result", "v": 1, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": false, "reason": "because" } }
+  ],
+  "future": [
+    { "name": "a confirm from a later version", "input": { "type": "haruspex:link-confirm", "v": 2, "nonce": "CQkJCQkJCQkJCQkJCQkJCQ", "ok": true } }
+  ],
+  "passthrough": [
+    { "name": "an unregistered app kind", "input": { "type": "app:link-request", "nonce": "x" } },
+    { "name": "an unregistered haruspex kind", "input": { "type": "haruspex:link-later", "v": 1 } }
+  ],
+  "reserved": ["haruspex:link-request", "haruspex:anything"]
+}

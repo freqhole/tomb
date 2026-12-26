@@ -1,0 +1,29 @@
+{
+  "name": "removed-device-cannot-speak-as-identity",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setPresenceAudience", "args": { "audience": "nobody" } },
+    { "settle": true },
+    { "advance": "100s" },
+    { "peer": "nancy.phone", "do": "deviceHeartbeat", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "online" }] } },
+    { "peer": "nancy", "do": "setPresenceAudience", "args": { "audience": "friends" } },
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "offline" }] } },
+    { "peer": "nancy.phone", "do": "deviceHeartbeat", "args": { "to": "sluggo" } },
+    { "peer": "nancy.phone", "do": "deviceStatement", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": {
+      "friends": [{ "peer": "nancy", "presence": "offline" }],
+      "requests": { "incoming": { "$length": 0 } },
+      "findings": ["reachability_dropped"]
+    } }
+  ]
+}

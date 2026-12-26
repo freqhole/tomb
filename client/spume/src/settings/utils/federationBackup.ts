@@ -1,12 +1,13 @@
 // federation backup — export/import P2P identity + remote configs
 //
 // encoding: essential fields → JSON → deflate-raw → base64url
-// zero external dependencies — uses browser-native CompressionStream.
+// zero external dependencies — uses the browser's CompressionStream.
 
-import { getP2PIdentity, saveP2PIdentity, getAllPendingRemotes, createPendingRemote, initAppDB } from "../../app/services/storage/db";
-import { getAllRemotes } from "../../app/services/remotes/remoteManager";
+import { getP2PIdentity, saveP2PIdentity, getAllPendingRemotes, createPendingRemote } from "../../app/services/storage/db";
+import { getAllRemotes, restoreRemote } from "../../app/services/remotes/remoteManager";
 import type { Remote, P2PRemote, HttpRemote } from "../../app/services/storage/schemas/remote";
-import { STORE_REMOTES, type PendingRemote } from "../../app/services/storage/types";
+import type { PendingRemote } from "../../app/services/storage/types";
+import { error as errorLog } from "../../utils/logger";
 
 // ============================================================================
 // backup shape — only the fields needed to restore identity + connections
@@ -121,7 +122,6 @@ export async function importFederationBackup(encoded: string): Promise<ImportRes
 
   // restore remotes (skip duplicates by remote_id or peer_addr)
   if (payload.r && payload.r.length > 0) {
-    const db = await initAppDB();
     const existingRemotes = await getAllRemotes();
     const existingIds = new Set(existingRemotes.map((r) => r.remote_id));
     const existingAddrs = new Set(
@@ -161,9 +161,12 @@ export async function importFederationBackup(encoded: string): Promise<ImportRes
           ? { ...commonFields, transport: (br.t as "wasm" | "app") || "wasm", peer_addr: br.a, base_url: br.u } as P2PRemote
           : { ...commonFields, transport: "http" as const, base_url: br.u ?? "" } as HttpRemote;
 
-        await db.put(STORE_REMOTES, remote);
+        await restoreRemote(remote);
+        existingIds.add(br.i);
+        if (br.a) existingAddrs.add(br.a);
         result.remotesAdded++;
-      } catch {
+      } catch (error) {
+        errorLog("[federation-backup] failed to restore connection:", error);
         result.skippedRemotes.push(br.n);
       }
     }
@@ -201,7 +204,7 @@ export async function importFederationBackup(encoded: string): Promise<ImportRes
 }
 
 // ============================================================================
-// compression (browser-native deflate-raw via CompressionStream)
+// compression (deflate-raw via CompressionStream)
 // ============================================================================
 
 async function deflate(data: Uint8Array): Promise<Uint8Array> {

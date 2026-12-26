@@ -1,0 +1,23 @@
+{
+  "name": "ignore-syncs-to-sibling",
+  "cast": ["nancy.laptop", "nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.laptop": { "identity": "nancy", "device": "laptop" },
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "sluggo": { "knows": ["nancy"] }
+  },
+  "steps": [
+    { "settle": true },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "do": "ignoreRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "requests": { "open": { "$length": 0 }, "handled": [{ "from": "sluggo", "status": "ignored" }] } } },
+    { "offline": "nancy.phone" },
+    { "advance": "61d" },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "requests": { "open": { "$length": 0 } }, "findings": ["requests_suppressed"] } },
+    { "peer": "sluggo", "expect": { "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] } } }
+  ]
+}

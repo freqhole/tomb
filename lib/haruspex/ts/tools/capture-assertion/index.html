@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>haruspex assertion capture</title>
+  </head>
+  <body>
+    <h1>haruspex assertion capture</h1>
+    <p>the relying party is localhost. nothing is sent to a server. run once with a passkey and once with a security key.</p>
+    <p>the PRF value is secret and is never included in the output. <code>prf_first: null</code> means redacted, not necessarily absent; check the status for availability.</p>
+    <label for="attachment">authenticator</label>
+    <select id="attachment">
+      <option value="">browser decides</option>
+      <option value="platform">platform / passkey</option>
+      <option value="cross-platform">cross-platform / security key</option>
+    </select>
+    <label for="uv">user verification</label>
+    <select id="uv">
+      <option value="preferred" selected>preferred</option>
+      <option value="required">required</option>
+      <option value="discouraged">discouraged</option>
+    </select>
+    <label for="challenge-mode">challenge</label>
+    <select id="challenge-mode">
+      <option value="random">random (signature test)</option>
+      <option value="authorization">SHA-256 of {} (challenge-binding test)</option>
+    </select>
+    <button id="create" type="button">create</button>
+    <button id="get" type="button" disabled>get</button>
+    <pre id="status" role="status"></pre>
+    <pre id="choices"></pre>
+    <label for="output">assertion JSON</label>
+    <textarea id="output" readonly rows="18" cols="80"></textarea>
+    <button id="copy" type="button">copy</button>
+    <script type="module" src="./capture.ts"></script>
+  </body>
+</html>

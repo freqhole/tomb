@@ -659,8 +659,7 @@ pub async fn get_playback_session(session_id: &str) -> GrimoireResponse<Playback
             ps.items, ps.total_items, ps.items_completed,
             ps.total_duration_ms, ps.played_duration_ms,
             ps.current_item_index, ps.current_item_position_ms,
-            ps.status, ps.created_at, ps.updated_at,
-            (SELECT u.username FROM user_accountz u WHERE u.id = ps.user_id) as "username?"
+            ps.status, ps.created_at, ps.updated_at
         FROM playback_sessionz ps
         WHERE ps.id = ?
         "#,
@@ -671,6 +670,10 @@ pub async fn get_playback_session(session_id: &str) -> GrimoireResponse<Playback
 
     match result {
         Ok(Some(row)) => {
+            let username = crate::users::directory::username_for(&row.user_id)
+                .await
+                .ok()
+                .flatten();
             let items = items_from_json(&row.items);
 
             let progress = if row.total_items > 0 {
@@ -695,7 +698,7 @@ pub async fn get_playback_session(session_id: &str) -> GrimoireResponse<Playback
                 status: PlaybackSessionStatus::from_str(&row.status),
                 created_at: row.created_at,
                 updated_at: row.updated_at,
-                username: row.username,
+                username,
                 progress_percent: progress,
             };
 
@@ -753,8 +756,7 @@ pub async fn list_playback_sessions(
             ps.items, ps.total_items, ps.items_completed,
             ps.total_duration_ms, ps.played_duration_ms,
             ps.current_item_index, ps.current_item_position_ms,
-            ps.status, ps.created_at, ps.updated_at,
-            (SELECT u.username FROM user_accountz u WHERE u.id = ps.user_id) as "username?"
+            ps.status, ps.created_at, ps.updated_at
         FROM playback_sessionz ps
         WHERE (? IS NULL OR ps.user_id = ?)
           AND (? IS NULL OR ps.status = ?)
@@ -778,6 +780,12 @@ pub async fn list_playback_sessions(
         }
     };
 
+    let usernames = crate::users::directory::usernames_for(
+        rows.iter().map(|row| row.user_id.clone()).collect(),
+    )
+    .await
+    .unwrap_or_default();
+
     let items = rows
         .into_iter()
         .map(|row| {
@@ -789,6 +797,7 @@ pub async fn list_playback_sessions(
                 Some(0.0)
             };
 
+            let username = usernames.get(&row.user_id).cloned();
             PlaybackSession {
                 id: row.id,
                 user_id: row.user_id,
@@ -805,7 +814,7 @@ pub async fn list_playback_sessions(
                 status: PlaybackSessionStatus::from_str(&row.status),
                 created_at: row.created_at,
                 updated_at: row.updated_at,
-                username: row.username,
+                username,
                 progress_percent: progress,
             }
         })

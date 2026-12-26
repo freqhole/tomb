@@ -1,0 +1,50 @@
+[package]
+name = "haruspex-seal-wasm"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "the browser build of haruspex's sealed threads: compiles lib/haruspex/rust/src/seal by path"
+
+# a root of its own, so it neither joins the tomb workspace nor depends on the haruspex crate
+# (tokio, sqlx and iroh do not build for wasm); delete the directory to remove it.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# the same exact pins as the haruspex crate's `seal` feature: the post-quantum wire has changed
+# between releases.
+[dependencies]
+openmls = { version = "=0.10.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_basic_credential = "=0.7.0"
+openmls_traits = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+# the device key is an ed25519 seed (the iroh key); the public half is derived from it.
+ed25519-dalek = "3"
+# the manager's json boundary (contracts 7) and its seeded randomness; the haruspex crate already
+# depends on all three.
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+blake3 = "1.5"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+# `js` takes randomness and time from the browser (it turns on getrandom's `wasm_js`).
+openmls = { version = "=0.10.0", features = ["js", "draft-ietf-mls-pq-ciphersuites"] }
+
+# the shared module gates its store port and tests on the haruspex crate's features, which this
+# crate leaves off.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("seal", "test-utils"))'] }
+
+# wasm-pack's own optimizer step rejects the bulk-memory instructions rust emits; the size
+# measurement runs wasm-opt separately with the right feature flags.
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = false
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

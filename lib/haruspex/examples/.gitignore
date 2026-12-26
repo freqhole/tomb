@@ -1,0 +1,6 @@
+# ignore local data and generated output at any example depth
+.data/
+**/node_modules/
+**/dist/
+**/target/
+**/gen/schemas/

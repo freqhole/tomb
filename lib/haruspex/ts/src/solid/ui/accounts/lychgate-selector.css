@@ -1,0 +1,59 @@
+.hx-lychgate-selector {
+  box-sizing: border-box;
+  width: min(100%, 30rem);
+  color: var(--hx-text);
+  font: var(--hx-type-body)/1.5 var(--hx-font);
+}
+.hx-lychgate-selector *, .hx-lychgate-selector *::before, .hx-lychgate-selector *::after { box-sizing: border-box; }
+.hx-lychgate-selector > section { display: grid; gap: var(--hx-space-4); padding: var(--hx-space-6); }
+.hx-lychgate-selector h2 { margin: 0; font-size: var(--hx-type-heading); line-height: 1.2; }
+.hx-lychgate-selector p { margin: 0; color: var(--hx-text-muted); }
+.hx-lychgate-selector form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--hx-space-3); }
+.hx-lychgate-selector label { display: grid; flex: 1 1 14rem; gap: var(--hx-space-2); font-weight: 600; }
+.hx-lychgate-selector input {
+  width: 100%;
+  padding: var(--hx-space-3);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: inherit;
+  font-weight: 400;
+}
+.hx-lychgate-selector input::placeholder { color: var(--hx-text-muted); }
+.hx-lychgate-selector input:disabled { opacity: 0.6; }
+.hx-lychgate-selector form button {
+  padding: var(--hx-space-3) var(--hx-space-4);
+  border: var(--hx-border-thin) solid var(--hx-accent);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-accent);
+  color: var(--hx-accent-contrast);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity var(--hx-motion-fast);
+}
+.hx-lychgate-selector p[role="alert"] {
+  padding: var(--hx-space-3);
+  border: var(--hx-border-thin) solid var(--hx-danger);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-danger);
+}
+.hx-lychgate-selector ul { display: grid; gap: var(--hx-space-2); margin: 0; padding: 0; list-style: none; }
+.hx-lychgate-selector ul:empty { display: none; }
+.hx-lychgate-selector li button {
+  width: 100%;
+  padding: var(--hx-space-3) var(--hx-space-4);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text-muted);
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.hx-lychgate-selector li button[aria-pressed="true"] { border-color: var(--hx-accent); color: var(--hx-text); }
+.hx-lychgate-selector button:disabled { opacity: 0.6; cursor: not-allowed; }
+.hx-lychgate-selector button:focus-visible, .hx-lychgate-selector input:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }

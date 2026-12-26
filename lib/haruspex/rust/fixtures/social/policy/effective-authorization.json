@@ -1,0 +1,13 @@
+[
+  {"name":"old record defaults to prompt","policy":{},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"needs_prompt"},
+  {"name":"deny survives policy projection","policy":{"apps":{"unlisted":"deny"}},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"deny"},
+  {"name":"prompt survives policy projection","policy":{"apps":{"unlisted":"prompt"}},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"needs_prompt"},
+  {"name":"family survives policy projection","policy":{"apps":{"family_apps":["family"],"unlisted":"deny"}},"app":"family","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"allow"},
+  {"name":"family policy write stays denied","policy":{"apps":{"family_apps":["family"],"unlisted":"prompt"}},"app":"family","scope":{"kind":"dataset","name":"policy"},"verb":"write","grants":[],"expected":"deny"},
+  {"name":"grant overrides unlisted deny","policy":{"apps":{"unlisted":"deny"}},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[{"app":"other","scopes":[{"scope":{"kind":"dataset","name":"profile"},"verb":"read"}],"granted_at":0,"expires_at":null}],"expected":"allow"},
+  {"name":"invalid unlisted is rejected","policy":{"apps":{"unlisted":"allow"}},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"invalid"},
+  {"name":"null app policy is rejected","policy":{"apps":null},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"invalid"},
+  {"name":"null unlisted is rejected","policy":{"apps":{"unlisted":null}},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"invalid"},
+  {"name":"empty family app is rejected","policy":{"apps":{"family_apps":[""]}},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"invalid"},
+  {"name":"unknown app setting is rejected","policy":{"apps":{"unknown":true}},"app":"other","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"expected":"invalid"}
+]

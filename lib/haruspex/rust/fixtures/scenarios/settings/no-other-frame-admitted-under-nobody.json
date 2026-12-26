@@ -1,0 +1,28 @@
+{
+  "name": "no-other-frame-admitted-under-nobody",
+  "cast": ["nancy", "nancy.laptop", "sluggo", "fritzi"],
+  "peers": {
+    "nancy": { "reachability": "default" },
+    "nancy.laptop": { "identity": "nancy", "device": "laptop", "reachability": "default" }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "do": "updateSettings", "args": { "patch": { "reachability": "nobody" } } },
+    { "peer": "sluggo", "do": "probe", "args": { "to": "nancy.laptop", "message": "hello" } },
+    { "peer": "sluggo", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "sluggo", "do": "probe", "args": { "to": "nancy.laptop", "message": "pull" } },
+    { "peer": "sluggo", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "fritzi", "do": "probe", "args": { "to": "nancy.laptop", "message": "device-link" } },
+    { "peer": "fritzi", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "nancy", "do": "probe", "args": { "to": "nancy.laptop", "message": "relay-put" } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "findings": ["reachability_dropped"] } },
+    { "peer": "nancy.laptop", "do": "updateSettings", "args": { "patch": { "reachability": "friends" } } },
+    { "peer": "sluggo", "do": "probe", "args": { "to": "nancy.laptop", "message": "hello" } },
+    { "peer": "sluggo", "expect": { "probe": { "replies": 1, "closed": 0 } } }
+  ]
+}

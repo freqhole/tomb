@@ -1,0 +1,17 @@
+{
+  "name": "two-device-conflict-freezes-sharing",
+  "cast": ["nancy", "nancy.phone"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "peer": "nancy.phone", "do": "removeDevice", "args": { "device": "nancy", "stale": true } },
+    { "peer": "nancy", "do": "learnDeviceHistory", "args": { "from": "nancy.phone" } },
+    { "peer": "nancy.phone", "do": "learnDeviceHistory", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "do": "probe", "args": { "to": "nancy", "message": "hello" } },
+    { "peer": "nancy", "do": "probe", "args": { "to": "nancy.phone", "message": "hello" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "deviceSets": { "nancy": { "active": { "$length": 0 }, "suspended": ["nancy", "nancy.phone"] } }, "findings": ["device_conflict"], "probe": { "replies": 0 } } },
+    { "peer": "nancy.phone", "expect": { "deviceSets": { "nancy": { "active": { "$length": 0 }, "suspended": ["nancy", "nancy.phone"] } }, "findings": ["device_conflict"], "probe": { "replies": 0 } } }
+  ]
+}

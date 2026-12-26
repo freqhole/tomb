@@ -1,0 +1,14 @@
+{
+  "name": "apps-register-and-list",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "garden", "name": "garden club", "description": "  seed exchange  ", "icon": "data:image/png;base64,iVBORw0KGgo=" } } },
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "books", "name": "book club" } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "apps": [
+      { "id": "books", "name": "book club" },
+      { "id": "garden", "name": "garden club", "description": "seed exchange", "icon": "data:image/png;base64,iVBORw0KGgo=" }
+    ] } },
+    { "peer": "sluggo", "expect": { "apps": [] } }
+  ]
+}

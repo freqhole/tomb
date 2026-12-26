@@ -1,0 +1,24 @@
+{
+  "name": "group-notice-not-from-owner",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "rollo" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "peer": "sluggo", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "probeGroup", "args": { "to": "sluggo", "message": "deleted", "name": "garden club" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "memberOf": [{ "name": "garden club", "owner": "nancy" }] } } }
+  ]
+}

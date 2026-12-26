@@ -1,0 +1,22 @@
+{
+  "name": "invalid-record-ignored",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"] } }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "syncProbe", "args": { "peer": "nancy", "records": [
+      { "kind": "presence", "record": {} },
+      { "kind": "own_profile", "record": { "bio": 46 } },
+      { "kind": "peer_settings", "record": {
+        "id":"peer_settings", "v":1, "rev":1, "updated_at":1700000000000, "deleted_at":null, "audience":"everyone",
+        "hlc":"0001700000000000:0000000000000000:ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "origin":"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+        "field_hlc":{"audience":"0001700000000000:0000000000000000:ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"}
+      } }
+    ] } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "findings": ["sync_records_ignored"], "audience": "everyone", "sync": { "profile": { "bio": "baseline" } } } }
+  ]
+}

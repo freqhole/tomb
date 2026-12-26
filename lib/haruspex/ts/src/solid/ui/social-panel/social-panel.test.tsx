@@ -1,0 +1,543 @@
+// @vitest-environment jsdom
+
+import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import { stubListLayout } from "../list/test-layout.js";
+import type { Peer, PeerSnapshot } from "../../../peer/api.js";
+import { createRemotePeer } from "../../../peer/remote.js";
+import { UiI18nProvider } from "../i18n/context.jsx";
+import { navigate, type SocialPanelRoute } from "./route.js";
+import { SocialPanel } from "./social-panel.jsx";
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: () => {} });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+});
+
+const snapshot = {
+  key: `ed25519-v1:${"1234abcd".repeat(8)}`,
+  name: "nancy",
+  edges: [],
+  pendingRequests: [],
+  outboundRequests: [],
+  online: [],
+  connection: "online",
+  audience: "friends",
+  reachability: "friends",
+  findings: [],
+};
+
+it("reads remote group history in the same thread view without offering group sending", async () => {
+  const layout = stubListLayout({ viewportHeight: 300, rowHeight: () => 48 });
+  const members = ["ba987654", "aabbccdd"].map(hex => `ed25519-v1:${hex.repeat(8)}`);
+  const thread = { id: "thread", members, unread: 1, createdAt: 1, lastActivityAt: 3 };
+  const call = vi.fn((request: { method: string }) => ({
+    ok: true as const,
+    value: request.method === "chat_messages" ? {
+      items: [{ id: "incoming", threadId: thread.id, author: members[0], sentAt: 3, text: "sealed history", contentType: "haruspex:chat" }],
+    } : { ...snapshot, chat: [thread] },
+  }));
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open chat="tab" route={{ tab: "conversations" }} />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-chat-conversation [data-row-trigger]");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    row.click();
+    await vi.waitFor(() => expect(host.querySelector(".hx-chat-thread")?.textContent).toContain("sealed history"));
+    expect(host.querySelector("textarea")?.disabled).toBe(true);
+    expect(host.textContent).toContain("group sealing is not available yet");
+    host.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    expect(call.mock.calls.map(([request]) => request.method)).not.toContain("chat_send");
+  } finally {
+    dispose();
+    host.remove();
+    layout.restore();
+  }
+});
+
+it.each([false, true])("selects a %s existing chat from the picker and returns to the list", async existing => {
+  const layout = stubListLayout({ viewportHeight: 300, rowHeight: () => 48 });
+  const self = { id: snapshot.key, name: "nancy", initials: "N", tone: "pink", description: "" };
+  const person = { ...self, id: `ed25519-v1:${"abcd1234".repeat(8)}`, name: "sluggo" };
+  const offline = { ...self, id: `ed25519-v1:${"abcd5678".repeat(8)}`, name: "fritzi" };
+  const group = { id: "club", name: "record club", owner: self, members: [], pendingInvites: [] };
+  const thread = { id: "thread", members: [person], unread: 0, createdAt: 1, lastActivityAt: 1 };
+  const history = vi.fn(async () => ({ items: [] }));
+  const peer = {
+    key: self.id,
+    snapshot: async () => ({
+      self, connection: "online", friends: { groups: [{ id: "all", heading: "all", friends: [
+        { person, presence: "online", tags: ["friends"] }, { person: offline, presence: "offline" },
+      ] }] },
+      chat: { threads: existing ? [thread] : [], unreadTotal: 0, sealStatus: "unavailable", sealed: [] },
+      requests: { pendingCount: 0, incoming: [], outgoing: [] },
+      groups: { owned: [group], memberOf: [], invites: [] },
+    } as unknown as PeerSnapshot),
+    subscribe: () => () => {},
+    chat: { subscribe: () => () => {}, messages: () => ({ before: history }) },
+  } as unknown as Peer;
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open chat="tab" route={{ tab: "conversations" }} />, host);
+  try {
+    const newChat = await vi.waitFor(() => {
+      const button = existing ? host.querySelector<HTMLButtonElement>('[data-search-action] button')
+        : host.querySelector<HTMLButtonElement>('[data-hxp="empty-state"] button');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    const originalSearch = host.querySelector<HTMLInputElement>('input[type="search"]');
+    if (originalSearch) {
+      originalSearch.value = "sluggo";
+      originalSearch.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+    newChat.click();
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    if (existing) expect(search).toBe(originalSearch);
+    await vi.waitFor(() => expect(document.activeElement).toBe(search));
+    expect(search.placeholder).toBe("search friends");
+    expect(search.value).toBe("");
+    expect(host.querySelector(".hx-people-row--group")).toBeNull();
+    expect(host.querySelector('[data-hx-pattern="pill-bar"]')).toBeNull();
+    expect(host.querySelector(".hx-people-row--friend")?.textContent).toContain("fritzi");
+    search.value = "missing";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(host.querySelector(".hx-people-row--friend")).toBeNull();
+    expect(host.textContent).toContain("no friends match");
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(existing
+      ? '[data-search-action] button' : '[data-hxp="empty-state"] button')));
+    if (existing) expect(originalSearch?.value).toBe("sluggo");
+    (document.activeElement as HTMLButtonElement).click();
+    const again = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    again.value = "slug";
+    again.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    host.querySelector<HTMLElement>(".hx-people-row--friend")!.closest<HTMLElement>('[role="listitem"]')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(host.querySelector(".hx-chat-view")?.textContent).toContain("sluggo");
+    if (existing) await vi.waitFor(() => expect(history).toHaveBeenCalled());
+    host.querySelector<HTMLButtonElement>(".hx-chat-view [data-back]")!.click();
+    expect(host.querySelector(".hx-chat-conversations")).not.toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(existing
+      ? '[data-search-action] button' : '[data-hxp="empty-state"] button')));
+  } finally {
+    dispose();
+    host.remove();
+    layout.restore();
+  }
+});
+
+it.each([false, true])("opens a friend's chat from their detail with host override %s", async hosted => {
+  const self = { id: snapshot.key, name: "nancy", initials: "N", tone: "pink", description: "" };
+  const person = { ...self, id: `ed25519-v1:${"abcd1234".repeat(8)}`, name: "sluggo" };
+  const peer = {
+    key: self.id,
+    snapshot: async () => ({
+      self, connection: "online", friends: { groups: [{ id: "all", heading: "all", friends: [{ person, presence: "online" }] }] },
+      chat: { threads: [], unreadTotal: 0, sealStatus: "unavailable", sealed: [] },
+      requests: { pendingCount: 0, incoming: [], outgoing: [] }, groups: { owned: [], memberOf: [], invites: [] },
+    } as unknown as PeerSnapshot),
+    subscribe: () => () => {},
+    chat: { subscribe: () => () => {} },
+  } as unknown as Peer;
+  const onStartConversation = vi.fn();
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open chat="tab" onStartConversation={onStartConversation}
+    conversations={hosted ? <p data-host-chat>host chat</p> : undefined} />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>(".hx-people-row--friend [data-row-trigger]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    row.click();
+    const action = Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-friend-detail button"))
+      .find(button => button.textContent === "start conversation")!;
+    action.click();
+    expect(onStartConversation).toHaveBeenCalledWith(person.id);
+    if (hosted) expect(host.querySelector("[data-host-chat]")?.textContent).toBe("host chat");
+    else expect(host.querySelector(".hx-chat-view")?.textContent).toContain("sluggo");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("opens the group detail instead of a fabricated inline conversation", async () => {
+  const self = { id: snapshot.key, name: "nancy", initials: "N", tone: "pink", description: "" };
+  const group = { id: "club", name: "record club", owner: self, members: [], pendingInvites: [] };
+  const peer = {
+    snapshot: async () => ({
+      self, connection: "online", friends: { groups: [] },
+      chat: { threads: [], unreadTotal: 0, sealStatus: "unavailable", sealed: [] },
+      requests: { pendingCount: 0, incoming: [], outgoing: [] },
+      groups: { owned: [group], memberOf: [], invites: [] },
+    } as unknown as PeerSnapshot),
+    subscribe: () => () => {},
+    groups: {},
+  } as unknown as Peer;
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>(".hx-people-row--group [data-row-trigger]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    row.click();
+    expect(host.querySelector(".hx-group-panel__detail")).not.toBeNull();
+    expect(host.querySelector(".hx-chat-thread")).toBeNull();
+    expect(Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-group-panel__detail button"))
+      .find(button => button.textContent === "group chats are not available yet")?.disabled).toBe(true);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("requests a single back step without changing the controlled route", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = navigate({ kind: "app:club/update", id: "update" });
+  const [route, setRoute] = createSignal<SocialPanelRoute>({
+    tab: root.tab, screens: [...root.screens!, { screen: "app", id: "club" }],
+  });
+  const onRouteChange = vi.fn<(value: SocialPanelRoute) => void>();
+  const dispose = render(() => <SocialPanel peer={peer} open route={route()} onRouteChange={onRouteChange}
+    appDirectory={{ apps: [{ id: "club", name: "record club", access: "member" }] }} />, host);
+  try {
+    const detail = await vi.waitFor(() => {
+      const element = host.querySelector(".hx-app-detail");
+      expect(element?.textContent).toContain("record club");
+      return element!;
+    });
+    detail.querySelector("button")!.click();
+    expect(onRouteChange).toHaveBeenCalledExactlyOnceWith(root);
+    expect(detail.isConnected).toBe(true);
+    setRoute(onRouteChange.mock.calls[0]![0]);
+    expect(detail.isConnected).toBe(false);
+    expect(host.textContent).toContain("this notification is no longer available.");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("switches between host-provided tabs and the regular panel", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} extraTabs={[
+    { id: "groups", label: "groups", content: <p>sample groups</p> },
+    { id: "chat", label: "chat", content: <p>sample conversation</p> },
+  ]} />, host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    const select = (name: string) => {
+      const tab = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+        .find(button => button.textContent?.trim() === name);
+      if (!tab) throw new Error(`missing tab: ${name}`);
+      tab.click();
+    };
+    select("groups");
+    expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain("sample groups");
+    select("chat");
+    expect(host.querySelector('[role="tabpanel"]')?.textContent).toContain("sample conversation");
+    expect(host.querySelector('[role="tabpanel"]')?.textContent).not.toContain("sample groups");
+    select("friends");
+    expect(host.querySelector('[role="tabpanel"]')?.textContent).not.toContain("sample conversation");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("hides unavailable profile text by default and shows it with the story flag", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const mount = (showUnavailable: boolean) => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => (
+      <UiI18nProvider translate={(key, ...args) =>
+        key === "panel-not-available" ? `${key} ${JSON.stringify(args)}` : key
+      }>
+        <SocialPanel peer={peer} showUnavailable={showUnavailable} />
+      </UiI18nProvider>
+    ), host);
+    return { host, dispose };
+  };
+  const hidden = mount(false);
+  const openProfile = (host: HTMLElement) => {
+    host.querySelector<HTMLButtonElement>('[data-tour="tab-settings"]')?.click();
+    host.querySelector<HTMLButtonElement>('[data-tour="settings-profile"]')?.click();
+  };
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = hidden.host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+
+    trigger!.click();
+    await vi.waitFor(() => expect(trigger!.getAttribute("aria-expanded")).toBe("true"));
+    trigger!.click();
+    await vi.waitFor(() => expect(trigger!.getAttribute("aria-expanded")).toBe("false"));
+    trigger!.click();
+    await vi.waitFor(() => {
+      const profileTab = hidden.host.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="false"]');
+      expect(profileTab).not.toBeNull();
+    });
+    openProfile(hidden.host);
+    expect(hidden.host.querySelector(".hx-profile-tab")).not.toBeNull();
+    await vi.waitFor(() => expect(hidden.host.textContent).not.toContain("peer.setProfile"));
+  } finally {
+    hidden.dispose();
+    hidden.host.remove();
+  }
+  const visible = mount(true);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = visible.host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger!.click();
+    await vi.waitFor(() => expect(visible.host.querySelector('[role="tab"]')).not.toBeNull());
+    openProfile(visible.host);
+    await vi.waitFor(() => expect(visible.host.textContent).toContain("peer.setProfile"));
+  } finally {
+    visible.dispose();
+    visible.host.remove();
+  }
+});
+
+it.each(["online", "connecting", "offline"] as const)("announces the %s connection state", async connection => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({
+    ok: true,
+    value: { ...snapshot, connection },
+  })));
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const dispose = render(() => (
+    <UiI18nProvider translate={(key, ...args) => `${key} ${JSON.stringify(args)}`}>
+      <SocialPanel peer={peer} />
+    </UiI18nProvider>
+  ), host);
+
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.getAttribute("aria-label")).toContain(`panel-status-${connection}`);
+    expect(trigger.querySelector(`[data-presence="${connection}"]`)).not.toBeNull();
+    const controlledId = trigger.getAttribute("aria-controls");
+    if (controlledId === null) throw new Error("panel trigger is missing aria-controls");
+
+    trigger.focus();
+    trigger.click();
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    expect(host.querySelector(`#${controlledId}`)).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.click();
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    trigger.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    trigger.click();
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+    expect(document.activeElement).toBe(trigger);
+
+    trigger.click();
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    document.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("stays open when picking from a flyout whose listbox a field inside the panel controls", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const overlay = document.body.appendChild(document.createElement("div"));
+  overlay.dataset.hxPattern = "menu";
+  overlay.innerHTML = '<ul id="picker-listbox" role="listbox"><li role="option">porch</li></ul>';
+  const dispose = render(() => <SocialPanel peer={peer} />, host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    const field = host.querySelector(".hx-social-panel")!.appendChild(document.createElement("input"));
+    field.setAttribute("aria-controls", "picker-listbox");
+    overlay.querySelector("li")!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    dispose();
+    host.remove();
+    overlay.remove();
+  }
+});
+
+it("can keep the default flyout open on outside clicks while retaining Escape", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} dismissOnClickOutside={false} />, host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("false"));
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("reports an invalid friend id instead of silently ignoring it", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => (
+    <UiI18nProvider translate={(key, ..._args) => key}><SocialPanel peer={peer} /></UiI18nProvider>
+  ), host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    host.querySelector<HTMLButtonElement>('button[data-tour="add-friend"]')!.click();
+    const input = host.querySelector<HTMLInputElement>(".hx-sheet input")!;
+    input.value = "not a peer id";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("panel-add-id-invalid");
+    input.value = "another id";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("explains a refused or unsaved friend request instead of the generic failure", async () => {
+  let code = "refused";
+  const peer = createRemotePeer(createLoopbackChannel(request => request.method === "addFriend"
+    ? { ok: false, error: { code, message: "social write authorization denied" } }
+    : { ok: true, value: snapshot }));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => (
+    <UiI18nProvider translate={(key, ..._args) => key}><SocialPanel peer={peer} /></UiI18nProvider>
+  ), host);
+  const send = async (expected: string) => {
+    const input = host.querySelector<HTMLInputElement>(".hx-sheet input")!;
+    input.value = `ed25519-v1:${"5678abcd".repeat(8)}`;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe(expected));
+  };
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    trigger.click();
+    host.querySelector<HTMLButtonElement>('button[data-tour="add-friend"]')!.click();
+    await send("friends-add-failed-refused");
+    code = "failed";
+    await send("friends-add-failed-saved");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("combines the tab badges, caps the trigger, and reacts to a config change", async () => {
+  const self = {
+    id: `ed25519-v1:${"1234abcd".repeat(8)}`,
+    name: "nancy",
+    initials: "N",
+    tone: "pink" as const,
+    description: "",
+  };
+  const peer = {
+    snapshot: async () => ({
+      self,
+      connection: "online",
+      friends: { groups: [] },
+      chat: { threads: [], unreadTotal: 0, sealStatus: "unavailable", sealed: [] },
+      requests: { pendingCount: 2, incoming: [], outgoing: [] },
+      groups: { owned: [], memberOf: [], invites: [{ id: "one", group: { name: "sample group", owner: self } }] },
+      limits: { effective: { notificationDisplay: 17 }, current: {} },
+    } as unknown as PeerSnapshot),
+    subscribe: () => () => {},
+    groups: {},
+  } as unknown as Peer;
+  const host = document.body.appendChild(document.createElement("div"));
+  const [chat, setChat] = createSignal<"tab" | "off" | undefined>();
+  const noop = () => {};
+  const dispose = render(() => <SocialPanel peer={peer} open chat={chat()} unreadMessages={100}
+    shares={{ shares: [{ id: "sample", title: "sample", kind: "share", unread: true, safe: true }] }}
+    security={{ devices: [], protection: { hasSecondDevice: true, hasSecurityKey: false },
+      onLinkDevice: noop, onRename: noop, onReplaceKey: noop, onRemove: noop, onLostOrStolen: noop, onAddSecurityKey: noop }} />, host);
+  try {
+    const trigger = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    const count = (root: Element | null) => root?.querySelector("[data-count] [aria-hidden]")?.textContent?.replace(/[\u2066-\u2069]/gu, "");
+    const tab = (id: string) => host.querySelector<HTMLButtonElement>(`[data-tour="tab-${id}"]`);
+    const tabs = () => Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]'), node => node.dataset.tour);
+    expect(tabs()).toEqual(["tab-friends", "tab-inbox", "tab-settings"]);
+    expect(count(tab("inbox"))).toBe("4");
+    expect(count(tab("settings"))).toBe("1");
+    expect(count(tab("friends"))).toBe("17+");
+    expect(count(trigger)).toBe("17+");
+
+    setChat("tab");
+    expect(count(tab("conversations"))).toBe("17+");
+    tab("conversations")?.click();
+    expect(tab("conversations")?.getAttribute("aria-selected")).toBe("true");
+    setChat("off");
+    expect(tab("conversations")).toBeNull();
+    expect(tab("friends")?.getAttribute("aria-selected")).toBe("true");
+    expect(count(tab("friends"))).toBeUndefined();
+    expect(count(trigger)).toBe("5");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});

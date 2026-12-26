@@ -1,0 +1,22 @@
+{
+  "name": "request-delivered-to-both-devices-single-outcome",
+  "cast": ["nancy.laptop", "nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.laptop": { "identity": "nancy", "device": "laptop" },
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "sluggo": { "knows": ["nancy"] }
+  },
+  "steps": [
+    { "settle": true },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "requests": { "incoming": [{ "from": "sluggo", "status": "pending" }] } } },
+    { "peer": "nancy.laptop", "expect": { "requests": { "incoming": [{ "from": "sluggo", "status": "pending" }] } } },
+    { "peer": "nancy.phone", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "requests": { "incoming": [{ "from": "sluggo", "status": "accepted" }] } } },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 1 }, "requests": {
+      "outgoing": [{ "to": "nancy", "status": "accepted" }]
+    } } }
+  ]
+}

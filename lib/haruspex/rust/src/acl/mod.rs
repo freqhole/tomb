@@ -24,7 +24,7 @@
 //! `effective_role` call, full stop. what does NOT happen automatically is
 //! tearing down an already-open connection/stream that was granted access
 //! before the revocation - that is what `on_access_changed` (see
-//! `access_changed`) is for.
+//! `access_change_bus`) is for.
 //!
 //! # missing grant means no access, by design
 //!
@@ -33,12 +33,15 @@
 //! default for docs already shared" implements that at the `RoleResolver`
 //! level (see `resolver`), not by changing this evaluator's default.
 
-pub mod access_changed;
+pub mod access_change_bus;
 pub mod caller;
 pub mod evaluator;
 pub mod resolver;
+pub mod sqlite;
+pub mod store;
 
-pub use access_changed::{AccessChangeHub, AccessChangeSubject};
+pub use access_change_bus::{AccessChangeBus, AccessChangeSubject};
 pub use caller::Caller;
 pub use evaluator::AclEvaluator;
 pub use resolver::RoleResolver;
+pub use store::{GrantStore, Resource, Role, RoleGrant, Subject};

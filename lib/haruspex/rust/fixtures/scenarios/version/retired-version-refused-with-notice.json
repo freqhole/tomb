@@ -1,0 +1,51 @@
+{
+  "name": "retired-version-refused-with-notice",
+  "cast": ["nancy", "fritzi", "irma"],
+  "policy": {
+    "onUnknown": "allow",
+    "rules": [
+      {
+        "agent": "skein",
+        "min": "1.0.0",
+        "reason": "friend requests need 1.0.0",
+        "deprecated": [{ "from": "1.0.0", "to": "1.2.0" }]
+      }
+    ]
+  },
+  "peers": {
+    "nancy": { "agent": { "name": "skein", "version": "1.3.0" }, "notice": { "kind": "ok" } },
+    "fritzi": {
+      "agent": { "name": "skein", "version": "0.9.0" },
+      "relays": ["nancy"],
+      "notice": { "kind": "update-required", "min": "1.0.0" }
+    },
+    "irma": {
+      "agent": { "name": "skein", "version": "0.9.0" },
+      "relays": ["nancy"],
+      "notice": { "kind": "update-required", "min": "1.0.0" }
+    }
+  },
+  "steps": [
+    { "settle": true },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    {
+      "peer": "nancy",
+      "expect": {
+        "requests": { "incoming": { "$length": 0 } },
+        "findings": ["version_refused"],
+        "versionNotices": [
+          { "peer": "fritzi", "kind": "update-required", "min": "1.0.0" },
+          { "peer": "irma", "kind": "update-required", "min": "1.0.0" }
+        ]
+      }
+    },
+    { "peer": "fritzi", "expect": { "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] }, "versionNotices": { "$length": 0 } } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "irma" } },
+    { "settle": true },
+    { "peer": "irma", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "irma", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "irma", "status": "pending" }] } } }
+  ]
+}

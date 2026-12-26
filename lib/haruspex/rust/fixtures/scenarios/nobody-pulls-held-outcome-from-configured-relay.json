@@ -1,0 +1,32 @@
+{
+  "name": "nobody-pulls-held-outcome-from-configured-relay",
+  "cast": ["nancy", "sluggo", "rollo", "fritzi"],
+  "peers": { "nancy": { "relays": ["rollo"] }, "sluggo": { "relays": ["rollo", "fritzi"] } },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "rollo" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setReachability", "args": { "reachability": "nobody" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "offline": "nancy" },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "online": "nancy" },
+    { "offline": "rollo" },
+    { "peer": "fritzi", "do": "probe", "args": { "to": "nancy", "message": "pull" } },
+    { "peer": "fritzi", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "advance": "12m" },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } },
+    { "online": "rollo" },
+    { "advance": "12m" },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "accepted" }] } } }
+  ]
+}

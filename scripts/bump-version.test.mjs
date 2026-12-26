@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,12 @@ const npmFiles = execFileSync("git", ["ls-files", "*package.json", "*package-loc
   encoding: "utf8",
 })
   .trim()
-  .split("\n");
+  .split("\n")
+  .filter((file) => existsSync(join(root, file)));
+const unversionedExamples = new Set([
+  "lib/haruspex/examples/hello-pwa",
+  "lib/haruspex/examples/hello-tauri",
+]);
 const files = [
   "Makefile",
   "Cargo.toml",
@@ -90,6 +95,13 @@ test("bump-version updates Cargo and tracked npm package versions", (t) => {
   for (const file of npmFiles) {
     if (file === "lib/midden/package-lock.json") continue;
     const data = JSON.parse(readFileSync(join(dir, file), "utf8"));
+    if (unversionedExamples.has(dirname(file))) {
+      assert.equal(data.version, undefined, file);
+      if (file.endsWith("package-lock.json")) {
+        assert.equal(data.packages[""].version, undefined, file);
+      }
+      continue;
+    }
     assert.equal(data.version, version, file);
     if (file.endsWith("package-lock.json")) {
       assert.equal(data.packages[""].version, version, file);
@@ -98,6 +110,7 @@ test("bump-version updates Cargo and tracked npm package versions", (t) => {
   for (const file of [
     "client/spume/package-lock.json",
     "client-codegen/freqhole-api-client/package-lock.json",
+    "lib/haruspex/examples/hello-pwa/package-lock.json",
   ]) {
     const lock = JSON.parse(readFileSync(join(dir, file), "utf8"));
     for (const entry of Object.values(lock.packages)) {

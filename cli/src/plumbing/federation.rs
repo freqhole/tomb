@@ -55,7 +55,7 @@ pub enum FederationAction {
         all: bool,
     },
 
-    /// Accept a knock request - creates user and peer mapping
+    /// Accept a knock request, creating an account or linking an existing one
     AcceptKnock {
         /// ID of the knock request to accept
         id: String,
@@ -67,6 +67,10 @@ pub enum FederationAction {
         /// Role for the new user: admin, member, or viewer (default: member)
         #[arg(short, long, default_value = "member")]
         role: String,
+
+        /// Explicitly link the peer to an existing user ID
+        #[arg(long)]
+        user_id: Option<String>,
     },
 
     /// Reject a knock request
@@ -176,9 +180,12 @@ pub async fn handle_command(action: FederationAction) -> CommandOutput<serde_jso
             role,
         } => allow_peer(node_id, username, role).await,
         FederationAction::ListKnocks { all } => list_knocks(all).await,
-        FederationAction::AcceptKnock { id, username, role } => {
-            accept_knock(id, username, role).await
-        }
+        FederationAction::AcceptKnock {
+            id,
+            username,
+            role,
+            user_id,
+        } => accept_knock(id, username, role, user_id).await,
         FederationAction::RejectKnock { id } => reject_knock(id).await,
         FederationAction::DeleteKnock { id } => delete_knock(id).await,
         FederationAction::Serve => serve_p2p().await,
@@ -375,7 +382,7 @@ async fn allow_peer(
     username: Option<String>,
     role: Option<String>,
 ) -> CommandOutput<serde_json::Value> {
-    use grimoire::users::{CreateUserRequest, UserRole, UserService};
+    use grimoire::users::{CreateUserRequest, UserRole};
 
     // validate node_id looks reasonable (64 hex chars)
     if node_id.len() != 64 || !node_id.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -402,11 +409,9 @@ async fn allow_peer(
     // determine username - use provided or generate from node_id prefix
     let username = username.unwrap_or_else(|| format!("peer_{}", &node_id[..8]));
 
-    let service = UserService::new();
-
     // try to find existing user by username
     let (user, created_user) = {
-        let find_result = service.get_user_by_username(&username).await;
+        let find_result = grimoire::users::lookup::get_user_by_username(&username).await;
         if let Some(existing) = find_result.data {
             (existing, false)
         } else {
@@ -416,7 +421,7 @@ async fn allow_peer(
                 role: Some(user_role),
                 invite_code: None,
             };
-            let create_result = service.register_user(&request).await;
+            let create_result = grimoire::users::provision::register_user(&request).await;
             match create_result.data {
                 Some(user) => (user, true),
                 None => {
@@ -432,7 +437,7 @@ async fn allow_peer(
     };
 
     // link node_id to user
-    let peer_result = service.upsert_peer_node(&user.id, &node_id, None).await;
+    let peer_result = grimoire::users::devices::upsert_peer_node(&user.id, &node_id, None).await;
 
     if peer_result.data.is_none() {
         let err = peer_result
@@ -481,19 +486,17 @@ async fn accept_knock(
     knock_id: String,
     username: Option<String>,
     role: String,
+    user_id: Option<String>,
 ) -> CommandOutput<serde_json::Value> {
     use grimoire::federation::knock::ProcessKnockRequest;
-    use grimoire::users::UserService;
-
     let request = ProcessKnockRequest {
         username,
         role,
-        user_id: None,
+        user_id,
     };
 
     // get root user for admin_user_id
-    let service = UserService::new();
-    let admin_user = match service.get_first_root_user().await {
+    let admin_user = match grimoire::users::lookup::get_first_root_user().await {
         grimoire::response::GrimoireResponse {
             data: Some(user), ..
         } => user,
@@ -506,29 +509,28 @@ async fn accept_knock(
         }
     };
 
-    match grimoire::federation::knock::accept_knock(&knock_id, request, &admin_user.id).await {
-        Ok(knock) => {
+    let accepted =
+        grimoire::federation::knock::accept_knock(&knock_id, request, &admin_user.id).await;
+    match accepted.data.filter(|_| accepted.success) {
+        Some(knock) => {
             let message = format!(
-                "accepted knock '{}' - created user for node {}",
+                "accepted knock '{}' - linked node {}",
                 knock_id,
                 &knock.node_id[..8]
             );
             CommandOutput::success(message, knock)
         }
-        Err(e) => CommandOutput::failure(
-            format!("failed to accept knock: {}", e),
-            vec![ErrorDetail::from(e)],
+        None => CommandOutput::failure(
+            format!("failed to accept knock: {}", accepted.message),
+            accepted.errors,
             (),
         ),
     }
 }
 
 async fn reject_knock(knock_id: String) -> CommandOutput<serde_json::Value> {
-    use grimoire::users::UserService;
-
     // get root user for admin_user_id
-    let service = UserService::new();
-    let admin_user = match service.get_first_root_user().await {
+    let admin_user = match grimoire::users::lookup::get_first_root_user().await {
         grimoire::response::GrimoireResponse {
             data: Some(user), ..
         } => user,
@@ -541,33 +543,34 @@ async fn reject_knock(knock_id: String) -> CommandOutput<serde_json::Value> {
         }
     };
 
-    match grimoire::federation::knock::reject_knock(&knock_id, &admin_user.id).await {
-        Ok(knock) => {
+    let rejected = grimoire::federation::knock::reject_knock(&knock_id, &admin_user.id).await;
+    match rejected.data.filter(|_| rejected.success) {
+        Some(knock) => {
             let message = format!("rejected knock '{}'", knock_id);
             CommandOutput::success(message, knock)
         }
-        Err(e) => CommandOutput::failure(
-            format!("failed to reject knock: {}", e),
-            vec![ErrorDetail::from(e)],
+        None => CommandOutput::failure(
+            format!("failed to reject knock: {}", rejected.message),
+            rejected.errors,
             (),
         ),
     }
 }
 
 async fn delete_knock(knock_id: String) -> CommandOutput<serde_json::Value> {
-    match grimoire::federation::knock::delete_knock(&knock_id).await {
-        Ok(()) => {
-            let message = format!("deleted knock '{}'", knock_id);
-            CommandOutput::success(
-                message,
-                serde_json::json!({ "deleted": true, "id": knock_id }),
-            )
-        }
-        Err(e) => CommandOutput::failure(
-            format!("failed to delete knock: {}", e),
-            vec![ErrorDetail::from(e)],
+    let deleted = grimoire::federation::knock::delete_knock(&knock_id).await;
+    if deleted.success {
+        let message = format!("deleted knock '{}'", knock_id);
+        CommandOutput::success(
+            message,
+            serde_json::json!({ "deleted": true, "id": knock_id }),
+        )
+    } else {
+        CommandOutput::failure(
+            format!("failed to delete knock: {}", deleted.message),
+            deleted.errors,
             (),
-        ),
+        )
     }
 }
 

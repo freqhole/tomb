@@ -1,0 +1,20 @@
+{
+  "name": "relay-refuses-unknown-kind",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "target": "sluggo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "app:probe", "payload": "YQ" } } },
+    { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-ack", "v": 2, "result": "refused", "reason": "kind_not_allowed" } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "target": "sluggo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:mls", "payload": "YQ" } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "suite_not_allowed" } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:mls", "suite": "mls-1", "target": "locator:0000000000000000000000000000000000000000000000000000000000000000", "payload": "YQ" } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "target_not_allowed" } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "target": "sluggo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:mls", "suite": "mls-1", "payload": "YQ" } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "stored", "granted_ttl_ms": 2592000000 } } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-info", "v": 2 } } },
+    { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-limits", "class": "friend", "relay_version": 2, "kinds": { "haruspex:mls": { "allowed": true, "suites": ["mls-1", "mls-pq-1"] }, "haruspex:backup": { "slots": true } } } } }
+  ]
+}

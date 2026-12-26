@@ -1,0 +1,64 @@
+{
+  "about": "write-key proofs of contract 4.6: the canonical bytes W signs to bind, replace or retract a backup slot at one relay, and the ed25519-v1 signature of the seed over them. `writePub` is the seed's public key; `bind` puts it in the put bytes. payload is base64url.",
+  "cases": [
+    {
+      "name": "first put binds the slot",
+      "op": "put",
+      "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+      "writePub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "relay": "ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222",
+      "suite": "key-1",
+      "kind": "haruspex:backup",
+      "target": "locator:1111111111111111111111111111111111111111111111111111111111111111",
+      "slot": "bundle",
+      "payload": "aGVsbG8",
+      "seq": 1,
+      "bind": true,
+      "bytes": "{\"domain\":\"haruspex/backup-put/v1\",\"header\":\"e62d22a471637274fb2d835c96fa3922cec087508d4b32f650ad9ea0df75808b\",\"payload\":\"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824\",\"relay\":\"ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222\",\"seq\":1,\"write_pub\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\"}",
+      "sig": "G6cYuhJfb_5UlP1D67vy2aiPv3OGn2SIVChgxmS7kuXkybE4DbQ2es5Hkys2BUIbBBOLYoi2QBtLtevzinLvDw"
+    },
+    {
+      "name": "a later put names no key",
+      "op": "put",
+      "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+      "writePub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "relay": "ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222",
+      "suite": "key-1",
+      "kind": "haruspex:backup",
+      "target": "locator:1111111111111111111111111111111111111111111111111111111111111111",
+      "slot": "bundle",
+      "payload": "d29ybGQ",
+      "seq": 2,
+      "bind": false,
+      "bytes": "{\"domain\":\"haruspex/backup-put/v1\",\"header\":\"e62d22a471637274fb2d835c96fa3922cec087508d4b32f650ad9ea0df75808b\",\"payload\":\"486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7\",\"relay\":\"ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222\",\"seq\":2}",
+      "sig": "RznXOaQMZde7F_TYgToL0KMGv6UpezOXFivOJuQdSlRlES1AiL53xHkaq9hrbYoiqC1Q8FBUxxJtuoNLclHTAA"
+    },
+    {
+      "name": "the same put at another relay signs other bytes",
+      "op": "put",
+      "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+      "writePub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "relay": "ed25519-v1:3333333333333333333333333333333333333333333333333333333333333333",
+      "suite": "key-1",
+      "kind": "haruspex:backup",
+      "target": "locator:1111111111111111111111111111111111111111111111111111111111111111",
+      "slot": "bundle",
+      "payload": "d29ybGQ",
+      "seq": 2,
+      "bind": false,
+      "bytes": "{\"domain\":\"haruspex/backup-put/v1\",\"header\":\"e62d22a471637274fb2d835c96fa3922cec087508d4b32f650ad9ea0df75808b\",\"payload\":\"486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7\",\"relay\":\"ed25519-v1:3333333333333333333333333333333333333333333333333333333333333333\",\"seq\":2}",
+      "sig": "h0JLJEytDa84DHjrOvDongqoMMUwF8cL14E25mqlAXkGkpYAYNscCsg1dUCo51a1ySrG-b8b9OcGt-4DmSx1Ag"
+    },
+    {
+      "name": "retract consumes the next seq",
+      "op": "retract",
+      "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+      "writePub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+      "relay": "ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222",
+      "target": "locator:1111111111111111111111111111111111111111111111111111111111111111",
+      "seq": 3,
+      "bytes": "{\"domain\":\"haruspex/backup-retract/v1\",\"locator\":\"locator:1111111111111111111111111111111111111111111111111111111111111111\",\"relay\":\"ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222\",\"seq\":3}",
+      "sig": "BQOBtBQJ96S9B2SB5bZ1oUsIlHY8_QR1DqWCCKWeo4JjdJY4-OLlNh49lpYueFdR2VduXLu9OJZ_YWJhjKU3Aw"
+    }
+  ]
+}

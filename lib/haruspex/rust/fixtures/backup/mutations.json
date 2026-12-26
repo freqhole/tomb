@@ -1,0 +1,171 @@
+{
+  "description": "backup mutation vectors (contracts 4.1 to 4.4). `import` cases: take the `expected.bundle` of the named `base` case in bundles.json, parse it, apply each `mutation` step in order (flip_byte: base64url-decode the string at the json `pointer`, xor byte `index` with 0x01, re-encode; replace: set the value at `pointer`), re-serialize as canonical json, then import with `unlock`, the base case's registrations and a size policy of `max_bundle_bytes` (default 1048576). `build` cases: build exactly as in bundles.json. every case must fail with `expected`: `code` is the error code, `reason` the bundle_invalid reason, `dataset` the over-cap dataset (null for the whole bundle).",
+  "import": [
+    {
+      "name": "record-ciphertext-byte-flipped",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [{ "op": "flip_byte", "pointer": "/records/0/ciphertext", "index": 5 }],
+      "expected": { "code": "bundle_invalid", "reason": "tampered" }
+    },
+    {
+      "name": "record-nonce-byte-flipped",
+      "base": "passkey",
+      "unlock": { "kind": "passkey", "credential_id": "Y3JlZC0x", "rp_id": "freqhole.example", "prf_output": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI" },
+      "mutation": [{ "op": "flip_byte", "pointer": "/records/2/nonce", "index": 0 }],
+      "expected": { "code": "bundle_invalid", "reason": "tampered" }
+    },
+    {
+      "name": "record-dataset-renamed",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [
+        { "op": "replace", "pointer": "/records/1/dataset", "value": "groups" },
+        { "op": "replace", "pointer": "/records/1/record_id", "value": "groups" }
+      ],
+      "expected": { "code": "bundle_invalid", "reason": "tampered" }
+    },
+    {
+      "name": "bundle-id-swapped",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [{ "op": "replace", "pointer": "/bundle_id", "value": "632c1fb2-8e4a-4cfb-925c-f4150fb8e546" }],
+      "expected": { "code": "bundle_invalid", "reason": "tampered" }
+    },
+    {
+      "name": "duplicate-dataset",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [
+        { "op": "replace", "pointer": "/records/1/dataset", "value": "backup-control" },
+        { "op": "replace", "pointer": "/records/1/record_id", "value": "backup-control" }
+      ],
+      "expected": { "code": "bundle_invalid", "reason": "duplicate_dataset" }
+    },
+    {
+      "name": "record-generation-mismatch",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [{ "op": "replace", "pointer": "/records/0/generation", "value": 2 }],
+      "expected": { "code": "bundle_invalid", "reason": "malformed" }
+    },
+    {
+      "name": "slot-wrapped-key-byte-flipped",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [{ "op": "flip_byte", "pointer": "/slots/0/wrapped_key", "index": 0 }],
+      "expected": { "code": "bundle_invalid", "reason": "wrong_key" }
+    },
+    {
+      "name": "slot-generation-changed",
+      "base": "passkey",
+      "unlock": { "kind": "passkey", "credential_id": "Y3JlZC0x", "rp_id": "freqhole.example", "prf_output": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI" },
+      "mutation": [{ "op": "replace", "pointer": "/slots/0/generation", "value": 1 }],
+      "expected": { "code": "bundle_invalid", "reason": "wrong_key" }
+    },
+    {
+      "name": "wrong-recovery-code",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "G60D-VK9K-3ZTG-2Z7K-468D-5NFF-ZHEH-E8S5-3B08-71ZF-YJQ5-SQHD-GZ0G-SN5N" },
+      "mutation": [],
+      "expected": { "code": "bundle_invalid", "reason": "wrong_key" }
+    },
+    {
+      "name": "recovery-code-typo",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Z" },
+      "mutation": [],
+      "expected": { "code": "recovery_code_invalid" }
+    },
+    {
+      "name": "wrong-prf-output",
+      "base": "passkey",
+      "unlock": { "kind": "passkey", "credential_id": "Y3JlZC0x", "rp_id": "freqhole.example", "prf_output": "Q0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0M" },
+      "mutation": [],
+      "expected": { "code": "bundle_invalid", "reason": "wrong_key" }
+    },
+    {
+      "name": "unknown-credential",
+      "base": "passkey",
+      "unlock": { "kind": "passkey", "credential_id": "Y3JlZC0y", "rp_id": "freqhole.example", "prf_output": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI" },
+      "mutation": [],
+      "expected": { "code": "bundle_invalid", "reason": "no_slot" }
+    },
+    {
+      "name": "passkey-unlock-against-recovery-only-bundle",
+      "base": "recovery-code",
+      "unlock": { "kind": "passkey", "credential_id": "Y3JlZC0x", "rp_id": "freqhole.example", "prf_output": "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI" },
+      "mutation": [],
+      "expected": { "code": "bundle_invalid", "reason": "no_slot" }
+    },
+    {
+      "name": "wrong-version",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [{ "op": "replace", "pointer": "/v", "value": 2 }],
+      "expected": { "code": "bundle_invalid", "reason": "unsupported_version" }
+    },
+    {
+      "name": "unknown-ciphertext-suite",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [{ "op": "replace", "pointer": "/ciphertext_suite/id", "value": "chacha20-poly1305-v1" }],
+      "expected": { "code": "bundle_invalid", "reason": "unknown_suite" }
+    },
+    {
+      "name": "slot-nonce-wrong-length",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [{ "op": "replace", "pointer": "/slots/0/nonce", "value": "AAAA" }],
+      "expected": { "code": "bundle_invalid", "reason": "malformed" }
+    },
+    {
+      "name": "over-bundle-cap",
+      "base": "recovery-code",
+      "unlock": { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" },
+      "mutation": [],
+      "max_bundle_bytes": 256,
+      "expected": { "code": "bundle_too_large", "dataset": null }
+    }
+  ],
+  "build": [
+    {
+      "name": "unregistered-dataset",
+      "seed": "0404040404040404040404040404040404040404040404040404040404040404",
+      "identity_id": "6f1c2a4e-1b2c-4d3e-8f40-5a6b7c8d9e0f",
+      "created_at": 1798217300000,
+      "generation": 1,
+      "unlocks": [
+        { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" }
+      ],
+      "datasets": { "profile": { "name": "edward" }, "music:playlists": [] },
+      "expected": { "code": "unknown_dataset" }
+    },
+    {
+      "name": "over-dataset-cap",
+      "seed": "0404040404040404040404040404040404040404040404040404040404040404",
+      "identity_id": "6f1c2a4e-1b2c-4d3e-8f40-5a6b7c8d9e0f",
+      "created_at": 1798217300000,
+      "generation": 1,
+      "register": [{ "dataset": "test:tiny", "owner": "test", "max_bytes": 8, "light": false }],
+      "unlocks": [
+        { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" }
+      ],
+      "datasets": { "test:tiny": { "too": "large" } },
+      "expected": { "code": "bundle_too_large", "dataset": "test:tiny" }
+    },
+    {
+      "name": "over-bundle-cap",
+      "seed": "0404040404040404040404040404040404040404040404040404040404040404",
+      "identity_id": "6f1c2a4e-1b2c-4d3e-8f40-5a6b7c8d9e0f",
+      "created_at": 1798217300000,
+      "generation": 1,
+      "max_bundle_bytes": 100,
+      "unlocks": [
+        { "kind": "recovery_code", "text": "R3HP-X9V1-BRP9-TKH4-AMR2-Q607-06VF-3SKD-9T7J-FZ35-PMW5-KMCD-3P70-460Y" }
+      ],
+      "datasets": { "profile": { "name": "edward" } },
+      "expected": { "code": "bundle_too_large", "dataset": null }
+    }
+  ]
+}

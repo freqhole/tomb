@@ -4,6 +4,21 @@
 import { checkKnockStatus } from "./requester.js";
 import type { KnockRecord, KnockStore, KnockTransport } from "./types.js";
 
+export interface PendingApproval {
+  id: string;
+  peer_addr: string;
+  stage: string;
+}
+
+export interface PendingApprovalCheckerDeps {
+  listPending(): Promise<PendingApproval[]>;
+  knockStatus(peerAddr: string): Promise<"pending" | "accepted" | "rejected" | undefined>;
+  promote(peerAddr: string): Promise<{ name: string }>;
+  deletePending(id: string): Promise<void>;
+  markStage(id: string, stage: "knock_accepted" | "knock_rejected"): Promise<void>;
+  notify(message: string): void | Promise<void>;
+}
+
 export interface PendingKnockCheckerDeps {
   store: KnockStore;
   transport: KnockTransport;
@@ -37,6 +52,38 @@ export async function checkPendingKnocks(deps: PendingKnockCheckerDeps): Promise
         await deps.onAccepted(updated);
       } else if (updated.status === "denied") {
         await deps.onDenied?.(updated);
+      }
+    }),
+  );
+}
+
+export async function checkPendingApprovals(
+  deps: PendingApprovalCheckerDeps,
+): Promise<void> {
+  const pending = await deps.listPending();
+  const approvals = pending.filter((entry) => entry.stage === "knock_pending");
+
+  await Promise.all(
+    approvals.map(async (entry) => {
+      let status: "pending" | "accepted" | "rejected" | undefined;
+      try {
+        status = await deps.knockStatus(entry.peer_addr);
+      } catch {
+        return;
+      }
+
+      if (status === "accepted") {
+        let remote: { name: string };
+        try {
+          remote = await deps.promote(entry.peer_addr);
+          await deps.deletePending(entry.id);
+        } catch {
+          await deps.markStage(entry.id, "knock_accepted");
+          return;
+        }
+        await deps.notify(`access granted - ${remote.name} added`);
+      } else if (status === "rejected") {
+        await deps.markStage(entry.id, "knock_rejected");
       }
     }),
   );

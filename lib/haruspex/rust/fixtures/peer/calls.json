@@ -1,0 +1,143 @@
+[
+  {
+    "request": { "method": "addFriend", "params": { "to": "ed25519-v1:8cfefff1774bbc0f17b7c8fa7c5b4babf023a5d8e943406e1f5b68b970d68f53", "introduction": "hi butch, it is nancy" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "respondToRequest", "params": { "requestId": "[\"oona\",\"request\",\"1\"]", "action": "accept" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "respondToRequest", "params": { "requestId": "[\"rollo\",\"request\",\"1\"]", "action": "ignore" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "manageFriend", "params": { "personId": "ed25519-v1:709a310465a56a05690bde7860683a0b788ce529352d1f9741ebf593c989f4ec", "action": "remove" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "respondToRequest", "params": { "requestId": "[\"phil\",\"request\",\"1\"]", "action": "block" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "unblock", "params": { "personId": "ed25519-v1:fabb9a248c58effa4452d05dec291f01e90e8b565b899026f6ca7a5d14bfffba" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "manageFriend", "params": { "personId": "ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6", "action": "block" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "manageFriend", "params": { "personId": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "action": "alias", "value": "slug" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "manageFriend", "params": { "personId": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "action": "tag", "value": "pond" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "setReachability", "params": { "reachability": "friends" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "setPresenceAudience", "params": { "audience": "everyone" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "manageFriend", "params": { "personId": "not a key", "action": "alias" } },
+    "reply": { "ok": false, "error": { "code": "refused", "message": "invalid peer key" } }
+  },
+  {
+    "request": { "method": "addFriend", "params": { "to": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d" } },
+    "reply": { "ok": false, "error": { "code": "refused", "message": "cannot add peer: AlreadyFriend" } }
+  },
+  {
+    "request": { "method": "setReachability", "params": { "reachability": "sometimes" } },
+    "reply": { "ok": false, "error": { "code": "bad_request", "message": "unknown variant `sometimes`, expected one of `open`, `friends`, `nobody`" } }
+  },
+  {
+    "request": { "method": "profileUpdate", "params": { "patch": {
+      "bio": "draws comics",
+      "avatar": "data:image/png;base64,AA==",
+      "accent": 42,
+      "ext": { "game": { "v": 2, "level": 4 } }
+    } } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "profileUpdate", "params": { "patch": { "bio": null, "accent": 0.5 } } },
+    "reply": { "ok": false, "error": {
+      "code": "invalid_profile", "message": "profile not changed: accent_invalid", "profileError": "accent_invalid"
+    } }
+  },
+  {
+    "request": { "method": "profileGet", "params": {} },
+    "reply": { "ok": true, "value": {
+      "name": "nancy",
+      "bio": "draws comics",
+      "avatar": "blake3:2f60342901e9ca56597620ced103778fef4d04679987e3076512ed5c5f6afe67",
+      "accent": 42,
+      "ext": { "game": { "v": 2, "level": 4 } },
+      "status": null
+    } }
+  },
+  {
+    "request": { "method": "groupCreate", "params": { "name": " " } },
+    "reply": { "ok": false, "error": { "code": "invalid_card", "message": "group card is outside its bounds" } }
+  },
+  {
+    "request": { "method": "groupRename", "params": { "groupId": "missing", "name": "garden" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupInvite", "params": { "groupId": "missing", "friend": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupRemoveMember", "params": { "groupId": "missing", "friend": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupDelete", "params": { "groupId": "missing" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupRespondToInvite", "params": { "inviteId": "missing", "answer": "decline" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "groupLeave", "params": { "groupId": "missing" } },
+    "reply": { "ok": false, "error": { "code": "not_found", "message": "no such group or pending invitation" } }
+  },
+  {
+    "request": { "method": "registerApp", "params": { "app": { "id": "", "name": "books" } } },
+    "reply": { "ok": true, "value": { "ok": false, "reason": "invalid_app", "error": "invalid-entry", "detail": "invalid app registration" } }
+  },
+  {
+    "request": { "method": "registerApp", "params": { "app": { "id": "bridge-books", "name": "books", "description": " book club ", "icon": "data:image/png;base64,iVBORw0KGgo=" } } },
+    "reply": { "ok": true, "value": { "ok": true } }
+  },
+  {
+    "request": { "method": "updateApp", "params": { "id": "bridge-books", "patch": { "description": " ", "icon": null } } },
+    "reply": { "ok": true, "value": { "ok": true } }
+  },
+  {
+    "request": { "method": "listApps", "params": {} },
+    "reply": { "ok": true, "value": { "ok": true, "value": [
+      { "id": "bridge-books", "name": "books" },
+      { "id": "pond", "name": "nancy's pond" }
+    ] } }
+  },
+  {
+    "request": { "method": "removeApp", "params": { "id": "bridge-books" } },
+    "reply": { "ok": true, "value": { "ok": true } }
+  },
+  {
+    "request": { "method": "updateApp", "params": { "id": "bridge-books", "patch": { "name": "garden" } } },
+    "reply": { "ok": true, "value": { "ok": false, "reason": "not_found", "detail": "app not registered" } }
+  },
+  {
+    "request": { "method": "wave", "params": {} },
+    "reply": { "ok": false, "error": { "code": "unknown_method", "message": "unknown method wave" } }
+  }
+]

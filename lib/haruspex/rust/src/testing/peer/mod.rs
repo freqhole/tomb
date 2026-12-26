@@ -1,0 +1,32 @@
+//! deterministic peer scenarios and in-process port implementations for tests.
+//! the runner depends on the ports; the world assembles actual cores for shared scenarios.
+//! omit `test-utils` to leave the harness out of a production build.
+
+mod adapter;
+mod cast;
+mod clock;
+mod format;
+mod loopback;
+mod runner;
+mod world;
+
+#[cfg(test)]
+mod tests;
+
+pub use adapter::{
+    FriendPresence, FriendStatus, FriendView, IncomingRequest, OutgoingRequest, ProbeView,
+    RequestView, ScenarioPeer, ScenarioView,
+};
+pub use cast::{cast_by_key, cast_key, cast_member, cast_signer, CastMember, CastName, SeqIds};
+pub use clock::ManualClock;
+pub use format::{
+    parse_duration, parse_scenario, Advance, Alters, Fields, Holds, PeerSetup, Scenario,
+    ScenarioReachability, ScenarioStep, Sends, Settle, SyncSetup,
+};
+pub use loopback::LoopbackNetwork;
+pub use runner::{
+    run_scenario, ScenarioEnv, ScenarioError, ScenarioReport, ScenarioStepResult, ScenarioStepper,
+};
+#[cfg(feature = "seal")]
+pub use world::build_sealed_peer_world;
+pub use world::{build_peer_world, CoreScenarioPeer};

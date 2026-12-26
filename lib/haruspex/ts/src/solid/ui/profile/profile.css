@@ -1,0 +1,81 @@
+.hx-profile-editor, .hx-profile-view, .hx-profile-tab {
+  box-sizing: border-box;
+  width: min(100%, 28rem);
+  display: grid;
+  gap: var(--hx-space-4);
+  color: var(--hx-text);
+  font: var(--hx-type-body)/1.5 var(--hx-font);
+  overflow-wrap: anywhere;
+}
+.hx-profile-editor :is(h2, p), .hx-profile-view :is(h2, p), .hx-profile-tab :is(h2, p) { margin: 0; }
+.hx-profile-editor h2, .hx-profile-view h2 { font-size: var(--hx-type-heading); }
+.hx-profile-editor :is(form, fieldset, label) { display: grid; gap: var(--hx-space-2); }
+.hx-profile-editor :is(form, fieldset) { gap: var(--hx-space-4); }
+.hx-profile-editor fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.hx-profile-tab__view { display: grid; gap: var(--hx-space-4); min-width: 0; }
+.hx-profile-tab__header { display: flex; align-items: center; justify-content: space-between; gap: var(--hx-space-3); }
+.hx-profile-tab__header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--hx-space-2); }
+.hx-profile-status { display: grid; gap: var(--hx-space-3); min-width: 0; }
+.hx-profile-tab__header h2 { font-size: var(--hx-type-heading); }
+.hx-accent-picker { display: grid; justify-items: start; gap: var(--hx-space-2); }
+.hx-accent-picker__trigger, .hx-accent-picker__custom {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  padding: 0;
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-full);
+}
+.hx-accent-picker__trigger { background: var(--hx-surface-raised); color: var(--hx-text-muted); cursor: pointer; }
+.hx-accent-picker__trigger svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.hx-accent-picker__choices:not([hidden]) {
+  display: block;
+  padding: var(--hx-space-1);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-md);
+  background: var(--hx-surface-raised);
+  line-height: 0;
+}
+.hx-accent-picker__choices .hx-accent-swatch-row { display: inline; padding: 0; }
+.hx-accent-picker__choices :is(.hx-accent-swatch, .hx-accent-picker__custom) {
+  display: inline-block;
+  margin: var(--hx-space-1);
+  vertical-align: middle;
+}
+.hx-accent-picker__custom {
+  position: relative;
+  overflow: hidden;
+  background: conic-gradient(var(--hx-avatar-pink), var(--hx-avatar-violet), var(--hx-avatar-blue), var(--hx-avatar-green), var(--hx-avatar-yellow), var(--hx-avatar-orange), var(--hx-avatar-pink));
+}
+.hx-accent-picker__custom[data-selected="true"] { outline: var(--hx-border-focus) solid var(--hx-text); outline-offset: var(--hx-border-focus); }
+.hx-accent-picker__custom:focus-within { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }
+.hx-accent-picker__custom input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; opacity: 0; cursor: pointer; }
+.hx-profile-tab__editor { width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.hx-profile-tab .hx-peer-key { margin-block: 0; padding-block-start: var(--hx-inset-md); border-block-start: var(--hx-border-thin) solid var(--hx-border); }
+.hx-profile-tab__saved { min-block-size: 1.5em; color: var(--hx-text-muted); }
+.hx-profile-tab__saved[data-visible="true"] { animation: hx-profile-saved-fade 4s ease forwards; }
+@keyframes hx-profile-saved-fade { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .hx-profile-tab__saved[data-visible="true"] { animation-duration: 0s; }
+}
+.hx-profile-editor__control {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--hx-space-2) var(--hx-space-3);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: inherit;
+}
+.hx-profile-editor textarea { resize: vertical; }
+.hx-profile-editor__submit { justify-self: start; }
+.hx-profile-editor :disabled { cursor: not-allowed; }
+.hx-profile-editor :is(.hx-profile-editor__control, .hx-profile-editor__submit):disabled { opacity: 0.6; }
+.hx-profile-editor :is(button, input, textarea, select):focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }
+.hx-profile-editor [aria-invalid="true"] { border-color: var(--hx-danger); }
+.hx-profile-editor [role="alert"] { color: var(--hx-danger); }
+.hx-profile-editor [role="status"] { color: var(--hx-text-muted); }
+.hx-profile-editor [role="status"]:empty { position: absolute; }

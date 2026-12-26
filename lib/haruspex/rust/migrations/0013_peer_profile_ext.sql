@@ -1,0 +1,1 @@
+ALTER TABLE peerz ADD COLUMN ext TEXT;

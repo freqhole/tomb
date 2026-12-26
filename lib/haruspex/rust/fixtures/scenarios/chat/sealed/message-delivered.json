@@ -1,0 +1,35 @@
+{
+  "name": "message-delivered",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "hello sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": {
+      "threads": [{ "with": ["sluggo"], "unread": 0, "last": "hello sluggo" }],
+      "page": { "items": [{ "from": "nancy", "text": "hello sluggo", "status": "delivered" }] },
+      "events": [{ "type": "chat.message" }, { "type": "chat.status", "status": "delivered" }],
+      "wire": { "plaintext": false }
+    } } },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": {
+      "threads": [{ "with": ["nancy"], "unread": 1, "last": "hello sluggo" }],
+      "unreadTotal": 1,
+      "page": { "items": [{ "from": "nancy", "text": "hello sluggo", "status": null }] },
+      "events": [{ "type": "chat.message" }]
+    } } },
+    { "peer": "sluggo", "do": "sendMessage", "args": { "with": "nancy", "text": "hi nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": {
+      "threads": [{ "with": ["sluggo"], "unread": 1, "last": "hi nancy" }],
+      "page": { "texts": "hi nancy,hello sluggo" },
+      "wire": { "plaintext": false }
+    } } },
+    { "peer": "sluggo", "expect": { "chat": { "threads": { "$length": 1 } } } }
+  ]
+}

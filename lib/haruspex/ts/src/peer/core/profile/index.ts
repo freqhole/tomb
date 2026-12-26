@@ -1,0 +1,265 @@
+// the own profile through the peer: reading it, changing it, answering profile requests with what
+// the disclosure rule allows, pushing a change to friends, and keeping the app namespaces friends send.
+// own app namespaces and friends' namespaces live in opaque records on this device.
+
+import { blake3 } from "@noble/hashes/blake3.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { isAvatarHash } from "../../../avatar/value.js";
+import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
+import { decodeMessageTolerant, encodeMessage } from "../../../protocol/codec.js";
+import type { ProfileResponseMessage } from "../../../protocol/messages.js";
+import { canonicalJson } from "../../../record/canonical.js";
+import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
+import type { SocialSnapshot, SocialTransaction } from "../../../social/core/contracts.js";
+import type { JsonValue } from "../../../social/policy/types.js";
+import { RecordIdSchema, type UnixMillis } from "../../../social/core/primitives.js";
+import { liveEdge } from "../../../social/friend/edge.js";
+import { ProfileRules, validateStatus, type ProfileStatus } from "../../../social/profile/profile.js";
+import type { Stream } from "../../../transport/ports.js";
+import type { CoreContext } from "../context.js";
+import { dialDevice } from "../devices/dial.js";
+import { isFriend } from "../devices/directory.js";
+import { scopeFor } from "../ids.js";
+import { checkPatch, disclosedFields, extVersions, profileResponse, type OwnProfile, type ProfilePatch, type ProfileUpdateError } from "./rules.js";
+
+const OWN_KIND = "peer_core_own_ext";
+const OWN_ID = RecordIdSchema.parse("own_ext");
+const FRIEND_KIND = "peer_core_friend_ext";
+const FRIEND_STATUS_KIND = "peer_core_friend_status";
+
+function revision(body: unknown): string | undefined {
+  try {
+    // hash the wire value, skipping undefined optionals added by the decoder.
+    return bytesToHex(blake3(canonicalJson(JSON.parse(JSON.stringify(body)))));
+  } catch {
+    return undefined;
+  }
+}
+
+async function profileIdentity(ctx: CoreContext, device: PeerKey) {
+  if (ctx.reachability === "nobody") return;
+  const sender = await ctx.devices?.resolve(device);
+  if (ctx.devices && (sender?.kind !== "friend" || !(await ctx.devices.active(ctx.key)).includes(ctx.options.transport.self))) return;
+  const peer = sender?.kind === "friend" ? sender.identity : device;
+  return peer === ctx.key ? undefined : peer;
+}
+
+export async function advertiseProfileRevision(ctx: CoreContext, device: PeerKey) {
+  const peer = await profileIdentity(ctx, device);
+  const body = peer && await profileReply(ctx, peer, true);
+  const profileRevision = body && revision(body);
+  return profileRevision === undefined ? {} : { profileRevision };
+}
+
+const requests = new WeakMap<CoreContext, {
+  revisions: Map<PeerKey, string>;
+  pending: Map<PeerKey, Stream | undefined>;
+  closed?: true;
+}>();
+
+function state(ctx: CoreContext) {
+  let entry = requests.get(ctx);
+  if (!entry) requests.set(ctx, entry = { revisions: new Map(), pending: new Map() });
+  return entry;
+}
+
+export function closeProfileRequests(ctx: CoreContext) {
+  const entry = requests.get(ctx);
+  if (!entry) return;
+  entry.closed = true;
+  for (const stream of entry.pending.values()) stream?.close();
+}
+
+export function pruneProfileRevisions(ctx: CoreContext, snapshot: SocialSnapshot) {
+  const entry = requests.get(ctx);
+  if (!entry?.revisions.size) return;
+  const friends = new Set(snapshot.edges.filter((edge) => edge.deleted_at == null && isFriend(edge.status))
+    .map((edge) => edge.peer_key));
+  for (const peer of entry.revisions.keys()) {
+    if (!friends.has(peer)) entry.revisions.delete(peer);
+  }
+}
+
+export async function observeProfileRevision(ctx: CoreContext, device: PeerKey, offered: string | undefined) {
+  if (offered === undefined) return;
+  const entry = state(ctx);
+  if (entry.closed) return;
+  const peer = await profileIdentity(ctx, device);
+  if (!peer || ctx.versions.refusal(peer)) return;
+  const edge = liveEdge(await ctx.readSender(peer), peer);
+  if (!edge || !isFriend(edge.status)) return;
+  const { card } = edge;
+  const { revisions, pending } = entry;
+  const known = revisions.get(peer);
+  if (entry.closed || known === offered || pending.has(peer)) return;
+  pending.set(peer, undefined);
+  let stream: Stream | undefined;
+  let frames: AsyncIterator<Uint8Array> | undefined;
+  let cancel: (() => void) | undefined;
+  let expired = false;
+  try {
+    // the card exchanged on becoming friends often already equals the disclosed profile.
+    if (known === undefined && card &&
+        revision(profileResponse({ ...card, ext: {}, status: null }, ["name", "bio", "avatar", "accent"])) === offered &&
+        await transact(ctx, async (tx) => {
+          const id = RecordIdSchema.parse(peer);
+          return !await tx.loadOpaque(FRIEND_KIND, id, DEFAULT_RECORD_LIMITS) &&
+            !await tx.loadOpaque(FRIEND_STATUS_KIND, id, DEFAULT_RECORD_LIMITS);
+        })) {
+      if (!revisions.has(peer)) revisions.set(peer, offered);
+      return;
+    }
+    if (entry.closed) return;
+    stream = await dialDevice(ctx, peer, device);
+    if (!stream || entry.closed) return;
+    pending.set(peer, stream);
+    const opened = stream;
+    cancel = ctx.clock.schedule((ctx.clock.now() + 10_000) as UnixMillis, () => {
+      expired = true;
+      opened.close();
+    });
+    await ctx.deviceExchange?.announce(peer, device, stream);
+    await stream.send(encodeMessage({ kind: "core", message: { type: "profile-request", v: 1 } }));
+    frames = stream.frames()[Symbol.asyncIterator]();
+    const first = await frames.next();
+    if (first.done || entry.closed) return;
+    if (!ctx.inboundBudget.allow(device) || await profileIdentity(ctx, device) !== peer || ctx.versions.refusal(peer)) {
+      ctx.inboundBudget.drop(device, "profile");
+      return;
+    }
+    // a push that arrived while waiting already updated the card.
+    if (expired || entry.closed || revisions.get(peer) !== known) return;
+    const reply = decodeMessageTolerant(first.value);
+    if (reply.kind === "message" && reply.message.kind === "core" && reply.message.message.type === "profile-response") {
+      await receiveProfile(ctx, peer, device, reply.message.message);
+    }
+  } finally {
+    cancel?.();
+    stream?.close();
+    pending.delete(peer);
+    await frames?.return?.();
+  }
+}
+
+async function transact<T>(ctx: CoreContext, work: (tx: SocialTransaction) => Promise<T>, commit = false): Promise<T> {
+  const tx = await ctx.store.begin();
+  try {
+    const value = await work(tx);
+    await (commit ? tx.commit() : tx.rollback());
+    return value;
+  } catch (error) {
+    await tx.rollback().catch(() => undefined);
+    throw error;
+  }
+}
+
+const put = (ctx: CoreContext, kind: string, text: string, value: JsonValue) => transact(ctx, async (tx) => {
+  const id = RecordIdSchema.parse(text);
+  const existing = await tx.loadOpaque(kind, id, DEFAULT_RECORD_LIMITS);
+  await tx.compareExchangeOpaque(kind, id, existing?.revision ?? null, {
+    recordKind: kind, id, revision: (existing?.revision ?? -1) + 1, updatedAt: ctx.clock.now(),
+    deletedAt: null, version: 1, value,
+  }, DEFAULT_RECORD_LIMITS);
+}, true);
+
+export async function readOwnProfile(ctx: CoreContext, tx?: SocialTransaction): Promise<OwnProfile> {
+  const load = (tx: SocialTransaction) => tx.loadOpaque(OWN_KIND, OWN_ID, DEFAULT_RECORD_LIMITS);
+  const record = await (tx === undefined ? transact(ctx, load) : load(tx));
+  const { name, bio = null, avatar = null, accent = null } = ctx.profile;
+  return {
+    name, bio, avatar, accent, ext: record?.deletedAt === null ? record.value as OwnProfile["ext"] : {},
+    status: current(ctx.status, ctx.clock.now()),
+  };
+}
+
+/** a status whose `clearAt` has passed is already gone, even before its clear is written. */
+const current = (status: ProfileStatus | null | undefined, now: number) =>
+  status && (status.clearAt === undefined || status.clearAt > now) ? status : null;
+
+/**
+ * the own profile, the app namespaces each current friend has shown us with their versions, and
+ * each current friend's status while it has not passed its `clearAt`.
+ */
+export async function readProfiles(ctx: CoreContext, { edges }: SocialSnapshot) {
+  const friends = new Set(edges.filter((edge) => edge.deleted_at == null && isFriend(edge.status)).map((edge) => edge.peer_key));
+  const [rows, statusRows] = await transact(ctx, (tx) => Promise.all([
+    tx.listOpaque(FRIEND_KIND, DEFAULT_RECORD_LIMITS), tx.listOpaque(FRIEND_STATUS_KIND, DEFAULT_RECORD_LIMITS),
+  ]));
+  const now = ctx.clock.now();
+  const ofFriend = (id: string, deletedAt: number | null) => {
+    const key = parsePeerKey(id);
+    return key.ok && deletedAt === null && friends.has(key.peer_key) ? key.peer_key : undefined;
+  };
+  return {
+    own: await readOwnProfile(ctx),
+    friends: new Map(rows.flatMap(({ id, deletedAt, value }): [PeerKey, Readonly<Record<string, number>>][] => {
+      const key = ofFriend(id, deletedAt);
+      return key ? [[key, extVersions(value)]] : [];
+    })),
+    statuses: new Map(statusRows.flatMap(({ id, deletedAt, value }): [PeerKey, ProfileStatus][] => {
+      const key = ofFriend(id, deletedAt);
+      const valid = validateStatus(value);
+      const status = valid.ok ? current(valid.value, now) : null;
+      return key && status ? [[key, status]] : [];
+    })),
+  };
+}
+
+/** what a profile request from `from` gets: nothing for a blocked peer, otherwise the disclosed fields. */
+export const profileReply = (ctx: CoreContext, from: PeerKey, friendOnly = false) => transact(ctx, async (tx) => {
+  const snapshot = await tx.load(scopeFor(ctx.key, [from], ["social_policy", "friend_edge"]));
+  const status = liveEdge(snapshot, from)?.status;
+  if (status === "blocked" || (friendOnly && !isFriend(status))) return;
+  const fields = disclosedFields(snapshot.policy, ctx.options.profileDisclosure,
+    { audiences: [isFriend(status) ? "friend" : "stranger"], groups: [] });
+  return profileResponse(await readOwnProfile(ctx, tx), fields);
+});
+
+/** a push and a requested reply take the same authenticated contact-card path. */
+export async function receiveProfile(ctx: CoreContext, from: PeerKey, device: PeerKey, message: ProfileResponseMessage) {
+  const edge = liveEdge(await ctx.readSender(from), from);
+  if (!isFriend(edge?.status)) return;
+  const { avatarDataUrl, bio, username, accentColor, ext, status } = message;
+  const avatar = isAvatarHash(avatarDataUrl) ? avatarDataUrl : avatarDataUrl === "" ? null : undefined;
+  const stored = await ctx.friends.storeContactCard({
+    peer: from, authenticated: true,
+    card: { name: username || edge?.card?.name || from, bio, accent: accentColor ?? null, avatar },
+  }, scopeFor(ctx.key, [from]), ctx.clock.now());
+  if (!stored.ok) {
+    ctx.emergent("profile_response_failed", ctx.describe(stored.error), from);
+    return;
+  }
+  await put(ctx, FRIEND_KIND, from, ext ?? {});
+  const valid = validateStatus(status);
+  await put(ctx, FRIEND_STATUS_KIND, from, valid?.ok ? { ...valid.value } : null);
+  if (avatar !== undefined && avatar !== (edge?.card?.avatar ?? null)) await ctx.avatars.cleanup();
+  const actual = revision(message);
+  if (actual !== undefined) state(ctx).revisions.set(from, actual);
+  if (avatar != null) ctx.track(ctx.avatars.received(device, avatar));
+}
+
+export async function updateProfile(
+  ctx: CoreContext, patch: ProfilePatch,
+): Promise<{ readonly ok: true } | {
+  readonly ok: false; readonly reason: "invalid_profile"; readonly error: ProfileUpdateError; readonly detail: string;
+}> {
+  const snapshot = await ctx.read();
+  const { policy } = snapshot;
+  const rules = ProfileRules.fromLimits(policy.profileRules).intersect(ProfileRules.fromLimits(policy.appBounds.profileRules));
+  const checked = checkPatch(patch, (await readOwnProfile(ctx)).ext, rules, ctx.clock.now());
+  if (!checked.ok) return { ok: false, reason: "invalid_profile", error: checked.error, detail: `profile not changed: ${checked.error}` };
+  if (checked.picture !== undefined) await ctx.avatars.writeOwn(checked.picture, checked.fields);
+  else if (Object.keys(checked.fields).length) await ctx.writeSyncFields("own_profile", checked.fields);
+  if (checked.fields.avatar === null) await ctx.avatars.cleanup();
+  if (checked.ext) await put(ctx, OWN_KIND, OWN_ID, checked.ext);
+  // friends learn the change now when reachable, otherwise from the next profile request; never by relay.
+  const body = profileResponse(await readOwnProfile(ctx),
+    disclosedFields(policy, ctx.options.profileDisclosure, { audiences: ["friend"], groups: [] }));
+  for (const edge of snapshot.edges) {
+    if (edge.deleted_at == null && edge.peer_key !== null && isFriend(edge.status)) {
+      ctx.track(ctx.send(edge.peer_key, body).catch(() => "failed"));
+    }
+  }
+  ctx.options.onChange?.();
+  return { ok: true };
+}

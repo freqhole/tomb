@@ -1,0 +1,70 @@
+.hx-list, .hx-thread-list { position: relative; display: grid; min-height: 0; color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-list__viewport, .hx-thread-list__viewport {
+  min-height: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+.hx-list__viewport { max-block-size: var(--hx-list-height, 24rem); }
+.hx-thread-list__viewport { display: flex; flex-direction: column; max-block-size: var(--hx-thread-list-height, 32rem); }
+.hx-list__viewport:focus-visible, .hx-thread-list__viewport:focus-visible,
+:is(.hx-list, .hx-thread-list) :is(button, [role="listitem"]):focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus-inset); }
+.hx-list__content, .hx-thread-list__content { position: relative; margin: 0; padding: 0; list-style: none; }
+.hx-list__row, .hx-thread-list__row { display: flow-root; }
+:is(.hx-list__content, .hx-thread-list__content)[data-windowed] > * { position: absolute; inset-block-start: 0; inset-inline: 0; }
+/* short threads sit at the bottom, like the latest messages do in long ones. */
+.hx-thread-list__body { display: flex; flex-direction: column; margin-block-start: auto; }
+
+.hx-list__edge, .hx-thread-list__edge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--hx-space-2);
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--hx-space-1) var(--hx-space-3);
+  color: var(--hx-text-muted);
+  font-size: var(--hx-type-small);
+  text-align: center;
+}
+/* a fixed height, so loading and start text never move the rows below. */
+.hx-thread-list__edge { flex: none; block-size: 2.25rem; overflow: hidden; }
+.hx-thread-list__edge[hidden] { display: none; }
+.hx-list__edge[data-state="error"], .hx-thread-list__edge [data-edge="error"] { color: var(--hx-danger); }
+.hx-list__retry, .hx-thread-list__retry {
+  padding: 0 var(--hx-space-2);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: inherit;
+  cursor: pointer;
+}
+.hx-list__count {
+  position: absolute;
+  inline-size: var(--hx-visually-hidden-size);
+  block-size: var(--hx-visually-hidden-size);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.hx-thread-list__jump {
+  position: absolute;
+  inset-block-end: var(--hx-space-3);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  max-inline-size: calc(100% - 2 * var(--hx-space-3));
+  min-block-size: 2.75rem;
+  padding: var(--hx-space-1) var(--hx-space-4);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-full);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: var(--hx-type-small)/1.5 var(--hx-font);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.hx-thread-list__jump[data-count] { border-color: var(--hx-accent); background: var(--hx-accent); color: var(--hx-accent-contrast); }

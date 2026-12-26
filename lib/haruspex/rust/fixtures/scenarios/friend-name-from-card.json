@@ -1,0 +1,16 @@
+{
+  "name": "friend-name-from-card",
+  "cast": ["nancy", "oona"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "oona" } },
+    { "settle": true },
+    { "peer": "oona", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "oona", "status": "accepted", "name": "oona goosepimple", "alias": null }] } },
+    { "peer": "oona", "expect": { "friends": [{ "peer": "nancy", "status": "accepted", "name": "nancy" }] } },
+    { "peer": "nancy", "do": "setAlias", "args": { "peer": "oona", "alias": "goose" } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "oona", "name": "oona goosepimple", "alias": "goose" }] } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "oona", "name": "oona goosepimple", "alias": "goose" }] } }
+  ]
+}

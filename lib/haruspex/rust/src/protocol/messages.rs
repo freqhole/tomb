@@ -1,8 +1,6 @@
 //! the unified friendz protocol message set - the normative wire-message
 //! table for peer-to-peer presence, friend requests, knocks, and identity
-//! updates. see PHASE_4_HARUSPEX_RUST.md's "wire-message mapping" section
-//! (in the tomb repo's xl-refactor plan) for the full normative table this
-//! implements.
+//! updates.
 //!
 //! # normalization rules applied here
 //!
@@ -16,7 +14,7 @@
 //!    (hello/hello-ok) and an inline data url (`avatarDataUrl`) is allowed
 //!    on profile-response/identity-update (status quo, documented here).
 //! 5. knock outcome status vocabulary is `pending | accepted | denied`
-//!    (`crate::stores::KnockStatus` already matches this).
+//!    (`crate::knock::KnockStatus` already matches this).
 //! 6. optionality style: every `Option<T>` field is
 //!    `skip_serializing_if = "Option::is_none"` and every `Vec<T>` field is
 //!    `#[serde(default, skip_serializing_if = "Vec::is_empty")]` - applied
@@ -38,393 +36,467 @@
 //! `message_type` and parses `payload` with its own types (zod on the ts
 //! side, serde on the rust side) - haruspex only owns the framing + the
 //! `:` - prefixed routing convention, never the app payload shapes
-//! themselves. a `type` with no `:` that fails to match any core message is
-//! a real protocol error (propagated, not silently swallowed).
+//! themselves. unknown non-namespaced types remain visible as typed
+//! unsupported messages.
 
-use serde::de::Error as DeError;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 
-use crate::stores::{KnockScope, KnockStatus, Role};
+use crate::acl::Role;
+use crate::devices::DeviceOp;
+use crate::knock::KnockStatus;
+use crate::record::Ext;
+
+pub use super::kinds::core::{BrowseCapability, Capabilities};
+pub use super::kinds::gossip::{
+    drop_unsupported_digest_entries, FriendRequestOutcomeKind, GossipDigestFriendRequestOutcome,
+    GossipDigestPendingFriendRequest, GossipDigestProfileEntry,
+};
+pub use super::kinds::knock::{GossipDigestPendingKnock, WireKnockScope};
+pub use super::kinds::profile::ProfileStatusWire;
+pub use super::registry::CORE_MESSAGE_TYPES;
+pub use super::wire::{FriendzMessage, UnsupportedMessage};
+
+use super::codec::authority;
+pub use super::codec::FriendSignature;
+use super::kinds::profile::{
+    deserialize_profile_ext, deserialize_profile_status, serialize_profile_ext,
+};
+use super::wire::{
+    ZOD_OPTIONAL_AUTHORITY, ZOD_OPTIONAL_BOOLEAN, ZOD_OPTIONAL_I64, ZOD_OPTIONAL_JSON,
+    ZOD_OPTIONAL_ROLE, ZOD_OPTIONAL_SIGNATURE, ZOD_OPTIONAL_STRING,
+};
+
+pub const MAX_V: u8 = 1;
+
+pub fn is_request_type(message_type: &str) -> bool {
+    super::registry::get_kind(message_type)
+        .map(|entry| entry.request)
+        .unwrap_or(message_type == "hello" || message_type.ends_with("-request"))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UnsupportedReason {
+    UnknownType,
+    Version { v: u64 },
+    AuthorizingValue { field: String },
+}
+
+impl UnsupportedReason {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::UnknownType => "unknown-type",
+            Self::Version { .. } => "version",
+            Self::AuthorizingValue { .. } => "authorizing-value",
+        }
+    }
+}
 
 fn default_version() -> u8 {
     1
 }
 
 // ---------------------------------------------------------------------------
-// sub-types used within messages
-// ---------------------------------------------------------------------------
-
-/// capability bag carried on the `hello`/`hello-ok` handshake - replaces
-/// playlistz's bare `public: bool` (`public` becomes `capabilities.browse ==
-/// "public"`, per PHASE_4_HARUSPEX_RUST.md's wire-message-mapping section).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Capabilities {
-    pub browse: BrowseCapability,
-}
-
-/// whether a peer may browse without knocking first, or must knock.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum BrowseCapability {
-    Public,
-    Knock,
-}
-
-/// the wire shape of a knock's scope - camelCase, distinct from
-/// `crate::stores::KnockScope` (whose fields are snake_case, a storage
-/// concern) but otherwise structurally identical. converts to/from the
-/// store type via [`WireKnockScope::to_store`]/[`WireKnockScope::from_store`]
-/// at the app/store boundary.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-pub enum WireKnockScope {
-    #[serde(rename_all = "camelCase")]
-    Account {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        requested_username: Option<String>,
-    },
-    Browse,
-    #[serde(rename_all = "camelCase")]
-    Resource {
-        resource_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        requested_role: Option<Role>,
-    },
-}
-
-impl WireKnockScope {
-    pub fn from_store(scope: KnockScope) -> Self {
-        match scope {
-            KnockScope::Account { requested_username } => {
-                WireKnockScope::Account { requested_username }
-            }
-            KnockScope::Browse => WireKnockScope::Browse,
-            KnockScope::Resource {
-                resource_id,
-                requested_role,
-            } => WireKnockScope::Resource {
-                resource_id,
-                requested_role,
-            },
-        }
-    }
-
-    pub fn to_store(self) -> KnockScope {
-        match self {
-            WireKnockScope::Account { requested_username } => {
-                KnockScope::Account { requested_username }
-            }
-            WireKnockScope::Browse => KnockScope::Browse,
-            WireKnockScope::Resource {
-                resource_id,
-                requested_role,
-            } => KnockScope::Resource {
-                resource_id,
-                requested_role,
-            },
-        }
-    }
-}
-
-/// a pending-knock entry gossiped in a `gossip-digest` - the unified knock
-/// shape (per the phase doc: "pendingKnocks (re-expressed with the unified
-/// knock shape)"), minus `v`/`type` since it is always nested, not a
-/// top-level message.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct GossipDigestPendingKnock {
-    pub knock_id: String,
-    pub node_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub username: Option<String>,
-    pub message: String,
-    pub scope: WireKnockScope,
-    pub knocked_at: String,
-}
-
-/// a profile-doc pointer entry in a gossip digest - lets the receiver
-/// compare against any cached copy for staleness without needing a direct
-/// connection to the profile's owner.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct GossipDigestProfileEntry {
-    pub peer_node_id: String,
-    pub profile_doc_id: String,
-    pub updated_at: String,
-}
-
-// ---------------------------------------------------------------------------
 // the core message set
 // ---------------------------------------------------------------------------
 
-/// the derive-based union of every core (non-namespaced) friendz message.
-/// public so callers can construct/match every variant - [`FriendzMessage`]
-/// just wraps this plus the app-extension passthrough.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-pub enum CoreMessage {
-    /// request the peer's profile.
-    ProfileRequest {
-        #[serde(default = "default_version")]
-        v: u8,
-    },
+macro_rules! define_core_messages {
+    (
+        generated {
+            $(
+                $(#[$variant_meta:meta])*
+                $variant:ident => $schema:ident ($wire_type:literal) {
+                    $(
+                        $(#[$field_meta:meta])*
+                        $field:ident: $field_type:ty => ($wire_field:literal, $zod:expr)
+                    ),* $(,)?
+                }
+            ),* $(,)?
+        }
+        remaining { $($remaining:tt)* }
+    ) => {
+        /// the core friendz message union; [`FriendzMessage`] wraps this
+        /// alongside unsupported and app-extension messages.
+        #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+        #[serde(tag = "type", rename_all = "kebab-case")]
+        #[non_exhaustive]
+        pub enum CoreMessage {
+            $(
+                $(#[$variant_meta])*
+                $variant {
+                    $($(#[$field_meta])* $field: $field_type),*
+                },
+            )*
+            $($remaining)*
+        }
 
-    /// response with profile data.
-    #[serde(rename_all = "camelCase")]
-    ProfileResponse {
-        #[serde(default = "default_version")]
-        v: u8,
-        username: String,
-        bio: String,
-        avatar_data_url: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        accent_color: Option<i64>,
-        /// bug-fix: skein's rust variant silently dropped this field (see
-        /// the module doc comment's "known divergence fixed here").
-        #[serde(skip_serializing_if = "Option::is_none")]
-        profile_doc_id: Option<String>,
-        /// bug-fix: same as `profile_doc_id` above.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        profile_updated_at: Option<String>,
-        /// self-declared: true if the responding peer is a reliquary hub
-        /// node - mirrors friend-request/friend-accept's own `is_hub`
-        /// field, so a stale or missed hub flag can be corrected simply
-        /// by asking the peer for their current profile.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        is_hub: Option<bool>,
-    },
+        $(
+            pub(super) struct $schema;
 
-    /// send a friend request to a peer.
-    #[serde(rename_all = "camelCase")]
-    FriendRequest {
-        #[serde(default = "default_version")]
-        v: u8,
-        from_node_id: String,
-        from_username: String,
-        /// identity info sent alongside a friend request regardless of
-        /// the sender's own profile visibility setting - the recipient
-        /// hasn't agreed to anything yet, but seeing a name/avatar/bio
-        /// rather than a bare node id is expected for a request the
-        /// sender is actively initiating themselves.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        bio: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        avatar_data_url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        accent_color: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        is_hub: Option<bool>,
-    },
+            impl zod_gen::ZodSchema for $schema {
+                fn zod_schema() -> String {
+                    let wire_type = zod_gen::zod_literal($wire_type);
+                    zod_gen::zod_object(&[
+                        ("type", wire_type.as_str()),
+                        $(($wire_field, $zod),)*
+                    ])
+                }
+            }
+        )*
+    };
+}
 
-    /// accept an incoming friend request.
-    #[serde(rename_all = "camelCase")]
-    FriendAccept {
-        #[serde(default = "default_version")]
-        v: u8,
-        from_node_id: String,
-        from_username: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        bio: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        avatar_data_url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        accent_color: Option<i64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        is_hub: Option<bool>,
-    },
+define_core_messages! {
+    generated {
+        /// request the peer's profile.
+        ProfileRequest => ProfileRequestWire ("profile-request") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+        },
 
-    /// acknowledge a friend-accept (two-phase handshake).
-    #[serde(rename_all = "camelCase")]
-    FriendAcceptAck {
-        #[serde(default = "default_version")]
-        v: u8,
-        from_node_id: String,
-    },
+        /// acknowledge a friend-accept (two-phase handshake).
+        #[serde(rename_all = "camelCase")]
+        FriendAcceptAck => FriendAcceptAckWire ("friend-accept-ack") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            from_node_id: String => ("fromNodeId", "z.string()"),
+        },
 
-    /// reject an incoming friend request.
-    #[serde(rename_all = "camelCase")]
-    FriendReject {
-        #[serde(default = "default_version")]
-        v: u8,
-        from_node_id: String,
-    },
+        /// reject an incoming friend request.
+        #[serde(rename_all = "camelCase")]
+        FriendReject => FriendRejectWire ("friend-reject") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            from_node_id: String => ("fromNodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<String> => ("requestId", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resolved_at: Option<i64> => ("resolvedAt", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            signature: Option<FriendSignature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            #[serde(default, skip_serializing_if = "Option::is_none", with = "authority")]
+            authority: Option<Vec<DeviceOp>> => ("authority", ZOD_OPTIONAL_AUTHORITY),
+        },
 
-    /// periodic presence ping. app-specific activity summaries (skein's
-    /// `canvasActivity`) live in `app_payload`, not a dedicated field.
-    #[serde(rename_all = "camelCase")]
-    Heartbeat {
-        #[serde(default = "default_version")]
-        v: u8,
-        node_id: String,
-        username: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        app_payload: Option<serde_json::Value>,
-    },
+        /// periodic presence ping with optional app-specific activity.
+        #[serde(rename_all = "camelCase")]
+        Heartbeat => HeartbeatWire ("heartbeat") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            node_id: String => ("nodeId", "z.string()"),
+            username: String => ("username", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            app_payload: Option<serde_json::Value> => ("appPayload", ZOD_OPTIONAL_JSON),
+        },
 
-    /// sent when a peer is about to go offline.
-    #[serde(rename_all = "camelCase")]
-    OfflineAnnouncement {
-        #[serde(default = "default_version")]
-        v: u8,
-        node_id: String,
-    },
+        /// sent when a peer is about to go offline.
+        #[serde(rename_all = "camelCase")]
+        OfflineAnnouncement => OfflineAnnouncementWire ("offline-announcement") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            node_id: String => ("nodeId", "z.string()"),
+        },
 
-    /// capability handshake: "here's who i am and what i support".
-    #[serde(rename_all = "camelCase")]
-    Hello {
-        #[serde(default = "default_version")]
-        v: u8,
-        node_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        username: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        avatar_blob_id: Option<String>,
-        capabilities: Capabilities,
-    },
+        /// acknowledge receipt of a knock request.
+        #[serde(rename_all = "camelCase")]
+        KnockAck => KnockAckWire ("knock-ack") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            knock_id: String => ("knockId", "z.string()"),
+            acker_node_id: String => ("ackerNodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resource_id: Option<String> => ("resourceId", ZOD_OPTIONAL_STRING),
+        },
 
-    /// reply to `hello`.
-    #[serde(rename_all = "camelCase")]
-    HelloOk {
-        #[serde(default = "default_version")]
-        v: u8,
-        node_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        username: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        avatar_blob_id: Option<String>,
-        capabilities: Capabilities,
-    },
+        /// batch blob availability query.
+        #[serde(rename_all = "camelCase")]
+        BlobSeek => BlobSeekWire ("blob-seek") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            needed: Vec<String> => ("needed", "z.array(z.string()).default([])"),
+        },
 
-    /// request access (a "knock") - unifies skein's canvas-knock,
-    /// playlistz's knock, and tomb's `POST /api/knock`.
-    #[serde(rename_all = "camelCase")]
-    KnockRequest {
-        #[serde(default = "default_version")]
-        v: u8,
-        knock_id: String,
-        node_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        username: Option<String>,
-        message: String,
-        scope: WireKnockScope,
-    },
+        /// batch blob availability response.
+        #[serde(rename_all = "camelCase")]
+        BlobOffer => BlobOfferWire ("blob-offer") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            available: Vec<String> => ("available", "z.array(z.string()).default([])"),
+        },
 
-    /// acknowledge receipt of a knock request. delivery ack, optional to
-    /// send - the actual accept/deny decision is `knock-outcome`.
-    #[serde(rename_all = "camelCase")]
-    KnockAck {
-        #[serde(default = "default_version")]
-        v: u8,
-        knock_id: String,
-        acker_node_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        resource_id: Option<String>,
-    },
+        /// a protocol-level error.
+        #[serde(rename_all = "camelCase")]
+        Error => ErrorWire ("error") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            code: String => ("code", "z.string()"),
+            message: String => ("message", "z.string()"),
+        },
 
-    /// the outcome of a knock - serves both the pull (status re-check) and
-    /// push (notify) paths. unifies skein's canvas-knock-approve/decline,
-    /// playlistz's knock_status/knock_notify, and tomb's
-    /// `GET /api/knock/status` response.
-    #[serde(rename_all = "camelCase")]
-    KnockOutcome {
-        #[serde(default = "default_version")]
-        v: u8,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        knock_id: Option<String>,
-        status: KnockStatus,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        granted_role: Option<Role>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        granted_resource_ids: Vec<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        by_node_id: Option<String>,
-    },
+        /// the outcome of a knock for status re-checks and notifications.
+        #[serde(rename_all = "camelCase")]
+        KnockOutcome => KnockOutcomeWire ("knock-outcome") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            knock_id: Option<String> => ("knockId", ZOD_OPTIONAL_STRING),
+            status: KnockStatus => ("status", "z.enum(['pending', 'accepted', 'denied'])"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            granted_role: Option<Role> => ("grantedRole", ZOD_OPTIONAL_ROLE),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            granted_resource_ids: Vec<String> => ("grantedResourceIds", "z.array(z.string()).default([])"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            by_node_id: Option<String> => ("byNodeId", ZOD_OPTIONAL_STRING),
+        },
 
-    /// proactive identity update: a peer broadcasts its current
-    /// username/bio/avatar to peers it has an established connection
-    /// with, immediately after editing its own profile - so already-
-    /// connected friends see the change right away instead of waiting
-    /// for the next on-demand profile fetch.
-    #[serde(rename_all = "camelCase")]
-    IdentityUpdate {
-        #[serde(default = "default_version")]
-        v: u8,
-        node_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        username: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        avatar_data_url: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        bio: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        accent_color: Option<i64>,
-    },
+        /// proactive identity update for established peers.
+        #[serde(rename_all = "camelCase")]
+        IdentityUpdate => IdentityUpdateWire ("identity-update") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            node_id: String => ("nodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            username: Option<String> => ("username", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            avatar_data_url: Option<String> => ("avatarDataUrl", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            bio: Option<String> => ("bio", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            accent_color: Option<i64> => ("accentColor", ZOD_OPTIONAL_I64),
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "deserialize_profile_ext",
+                serialize_with = "serialize_profile_ext"
+            )]
+            ext: Option<Ext> => ("ext", "ProfileExtSchema"),
+        },
 
-    /// notify a peer that their role on a resource changed.
-    /// `new_role: None` means access was removed entirely (replaces
-    /// skein's `newRole: "removed"` string convention with a typed
-    /// `Option<Role>` - no grant is exactly "no role").
-    #[serde(rename_all = "camelCase")]
-    AclChange {
-        #[serde(default = "default_version")]
-        v: u8,
-        resource_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        resource_title: Option<String>,
-        target_node_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        new_role: Option<Role>,
-        changed_by: String,
-        changed_by_username: String,
-    },
+        /// notify a peer that their role on a resource changed.
+        /// `new_role: None` means access was removed entirely.
+        #[serde(rename_all = "camelCase")]
+        AclChange => AclChangeWire ("acl-change") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            resource_id: String => ("resourceId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resource_title: Option<String> => ("resourceTitle", ZOD_OPTIONAL_STRING),
+            target_node_id: String => ("targetNodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            new_role: Option<Role> => ("newRole", ZOD_OPTIONAL_ROLE),
+            changed_by: String => ("changedBy", "z.string()"),
+            changed_by_username: String => ("changedByUsername", "z.string()"),
+        },
 
-    /// gossip digest sent when a peer comes online. the core shape keeps
-    /// `pendingKnocks` + `profiles`; app-specific sections (skein's
-    /// `canvasUpdates`/`pendingInvites`/`sharedCanvasIds`) live in
-    /// `app_payload`, namespaced by the app.
-    #[serde(rename_all = "camelCase")]
-    GossipDigest {
-        #[serde(default = "default_version")]
-        v: u8,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        pending_knocks: Vec<GossipDigestPendingKnock>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        profiles: Vec<GossipDigestProfileEntry>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        app_payload: Option<serde_json::Value>,
-    },
+        /// response with profile data.
+        #[serde(rename_all = "camelCase")]
+        ProfileResponse => ProfileResponseWire ("profile-response") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            username: String => ("username", "z.string()"),
+            bio: String => ("bio", "z.string()"),
+            avatar_data_url: String => ("avatarDataUrl", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            accent_color: Option<i64> => ("accentColor", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            profile_doc_id: Option<String> => ("profileDocId", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            profile_updated_at: Option<String> => ("profileUpdatedAt", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            is_hub: Option<bool> => ("isHub", ZOD_OPTIONAL_BOOLEAN),
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "deserialize_profile_ext",
+                serialize_with = "serialize_profile_ext"
+            )]
+            ext: Option<Ext> => ("ext", "ProfileExtSchema"),
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "deserialize_profile_status"
+            )]
+            status: Option<ProfileStatusWire> => ("status", "ProfileStatusSchema"),
+        },
 
-    /// batch blob availability query - "i need these blobs, which do you
-    /// have?".
-    #[serde(rename_all = "camelCase")]
-    BlobSeek {
-        #[serde(default = "default_version")]
-        v: u8,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        needed: Vec<String>,
-    },
+        /// send a friend request to a peer.
+        #[serde(rename_all = "camelCase")]
+        FriendRequest => FriendRequestWire ("friend-request") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            from_node_id: String => ("fromNodeId", "z.string()"),
+            from_username: String => ("fromUsername", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            bio: Option<String> => ("bio", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            avatar_data_url: Option<String> => ("avatarDataUrl", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            accent_color: Option<i64> => ("accentColor", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            is_hub: Option<bool> => ("isHub", ZOD_OPTIONAL_BOOLEAN),
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "deserialize_profile_ext",
+                serialize_with = "serialize_profile_ext"
+            )]
+            ext: Option<Ext> => ("ext", "ProfileExtSchema"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<String> => ("requestId", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            sent_at: Option<i64> => ("sentAt", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            expires_at: Option<i64> => ("expiresAt", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            message: Option<String> => ("message", ZOD_OPTIONAL_STRING),
+            /// optional unsigned display hint; malformed values cannot invalidate the signed request.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            apps: Option<serde_json::Value> => ("apps", "z.unknown().optional()"),
+            /// optional seal ticket bundles, outside the signed statement (plan 2.3); a malformed
+            /// value cannot invalidate the signed request.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            tickets: Option<serde_json::Value> => ("tickets", "z.unknown().optional()"),
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            signature: Option<FriendSignature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            #[serde(default, skip_serializing_if = "Option::is_none", with = "authority")]
+            authority: Option<Vec<DeviceOp>> => ("authority", ZOD_OPTIONAL_AUTHORITY),
+        },
 
-    /// batch blob availability response - "i have these blobs".
-    #[serde(rename_all = "camelCase")]
-    BlobOffer {
-        #[serde(default = "default_version")]
-        v: u8,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        available: Vec<String>,
-    },
+        /// accept an incoming friend request.
+        #[serde(rename_all = "camelCase")]
+        FriendAccept => FriendAcceptWire ("friend-accept") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            from_node_id: String => ("fromNodeId", "z.string()"),
+            from_username: String => ("fromUsername", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            bio: Option<String> => ("bio", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            avatar_data_url: Option<String> => ("avatarDataUrl", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            accent_color: Option<i64> => ("accentColor", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            is_hub: Option<bool> => ("isHub", ZOD_OPTIONAL_BOOLEAN),
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "deserialize_profile_ext",
+                serialize_with = "serialize_profile_ext"
+            )]
+            ext: Option<Ext> => ("ext", "ProfileExtSchema"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_id: Option<String> => ("requestId", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            resolved_at: Option<i64> => ("resolvedAt", ZOD_OPTIONAL_I64),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
+            /// optional seal ticket bundles, outside the signed statement (plan 2.3).
+            #[serde(skip_serializing_if = "Option::is_none")]
+            tickets: Option<serde_json::Value> => ("tickets", "z.unknown().optional()"),
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            signature: Option<FriendSignature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+            #[serde(default, skip_serializing_if = "Option::is_none", with = "authority")]
+            authority: Option<Vec<DeviceOp>> => ("authority", ZOD_OPTIONAL_AUTHORITY),
+        },
 
-    /// a protocol-level error.
-    #[serde(rename_all = "camelCase")]
-    Error {
-        #[serde(default = "default_version")]
-        v: u8,
-        code: String,
-        message: String,
-    },
+        /// capability handshake: "here's who i am and what i support".
+        #[serde(rename_all = "camelCase")]
+        Hello => HelloWire ("hello") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            node_id: String => ("nodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            username: Option<String> => ("username", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            avatar_blob_id: Option<String> => ("avatarBlobId", ZOD_OPTIONAL_STRING),
+            capabilities: Capabilities => ("capabilities", "CapabilitiesSchema"),
+        },
+
+        /// reply to `hello`.
+        #[serde(rename_all = "camelCase")]
+        HelloOk => HelloOkWire ("hello-ok") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            node_id: String => ("nodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            username: Option<String> => ("username", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            avatar_blob_id: Option<String> => ("avatarBlobId", ZOD_OPTIONAL_STRING),
+            capabilities: Capabilities => ("capabilities", "CapabilitiesSchema"),
+        },
+
+        /// request access (a "knock").
+        #[serde(rename_all = "camelCase")]
+        KnockRequest => KnockRequestWire ("knock-request") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            knock_id: String => ("knockId", "z.string()"),
+            node_id: String => ("nodeId", "z.string()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            username: Option<String> => ("username", ZOD_OPTIONAL_STRING),
+            message: String => ("message", "z.string()"),
+            scope: WireKnockScope => ("scope", "WireKnockScopeSchema"),
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "deserialize_profile_ext",
+                serialize_with = "serialize_profile_ext"
+            )]
+            ext: Option<Ext> => ("ext", "ProfileExtSchema"),
+        },
+
+        /// gossip digest with opaque app-specific sections.
+        #[serde(rename_all = "camelCase")]
+        GossipDigest => GossipDigestWire ("gossip-digest") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pending_knocks: Vec<GossipDigestPendingKnock> => ("pendingKnocks", "z.array(GossipDigestPendingKnockSchema).default([])"),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            profiles: Vec<GossipDigestProfileEntry> => ("profiles", "z.array(z.lazy(() => GossipDigestProfileEntrySchema)).default([])"),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            pending_friend_requests: Vec<GossipDigestPendingFriendRequest> => ("pendingFriendRequests", "z.array(z.lazy(() => GossipDigestPendingFriendRequestSchema)).optional()"),
+            #[serde(default, skip_serializing_if = "Vec::is_empty")]
+            friend_request_outcomes: Vec<GossipDigestFriendRequestOutcome> => ("friendRequestOutcomes", "z.array(z.lazy(() => GossipDigestFriendRequestOutcomeSchema)).optional()"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            app_payload: Option<serde_json::Value> => ("appPayload", ZOD_OPTIONAL_JSON),
+        },
+    }
+    remaining {}
 }
 
 impl CoreMessage {
+    pub fn friend_signature(&self) -> Option<&FriendSignature> {
+        match self {
+            Self::FriendRequest { signature, .. }
+            | Self::FriendAccept { signature, .. }
+            | Self::FriendReject { signature, .. } => signature.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn set_friend_signature(&mut self, proof: impl Into<FriendSignature>) {
+        match self {
+            Self::FriendRequest { signature, .. }
+            | Self::FriendAccept { signature, .. }
+            | Self::FriendReject { signature, .. } => *signature = Some(proof.into()),
+            _ => {}
+        }
+    }
+
+    pub fn friend_authority(&self) -> &[DeviceOp] {
+        match self {
+            Self::FriendRequest { authority, .. }
+            | Self::FriendAccept { authority, .. }
+            | Self::FriendReject { authority, .. } => authority.as_deref().unwrap_or_default(),
+            _ => &[],
+        }
+    }
+
     pub fn message_type(&self) -> &'static str {
         match self {
             CoreMessage::ProfileRequest { .. } => "profile-request",
@@ -451,82 +523,6 @@ impl CoreMessage {
 }
 
 // ---------------------------------------------------------------------------
-// FriendzMessage - core messages + the namespaced app-extension passthrough
-// ---------------------------------------------------------------------------
-
-/// the full friendz protocol message set: every core (unified) message plus
-/// the namespaced app-extension passthrough. see the module doc comment for
-/// the app-extension mechanism (decision Q6).
-///
-/// hand-rolls `Serialize`/`Deserialize` rather than deriving them, because a
-/// derived internally-tagged enum has no way to fall back to a raw-payload
-/// variant for a `type` it doesn't recognize - see the `Deserialize` impl
-/// below.
-#[derive(Debug, Clone, PartialEq)]
-pub enum FriendzMessage {
-    Core(CoreMessage),
-    /// an unknown, namespace-prefixed `type` (e.g. `skein:canvas-invite`,
-    /// `playlistz:list-playlists`) - haruspex never inspects `payload`'s
-    /// shape, only routes on `message_type`. `payload` is the full received
-    /// json object (including `type` and `v`), so an app can deserialize it
-    /// with its own types directly.
-    AppExtension {
-        message_type: String,
-        payload: serde_json::Value,
-    },
-}
-
-impl FriendzMessage {
-    /// the wire `type` discriminant, for logging/dispatch - `"profile-
-    /// request"`, `"heartbeat"`, or the app-extension's own namespaced type
-    /// string (e.g. `"skein:canvas-invite"`).
-    pub fn message_type(&self) -> &str {
-        match self {
-            FriendzMessage::Core(core) => core.message_type(),
-            FriendzMessage::AppExtension { message_type, .. } => message_type,
-        }
-    }
-}
-
-impl Serialize for FriendzMessage {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: Serializer,
-    {
-        match self {
-            FriendzMessage::Core(core) => core.serialize(serializer),
-            FriendzMessage::AppExtension { payload, .. } => payload.serialize(serializer),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for FriendzMessage {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let type_str = value
-            .get("type")
-            .and_then(|t| t.as_str())
-            .ok_or_else(|| DeError::missing_field("type"))?
-            .to_string();
-
-        // a namespace-prefixed type (e.g. "skein:canvas-invite") is always
-        // an app extension - core message types never contain ':'.
-        if type_str.contains(':') {
-            return Ok(FriendzMessage::AppExtension {
-                message_type: type_str,
-                payload: value,
-            });
-        }
-
-        let core: CoreMessage = serde_json::from_value(value).map_err(DeError::custom)?;
-        Ok(FriendzMessage::Core(core))
-    }
-}
-
-// ---------------------------------------------------------------------------
 // timing constants (matching skein/loam)
 // ---------------------------------------------------------------------------
 
@@ -543,220 +539,9 @@ pub const DISCOVERY_SWEEP_MS: u64 = 300_000;
 // ALPN identifier
 // ---------------------------------------------------------------------------
 
-/// the ALPN protocol identifier for the friendz protocol (tomb's string
-/// wins, per PHASE_4_HARUSPEX_RUST.md's protocol section).
+/// the ALPN protocol identifier for the friendz protocol.
 pub const FRIENDZ_ALPN: &[u8] = b"freqhole-friendz/1";
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn v(msg: &serde_json::Value) -> &serde_json::Value {
-        msg.get("v").expect("v field must be present")
-    }
-
-    #[test]
-    fn profile_request_round_trips_with_v() {
-        let msg = FriendzMessage::Core(CoreMessage::ProfileRequest { v: 1 });
-        let json = serde_json::to_string(&msg).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed["type"], "profile-request");
-        assert_eq!(v(&parsed), 1);
-
-        let back: FriendzMessage = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, msg);
-    }
-
-    #[test]
-    fn profile_response_carries_the_two_bug_fix_fields() {
-        let msg = FriendzMessage::Core(CoreMessage::ProfileResponse {
-            v: 1,
-            username: "alice".to_string(),
-            bio: "hello".to_string(),
-            avatar_data_url: "data:image/png;base64,abc".to_string(),
-            accent_color: None,
-            profile_doc_id: Some("doc-123".to_string()),
-            profile_updated_at: Some("2026-07-07T00:00:00Z".to_string()),
-            is_hub: None,
-        });
-        let json = serde_json::to_string(&msg).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed["profileDocId"], "doc-123");
-        assert_eq!(parsed["profileUpdatedAt"], "2026-07-07T00:00:00Z");
-
-        let back: FriendzMessage = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, msg);
-    }
-
-    #[test]
-    fn profile_response_omits_absent_optionals() {
-        let msg = FriendzMessage::Core(CoreMessage::ProfileResponse {
-            v: 1,
-            username: "alice".to_string(),
-            bio: String::new(),
-            avatar_data_url: String::new(),
-            accent_color: None,
-            profile_doc_id: None,
-            profile_updated_at: None,
-            is_hub: None,
-        });
-        let json = serde_json::to_string(&msg).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(parsed.get("accentColor").is_none());
-        assert!(parsed.get("profileDocId").is_none());
-        assert!(parsed.get("profileUpdatedAt").is_none());
-    }
-
-    #[test]
-    fn empty_vecs_are_omitted_everywhere_consistently() {
-        let digest = FriendzMessage::Core(CoreMessage::GossipDigest {
-            v: 1,
-            pending_knocks: vec![],
-            profiles: vec![],
-            app_payload: None,
-        });
-        let json = serde_json::to_string(&digest).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(parsed.get("pendingKnocks").is_none());
-        assert!(parsed.get("profiles").is_none());
-
-        let seek = FriendzMessage::Core(CoreMessage::BlobSeek {
-            v: 1,
-            needed: vec![],
-        });
-        let json = serde_json::to_string(&seek).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(parsed.get("needed").is_none());
-    }
-
-    #[test]
-    fn missing_v_defaults_to_one_on_deserialize() {
-        let json = r#"{"type":"offline-announcement","nodeId":"node-abc"}"#;
-        let msg: FriendzMessage = serde_json::from_str(json).unwrap();
-        match msg {
-            FriendzMessage::Core(CoreMessage::OfflineAnnouncement { v, node_id }) => {
-                assert_eq!(v, 1);
-                assert_eq!(node_id, "node-abc");
-            }
-            _ => panic!("expected OfflineAnnouncement"),
-        }
-    }
-
-    #[test]
-    fn hello_capabilities_round_trip() {
-        let msg = FriendzMessage::Core(CoreMessage::Hello {
-            v: 1,
-            node_id: "node-abc".to_string(),
-            username: Some("alice".to_string()),
-            avatar_blob_id: None,
-            capabilities: Capabilities {
-                browse: BrowseCapability::Knock,
-            },
-        });
-        let json = serde_json::to_string(&msg).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed["type"], "hello");
-        assert_eq!(parsed["capabilities"]["browse"], "knock");
-        assert!(parsed.get("avatarBlobId").is_none());
-
-        let back: FriendzMessage = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, msg);
-    }
-
-    #[test]
-    fn knock_request_resource_scope_round_trips() {
-        let msg = FriendzMessage::Core(CoreMessage::KnockRequest {
-            v: 1,
-            knock_id: "knock-1".to_string(),
-            node_id: "node-stranger".to_string(),
-            username: Some("stranger".to_string()),
-            message: "let me in".to_string(),
-            scope: WireKnockScope::Resource {
-                resource_id: "doc-1".to_string(),
-                requested_role: Some(Role::Member),
-            },
-        });
-        let json = serde_json::to_string(&msg).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed["type"], "knock-request");
-        assert_eq!(parsed["scope"]["kind"], "resource");
-        assert_eq!(parsed["scope"]["resourceId"], "doc-1");
-        assert_eq!(parsed["scope"]["requestedRole"], "member");
-
-        let back: FriendzMessage = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, msg);
-    }
-
-    #[test]
-    fn acl_change_new_role_none_means_removed() {
-        let msg = FriendzMessage::Core(CoreMessage::AclChange {
-            v: 1,
-            resource_id: "doc-1".to_string(),
-            resource_title: Some("my doc".to_string()),
-            target_node_id: "node-def".to_string(),
-            new_role: None,
-            changed_by: "node-abc".to_string(),
-            changed_by_username: "alice".to_string(),
-        });
-        let json = serde_json::to_string(&msg).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(parsed.get("newRole").is_none());
-
-        let back: FriendzMessage = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, msg);
-    }
-
-    #[test]
-    fn unknown_namespaced_type_becomes_app_extension() {
-        let json =
-            r#"{"v":1,"type":"skein:canvas-invite","inviteId":"inv-1","canvasDocId":"doc-1"}"#;
-        let msg: FriendzMessage = serde_json::from_str(json).unwrap();
-        match &msg {
-            FriendzMessage::AppExtension {
-                message_type,
-                payload,
-            } => {
-                assert_eq!(message_type, "skein:canvas-invite");
-                assert_eq!(payload["inviteId"], "inv-1");
-            }
-            _ => panic!("expected AppExtension"),
-        }
-        assert_eq!(msg.message_type(), "skein:canvas-invite");
-
-        // round trip: serializing an AppExtension emits the payload as-is.
-        let back_json = serde_json::to_string(&msg).unwrap();
-        let back_parsed: serde_json::Value = serde_json::from_str(&back_json).unwrap();
-        assert_eq!(back_parsed["type"], "skein:canvas-invite");
-        assert_eq!(back_parsed["inviteId"], "inv-1");
-    }
-
-    #[test]
-    fn unknown_non_namespaced_type_is_a_real_error() {
-        let json = r#"{"v":1,"type":"totally-unknown-type"}"#;
-        let result: Result<FriendzMessage, _> = serde_json::from_str(json);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn playlistz_prefixed_extension_also_works() {
-        let json = r#"{"v":1,"type":"playlistz:list-playlists"}"#;
-        let msg: FriendzMessage = serde_json::from_str(json).unwrap();
-        assert_eq!(msg.message_type(), "playlistz:list-playlists");
-    }
-
-    #[test]
-    fn error_message_round_trips() {
-        let msg = FriendzMessage::Core(CoreMessage::Error {
-            v: 1,
-            code: "not_found".to_string(),
-            message: "resource not found".to_string(),
-        });
-        let json = serde_json::to_string(&msg).unwrap();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed["type"], "error");
-        assert_eq!(parsed["code"], "not_found");
-
-        let back: FriendzMessage = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, msg);
-    }
-}
+#[path = "messages/tests.rs"]
+mod tests;

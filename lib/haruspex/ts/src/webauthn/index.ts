@@ -29,12 +29,14 @@ export type {
   FinishRequest,
   LoginStartRequest,
   RegisterStartRequest,
+  RegistrationRecovery,
   TransportFailure,
   TransportResult,
   TransportSuccess,
   WebauthnTransport,
   WhoamiOutcome,
 } from "./transport.js";
+export { RegistrationAttemptError } from "./transport.js";
 
 export type {
   AuthenticateArgs,
@@ -52,3 +54,10 @@ export {
   registerWithPasskey,
   whoami,
 } from "./ceremony.js";
+export {
+  createAuthFacade,
+  type AuthFacade,
+  type AuthFacadeDeps,
+  type AuthFacadeResult,
+  type AuthFacadeWhoami,
+} from "./auth-facade.js";

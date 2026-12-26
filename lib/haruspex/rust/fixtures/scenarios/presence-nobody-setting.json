@@ -1,0 +1,25 @@
+{
+  "name": "presence-nobody-setting",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "setPresenceAudience", "args": { "audience": "nobody" } },
+    { "peer": "nancy", "expect": { "audience": "nobody" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "presence": "online" }] } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "unknown", "lastSeen": null }] } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "audience": "nobody" } },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "unknown" }] } },
+    { "peer": "nancy", "do": "setPresenceAudience", "args": { "audience": "friends" } },
+    { "peer": "nancy", "expect": { "audience": "friends" } },
+    { "advance": "30s" },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "online" }] } },
+    { "peer": "nancy", "do": "setPresenceAudience", "args": { "audience": "network" } },
+    { "peer": "nancy", "expect": { "audience": "nobody" } }
+  ]
+}

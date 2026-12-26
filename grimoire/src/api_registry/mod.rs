@@ -4,28 +4,9 @@
 //! the server (to register routes) and the codegen tool (to generate
 //! typescript clients).
 
-use crate::users::UserRole;
-use serde::{Deserialize, Serialize};
+pub use haruspex::api::{Method, RouteAuth, RouteDomain};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Method {
-    GET,
-    POST,
-    PATCH,
-    HEAD,
-}
-
-impl Method {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Method::GET => "GET",
-            Method::POST => "POST",
-            Method::PATCH => "PATCH",
-            Method::HEAD => "HEAD",
-        }
-    }
-}
-
+/// the domains of the freqhole app family; haruspex's routes carry only a name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Domain {
     App,
@@ -36,8 +17,8 @@ pub enum Domain {
     Entities,
 }
 
-impl Domain {
-    pub fn as_str(&self) -> &'static str {
+impl RouteDomain for Domain {
+    fn as_str(&self) -> &'static str {
         match self {
             Domain::App => "app",
             Domain::Auth => "auth",
@@ -49,69 +30,13 @@ impl Domain {
     }
 }
 
-/// route authorization requirements
-///
-/// defines what level of access is required for a route:
-/// - Public: no authentication required
-/// - Authenticated: any authenticated user (Viewer or higher)
-/// - Role(role): user must have at least the specified role
-/// - Owner: only the resource owner can access
-/// - OwnerOr(role): owner OR user with at least the specified role
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "role", rename_all = "snake_case")]
-pub enum RouteAuth {
-    /// no authentication required (health checks, login, etc.)
-    Public,
-    /// any authenticated user (equivalent to Role(Viewer))
-    Authenticated,
-    /// user must have at least the specified role
-    Role(UserRole),
-    /// only the resource owner can access (no admin override)
-    Owner,
-    /// owner OR user with at least the specified role (e.g., owner or admin)
-    OwnerOr(UserRole),
-}
-
-impl RouteAuth {
-    /// convert to TypeScript-friendly type string for codegen
-    pub fn type_str(&self) -> &'static str {
-        match self {
-            RouteAuth::Public => "public",
-            RouteAuth::Authenticated => "authenticated",
-            RouteAuth::Role(_) => "role",
-            RouteAuth::Owner => "owner",
-            RouteAuth::OwnerOr(_) => "owner_or",
-        }
-    }
-
-    /// get the role name if this auth variant has one (for codegen)
-    pub fn role_str(&self) -> Option<&'static str> {
-        match self {
-            RouteAuth::Role(role) | RouteAuth::OwnerOr(role) => Some(role.as_str()),
-            _ => None,
-        }
+impl Domain {
+    pub fn as_str(&self) -> &'static str {
+        RouteDomain::as_str(self)
     }
 }
 
-impl Default for RouteAuth {
-    /// default to Authenticated (any logged-in user)
-    /// this is a safe default - routes should explicitly set Public if needed
-    fn default() -> Self {
-        RouteAuth::Authenticated
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct RouteInfo {
-    pub name: &'static str,
-    pub path: &'static str,
-    pub method: Method,
-    pub domain: Domain,
-    pub request_type: &'static str,
-    pub response_type: &'static str,
-    /// authorization requirements for this route
-    pub auth: RouteAuth,
-}
+pub type RouteInfo = haruspex::api::RouteInfo<Domain>;
 
 pub mod type_registry {
     //! type registry for zod schema generation
@@ -122,23 +47,11 @@ pub mod type_registry {
     use std::collections::HashSet;
     use zod_gen::ZodGenerator;
 
-    // auth types
-    use crate::users::{
-        ApiKeyRegenerateResponse, ApiKeyStatusResponse, RedeemInviteRequest,
-        RevokeOwnInviteRequest, SelfAccountLinkResponse, UpdateUsernameRequest, WhoAmIResponse,
-    };
-
-    // webauthn types
-    use crate::users::{
-        DeletePasskeyRequest, LinkNodeRequest, PasskeyCredentialSummary, RegisterStartRequest,
-        SetFavoriteRequest, SetRatingRequest, StartLoginRequest, UpdatePasskeyNameRequest,
-    };
+    // favorite and rating types
+    use crate::users::{SetFavoriteRequest, SetRatingRequest};
 
     // health types
     use crate::health::{EmptyResponse, HealthResponse, ServerInfoResponse};
-
-    // federation types
-    use crate::federation::knock::{DeviceLinkedCallbackRequest, KnockAcceptedCallbackRequest};
 
     // music types
     use crate::media_blobz::{
@@ -247,9 +160,6 @@ pub mod type_registry {
         GetJobsStatusResponse, JobResponse, ListJobsRequest,
     };
 
-    // error types
-    use crate::error::ErrorDetail;
-
     // player control types - no http route consumes these yet, but the
     // typescript codegen needs them so the spume PlayerBackend interface
     // can import generated zod schemas.
@@ -262,31 +172,6 @@ pub mod type_registry {
         SuggestionType, SuggestionsRequest, SuggestionsResponse,
     };
 
-    // knock types
-    use crate::federation::knock::{
-        CreateKnockRequest, KnockRequest, KnockStatus, KnockStatusResponse, ProcessKnockRequest,
-    };
-
-    // knock request types from offal (separate from federation types)
-    use crate::offal::admin::knocks::{
-        AcceptKnockRequest, DeleteKnockRequest, GetKnockRequest, RejectKnockRequest,
-    };
-
-    // admin dispatch (freqhole-admin/1 ALPN) typed envelopes
-    use crate::admin_dispatch::types::invites::{
-        AdminGeneratedInvite, AdminInviteInfo, AdminInvitesGenerateRequest,
-        AdminInvitesGenerateResponse, AdminInvitesListRequest, AdminInvitesRevokeAllResponse,
-        AdminInvitesRevokeRequest, AdminInvitesUpdateRoleRequest,
-    };
-    use crate::admin_dispatch::types::knocks::{
-        KnocksAcceptRequest, KnocksDeleteRequest, KnocksRejectAllResponse, KnocksRejectRequest,
-    };
-    use crate::admin_dispatch::types::peers::{
-        AdminPeerNodeSummary, AdminPeerSummary, AdminPeersAllowRequest, AdminPeersAllowResponse,
-        AdminPeersHardDeleteRequest, AdminPeersHardDeleteResponse, AdminPeersListAllRequest,
-        AdminPeersListForUserRequest, AdminPeersReassignUserRequest, AdminPeersRemoveRequest,
-        AdminPeersRestoreRequest,
-    };
     use crate::admin_dispatch::types::radio::{
         RadioBumper, RadioBumpersAddRequest, RadioBumpersListRequest, RadioBumpersRemoveRequest,
         RadioBumpersSetFrequencyRequest, RadioConfigPayload, RadioFiltersAddRequest,
@@ -294,13 +179,6 @@ pub mod type_registry {
         RadioStationByStationIdRequest, RadioStationSupervisorStatus, RadioStationsByIdRequest,
         RadioSupervisorStationRequest, RadioSupervisorStatusResponse,
     };
-    use crate::admin_dispatch::types::users::{
-        AdminAccountLinkResponse, AdminUserSummary, AdminUsersAddPeerNodeRequest,
-        AdminUsersDeleteRequest, AdminUsersGenerateAccountLinkRequest, AdminUsersGetRequest,
-        AdminUsersHardDeleteRequest, AdminUsersListRequest, AdminUsersRemovePeerNodeRequest,
-        AdminUsersRestoreRequest, AdminUsersUpdateRoleRequest,
-    };
-
     // blob metadata request types
     use crate::offal::media_blobz::{
         GetBlobMetadataByBlake3Request, GetBlobMetadataRequest, HasBlobsRequest, HasBlobsResponse,
@@ -410,6 +288,7 @@ pub mod type_registry {
     };
 
     pub fn register_all_types(gen: &mut ZodGenerator, registered: &mut HashSet<String>) {
+        haruspex::api::wire::register_types(gen, registered);
         gen.add_schema::<crate::offal::music::library::LibraryAvailabilityRevision>(
             "LibraryAvailabilityRevision",
         );
@@ -470,14 +349,6 @@ pub mod type_registry {
         registered.insert("LibraryScanStatusRequest".to_string());
         gen.add_schema::<crate::jobs::SessionJobCounts>("SessionJobCounts");
         registered.insert("SessionJobCounts".to_string());
-        // auth types
-        gen.add_schema::<WhoAmIResponse>("WhoAmIResponse");
-        registered.insert("WhoAmIResponse".to_string());
-
-        // error types (used across API responses and job failures)
-        gen.add_schema::<ErrorDetail>("ErrorDetail");
-        registered.insert("ErrorDetail".to_string());
-
         // player control types — order matters for codegen: leaf
         // types (used by other types' manual zod_schema strings)
         // must register first.
@@ -504,12 +375,6 @@ pub mod type_registry {
 
         gen.add_schema::<ServerInfoResponse>("ServerInfoResponse");
         registered.insert("ServerInfoResponse".to_string());
-
-        // p2p callback request types
-        gen.add_schema::<DeviceLinkedCallbackRequest>("DeviceLinkedCallbackRequest");
-        registered.insert("DeviceLinkedCallbackRequest".to_string());
-        gen.add_schema::<KnockAcceptedCallbackRequest>("KnockAcceptedCallbackRequest");
-        registered.insert("KnockAcceptedCallbackRequest".to_string());
 
         // radio discovery types
         gen.add_schema::<PublicNowPlaying>("PublicNowPlaying");
@@ -552,46 +417,9 @@ pub mod type_registry {
         );
         registered.insert("RadioQueueEventFilter".to_string());
 
-        gen.add_schema::<ApiKeyStatusResponse>("ApiKeyStatusResponse");
-        registered.insert("ApiKeyStatusResponse".to_string());
-
         // blob types
         gen.add_schema::<BlobMetadataResponse>("BlobMetadataResponse");
         registered.insert("BlobMetadataResponse".to_string());
-
-        gen.add_schema::<ApiKeyRegenerateResponse>("ApiKeyRegenerateResponse");
-        registered.insert("ApiKeyRegenerateResponse".to_string());
-
-        gen.add_schema::<RedeemInviteRequest>("RedeemInviteRequest");
-        registered.insert("RedeemInviteRequest".to_string());
-
-        // webauthn types
-        gen.add_schema::<RegisterStartRequest>("RegisterStartRequest");
-        registered.insert("RegisterStartRequest".to_string());
-
-        gen.add_schema::<StartLoginRequest>("StartLoginRequest");
-        registered.insert("StartLoginRequest".to_string());
-
-        gen.add_schema::<PasskeyCredentialSummary>("PasskeyCredentialSummary");
-        registered.insert("PasskeyCredentialSummary".to_string());
-
-        gen.add_schema::<DeletePasskeyRequest>("DeletePasskeyRequest");
-        registered.insert("DeletePasskeyRequest".to_string());
-
-        gen.add_schema::<LinkNodeRequest>("LinkNodeRequest");
-        registered.insert("LinkNodeRequest".to_string());
-
-        gen.add_schema::<UpdateUsernameRequest>("UpdateUsernameRequest");
-        registered.insert("UpdateUsernameRequest".to_string());
-
-        gen.add_schema::<RevokeOwnInviteRequest>("RevokeOwnInviteRequest");
-        registered.insert("RevokeOwnInviteRequest".to_string());
-
-        gen.add_schema::<SelfAccountLinkResponse>("SelfAccountLinkResponse");
-        registered.insert("SelfAccountLinkResponse".to_string());
-
-        gen.add_schema::<UpdatePasskeyNameRequest>("UpdatePasskeyNameRequest");
-        registered.insert("UpdatePasskeyNameRequest".to_string());
 
         // music types
         gen.add_schema::<QueryParams>("QueryParams");
@@ -1652,116 +1480,6 @@ pub mod type_registry {
 
         gen.add_schema::<VideoSeriesSearchResult>("VideoSeriesSearchResult");
         registered.insert("VideoSeriesSearchResult".to_string());
-
-        // knock types
-        gen.add_schema::<KnockRequest>("KnockRequest");
-        registered.insert("KnockRequest".to_string());
-
-        gen.add_schema::<KnockStatus>("KnockStatus");
-        registered.insert("KnockStatus".to_string());
-
-        gen.add_schema::<KnockStatusResponse>("KnockStatusResponse");
-        registered.insert("KnockStatusResponse".to_string());
-
-        gen.add_schema::<CreateKnockRequest>("CreateKnockRequest");
-        registered.insert("CreateKnockRequest".to_string());
-
-        gen.add_schema::<ProcessKnockRequest>("ProcessKnockRequest");
-        registered.insert("ProcessKnockRequest".to_string());
-
-        // knock admin request types
-        gen.add_schema::<GetKnockRequest>("GetKnockRequest");
-        registered.insert("GetKnockRequest".to_string());
-
-        gen.add_schema::<AcceptKnockRequest>("AcceptKnockRequest");
-        registered.insert("AcceptKnockRequest".to_string());
-
-        gen.add_schema::<RejectKnockRequest>("RejectKnockRequest");
-        registered.insert("RejectKnockRequest".to_string());
-
-        gen.add_schema::<DeleteKnockRequest>("DeleteKnockRequest");
-        registered.insert("DeleteKnockRequest".to_string());
-
-        // admin dispatch (freqhole-admin/1 ALPN) typed envelopes
-        gen.add_schema::<KnocksAcceptRequest>("KnocksAcceptRequest");
-        registered.insert("KnocksAcceptRequest".to_string());
-
-        gen.add_schema::<KnocksRejectRequest>("KnocksRejectRequest");
-        registered.insert("KnocksRejectRequest".to_string());
-
-        gen.add_schema::<KnocksDeleteRequest>("KnocksDeleteRequest");
-        registered.insert("KnocksDeleteRequest".to_string());
-
-        gen.add_schema::<KnocksRejectAllResponse>("KnocksRejectAllResponse");
-        registered.insert("KnocksRejectAllResponse".to_string());
-
-        // admin dispatch: users
-        gen.add_schema::<AdminUserSummary>("AdminUserSummary");
-        registered.insert("AdminUserSummary".to_string());
-        gen.add_schema::<AdminUsersListRequest>("AdminUsersListRequest");
-        registered.insert("AdminUsersListRequest".to_string());
-        gen.add_schema::<AdminUsersGetRequest>("AdminUsersGetRequest");
-        registered.insert("AdminUsersGetRequest".to_string());
-        gen.add_schema::<AdminUsersUpdateRoleRequest>("AdminUsersUpdateRoleRequest");
-        registered.insert("AdminUsersUpdateRoleRequest".to_string());
-        gen.add_schema::<AdminUsersDeleteRequest>("AdminUsersDeleteRequest");
-        registered.insert("AdminUsersDeleteRequest".to_string());
-        gen.add_schema::<AdminUsersHardDeleteRequest>("AdminUsersHardDeleteRequest");
-        registered.insert("AdminUsersHardDeleteRequest".to_string());
-        gen.add_schema::<AdminUsersRestoreRequest>("AdminUsersRestoreRequest");
-        registered.insert("AdminUsersRestoreRequest".to_string());
-        gen.add_schema::<AdminUsersGenerateAccountLinkRequest>(
-            "AdminUsersGenerateAccountLinkRequest",
-        );
-        registered.insert("AdminUsersGenerateAccountLinkRequest".to_string());
-        gen.add_schema::<AdminAccountLinkResponse>("AdminAccountLinkResponse");
-        registered.insert("AdminAccountLinkResponse".to_string());
-        gen.add_schema::<AdminUsersAddPeerNodeRequest>("AdminUsersAddPeerNodeRequest");
-        registered.insert("AdminUsersAddPeerNodeRequest".to_string());
-        gen.add_schema::<AdminUsersRemovePeerNodeRequest>("AdminUsersRemovePeerNodeRequest");
-        registered.insert("AdminUsersRemovePeerNodeRequest".to_string());
-
-        // admin dispatch: invites
-        gen.add_schema::<AdminInviteInfo>("AdminInviteInfo");
-        registered.insert("AdminInviteInfo".to_string());
-        gen.add_schema::<AdminInvitesListRequest>("AdminInvitesListRequest");
-        registered.insert("AdminInvitesListRequest".to_string());
-        gen.add_schema::<AdminInvitesGenerateRequest>("AdminInvitesGenerateRequest");
-        registered.insert("AdminInvitesGenerateRequest".to_string());
-        gen.add_schema::<AdminGeneratedInvite>("AdminGeneratedInvite");
-        registered.insert("AdminGeneratedInvite".to_string());
-        gen.add_schema::<AdminInvitesGenerateResponse>("AdminInvitesGenerateResponse");
-        registered.insert("AdminInvitesGenerateResponse".to_string());
-        gen.add_schema::<AdminInvitesRevokeRequest>("AdminInvitesRevokeRequest");
-        registered.insert("AdminInvitesRevokeRequest".to_string());
-        gen.add_schema::<AdminInvitesRevokeAllResponse>("AdminInvitesRevokeAllResponse");
-        registered.insert("AdminInvitesRevokeAllResponse".to_string());
-        gen.add_schema::<AdminInvitesUpdateRoleRequest>("AdminInvitesUpdateRoleRequest");
-        registered.insert("AdminInvitesUpdateRoleRequest".to_string());
-
-        // admin dispatch: peers
-        gen.add_schema::<AdminPeerSummary>("AdminPeerSummary");
-        registered.insert("AdminPeerSummary".to_string());
-        gen.add_schema::<AdminPeerNodeSummary>("AdminPeerNodeSummary");
-        registered.insert("AdminPeerNodeSummary".to_string());
-        gen.add_schema::<AdminPeersListForUserRequest>("AdminPeersListForUserRequest");
-        registered.insert("AdminPeersListForUserRequest".to_string());
-        gen.add_schema::<AdminPeersListAllRequest>("AdminPeersListAllRequest");
-        registered.insert("AdminPeersListAllRequest".to_string());
-        gen.add_schema::<AdminPeersRemoveRequest>("AdminPeersRemoveRequest");
-        registered.insert("AdminPeersRemoveRequest".to_string());
-        gen.add_schema::<AdminPeersRestoreRequest>("AdminPeersRestoreRequest");
-        registered.insert("AdminPeersRestoreRequest".to_string());
-        gen.add_schema::<AdminPeersAllowRequest>("AdminPeersAllowRequest");
-        registered.insert("AdminPeersAllowRequest".to_string());
-        gen.add_schema::<AdminPeersAllowResponse>("AdminPeersAllowResponse");
-        registered.insert("AdminPeersAllowResponse".to_string());
-        gen.add_schema::<AdminPeersHardDeleteRequest>("AdminPeersHardDeleteRequest");
-        registered.insert("AdminPeersHardDeleteRequest".to_string());
-        gen.add_schema::<AdminPeersHardDeleteResponse>("AdminPeersHardDeleteResponse");
-        registered.insert("AdminPeersHardDeleteResponse".to_string());
-        gen.add_schema::<AdminPeersReassignUserRequest>("AdminPeersReassignUserRequest");
-        registered.insert("AdminPeersReassignUserRequest".to_string());
 
         // radio admin types
         gen.add_schema::<RadioStation>("RadioStation");

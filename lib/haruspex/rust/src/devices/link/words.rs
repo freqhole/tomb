@@ -1,0 +1,38 @@
+//! the 256 words a link short code is spelled with; one byte picks one word. the ts twin and the
+//! shared code fixture hold the same list in the same order.
+
+#[rustfmt::skip]
+pub const LINK_WORDS: [&str; 256] = [
+    "acorn", "amber", "anchor", "apple", "arrow", "aspen", "atlas", "autumn",
+    "badge", "bamboo", "banjo", "barley", "basil", "beacon", "berry", "birch",
+    "bison", "blossom", "bonnet", "breeze", "brick", "brook", "bubble", "cactus",
+    "camel", "canoe", "canyon", "carbon", "carrot", "castle", "cedar", "cello",
+    "chalk", "cherry", "cider", "cinder", "clover", "cobalt", "comet", "copper",
+    "coral", "cotton", "crane", "crater", "cricket", "crystal", "cypress", "daisy",
+    "dawn", "delta", "desert", "dolphin", "dragon", "drift", "eagle", "ember",
+    "falcon", "fable", "feather", "fern", "fiddle", "flint", "forest", "fossil",
+    "fountain", "galaxy", "garden", "garnet", "gecko", "ginger", "glacier", "globe",
+    "granite", "grape", "gravel", "harbor", "hazel", "heron", "hickory", "honey",
+    "horizon", "island", "ivory", "jasmine", "jelly", "jigsaw", "juniper", "kayak",
+    "kettle", "kiwi", "lagoon", "lantern", "lark", "laurel", "lemon", "lily",
+    "linen", "lotus", "lunar", "magnet", "mango", "maple", "marble", "meadow",
+    "melon", "meteor", "mint", "mirror", "mitten", "moss", "mountain", "nectar",
+    "needle", "nickel", "nutmeg", "oak", "oasis", "ocean", "olive", "onyx",
+    "opal", "orbit", "orchid", "otter", "oyster", "paddle", "panda", "paper",
+    "parrot", "pebble", "pepper", "petal", "piano", "pine", "planet", "plum",
+    "pollen", "pony", "poppy", "prairie", "prism", "pumpkin", "quartz", "quill",
+    "rabbit", "radish", "rain", "raven", "reef", "ribbon", "ridge", "river",
+    "robin", "rocket", "rose", "ruby", "saddle", "saffron", "sage", "salmon",
+    "sand", "sapphire", "satin", "sequoia", "shadow", "shell", "silver", "sketch",
+    "sky", "slate", "snow", "socket", "sparrow", "spice", "spruce", "squash",
+    "star", "stone", "storm", "summit", "sun", "swan", "tablet", "tangerine",
+    "temple", "thistle", "thunder", "tiger", "timber", "topaz", "torch", "tulip",
+    "tundra", "turnip", "umber", "valley", "velvet", "violet", "walnut", "wave",
+    "willow", "window", "winter", "wren", "yarrow", "zebra", "zephyr", "zinc",
+    "alpine", "apricot", "badger", "bluebird", "button", "candle", "cloud", "cocoa",
+    "compass", "cookie", "cosmos", "denim", "domino", "emerald", "fig", "firefly",
+    "frost", "gazelle", "goblet", "hammock", "harp", "iris", "jade", "koala",
+    "ladder", "lava", "lilac", "llama", "lobster", "marsh", "mosaic", "muffin",
+    "nova", "owl", "peach", "pearl", "pigeon", "puzzle", "quiver", "raisin",
+    "rhubarb", "sail", "seal", "sprout", "trumpet", "tuba", "vapor", "yogurt",
+];

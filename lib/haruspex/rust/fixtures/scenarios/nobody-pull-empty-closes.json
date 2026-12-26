@@ -1,0 +1,11 @@
+{
+  "name": "nobody-pull-empty-closes",
+  "cast": ["nancy", "rollo"],
+  "peers": { "nancy": { "reachability": "nobody", "relays": ["rollo"] } },
+  "steps": [
+    { "settle": true },
+    { "peer": "nancy", "expect": { "dials": { "rollo": 1 }, "findings": { "$length": 0 } } },
+    { "peer": "nancy", "do": "probe", "args": { "to": "rollo", "message": "pull" } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 1, "closed": 1, "pullAdvertised": false } } }
+  ]
+}

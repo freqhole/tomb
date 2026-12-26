@@ -1,0 +1,10 @@
+.hx-chat-thread {
+  --hx-thread-list-height: var(--hx-chat-thread-height, 32rem);
+  overflow: hidden;
+}
+.hx-chat-thread .hx-thread-list__body { padding-block-end: var(--hx-space-4); }
+.hx-chat-thread .hx-empty-state { margin: var(--hx-space-4); }
+.hx-chat-thread__entry { padding-inline: var(--hx-space-4); }
+.hx-chat-thread__entry[data-gap="run"] { padding-block-start: var(--hx-space-3); }
+.hx-chat-thread__entry[data-gap="day"] { padding-block-start: var(--hx-space-4); }
+.hx-chat-thread .hx-chat-thread__entry > .hx-chat-messages__message { margin-block-start: 0; }

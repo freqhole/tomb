@@ -1,0 +1,12 @@
+/* every avatar circle: a tone class or an inline --hx-avatar-accent fills it and draws the accent ring. */
+.hx-avatar { display: grid; place-items: center; flex: none; box-sizing: border-box; inline-size: 3rem; block-size: 3rem; overflow: hidden; border-radius: var(--hx-radius-full); outline: var(--hx-border-focus) solid var(--hx-avatar-accent, var(--hx-avatar-tone, transparent)); outline-offset: calc(-1 * var(--hx-border-focus)); background: var(--hx-avatar-accent, var(--hx-avatar-tone, var(--hx-surface-raised))); color: var(--hx-avatar-accent-text, var(--hx-avatar-text)); font-weight: 700; }
+.hx-avatar:not([class*="hx-avatar--"]) { color: var(--hx-avatar-accent-text, var(--hx-text)); }
+.hx-avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.hx-avatar--pink { --hx-avatar-tone: var(--hx-avatar-pink); }
+.hx-avatar--violet { --hx-avatar-tone: var(--hx-avatar-violet); }
+.hx-avatar--blue { --hx-avatar-tone: var(--hx-avatar-blue); }
+.hx-avatar--green { --hx-avatar-tone: var(--hx-avatar-green); }
+.hx-avatar--orange { --hx-avatar-tone: var(--hx-avatar-orange); }
+.hx-avatar--yellow { --hx-avatar-tone: var(--hx-avatar-yellow); }
+.hx-avatar--teal { --hx-avatar-tone: var(--hx-avatar-teal); }
+.hx-avatar--rose { --hx-avatar-tone: var(--hx-avatar-rose); }

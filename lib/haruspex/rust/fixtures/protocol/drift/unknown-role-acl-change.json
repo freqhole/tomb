@@ -1,0 +1,19 @@
+{
+  "description": "unknown acl roles are denied",
+  "input": {
+    "type": "acl-change",
+    "v": 1,
+    "resourceId": "r1",
+    "targetNodeId": "n2",
+    "newRole": "superuser",
+    "changedBy": "n1",
+    "changedByUsername": "alice"
+  },
+  "expect": {
+    "kind": "unsupported",
+    "messageType": "acl-change",
+    "reason": "authorizing-value",
+    "field": "newRole",
+    "reply": "none"
+  }
+}

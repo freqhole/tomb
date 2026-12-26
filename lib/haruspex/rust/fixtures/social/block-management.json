@@ -1,0 +1,191 @@
+{
+  "local_peer": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "remote_peer": "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "other_peer": "ed25519-v1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "named_peers": {
+    "p1": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+    "p2": "ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222",
+    "p3": "ed25519-v1:3333333333333333333333333333333333333333333333333333333333333333",
+    "p4": "ed25519-v1:4444444444444444444444444444444444444444444444444444444444444444",
+    "p5": "ed25519-v1:5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "block_cases": [
+    {
+      "name": "blocking declines a pending incoming request and sends nothing",
+      "command": "block",
+      "existing_edge": null,
+      "pending": [{ "id": "in-pending", "from": "remote", "status": "pending" }],
+      "now": 1000,
+      "expected_edge": { "status": "blocked", "direction": "inbound", "rev": 0, "deleted": false },
+      "expected_requests": [
+        { "kind": "pending_request", "op": "upsert", "id": "in-pending", "status": "rejected", "rev": 1 }
+      ]
+    },
+    {
+      "name": "blocking cancels a live outgoing request locally",
+      "command": "block",
+      "existing_edge": null,
+      "outbound": [{ "id": "out-pending", "to": "remote", "status": "pending" }],
+      "now": 1000,
+      "expected_edge": { "status": "blocked", "direction": "inbound", "rev": 0, "deleted": false },
+      "expected_requests": [
+        { "kind": "outbound_request", "op": "tombstone", "id": "out-pending", "expected_rev": 0 }
+      ]
+    },
+    {
+      "name": "blocking leaves settled, removed and other peers' requests alone",
+      "command": "block",
+      "existing_edge": null,
+      "pending": [
+        { "id": "in-accepted", "from": "remote", "status": "accepted" },
+        { "id": "in-gone", "from": "remote", "status": "pending", "deleted": true },
+        { "id": "in-other", "from": "other", "status": "pending" }
+      ],
+      "outbound": [
+        { "id": "out-rejected", "to": "remote", "status": "rejected" },
+        { "id": "out-other", "to": "other", "status": "pending" }
+      ],
+      "now": 1000,
+      "expected_edge": { "status": "blocked", "direction": "inbound", "rev": 0, "deleted": false },
+      "expected_requests": []
+    },
+    {
+      "name": "blocking an already blocked peer still declines a leftover pending request",
+      "command": "block",
+      "existing_edge": { "status": "blocked", "deleted": false },
+      "pending": [{ "id": "in-left", "from": "remote", "status": "pending" }],
+      "now": 1000,
+      "expected_edge": null,
+      "expected_requests": [
+        { "kind": "pending_request", "op": "upsert", "id": "in-left", "status": "rejected", "rev": 1 }
+      ]
+    },
+    {
+      "name": "unblocking a blocked peer soft-deletes the edge",
+      "command": "unblock",
+      "existing_edge": { "status": "blocked", "deleted": false },
+      "now": 1000,
+      "expected_edge": { "status": "blocked", "direction": "inbound", "rev": 1, "deleted": true },
+      "expected_requests": []
+    },
+    {
+      "name": "unblocking a stranger changes nothing",
+      "command": "unblock",
+      "existing_edge": null,
+      "now": 1000,
+      "expected_edge": null,
+      "expected_requests": []
+    },
+    {
+      "name": "unblocking a friend keeps the friendship",
+      "command": "unblock",
+      "existing_edge": { "status": "accepted", "deleted": false },
+      "now": 1000,
+      "expected_edge": null,
+      "expected_requests": []
+    },
+    {
+      "name": "unblocking an already unblocked peer changes nothing",
+      "command": "unblock",
+      "existing_edge": { "status": "blocked", "deleted": true },
+      "now": 1000,
+      "expected_edge": null,
+      "expected_requests": []
+    }
+  ],
+  "resend_cases": [
+    {
+      "name": "a request dropped for a block leaves no claim, so the same request id is taken after an unblock",
+      "request_id": "resent-after-unblock",
+      "steps": [
+        { "do": "block", "now": 1000 },
+        { "do": "incoming", "now": 1100, "expected_claim": null, "expected_operations": 0 },
+        { "do": "unblock", "now": 2000 },
+        { "do": "incoming", "now": 3000, "expected_claim": "pending", "expected_operations": 1 }
+      ]
+    },
+    {
+      "name": "every resend while blocked is dropped without a claim",
+      "request_id": "resent-while-blocked",
+      "steps": [
+        { "do": "block", "now": 1000 },
+        { "do": "incoming", "now": 1100, "expected_claim": null, "expected_operations": 0 },
+        { "do": "incoming", "now": 1200, "expected_claim": null, "expected_operations": 0 },
+        { "do": "unblock", "now": 2000 },
+        { "do": "incoming", "now": 3000, "expected_claim": "pending", "expected_operations": 1 }
+      ]
+    }
+  ],
+  "blocked_list_cases": [
+    {
+      "name": "lists blocked peers newest first and skips friends and unblocked peers",
+      "edges": [
+        { "peer": "p1", "status": "blocked", "deleted": false, "updated_at": 100 },
+        { "peer": "p2", "status": "blocked", "deleted": false, "updated_at": 300 },
+        { "peer": "p3", "status": "blocked", "deleted": false, "updated_at": 200 },
+        { "peer": "p4", "status": "accepted", "deleted": false, "updated_at": 400 },
+        { "peer": "p5", "status": "blocked", "deleted": true, "updated_at": 500 }
+      ],
+      "limit": null,
+      "after": null,
+      "expected": [
+        { "peer": "p2", "blocked_at": 300 },
+        { "peer": "p3", "blocked_at": 200 },
+        { "peer": "p1", "blocked_at": 100 }
+      ],
+      "expected_next": null
+    },
+    {
+      "name": "a tie in blocked time breaks by peer key",
+      "edges": [
+        { "peer": "p2", "status": "blocked", "deleted": false, "updated_at": 100 },
+        { "peer": "p1", "status": "blocked", "deleted": false, "updated_at": 100 }
+      ],
+      "limit": null,
+      "after": null,
+      "expected": [
+        { "peer": "p1", "blocked_at": 100 },
+        { "peer": "p2", "blocked_at": 100 }
+      ],
+      "expected_next": null
+    },
+    {
+      "name": "a limit returns a page and the cursor of its last item",
+      "edges": [
+        { "peer": "p1", "status": "blocked", "deleted": false, "updated_at": 100 },
+        { "peer": "p2", "status": "blocked", "deleted": false, "updated_at": 300 },
+        { "peer": "p3", "status": "blocked", "deleted": false, "updated_at": 200 }
+      ],
+      "limit": 2,
+      "after": null,
+      "expected": [
+        { "peer": "p2", "blocked_at": 300 },
+        { "peer": "p3", "blocked_at": 200 }
+      ],
+      "expected_next": { "blocked_at": 200, "peer": "p3" }
+    },
+    {
+      "name": "the cursor continues after its item and ends the listing",
+      "edges": [
+        { "peer": "p1", "status": "blocked", "deleted": false, "updated_at": 100 },
+        { "peer": "p2", "status": "blocked", "deleted": false, "updated_at": 300 },
+        { "peer": "p3", "status": "blocked", "deleted": false, "updated_at": 200 }
+      ],
+      "limit": 2,
+      "after": { "blocked_at": 200, "peer": "p3" },
+      "expected": [{ "peer": "p1", "blocked_at": 100 }],
+      "expected_next": null
+    },
+    {
+      "name": "a zero limit is raised to one",
+      "edges": [
+        { "peer": "p1", "status": "blocked", "deleted": false, "updated_at": 100 },
+        { "peer": "p2", "status": "blocked", "deleted": false, "updated_at": 300 }
+      ],
+      "limit": 0,
+      "after": null,
+      "expected": [{ "peer": "p2", "blocked_at": 300 }],
+      "expected_next": { "blocked_at": 300, "peer": "p2" }
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+import type { ConsentRequestView } from "../../panel/view-models/consent.js";
+import { createExtRegistry } from "../../record/ext_registry.js";
+import { appGrantRecordFromWire, grantsFromRecords } from "../../social/access/grant.js";
+import { authorize, validGrantFields } from "../../social/access/rules.js";
+import type { AppGrantBody, Scope, ScopedVerb } from "../../social/access/scope.js";
+import type { DeltaOperation } from "../../social/core/contracts.js";
+import { RecordIdSchema } from "../../social/core/primitives.js";
+import type { AppConsent, AppResult, ConsentOptions, ScopedPeer, ScopedResult } from "../apps.js";
+import type { CoreContext } from "./context.js";
+import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
+
+const MAX_PENDING = 256;
+const failure = (reason: "failed" | "not_found", detail: string) => ({ ok: false, reason, detail } as const);
+const scopeLabel = (scope: Scope) => scope.kind === "dataset" ? scope.name : scope.namespace;
+
+export function createConsent(
+  context: () => Promise<CoreContext>,
+  options: ConsentOptions,
+  enqueue: <T>(work: () => Promise<T>) => Promise<T>,
+) {
+  const pending = new Map<string, { view: ConsentRequestView; scopes: readonly ScopedVerb[] }>();
+  const registry = options.extensions ?? createExtRegistry();
+  const run = <T>(work: (ctx: CoreContext) => Promise<AppResult<T>>): Promise<AppResult<T>> => enqueue(async () => {
+    try { return await work(await context()); }
+    catch (error) { return failure("failed", error instanceof Error ? error.message : String(error)); }
+  });
+
+  async function replace(ctx: CoreContext, app: string, grant?: AppGrantBody) {
+    const now = ctx.clock.now();
+    const tx = await ctx.store.begin();
+    try {
+      const { appGrants } = await tx.load(scopeFor(ctx.key, [], ["app_grant"]));
+      const operations: DeltaOperation[] = appGrants.filter((row) => row.app === app && row.deleted_at === null)
+        .map((row) => ({
+          op: "tombstone", record_kind: "app_grant", id: RecordIdSchema.parse(row.id),
+          expected_rev: row.rev, deleted_at: now,
+        }));
+      if (grant) operations.push({
+        op: "upsert",
+        record: { kind: "app_grant", record: appGrantRecordFromWire({
+          ...grant, id: ctx.ids.next("app-grant"), rev: 0, updated_at: now, v: 1,
+        }) },
+      });
+      if (operations.length) await tx.apply({ operations, claim: null, policyTrace: [], rateWindows: [] });
+      await tx.commit();
+    } catch (error) {
+      await tx.rollback().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  const api: AppConsent = {
+    request: (app, { read, write }, reason) => run(async (ctx) => {
+      const scopes = structuredClone([
+        ...read.map((scope) => ({ scope, verb: "read" as const })),
+        ...write.map((scope) => ({ scope, verb: "write" as const })),
+      ]);
+      if (app === PEER_CORE_CALLER.app || !scopes.length || scopes.length > 64 || typeof reason !== "string" || reason.length > 280 ||
+          !validGrantFields({ app, scopes, granted_at: ctx.clock.now(), expires_at: null })) {
+        return failure("failed", "invalid consent request");
+      }
+      if (pending.size >= MAX_PENDING) return failure("failed", "too many pending consent requests");
+      const id = ctx.ids.next("consent");
+      pending.set(id, { scopes, view: {
+        id, app, reason, read: read.map(scopeLabel), write: write.map(scopeLabel), expires: "", status: "pending",
+      } });
+      ctx.options.onChange?.();
+      return { ok: true, value: { id, status: "pending" } };
+    }),
+    grant: (id, { access, expiresAt }) => run<void>(async (ctx) => {
+      const request = pending.get(id);
+      if (!request) return failure("not_found", "consent request not found");
+      if (access !== "full" && access !== "read-only") return failure("failed", "invalid consent answer");
+      const grant = {
+        app: request.view.app, scopes: request.scopes.filter(({ verb }) => access === "full" || verb === "read"),
+        granted_at: ctx.clock.now(), expires_at: expiresAt ?? null,
+      };
+      if (!grant.scopes.length || !validGrantFields(grant)) return failure("failed", "invalid app grant");
+      await replace(ctx, grant.app, grant);
+      pending.delete(id);
+      ctx.options.onChange?.();
+      return { ok: true };
+    }),
+    decline: (id) => run<void>(async (ctx) => {
+      if (!pending.delete(id)) return failure("not_found", "consent request not found");
+      ctx.options.onChange?.();
+      return { ok: true };
+    }),
+    revoke: (app) => run<void>(async (ctx) => {
+      if (app === PEER_CORE_CALLER.app) return failure("failed", "reserved app");
+      await replace(ctx, app);
+      ctx.options.onChange?.();
+      return { ok: true };
+    }),
+  };
+
+  const scoped = (app: string): ScopedPeer => {
+    async function permitted<T>(scope: Scope, verb: ScopedVerb["verb"], use: (ctx: CoreContext) => Promise<ScopedResult<T>>):
+      Promise<ScopedResult<T>> {
+      try {
+        if (app === PEER_CORE_CALLER.app) return { ok: false, decision: "deny" };
+        const ctx = await context();
+        const snapshot = await ctx.read();
+        const now = ctx.clock.now();
+        const grants = grantsFromRecords(snapshot.appGrants)
+          .filter(({ expires_at }) => expires_at === null || expires_at > now);
+        const decision = authorize({ unlisted: options.unlisted ?? "prompt" }, grants, registry, { app }, scope, verb, now);
+        return decision === "allow" ? await use(ctx) : { ok: false, decision };
+      } catch {
+        return { ok: false, reason: "failed" };
+      }
+    }
+    return {
+      readDataset: (name) => permitted<unknown>({ kind: "dataset", name }, "read", async (ctx) => {
+        switch (name) {
+          case "profile": return { ok: true, value: structuredClone(ctx.profile) };
+          case "groups": return { ok: true, value: await ctx.groups.read() };
+          case "inbox": {
+            const result = await ctx.inbox.list({ limit: 256 });
+            return result.ok ? { ok: true, value: result.value } : { ok: false, reason: "failed" };
+          }
+          case "policy": return { ok: true, value: (await ctx.read()).policy };
+          case "friends":
+          case "contacts": {
+            const { edges } = await ctx.read();
+            return { ok: true, value: edges.filter((edge) => edge.deleted_at === null &&
+              (name === "contacts" ? edge.status !== "blocked" : edge.status === "accepted" || edge.status === "allowed")) };
+          }
+          default: return { ok: false, reason: "unavailable" };
+        }
+      }),
+      readExt: (namespace) => permitted<unknown>({ kind: "ext_namespace", namespace }, "read", async () =>
+        options.extensions ? { ok: true, value: await options.extensions.read(namespace) } : { ok: false, reason: "unavailable" }),
+      writeExt: (namespace, value) => permitted<void>({ kind: "ext_namespace", namespace }, "write", async () => {
+        if (!options.extensions) return { ok: false, reason: "unavailable" };
+        await options.extensions.write(namespace, value);
+        return { ok: true };
+      }),
+    };
+  };
+  return {
+    api, scoped,
+    pending: () => [...pending.values()].reverse().map(({ view }) => structuredClone(view)),
+    clear: () => pending.clear(),
+  };
+}

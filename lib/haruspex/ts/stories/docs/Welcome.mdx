@@ -1,0 +1,91 @@
+import { Meta, Story } from "@storybook/addon-docs/blocks";
+import { castNames, castRoles, people, shortCastKey } from "../_data/cast";
+import * as WelcomeStories from "../scenarios/welcome/welcome.stories";
+
+<Meta title="Welcome" />
+
+export const ScenarioLink = ({ id, children }) => (
+  <a href={`./?path=/story/${id}`} target="_top">
+    {children}
+  </a>
+);
+
+<h1>haruspex</h1>
+
+<Story of={WelcomeStories.LocalProfile} />
+
+this storybook has two purposes.
+
+- **component catalog**: presentational components in isolation. every state is shown through typed fixtures and args. component stories never import testing helpers or the engine.
+- **scenarios**: multi-pane stages composed from catalog components plus fixtures from `@freqhole/haruspex/testing`.
+
+## key scenarios
+
+- <ScenarioLink id="scenarios-panel-social-panel--live">social panel</ScenarioLink> — see the whole
+  product in one view: friends, requests, and profiles.
+- <ScenarioLink id="scenarios-network-relay-replay--offline-request-via-relay">
+    relay replay
+  </ScenarioLink>
+  — step through a signed friend request reaching a peer that was offline, through a relay.
+- <ScenarioLink id="scenarios-devices-link-and-sync--link-then-edit">link and sync</ScenarioLink> —
+  see one person link two devices and sync a profile edit.
+- <ScenarioLink id="scenarios-devices-offline-first-link-later--start-fresh-then-move">
+    offline first, link later
+  </ScenarioLink>
+  — start on a phone while the laptop is offline, then link the identities when it comes back.
+- <ScenarioLink id="scenarios-federation-join-across-instances--knock-approve-and-use">
+    join across instances
+  </ScenarioLink>
+  — preview a group accepting a member and a second instance accepting their credential.
+- <ScenarioLink id="scenarios-inbox-cross-app-inbox--static">cross-app inbox</ScenarioLink> — see
+  items from different apps together, including a generic card for an unfamiliar app.
+- <ScenarioLink id="scenarios-profile-profile-sharing--edit-and-view">profile sharing</ScenarioLink>
+  — compare what a friend, a stranger, and a requester each see.
+
+# cast
+
+the same fictional people appear in every story. data lives in `stories/_data/cast.ts`; keys come from `castKey` in `@freqhole/haruspex/testing`.
+
+<table>
+  <thead>
+    <tr>
+      <th>avatar</th>
+      <th>name</th>
+      <th>accent</th>
+      <th>role</th>
+      <th>key</th>
+    </tr>
+  </thead>
+  <tbody>
+    {castNames.map((name) => (
+      <tr key={name}>
+        <td>
+          <span className={`hx-avatar hx-avatar--${people[name].tone}`} aria-hidden="true">
+            {people[name].picture ? (
+              <img
+                src={people[name].picture}
+                alt=""
+                style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }}
+              />
+            ) : (
+              people[name].initials
+            )}
+          </span>
+        </td>
+        <td>{people[name].name}</td>
+        <td>{people[name].tone}</td>
+        <td>{castRoles[name]}</td>
+        <td>
+          <code>{shortCastKey(name)}</code>
+        </td>
+      </tr>
+    ))}
+  </tbody>
+</table>
+
+---
+
+**image credit:** Nancy, from _Fritzi Ritz_ (January 2, 1933), by Ernie Bushmiller. sourced from
+[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:First_apperance_of_Nancy_in_1933,_Fritzi_Ritz_comic_strip.png).
+Commons identifies this strip as public domain in the United States because its copyright was not
+renewed; it may still be protected in other countries.

@@ -842,12 +842,6 @@ mod collection_tests {
     async fn browse_filters_share_beloved_rules_and_filter_before_paging() {
         let pool = fixture().await;
         sqlx::query!(
-            "INSERT INTO user_accountz (id, username) VALUES ('me', 'me'), ('other', 'other')",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        sqlx::query!(
             "INSERT INTO albumz (id, title, song_count) VALUES ('unrated-album', 'unrated', 1)",
         )
         .execute(&pool)
@@ -1000,10 +994,6 @@ mod collection_tests {
             sqlx::query!("INSERT INTO videoz (id, title, media_blob_id, series_id, season_id, episode_number) VALUES (?, 'matching episode', ?, 'other-series', 'other-season', ?)",
                 id, id, episode).execute(&pool).await.unwrap();
         }
-        sqlx::query!("INSERT INTO user_accountz (id, username) VALUES ('me', 'me')")
-            .execute(&pool)
-            .await
-            .unwrap();
         sqlx::query!("INSERT INTO user_ratingz (user_id, target_type, target_id, rating) VALUES ('me', 'video', 'episode-1', 5), ('me', 'video', 'other-1', 2)")
             .execute(&pool).await.unwrap();
         sqlx::query!("INSERT INTO user_favoritez (user_id, target_type, target_id) VALUES ('me', 'video', 'other-2')")
