@@ -29,7 +29,9 @@ export default definePreview({
         return frame === "person" ? castNames.find(name => people[name].id === context.args.person?.id) : frame;
       };
       const compact = context.viewMode === "docs" && context.parameters.haruspex?.compactDocs;
-      return <div data-theme={context.globals.theme} style={{ background: compact ? "transparent" : "var(--hx-background)", color: "var(--hx-text)", "min-height": compact ? "0" : "100vh", padding: compact ? "0" : "var(--hx-space-6)" }}>
+      // edge-to-edge stories fill the canvas, so the frame drops its padding outside docs.
+      const edge = context.viewMode !== "docs" && context.parameters.haruspex?.edgeToEdge;
+      return <div data-theme={context.globals.theme} style={{ background: compact ? "transparent" : "var(--hx-background)", color: "var(--hx-text)", "min-height": compact ? "0" : "100vh", padding: compact || edge ? "0" : "var(--hx-space-6)" }}>
         <UiI18nProvider translate={storyTranslator(context.globals.locale)}>
           <Show when={cast()} fallback={<Story />}>
             {person => <CastFrame cast={person()}><Story /></CastFrame>}

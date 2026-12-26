@@ -164,7 +164,7 @@ jobs:
         run: >-
           cargo test -p haruspex --features webauthn,test-utils
           --test protocol_fixtures --test webauthn_two_transports
-          --example account-hub
+          --example account-lychgate
 
       - name: grimoire peer trust integration test
         run: cargo test -p grimoire --test admin_peer_trust

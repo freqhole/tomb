@@ -113,22 +113,46 @@ export function createSealed(ctx: CoreContext, take: (sealed: Ciphertext) => Pro
     if (reply?.type === "haruspex:seal-tickets") await learn(identity, reply.bundles);
   }
 
-  async function sync(identity: PeerKey): Promise<void> {
-    if (!await known(identity)) return;
-    for (const owner of identity === ctx.key ? [ctx.key] : [ctx.key, identity]) {
+  const syncing = new Map<PeerKey, { devices: readonly PeerKey[]; work: Promise<void> }>();
+
+  async function syncOwner(owner: PeerKey): Promise<boolean> {
+    while (true) {
       let devices: PeerKey[];
       try {
         devices = await active(owner);
       } catch (error) {
         ctx.emergent("sealed_sync_failed", error instanceof Error ? error.message : String(error), owner);
-        return;
+        return false;
       }
-      await carryAll(ctx, await seal.learn?.(owner, devices, [], now()) ?? []);
-      for (const device of await seal.lacking?.(devices) ?? []) {
-        if (device === ctx.options.signer.key || device === ctx.options.transport.self) continue;
-        // a device that does not answer is traded with on its next hello or the next tick.
-        await exchange(owner, device).catch(() => undefined);
+      const pending = syncing.get(owner);
+      if (pending) {
+        await pending.work;
+        // a device change seen during the exchange still needs its own sync.
+        if (devices.length === pending.devices.length && devices.every((device) => pending.devices.includes(device))) return true;
+        continue;
       }
+      const work = (async () => {
+        await carryAll(ctx, await seal.learn?.(owner, devices, [], now()) ?? []);
+        for (const device of await seal.lacking?.(devices) ?? []) {
+          if (device === ctx.options.signer.key || device === ctx.options.transport.self) continue;
+          // a device that does not answer is traded with on its next hello or the next tick.
+          await exchange(owner, device).catch(() => undefined);
+        }
+      })();
+      syncing.set(owner, { devices, work });
+      try {
+        await work;
+      } finally {
+        syncing.delete(owner);
+      }
+      return true;
+    }
+  }
+
+  async function sync(identity: PeerKey): Promise<void> {
+    if (!await known(identity)) return;
+    for (const owner of identity === ctx.key ? [ctx.key] : [ctx.key, identity]) {
+      if (!await syncOwner(owner)) return;
     }
   }
 

@@ -50,7 +50,14 @@ export function Menu(props: MenuProps) {
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
       <FloatingTheme trigger={trigger()}>
-        <DropdownMenu.Content data-hx-pattern="menu"><MenuItems items={props.items} /></DropdownMenu.Content>
+        <DropdownMenu.Content data-hx-pattern="menu" onCloseAutoFocus={() => {
+          // an item that moved focus elsewhere (a search field, a form) keeps it. kobalte refocuses the trigger right
+          // after this handler unless it saw a focus-outside event, which an unfocused window never sends.
+          const active = document.activeElement;
+          if (active instanceof HTMLElement && active !== document.body && active !== trigger() && !active.closest('[data-hx-pattern="menu"]')) {
+            queueMicrotask(() => active.focus({ preventScroll: true }));
+          }
+        }}><MenuItems items={props.items} /></DropdownMenu.Content>
       </FloatingTheme>
     </DropdownMenu.Portal>
   </DropdownMenu>;

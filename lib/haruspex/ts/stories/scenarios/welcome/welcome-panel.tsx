@@ -1,4 +1,4 @@
-import { Workspace, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
+import { SocialPanel, Workspace, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { shareItems } from "../../components/inbox/fixtures";
 import { richDevices } from "../../components/devices/fixtures";
@@ -11,7 +11,7 @@ import { closeSocialScenarioWorld, type SocialScenarioWorld } from "../friends/s
 import { createWelcomeDemoWorld } from "./welcome-world";
 import "./welcome.css";
 
-function WelcomeDemo(props: { world: SocialScenarioWorld }) {
+function WelcomeDemo(props: { world: SocialScenarioWorld; workspace?: boolean }) {
   const [apps, setApps] = createSignal(connectedApps);
   // the sample apps speak in the world's identity ids, like the rest of the panel.
   const person = (name: keyof typeof people) => ({ ...people[name], id: castKey(name) });
@@ -24,8 +24,9 @@ function WelcomeDemo(props: { world: SocialScenarioWorld }) {
   </>;
   // the sample world runs on its own clock, so dates like "today" read from it.
   const translate = useT();
+  const Panel = props.workspace ? Workspace : SocialPanel;
   return <UiI18nProvider translate={translate} now={() => props.world.env.clock.now()}>
-    <Workspace peer={props.world.peers.nancy} chat="tab" devices={devices}
+    <Panel peer={props.world.peers.nancy} chat="tab" devices={devices}
     appDirectory={appDirectory}
     apps={{ apps: apps(), onRevoke: id => setApps(current => current.filter(app => app.id !== id)) }}
     shares={{ shares: shares(), onAction: (id, action) => {
@@ -35,7 +36,8 @@ function WelcomeDemo(props: { world: SocialScenarioWorld }) {
   </UiI18nProvider>;
 }
 
-export function WelcomePanel() {
+/** the welcome sample in the popover panel, or in the responsive workspace when `workspace` is set. */
+export function WelcomePanel(props: { workspace?: boolean }) {
   const [world, setWorld] = createSignal<SocialScenarioWorld>();
   const [error, setError] = createSignal<string>();
   let disposed = false;
@@ -54,10 +56,10 @@ export function WelcomePanel() {
     if (current) void closeSocialScenarioWorld(current).catch(cause => console.error("could not close welcome sample", cause));
   });
   return (
-    <div class="sb-welcome">
+    <div class={props.workspace ? "sb-welcome sb-welcome--workspace" : "sb-welcome"}>
       <Show when={!error()} fallback={<p role="alert">{error()}</p>}>
         <Show when={world()} fallback={<p role="status">preparing nancy's sample</p>}>
-          {current => <WelcomeDemo world={current()} />}
+          {current => <WelcomeDemo world={current()} workspace={props.workspace} />}
         </Show>
       </Show>
     </div>
