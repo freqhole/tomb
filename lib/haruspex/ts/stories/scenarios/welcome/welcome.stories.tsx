@@ -229,7 +229,13 @@ export const LocalProfile: Story = {
     await expect(reopened.queryByText("an invitation from another app", { selector: ".hx-share-row__title" })).not.toBeInTheDocument();
     await context.userEvent.click(reopened.getByRole("button", { name: storyTranslator(context.globals.locale)("inbox-share-undo") }));
     await expect(reopened.getByText("an invitation from another app")).toBeVisible();
+  },
+};
 
+export const FreshSample: Story = {
+  tags: ["!dev"],
+  render: () => <></>,
+  play: async () => {
     const first = await createWelcomeDemoWorld();
     try {
       expect((await first.peers.nancy.snapshot()).groups.invites.some(item => item.group.owner.name === "rollo")).toBe(true);
