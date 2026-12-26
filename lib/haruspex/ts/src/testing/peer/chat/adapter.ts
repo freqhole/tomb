@@ -6,10 +6,17 @@
 
 import type { PeerKey } from "../../../identity/index.js";
 import type { Peer } from "../../../peer/api.js";
-import type { ChatCursor, ChatPage, ChatResult } from "../../../peer/chat.js";
+import type { ChatCursor, ChatEvent, ChatPage, ChatResult } from "../../../peer/chat.js";
 import type { ChatHistorySeed } from "../../../peer/core/chat/records.js";
 import { isRefusal, matchRefusal } from "../refusal.js";
-import type { SealedChatWorld } from "./sealed.js";
+
+/** the sealed chat operations and observations used by the scenario adapter. */
+export interface SealedChatWorld {
+  now(): number;
+  sent(text: string): void;
+  sendSealed(from: PeerKey, to: PeerKey, content: unknown, now: number): Promise<{ ok: true } | { ok: false; error: string }>;
+  view(key: PeerKey): { events: ChatEvent[]; wire: { items: number; plaintext: boolean; ticketsTraded: boolean } };
+}
 
 const commands = ["seedChat", "sendMessage", "sendSealed", "openChat", "markRead", "pageMessages"] as const;
 type ChatScenarioCommand = typeof commands[number];

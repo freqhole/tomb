@@ -46,7 +46,12 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
     let invalid = MergeResult::Ignore { ahead: None };
     let fields: &[&str] = match remote.kind.as_str() {
         "own_profile" => &["name", "bio", "accent", "avatar", "status"],
-        "peer_settings" => &["audience", "relay_policy", "requests", "notification_policy"],
+        "peer_settings" => &[
+            "audience",
+            "relay_policy",
+            "requests",
+            "notification_policy",
+        ],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity"
         | "chat_read" | "ignored_identity" | "inbox_entry_state" => &[],
         _ => return invalid,

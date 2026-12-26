@@ -2,6 +2,7 @@ import type { Peer, PeerSnapshot } from "@freqhole/haruspex/peer";
 import {
   SocialPanel,
   UiI18nProvider,
+  Workspace,
   type ChatMessage,
   type InlineChatData,
 } from "@freqhole/haruspex/solid/ui";
@@ -57,7 +58,7 @@ async function fakePeer(): Promise<Peer> {
   }
 }
 
-type Args = { chat?: "off" | "tab"; groups?: "tab"; long?: boolean };
+type Args = { chat?: "off" | "tab"; groups?: "tab"; long?: boolean; width?: number };
 
 function Example(props: Args & { peer: Peer }) {
   const [draft, setDraft] = createSignal("");
@@ -72,6 +73,16 @@ function Example(props: Args & { peer: Peer }) {
     loadingOlder: false,
     onLoadOlder: () => {},
   });
+  const composer = {
+    state: "ready",
+    sealStatus: "ready",
+    get draft() { return draft(); },
+    onDraftChange: setDraft,
+    onSend: (text: string) => {
+      setDirect(messages => [...messages, own("sent", now, text.trim())]);
+      setDraft("");
+    },
+  } as const;
   const chat: InlineChatData = {
     direct: {
       [people.sluggo.id]: {
@@ -87,20 +98,12 @@ function Example(props: Args & { peer: Peer }) {
         get thread() {
           return { ...thread("sluggo", direct()), onReadUpTo: () => setUnread(0) };
         },
-        composer: {
-          state: "ready",
-          sealStatus: "ready",
-          get draft() {
-            return draft();
-          },
-          onDraftChange: setDraft,
-          onSend: (text) => {
-            setDirect((messages) => [...messages, own("sent", now, text.trim())]);
-            setDraft("");
-          },
-        },
+        composer,
       },
       [people.irma.id]: { lastMessage: "i saved the cover", lastActivityAt: at(14, 11, 55) },
+      ...(props.width ? { [people.rollo.id]: {
+        thread: thread("rollo", long.slice(-500)), composer: { ...composer, onSend: undefined },
+      } } : {}),
       [people.butch.id]: {
         lastMessage: "see you around",
         lastActivityAt: at(14, 11, 59),
@@ -121,7 +124,14 @@ function Example(props: Args & { peer: Peer }) {
       [neighbors.id]: { lastMessage: "anyone home?", lastActivityAt: at(14, 11, 48) },
     },
   };
-  return (
+  return props.width ? (
+    <div data-workspace-demo style={{ width: `${props.width}px`, height: "640px" }}>
+      <Workspace peer={props.peer} inlineChat={chat} appDirectory={{ apps: [
+        { id: "freqhole", name: "freqhole", access: "member" },
+        { id: "skein", name: "skein", access: "none" },
+      ] }} />
+    </div>
+  ) : (
     <SocialPanel peer={props.peer} open chat={props.chat} groups={props.groups} inlineChat={chat} />
   );
 }
@@ -150,9 +160,9 @@ async function peopleList(context: Parameters<NonNullable<Story["play"]>>[0]) {
   const panel = within(
     await canvas.findByRole("region", { name: t("panel-region", { name: "nancy" }) }),
   );
-  const friends = within(
-    panel.getByRole("tabpanel", { name: new RegExp(`^${t("friends-list-title")}`) }),
-  );
+  const label = new RegExp(`^${t("friends-list-title")}`);
+  const friends = within(panel.queryByRole("tabpanel", { name: label }) ??
+    panel.getByRole("list", { name: t("friends-list-title") }));
   const row = (name: string) =>
     friends
       .getAllByRole("button", { name: new RegExp(`^${name}`) })
@@ -163,6 +173,120 @@ async function peopleList(context: Parameters<NonNullable<Story["play"]>>[0]) {
       .find((button) => button.hasAttribute("aria-expanded"))!;
   return { t, panel, friends, row, offline };
 }
+
+function workspace(context: Parameters<NonNullable<Story["play"]>>[0]) {
+  const canvas = within(context.canvasElement);
+  const host = context.canvasElement.querySelector<HTMLElement>("[data-workspace-demo]")!;
+  const frame = host.querySelector(".hx-workspace__frame")!;
+  const pane = within(host.querySelector<HTMLElement>(".hx-workspace__pane")!);
+  const t = storyTranslator(context.globals.locale);
+  const trigger = () => host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]')!;
+  const composer = () => host.querySelector(".hx-chat-composer")!;
+  const viewport = () => host.querySelector<HTMLElement>(".hx-thread-list__viewport")!;
+  return { canvas, host, frame, pane, t, trigger, composer, viewport };
+}
+
+export const Workspace360: Story = {
+  name: "workspace / 360px",
+  args: { width: 360 },
+  play: async context => {
+    const { host, frame, trigger, composer } = workspace(context);
+    await waitFor(() => expect(trigger()).toBeVisible());
+    await expect(frame).toHaveAttribute("data-layout", "narrow");
+    const avatar = trigger().querySelector(".hx-panel-toolbar__avatar")!.getBoundingClientRect();
+    const bounds = host.getBoundingClientRect();
+    await expect(bounds.width).toBe(360);
+    await expect(avatar.width).toBe(80);
+    await expect(avatar.x + avatar.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
+    await expect(avatar.y + avatar.height / 2).toBeCloseTo(bounds.y + bounds.height / 2, 0);
+    await expect(trigger().querySelector(".hx-panel-toolbar__presence")).toBeVisible();
+    await context.userEvent.click(trigger());
+    const { row } = await peopleList(context);
+    await context.userEvent.click(row("sluggo"));
+    await waitFor(() => expect(composer()).toBeVisible());
+    await expect(composer().getBoundingClientRect().bottom).toBeCloseTo(bounds.bottom, 0);
+  },
+};
+
+export const Workspace720: Story = {
+  name: "workspace / 720px",
+  args: { width: 720 },
+  play: async context => {
+    const { canvas, host, frame, pane, t } = workspace(context);
+    await waitFor(() => expect(frame).toHaveAttribute("data-layout", "wide"));
+    await expect(host.getBoundingClientRect().width).toBe(720);
+    await expect(frame.querySelector(".hx-social-panel-root")!.getBoundingClientRect().width).toBe(320);
+    await expect(canvas.queryByRole("tablist")).not.toBeInTheDocument();
+    const { row } = await peopleList(context);
+    const listItem = row("sluggo").closest<HTMLElement>('[role="listitem"]')!;
+    listItem.focus();
+    await context.userEvent.keyboard("{ArrowDown}");
+    await expect(document.activeElement).not.toBe(listItem);
+    await context.userEvent.click(row("sluggo"));
+    await expect(pane.findByText(directText)).resolves.toBeVisible();
+    await expect(row("sluggo")).toHaveAttribute("aria-current", "true");
+    await context.userEvent.keyboard("{Escape}");
+    await expect(pane.queryByText(directText)).not.toBeInTheDocument();
+    await context.userEvent.click(canvas.getByRole("button", { name: "record club" }));
+    await expect(pane.findByText(groupText)).resolves.toBeVisible();
+    await context.userEvent.click(pane.getByRole("button", { name: t("groups-detail") }));
+    await expect(pane.findByRole("region", { name: t("groups-detail") })).resolves.toBeVisible();
+    const search = canvas.getByRole("searchbox", { name: t("directory-search") });
+    await context.userEvent.type(search, "freq");
+    await expect(canvas.queryByRole("button", { name: t("apps-open", { app: "skein" }) })).not.toBeInTheDocument();
+    await context.userEvent.clear(search);
+    // apps are rows of the same list, so arrows move between its list items.
+    const app = canvas.getByRole("button", { name: t("apps-open", { app: "freqhole" }) });
+    const appItem = app.closest<HTMLElement>('[role="listitem"]')!;
+    appItem.focus();
+    await context.userEvent.keyboard("{ArrowDown}");
+    await waitFor(() => expect(document.activeElement).toContainElement(
+      canvas.getByRole("button", { name: t("apps-open", { app: "skein" }) })));
+    await context.userEvent.click(app);
+    await expect(pane.findByRole("heading", { name: "freqhole" })).resolves.toBeVisible();
+  },
+};
+
+export const Workspace1280: Story = {
+  name: "workspace / 1280px / 1 and 500 messages",
+  args: { width: 1280 },
+  play: async context => {
+    const { host, frame, composer, viewport } = workspace(context);
+    await waitFor(() => expect(frame).toHaveAttribute("data-layout", "wide"));
+    await expect(host.getBoundingClientRect().width).toBe(1280);
+    const { row } = await peopleList(context);
+    await context.userEvent.click(row("sluggo"));
+    await waitFor(() => expect(composer()).toBeVisible());
+    const y = composer().getBoundingClientRect().y;
+    await context.userEvent.click(row("rollo"));
+    await waitFor(() => expect(viewport().scrollHeight).toBeGreaterThan(viewport().clientHeight));
+    await expect(composer().getBoundingClientRect().y).toBeCloseTo(y, 0);
+    await expect(composer().getBoundingClientRect().bottom).toBeCloseTo(host.getBoundingClientRect().bottom, 0);
+  },
+};
+
+export const WorkspaceResize: Story = {
+  name: "workspace / selection survives resize",
+  args: { width: 360 },
+  play: async context => {
+    const { canvas, host, frame, trigger, composer } = workspace(context);
+    await waitFor(() => expect(trigger()).toBeVisible());
+    await context.userEvent.click(trigger());
+    const { row } = await peopleList(context);
+    await context.userEvent.click(row("sluggo"));
+    const input = await canvas.findByRole("textbox");
+    await context.userEvent.type(input, "unfinished");
+    const initial = composer();
+    for (const [width, layout] of [[720, "wide"], [360, "narrow"], [1280, "wide"]] as const) {
+      host.style.width = `${width}px`;
+      await waitFor(() => expect(frame).toHaveAttribute("data-layout", layout));
+      await expect(canvas.getByText(directText, { selector: ".hx-chat-messages__text" })).toBeVisible();
+      await expect(input).toHaveValue("unfinished");
+      await expect(composer()).toBe(initial);
+      await expect(input).toHaveFocus();
+    }
+  },
+};
 
 export const Direct: Story = {
   play: async (context) => {

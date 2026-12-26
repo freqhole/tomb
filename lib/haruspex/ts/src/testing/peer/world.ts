@@ -16,7 +16,7 @@ import type { SocialSnapshot, SocialStore } from "../../social/core/contracts.js
 import type { Transport } from "../../transport/ports.js";
 import { addressIdentity, cast, castAddressSigner, castByKey, createSeqIds } from "./cast.js";
 import { createScenarioPeer } from "./adapter.js";
-import type { SealedChatWorld } from "./chat/sealed.js";
+import type { SealedChatWorld } from "./chat/adapter.js";
 import { createManualClock } from "./clock.js";
 import type { PeerSetup } from "./declared.js";
 import { createLoopbackNetwork } from "./loopback.js";

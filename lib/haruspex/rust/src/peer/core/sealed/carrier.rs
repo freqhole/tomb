@@ -8,16 +8,16 @@ use async_trait::async_trait;
 use crate::{
     identity::PeerKey,
     protocol::{RelayMessage, RelayWireItem},
-    relay::{RelayTarget, relay_kind},
+    relay::{relay_kind, RelayTarget},
     seal::{HeldItem, MLS_KIND},
 };
 
 use super::{
     super::{
-        Context, PeerError,
-        chat::{CarrierReceipt, ChatCarrierEnvelope, CiphertextCarrier, unframe},
+        chat::{unframe, CarrierReceipt, ChatCarrierEnvelope, CiphertextCarrier},
         frame::{self, WireMessage},
-        relay::{self, PreparedItem, hand_off_item},
+        relay::{self, hand_off_item, PreparedItem},
+        Context, PeerError,
     },
     greet,
 };

@@ -15,6 +15,7 @@ import { BackButton, Button } from "../primitives/index.js";
 import type { MenuAction } from "../patterns/menu/index.jsx";
 import { Row } from "../patterns/row/index.jsx";
 import { SearchField } from "../patterns/search-field/index.jsx";
+import { WorkspaceDetail, WorkspaceLayout } from "../social-panel/workspace-layout.jsx";
 
 type OwnedGroup = PeerGroupsSnapshot["owned"][number];
 type MemberGroup = PeerGroupsSnapshot["memberOf"][number];
@@ -58,6 +59,7 @@ export function GroupPanel(props: GroupPanelProps) {
   const [creating, setCreating] = createSignal(false);
   const [memberQuery, setMemberQuery] = createSignal("");
   const profiles = useContext(PersonProfiles);
+  const layout = useContext(WorkspaceLayout);
   const detailId = createUniqueId();
   let root: HTMLDivElement | undefined;
   const visibleMembers = (group: OwnedGroup) => {
@@ -68,7 +70,7 @@ export function GroupPanel(props: GroupPanelProps) {
   };
   // members without a profile to open still offer their actions from a plain click.
   const openMemberMenu = (id: string) => {
-    const trigger = root?.querySelector<HTMLElement>(`[data-member="${CSS.escape(id)}"] [data-row-trigger]`);
+    const trigger = (layout?.wide() ? layout.pane() : root)?.querySelector<HTMLElement>(`[data-member="${CSS.escape(id)}"] [data-row-trigger]`);
     const box = trigger?.getBoundingClientRect();
     if (trigger && box) trigger.dispatchEvent(new MouseEvent("contextmenu", {
       bubbles: true, cancelable: true, clientX: box.left + box.width / 2, clientY: box.top + box.height / 2,
@@ -164,6 +166,7 @@ export function GroupPanel(props: GroupPanelProps) {
   const open = (id: string, action: "open" | "invite" | "rename" | "delete" | "leave" = "open") => {
     const group = list().find(row => row.group.id === id)?.group;
     if (!group) return;
+    layout?.activate?.();
     setError(undefined);
     setLastOpened(id);
     setInvitePicker(action === "invite");
@@ -173,7 +176,7 @@ export function GroupPanel(props: GroupPanelProps) {
     setLeaveConfirm(action === "leave");
     props.onSelectedIdChange(id);
     if (action !== "open") queueMicrotask(() => {
-      root?.querySelector<HTMLElement>(`[data-group-action="${action}"]`)?.focus();
+      (layout?.wide() ? layout.pane() : root)?.querySelector<HTMLElement>(`[data-group-action="${action}"]`)?.focus();
     });
   };
   const menu = ({ group, owned }: PanelGroup): readonly MenuAction[] => [
@@ -189,19 +192,19 @@ export function GroupPanel(props: GroupPanelProps) {
       <Show when={errorText()}>{message => <p role="alert">{message()}</p>}</Show>
       <LimitNotice limit="pendingInvites" limits={props.limits} />
       <LimitNotice limit="groups" limits={selected() ? undefined : props.limits} />
-      <div hidden={Boolean(selected() || creating())}>
+      <div hidden={Boolean(!layout?.wide() && (selected() || creating()))}>
           {props.children({
             get list() { return list(); },
             get busy() { return busy(); },
             get selectedId() { return lastOpened(); },
             open,
-            create: () => { setError(undefined); setCreating(true); },
+            create: () => { closeDetail(); setError(undefined); setCreating(true); },
             menu,
             inviteGroups: id => props.snapshot.owned.filter(group => canInvite(group, id)),
             invite: (group, friend, onSuccess) => { void invite(group, friend, onSuccess); },
           })}
       </div>
-      <Show when={creating()}>
+      <Show when={creating()}><WorkspaceDetail>
           <CreateGroupSheet saving={busy()} pictures={!!props.groups.setAvatar} onCancel={closeCreate}
             onCreate={draft => {
               const accent = accentFromHex(draft.accent ?? "");
@@ -211,7 +214,7 @@ export function GroupPanel(props: GroupPanelProps) {
                 ...(accent === undefined ? {} : { accent }),
               }), closeCreate);
             }} />
-      </Show>
+      </WorkspaceDetail></Show>
       <Show when={selected()?.id} keyed>{selectedId => {
         // keyed by id with the last group kept, so closing the detail never reads a stale value mid-update.
         let last = selected() as Group;
@@ -220,7 +223,7 @@ export function GroupPanel(props: GroupPanelProps) {
           if (current) last = current;
           return last;
         };
-        return (
+        return <WorkspaceDetail>
         <section class="hx-flow hx-group-panel__detail" data-back-layout aria-label={t("groups-detail")}>
           <BackButton label={t("groups-back")} onClick={back} />
           <HxPresentationCard card={group()} heading kindLabel={t("presentation-card-group")} />
@@ -365,7 +368,7 @@ export function GroupPanel(props: GroupPanelProps) {
             </section>
           </Show>
         </section>
-      );
+      </WorkspaceDetail>;
       }}</Show>
     </div>
   );

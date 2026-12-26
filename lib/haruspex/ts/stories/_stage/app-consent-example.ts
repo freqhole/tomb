@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 import type { ConnectedAppView, ConsentRequestView } from "@freqhole/haruspex/solid/ui";
-import { freqholeIcon, skeinIcon } from "../_data/apps/sample-apps";
+import { skeinIcon } from "../_data/apps/sample-apps";
 
 export const appConsentRequest: ConsentRequestView = {
   id: "record-club-player", app: "record club player", reason: "show your saved records and let you update the list from the player.",
@@ -10,7 +10,7 @@ export const appConsentRequest: ConsentRequestView = {
 
 // icon and description are story-only until app registrations carry them (a follow-up).
 export const connectedApps: readonly ConnectedAppView[] = [
-  { id: "freqhole", app: "freqhole", icon: freqholeIcon, description: "your music library: songs, albums and shared playlists.", read: ["profile", "friends"], write: ["music shares"], expires: "never" },
+  { id: "freqhole", app: "freqhole", icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", description: "your music library: songs, albums and shared playlists.", read: ["profile", "friends"], write: ["music shares"], expires: "never" },
   { id: "skein", app: "skein", icon: skeinIcon, description: "group chat threads for your friends and groups.", read: ["profile", "groups"], write: ["messages"], expires: "never" },
   { id: "record-shelf", app: "record shelf", read: ["saved records"], write: [], expires: "2027-01-15" },
 ];

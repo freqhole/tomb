@@ -117,6 +117,13 @@ export async function createWelcomeDemoWorld() {
         if (!sent.ok) throw new Error(`could not queue sample chat with ${name}: ${sent.reason}`);
         await settleScenario(world.env);
       }
+      // one reply nancy has not read yet, so the unread badges have something to show.
+      const sluggo = world.peers.sluggo.chat;
+      const reply = await sluggo.open(cast.nancy.key);
+      if (!reply.ok) throw new Error(`could not open sluggo's reply chat: ${reply.reason}`);
+      const replied = await sluggo.send(reply.value, { text: "yes! bring the crates" });
+      if (!replied.ok) throw new Error(`could not queue sluggo's reply: ${replied.reason}`);
+      await settleScenario(world.env);
     }
     return world;
   } catch (error) {

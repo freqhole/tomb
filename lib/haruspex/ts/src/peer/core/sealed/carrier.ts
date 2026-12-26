@@ -8,8 +8,14 @@ import type { HeldItem } from "../../../seal/wasm/index.js";
 import type { CiphertextCarrier } from "../../chat.js";
 import { unframe } from "../chat/seal.js";
 import type { CoreContext } from "../context.js";
-import { encodeWire } from "../relay/session.js";
-import type { Greeted } from "./service.js";
+import { encodeWire, type WireMessage } from "../relay/session.js";
+
+/** a dialed stream past hello, both sides agreeing on the ticket exchange. */
+export interface Greeted {
+  send(frame: Uint8Array): Promise<void>;
+  next(): Promise<WireMessage | undefined>;
+  close(): void;
+}
 
 type Greet = (identity: PeerKey, device: PeerKey) => Promise<Greeted | undefined>;
 

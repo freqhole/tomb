@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, onMount, Show, useContext } from "solid-js";
 import { parsePeerKey, type PeerKey } from "../../../identity/foundation/index.js";
 import type { FriendAction, FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import { friendDetailView } from "../../../panel/view-models/friend-detail.js";
@@ -7,6 +7,7 @@ import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { findApp, type AppDirectory, type AppView } from "../apps/app-directory.js";
 import { AppDetail } from "../apps/app-detail.jsx";
 import { AddFriendSheet } from "../friends/add-friend-sheet.jsx";
+import type { AppRowView } from "../apps/app-row.jsx";
 import type { FriendAppView } from "../friends/friend-detail.jsx";
 import { FriendsMixed } from "../friends/friends-mixed.jsx";
 import type { PeopleRows } from "../friends/people-rows.js";
@@ -16,9 +17,10 @@ import { useT } from "../i18n/context.jsx";
 import { Menu, type MenuAction } from "../patterns/menu/index.jsx";
 import { Screen } from "../patterns/screen/index.jsx";
 import { sharedGroupNames } from "../people/person-profile-ref.jsx";
-import { Button } from "../primitives/index.js";
+import { BadgeCount, Button } from "../primitives/index.js";
 import { LimitNotice } from "../shared/limit-notice.jsx";
 import { FriendDetailPanel, type FriendDetailEntry } from "./friend-detail-panel.jsx";
+import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 
 export function FriendsTab(props: {
   model: FriendListViewModel;
@@ -34,6 +36,7 @@ export function FriendsTab(props: {
   separateGroups?: boolean;
   rows?: PeopleRows;
   requestedProfile?: string;
+  activeFriend?: string;
   onProfileOpened?: () => void;
   appsOf?: (personId: string) => readonly FriendAppView[] | undefined;
   /** the apps the host knows; a profile's app rows open their detail. */
@@ -43,8 +46,17 @@ export function FriendsTab(props: {
   startConversation?: (personId: string) => void;
   groupChatUnavailable?: boolean;
   canOpenGroupChat?: (id: string) => boolean;
+  /** unread messages in the direct chat with a friend, badged on their row in the wide layout. */
+  unreadOf?: (personId: string) => number;
+  /** the last message in the direct chat with a friend, shown on their row in the wide layout. */
+  previewOf?: (personId: string) => string | undefined;
+  /** the host's apps, listed in their own section of the wide layout's list. */
+  apps?: readonly AppRowView[];
+  selectedApp?: string;
+  onOpenApp?: (id: string) => void;
 }) {
   const t = useT();
+  const layout = useContext(WorkspaceLayout);
   const [peerId, setPeerId] = createSignal("");
   const [intro, setIntro] = createSignal("");
   const [invalid, setInvalid] = createSignal(false);
@@ -79,13 +91,22 @@ export function FriendsTab(props: {
   const allTags = createMemo(() => [...new Set(friends().flatMap(friend => friend.tags ?? []))].sort((a, b) => a.localeCompare(b)));
   const sharedGroups = createMemo(() => sharedGroupNames(props.groups));
   let listHost: HTMLDivElement | undefined;
+  // in the wide layout the search, primary action and filters sit in the sidebar head.
+  const toolsHost = () => layout?.wide() ? layout.head?.() : undefined;
   const closeForm = () => {
     setForm(undefined);
-    queueMicrotask(() => listHost?.querySelector<HTMLElement>("[data-search-action] button")?.focus());
+    queueMicrotask(() => (toolsHost() ?? listHost)?.querySelector<HTMLElement>("[data-search-action] button")?.focus());
   };
   const openForm = (next: "add" | "scan") => {
+    layout?.activate?.();
+    if (layout?.wide()) {
+      setShowing(false);
+      setInviteTarget(undefined);
+      props.rows?.closeThread?.();
+      props.onSelectedGroupChange(undefined);
+    }
     setForm(next);
-    queueMicrotask(() => listHost?.parentElement?.querySelector<HTMLElement>(next === "add"
+    queueMicrotask(() => (layout?.wide() ? layout.pane() : listHost?.parentElement)?.querySelector<HTMLElement>(next === "add"
       ? '[data-tour="friend-id"]' : '[data-screen-header] button')?.focus({ preventScroll: true }));
   };
   const back = () => {
@@ -109,6 +130,13 @@ export function FriendsTab(props: {
 
   const openProfile = (id: string, next: FriendDetailEntry = "profile") => {
     if (!props.manage) return;
+    layout?.activate?.();
+    if (layout?.wide()) {
+      setForm(undefined);
+      setInviteTarget(undefined);
+      props.rows?.closeThread?.();
+      props.onSelectedGroupChange(undefined);
+    }
     setEntry(next);
     setOpened(id);
     setShowing(true);
@@ -140,9 +168,17 @@ export function FriendsTab(props: {
         {
           id: "group", label: t("friends-menu-group"), disabled: props.busy || !groups?.inviteGroups(id).length,
           onSelect: () => {
+            layout?.activate?.();
+            if (layout?.wide()) {
+              setShowing(false);
+              setForm(undefined);
+              props.rows?.closeThread?.();
+              props.onSelectedGroupChange(undefined);
+            }
             setOpened(id);
             setInviteTarget(friend);
-            queueMicrotask(() => listHost?.parentElement?.querySelector<HTMLElement>('[data-friend-group-picker] button')?.focus());
+            queueMicrotask(() => (layout?.wide() ? layout.pane() : listHost?.parentElement)
+              ?.querySelector<HTMLElement>('[data-friend-group-picker] button')?.focus());
           },
         },
         { id: "remove", label: t("friends-detail-remove"), danger: true, disabled: props.busy, onSelect: () => openProfile(id, "remove") },
@@ -152,25 +188,62 @@ export function FriendsTab(props: {
     ];
   };
   const openFriendRow = (id: string) => {
+    if (layout?.wide()) setForm(undefined);
+    if (layout?.wide() && !props.rows && props.startConversation) {
+      setOpened(id);
+      props.startConversation(id);
+      return;
+    }
+    layout?.activate?.();
+    if (layout?.wide() && props.rows) {
+      setShowing(false);
+      setOpenApp(undefined);
+      setLastApp(undefined);
+      props.onSelectedGroupChange(undefined);
+    }
     setOpened(id);
     const activate = props.rows?.openFriend ?? ((_friend, profile) => profile());
     activate(() => friends().find(friend => friend.person.id === id), () => openProfile(id), () => sharedGroups().get(id));
   };
+  const actions = (groups?: Parameters<GroupPanelProps["children"]>[0]) =>
+    <Menu label={t("friends-add-actions")} icon="plus" variant="primary" tourId="friend-actions" disabled={props.busy}
+      items={[
+        { id: "friend", label: t("friends-add-title"), tourId: "add-friend", onSelect: () => openForm("add") },
+        ...(groups ? [{ id: "group", label: t("groups-new"), onSelect: () => { layout?.activate?.(); groups.create(); } }] : []),
+        { id: "scan", label: t("friends-add-scan"), onSelect: () => openForm("scan") },
+        ...(layout?.wide() && (props.rows || props.startConversation) ? [{
+          id: "chat", label: t("chat-conversations-new"), onSelect: () => {
+            layout.setQuery?.("");
+            queueMicrotask(() => toolsHost()?.querySelector<HTMLInputElement>('[type="search"]')?.focus());
+          },
+        }] : []),
+      ]} />;
   const renderList = (groups?: Parameters<GroupPanelProps["children"]>[0]) => <>
-    <div hidden={Boolean(form() || openFriend() || inviteTarget())} ref={element => { listHost = element; }}>
+    <div hidden={Boolean(!layout?.wide() && (form() || openFriend() || inviteTarget()))} ref={element => { listHost = element; }}>
       <LimitNotice limit="friends" limits={props.limits} />
-      <FriendsMixed model={props.model} selectedId={opened()} groupsOf={id => sharedGroups().get(id)}
+      <FriendsMixed model={props.model} query={layout?.wide() ? layout.query?.() ?? "" : undefined}
+        onQueryChange={layout?.wide() ? value => layout.setQuery?.(value) : undefined}
+        searchLabel={layout?.wide() ? t("directory-search") : undefined} toolsHost={toolsHost()}
+        unreadOf={layout?.wide() && !props.rows && props.unreadOf ? friend => {
+          const count = props.unreadOf?.(friend.person.id) ?? 0;
+          return count > 0 && <span class="hx-chat-inline__badge">
+            <BadgeCount count={count} offset="none" label={t("chat-conversations-unread", { count })}>{null}</BadgeCount>
+          </span>;
+        } : undefined}
+        previewOf={layout?.wide() && !props.rows && props.previewOf ? friend => props.previewOf?.(friend.person.id) : undefined}
+        appList={props.apps} selectedAppId={props.selectedApp} onOpenApp={app => {
+          setForm(undefined);
+          setShowing(false);
+          setInviteTarget(undefined);
+          props.onOpenApp?.(app.id ?? app.app);
+        }}
+        selectedId={layout?.wide() ? props.activeFriend ?? (layout.active?.() ? opened() : undefined) : opened()} groupsOf={id => sharedGroups().get(id)}
         presentation={props.rows} onOpenProfile={openProfile} onOpen={openFriendRow}
         appsOf={props.appsOf ? friend => props.appsOf?.(friend.person.id)?.map(entry => entry.app) ?? [] : undefined}
         friendMenu={friend => friendMenu(friend, groups)} groupMenu={groups?.menu}
         groupList={props.separateGroups ? undefined : groups?.list}
-        searchAction={<Menu label={t("friends-add-actions")} icon="plus" variant="primary" tourId="friend-actions" disabled={props.busy}
-          items={[
-            { id: "friend", label: t("friends-add-title"), tourId: "add-friend", onSelect: () => openForm("add") },
-            ...(groups ? [{ id: "group", label: t("groups-new"), onSelect: groups.create }] : []),
-            { id: "scan", label: t("friends-add-scan"), onSelect: () => openForm("scan") },
-          ]} />}
-        emptyAction={<div class="hx-actions">
+        searchAction={actions(groups)}
+        emptyAction={!layout?.wide() && <div class="hx-actions">
           <Show when={groups}>{api => <Button variant="secondary" disabled={props.busy} onClick={() => api().create()}>{t("groups-new")}</Button>}</Show>
           <Button variant="secondary" disabled={props.busy} onClick={() => openForm("scan")}>{t("friends-add-scan")}</Button>
           <Button variant="primary" data-tour="add-friend" disabled={props.busy} onClick={() => openForm("add")}>{t("friends-list-empty-add")}</Button>
@@ -189,7 +262,7 @@ export function FriendsTab(props: {
       </Show>
       <p role="status" data-visually-hidden>{copied() ? t("friends-detail-copied") : ""}</p>
     </div>
-    <Show when={inviteTarget()}>{friend =>
+    <Show when={inviteTarget()}>{friend => <WorkspaceDetail>
       <div data-friend-group-picker>
         <Screen title={t("friends-menu-group")} onBack={back} backLabel={t("friends-list-title")}>
           <For each={groups?.inviteGroups(friend().person.id)} fallback={<p>{t("friends-menu-no-groups")}</p>}>
@@ -197,9 +270,9 @@ export function FriendsTab(props: {
               onClick={() => groups?.invite(group, friend(), back)}>{group.name}</Button>}
           </For>
         </Screen>
-      </div>
+      </div></WorkspaceDetail>
     }</Show>
-    <div ref={element => { detailHost = element; }} hidden={!openFriend()}>
+    <Show when={openFriend()}><WorkspaceDetail><div ref={element => { detailHost = element; }}>
       <Show when={!openApp() && openFriend()}>{friend => (
         <FriendDetailPanel friend={friend()} detail={detail(friend().person.id)} allTags={allTags()}
           entry={lastApp() ? undefined : entry()} onBack={back}
@@ -214,16 +287,16 @@ export function FriendsTab(props: {
       <Show when={openFriend() && appView()}>{app => (
         <AppDetail app={app()} actions={props.appDirectory} username={props.self?.name} selfId={props.self?.id} onBack={closeApp} />
       )}</Show>
-    </div>
-    <Show when={form() === "add"}>
+    </div></WorkspaceDetail></Show>
+    <Show when={form() === "add"}><WorkspaceDetail>
       <LimitNotice limit="friends" limits={props.limits} />
       <Show when={invalid()}><p role="alert">{t("panel-add-id-invalid")}</p></Show>
       <AddFriendSheet idOnly hideScanner model={{ state: props.busy ? "pending" : "composing", tab: "id",
         introduction: intro(), peerId: peerId(), status: props.busy ? t("requests-status-sending") : "", detail: "" }}
         onPeerIdChange={value => { setPeerId(value); setInvalid(false); }} onIntroductionChange={setIntro}
         onSend={friendsFull() ? undefined : () => { void send(); }} onCancel={closeForm} />
-    </Show>
-    <Show when={form() === "scan"}>
+    </WorkspaceDetail></Show>
+    <Show when={form() === "scan"}><WorkspaceDetail>
       <Screen title={t("friends-add-scan")} onBack={closeForm}>
         <Show when={cameraSupported()} fallback={<p>{t("friends-add-scan-camera-unavailable")}</p>}>
           <PeerIdScanner onClose={closeForm} onScan={value => {
@@ -233,7 +306,7 @@ export function FriendsTab(props: {
           }} />
         </Show>
       </Screen>
-    </Show>
+    </WorkspaceDetail></Show>
   </>;
 
   return <Show when={props.groups && props.groupApi} fallback={renderList()}>{api =>
@@ -241,7 +314,7 @@ export function FriendsTab(props: {
       showChatUnavailable={props.groupChatUnavailable}
       canOpenChat={props.canOpenGroupChat}
       onOpenChat={group => props.rows?.openGroup(group, () => props.onSelectedGroupChange(group.id))}
-      selectedId={() => props.separateGroups ? undefined : props.selectedGroupId()}
+      selectedId={() => props.separateGroups && (!layout?.wide() || !layout.active?.()) ? undefined : props.selectedGroupId()}
       onSelectedIdChange={props.onSelectedGroupChange}>{renderList}</GroupPanel>
   }</Show>;
 }

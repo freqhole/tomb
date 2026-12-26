@@ -1,4 +1,4 @@
-import { SocialPanel } from "../../../ts/src/solid/ui/index.js";
+import { Workspace } from "../../../ts/src/solid/ui/index.js";
 import type { RemotePeer } from "../../../ts/src/peer/peer.js";
 import type { Peer } from "../../../ts/src/peer/api.js";
 import { createSignal, onCleanup, onMount } from "solid-js";
@@ -8,18 +8,14 @@ import { shellErrors } from "./shell.js";
 
 export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
   const [error, setError] = createSignal<string>();
-  const [name, setName] = createSignal("hello tauri");
   onMount(() => {
     void invoke<string | null>("startup_error")
       .then((value) => value && setError(value))
-      .catch(() => undefined);
+      .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
     const updateName = () => {
       void props.peer
         .snapshot()
-        .then((snapshot) => {
-          setName(snapshot.self.name);
-          return getCurrentWindow().setTitle(snapshot.self.name);
-        })
+        .then((snapshot) => getCurrentWindow().setTitle(snapshot.self.name))
         .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
     };
     updateName();
@@ -31,11 +27,8 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
   onCleanup(() => shellErrors.removeEventListener("error", onShellError));
   return (
     <main class="app-shell">
-      <header class="app-header">
-        <p class="eyebrow">hello {name()}!</p>
-        {error() && <p role="alert">{error()}</p>}
-      </header>
-      <SocialPanel peer={props.peer} chat="tab" />
+      {error() && <p role="alert">{error()}</p>}
+      <Workspace peer={props.peer} chat="tab" />
     </main>
   );
 }

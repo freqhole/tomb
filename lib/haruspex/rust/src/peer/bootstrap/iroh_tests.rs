@@ -697,6 +697,10 @@ async fn seeded_ignored_identity_suppresses_without_a_reply() {
     let clock = Arc::new(ManualClock::default());
     let messages = Arc::new(Mutex::new(Vec::new()));
     let sluggo = seeded_peer("sluggo", &network, clock.clone(), messages.clone(), false).await;
+    let before = sluggo.snapshot().await.unwrap().social.pending_requests;
+    assert!(before
+        .iter()
+        .all(|request| request.body.status != FriendRequestStatus::Pending));
     let fritzi = seeded_peer("fritzi", &network, clock, messages, false).await;
     fritzi
         .add_friend(sluggo.snapshot().await.unwrap().social.local_peer, None)
@@ -704,7 +708,7 @@ async fn seeded_ignored_identity_suppresses_without_a_reply() {
         .unwrap();
     network.settle().await.unwrap();
     let sluggo = sluggo.snapshot().await.unwrap();
-    assert!(sluggo.social.pending_requests.is_empty());
+    assert_eq!(sluggo.social.pending_requests, before);
     assert!(sluggo
         .findings
         .iter()
@@ -914,7 +918,7 @@ async fn linked_bootstrap_starts_sync_and_learns_existing_friends() {
     let BootstrapState::Ready { peer: fresh_peer } = fresh_bootstrap.state() else {
         panic!("fresh identity did not reach ready");
     };
-    assert!(fresh_peer.sync_devices().await.is_err());
+    fresh_peer.sync_devices().await.unwrap();
 }
 
 #[tokio::test]

@@ -11,6 +11,7 @@ export {
   type SocialPanelFlyoutProps,
   type SocialPanelFlyoutRenderProps,
 } from "./social-panel/social-panel.jsx";
+export { Workspace, type WorkspaceProps } from "./social-panel/workspace.jsx";
 export type { SocialPanelConfig } from "./social-panel/tabs.jsx";
 export { navigate, type SocialPanelRoute, type SocialPanelTarget } from "./social-panel/route.js";
 export type { InlineChatData } from "./chat/inline/chat-inline.jsx";
@@ -206,6 +207,7 @@ export { RelaySettings, type RelaySettingsProps } from "./settings/relay-setting
 export type { ReachabilityView, RelaySettingsView } from "../../panel/view-models/settings.js";
 export { ConnectionRow, type ConnectionRowClasses, type ConnectionRowProps, type ConnectionStatus } from "./settings/connection-row.jsx";
 export { BackupRow, type BackupRowClasses, type BackupRowProps, type BackupStatus } from "./settings/backup-row.jsx";
+export { BackupSettings } from "./settings/backup-settings.jsx";
 export {
   DangerZone,
   DestroyConfirmSheet,

@@ -7,11 +7,13 @@ DeviceRef
 Effects
 Gate
 HeldItem
+IntentPolicy
 ManagedSeal
 ManagedSealOptions
 Notice
 OutItem
 PendingDevice
+RotationOptions
 SealErrorCode
 SealInit
 SealManager

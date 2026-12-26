@@ -23,8 +23,12 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-function replay(raw: string, check: (root: HTMLElement) => void): Story {
-  const scenario = parseScenario(JSON.parse(raw));
+function replay(raw: string, check: (root: HTMLElement) => void, isolateSender = false): Story {
+  const parsed = parseScenario(JSON.parse(raw));
+  const scenario = isolateSender ? {
+    ...parsed,
+    steps: parsed.steps.flatMap(step => "online" in step && step.online === "sluggo" ? [{ offline: "nancy" as const }, step] : [step]),
+  } : parsed;
   return {
     args: { scenario },
     play: async ({ canvasElement, userEvent }) => {
@@ -52,7 +56,7 @@ export const OfflineRequestViaRelay = replay(offlineRequest, root => {
 export const RelayRefusesStranger = replay(stranger, root => {
   expect(trace(root, "handed_to_relay", '[data-result="refused"]')).toHaveLength(1);
   expect(trace(root, "held")).toHaveLength(0);
-});
+}, true);
 export const RelayCannotForge = replay(cannotForge, root => {
   expect(trace(root, "dropped", `${emittedBy("sluggo")}[data-result="friend_proof_invalid"]`)).toHaveLength(1);
 });

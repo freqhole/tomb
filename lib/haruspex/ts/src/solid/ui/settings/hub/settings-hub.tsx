@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, For, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Show, useContext } from "solid-js";
 import { useT } from "../../i18n/context.jsx";
 import { SearchField } from "../../patterns/search-field/index.jsx";
 import { BackButton, PrimitiveEmptyState } from "../../primitives/index.js";
@@ -9,6 +9,7 @@ import { DangerZone } from "../danger-zone.jsx";
 import { ToggleRow } from "../toggle-row.jsx";
 import { BackupSettings } from "../backup-settings.jsx";
 import type { PeerBackup } from "../../../../peer/backup.js";
+import { WorkspaceDetail, WorkspaceLayout } from "../../social-panel/workspace-layout.jsx";
 
 export type SettingsHubScreen = "reachability" | "presence" | "requests" | "connections" | "security" | "backup" | "erase";
 export type SettingsReachability = "everyone" | "friends" | "nobody";
@@ -123,6 +124,7 @@ interface HubRow {
 
 export function SettingsHub(props: SettingsHubProps) {
   const t = useT();
+  const layout = useContext(WorkspaceLayout);
   const id = createUniqueId();
   let root: HTMLDivElement | undefined;
   const firstRun = () => props.mode === "first-run";
@@ -244,7 +246,7 @@ export function SettingsHub(props: SettingsHubProps) {
   createEffect(() => {
     const activeScreen = screen();
     const firstRunQuestion = props.mode === "first-run" ? props.firstRunQuestion : undefined;
-    if (activeScreen || firstRunQuestion) {
+    if ((activeScreen && !layout?.wide()) || firstRunQuestion) {
       queueMicrotask(() => {
         (root?.querySelector<HTMLInputElement>('input[type="radio"]:checked') ?? root?.querySelector<HTMLButtonElement>(".hx-settings-hub__back"))?.focus();
       });
@@ -262,7 +264,7 @@ export function SettingsHub(props: SettingsHubProps) {
         }
       }}
     >
-      <Show when={!screen()} fallback={
+      <Show when={screen()}><WorkspaceDetail>
         <section class="hx-settings-hub__screen">
           <div class="hx-settings-hub__screen-heading">
             <BackButton class="hx-settings-hub__back" label={t("settings-hub-back")} onClick={back} />
@@ -351,7 +353,8 @@ export function SettingsHub(props: SettingsHubProps) {
             </Show>
           </Show>
         </section>
-      }>
+      </WorkspaceDetail></Show>
+      <Show when={!screen() || layout?.wide()}>
         <Show when={firstRun()} fallback={
           <section class="hx-settings-hub__home" aria-labelledby={`${id}-title`}>
             <SearchField value={query()} onValueChange={setQuery} label={t("settings-hub-search")} />
@@ -417,6 +420,7 @@ export function SettingsHub(props: SettingsHubProps) {
         type="button"
         class={`hx-settings-hub__row${row.id === "erase" ? " hx-settings-hub__row--danger" : ""}`}
         data-settings-row={row.id}
+        aria-current={layout?.wide() && screen() === row.id ? "true" : undefined}
         data-tour={`settings-${row.id}`}
         disabled={row.disabledReason !== undefined}
         onClick={() => {

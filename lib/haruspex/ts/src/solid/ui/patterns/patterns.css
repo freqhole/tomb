@@ -114,6 +114,8 @@
   white-space: nowrap;
 }
 [data-hx-pattern="pill-bar"] button { padding-inline: var(--hx-gap-xs); }
+/* a held pill selects only itself, so the hold must not select text or open the touch callout. */
+[data-hx-pattern="pill-bar"] button { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 [data-hx-pattern="pill-bar"] button[aria-pressed="true"] [data-hxp="pill"] {
   background: var(--hx-accent);
   border-color: var(--hx-accent);

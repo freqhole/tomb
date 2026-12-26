@@ -3,7 +3,7 @@ import { WireKnockScopeSchema } from "../protocol/shared.js";
 import { appGrantRecordFromWire } from "../social/access/grant.js";
 import type { PeerAccess } from "./access.js";
 import type { AppConsent } from "./apps.js";
-import type { Channel } from "./remote.js";
+import type { Channel } from "./ports.js";
 
 const knockFailure = z.object({
   ok: z.literal(false), detail: z.string(),

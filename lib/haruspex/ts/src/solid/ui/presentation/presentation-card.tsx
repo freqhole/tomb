@@ -79,6 +79,7 @@ export function HxPresentationCard(props: {
   const name = createMemo(() => boundedText(props.card.name, PROFILE_DISPLAY_NAME_MAX_CHARS, 1));
   const bio = createMemo(() => props.summary === false ? "" : boundedText(statusLineText(props.card) ?? props.card.bio ?? props.card.description, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES));
   const picture = createMemo(() => avatarPicture(props.card));
+  const shownPicture = () => picture() !== failedPicture() && picture();
   const accent = () => avatarAccent(props.card.accent);
   const tone = () => {
     const value = props.card.accent;
@@ -90,9 +91,10 @@ export function HxPresentationCard(props: {
       <Show when={name() || picture() || props.card.initials}>
         <AvatarWithStatus presence={props.presence} classes={{ dot: props.classes?.presence }}>
           <span class="hx-person__avatar-wrap" aria-hidden="true">
+            {/* initials come from css so they never count as the visible text of a labelled trigger. */}
             <span class={joinClasses("hx-avatar", "hx-person__avatar", tone() && `hx-avatar--${tone()}`, props.classes?.avatar)}
-              style={avatarAccentStyle(accent())}>
-              <Show keyed when={picture() !== failedPicture() && picture()} fallback={props.card.initials ?? memberInitial(name())}>
+              style={avatarAccentStyle(accent())} data-glyph={shownPicture() ? undefined : props.card.initials ?? memberInitial(name())}>
+              <Show keyed when={shownPicture()}>
                 {src => <img src={src} alt="" width={48} height={48} onError={() => setFailedPicture(src)} />}
               </Show>
             </span>

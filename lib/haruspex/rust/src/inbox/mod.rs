@@ -24,9 +24,9 @@ pub use memory::MemoryInboxStore;
 pub use model::{
     dispatch_action, inbox_deterministic_id, receive_delivery, validate_app_display, ActionHandler,
     ActionResult, AppDisplay, AppDisplayError, AppEntry, AppPatch, AppVisibility, AppWrite,
-    InboxAction, InboxActionFailure, InboxError, InboxItem, InboxItemBody, InboxItemDelivery, InboxOffer,
-    InboxQuery, InboxRegistry, InboxState, InboxStore, InboxStoreError, InboxSummary, InsertResult,
-    OpenLink, OwnKeyStore, RegistryError, ShareRecipient, APP_DESCRIPTION_MAX_CHARS,
+    InboxAction, InboxActionFailure, InboxError, InboxItem, InboxItemBody, InboxItemDelivery,
+    InboxOffer, InboxQuery, InboxRegistry, InboxState, InboxStore, InboxStoreError, InboxSummary,
+    InsertResult, OpenLink, OwnKeyStore, RegistryError, ShareRecipient, APP_DESCRIPTION_MAX_CHARS,
     APP_ICON_MAX_BYTES, APP_ICON_MIME_TYPES, NO_EXPIRY_AT,
 };
 pub use share::{

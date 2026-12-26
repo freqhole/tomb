@@ -23,12 +23,22 @@ export function InboxTab(props: {
   apps?: AppDirectory;
   actions?: RequestListProps["actions"];
   onAction?: RequestListProps["onAction"];
+  /** something other than a share is still waiting and has not been marked read. */
+  unseen?: boolean;
+  /** marks the waiting requests, invitations and knocks as read; they keep their actions in the list. */
+  onMarkAllSeen?: () => void;
 }) {
   const t = useT();
   const dismissal = createShareDismissal({
     get onAction() { return props.shares?.onAction; },
     get undoMs() { return props.shares?.undoMs; },
   });
+  const unreadShares = () => Boolean(props.shares?.onMarkAllRead &&
+    props.shares.shares.some(share => share.unread && !dismissal.hidden().has(share.id)));
+  const markAllRead = () => {
+    if (unreadShares()) props.shares?.onMarkAllRead?.();
+    props.onMarkAllSeen?.();
+  };
   const extras = (): RequestListExtra[] => {
     const groups = props.groups;
     return [
@@ -74,8 +84,7 @@ export function InboxTab(props: {
       <LimitNotice limit="pendingInvites" limits={props.snapshot.limits} />
     </Show>
     <RequestList model={props.snapshot.requests} actions={props.actions} onAction={props.onAction} extras={extras()}
-      searchAction={props.shares?.onMarkAllRead && props.shares.shares.some(share => share.unread && !dismissal.hidden().has(share.id))
-        ? <MarkAllRead onClick={() => props.shares?.onMarkAllRead?.()} /> : undefined} />
+      searchAction={unreadShares() || props.unseen && props.onMarkAllSeen ? <MarkAllRead onClick={markAllRead} /> : undefined} />
     <ShareUndoToast dismissal={dismissal} />
   </>;
 }

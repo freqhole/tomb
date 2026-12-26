@@ -37,7 +37,7 @@ export function AppConsent(props: {
   return (
     <section class="hx-flow" aria-label={t("consent-region")}>
       <h2>{t("consent-asking", { app: props.request.app })}</h2>
-      <blockquote class="hx-quote">{props.request.reason}</blockquote>
+      <p><strong>{props.request.app}</strong>: {props.request.reason}</p>
       <Scopes read={props.request.read} write={props.request.write} expires={props.request.expires} />
       <Show when={props.request.status === "pending"} fallback={<p role="status">{outcome()}</p>}>
         <div class="hx-actions">

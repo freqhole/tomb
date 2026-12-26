@@ -35,7 +35,13 @@ export interface ShareListProps {
 export function MarkAllRead(props: { onClick: () => void }) {
   const t = useT();
   return <Tooltip description={t("inbox-mark-all-read")} variant="ghost" data-icon-only aria-label={t("inbox-mark-all-read")}
-    onClick={() => props.onClick()}><Icon name="check-all" /></Tooltip>;
+    onClick={event => {
+      // the button leaves once nothing is unread, so hand focus to the search beside it instead of the page.
+      let scope = event.currentTarget.parentElement;
+      while (scope && !scope.querySelector('input[type="search"]')) scope = scope.parentElement;
+      props.onClick();
+      scope?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    }}><Icon name="check-all" /></Tooltip>;
 }
 
 const UNREAD = "unread";

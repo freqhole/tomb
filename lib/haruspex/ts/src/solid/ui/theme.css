@@ -31,6 +31,7 @@
 @import "./friends/friend-row.css";
 @import "./friends/friend-detail.css";
 @import "./panel-shell/panel-shell.css";
+@import "./social-panel/workspace.css";
 @import "./profile/accent-swatch-row.css";
 @import "./profile/profile.css";
 @import "./profile/avatar-picker.css";

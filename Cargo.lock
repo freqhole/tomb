@@ -6488,6 +6488,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "necropolis-cli"
+version = "0.1.0"
+dependencies = [
+ "haruspex",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "necropolis-shell"
+version = "0.1.0"
+dependencies = [
+ "haruspex",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "nested_enum_utils"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

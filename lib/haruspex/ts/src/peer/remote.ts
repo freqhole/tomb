@@ -26,45 +26,14 @@ import type { ShareCounts } from "./shares.js";
 import type {
   LocalPeer, Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerFinding, PeerResult, PeerSnapshot, ProfileUpdateError,
 } from "./api.js";
-import type { Cancel } from "./ports.js";
+import type { BridgeReply, Cancel, Channel } from "./ports.js";
 import { projectSnapshot } from "./snapshot.js";
 import { createRemoteChat, wireChatThread } from "./chat-remote.js";
 import { createRemoteNotifications, wireInboxCounts, wireShareCounts } from "./notifications-remote.js";
 import { createRemoteAccess, wireAccess } from "./access-remote.js";
 import type { SettingsPatch } from "./core/settings/rules.js";
 
-export interface BridgeRequest {
-  readonly method: string;
-  readonly params: Readonly<Record<string, unknown>>;
-}
-
-export type BridgeReply =
-  | { readonly ok: true; readonly value: unknown }
-  | { readonly ok: false; readonly error: {
-    readonly code: string;
-    readonly message: string;
-    readonly capability?: string;
-    readonly profileError?: string;
-    readonly field?: string;
-    readonly setting?: string;
-    /** with code `limit_reached`: which limit, its maximum and the count it was checked against. */
-    readonly limit?: string;
-    readonly max?: number;
-    readonly current?: number;
-  } };
-
-export interface BridgeEvent {
-  readonly type: string;
-  readonly item?: unknown;
-  readonly entry?: unknown;
-  readonly notification?: unknown;
-}
-
-/** everything a shell forwards: requests one way, change events the other. */
-export interface Channel {
-  call(request: BridgeRequest): Promise<BridgeReply>;
-  onEvent(listener: (event: BridgeEvent) => void): Cancel;
-}
+export type { BridgeEvent, BridgeReply, BridgeRequest, Channel } from "./ports.js";
 
 export type RemotePeer = Pick<Peer,
   "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |

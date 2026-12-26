@@ -1,5 +1,7 @@
 import { createMemo, createSignal, Show, type Component, type JSX } from "solid-js";
+import { Portal } from "solid-js/web";
 import type { FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
+import { AppRow, type AppRowView } from "../apps/app-row.jsx";
 import { GroupRow, matchingGroups, type PanelGroup } from "../groups/group-row.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { DEFAULT_LIST_CHUNK, memorySource } from "../list/source.js";
@@ -32,7 +34,8 @@ export interface FriendListProps {
 type Item =
   | { kind: "section"; id: string; label: string; count: number; expanded: boolean }
   | { kind: "friend"; friend: FriendView; tag?: string }
-  | { kind: "group"; entry: PanelGroup };
+  | { kind: "group"; entry: PanelGroup }
+  | { kind: "app"; app: AppRowView };
 
 const live = (friend: FriendView) => friend.presence === "online" || friend.presence === "nearby";
 const displayName = (friend: FriendView) => friend.alias || friend.person.name;
@@ -40,11 +43,20 @@ const alphabetical = (a: string, b: string) => a.localeCompare(b) || (a < b ? -1
 const tagId = (tag: string) => `tag:${tag}`;
 
 export interface FriendsMixedProps extends FriendListProps {
-  /** externally searched, flat friend rows without the panel's filter controls. */
+  /** externally searched, flat friend rows without the panel's filter controls, unless `onQueryChange` is set. */
   query?: string;
+  /** keeps the sectioned list and its controls, with the search value owned by the caller. */
+  onQueryChange?: (query: string) => void;
+  searchLabel?: string;
+  /** renders the search, primary action and filters in this element instead of above the rows. */
+  toolsHost?: HTMLElement;
   groupList?: readonly PanelGroup[];
   selectedGroupId?: string;
   onOpenGroup?: (id: string) => void;
+  /** apps listed in their own section of the same list. */
+  appList?: readonly AppRowView[];
+  selectedAppId?: string;
+  onOpenApp?: (app: AppRowView) => void;
   groupUnavailable?: string;
   onOpenProfile?: (id: string) => void;
   friendMenu?: (friend: FriendView) => readonly MenuAction[];
@@ -53,6 +65,8 @@ export interface FriendsMixedProps extends FriendListProps {
   statusOf?: (friend: FriendView) => string | undefined;
   appsOf?: (friend: FriendView) => readonly string[] | undefined;
   timeOf?: (friend: FriendView) => JSX.Element;
+  /** the last message with a friend, shown on the row in place of the status. */
+  previewOf?: (friend: FriendView) => string | undefined;
   unreadOf?: (friend: FriendView) => JSX.Element;
   // the tab's primary action, shown beside the search field.
   searchAction?: JSX.Element;
@@ -64,7 +78,7 @@ export function FriendsMixed(props: FriendsMixedProps) {
   const t = useT();
   const date = useDateFormatter();
   const [query, setQuery] = createSignal("");
-  const [pills, setPills] = createSignal<string[]>(["groups", "offline"]);
+  const [pills, setPills] = createSignal<string[]>(["groups", "apps"]);
   const [expanded, setExpanded] = createSignal<ReadonlyMap<string, boolean>>(new Map());
   const friends = createMemo(() => {
     const unique = new Map<string, FriendView>();
@@ -79,7 +93,7 @@ export function FriendsMixed(props: FriendsMixedProps) {
   const options = createMemo(() => [
     ...tags().map(tag => ({ id: tagId(tag), label: tag })),
     ...(props.groupList?.length ? [{ id: "groups", label: t("groups-list") }] : []),
-    ...(friends().some(friend => !live(friend)) ? [{ id: "offline", label: t("friends-list-offline") }] : []),
+    ...(props.appList?.length ? [{ id: "apps", label: t("directory-apps") }] : []),
   ]);
   const needle = () => (props.query ?? query()).trim().toLocaleLowerCase();
   const selected = createMemo(() => {
@@ -110,7 +124,7 @@ export function FriendsMixed(props: FriendsMixedProps) {
   });
   const groups = createMemo(() => matchingGroups(props.groupList ?? [], needle(), props.presentation));
   const rows = createMemo<Item[]>(() => {
-    if (props.query !== undefined) return friends()
+    if (props.query !== undefined && !props.onQueryChange) return friends()
       .filter(friend => !needle() || [friend.alias, friend.person.name].some(name => name?.toLocaleLowerCase().includes(needle())))
       .map(friend => ({ kind: "friend", friend }));
     const result: Item[] = [];
@@ -124,26 +138,31 @@ export function FriendsMixed(props: FriendsMixedProps) {
     for (const tag of tags()) section(tagId(tag), tag, byTag.get(tag) ?? []);
     section("untagged", t("panel-untagged"), untagged);
     if (selected().has("groups")) section("groups", t("groups-list"), groups().map(entry => ({ kind: "group", entry })));
-    if (selected().has("offline")) section("offline", t("friends-list-offline"), offline, Boolean(needle()));
+    section("offline", t("friends-list-offline"), offline, Boolean(needle()));
+    if (selected().has("apps")) section("apps", t("directory-apps"), (props.appList ?? [])
+      .filter(app => !needle() || app.app.toLocaleLowerCase().includes(needle())).map(app => ({ kind: "app", app })));
     return result;
   });
   const label = () => props.ariaLabel ?? t("friends-list-title");
   const empty = () => friends().length === 0 && !props.groupList?.length;
   const source = memorySource(rows);
+  const tools = () => <div class="hx-friend-list__tools">
+    <SearchField value={props.onQueryChange ? props.query ?? "" : query()} onValueChange={props.onQueryChange ?? setQuery}
+      label={props.searchLabel ?? t("friends-list-search")} action={props.searchAction} />
+    <Show when={options().length}>
+      <PillBar label={t("friends-list-filters")} options={options()} selected={pills()} onSelectionChange={setPills} multiple />
+    </Show>
+  </div>;
 
   return <section class={joinClasses("hx-friend-list", props.class)} aria-label={label()}>
-    <Show when={!empty() && props.query === undefined}>
-      <div class="hx-friend-list__tools">
-        <SearchField value={query()} onValueChange={setQuery} label={t("friends-list-search")} action={props.searchAction} />
-        <Show when={options().length}>
-          <PillBar label={t("friends-list-filters")} options={options()} selected={pills()} onSelectionChange={setPills} multiple />
-        </Show>
-      </div>
+    <Show when={Boolean(props.onQueryChange) || !empty() && props.query === undefined}>
+      <Show when={props.toolsHost} fallback={tools()}>{host => <Portal mount={host()}>{tools()}</Portal>}</Show>
     </Show>
     <div onKeyDown={activateRow}>
       <VirtualList source={source} label={label()} estimateSize={52} windowFrom={DEFAULT_LIST_CHUNK}
         key={item => item.kind === "friend" ? `friend:${item.friend.person.id}`
-          : item.kind === "group" ? `group:${item.entry.group.id}` : `section:${item.id}`}
+          : item.kind === "group" ? `group:${item.entry.group.id}`
+          : item.kind === "app" ? `app:${item.app.id ?? item.app.app}` : `section:${item.id}`}
         empty={<EmptyState title={t(empty() ? "friends-list-empty" : "friends-list-no-match")}
           detail={empty() ? t("friends-list-empty-detail") : undefined} action={empty() ? props.emptyAction : undefined} />}>
         {row => <Show when={row()} keyed>{item => {
@@ -155,10 +174,13 @@ export function FriendsMixed(props: FriendsMixedProps) {
             unavailable={props.groupUnavailable}
             menu={props.groupMenu?.(item.entry)}
             metadata={props.presentation?.metadata("group", item.entry.group.id)} />;
+          if (item.kind === "app") return <AppRow app={item.app} selected={props.selectedAppId === (item.app.id ?? item.app.app)}
+            onOpen={props.onOpenApp ? () => props.onOpenApp?.(item.app) : undefined} />;
           const { friend, tag } = item;
           const { person, presence } = friend;
           const open = () => props.onOpen?.(person.id);
           const metadata = createMemo(() => props.presentation?.metadata("direct", person.id));
+          const preview = () => metadata()?.preview || props.previewOf?.(friend);
           const shared = () => props.groupsOf?.(person.id);
           const apps = Object.keys(person.ext ?? {});
           const lastSeen = () => {
@@ -178,9 +200,9 @@ export function FriendsMixed(props: FriendsMixedProps) {
                 <Show when={friend.alias}>{alias => <em class="hx-friend-row__alias">({alias()})</em>}</Show></span>
               <span class="hx-avatar-status__text">{t(`people-presence-${presence}`)}</span>
             </>}
-            subtitle={metadata()?.preview || summary()} meta={metadata()?.time ?? props.timeOf?.(friend) ?? lastSeen()}
+            subtitle={preview() || summary()} meta={metadata()?.time ?? props.timeOf?.(friend) ?? lastSeen()}
             detail={<>
-              <Show when={metadata()?.preview && person.status}>{statusLineText(person)}</Show>
+              <Show when={preview() && person.status}>{statusLineText(person)}</Show>
               <FriendRowChips tags={friend.tags?.filter(label => label !== tag)}
                 groups={shared()?.filter(name => name !== tag)} apps={apps} />
             </>}

@@ -8,5 +8,5 @@ pub(crate) mod groups;
 pub(crate) mod knock;
 pub(crate) mod profile;
 pub(crate) mod relay_items;
-pub(crate) mod seal_tickets;
 pub(super) mod requester_knock;
+pub(crate) mod seal_tickets;

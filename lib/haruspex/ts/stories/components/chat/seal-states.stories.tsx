@@ -44,7 +44,7 @@ export const ComposerIndicators: StoryObj<typeof meta> = {
     await userEvent.keyboard("{Escape}");
     for (const [status, label, blocked] of states) {
       const row = within(canvas.getByRole("region", { name: label }));
-      const text = t(`chat-seal-${status}`);
+      const text = status === "state-unreported" ? t("chat-seal-lock-unreported") : t(`chat-seal-${status}`);
       const indicator = row.getByRole("button", { name: text });
       const input = row.getByRole("textbox", { name: t("chat-message") });
       await expect(input).toHaveAccessibleDescription(text);

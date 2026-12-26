@@ -8,6 +8,8 @@ members = [
     "client/rathole",
     "lib/haruspex/examples/hello-tauri/src-tauri",
     "lib/haruspex/examples/hello-cli",
+    "lib/haruspex/examples/necropolis/cli",
+    "lib/haruspex/examples/necropolis/shell/src-tauri",
     "lib/haruspex/rust",
     "lib/reliquary/rust",
 ]

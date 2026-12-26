@@ -1,4 +1,4 @@
-import { createResource, createSignal, Match, Show, Switch } from "solid-js";
+import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
 import { backupCatalogKey, backupFailure, type BackupReasonCode, type BackupRestored, type PeerBackup, type PrfUnavailable } from "../../../peer/backup.js";
 import { BackupRecovery } from "../devices/backup-recovery.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
@@ -8,7 +8,11 @@ import { Loading } from "../primitives/loading/index.js";
 type ReasonKey<Code extends string> = Code extends `backup_${infer Rest}` ? ReasonKey<Rest>
   : Code extends `${infer Start}_${infer End}` ? `${Start}-${ReasonKey<End>}` : Code;
 
-export function BackupSettings(props: { backup: PeerBackup; hubName?: (id: string) => string | undefined }) {
+export function BackupSettings(props: {
+  backup: PeerBackup;
+  hubName?: (id: string) => string | undefined;
+  usage?: { used: number; allowed: number; datasets: readonly { name: string; bytes: number }[] };
+}) {
   const t = useT();
   const date = useDateFormatter();
   const [status, { mutate }] = createResource(() => props.backup.status().catch(() => backupFailure({ code: "failed" })));
@@ -16,6 +20,7 @@ export function BackupSettings(props: { backup: PeerBackup; hubName?: (id: strin
   const [code, setCode] = createSignal<string>();
   const [copyStatus, setCopyStatus] = createSignal<string>();
   const [restoring, setRestoring] = createSignal(false);
+  const [showDatasets, setShowDatasets] = createSignal(false);
   const [preview, setPreview] = createSignal<Pick<BackupRestored, "identityId" | "friends" | "generation">>();
   const [error, setError] = createSignal<string>();
   const explain = (reason: BackupReasonCode, prf?: PrfUnavailable) => {
@@ -86,12 +91,23 @@ export function BackupSettings(props: { backup: PeerBackup; hubName?: (id: strin
         <p>{t("backup-preview-not-applied")}</p>
         <Button variant="ghost" onClick={() => setPreview(undefined)}>{t("backup-preview-close")}</Button>
       </>}</Match>
+      <Match when={showDatasets() && props.usage}>{usage => <>
+        <h3>{t("backup-datasets-title")}</h3>
+        <ul><For each={usage().datasets}>{dataset => <li>{dataset.name}: {t("backup-bytes", { count: dataset.bytes })}</li>}</For></ul>
+        <Button variant="ghost" onClick={() => setShowDatasets(false)}>{t("backup-datasets-back")}</Button>
+      </>}</Match>
       <Match when={status.loading}><Loading variant="skeleton" rows={3} /></Match>
       <Match when={current()}>{value => <>
         <p role="status">{title()}</p>
         <Show when={value().hub}>{hub => <>
           <p>{t("backup-hub", { name: props.hubName?.(hub()) ?? hub() })}</p>
-          <p>{t("backup-usage-unavailable")}</p>
+          <Show when={props.usage} fallback={<p>{t("backup-usage-unavailable")}</p>}>{usage => <>
+            <label>
+              {t("backup-usage", { used: usage().used, allowed: usage().allowed })}
+              <progress max={Math.max(1, usage().allowed)} value={Math.min(usage().used, Math.max(1, usage().allowed))} />
+            </label>
+            <Button variant="ghost" onClick={() => setShowDatasets(true)}>{t("backup-datasets-open")}</Button>
+          </>}</Show>
         </>}</Show>
         <Show when={value().lastOkAt !== null}><p>{t("backup-last-ok", { when: date(value().lastOkAt) })}</p></Show>
         <Show when={value().pending}><p>{t("backup-pending")}</p></Show>

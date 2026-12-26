@@ -53,6 +53,7 @@ BackupRecoveryView
 BackupRow
 BackupRowClasses
 BackupRowProps
+BackupSettings
 BackupStatus
 Badge
 BadgeCount
@@ -397,6 +398,8 @@ VersionNotice
 VersionNoticeViewModel
 VirtualList
 VirtualListProps
+Workspace
+WorkspaceProps
 canvasResize
 checkAvatarFile
 createMessageReaction

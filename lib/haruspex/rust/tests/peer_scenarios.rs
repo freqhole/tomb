@@ -71,7 +71,10 @@ async fn shared_peer_scenarios() {
             }
         };
         let mut stepper = ScenarioStepper::new(&scenario, &world);
-        let access = path.parent().and_then(Path::file_name).and_then(|name| name.to_str())
+        let access = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
             == Some("access");
         let failure = loop {
             // these fixtures assume a ready host and observe commands across peers without a

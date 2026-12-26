@@ -90,7 +90,14 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
   const connect = async () => {
     const attempt = ++linkAttempt;
     setLocalError(undefined);
-    const result = await props.bootstrap.connectExisting();
+    const { name, bio, avatar, accent } = profile();
+    const color = accentFromHex(accent);
+    const result = await props.bootstrap.connectExisting({
+      ...(name && { name }),
+      ...(bio && { bio }),
+      ...(avatar && { avatar }),
+      ...(color !== undefined && { accent: color }),
+    });
     if (attempt === linkAttempt && !result.ok) setLocalError(result);
   };
   const cancelLink = () => {
@@ -120,6 +127,7 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
       </Match>
       <Match when={state().phase === "linking"}>
         <Screen class="hx-first-run" title={t("first-run-choice-title")}>
+          <p>{t("first-run-link-profile")}</p>
           <Show when={linkOffer()} fallback={
             <div class="hx-flow">
               <p role="status">{t("first-run-linking-detail")}</p>

@@ -1,0 +1,233 @@
+.hx-workspace {
+  container: hx-workspace / inline-size;
+  block-size: 100%;
+  min-block-size: 0;
+  min-inline-size: 0;
+  background: var(--hx-background);
+  color: var(--hx-text);
+  font: var(--hx-type-body)/1.5 var(--hx-font);
+}
+
+/* workspace-wide (720px at the default root size). */
+@container hx-workspace (min-width: 45rem) {
+  .hx-workspace__frame { --hx-workspace-layout: wide; }
+}
+
+/* some patterns set their own display, which would otherwise win over the hidden attribute. */
+.hx-workspace [hidden]:not([hidden="until-found"]) { display: none !important; }
+
+.hx-workspace__frame {
+  --hx-workspace-sidebar: 20rem;
+  --hx-workspace-avatar: 5rem;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  block-size: 100%;
+  overflow: hidden;
+}
+
+.hx-workspace__frame[data-layout="wide"] {
+  grid-template-columns: minmax(0, var(--hx-workspace-sidebar)) minmax(0, 1fr);
+}
+
+.hx-workspace__frame > .hx-social-panel-root {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 0;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.hx-workspace__frame[data-layout="wide"] > .hx-social-panel-root {
+  border-inline-end: var(--hx-border-thin) solid var(--hx-border);
+  background: var(--hx-surface);
+}
+
+.hx-workspace__frame > .hx-social-panel-root > [id] {
+  position: static;
+  inline-size: 100%;
+  flex: 1;
+  min-block-size: 0;
+}
+
+.hx-workspace__frame .hx-panel-toolbar {
+  margin: var(--hx-space-2);
+}
+
+.hx-workspace__frame[data-layout="wide"] .hx-workspace__controls {
+  order: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--hx-gap-sm);
+  inline-size: 100%;
+  border-block-start: var(--hx-border-thin) solid var(--hx-border);
+}
+
+.hx-workspace__frame[data-layout="wide"] [data-hx-pattern="tab-bar"] { overflow: auto; }
+
+/* the friends section fills the sidebar, and its list viewport (which the list windows against) is the one scroller. */
+.hx-workspace__frame[data-layout="wide"] [data-workspace-section="friends"]:not([hidden]) {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  min-block-size: min(100%, 20rem);
+}
+
+.hx-workspace__frame[data-layout="wide"] [data-workspace-section="friends"] :is(:has(.hx-friend-list), .hx-friend-list, .hx-friend-list > div, .hx-friend-list .hx-list) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.hx-workspace__frame[data-layout="wide"] [data-workspace-section="friends"] .hx-list__viewport { flex: 1; max-block-size: none; }
+.hx-workspace__frame[data-layout="wide"] .hx-panel-popover__body { overflow: visible; }
+
+.hx-workspace__search h2, .hx-workspace__section-heading {
+  margin: var(--hx-space-2) 0;
+  font-size: var(--hx-type-small);
+  color: var(--hx-text-muted);
+}
+
+.hx-workspace__frame[data-layout="narrow"] > .hx-social-panel-root:has(> [hidden]) {
+  align-items: center;
+  justify-content: center;
+}
+
+.hx-workspace__frame[data-layout="narrow"] > .hx-social-panel-root:has(> [hidden]) .hx-panel-toolbar {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.hx-workspace__frame[data-layout="narrow"] > .hx-social-panel-root:has(> [hidden]) .hx-panel-toolbar__profile {
+  block-size: auto;
+}
+
+.hx-workspace__frame[data-layout="narrow"] > .hx-social-panel-root:has(> [hidden]) .hx-panel-toolbar__avatar {
+  inline-size: var(--hx-workspace-avatar);
+  block-size: var(--hx-workspace-avatar);
+  font-size: var(--hx-type-heading);
+}
+
+.hx-workspace__frame[data-layout="narrow"] > .hx-social-panel-root:has(> [hidden]) .hx-panel-toolbar [data-count],
+.hx-workspace__frame[data-layout="narrow"] [data-tour="tab-apps"]:not([aria-selected="true"]),
+.hx-workspace__frame[data-layout="narrow"][data-mixed-groups] [data-tour="tab-groups"]:not([aria-selected="true"]) {
+  display: none;
+}
+
+.hx-workspace__frame .hx-panel-popover.hx-social-panel {
+  block-size: 100%;
+  max-inline-size: none;
+  border: 0;
+  border-radius: 0;
+}
+
+.hx-workspace__frame :is([data-hx-pattern="tab-bar"], [role="tabpanel"]:not([hidden])) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.hx-workspace__frame [data-hx-pattern="tab-bar"] > [data-hx-pattern="overflow-bar"] { flex: none; }
+.hx-workspace__frame .hx-social-panel [data-hx-pattern="tab-bar"] > :is([role="tabpanel"], [data-workspace-section]) > .hx-panel-popover__body {
+  max-block-size: none;
+  min-block-size: 0;
+}
+
+.hx-workspace__pane, .hx-workspace__outlet {
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+
+.hx-workspace__pane:not([hidden]) { display: grid; grid-template-rows: minmax(0, 1fr); }
+.hx-workspace__outlet { overflow: auto; }
+.hx-workspace__hint {
+  grid-area: 1 / 1;
+  align-self: center;
+  justify-self: center;
+  margin: var(--hx-inset-md);
+  text-align: center;
+  color: var(--hx-text-muted);
+}
+.hx-workspace__outlet:has(.hx-workspace__detail) + .hx-workspace__hint { display: none; }
+.hx-workspace__outlet { grid-area: 1 / 1; }
+.hx-workspace__detail-slot:empty { display: none; }
+
+.hx-workspace__frame :is(.hx-panel-popover__body, .hx-workspace__tab-list, .hx-peer-conversations,
+  .hx-workspace__detail-slot, .hx-workspace__detail-slot > div, .hx-workspace__detail,
+  .hx-workspace__inline-screen, .hx-workspace__outlet, .hx-workspace__outlet > div):has(:is(.hx-chat-view, .hx-chat-inline)) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.hx-workspace__frame .hx-panel-popover__body:has(:is(.hx-chat-view, .hx-chat-inline)) { padding: 0; }
+.hx-workspace__frame :is(.hx-chat-view, .hx-chat-inline) {
+  flex: 1;
+  min-block-size: 0;
+  max-block-size: none;
+  padding-block-end: env(safe-area-inset-bottom);
+  border: 0;
+  border-radius: 0;
+}
+
+.hx-workspace__frame :is(.hx-chat-view, .hx-chat-inline) > [data-screen-body],
+.hx-workspace__frame :is(.hx-chat-thread, .hx-thread-list, .hx-thread-list__viewport) {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-block-size: 0;
+  max-block-size: none;
+}
+.hx-workspace__frame :is(.hx-chat-view, .hx-chat-inline) > [data-screen-body] { overflow: hidden; }
+
+/* the sidebar head stays put while the sections below it scroll. */
+.hx-workspace__head {
+  flex: none;
+  padding: var(--hx-space-2) var(--hx-inset-sm) 0;
+}
+.hx-workspace__head .hx-friend-list__tools { position: static; padding-block-end: var(--hx-space-2); }
+
+.hx-workspace__me {
+  flex: 1;
+  display: grid;
+  min-inline-size: 0;
+}
+.hx-workspace__me-name, .hx-workspace__me .hx-workspace__me-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
+.hx-workspace__me-name { font-weight: 700; }
+.hx-workspace__me .hx-workspace__me-line {
+  min-block-size: 0;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 0;
+  justify-content: start;
+  font: inherit;
+  font-size: var(--hx-type-small);
+  color: var(--hx-text-muted);
+}
+
+/* detail views other than chat sit in a centered column; the gutters grow with the pane. */
+.hx-workspace__outlet > div > .hx-workspace__detail:not(:has(.hx-chat-view, .hx-chat-inline)) {
+  box-sizing: border-box;
+  padding-block: var(--hx-inset-lg);
+  padding-inline: max(var(--hx-inset-lg), calc((100% - 48rem) / 2));
+}
+/* the profile form is sized for the narrow panel; in the pane it fills the column. */
+.hx-workspace__outlet .hx-workspace__detail :is(.hx-profile-editor, .hx-profile-view, .hx-profile-tab) { width: 100%; }
+
+/* the open sidebar utility (settings, notifications) shows as on: accent color on a dimmed accent background. */
+.hx-workspace__controls [data-workspace-utility][aria-pressed="true"] {
+  color: var(--hx-accent);
+  background: color-mix(in srgb, var(--hx-accent) 14%, transparent);
+}

@@ -1,4 +1,4 @@
-import { createEffect, createSignal, createUniqueId, Show } from "solid-js";
+import { createEffect, createSignal, createUniqueId, on, Show } from "solid-js";
 import type { PeerResult, PeerSnapshot, ProfilePatch, ProfileUpdateError } from "../../../peer/api.js";
 import type { MessageKey } from "../../../i18n/generated.js";
 import { accentFromHex, accentToHex } from "../../../state/accent-color.js";
@@ -68,6 +68,8 @@ export function ProfileTab(props: {
   busy: boolean;
   save: (patch: ProfilePatch) => Promise<PeerResult>;
   showUnavailable?: boolean;
+  /** opens the status editor each time it changes to a nonzero value. */
+  statusRequest?: () => number;
 }) {
   const t = useT();
   const [editing, setEditing] = createSignal(false);
@@ -82,6 +84,12 @@ export function ProfileTab(props: {
   let root: HTMLElement | undefined;
   let editButton: HTMLButtonElement | undefined;
   let statusButton: HTMLButtonElement | undefined;
+  createEffect(on(() => props.statusRequest?.() ?? 0, request => {
+    if (request && props.canEdit) {
+      setEditing(false);
+      setStatusOpen(true);
+    }
+  }));
   let wasEditing = false;
   const person = () => optimistic() ? savedProfile(props.person, optimistic()!) : props.person;
   const draft = () => edits() ?? draftFrom(person());

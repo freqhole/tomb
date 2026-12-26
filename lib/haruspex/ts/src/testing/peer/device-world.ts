@@ -15,7 +15,7 @@ import { addressIdentity, cast, castAddressSigner, castByKey, castKey, castSigne
 import { previousPeers, type DeclaredScenario } from "./declared.js";
 import type { CastAddress, ScenarioView } from "./types.js";
 import { buildAddressWorld } from "./world.js";
-import type { SealedChatWorld } from "./chat/sealed.js";
+import type { SealedChatWorld } from "./chat/adapter.js";
 
 export async function buildDeviceWorld(
   scenario: DeclaredScenario<CastAddress>,

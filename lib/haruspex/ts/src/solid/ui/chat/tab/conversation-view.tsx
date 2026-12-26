@@ -1,10 +1,12 @@
-import { createSignal, createUniqueId, For, Show, type JSX } from "solid-js";
+import { createSignal, createUniqueId, For, Show, useContext, type JSX } from "solid-js";
 import { useT } from "../../i18n/context.jsx";
 import { joinClasses } from "../../join-classes.js";
 import { Screen } from "../../patterns/screen/index.jsx";
+import { Menu } from "../../patterns/menu/index.jsx";
 import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
 import { Button, Stack } from "../../primitives/index.js";
 import { HxPresentationCard } from "../../presentation/index.js";
+import { WorkspaceLayout } from "../../social-panel/workspace-layout.jsx";
 import type { ChatConversation } from "../types.js";
 
 export interface ChatConversationViewProps {
@@ -23,6 +25,7 @@ export interface ChatConversationViewProps {
 /** the conversation tab's thread screen; the host supplies the thread and composer. */
 export function ChatConversationView(props: ChatConversationViewProps) {
   const t = useT();
+  const layout = useContext(WorkspaceLayout);
   const cardId = createUniqueId();
   const [cardOpen, setCardOpen] = createSignal(false);
   const members = () => props.conversation.members ?? [];
@@ -42,7 +45,10 @@ export function ChatConversationView(props: ChatConversationViewProps) {
       onBack={props.onBack}
       backLabel={t("chat-conversations-back")}
       actions={
-        <Show when={isGroup()}>
+        <Show when={isGroup()} fallback={<Show when={layout?.wide() && props.onOpenPerson}>
+          {open => <Menu label={t("devices-row-actions", { name: props.conversation.name })} icon="more"
+            items={[{ id: "profile", label: t("friends-menu-profile"), onSelect: () => open()(props.conversation.personId ?? props.conversation.id) }]} />}
+        </Show>}>
           <Button
             variant="ghost"
             aria-expanded={cardOpen()}

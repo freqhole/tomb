@@ -62,12 +62,40 @@ it("does not show a busy error when a link is cancelled before its offer", async
     await vi.waitFor(() => expect(button("link to an existing identity")).toBeDefined());
     button("link to an existing identity")!.click();
     await vi.waitFor(() => expect(button("cancel")).toBeDefined());
+    expect(host.textContent).toContain("after linking, this device uses the existing profile.");
     button("cancel")!.click();
     release();
     await vi.waitFor(() => expect(button("create an identity")).toBeDefined());
     expect(host.querySelector('[role="alert"]')).toBeNull();
   } finally {
     release();
+    dispose();
+    host.remove();
+  }
+});
+
+it("forwards the first-run draft when linking and explains the existing profile", async () => {
+  const { ports } = createBootstrapTestPorts("nancy.phone");
+  const bootstrap = createBootstrap(ports);
+  const connect = vi.spyOn(bootstrap, "connectExisting").mockResolvedValue({ ok: false, reason: "link_unavailable" });
+  vi.spyOn(bootstrap, "capabilities").mockReturnValue({ connectExisting: true, restore: false });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <FirstRunFlow bootstrap={bootstrap}>{() => <p>ready</p>}</FirstRunFlow>, host);
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item =>
+    (item.getAttribute("aria-label") ?? item.textContent) === text)!;
+  try {
+    await vi.waitFor(() => expect(button("create an identity")).toBeDefined());
+    button("create an identity").click();
+    const name = host.querySelector<HTMLInputElement>("input[required]")!;
+    name.value = "nancy";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    const bio = host.querySelector("textarea")!;
+    bio.value = "collects records";
+    bio.dispatchEvent(new Event("input", { bubbles: true }));
+    button("go back").click();
+    button("link to an existing identity").click();
+    expect(connect).toHaveBeenCalledExactlyOnceWith({ name: "nancy", bio: "collects records" });
+  } finally {
     dispose();
     host.remove();
   }

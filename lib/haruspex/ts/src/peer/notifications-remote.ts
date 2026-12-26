@@ -7,7 +7,7 @@ import {
 } from "../inbox/read-model/contracts.js";
 import { notificationPolicy } from "../inbox/read-model/schema.js";
 import type { LimitReached } from "../social/core/limits.js";
-import type { BridgeReply, Channel } from "./remote.js";
+import type { BridgeReply, Channel } from "./ports.js";
 import type { PeerShares } from "./shares.js";
 
 const kind = z.union([

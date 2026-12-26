@@ -12,47 +12,14 @@ import { SEAL_TICKETS_FEATURE, SEAL_TICKETS_VERSION, type SealTicketsMessage } f
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import { checkTicketBundles } from "../../../social/request/tickets.js";
-import type { Stream } from "../../../transport/ports.js";
-import type { Ciphertext, CiphertextCarrier } from "../../chat.js";
+import type { Ciphertext } from "../../chat.js";
 import { wireItem } from "../chat/seal.js";
 import { carryAll } from "../chat/service.js";
-import type { CoreContext } from "../context.js";
+import type { CoreContext, Sealed } from "../context.js";
 import { dialDevice } from "../devices/dial.js";
 import { isFriend } from "../devices/directory.js";
 import { decodeWire, encodeWire, hello, PULL_TIMEOUT_MS, type WireMessage } from "../relay/session.js";
-import { createWireCarrier } from "./carrier.js";
-
-/** one sealed item off the wire, as a relay-items frame names it. */
-export interface SealedWireItem {
-  readonly kind: string;
-  readonly payload: string;
-  readonly suite?: string;
-  readonly slot?: string;
-}
-
-export interface Sealed {
-  /** the carrier items leave by when the host gives none: direct, else the relays. */
-  readonly carrier: CiphertextCarrier;
-  /** learns `identity`'s active devices (this identity's first) and trades tickets with each one the seal lacks. */
-  sync(identity: PeerKey): Promise<void>;
-  /** `sync` in the background (a device set changed, a friend was accepted, a device said hello). */
-  startSync(identity: PeerKey): void;
-  /** the seal's clock: syncs this identity and each friend, then carries what the tick puts. */
-  tick(): Promise<void>;
-  /** one `haruspex:mls` item, direct or from a relay; true when the seal is done with it. */
-  receive(item: SealedWireItem): Promise<boolean>;
-  /** seals content the harness wrote after a sync and carries it (the twin of rust's `send_content`). */
-  send(to: PeerKey, contentType: string, body: Uint8Array): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
-  /** answers one ticket frame from `from`; anyone but a friend or a sibling has its stream closed. */
-  answer(from: PeerKey, stream: Stream, message: SealTicketsMessage): Promise<void>;
-}
-
-/** a dialed stream past hello, both sides agreeing on the ticket exchange. */
-export interface Greeted {
-  send(frame: Uint8Array): Promise<void>;
-  next(): Promise<WireMessage | undefined>;
-  close(): void;
-}
+import { createWireCarrier, type Greeted } from "./carrier.js";
 
 /** whether a hello's features agree on the ticket exchange (and so on direct sealed items). */
 export function agreesSealed(features: FeatureMap | undefined): boolean {

@@ -3,8 +3,6 @@ name = "necropolis-cli"
 version = "0.1.0"
 edition = "2021"
 
-[workspace]
-
 [dependencies]
 haruspex = { path = "../../../rust", features = ["augur", "seal", "test-utils"] }
 serde_json = "1.0"

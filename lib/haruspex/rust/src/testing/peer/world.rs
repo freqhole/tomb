@@ -25,9 +25,8 @@ use crate::{
     peer::{
         avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, OutboxDelivery, OutboxDraft,
         OutboxFailure, OutboxFilter, OutboxItem, OutboxKind, PeerChatOptions, PeerCore,
-        PeerDeviceOptions,
-        PeerError, PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch, RelaySettingsError,
-        SettingLocks, SettingsPatch, Transport, PEER_CORE_APP,
+        PeerDeviceOptions, PeerError, PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch,
+        RelaySettingsError, SettingLocks, SettingsPatch, Transport, PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
     relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},

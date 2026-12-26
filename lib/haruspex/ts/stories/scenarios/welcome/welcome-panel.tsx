@@ -1,4 +1,4 @@
-import { SocialPanel, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
+import { Workspace, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { shareItems } from "../../components/inbox/fixtures";
 import { richDevices } from "../../components/devices/fixtures";
@@ -25,7 +25,7 @@ function WelcomeDemo(props: { world: SocialScenarioWorld }) {
   // the sample world runs on its own clock, so dates like "today" read from it.
   const translate = useT();
   return <UiI18nProvider translate={translate} now={() => props.world.env.clock.now()}>
-    <SocialPanel peer={props.world.peers.nancy} chat="tab" devices={devices}
+    <Workspace peer={props.world.peers.nancy} chat="tab" devices={devices}
     appDirectory={appDirectory}
     apps={{ apps: apps(), onRevoke: id => setApps(current => current.filter(app => app.id !== id)) }}
     shares={{ shares: shares(), onAction: (id, action) => {

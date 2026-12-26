@@ -1,7 +1,7 @@
 import { render } from "solid-js/web";
 import { MiddenNode, MiddenNodeOptions } from "@freqhole/midden";
 import { createRemoteBootstrap, openWebBootstrap } from "@freqhole/haruspex/peer";
-import { FirstRunFlow, SocialPanel } from "@freqhole/haruspex/solid/ui";
+import { FirstRunFlow, Workspace } from "@freqhole/haruspex/solid/ui";
 import { createHttpChannel } from "@freqhole/haruspex/testing";
 import "@freqhole/haruspex/theme.css";
 
@@ -32,7 +32,7 @@ void start().then(bootstrap => {
   render(
     () => (
       <FirstRunFlow bootstrap={bootstrap}>
-        {peer => <SocialPanel peer={peer} />}
+        {peer => <Workspace peer={peer} />}
       </FirstRunFlow>
     ),
     root,

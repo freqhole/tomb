@@ -20,6 +20,7 @@ export interface PeopleRows extends PeopleRowPresentation {
     groups: () => readonly string[] | undefined,
   ): void;
   openGroup(group: GroupListItem, openDetail: () => void): void;
+  closeThread?(): void;
 }
 
 export function newestActivity(first?: number, second?: number) {

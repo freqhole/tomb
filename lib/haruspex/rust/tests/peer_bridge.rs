@@ -12,36 +12,49 @@ use serde_json::{json, Value};
 
 #[tokio::test]
 async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
-    let scenario = parse_scenario(
-        r#"{"name":"access-bridge","cast":["nancy","sluggo"],"steps":[]}"#,
-    ).unwrap();
+    let scenario =
+        parse_scenario(r#"{"name":"access-bridge","cast":["nancy","sluggo"],"steps":[]}"#).unwrap();
     let world = build_peer_world(&scenario).await.unwrap();
     let nancy = world.peer(CastName::Nancy).unwrap();
     let call = |method, params| nancy.bridge(json!({ "method": method, "params": params }));
 
-    let pending = call("consent_request", json!({
-        "app":"reader", "reason":"read the profile",
-        "scopes":{"read":[{"kind":"dataset","name":"profile"}],"write":[]}
-    })).await.unwrap();
+    let pending = call(
+        "consent_request",
+        json!({
+            "app":"reader", "reason":"read the profile",
+            "scopes":{"read":[{"kind":"dataset","name":"profile"}],"write":[]}
+        }),
+    )
+    .await
+    .unwrap();
     let id = &pending["value"]["value"]["id"];
     assert!(id.is_string(), "{pending}");
     assert_eq!(
-        call("snapshot", json!({})).await.unwrap()["value"]["access"]["consent"][0]["id"], *id,
+        call("snapshot", json!({})).await.unwrap()["value"]["access"]["consent"][0]["id"],
+        *id,
     );
     assert_eq!(
-        call("consent_grant", json!({"id":id,"access":"read-only"})).await.unwrap(),
+        call("consent_grant", json!({"id":id,"access":"read-only"}))
+            .await
+            .unwrap(),
         json!({"ok":true,"value":{"ok":true}}),
     );
     let access = call("snapshot", json!({})).await.unwrap()["value"]["access"].clone();
     assert_eq!(access["consent"], json!([]));
     assert_eq!(access["appGrants"][0]["app"], "reader");
     assert_eq!(
-        call("readDataset", json!({"app":"reader","name":"profile"})).await.unwrap()["error"]["code"],
+        call("readDataset", json!({"app":"reader","name":"profile"}))
+            .await
+            .unwrap()["error"]["code"],
         "unknown_method",
     );
     assert_eq!(
-        call("access_knock", json!({"to":cast_key(CastName::Sluggo),"scope":{"kind":"account"}}))
-            .await.unwrap()["value"]["reason"],
+        call(
+            "access_knock",
+            json!({"to":cast_key(CastName::Sluggo),"scope":{"kind":"account"}})
+        )
+        .await
+        .unwrap()["value"]["reason"],
         "unreachable",
     );
 }
@@ -114,10 +127,9 @@ async fn app_visibility_stays_local_and_filters_direct_hints() {
     let omitted = json!({ "id": private["id"], "name": private["name"] });
     let public = json!({ "id": "garden", "name": "garden", "visibility": "public" });
     let legacy = json!({ "id": "legacy", "name": "legacy" });
-    let scenario = parse_scenario(
-        r#"{"name":"app-visibility","cast":["nancy","sluggo","rollo"],"steps":[]}"#,
-    )
-    .unwrap();
+    let scenario =
+        parse_scenario(r#"{"name":"app-visibility","cast":["nancy","sluggo","rollo"],"steps":[]}"#)
+            .unwrap();
     let world = build_peer_world(&scenario).await.unwrap();
     let nancy = world.peer(CastName::Nancy).unwrap();
     let sluggo = world.peer(CastName::Sluggo).unwrap();
@@ -158,7 +170,10 @@ async fn app_visibility_stays_local_and_filters_direct_hints() {
         assert_eq!(reply["ok"], true);
     }
     world.settle().await.unwrap();
-    let snapshot = sluggo.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    let snapshot = sluggo
+        .bridge(json!({ "method": "snapshot" }))
+        .await
+        .unwrap();
     assert_eq!(
         snapshot["value"]["pendingRequests"][0]["extra"]["haruspex.request_apps"],
         json!(["garden", "legacy"]),
@@ -365,13 +380,22 @@ async fn notification_bridge_pages_projects_and_forwards_shared_wire_values() {
     // a real peer input triggers the inbox watcher; the persisted items are already committed.
     link_hook(from.clone(), clock.now());
     let page = bridge
-        .call("inbox_list", json!({"kind": ["share"], "app": "radio", "limit": 1}))
+        .call(
+            "inbox_list",
+            json!({"kind": ["share"], "app": "radio", "limit": 1}),
+        )
         .await
         .unwrap();
     let cursor = json!({"at": wire["entry"]["createdAt"], "id": wire["entry"]["id"]});
-    assert_eq!(page, json!({"items": [wire["entry"]], "next": cursor, "total": 2}));
+    assert_eq!(
+        page,
+        json!({"items": [wire["entry"]], "next": cursor, "total": 2})
+    );
     let next = bridge
-        .call("inbox_list", json!({"kind": "share", "limit": 1, "after": cursor}))
+        .call(
+            "inbox_list",
+            json!({"kind": "share", "limit": 1, "after": cursor}),
+        )
         .await
         .unwrap();
     assert_eq!(next["items"][0]["id"], "item:share-b");
@@ -380,7 +404,10 @@ async fn notification_bridge_pages_projects_and_forwards_shared_wire_values() {
         bridge.snapshot().await.unwrap()["inbox"]["byKind"]["share"],
         json!({"unread": 2, "actionable": 2}),
     );
-    let listed = bridge.call("notifications_list", Value::Null).await.unwrap();
+    let listed = bridge
+        .call("notifications_list", Value::Null)
+        .await
+        .unwrap();
     assert!(listed.as_array().unwrap().contains(&wire["notification"]));
     let entry_event = json!({"type": "inbox.entry", "entry": wire["entry"]});
     let mut live_notification = wire["notification"].clone();
@@ -409,15 +436,28 @@ async fn notification_bridge_pages_projects_and_forwards_shared_wire_values() {
     .await
     .unwrap();
     assert_eq!(
-        bridge.call("inbox_act", json!({"id": "item:share-a", "action": "open"})).await.unwrap(),
+        bridge
+            .call("inbox_act", json!({"id": "item:share-a", "action": "open"}))
+            .await
+            .unwrap(),
         json!({"open": wire["open"]}),
     );
     assert_eq!(
-        bridge.call("notifications_mark_read", json!({"entryId": "item:share-b"})).await.unwrap(),
+        bridge
+            .call(
+                "notifications_mark_read",
+                json!({"entryId": "item:share-b"})
+            )
+            .await
+            .unwrap(),
         json!({}),
     );
     assert_eq!(
-        bridge.call("inbox_set_state", json!({"id": "missing", "state": "read"})).await.unwrap_err().code,
+        bridge
+            .call("inbox_set_state", json!({"id": "missing", "state": "read"}))
+            .await
+            .unwrap_err()
+            .code,
         "not_found",
     );
     let dismissed = bridge
@@ -425,25 +465,57 @@ async fn notification_bridge_pages_projects_and_forwards_shared_wire_values() {
         .await
         .unwrap();
     assert_eq!(dismissed["undoMs"], wire["undoMs"]);
-    assert_eq!(bridge.snapshot().await.unwrap()["inbox"]["byKind"]["share"]["actionable"], 0);
+    assert_eq!(
+        bridge.snapshot().await.unwrap()["inbox"]["byKind"]["share"]["actionable"],
+        0
+    );
     let undo = json!({"token": dismissed["token"]});
-    assert_eq!(bridge.call("inbox_undo", undo.clone()).await.unwrap(), json!({}));
-    assert_eq!(bridge.call("inbox_undo", undo).await.unwrap_err().code, "undo_expired");
-    assert_eq!(bridge.snapshot().await.unwrap()["inbox"]["byKind"]["share"]["actionable"], 2);
+    assert_eq!(
+        bridge.call("inbox_undo", undo.clone()).await.unwrap(),
+        json!({})
+    );
+    assert_eq!(
+        bridge.call("inbox_undo", undo).await.unwrap_err().code,
+        "undo_expired"
+    );
+    assert_eq!(
+        bridge.snapshot().await.unwrap()["inbox"]["byKind"]["share"]["actionable"],
+        2
+    );
     let late = bridge.call("inbox_dismiss_all", Value::Null).await.unwrap();
     clock.advance(late["undoMs"].as_i64().unwrap()).unwrap();
     assert_eq!(
-        bridge.call("inbox_undo", json!({"token": late["token"]})).await.unwrap_err().code,
+        bridge
+            .call("inbox_undo", json!({"token": late["token"]}))
+            .await
+            .unwrap_err()
+            .code,
         "undo_expired",
     );
     let policy = &spec["sync"]["policyWrite"]["record"]["notification_policy"];
     assert_eq!(
-        bridge.call("notifications_set_policy", json!({"policy": policy})).await.unwrap(),
+        bridge
+            .call("notifications_set_policy", json!({"policy": policy}))
+            .await
+            .unwrap(),
         json!({}),
     );
-    assert_eq!(bridge.call("notifications_policy", Value::Null).await.unwrap(), *policy);
     assert_eq!(
-        bridge.call("notifications_set_policy", json!({"policy": {"preview": "none"}})).await.unwrap_err().code,
+        bridge
+            .call("notifications_policy", Value::Null)
+            .await
+            .unwrap(),
+        *policy
+    );
+    assert_eq!(
+        bridge
+            .call(
+                "notifications_set_policy",
+                json!({"policy": {"preview": "none"}})
+            )
+            .await
+            .unwrap_err()
+            .code,
         "invalid_policy",
     );
     subscription.cancel();
@@ -694,15 +766,24 @@ async fn bridge_settings_edit_persisted_relay_connections_and_refuse_backup() {
     );
     assert_eq!(connections["value"]["holding"]["holdFor"], "nobody");
 
-    let removed = nancy.bridge(json!({
-        "method": "settings_remove_relay", "params": { "key": sluggo },
-    })).await.unwrap();
+    let removed = nancy
+        .bridge(json!({
+            "method": "settings_remove_relay", "params": { "key": sluggo },
+        }))
+        .await
+        .unwrap();
     assert_eq!(removed, json!({ "ok": true, "value": null }));
-    let refused = nancy.bridge(json!({
-        "method": "settings_set_relay_policy", "params": { "key": sluggo, "policy": "use" },
-    })).await.unwrap();
+    let refused = nancy
+        .bridge(json!({
+            "method": "settings_set_relay_policy", "params": { "key": sluggo, "policy": "use" },
+        }))
+        .await
+        .unwrap();
     assert_eq!(refused["error"]["code"], "refused");
-    let backup = nancy.bridge(json!({ "method": "settings_export_backup" })).await.unwrap();
+    let backup = nancy
+        .bridge(json!({ "method": "settings_export_backup" }))
+        .await
+        .unwrap();
     assert_eq!(backup["error"]["code"], "not_available");
 }
 

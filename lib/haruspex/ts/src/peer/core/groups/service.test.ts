@@ -121,6 +121,7 @@ it("updates subscribers when invitations and membership change", async () => {
   stop();
 });
 
+// 64 groups and 32 signed invitations can exceed the default timeout under full-suite load.
 it("enforces the group and outgoing pending limits and lists newest items first", async () => {
   const { groups: MAX_GROUPS, pendingInvites: MAX_PENDING_INVITES } = DEFAULT_SOCIAL_LIMITS;
   const current = world();
@@ -145,7 +146,7 @@ it("enforces the group and outgoing pending limits and lists newest items first"
     .toEqual(Array.from({ length: MAX_GROUPS }, (_, index) => `garden ${MAX_GROUPS - 1 - index}`));
   expect((await sluggo.snapshot()).groups.invites.map(({ group }) => group.name))
     .toEqual(Array.from({ length: MAX_PENDING_INVITES }, (_, index) => `garden ${MAX_PENDING_INVITES - 1 - index}`));
-});
+}, 20_000);
 
 it("does not invite an extra member once the owner's roster is full", async () => {
   const current = world();

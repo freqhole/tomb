@@ -29,7 +29,8 @@ const paths = {
 export function ChatSealIndicator(props: { status: ChatSealStatus; descriptionId: string }) {
   const t = useT();
   const appearance = () => sealAppearance[props.status];
-  const description = () => t(`chat-seal-${props.status}`);
+  const description = () => props.status === "state-unreported"
+    ? t("chat-seal-lock-unreported") : t(`chat-seal-${props.status}`);
   return <>
     <Tooltip variant="ghost" data-icon-only class="hx-chat-composer__seal"
       data-tone={appearance().tone} aria-label={description()} description={description()}>

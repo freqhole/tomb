@@ -1,6 +1,7 @@
 import { Index, Show } from "solid-js";
 import { joinClasses } from "../join-classes.js";
 import { OverflowBar } from "../patterns/overflow-bar.jsx";
+import { holdHandlers } from "../patterns/pill-bar/long-press.js";
 
 export interface FilterChipOption<V extends string> {
   value: V;
@@ -20,7 +21,10 @@ export interface FilterChipsProps<V extends string> {
   class?: string;
 }
 
-/** toggle buttons that narrow a list, kept to one row that scrolls sideways; the caller decides what a selection means. */
+/**
+ * toggle buttons that narrow a list, kept to one row that scrolls sideways; the caller decides what a selection means.
+ * holding a chip (or its context menu) selects only that chip.
+ */
 export function FilterChips<V extends string>(props: FilterChipsProps<V>) {
   const pressed = (value: V) => props.selected.includes(value);
   const toggle = (value: V) => {
@@ -34,7 +38,8 @@ export function FilterChips<V extends string>(props: FilterChipsProps<V>) {
       <div role="group" aria-label={props.label} class={joinClasses("hx-filter-chips", props.class)}>
         {/* index keeps each button when hosts rebuild options with new counts, so focus stays put */}
         <Index each={shown()}>{option => (
-          <button type="button" class="hx-filter-chips__chip" aria-pressed={pressed(option().value)} onClick={() => toggle(option().value)}>
+          <button type="button" class="hx-filter-chips__chip" aria-pressed={pressed(option().value)}
+            {...holdHandlers(() => props.onChange([option().value]), () => toggle(option().value))}>
             {option().label}
             <Show when={option().count !== undefined}>
               <span class="hx-filter-chips__count">{option().count}</span>

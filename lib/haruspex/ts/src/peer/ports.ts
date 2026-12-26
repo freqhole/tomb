@@ -3,6 +3,39 @@ import type { UnixMillis } from "../social/core/primitives.js";
 /** stops a scheduled callback; safe to call twice. */
 export type Cancel = () => void;
 
+export interface BridgeRequest {
+  readonly method: string;
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
+export type BridgeReply =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly error: {
+    readonly code: string;
+    readonly message: string;
+    readonly capability?: string;
+    readonly profileError?: string;
+    readonly field?: string;
+    readonly setting?: string;
+    /** with code `limit_reached`: which limit, its maximum and the count it was checked against. */
+    readonly limit?: string;
+    readonly max?: number;
+    readonly current?: number;
+  } };
+
+export interface BridgeEvent {
+  readonly type: string;
+  readonly item?: unknown;
+  readonly entry?: unknown;
+  readonly notification?: unknown;
+}
+
+/** everything a shell forwards: requests one way, change events the other. */
+export interface Channel {
+  call(request: BridgeRequest): Promise<BridgeReply>;
+  onEvent(listener: (event: BridgeEvent) => void): Cancel;
+}
+
 export type PeerFinding = { readonly code: string; readonly detail: string } & (
   { readonly code: "requests_suppressed"; readonly count: number } | { readonly count?: never }
 );

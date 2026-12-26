@@ -50,7 +50,7 @@ export const AllKinds: StoryObj<typeof meta> = {
     await expect(headers).toHaveLength(3);
     await expect(headers[0].querySelector("img")).toHaveAttribute("src", nancyAvatar);
     await expect(headers[1].querySelector("img")).toBeNull();
-    await expect(headers[1].querySelector(".hx-avatar")).toHaveTextContent("C");
+    await expect(headers[1].querySelector(".hx-avatar")).toHaveAttribute("data-glyph", "C");
     await expect(headers[2].querySelector(".hx-person__bio")).toHaveTextContent(/…$/u);
   },
 };

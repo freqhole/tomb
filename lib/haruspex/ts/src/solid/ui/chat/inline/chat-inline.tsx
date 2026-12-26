@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, on, Show, useContext, type JSX } from "solid-js";
 import type { FriendView } from "../../../../panel/view-models/friend-list.js";
 import type { PeopleRows } from "../../friends/people-rows.js";
 import type { GroupListItem } from "../../groups/group-access.jsx";
@@ -7,6 +7,7 @@ import { Screen } from "../../patterns/screen/index.jsx";
 import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
 import { PresenceDot } from "../../people/presence-dot.jsx";
 import { BadgeCount, Button, Text } from "../../primitives/index.js";
+import { WorkspaceDetail, WorkspaceLayout } from "../../social-panel/workspace-layout.jsx";
 import { ChatComposer, type ChatComposerProps } from "../composer/composer.jsx";
 import { PeerChatThread, type PeerChatBinding } from "../peer-chat.jsx";
 import { ChatThread, type ChatThreadProps } from "../thread/thread.jsx";
@@ -40,6 +41,7 @@ export function InlineChat(props: {
 }) {
   const t = useT();
   const date = useDateFormatter();
+  const layout = useContext(WorkspaceLayout);
   const [target, setTarget] = createSignal<Target>();
   let returnFocus: HTMLElement | undefined;
   let people: HTMLDivElement | undefined;
@@ -66,10 +68,10 @@ export function InlineChat(props: {
     return current?.kind === "direct" ? current.friend() : undefined;
   };
   const active = createMemo(() => Boolean(target()?.kind === "group" || friend()));
-  createEffect(() => {
-    if (active()) screen?.querySelector<HTMLElement>("[data-back]")?.focus({ preventScroll: true });
-    else if (target()) back();
-  });
+  createEffect(on(active, visible => {
+    if (visible && !layout?.wide()) queueMicrotask(() => screen?.querySelector<HTMLElement>("[data-back]")?.focus({ preventScroll: true }));
+    if (!visible && target()) back();
+  }));
 
   const rows: PeopleRows = {
     activity,
@@ -106,6 +108,7 @@ export function InlineChat(props: {
     },
     openFriend: (friend, profile, groups) => open({ kind: "direct", friend, profile, groups }),
     openGroup: (group, detail) => props.live ? detail() : open({ kind: "group", group, detail }),
+    closeThread: () => setTarget(undefined),
   };
 
   return (
@@ -114,7 +117,7 @@ export function InlineChat(props: {
         ref={(element) => {
           people = element;
         }}
-        hidden={active()}
+        hidden={active() && !layout?.wide()}
       >
         {props.children(rows)}
       </div>
@@ -122,6 +125,7 @@ export function InlineChat(props: {
         ref={(element) => {
           screen = element;
         }}
+        class={layout ? "hx-workspace__inline-screen" : undefined}
         hidden={!active()}
       >
         <Show when={target()} keyed>
@@ -167,7 +171,7 @@ export function InlineChat(props: {
                 </Show>
               );
             const render = (body: JSX.Element, composer: JSX.Element) => (
-              <Screen
+              <WorkspaceDetail><Screen
                 class={`hx-chat-inline hx-chat-inline--${current.kind}`}
                 title={title()}
                 onBack={back}
@@ -188,7 +192,7 @@ export function InlineChat(props: {
                 stickyBottom={composer}
               >
                 {body}
-              </Screen>
+              </Screen></WorkspaceDetail>
             );
             if (current.kind === "direct" && props.live) {
               return <PeerChatThread peer={props.live!.peer} snapshot={props.live!.snapshot}

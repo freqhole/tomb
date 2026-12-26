@@ -305,8 +305,10 @@ impl ScopedPeer<'_> {
             .map_err(|_| ScopedError::Failure { reason: "failed" })?;
         let now = ctx.options.clock.now().get();
         grants.retain(|grant| grant.expires_at.is_none_or(|expiry| expiry > now));
-        let mut policy = AuthorizationPolicy::default();
-        policy.unlisted = ctx.options.unlisted_apps;
+        let policy = AuthorizationPolicy {
+            unlisted: ctx.options.unlisted_apps,
+            ..Default::default()
+        };
         let decision = authorize(&policy, &grants, registry, &self.app, scope, verb, now);
         match decision {
             AuthorizationDecision::Allow => Ok(()),
@@ -353,8 +355,10 @@ impl ScopedPeer<'_> {
                     .collect::<Vec<_>>(),
             ),
             "inbox" => {
-                let mut options = crate::inbox::read_model::InboxListOptions::default();
-                options.limit = Some(256);
+                let options = crate::inbox::read_model::InboxListOptions {
+                    limit: Some(256),
+                    ..Default::default()
+                };
                 serde_json::to_value(core.inbox().list(options).await?)
             }
             _ => {

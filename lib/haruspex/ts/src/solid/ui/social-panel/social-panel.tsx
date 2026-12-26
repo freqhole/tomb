@@ -1,4 +1,4 @@
-import { createEffect, createMemo, on, untrack, createResource, createSignal, createUniqueId, onCleanup, onMount, Show, type ComponentProps, type JSX } from "solid-js";
+import { createEffect, createMemo, on, untrack, createResource, createSignal, createUniqueId, onCleanup, onMount, For, Show, useContext, type ComponentProps, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import type { Peer, PeerFailure, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
@@ -14,8 +14,11 @@ import { PersonProfiles, sharedGroupNames } from "../people/person-profile-ref.j
 import { PanelDestination, type PanelDestinations } from "./destination.jsx";
 import { ProfileTab } from "./profile-tab.jsx";
 import { navigate, type SocialPanelRoute } from "./route.js";
-import { panelTabs, panelUnreadMessages, type SocialPanelConfig } from "./tabs.jsx";
+import { directoryRows, panelTabs, panelUnreadMessages, threadFriend, type SocialPanelConfig } from "./tabs.jsx";
+import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 import { Loading } from "../primitives/loading/index.jsx";
+import { BadgeCount, Button, IconButton } from "../primitives/index.js";
+import { statusLineText } from "../presentation/presentation-card.jsx";
 
 
 // PROFILE_PRESENTATION_NAMESPACE, written out so the core UI chunk stays free of zod.
@@ -59,6 +62,7 @@ export interface SocialPanelFlyoutProps extends SocialPanelFlyoutRenderProps {
 }
 
 export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
+  const layout = useContext(WorkspaceLayout);
   let root: HTMLDivElement | undefined;
   onMount(() => {
     const toolbar = () => props.anchor?.closest(".hx-panel-toolbar");
@@ -75,7 +79,7 @@ export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
         !props.anchor?.contains(event.target) && !ownsOverlay(event.target)) props.onClose();
     };
     const escape = (event: KeyboardEvent) => {
-      if (props.open && event.key === "Escape") queueMicrotask(() => {
+      if (props.open && !layout?.wide() && event.key === "Escape") queueMicrotask(() => {
         if (props.open && !event.defaultPrevented) props.onClose();
       });
     };
@@ -128,6 +132,7 @@ function ConnectedPanel(props: SocialPanelProps & {
   onSelectedGroupChange: (id: string | undefined) => void;
 }) {
   const t = useT();
+  const layout = useContext(WorkspaceLayout);
   const flyoutId = createUniqueId();
   let panelRoot: HTMLDivElement | undefined;
   const [uncontrolledOpen, setUncontrolledOpen] = createSignal(props.open ?? false);
@@ -211,7 +216,17 @@ function ConnectedPanel(props: SocialPanelProps & {
       .flatMap(group => group.friends.map(friend => [friend.person.id, friend] as const))));
     const sharedGroups = createMemo(() => sharedGroupNames(view.snapshot.groups));
     const label = () => t("panel-region", { name: view.snapshot.self.name });
+    // the snapshot has no read state for requests, invitations or knocks, so mark all read is remembered here.
+    const waiting = createMemo(() => [
+      ...view.snapshot.requests.incoming.filter(request => request.status === "pending").map(request => `request:${request.id}`),
+      ...view.snapshot.groups.invites.map(invitation => `invite:${invitation.id}`),
+      ...(props.appDirectory?.apps ?? []).flatMap(app => app.access === "admin"
+        ? (app.knocks ?? []).map(knock => `knock:${app.id}:${knock.id}`) : []),
+    ]);
+    const [seen, setSeen] = createSignal<ReadonlySet<string>>(new Set());
+    const markAllSeen = () => setSeen(new Set(waiting()));
     const badges = createMemo(() => ({
+      seenWaiting: waiting().filter(id => seen().has(id)).length,
       requests: view.snapshot.requests,
       groups: view.snapshot.groups,
       unreadMessages: panelUnreadMessages(props, view.snapshot.chat.unreadTotal),
@@ -228,16 +243,33 @@ function ConnectedPanel(props: SocialPanelProps & {
         choose("friends");
       },
     };
+    const activeConversation = createMemo(() => {
+      if (!layout) return conversation();
+      const target = route().screens?.at(-1);
+      if (route().tab !== "conversations" || target?.screen !== "conversation") return undefined;
+      const friend = friends().get(target.id);
+      return { id: target.id, ...(friend ? { friend } : {}) };
+    }, undefined, { equals: (a, b) => a?.id === b?.id });
+    const openConversation = (next?: { id: string; friend?: FriendView }) => {
+      if (layout) select(next ? navigate({ kind: "conversation", id: next.id }) : { tab: layout.wide() ? "friends" : "conversations" });
+      else setConversation(next);
+    };
+    const directThread = (id: string) => view.snapshot.chat.threads
+      .find(thread => thread.members.length === 1 && thread.members[0].id === id);
     const hosted = props.conversations;
     // a function is created once here, under the panel's owner and profile context, and kept across tab switches.
     const conversations = typeof hosted === "function"
       ? <PersonProfiles.Provider value={profiles}>{untrack(hosted)}</PersonProfiles.Provider>
       : undefined;
     const tabs = createMemo(() => {
-      const builtIn = panelTabs.filter(entry => entry.enabled(props)).map(entry => ({
+      const builtIn = panelTabs.filter(entry => entry.enabled(props, Boolean(layout))).map(entry => ({
         id: entry.id as string,
         icon: "icon" in entry ? entry.icon : undefined,
         get label() { return t(entry.label); },
+        get disabled() {
+          return Boolean(layout && !layout.wide() && route().tab !== entry.id &&
+            (entry.id === "apps" || entry.id === "groups" && props.groups !== "tab"));
+        },
         get count() { return entry.id === "inbox" && props.inbox ? props.inbox.actionable : entry.badge(badges(), props); },
         render: () => entry.id === "inbox" && props.inbox ? <InboxList {...props.inbox} onOpen={item => {
           if (item.target) select(navigate({ kind: item.target.kind ?? item.kind, id: item.target.id }));
@@ -245,8 +277,12 @@ function ConnectedPanel(props: SocialPanelProps & {
         }} /> : entry.component({
           panel: props,
           get conversations() { return conversations ?? (typeof props.conversations === "function" ? undefined : props.conversations); },
-          get conversation() { return conversation(); },
-          onConversation: setConversation,
+          get conversation() { return activeConversation(); },
+          onConversation: openConversation,
+          onOpenApp: id => select(navigate({ kind: "app", id })),
+          get selectedApp() { return route().screens?.at(-1)?.id; },
+          get unseen() { return waiting().some(id => !seen().has(id)); },
+          markAllSeen,
           friend: profiles.friend,
           get snapshot() { return view.snapshot; },
           friends: {
@@ -254,7 +290,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             get groups() { return view.snapshot.groups; },
             get limits() { return view.snapshot.limits; },
             groupApi,
-            get separateGroups() { return props.groups === "tab"; },
+            get separateGroups() { return props.groups === "tab" && !layout?.wide(); },
             get groupChatUnavailable() {
               return props.chat !== "off" && (props.chat === "tab" ? !props.conversations : !props.inlineChat);
             },
@@ -269,13 +305,23 @@ function ConnectedPanel(props: SocialPanelProps & {
               return props.chat === "tab" && (!props.conversations || props.onStartConversation)
                 ? (id: string) => {
                   const friend = friends().get(id);
-                  if (friend) setConversation({ id, friend });
-                  choose("conversations");
+                  if (friend && !props.conversations) openConversation({ id, friend });
+                  if (!layout || !friend || props.conversations) choose("conversations");
                   props.onStartConversation?.(id);
                 } : undefined;
             },
             get requestedProfile() { return requestedProfile(); },
+            get activeFriend() {
+              const id = activeConversation()?.id;
+              if (!id) return undefined;
+              return friends().has(id) ? id : view.snapshot.chat.threads.find(thread => thread.id === id && thread.members.length === 1)?.members[0]?.id;
+            },
             onProfileOpened: () => setRequestedProfile(undefined),
+            unreadOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.unread ?? 0 : undefined,
+            previewOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.lastMessage?.text : undefined,
+            get apps() { return layout?.wide() ? directoryRows(props.appDirectory) : undefined; },
+            get selectedApp() { return route().tab === "apps" ? route().screens?.at(-1)?.id : undefined; },
+            onOpenApp: id => select(navigate({ kind: "app", id })),
             get appDirectory() { return props.appDirectory; },
             get self() { return { id: view.snapshot.self.id, name: view.snapshot.self.name }; },
             appsOf: id => {
@@ -299,7 +345,8 @@ function ConnectedPanel(props: SocialPanelProps & {
                 shared: mine.has(entry.app.toLocaleLowerCase()) || (entry.id !== undefined && mine.has(entry.id.toLocaleLowerCase())) }));
             },
           },
-          profile: () => <ProfileTab person={view.snapshot.self} busy={busy()} showUnavailable={props.showUnavailable}
+          profile: options => <ProfileTab person={view.snapshot.self} busy={busy()} showUnavailable={props.showUnavailable}
+            statusRequest={options?.statusRequest}
             canEdit={Boolean(canEdit())}
             save={patch => runProfileUpdate(() => profile?.update(patch) ?? Promise.resolve({
               ok: false, reason: "not_implemented", capability: "setProfile",
@@ -313,10 +360,52 @@ function ConnectedPanel(props: SocialPanelProps & {
           throw new Error(`invalid or duplicate social panel tab id: ${extra.id}`);
         }
         ids.add(extra.id);
-        builtIn.push({ id: extra.id, icon: undefined, get label() { return extra.label; }, count: 0, render: () => extra.content });
+        builtIn.push({ id: extra.id, icon: undefined, get label() { return extra.label; }, disabled: false, count: 0, render: () => extra.content });
       }
       return builtIn;
     });
+    // the wide sidebar shows either the social sections or the settings list; notifications only take the pane.
+    const [sidebar, setSidebar] = createSignal<"social" | "settings">("social");
+    createEffect(() => {
+      const tab = selected();
+      if (tab === "settings") setSidebar("settings");
+      else if (tab !== "inbox") setSidebar("social");
+    });
+    const unlistedThreads = createMemo(() => view.snapshot.chat.threads.filter(thread => !threadFriend(thread, id => friends().get(id))));
+    const sidebarSection = (id: string) => {
+      if (id === "inbox") return selected() === id;
+      if (sidebar() === "settings") return id === "settings";
+      if (id === "settings" || id === "groups" || id === "apps") return false;
+      if (id === "conversations") return Boolean(props.conversations) || unlistedThreads().length > 0;
+      return true;
+    };
+    let socialRoute: SocialPanelRoute = { tab: "friends" };
+    let beforeInbox: SocialPanelRoute = { tab: "friends" };
+    const rememberSocial = () => {
+      if (sidebar() === "social") socialRoute = selected() === "inbox" ? beforeInbox : route();
+    };
+    const toggleUtility = (id: string) => {
+      if (id === "inbox") {
+        if (selected() === "inbox") select(beforeInbox);
+        else {
+          beforeInbox = route();
+          choose("inbox");
+        }
+      } else if (sidebar() === "settings") select(socialRoute);
+      else {
+        rememberSocial();
+        choose("settings");
+      }
+    };
+    const [profileRequest, setProfileRequest] = createSignal<{ status: boolean }>();
+    const openProfile = (status = false) => {
+      rememberSocial();
+      if (selected() !== "settings" || destination()) choose("settings");
+      setProfileRequest({ status });
+    };
+    const [head, setHead] = createSignal<HTMLElement>();
+    const self = () => view.snapshot.self;
+    const selfLine = () => statusLineText(self()) || self().bio || self().description;
     // when the tab labels do not fit, the notifications and settings tabs show their icons instead.
     const [compact, setCompact] = createSignal(false);
     let section: HTMLElement | undefined;
@@ -343,10 +432,13 @@ function ConnectedPanel(props: SocialPanelProps & {
       else { setCompact(false); queueMicrotask(measure); }
     }, { defer: true }));
     const selected = () => tabs().some(entry => entry.id === route().tab) ? route().tab : "friends";
-    const destination = () => selected() === route().tab ? route().screens?.at(-1) : undefined;
+    const destination = () => {
+      const target = route().screens?.at(-1);
+      return selected() === route().tab && target?.screen !== "conversation" ? target : undefined;
+    };
     createEffect(() => { if (props.route === undefined && selected() !== route().tab) choose(selected()); });
     createEffect(on([destination, open], ([target, visible], previous) => {
-      if (!visible || (!target && !previous?.[0])) return;
+      if (!visible || (!target && !previous?.[0]) || (target && layout?.wide())) return;
       queueMicrotask(() => {
         if (!open() || destination() !== target) return;
         const tab = section?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
@@ -356,26 +448,66 @@ function ConnectedPanel(props: SocialPanelProps & {
     }));
     return (
       <div ref={element => { panelRoot = element; }} class="hx-social-panel-root">
-        <SocialPanelTrigger me={view.snapshot.self} connection={view.snapshot.connection}
+        <div class={layout ? "hx-workspace__controls" : undefined} style={layout ? undefined : "display: contents;"}>
+        <PanelToolbar me={view.snapshot.self} presence={view.snapshot.connection} requestCount={0}
           badgeMax={view.snapshot.limits?.effective.notificationDisplay}
-          notificationCount={tabs().reduce((sum, entry) => sum + entry.count, 0)}
-          open={open()} onToggle={() => setOpen(!open())} ariaControls={flyoutId} />
+          notificationCount={layout?.wide() ? undefined : tabs().reduce((sum, entry) => sum + entry.count, 0)}
+          open={layout?.wide() ? undefined : open()} onToggle={() => layout?.wide() ? openProfile() : setOpen(!open())}
+          label={layout?.wide() ? t("profile-view-title") : undefined}
+          ariaControls={layout?.wide() ? undefined : flyoutId} />
+        <Show when={layout?.wide()}>
+          <div class="hx-workspace__me">
+            <span class="hx-workspace__me-name">{self().name}</span>
+            <Show when={canEdit()} fallback={<Show when={selfLine()}>{line => <span class="hx-workspace__me-line">{line()}</span>}</Show>}>
+              <Button variant="ghost" class="hx-workspace__me-line" onClick={() => openProfile(true)}
+                aria-label={selfLine() ? `${t("profile-status-edit")}: ${selfLine()}` : undefined}>
+                {selfLine() || t("profile-status-edit")}
+              </Button>
+            </Show>
+          </div>
+          <For each={tabs().filter(entry => entry.id === "inbox" || entry.id === "settings")}>{entry =>
+            <BadgeCount count={entry.count} max={view.snapshot.limits?.effective.notificationDisplay}>
+              <IconButton icon={entry.icon!} label={entry.label}
+                aria-pressed={entry.id === "settings" ? sidebar() === "settings" : selected() === entry.id}
+                data-workspace-utility={entry.id} onClick={() => toggleUtility(entry.id)} />
+            </BadgeCount>
+          }</For>
+        </Show>
+        </div>
         <Dynamic component={props.Flyout ?? SocialPanelFlyout} open={open()} onClose={close}
           anchor={panelRoot?.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]') ?? undefined} id={flyoutId}
           ariaLabel={label()} dismissOnClickOutside={props.dismissOnClickOutside}>
           <section class="hx-panel-popover hx-social-panel" aria-label={label()} ref={observeWidth}
             data-compact={compact() ? "" : undefined}>
+            <Show when={layout?.wide()}>
+              <div class="hx-workspace__head" ref={setHead} hidden={sidebar() === "settings"} />
+            </Show>
             <PersonProfiles.Provider value={profiles}>
               <TabBar label={t("panel-tabs")} tabs={tabs()} selected={selected()} onSelect={choose}
-                badgeMax={view.snapshot.limits?.effective.notificationDisplay}>{id =>
-                <div class="hx-panel-popover__body">
-                  <Show when={failed()}><p role="alert">{failure() ?? t("panel-command-failed")}</p></Show>
-                  <Show when={id === selected() && destination()} keyed fallback={tabs().find(entry => entry.id === id)?.render()}>
-                    {target => <PanelDestination panel={props} target={target} groups={groupApi}
-                      invites={view.snapshot.groups.invites} self={view.snapshot.self} onBack={back} />}
+                badgeMax={view.snapshot.limits?.effective.notificationDisplay} grouped={layout?.wide()}
+                showSection={sidebarSection}>{id => {
+                const target = () => id === selected() && destination();
+                const list = () => tabs().find(entry => entry.id === id)?.render();
+                const scoped = layout && { ...layout, head, active: () => id === selected(), openProfile,
+                  profileRequest, onProfileRequestHandled: () => setProfileRequest(undefined),
+                  activate: () => { if (layout.wide() && (id !== selected() || destination())) choose(id); } };
+                const content = () => <div class="hx-panel-popover__body">
+                  <Show when={layout?.wide() && (id === "groups" || id === "apps" || id === "conversations")}>
+                    <h2 class="hx-workspace__section-heading">{tabs().find(entry => entry.id === id)?.label}</h2>
+                  </Show>
+                  <Show when={failed() && (!layout?.wide() || id === selected())}><p role="alert">{failure() ?? t("panel-command-failed")}</p></Show>
+                  <Show when={layout} fallback={<Show when={!target()}>{list()}</Show>}>
+                    <div class="hx-workspace__tab-list" hidden={Boolean(target() && !layout?.wide())}>
+                      {id === "inbox" ? <Show when={!target()}><WorkspaceDetail>{list()}</WorkspaceDetail></Show> : list()}
+                    </div>
+                  </Show>
+                  <Show when={target()} keyed>
+                    {target => <WorkspaceDetail><PanelDestination panel={props} target={target} groups={groupApi}
+                      invites={view.snapshot.groups.invites} self={view.snapshot.self} onBack={back} /></WorkspaceDetail>}
                   </Show>
                 </div>
-              }</TabBar>
+                return scoped ? <WorkspaceLayout.Provider value={scoped}>{content()}</WorkspaceLayout.Provider> : content();
+              }}</TabBar>
             </PersonProfiles.Provider>
           </section>
         </Dynamic>

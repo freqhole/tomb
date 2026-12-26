@@ -41,7 +41,7 @@ const meta = {
   tags: ["autodocs"],
   args: { model: generated(7), onOpen: fn(), ariaLabel: "friends" },
   parameters: {
-    docs: { description: { component: "online and nearby friends appear once under their first matching tag, or in the untagged section. offline friends have a separate accordion. search matches names and aliases; a row opens the friend's detail." } },
+    docs: { description: { component: "online and nearby friends appear once under their first matching tag, or in the untagged section. offline friends have a separate accordion. holding a filter pill keeps only that pill on. search matches names and aliases; a row opens the friend's detail." } },
     haruspex: { flow: "F4", matrix: [6, 9] },
   },
   render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args}
@@ -68,14 +68,27 @@ export const Seven: Story = {
     await expect(args.onOpen).toHaveBeenCalledWith("generated-0");
     await expect(list.getByText("listening to a new record")).toBeVisible();
     const filters = within(canvas.getByRole("group", { name: t("friends-list-filters") }));
-    await userEvent.click(filters.getByRole("button", { name: t("friends-list-offline") }));
-    await expect(list.queryByText("bea")).not.toBeInTheDocument();
+    await expect(filters.queryByRole("button", { name: t("friends-list-offline") })).not.toBeInTheDocument();
     await userEvent.click(filters.getByRole("button", { name: "record club" }));
     await expect(list.getByRole("button", { name: /^record club/ })).toBeVisible();
     await expect(list.getAllByText("ada")).toHaveLength(1);
     await userEvent.click(filters.getByRole("button", { name: "neighbors" }));
     await expect(list.getByRole("button", { name: /^neighbors/ })).toBeVisible();
     await expect(list.getAllByText("ada")).toHaveLength(1);
+    // holding a pill, or opening its context menu, keeps only that pill on.
+    const pill = (name: string) => filters.getByRole("button", { name });
+    await expect(pill(t("groups-list"))).toHaveAttribute("aria-pressed", "true");
+    await userEvent.pointer({ keys: "[MouseLeft>]", target: pill("record club") });
+    await new Promise(resolve => setTimeout(resolve, 600));
+    await userEvent.pointer({ keys: "[/MouseLeft]", target: pill("record club") });
+    for (const [name, pressed] of [["record club", "true"], ["neighbors", "false"], [t("groups-list"), "false"]]) {
+      await expect(pill(name)).toHaveAttribute("aria-pressed", pressed);
+    }
+    await userEvent.pointer({ keys: "[MouseRight]", target: pill("neighbors") });
+    await expect(pill("neighbors")).toHaveAttribute("aria-pressed", "true");
+    await expect(pill("record club")).toHaveAttribute("aria-pressed", "false");
+    await userEvent.click(pill(t("groups-list")));
+    await expect(pill(t("groups-list"))).toHaveAttribute("aria-pressed", "true");
   },
 };
 

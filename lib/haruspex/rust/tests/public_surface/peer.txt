@@ -146,6 +146,7 @@ use RequestsAnswer
 use ScopedError
 use ScopedPeer
 use SealPort
+use SealStatus
 use SealedState
 use SealedThread
 use SettingLock
@@ -156,12 +157,14 @@ use ShareCounts
 use ShareDraft
 use ShareFailure
 use ShareFilter
+use StatusHandler
 use StoredChatMessage
 use Stream
 use StreamHandler
 use SystemClock
 use ThreadSummary
 use Transport
+use TransportStatus
 use VersionNotice
 use admin
 use changed_event

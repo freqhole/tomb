@@ -23,6 +23,9 @@ export interface TabBarProps<T extends string = string> {
   children: (tab: T) => JSX.Element;
   class?: string;
   classes?: { list?: string; tab?: string; count?: string };
+  /** a grouped workspace can expose the same tab bodies as sections instead of tabs. */
+  grouped?: boolean;
+  showSection?: (tab: T) => boolean;
 }
 
 export function TabBar<T extends string>(props: TabBarProps<T>) {
@@ -31,7 +34,7 @@ export function TabBar<T extends string>(props: TabBarProps<T>) {
       const tab = props.tabs.find(tab => tab.id === value);
       if (tab) props.onSelect(tab.id);
     }} activationMode={props.activationMode ?? "automatic"}>
-    <OverflowBar>
+    <OverflowBar hidden={props.grouped}>
       <Tabs.List aria-label={props.label} class={props.classes?.list}>
         <For each={props.tabs}>{(tab, index) => <Tabs.Trigger as={Button} variant="ghost" value={tab.id} disabled={tab.disabled}
           class={props.classes?.tab} data-tour={`tab-${tab.id}`} title={tab.icon ? tab.label : undefined}
@@ -45,6 +48,10 @@ export function TabBar<T extends string>(props: TabBarProps<T>) {
         </Tabs.Trigger>}</For>
       </Tabs.List>
     </OverflowBar>
-    <For each={props.tabs}>{tab => <Tabs.Content value={tab.id}>{props.children(tab.id)}</Tabs.Content>}</For>
+    <For each={props.tabs}>{tab => <Tabs.Content value={tab.id} forceMount={props.grouped}
+      hidden={props.grouped ? !props.showSection?.(tab.id) : undefined}
+      role={props.grouped ? "group" : "tabpanel"}
+      aria-label={props.grouped ? tab.label : undefined}
+      data-workspace-section={props.grouped ? tab.id : undefined}>{props.children(tab.id)}</Tabs.Content>}</For>
   </Tabs>;
 }

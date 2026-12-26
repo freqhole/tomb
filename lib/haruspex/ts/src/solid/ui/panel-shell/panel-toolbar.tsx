@@ -29,6 +29,8 @@ export interface PanelToolbarProps {
   open?: boolean;
   onToggle?: () => void;
   ariaControls?: string;
+  /** replaces the trigger's accessible name, for hosts where it opens something other than the panel. */
+  label?: string;
   // host-supplied controls drawn before the avatar; nothing by default
   extra?: JSX.Element;
   class?: string;
@@ -79,7 +81,7 @@ export function PanelToolbar(props: PanelToolbarProps) {
         type="button"
         data-tour="panel-trigger"
         class={joinClasses("hx-panel-toolbar__button", "hx-panel-toolbar__profile", props.classes?.button)}
-        aria-label={triggerLabel()}
+        aria-label={props.label ?? triggerLabel()}
         aria-expanded={props.open === undefined ? undefined : props.open}
         aria-controls={props.ariaControls}
         onClick={() => props.onToggle?.()}

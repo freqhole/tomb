@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show, untrack, type JSX } from "solid-js";
+import { createMemo, createSignal, Show, untrack, useContext, type JSX } from "solid-js";
 import { useDateFormatter, useT } from "../../i18n/context.jsx";
 import { joinClasses } from "../../join-classes.js";
 import { memorySource } from "../../list/source.js";
@@ -9,6 +9,7 @@ import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
 import { BadgeCount, Button, IconButton, PrimitiveEmptyState } from "../../primitives/index.js";
 import { HxPresentationCard } from "../../presentation/index.js";
 import { activateRow } from "../../patterns/row/activate-row.js";
+import { WorkspaceLayout } from "../../social-panel/workspace-layout.jsx";
 import type { ChatConversation } from "../types.js";
 
 export interface ChatConversationListProps {
@@ -32,6 +33,7 @@ const byActivity = (a: ChatConversation, b: ChatConversation) =>
 /** people and groups, most recent first, with the latest message, its time and the unread count; a row opens the thread. */
 export function ChatConversationList(props: ChatConversationListProps) {
   const t = useT();
+  const layout = useContext(WorkspaceLayout);
   const date = useDateFormatter();
   const [query, setQuery] = createSignal("");
   let chatQuery = "";
@@ -45,7 +47,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
     props.picker?.onCancel();
   };
   const rows = createMemo(() => {
-    const needle = query().trim().toLocaleLowerCase();
+    const needle = (layout?.wide() ? layout.query?.() ?? "" : query()).trim().toLocaleLowerCase();
     const matches = (text?: string) => text?.toLocaleLowerCase().includes(needle);
     return props.conversations
       .filter((item) => !needle || matches(item.name) || matches(item.lastMessage))
@@ -63,7 +65,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
         }
       }}
     >
-      <Show when={props.conversations.length > 0 || props.picker?.active}>
+      <Show when={!layout?.wide() && (props.conversations.length > 0 || props.picker?.active)}>
         <SearchField
           value={query()}
           onValueChange={setQuery}
@@ -81,7 +83,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
             level={3}
             heading={t("chat-conversations-empty")}
             detail={t("chat-conversations-empty-detail")}
-            action={props.onNew && <Button variant="primary" onClick={start}>{t("chat-conversations-start")}</Button>}
+            action={!layout?.wide() && props.onNew && <Button variant="primary" onClick={start}>{t("chat-conversations-start")}</Button>}
           />
         }
       >

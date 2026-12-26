@@ -42,6 +42,29 @@ function mount(model: FriendListViewModel, onOpen = vi.fn()) {
     pill: (text: string) => button("button[aria-pressed]", text), search, dispose: () => { dispose(); host.remove(); } };
 }
 
+it("keeps only the held pill on, and a held pill's context menu does the same", () => {
+  vi.useFakeTimers();
+  const list = mount({ groups: [{ id: "a", heading: "a", friends: [sluggo, fritzi] }] });
+  try {
+    list.pill("neighbors").click();
+    list.pill("record club").click();
+    expect(list.names()).toEqual(["neighbors", "sluggo"]);
+    const hold = list.pill("record club");
+    hold.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+    vi.advanceTimersByTime(600);
+    hold.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
+    hold.click();
+    expect(list.pill("record club").getAttribute("aria-pressed")).toBe("true");
+    expect(list.pill("neighbors").getAttribute("aria-pressed")).toBe("false");
+    list.pill("neighbors").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(list.pill("neighbors").getAttribute("aria-pressed")).toBe("true");
+    expect(list.pill("record club").getAttribute("aria-pressed")).toBe("false");
+  } finally {
+    list.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it("lists each friend once, online first, then a collapsed offline section that remembers its state", () => {
   const model = { groups: [{ id: "a", heading: "a", friends: [rollo, sluggo] }, { id: "b", heading: "b", friends: [sluggo, fritzi, irma] }] };
   const list = mount(model);
@@ -49,10 +72,8 @@ it("lists each friend once, online first, then a collapsed offline section that 
     expect(list.names()).toEqual(["neighbors", "sluggo", "untagged", "fritzi", "offline"]);
     list.section("offline").click();
     expect(list.names().slice(-2)).toEqual(["irma", "rollo"]);
-    list.pill("offline").click();
-    expect(list.names()).not.toContain("rollo");
-    list.pill("offline").click();
-    expect(list.names().slice(-2)).toEqual(["irma", "rollo"]);
+    // offline is a section, not a filter.
+    expect(list.pill("offline")).toBeUndefined();
     expect(list.host.textContent).toContain("last seen \u20682 hours ago\u2069");
     expect(list.host.querySelector(".hx-friend-row__alias")?.textContent).toBe("(fritz)");
   } finally {

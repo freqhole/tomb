@@ -7,9 +7,8 @@ import { filterFriendRequests } from "../../panel/view-models/friend-requests.js
 import { parseReachability } from "../../social/profile/reachability.js";
 import { addressIdentity, cast, castAddressSigner, castByKey, isCastAddress } from "./cast.js";
 import { groupScenarioView, isGroupCommand, runGroupScenario } from "./groups/adapter.js";
-import { createChatScenario, isChatCommand } from "./chat/adapter.js";
+import { createChatScenario, isChatCommand, type SealedChatWorld } from "./chat/adapter.js";
 import { createBackupScenario, isBackupCommand } from "./backup/adapter.js";
-import type { SealedChatWorld } from "./chat/sealed.js";
 import type { ChatHistorySeed } from "../../peer/core/chat/records.js";
 import type { createProbe } from "./probe.js";
 import { isRefusal, matchRefusal } from "./refusal.js";

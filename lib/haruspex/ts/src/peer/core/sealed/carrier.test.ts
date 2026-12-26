@@ -4,8 +4,7 @@ import type { CoreContext } from "../context.js";
 import { wireItem, unframe } from "../chat/seal.js";
 import type { WireMessage } from "../relay/session.js";
 import { cast } from "../../../testing/peer/cast.js";
-import type { Greeted } from "./service.js";
-import { createWireCarrier } from "./carrier.js";
+import { createWireCarrier, type Greeted } from "./carrier.js";
 
 function carrier(reply: (id: string) => WireMessage | undefined, relays: number) {
   const identity = cast.nancy.key;

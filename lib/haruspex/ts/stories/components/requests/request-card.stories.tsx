@@ -110,7 +110,7 @@ export const LiveSharedAppHints: Story = {
     const direct = await canvas.findByRole("article", { name: /fritzi/ });
     await expect(direct).toHaveTextContent("shared apps (unverified)");
     await expect(Array.from(direct.querySelectorAll('[data-hxp="badge"]')).map(chip => chip.textContent))
-      .toEqual(["a", "b", "c", t("requests-card-apps-more", { count: 1 })]);
+      .toEqual(["Zulu", "alpha", "alpha", t("requests-card-apps-more", { count: 1 })]);
     await expect(canvas.getByRole("article", { name: /nancy/ })).not.toHaveTextContent("shared apps");
   },
 };

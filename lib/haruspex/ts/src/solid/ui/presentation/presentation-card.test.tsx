@@ -38,7 +38,7 @@ it("renders only bounded inline pictures and falls back when absent or undecodab
     for (const value of [data, undefined, "https://example.test/avatar.png", `blake3:${"0".repeat(64)}`, "data:image/png;base64,!", `data:image/png;base64,${"A".repeat(PROFILE_AVATAR_MAX_BYTES)}`]) {
       setPicture(value);
       expect(host.querySelector("img")).toBeNull();
-      expect(host.querySelector(".hx-avatar")?.textContent).toBe("N");
+      expect(host.querySelector(".hx-avatar")?.getAttribute("data-glyph")).toBe("N");
     }
   } finally {
     dispose();

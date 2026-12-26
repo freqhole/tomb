@@ -1,6 +1,6 @@
 import { createSignal, onCleanup, onMount, type JSX } from "solid-js";
 
-export function OverflowBar(props: { children: JSX.Element }) {
+export function OverflowBar(props: { children: JSX.Element; hidden?: boolean }) {
   let viewport!: HTMLDivElement;
   const [atStart, setAtStart] = createSignal(true);
   const [atEnd, setAtEnd] = createSignal(true);
@@ -17,7 +17,7 @@ export function OverflowBar(props: { children: JSX.Element }) {
     if (viewport.firstElementChild) observer.observe(viewport.firstElementChild);
     onCleanup(() => observer.disconnect());
   });
-  return <div data-hx-pattern="overflow-bar" data-fade-start={!atStart() ? "" : undefined} data-fade-end={!atEnd() ? "" : undefined}>
+  return <div hidden={props.hidden} data-hx-pattern="overflow-bar" data-fade-start={!atStart() ? "" : undefined} data-fade-end={!atEnd() ? "" : undefined}>
     <div ref={element => { viewport = element; }} data-scroll-viewport onScroll={sync}
       on:focusin={event => {
         if (event.target instanceof HTMLElement)

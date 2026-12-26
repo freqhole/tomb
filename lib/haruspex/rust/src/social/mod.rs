@@ -97,8 +97,8 @@ pub use request::tickets::{
     check_ticket_bundles, inline_tickets, ticket_count, CheckedTickets, TicketRefusal,
     TicketRefusalReason, FRIEND_TICKETS_MAX_BYTES, MAX_TICKET_BUNDLES,
 };
-pub(crate) use request::wire::{claimed_apps, REQUEST_INTRODUCTION_KEY};
 pub use request::wire::{attach_tickets, friend_outcome_body, friend_request_body, SenderProfile};
+pub(crate) use request::wire::{claimed_apps, REQUEST_INTRODUCTION_KEY};
 #[cfg(feature = "test-utils")]
 pub(crate) use request::wire::{request_apps, REQUEST_APPS_KEY};
 pub use service::relay::{

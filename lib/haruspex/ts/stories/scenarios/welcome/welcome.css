@@ -1,6 +1,4 @@
-.sb-welcome .hx-social-panel-root > [id] {
-  inline-size: min(var(--hx-social-panel-width), calc(100vw - 5rem));
-}
+.sb-welcome { block-size: 75dvh; min-block-size: 24rem; }
 
 .sb-welcome .sb-scenario-surface { border: 0; padding: var(--hx-space-3); }
 .sb-welcome .hx-inbox-panel nav { display: none; }

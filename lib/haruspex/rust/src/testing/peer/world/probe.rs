@@ -131,7 +131,10 @@ pub(super) async fn send(
     args: &Fields,
 ) -> Result<ProbeView, String> {
     let kind = args.get("message").and_then(Value::as_str);
-    if !matches!(kind, Some("hello" | "relay-put" | "pull" | "device-link" | "knock")) {
+    if !matches!(
+        kind,
+        Some("hello" | "relay-put" | "pull" | "device-link" | "knock")
+    ) {
         return Err("unknown probe message".to_owned());
     }
     let count = match args.get("frames") {

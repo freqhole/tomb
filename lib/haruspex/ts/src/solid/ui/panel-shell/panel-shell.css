@@ -21,7 +21,8 @@
 .hx-social-panel .hx-panel-popover__body { min-inline-size: 0; }
 .hx-social-panel [data-hx-pattern="tab-bar"] { min-inline-size: 0; }
 .hx-social-panel [data-hx-pattern="tab-bar"] > [role="tabpanel"] > .hx-panel-popover__body { max-block-size: 28rem; }
-.hx-social-panel .hx-panel-popover__body > .hx-request-list > .hx-request-list__heading,
+.hx-social-panel :is(.hx-panel-popover__body, .hx-workspace__tab-list) > .hx-request-list > .hx-request-list__heading,
+.hx-workspace__detail > .hx-request-list > .hx-request-list__heading,
 .hx-social-panel .hx-panel-popover__body .hx-settings-hub__home > h2 { display: none; }
 .hx-panel-toolbar__profile {
   inline-size: auto;

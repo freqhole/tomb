@@ -12,19 +12,9 @@ import { addressIdentity, cast, castAddressSigner } from "../cast.js";
 import type { DeclaredScenario } from "../declared.js";
 import { buildDeviceWorld } from "../device-world.js";
 import type { CastAddress } from "../types.js";
+import type { SealedChatWorld } from "./adapter.js";
 
 const encoder = new TextEncoder();
-
-/** what the sealed chat of one world shares, and what the chat scenario adapter asks of it. */
-export interface SealedChatWorld {
-  /** the world's clock. */
-  now(): number;
-  /** a scenario sent this text; the view checks no wire item carries it readable. */
-  sent(text: string): void;
-  /** seals content the harness wrote with the sender's own seal and carries it like any item. */
-  sendSealed(from: PeerKey, to: PeerKey, content: unknown, now: number): Promise<{ ok: true } | { ok: false; error: string }>;
-  view(key: PeerKey): { events: ChatEvent[]; wire: { items: number; plaintext: boolean; ticketsTraded: boolean } };
-}
 
 function contains(haystack: Uint8Array, needle: Uint8Array): boolean {
   if (needle.length === 0) return false;

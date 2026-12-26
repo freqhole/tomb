@@ -15,3 +15,4 @@
 .hx-avatar-status__dot[data-presence="nearby"] { background: var(--hx-accent); }
 .hx-avatar-status__dot[data-presence="unknown"] { display: none; }
 .hx-avatar-status__text { position: absolute; inline-size: var(--hx-visually-hidden-size); block-size: var(--hx-visually-hidden-size); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hx-person__avatar[data-glyph]::before { content: attr(data-glyph); }

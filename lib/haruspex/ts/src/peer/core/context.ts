@@ -12,8 +12,9 @@ import { createSocialInboxStore } from "../../inbox/social-store.js";
 import type { FeatureMap } from "../../protocol/features.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { RelayHub } from "../../relay/hub.js";
-import type { RelayMessage } from "../../relay/messages.js";
-import { DEFAULT_RELAY_POLICY, type RelayPolicy, type RelayStore } from "../../relay/ports.js";
+import type { RelayMessage, RelayPut } from "../../relay/messages.js";
+import { DEFAULT_RELAY_POLICY, type RelayPolicy, type RelayStore, type RelayTarget } from "../../relay/ports.js";
+import type { SealTicketsMessage } from "../../seal/tickets.js";
 import type {
   Effect,
   EffectReport,
@@ -40,8 +41,6 @@ import type { GroupPort } from "../groups.js";
 import type { OutboxFailure, OutboxResult } from "../outbox.js";
 import type { Cancel } from "../ports.js";
 import type { createOutbox } from "./outbox.js";
-import type { PreparedItem } from "./relay/relay.js";
-import type { Sealed } from "./sealed/service.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { serializeStore } from "./lock.js";
 import type { FriendProof } from "./proof.js";
@@ -61,7 +60,7 @@ import type { AvatarExchange } from "./avatar/port.js";
 import { createVersionGate, type VersionOptions } from "./version/gate.js";
 import { REQUEST_DAY_MS, resolveLimits, type SocialLimits } from "../../social/core/limits.js";
 import type { ConsentOptions } from "../apps.js";
-import type { PeerChatOptions } from "../chat.js";
+import type { CiphertextCarrier, PeerChatOptions } from "../chat.js";
 import type { KnockOptions, KnockService } from "../access.js";
 import {
   lockedValue, projectPolicy, type KnocksAnswer, type RelayConnections, type RequestsAnswer, type SettingLocks, type SettingValues,
@@ -145,6 +144,31 @@ export type Delivery = "direct" | "relayed" | "failed";
 export interface RelayExchange {
   send(message: RelayMessage): Promise<void>;
   reply(): Promise<RelayMessage | undefined>;
+}
+
+/** a relay item whose payload is already sealed for its target. */
+export interface PreparedItem {
+  readonly kind: string;
+  readonly suite: string;
+  readonly target: RelayTarget;
+  readonly slot?: string;
+  /** kinds without a default ttl use their signed deadline instead. */
+  readonly ttlMs: number;
+  readonly app?: string;
+  readonly payload: Uint8Array;
+  readonly proof?: RelayPut["proof"];
+}
+
+export interface Sealed {
+  /** the carrier items leave by when the host gives none: direct, else the relays. */
+  readonly carrier: CiphertextCarrier;
+  /** learns an identity's active devices and trades tickets with devices the seal lacks. */
+  sync(identity: PeerKey): Promise<void>;
+  startSync(identity: PeerKey): void;
+  tick(): Promise<void>;
+  receive(item: { readonly kind: string; readonly payload: string; readonly suite?: string; readonly slot?: string }): Promise<boolean>;
+  send(to: PeerKey, contentType: string, body: Uint8Array): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+  answer(from: PeerKey, stream: Stream, message: SealTicketsMessage): Promise<void>;
 }
 
 export interface Relay {

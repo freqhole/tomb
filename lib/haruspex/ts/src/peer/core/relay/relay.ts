@@ -9,7 +9,7 @@ import { createMemoryRelayStore } from "../../../relay/memory.js";
 import {
   MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION, type RelayAck, type RelayPut,
 } from "../../../relay/messages.js";
-import type { RelayPolicy, RelayStore, RelayTarget } from "../../../relay/ports.js";
+import type { RelayPolicy, RelayStore } from "../../../relay/ports.js";
 import type { RecordLimits } from "../../../record/extra.js";
 import { relayKind } from "../../../seal/kinds.js";
 import { RecordIdSchema, type UnixMillis } from "../../../social/core/primitives.js";
@@ -18,7 +18,7 @@ import { liveEdge } from "../../../social/friend/edge.js";
 import type { SocialOriginBinding } from "../../../social/request/origin.js";
 import type { OutboxItem } from "../../outbox.js";
 import type { Cancel } from "../../ports.js";
-import type { CoreContext, Relay, RelayExchange } from "../context.js";
+import type { CoreContext, PreparedItem, Relay, RelayExchange } from "../context.js";
 import { targets } from "../devices/dial.js";
 import { receiveRelayItems } from "../inbound.js";
 import type { FriendProof } from "../proof.js";
@@ -34,19 +34,6 @@ export const RELAY_OUTBOX = "relay-item";
 const PREPARED = "relay_prepared";
 /** a prepared payload is up to 1 MiB, so its record is larger than the default. */
 const PREPARED_LIMITS: RecordLimits = { maxBytes: 2 * 1024 * 1024, maxDepth: 8 };
-
-/** contract 2.6: an item ready to hand over, the payload already sealed for its target. */
-export interface PreparedItem {
-  readonly kind: string;
-  readonly suite: string;
-  readonly target: RelayTarget;
-  readonly slot?: string;
-  /** a kind whose row has no default ttl (the friend kinds) sends none: its deadline is signed. */
-  readonly ttlMs: number;
-  readonly app?: string;
-  readonly payload: Uint8Array;
-  readonly proof?: RelayPut["proof"];
-}
 
 /** the put for a relay that agreed on `version`, or undefined when version 1 cannot carry it. */
 export function preparedPut(item: PreparedItem, version: number): RelayPut | undefined {
